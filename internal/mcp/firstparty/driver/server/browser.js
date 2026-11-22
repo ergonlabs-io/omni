@@ -1710,6 +1710,9 @@ function popOutRefusal() {
 const strangers = new Map();
 const mine = new WeakSet();
 const navs = new WeakMap();
+// navOK are the pages whose cross-document navigations are counted from CDP. Until a
+// page is in it, and for good if it never gets there, every navigation counts.
+const navOK = new WeakSet();
 
 // navCount is how many times a page's main frame has navigated. A step that reads a
 // page compares it before and after, so a page that moved mid-step gives nothing.
@@ -1779,12 +1782,14 @@ function watch(page) {
     c.on('Page.frameNavigated', (e) => {
       if (e && e.frame && !e.frame.parentId) navs.set(page, navCount(page) + 1);
     });
-    return c.send('Page.enable');
+    return c.send('Page.enable').then(() => navOK.add(page));
   }).catch(() => {});
   // Refs belong to a document. A new one starts them again.
   page.on('framenavigated', (f) => {
     if (f !== page.mainFrame()) return;
+    if (!navOK.has(page)) navs.set(page, navCount(page) + 1);
     if (recording()) recNavigated(page).catch(() => {});
+    if (Date.now() - (typedPages.get(page) || 0) < 10000) noteSites([f.url()]);
     if (state.page === page) state.shown = new Map();
     changed();
     keepTabs();
@@ -2266,6 +2271,8 @@ async function holdOff() {
   state.fieldsDue = null;
   await lookAtFields().catch(() => {});
   state.fields = null;
+  // Whatever the fields showed, a page open during the hold may have had typing.
+  if (state.ctx) for (const p of state.ctx.pages()) if (!p.isClosed()) noteTyped(p);
   for (const [key, v] of f.now) if (v !== f.was.get(key)) addTyped(v);
   let run = '';
   for (const k of state.keys) {
@@ -2460,16 +2467,41 @@ function cap(text, limit) {
 // Residual: a script on a timer can add a field and remove it again between the two
 // looks, with the capture in the same window.
 
-// typedOrigins are the origins something was typed on, for the whole session.
-const typedOrigins = new Set();
+// typedSites are the sites something was typed on, for the whole session. A site is
+// the scheme-less registrable domain: a typed name shows up on www after a sign-in at
+// login, and over http after https. (The last two labels, or three under a short list
+// of two-part suffixes; an address or localhost is itself.)
+const typedSites = new Set();
+const typedPages = new WeakMap();
+const TWO_PART = new Set(['co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'com.au', 'net.au', 'co.nz', 'co.jp', 'co.in', 'com.br', 'com.mx', 'co.za', 'com.cn', 'com.sg', 'com.tr']);
 
+function siteOf(raw) {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+    const host = u.hostname.toLowerCase();
+    if (!host.includes('.') || /^[\d.]+$/.test(host) || host.includes(':')) return host;
+    const parts = host.split('.');
+    return parts.slice(-(TWO_PART.has(parts.slice(-2).join('.')) ? 3 : 2)).join('.');
+  } catch {
+    return '';
+  }
+}
+
+function noteSites(urls) {
+  for (const u of urls) {
+    const site = siteOf(u);
+    if (site) typedSites.add(site);
+  }
+}
+
+// noteTyped is for when something was typed on a page: its frames' sites count, and so
+// do the sites the tab commits to in the next few seconds (a sign-in's redirect).
 function noteTyped(p) {
   if (!p) return;
+  typedPages.set(p, Date.now());
   try {
-    for (const f of p.frames()) {
-      const o = originOf(f.url());
-      if (o) typedOrigins.add(o);
-    }
+    noteSites(p.frames().map((f) => f.url()));
   } catch {
     // A page that is gone has nothing to note.
   }
@@ -2483,21 +2515,27 @@ function secretField(tag, attr) {
   const auto = (attr.autocomplete || '').toLowerCase();
   if (/(^|\s)(cc-|current-password|new-password|one-time-code|transaction-)/.test(auto)) return true;
   const words = [attr.name, attr.id, attr['aria-label'], attr.placeholder, auto].join(' ').toLowerCase();
-  return /card.?(number|num|no)|cardnumber|cc.?(num|number|exp|csc)|\bcvc|\bcvv|\bcsc\b|security.?code|expir|\biban\b|routing|account.?(number|num|no)|\bssn\b|social.?security|\bpin\b|passcode|password|passwd|one.?time|\botp\b|2fa|verification.?code/.test(words);
+  return /\bpwd\b|\bpass\b|\bpw\b|passwort|api.?key|secret|token|card.?(number|num|no)|cardnumber|cc.?(num|number|exp|csc)|\bcvc|\bcvv|\bcsc\b|security.?code|expir|\biban\b|routing|account.?(number|num|no)|\bssn\b|social.?security|\bpin\b|passcode|password|passwd|one.?time|\botp\b|2fa|verification.?code/.test(words);
 }
 
 // look counts what a screenshot must not show, in one CDP session's documents:
 // secret fields, and frames with no document in the snapshot (another process's, or
 // not loaded), which something else has to account for.
-async function look(session) {
+async function look(session, typed) {
   const snap = await session.send('DOMSnapshot.captureSnapshot', { computedStyles: [] });
   const S = snap.strings;
   let secrets = 0;
   let holes = 0;
+  let said = 0;
+  const urls = [];
+  const has = (t) => !!t && typed.some((x) => t.includes(x));
   for (const doc of snap.documents) {
     const n = doc.nodes;
+    urls.push(S[doc.documentURL] || '');
+    if (n.inputValue) for (const v of n.inputValue.value) if (has(S[v])) said++;
     const entered = new Set(n.contentDocumentIndex ? n.contentDocumentIndex.index : []);
     for (let node = 0; node < n.nodeName.length; node++) {
+      if (n.nodeType[node] === 3 && has(S[n.nodeValue[node]])) said++;
       if (n.nodeType[node] !== 1) continue;
       const name = String(S[n.nodeName[node]] || '').toUpperCase();
       if (name === 'FENCEDFRAME' || name === 'EMBED' || name === 'OBJECT') {
@@ -2511,14 +2549,15 @@ async function look(session) {
       if (secretField(name, attr)) secrets++;
     }
   }
-  return { secrets, holes, docs: snap.documents.length };
+  return { secrets, holes, said, urls, docs: snap.documents.length };
 }
 
 // scan looks at the whole page: its own session, and each frame that has one of its
 // own (a cross-process frame). A same-process frame is in its parent's snapshot.
 async function scan(pg) {
+  const typed = typedForms();
   const main = await cdpFor(pg);
-  const total = await look(main);
+  const total = await look(main, typed);
   let apart = 0;
   for (const frame of pg.frames()) {
     if (frame === pg.mainFrame()) continue;
@@ -2530,8 +2569,10 @@ async function scan(pg) {
       throw e;
     }
     try {
-      const r = await look(own);
+      const r = await look(own, typed);
       total.secrets += r.secrets;
+      total.said += r.said;
+      total.urls.push(...r.urls);
       total.holes += r.holes;
       total.docs += r.docs;
       apart++;
@@ -2540,8 +2581,9 @@ async function scan(pg) {
     }
   }
   // Every frame with no document in its parent's snapshot must be one that was looked
-  // into on its own.
-  total.unchecked = total.holes - apart;
+  // into on its own. (Chrome may also put a cross-process frame's document in its
+  // parent's snapshot: then it was looked at twice, which is fine.)
+  total.unchecked = Math.max(0, total.holes - apart);
   total.apart = apart;
   return total;
 }
@@ -2550,35 +2592,51 @@ async function scan(pg) {
 async function checkedShot(pg) {
   const turns = navCount(pg);
   const no = (why) => refuse(`No screenshot was taken: ${why} Use browser_read instead.`);
-  for (const f of pg.frames()) {
-    if (typedOrigins.has(originOf(f.url()))) no('text was typed on this site during this session, and a page can show it in ways omni can\'t find.');
-  }
+  const typedHere = (r) => {
+    let urls = [...r.urls];
+    try {
+      urls = urls.concat(pg.frames().map((f) => f.url()));
+    } catch {
+      // Playwright's list is a second source only.
+    }
+    if (urls.some((u) => typedSites.has(siteOf(u)))) no('text was typed on this site during this session, and a page can show it in ways omni can\'t find.');
+    if (r.said) no('text that was typed is on the page.');
+  };
   const verdict = (r) => {
+    typedHere(r);
     if (r.secrets) no(`the page has ${r.secrets === 1 ? 'a password, card or code field' : 'password, card or code fields'}.`);
     if (r.unchecked !== 0) no('part of the page can\'t be checked for password, card or code fields.');
   };
-  let before;
-  let after;
   let image;
-  try {
-    before = await scan(pg);
-  } catch {
-    no('the page couldn\'t be checked for password, card or code fields.');
+  // A frame that finishes loading between the looks changes what they find without
+  // being a secret: look again, a few times, before giving up.
+  for (let attempt = 0; ; attempt++) {
+    let before;
+    let after;
+    try {
+      before = await scan(pg);
+    } catch {
+      no('the page couldn\'t be checked for password, card or code fields.');
+    }
+    verdict(before);
+    try {
+      // A random wait, so a page that can tell when omni looks can't tell when it
+      // captures.
+      await new Promise((r) => setTimeout(r, 50 + Math.random() * 250));
+      const cdp = await cdpFor(pg);
+      const shot = await Promise.race([
+        cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 70, fromSurface: true }),
+        new Promise((_, no2) => setTimeout(() => no2(new Error('timed out')), 10000).unref()),
+      ]);
+      image = Buffer.from(shot.data, 'base64');
+      after = await scan(pg);
+    } catch {
+      no('the picture couldn\'t be taken or checked.');
+    }
+    verdict(after);
+    if (before.docs === after.docs && before.apart === after.apart) break;
+    if (attempt >= 2) no('the page kept changing while the picture was taken.');
   }
-  verdict(before);
-  try {
-    const cdp = await cdpFor(pg);
-    const shot = await Promise.race([
-      cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 70, fromSurface: true }),
-      new Promise((_, no2) => setTimeout(() => no2(new Error('timed out')), 10000).unref()),
-    ]);
-    image = Buffer.from(shot.data, 'base64');
-    after = await scan(pg);
-  } catch {
-    no('the picture couldn\'t be taken or checked.');
-  }
-  verdict(after);
-  if (before.docs !== after.docs || before.apart !== after.apart) no('the page changed while the picture was taken.');
   stillWeb('browser_screenshot', pg, turns);
   return image;
 }

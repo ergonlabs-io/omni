@@ -1045,6 +1045,9 @@ func newMockSite(t *testing.T) *mockSite {
 		w.Header().Set("Content-Type", "text/html")
 		io.WriteString(w, page("Inner", `<p>MARK-cross-origin-iframe</p><button>Cross frame button</button>`))
 	}))
+	// The other site is another site: localhost, where main is 127.0.0.1. Chrome puts
+	// its frames in another process.
+	s.other.URL = strings.Replace(s.other.URL, "127.0.0.1", "localhost", 1)
 	s.main = httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(s.main.Close)
 	t.Cleanup(s.other.Close)

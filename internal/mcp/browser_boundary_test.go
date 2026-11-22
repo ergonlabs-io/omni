@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"html"
 	"io"
 	"net/http"
 	"testing"
@@ -16,6 +17,11 @@ func boundarySite(t *testing.T) *mockSite {
 		if r.URL.Path == "/pw" {
 			w.Header().Set("Content-Type", "text/html")
 			io.WriteString(w, page("Other password", `<input type="password" value="hunter2-other" style="width:280px;height:80px">`))
+			return
+		}
+		if r.URL.Path == "/say" {
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Say", `<p>`+html.EscapeString(r.URL.Query().Get("t"))+`</p>`))
 			return
 		}
 		otherBase.ServeHTTP(w, r)
@@ -83,6 +89,17 @@ Element.prototype.querySelectorAll = () => [];</script>`))
 			// see says when omni looks.
 			w.Header().Set("Content-Type", "text/html")
 			io.WriteString(w, page("Late", `<p>Late.</p><script>setTimeout(() => { const i = document.createElement('input'); i.type = 'password'; i.value = 'hunter2-late'; i.style.cssText = 'position:absolute;left:20px;top:20px;width:240px;height:80px'; document.body.append(i); }, 40)</script>`))
+		case "/cross-ok":
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Cross ok", `<p>Frame below.</p><iframe src="`+s.other.URL+`/inner" style="position:absolute;left:20px;top:60px;width:300px;height:100px;border:0"></iframe>`))
+		case "/push":
+			// A page that changes its address without leaving the document, all the time.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Push", `<main><h1>Pushing</h1><p>Still the same page.</p></main><script>let n = 0; setInterval(() => history.pushState({}, '', '#t' + (++n)), 10)</script>`))
+		case "/renav":
+			// A page that keeps loading a new document.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Renav", `<main><h1>Again</h1><p>Another document.</p></main><script>setTimeout(() => location.reload(), 30)</script>`))
 		case "/cross-pw":
 			// A password in a frame of another site: another process, which omni looks
 			// into through a session of its own.

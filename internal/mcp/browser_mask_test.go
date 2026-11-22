@@ -57,6 +57,12 @@ func TestAPlainPageStillGetsAScreenshot(t *testing.T) {
 	if _, ok := tools.LoadImage(root, res.Images[0]); !ok {
 		t.Fatal("the picture isn't there")
 	}
+	// A frame of another site (another process) with nothing secret in it still
+	// captures: omni looked into it and found nothing.
+	l.text("browser_navigate", map[string]any{"url": site.url("/cross-ok")})
+	if res := l.browse("browser_screenshot", map[string]any{}); len(res.Images) != 1 {
+		t.Fatalf("a harmless cross-site frame: %s", res.Output)
+	}
 }
 
 // BR-46: once text was typed on an origin, by the agent or by the person, that
@@ -87,4 +93,53 @@ func TestScreenshotsAreRefusedOnceTextWasTypedOnTheOrigin(t *testing.T) {
 	if len(res.Images) != 0 || !strings.Contains(string(res.Output), "typed") {
 		t.Errorf("a screenshot after the person typed: %s", res.Output)
 	}
+}
+
+// BR-46: text typed anywhere is refused where it shows up on another site, and a hold
+// with no field change and no key still counts for every page that was open.
+func TestScreenshotsAreRefusedWhereTypedTextShowsUp(t *testing.T) {
+	site := boundarySite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.text("browser_navigate", map[string]any{"url": site.url("/plain")})
+	read := l.text("browser_read", map[string]any{})
+	l.text("browser_type", map[string]any{"ref": ref(t, read, "textbox", "Search"), "text": "zebra-stripes"})
+	l.text("browser_navigate", map[string]any{"url": site.other.URL + "/say?t=zebra-stripes"})
+	res := l.browse("browser_screenshot", map[string]any{})
+	if len(res.Images) != 0 || !strings.Contains(string(res.Output), "typed") {
+		t.Errorf("typed text on another site: %s", res.Output)
+	}
+
+	l2 := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	v, err := l2.launcher.View(browserName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	l2.text("browser_navigate", map[string]any{"url": site.url("/plain")})
+	paneDo(t, v, map[string]any{"op": "hold", "on": true})
+	paneDo(t, v, map[string]any{"op": "hold", "on": false})
+	res = l2.browse("browser_screenshot", map[string]any{})
+	if len(res.Images) != 0 || !strings.Contains(string(res.Output), "typed") {
+		t.Errorf("a screenshot after a hold: %s", res.Output)
+	}
+}
+
+// BR-42 (L2, N8): a page that changes its address without a new document doesn't make
+// reads fail, and one that loads a new document still does.
+func TestOnlyANewDocumentMakesAReadFail(t *testing.T) {
+	site := boundarySite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.text("browser_navigate", map[string]any{"url": site.url("/push")})
+	for i := 0; i < 8; i++ {
+		if out := l.text("browser_read", map[string]any{}); !strings.Contains(out, "Pushing") {
+			t.Fatalf("read %d of a page that pushes state: %s", i, out)
+		}
+	}
+	l.text("browser_navigate", map[string]any{"url": site.url("/renav")})
+	for i := 0; i < 60; i++ {
+		if out := l.text("browser_read", map[string]any{}); strings.Contains(out, "changed while") {
+			return
+		}
+	}
+	t.Error("a page that keeps loading new documents never made a read fail")
 }

@@ -88,16 +88,14 @@ func TestTheAgentIsToldWhenItsTabClosesAndAnotherTakesOver(t *testing.T) {
 	}
 	defer v.Close()
 	l.text("browser_navigate", map[string]any{"url": site.url("/plain")})
-	read := l.text("browser_read", map[string]any{})
-	search := ref(t, read, "textbox", "Search")
-	first, err := paneDo(t, v, map[string]any{"op": "tabs"})
-	if err != nil || len(first.Tabs) != 1 {
-		t.Fatalf("tabs: %+v %v", first, err)
-	}
-	tabs, err := paneDo(t, v, map[string]any{"op": "open", "url": site.url("/list")})
+	l.text("browser_read", map[string]any{})
+	tabs, err := paneDo(t, v, map[string]any{"op": "open", "url": site.url("/plain")})
 	if err != nil || len(tabs.Tabs) != 2 {
 		t.Fatalf("open: %+v %v", tabs, err)
 	}
+	// The agent reads the second tab, so its refs are that tab's, then that tab closes.
+	read := l.text("browser_read", map[string]any{})
+	search := ref(t, read, "textbox", "Search")
 	for _, tab := range tabs.Tabs {
 		if tab.Active {
 			if _, err := paneDo(t, v, map[string]any{"op": "close", "tab": tab.ID}); err != nil {
@@ -105,12 +103,13 @@ func TestTheAgentIsToldWhenItsTabClosesAndAnotherTakesOver(t *testing.T) {
 			}
 		}
 	}
-	out := l.text("browser_type", map[string]any{"ref": search, "text": "x"})
-	if !strings.Contains(out, "Read it again") && !strings.Contains(out, "read the page again") {
-		t.Errorf("an old ref still works: %s", out)
+	// Its ref is the closed tab's: on the first tab, which has no read of its own now,
+	// it must not work.
+	if out := l.text("browser_type", map[string]any{"ref": search, "text": "x"}); !strings.Contains(out, "Read it again") {
+		t.Errorf("a closed tab's ref still works: %s", out)
 	}
 	if out := l.text("browser_read", map[string]any{}); !strings.Contains(out, "The tab you were on closed") {
-		t.Errorf("not told, and no page: %s", out)
+		t.Errorf("not told: %s", out)
 	}
 }
 
