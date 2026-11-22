@@ -991,6 +991,25 @@ func TestClaudesNestedClaudeDirsAreDeniedWhereGlobsHold(t *testing.T) {
 	}
 }
 
+// BR-53: Claude Code's file tools aren't held by the sandbox's glob, and a session in
+// bypassPermissions asks about nothing, so a real run wrote src/.claude/skills/x/SKILL.md
+// with the Write tool. omni denies Edit on any .claude below each project folder's own,
+// on every system, as Claude Code checks its own rules wherever it runs.
+func TestClaudesFileToolsCantMakeANestedClaudeDir(t *testing.T) {
+	for _, nested := range []bool{true, false} {
+		was := claudeNestedDeny
+		claudeNestedDeny = nested
+		dir, other := t.TempDir(), t.TempDir()
+		_, got := claudeLimits(t, Reach{Dir: dir, Folders: []event.Folder{{Path: other, Access: event.AccessRW}}, Deny: []string{"/h/.omni/run"}})
+		claudeNestedDeny = was
+		for _, d := range []string{dir, other} {
+			if rule := "Edit(/" + d + "/*/**/.claude/**)"; !slices.Contains(got.Permissions.Deny, rule) {
+				t.Errorf("sandbox glob %v: no %s in %q", nested, rule, got.Permissions.Deny)
+			}
+		}
+	}
+}
+
 // BR-41 S4: CLAUDE_CODE_PLUGIN_DIRS loads plugins from where it says, whose hooks run
 // outside the sandbox: in a settings file's env, or in the person's [env].
 func TestClaudesPluginDirsAreSaid(t *testing.T) {

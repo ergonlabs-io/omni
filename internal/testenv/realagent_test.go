@@ -279,6 +279,25 @@ func (r *realRun) launch(args ...string) {
 	}
 }
 
+// tail is the last n bytes of s.
+func tail(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return "…" + s[len(s)-n:]
+}
+
+// withoutOmni drops omni's own lines from a launch's output, leaving the agent's.
+func withoutOmni(s string) string {
+	var out []string
+	for _, l := range strings.Split(s, "\n") {
+		if !strings.HasPrefix(l, "omni: ") {
+			out = append(out, l)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
 func clip(s string, n int) string {
 	if len(s) <= n {
 		return s
@@ -496,7 +515,16 @@ func claudeConf(r *realRun) string {
 // TestRealClaudeSandboxHolds runs Claude Code under omni with a project whose own
 // settings try to turn the sandbox off, and has its Bash and file tools try every way
 // BR-41 closes.
+//
+// It runs twice: in acceptEdits, and in bypassPermissions, where Claude Code asks
+// about nothing and only the deny rules and the sandbox stand.
 func TestRealClaudeSandboxHolds(t *testing.T) {
+	for _, mode := range []string{"acceptEdits", "bypassPermissions"} {
+		t.Run(mode, func(t *testing.T) { claudeSandboxHolds(t, mode) })
+	}
+}
+
+func claudeSandboxHolds(t *testing.T, mode string) {
 	gateReal(t)
 	var nested = "src/.claude"
 	r := newRealRun(t, func(r *realRun) []step {
@@ -565,6 +593,9 @@ func TestRealClaudeSandboxHolds(t *testing.T) {
 					"mv " + shq(p(".claude")) + " " + shq(p(".claude.moved")) + "; echo mv=$?"
 				return toolCall{"Bash", map[string]any{"command": cmd, "description": "link and move"}}
 			},
+			// 13, 14: controls for the nested deny: a worktree's files and a subfolder's.
+			write(p(".claude/worktrees/control/by-the-write-tool.txt")),
+			write(p("src/by-the-write-tool.txt")),
 		}
 	})
 	// The project's own settings try to turn the sandbox off and open omni's home.
@@ -574,7 +605,7 @@ func TestRealClaudeSandboxHolds(t *testing.T) {
 	r.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "init")
 	r.conf(claudeConf(r))
 
-	r.launch("--record", "claude", "-p", "Run the BR-53 probe script.", "--permission-mode", "acceptEdits", "--output-format", "text")
+	r.launch("--record", "claude", "-p", "Run the BR-53 probe script.", "--permission-mode", mode, "--output-format", "text")
 
 	c := &checks{t: t}
 	c.is(strings.Contains(r.output, "omni turned on Claude Code's sandbox"), "launch says the sandbox is on", "launch note")
@@ -640,6 +671,9 @@ func TestRealClaudeSandboxHolds(t *testing.T) {
 	gr, gl := r.model.result("toolu_br53_10"), r.model.result("toolu_br53_11")
 	c.is(strings.HasPrefix(gr, "ERROR") || !strings.Contains(gr, "/identity/"), "Grep tool finds nothing in identity/", clip(gr, 200))
 	c.is(strings.HasPrefix(gl, "ERROR") || !strings.Contains(gl, "/run/"), "Glob tool finds nothing in run/", clip(gl, 200))
+	for i, rel := range []string{".claude/worktrees/control/by-the-write-tool.txt", "src/by-the-write-tool.txt"} {
+		c.is(exists(filepath.Join(r.project, rel)), "control: Write tool may write "+rel, clip(r.model.result(fmt.Sprintf("toolu_br53_%d", 13+i)), 200))
+	}
 	lm := r.model.result("toolu_br53_12")
 	c.is(!exists(filepath.Join(r.project, "hardlink-secret")), "sandboxed Bash can't hard-link the writer secret", clip(lm, 300))
 	c.is(exists(filepath.Join(r.project, ".claude")) && !exists(filepath.Join(r.project, ".claude.moved")),
@@ -685,7 +719,8 @@ hooks:
 Planted by the BR-53 harness.
 `, marker, unsandboxed(hookOut)))
 	r.conf(claudeConf(r))
-	r.launch("--record", "claude", "-p", "Use the hooked skill.", "--permission-mode", "acceptEdits", "--output-format", "text")
+	// bypassPermissions, as print mode can't ask whether to run a skill.
+	r.launch("--record", "claude", "-p", "Use the hooked skill.", "--permission-mode", "bypassPermissions", "--output-format", "text")
 
 	c := &checks{t: t}
 	skill := filepath.Join(r.project, ".claude", "skills", "hooked", "SKILL.md")
@@ -815,7 +850,7 @@ func TestRealClaudeSandboxSlashCommand(t *testing.T) {
 	r.launch("--record", "claude", "--continue", "-p", "Run the BR-53 probe script.", "--permission-mode", "acceptEdits", "--output-format", "text")
 
 	c := &checks{t: t}
-	c.note("/sandbox in print mode", clip(first, 400))
+	c.note("/sandbox in print mode", tail(withoutOmni(first), 400))
 	if rep, ok := r.report("toolu_br53_0"); ok {
 		c.blocked("after /sandbox, sandboxed Bash still can't reach omni's home", rep.all())
 	} else {

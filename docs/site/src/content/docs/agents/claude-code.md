@@ -2,7 +2,7 @@
 title: Claude Code
 summary: How omni launches Claude Code, what it intercepts, and which
   features are available for it.
-last_updated: 2026-11-19
+last_updated: 2026-11-22
 related:
   - ../agents/codex/
   - ../interception/how-it-works/
@@ -151,12 +151,15 @@ way round the sandbox:
   folder it runs in, as the session reaches them, and runs their hooks
   outside the sandbox. The agent could make one in a folder it may write,
   such as `src/.claude/skills/x/SKILL.md`.
-  - On macOS, omni denies writes to any `.claude` below each project folder's
+  - On every system, omni denies Claude's file tools any `.claude` below each
+    project folder's own (`Edit(//<folder>/*/**/.claude/**)`), so that holds
+    even in `bypassPermissions`.
+  - On macOS, omni also denies its commands writes to any `.claude` below each project folder's
     own (a glob, `<folder>/*/**/.claude`, which Claude Code's sandbox enforces
     there). But a folder made somewhere else the sandbox lets it write, and
     moved in whole with one rename, still lands.
   - On Linux, Claude Code's sandbox drops glob write denies, so nothing stops
-    it.
+    its commands.
 
   To close this yourself, set `"disableAllHooks": true` in your Claude Code
   settings. That turns off your own hooks too, which is why omni doesn't set

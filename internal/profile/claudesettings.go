@@ -216,6 +216,12 @@ func claudeOwnPaths(r Reach) claudeOwn {
 		}
 	}
 	for _, dir := range claudeProjectDirs(r) {
+		// The file tools are held by Claude Code's own rules, on every system, and the
+		// sandbox's glob doesn't reach them: without this, a session that asks about
+		// nothing (bypassPermissions) writes src/.claude/skills/x/SKILL.md (BR-53).
+		for _, p := range both(dir) {
+			o.edit = append(o.edit, "Edit(/"+p+"/*/**/.claude/**)")
+		}
 		if claudeNestedDeny {
 			// Any .claude below the folder's own, which is where Claude Code finds skills
 			// as the session goes: the directory itself, so it can't be made and filled.

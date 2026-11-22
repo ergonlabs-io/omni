@@ -67,6 +67,10 @@ func (m *scriptedModel) record(r *http.Request, body []byte, note string) {
 	m.calls++
 	entry := map[string]any{"method": r.Method, "host": r.Host, "path": r.URL.Path, "note": note, "bytes": len(body),
 		"remote": r.RemoteAddr, "ua": r.Header.Get("User-Agent")}
+	if json.Valid(body) {
+		// Only fake keys travel, and in headers, which aren't kept.
+		entry["body"] = json.RawMessage(body)
+	}
 	line, _ := json.Marshal(entry)
 	m.log.Write(append(line, '\n'))
 }
