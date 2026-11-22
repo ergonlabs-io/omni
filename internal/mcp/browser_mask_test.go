@@ -1,103 +1,90 @@
 package mcp
 
 import (
-	"bytes"
-	"image/png"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
-// pixel is the colour of one point of a screenshot, as 0 to 255.
-func pixel(t *testing.T, data []byte, x, y int) [3]int {
+// noShot is the agent's text when a screenshot was refused, and fails the test if a
+// picture came back.
+func noShot(t *testing.T, l *live, path string) string {
 	t.Helper()
-	img, err := png.Decode(bytes.NewReader(data))
+	l.text("browser_navigate", map[string]any{"url": l.site.url(path)})
+	if path == "/late" {
+		time.Sleep(500 * time.Millisecond)
+	}
+	res := l.browse("browser_screenshot", map[string]any{})
+	if len(res.Images) != 0 {
+		t.Fatalf("%s: a picture was shown", path)
+	}
+	out := string(res.Output)
+	if !strings.Contains(out, "No screenshot was taken") || !strings.Contains(out, "browser_read") {
+		t.Fatalf("%s: %s", path, out)
+	}
+	if strings.Contains(out, "hunter2") || strings.Contains(out, "4111") {
+		t.Errorf("%s: the refusal shows a value: %s", path, out)
+	}
+	return out
+}
+
+// BR-46: a page with a password, card or code field gets no screenshot: in the open,
+// in a closed shadow root, in a frame of its own origin, in a frame of another site
+// (another process), and whatever the page does to hide it or confuse omni's own
+// marks. The refusal says why and never what the field holds.
+func TestScreenshotsAreRefusedOnPagesWithSecretFields(t *testing.T) {
+	site := boundarySite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	for _, path := range []string{"/mask-open", "/mask-closed", "/mask-frames", "/cross-pw", "/mask-throw", "/mask-strip", "/mask-glass", "/mask-override", "/late"} {
+		noShot(t, l, path)
+	}
+}
+
+// BR-46: a plain page still gets its screenshot, as a JPEG.
+func TestAPlainPageStillGetsAScreenshot(t *testing.T) {
+	site := boundarySite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	root := t.TempDir()
+	l.env.Images = &tools.ImageStore{Root: root, Session: "s"}
+	l.text("browser_navigate", map[string]any{"url": site.url("/plain")})
+	res := l.browse("browser_screenshot", map[string]any{})
+	if len(res.Images) != 1 || res.Images[0].MediaType != "image/jpeg" {
+		t.Fatalf("no picture: %s", res.Output)
+	}
+	if _, ok := tools.LoadImage(root, res.Images[0]); !ok {
+		t.Fatal("the picture isn't there")
+	}
+}
+
+// BR-46: once text was typed on an origin, by the agent or by the person, that
+// origin's pages get no screenshot for the rest of the session, whatever they show.
+func TestScreenshotsAreRefusedOnceTextWasTypedOnTheOrigin(t *testing.T) {
+	site := boundarySite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.text("browser_navigate", map[string]any{"url": site.url("/plain")})
+	read := l.text("browser_read", map[string]any{})
+	l.text("browser_type", map[string]any{"ref": ref(t, read, "textbox", "Search"), "text": "some words"})
+	if out := noShot(t, l, "/plain"); !strings.Contains(out, "typed") {
+		t.Errorf("the refusal doesn't say why: %s", out)
+	}
+
+	// The person's typing counts the same, on another origin than the agent's.
+	l2 := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	v, err := l2.launcher.View(browserName)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, g, b, _ := img.At(x, y).RGBA()
-	return [3]int{int(r >> 8), int(g >> 8), int(b >> 8)}
-}
-
-// BR-46: a password field is blacked out wherever it is a page's own: in the open and
-// inside a closed shadow root.
-func TestScreenshotsBlackOutPasswordFieldsInOpenAndClosedShadowRoots(t *testing.T) {
-	site := boundarySite(t)
-	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
-	root := t.TempDir()
-	l.env.Images = &tools.ImageStore{Root: root, Session: "s"}
-	for _, path := range []string{"/mask-open", "/mask-closed"} {
-		l.text("browser_navigate", map[string]any{"url": site.url(path)})
-		res := l.browse("browser_screenshot", map[string]any{})
-		if len(res.Images) != 1 {
-			t.Fatalf("%s: %s", path, res.Output)
-		}
-		data, ok := tools.LoadImage(root, res.Images[0])
-		if !ok {
-			t.Fatalf("%s: the picture isn't there", path)
-		}
-		if c := pixel(t, data, 140, 60); c[0] > 80 || c[1] > 80 || c[2] > 80 {
-			t.Errorf("%s: the field shows as %v", path, c)
-		}
-		if c := pixel(t, data, 500, 300); c[0] < 200 {
-			t.Errorf("%s: the page is blacked out where there is nothing: %v", path, c)
-		}
-	}
-}
-
-// shot takes a screenshot of path and returns its pixels' reader.
-func shot(t *testing.T, l *live, root, path string) []byte {
-	t.Helper()
-	l.text("browser_navigate", map[string]any{"url": l.site.url(path)})
-	res := l.browse("browser_screenshot", map[string]any{})
-	if len(res.Images) != 1 || res.Images[0].MediaType != "image/png" {
-		t.Fatalf("%s: %s", path, res.Output)
-	}
-	data, ok := tools.LoadImage(root, res.Images[0])
-	if !ok {
-		t.Fatalf("%s: the picture isn't there", path)
-	}
-	return data
-}
-
-func dark(c [3]int) bool { return c[0] < 60 && c[1] < 60 && c[2] < 60 }
-
-// BR-46: nothing the page does can unmask a field. Each page below tries something
-// against a mask: a throwing setAttribute, a MutationObserver taking marks off, a
-// stylesheet and observer removing Playwright's overlay, and overridden DOM methods.
-func TestAPageCantUnmaskAScreenshot(t *testing.T) {
-	site := boundarySite(t)
-	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
-	root := t.TempDir()
-	l.env.Images = &tools.ImageStore{Root: root, Session: "s"}
-	for _, path := range []string{"/mask-throw", "/mask-strip", "/mask-glass", "/mask-override"} {
-		data := shot(t, l, root, path)
-		for _, at := range [][2]int{{30, 30}, {140, 60}, {250, 90}} {
-			if c := pixel(t, data, at[0], at[1]); !dark(c) {
-				t.Errorf("%s: the field shows as %v at %v", path, c, at)
-			}
-		}
-		if c := pixel(t, data, 500, 300); c[0] < 200 {
-			t.Errorf("%s: blacked out where there is nothing: %v", path, c)
-		}
-	}
-}
-
-// BR-46: a field in a frame of the page's own origin is blacked out, and a frame omni
-// can't look into is blacked out whole.
-func TestScreenshotsBlackOutFramesTheyCantCheck(t *testing.T) {
-	site := boundarySite(t)
-	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
-	root := t.TempDir()
-	l.env.Images = &tools.ImageStore{Root: root, Session: "s"}
-	data := shot(t, l, root, "/mask-frames")
-	for name, at := range map[string][2]int{"own-origin field": {400, 190}, "other site's frame": {100, 280}} {
-		if c := pixel(t, data, at[0], at[1]); !dark(c) {
-			t.Errorf("%s shows as %v", name, c)
-		}
-	}
-	if c := pixel(t, data, 700, 500); c[0] < 200 {
-		t.Errorf("blacked out where there is nothing: %v", c)
+	defer v.Close()
+	l2.text("browser_navigate", map[string]any{"url": site.other.URL + "/inner"})
+	paneDo(t, v, map[string]any{"op": "hold", "on": true})
+	paneDo(t, v, map[string]any{"op": "input", "events": []map[string]any{{"type": "text", "text": "private words"}}})
+	paneDo(t, v, map[string]any{"op": "hold", "on": false})
+	l2.text("browser_navigate", map[string]any{"url": site.other.URL + "/inner"})
+	res := l2.browse("browser_screenshot", map[string]any{})
+	if len(res.Images) != 0 || !strings.Contains(string(res.Output), "typed") {
+		t.Errorf("a screenshot after the person typed: %s", res.Output)
 	}
 }

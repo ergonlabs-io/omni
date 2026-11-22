@@ -190,7 +190,7 @@ func TestAPersonSignsInAndTheAgentNeverSeesWhatTheyTyped(t *testing.T) {
 	if out := back.text("browser_find", map[string]any{"text": "alice"}); strings.Contains(out, user) {
 		t.Fatalf("a find showed what the person typed: %s", out)
 	}
-	if out := back.text("browser_screenshot", map[string]any{}); !strings.Contains(out, "what the person typed") {
+	if out := back.text("browser_screenshot", map[string]any{}); !strings.Contains(out, "No screenshot was taken") {
 		t.Fatalf("screenshot: %.300s", out)
 	}
 	for _, b := range []*bench{l.bench, back.bench} {

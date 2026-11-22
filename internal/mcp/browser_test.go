@@ -928,9 +928,9 @@ func TestReadsAreBoundedAndScreenshotsStayOutOfTheSession(t *testing.T) {
 	if out := l.text("browser_find", map[string]any{"text": "View"}); !strings.Contains(out, "more not shown") {
 		t.Errorf("find: %s", out)
 	}
-	l.text("browser_navigate", map[string]any{"url": site.url("/form")})
+	l.text("browser_navigate", map[string]any{"url": site.url("/article")})
 	res := l.browse("browser_screenshot", map[string]any{})
-	if len(res.Images) != 1 || res.Images[0].MediaType != "image/png" {
+	if len(res.Images) != 1 || res.Images[0].MediaType != "image/jpeg" {
 		t.Fatalf("%s %+v", res.Output, res.Images)
 	}
 	l.env.Images = nil

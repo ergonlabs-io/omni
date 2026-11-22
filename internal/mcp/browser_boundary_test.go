@@ -11,6 +11,15 @@ import (
 func boundarySite(t *testing.T) *mockSite {
 	t.Helper()
 	s := newMockSite(t)
+	otherBase := s.other.Config.Handler
+	s.other.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/pw" {
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Other password", `<input type="password" value="hunter2-other" style="width:280px;height:80px">`))
+			return
+		}
+		otherBase.ServeHTTP(w, r)
+	})
 	s.main.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/blob":
@@ -64,6 +73,21 @@ Element.prototype.querySelectorAll = () => [];</script>`))
 		case "/popup-auto":
 			w.Header().Set("Content-Type", "text/html")
 			io.WriteString(w, page("Auto", `<main><p>Auto.</p></main><script>setTimeout(() => window.open('`+s.other.URL+`/inner'), 0)</script>`))
+		case "/plain":
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Plain", `<main><h1>Plain page</h1><label>Search <input name="q" aria-label="Search"></label></main>`))
+		case "/late":
+			// A page that adds a password field a moment after it loads. The test waits for
+			// it, so the look before the picture finds it. The look after the picture, for a
+			// field that appears in between, has no deterministic test: nothing a page can
+			// see says when omni looks.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Late", `<p>Late.</p><script>setTimeout(() => { const i = document.createElement('input'); i.type = 'password'; i.value = 'hunter2-late'; i.style.cssText = 'position:absolute;left:20px;top:20px;width:240px;height:80px'; document.body.append(i); }, 40)</script>`))
+		case "/cross-pw":
+			// A password in a frame of another site: another process, which omni looks
+			// into through a session of its own.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Cross password", `<p>Frame below.</p><iframe src="`+s.other.URL+`/pw" style="position:absolute;left:20px;top:60px;width:300px;height:100px;border:0"></iframe>`))
 		default:
 			s.serve(w, r)
 			return

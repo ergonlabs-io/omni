@@ -33,22 +33,85 @@ func TestAPopupDoesNotBecomeTheAgentsPage(t *testing.T) {
 	}
 }
 
-// BR-45: a page that opens a popup and closes its own tab in one handler doesn't hand
-// the popup to the agent. The agent is told the page closed and has no page.
-func TestAPageThatClosesItselfDoesNotHandOverItsPopup(t *testing.T) {
+// BR-45: when the agent's tab closes and the only other tab is one a page opened, the
+// agent doesn't get it. The pane's close runs the same choice as a tab closing itself.
+func TestAClosedTabDoesNotHandOverAPopup(t *testing.T) {
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
-	l.text("browser_navigate", map[string]any{"url": site.url("/popup-close")})
-	read := l.text("browser_read", map[string]any{})
-	out := l.text("browser_click", map[string]any{"ref": ref(t, read, "button", "Accept")})
-	if strings.Contains(out, site.other.URL) && strings.Contains(out, "Now at") {
-		t.Fatalf("the popup became the agent's page: %s", out)
+	v, err := l.launcher.View(browserName)
+	if err != nil {
+		t.Fatal(err)
 	}
-	time.Sleep(time.Second)
-	if out := l.text("browser_read", map[string]any{}); strings.Contains(out, "from "+site.other.URL) || strings.Contains(out, "Cross frame button") || strings.Contains(out, "MARK-cross-origin-iframe") {
+	defer v.Close()
+	l.text("browser_navigate", map[string]any{"url": site.url("/popup")})
+	read := l.text("browser_read", map[string]any{})
+	l.text("browser_click", map[string]any{"ref": ref(t, read, "button", "Open it")})
+	var agent, stranger int
+	for deadline := time.Now().Add(5 * time.Second); stranger == 0 && time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		tabs, err := paneDo(t, v, map[string]any{"op": "tabs"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tab := range tabs.Tabs {
+			if tab.Active && tab.Agent {
+				agent = tab.ID
+			} else if strings.HasPrefix(tab.URL, site.other.URL) {
+				stranger = tab.ID
+			}
+		}
+	}
+	if agent == 0 || stranger == 0 {
+		t.Fatalf("no popup tab to test with: agent %d, popup %d", agent, stranger)
+	}
+	tabs, err := paneDo(t, v, map[string]any{"op": "close", "tab": agent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tab := range tabs.Tabs {
+		if tab.Active && tab.Agent && strings.HasPrefix(tab.URL, site.other.URL) {
+			t.Fatalf("the popup became the agent's tab: %+v", tabs)
+		}
+	}
+	if out := l.text("browser_read", map[string]any{}); strings.Contains(out, "from "+site.other.URL) {
 		t.Fatalf("the agent reads the popup: %s", out)
 	}
-	t.Logf("click: %s", out)
+}
+
+// BR-45 (N9): when the agent's tab closes and another of its own takes over, it is
+// told, and its refs from the closed tab are gone.
+func TestTheAgentIsToldWhenItsTabClosesAndAnotherTakesOver(t *testing.T) {
+	site := boundarySite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	v, err := l.launcher.View(browserName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	l.text("browser_navigate", map[string]any{"url": site.url("/plain")})
+	read := l.text("browser_read", map[string]any{})
+	search := ref(t, read, "textbox", "Search")
+	first, err := paneDo(t, v, map[string]any{"op": "tabs"})
+	if err != nil || len(first.Tabs) != 1 {
+		t.Fatalf("tabs: %+v %v", first, err)
+	}
+	tabs, err := paneDo(t, v, map[string]any{"op": "open", "url": site.url("/list")})
+	if err != nil || len(tabs.Tabs) != 2 {
+		t.Fatalf("open: %+v %v", tabs, err)
+	}
+	for _, tab := range tabs.Tabs {
+		if tab.Active {
+			if _, err := paneDo(t, v, map[string]any{"op": "close", "tab": tab.ID}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	out := l.text("browser_type", map[string]any{"ref": search, "text": "x"})
+	if !strings.Contains(out, "Read it again") && !strings.Contains(out, "read the page again") {
+		t.Errorf("an old ref still works: %s", out)
+	}
+	if out := l.text("browser_read", map[string]any{}); !strings.Contains(out, "The tab you were on closed") {
+		t.Errorf("not told, and no page: %s", out)
+	}
 }
 
 // BR-45 (L3): popup blocking is on, so a page can't open a window without a click.
