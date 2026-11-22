@@ -153,7 +153,11 @@ way round the sandbox:
   such as `src/.claude/skills/x/SKILL.md`.
   - On every system, omni denies Claude's file tools any `.claude` below each
     project folder's own (`Edit(//<folder>/*/**/.claude/**)`), so that holds
-    even in `bypassPermissions`.
+    even in `bypassPermissions`. The cost: in a monorepo, Claude can't edit
+    `packages/x/.claude/…` (its `CLAUDE.md`, its settings) for you. A folder
+    that holds another of the session's folders, such as a session folder
+    above the one Claude runs in, gets no such deny, as it would take in that
+    folder's own `.claude`. The folder inside keeps its own.
   - On macOS, omni also denies its commands writes to any `.claude` below each project folder's
     own (a glob, `<folder>/*/**/.claude`, which Claude Code's sandbox enforces
     there). But a folder made somewhere else the sandbox lets it write, and

@@ -996,16 +996,53 @@ func TestClaudesNestedClaudeDirsAreDeniedWhereGlobsHold(t *testing.T) {
 // with the Write tool. omni denies Edit on any .claude below each project folder's own,
 // on every system, as Claude Code checks its own rules wherever it runs.
 func TestClaudesFileToolsCantMakeANestedClaudeDir(t *testing.T) {
+	was := claudeNestedDeny
+	t.Cleanup(func() { claudeNestedDeny = was })
 	for _, nested := range []bool{true, false} {
-		was := claudeNestedDeny
 		claudeNestedDeny = nested
 		dir, other := t.TempDir(), t.TempDir()
 		_, got := claudeLimits(t, Reach{Dir: dir, Folders: []event.Folder{{Path: other, Access: event.AccessRW}}, Deny: []string{"/h/.omni/run"}})
-		claudeNestedDeny = was
 		for _, d := range []string{dir, other} {
 			if rule := "Edit(/" + d + "/*/**/.claude/**)"; !slices.Contains(got.Permissions.Deny, rule) {
 				t.Errorf("sandbox glob %v: no %s in %q", nested, rule, got.Permissions.Deny)
 			}
+		}
+	}
+}
+
+// BR-53 review: a session folder above the folder Claude runs in would, with the nested
+// deny, take in that folder's own .claude, and inside a worktree under
+// <repo>/.claude/worktrees every file. So a folder that holds another project folder gets
+// no nested deny, from the file tools or the sandbox, and the one inside keeps its own.
+func TestANestedClaudeDenyLeavesAnInnerProjectsOwnClaudeAlone(t *testing.T) {
+	was := claudeNestedDeny
+	t.Cleanup(func() { claudeNestedDeny = was })
+	claudeNestedDeny = true
+	parent := t.TempDir()
+	for name, dir := range map[string]string{
+		"a project in a session folder":          filepath.Join(parent, "app"),
+		"a worktree in its repository's .claude": filepath.Join(parent, ".claude", "worktrees", "x"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_, got := claudeLimits(t, Reach{Dir: dir, Folders: []event.Folder{{Path: parent, Access: event.AccessRW}}, Deny: []string{"/h/.omni/run"}})
+		for _, rule := range got.Permissions.Deny {
+			if strings.HasPrefix(rule, "Edit(/"+parent+"/*/**/") {
+				t.Errorf("%s: %s denies %s's own .claude", name, rule, dir)
+			}
+		}
+		for _, glob := range got.Sandbox.Filesystem.DenyWrite {
+			if glob == filepath.Join(parent, "*", "**", ".claude") {
+				t.Errorf("%s: denyWrite %s takes in %s's own .claude", name, glob, dir)
+			}
+		}
+		if rule := "Edit(/" + dir + "/*/**/.claude/**)"; !slices.Contains(got.Permissions.Deny, rule) {
+			t.Errorf("%s: the inner folder lost its own nested deny %s: %q", name, rule, got.Permissions.Deny)
+		}
+		// The parent's own risky names stay denied.
+		if rule := "Edit(/" + filepath.Join(parent, ".claude", "skills") + "/**)"; !slices.Contains(got.Permissions.Deny, rule) {
+			t.Errorf("%s: no %s in %q", name, rule, got.Permissions.Deny)
 		}
 	}
 }

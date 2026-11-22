@@ -215,14 +215,23 @@ func claudeOwnPaths(r Reach) claudeOwn {
 			o.edit = append(o.edit, "Edit(/"+p+")")
 		}
 	}
-	for _, dir := range claudeProjectDirs(r) {
+	dirs := claudeProjectDirs(r)
+	for _, dir := range dirs {
+		// A folder that holds another project folder gets no nested deny: its glob would
+		// take in that folder's own .claude, worktrees and all, and a deny can't be
+		// approved past. A worktree under <repo>/.claude/worktrees/x with <repo> as a
+		// session folder would have nothing Claude could edit (BR-53 review). The folder
+		// inside keeps its own nested deny.
+		nested := !holdsAnother(dir, dirs)
 		// The file tools are held by Claude Code's own rules, on every system, and the
 		// sandbox's glob doesn't reach them: without this, a session that asks about
 		// nothing (bypassPermissions) writes src/.claude/skills/x/SKILL.md (BR-53).
 		for _, p := range both(dir) {
-			o.edit = append(o.edit, "Edit(/"+p+"/*/**/.claude/**)")
+			if nested {
+				o.edit = append(o.edit, "Edit(/"+p+"/*/**/.claude/**)")
+			}
 		}
-		if claudeNestedDeny {
+		if claudeNestedDeny && nested {
 			// Any .claude below the folder's own, which is where Claude Code finds skills
 			// as the session goes: the directory itself, so it can't be made and filled.
 			for _, p := range both(dir) {
@@ -236,6 +245,24 @@ func claudeOwnPaths(r Reach) claudeOwn {
 		}
 	}
 	return o
+}
+
+// holdsAnother says whether dir holds another of dirs below it, either spelled as
+// given or with links followed.
+func holdsAnother(dir string, dirs []string) bool {
+	for _, other := range dirs {
+		if other == dir {
+			continue
+		}
+		for _, d := range []string{dir, resolvePrefix(dir)} {
+			for _, o := range []string{other, resolvePrefix(other)} {
+				if within(o, d) && filepath.Clean(o) != filepath.Clean(d) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // maxSettingsFile bounds what is read of one of Claude Code's files, and maxStateFile

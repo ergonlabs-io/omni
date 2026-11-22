@@ -50,6 +50,10 @@ const (
 	agentLifetime = 300
 )
 
+// atExit is what Main does once the tests are done, such as removing what a tagged
+// test built.
+var atExit []func()
+
 var built struct {
 	once sync.Once
 	dir  string
@@ -61,6 +65,9 @@ var built struct {
 // testenv calls it from TestMain.
 func Main(m *testing.M) int {
 	code := m.Run()
+	for _, f := range atExit {
+		f()
+	}
 	if built.dir != "" {
 		_ = os.RemoveAll(built.dir)
 	}
