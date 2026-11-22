@@ -99,14 +99,27 @@ func TestScreenshotsAreRefusedOnceTextWasTypedOnTheOrigin(t *testing.T) {
 // with no field change and no key still counts for every page that was open.
 func TestScreenshotsAreRefusedWhereTypedTextShowsUp(t *testing.T) {
 	site := boundarySite(t)
+	// The person types a word through a hold on one site, and it shows up on another
+	// site, where nothing marks the site as typed on: the text itself is what refuses.
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	vp, err := l.launcher.View(browserName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vp.Close()
 	l.text("browser_navigate", map[string]any{"url": site.url("/plain")})
-	read := l.text("browser_read", map[string]any{})
-	l.text("browser_type", map[string]any{"ref": ref(t, read, "textbox", "Search"), "text": "zebra-stripes"})
-	l.text("browser_navigate", map[string]any{"url": site.other.URL + "/say?t=zebra-stripes"})
+	paneDo(t, vp, map[string]any{"op": "hold", "on": true})
+	paneDo(t, vp, map[string]any{"op": "input", "events": []map[string]any{{"type": "text", "text": "zebra-stripes"}}})
+	paneDo(t, vp, map[string]any{"op": "hold", "on": false})
+	l.text("browser_navigate", map[string]any{"url": strings.Replace(site.other.URL, "localhost", "say.localhost", 1) + "/say?t=zebra-stripes"})
 	res := l.browse("browser_screenshot", map[string]any{})
-	if len(res.Images) != 0 || !strings.Contains(string(res.Output), "typed") {
+	if len(res.Images) != 0 || !strings.Contains(string(res.Output), "is on the page") {
 		t.Errorf("typed text on another site: %s", res.Output)
+	}
+	// The same text in a script isn't drawn, and doesn't refuse.
+	l.text("browser_navigate", map[string]any{"url": strings.Replace(site.other.URL, "localhost", "script.localhost", 1) + "/script?t=zebra-stripes"})
+	if res := l.browse("browser_screenshot", map[string]any{}); len(res.Images) != 1 {
+		t.Errorf("typed text only in a script: %s", res.Output)
 	}
 
 	l2 := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)

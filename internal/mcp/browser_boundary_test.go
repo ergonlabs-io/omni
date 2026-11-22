@@ -24,6 +24,11 @@ func boundarySite(t *testing.T) *mockSite {
 			io.WriteString(w, page("Say", `<p>`+html.EscapeString(r.URL.Query().Get("t"))+`</p>`))
 			return
 		}
+		if r.URL.Path == "/script" {
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Script", `<p>Nothing here.</p><script>var t = '`+html.EscapeString(r.URL.Query().Get("t"))+`';</script>`))
+			return
+		}
 		otherBase.ServeHTTP(w, r)
 	})
 	s.main.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

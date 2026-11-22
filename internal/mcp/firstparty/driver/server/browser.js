@@ -2288,7 +2288,8 @@ async function holdOff() {
 
 // heard keeps the text of the person's own key events, to hide after hand-back.
 function heard(events) {
-  if (events.length) noteTyped(state.page);
+  const keys = events.filter((e) => e && (e.type === 'text' || e.type === 'keydown'));
+  if (keys.length) noteTyped(state.page, keys.some((e) => e.type === 'keydown' && e.key === 'Enter'));
   for (const e of events) {
     if (!e || typeof e !== 'object') continue;
     if (e.type === 'text') state.keys.push(...String(e.text || '').slice(0, 4096));
@@ -2496,10 +2497,12 @@ function noteSites(urls) {
 }
 
 // noteTyped is for when something was typed on a page: its frames' sites count, and so
-// do the sites the tab commits to in the next few seconds (a sign-in's redirect).
-function noteTyped(p) {
+// do the sites the tab is sent to in the next few seconds after a submit (a sign-in's
+// redirect). A navigation omni itself started (browser_navigate, the pane's) isn't one.
+function noteTyped(p, submit) {
   if (!p) return;
-  typedPages.set(p, Date.now());
+  // Only a submit (Enter, or submit: true) arms the window for the redirects after it.
+  if (submit) typedPages.set(p, Date.now());
   try {
     noteSites(p.frames().map((f) => f.url()));
   } catch {
@@ -2535,7 +2538,12 @@ async function look(session, typed) {
     if (n.inputValue) for (const v of n.inputValue.value) if (has(S[v])) said++;
     const entered = new Set(n.contentDocumentIndex ? n.contentDocumentIndex.index : []);
     for (let node = 0; node < n.nodeName.length; node++) {
-      if (n.nodeType[node] === 3 && has(S[n.nodeValue[node]])) said++;
+      if (n.nodeType[node] === 3 && has(S[n.nodeValue[node]])) {
+        // Text in a script or a style is never drawn.
+        const up = n.parentIndex ? n.parentIndex[node] : -1;
+        const parent = up >= 0 ? String(S[n.nodeName[up]] || '').toUpperCase() : '';
+        if (!['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(parent)) said++;
+      }
       if (n.nodeType[node] !== 1) continue;
       const name = String(S[n.nodeName[node]] || '').toUpperCase();
       if (name === 'FENCEDFRAME' || name === 'EMBED' || name === 'OBJECT') {
@@ -2819,6 +2827,7 @@ async function act(tool, args, p) {
   onWebPage(tool, pg);
   switch (tool) {
     case 'browser_navigate': {
+      typedPages.delete(pg);
       let status = 0;
       try {
         const res = await pg.goto(p.target, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT });
@@ -2872,7 +2881,7 @@ async function act(tool, args, p) {
     case 'browser_type': {
       const before = pg.url();
       const loc = pg.locator(`aria-ref=${args.ref}`);
-      noteTyped(pg);
+      noteTyped(pg, args.submit === true);
       try {
         await loc.fill(args.text, { timeout: ACTION_TIMEOUT });
         if (args.submit) await loc.press('Enter', { timeout: ACTION_TIMEOUT });
@@ -3094,7 +3103,7 @@ async function practiceAct(tool, args, p) {
       try {
         if (tool === 'browser_click') await loc.click({ timeout: ACTION_TIMEOUT });
         else if (tool === 'browser_type') {
-          noteTyped(pg);
+          noteTyped(pg, args.submit === true);
           await loc.fill(args.text, { timeout: ACTION_TIMEOUT });
           if (args.submit) await loc.press('Enter', { timeout: ACTION_TIMEOUT });
         } else if (tool === 'browser_select') await loc.selectOption({ label: args.option }, { timeout: ACTION_TIMEOUT });
@@ -3362,6 +3371,7 @@ async function pane(args, lease) {
         const url = checkURL(String(args.url || ''));
         adopt(lease);
         state.actor = 'person';
+        if (state.page) typedPages.delete(state.page);
         let p;
         if (op === 'open') {
           await browser();
