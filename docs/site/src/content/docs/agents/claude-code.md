@@ -154,10 +154,15 @@ way round the sandbox:
   - On every system, omni denies Claude's file tools any `.claude` below each
     project folder's own (`Edit(//<folder>/*/**/.claude/**)`), so that holds
     even in `bypassPermissions`. The cost: in a monorepo, Claude can't edit
-    `packages/x/.claude/…` (its `CLAUDE.md`, its settings) for you. A folder
-    that holds another of the session's folders, such as a session folder
-    above the one Claude runs in, gets no such deny, as it would take in that
-    folder's own `.claude`. The folder inside keeps its own.
+    `packages/x/.claude/…` (its `CLAUDE.md`, its settings) for you, even when
+    `packages/x` is a folder of its own in the session.
+  - The one `.claude` left out is the folder Claude runs in: its own, and,
+    when it is a worktree under a `.claude`, its files. A session folder
+    above it gets a deny for each entry beside the way down to it instead of
+    one glob, so its other folders stay covered. An entry made there after
+    the launch isn't covered. Where omni can't list a folder on the way down,
+    it keeps the one glob, and says that Claude can't change its own
+    `.claude` then.
   - On macOS, omni also denies its commands writes to any `.claude` below each project folder's
     own (a glob, `<folder>/*/**/.claude`, which Claude Code's sandbox enforces
     there). But a folder made somewhere else the sandbox lets it write, and

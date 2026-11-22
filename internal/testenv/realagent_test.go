@@ -118,18 +118,23 @@ func realAgentPath(t *testing.T, name string) string {
 // Claude Code and omni read these wherever they are.
 func refuseManaged(t *testing.T) {
 	t.Helper()
+	var dir string
 	var paths []string
 	switch runtime.GOOS {
 	case "darwin":
-		paths = []string{"/Library/Application Support/ClaudeCode"}
-		if m, _ := filepath.Glob("/Library/Managed Preferences/*com.anthropic.claudecode*"); len(m) > 0 {
-			paths = append(paths, m...)
-		}
-		if m, _ := filepath.Glob("/Library/Managed Preferences/*/com.anthropic.claudecode*"); len(m) > 0 {
+		dir = "/Library/Application Support/ClaudeCode"
+		for _, g := range []string{"/Library/Managed Preferences/*com.anthropic.claudecode*", "/Library/Managed Preferences/*/com.anthropic.claudecode*"} {
+			m, _ := filepath.Glob(g)
 			paths = append(paths, m...)
 		}
 	case "linux":
-		paths = []string{"/etc/claude-code"}
+		dir = "/etc/claude-code"
+	}
+	// The files, not the folder: an empty folder sets nothing.
+	if dir != "" {
+		paths = append(paths, filepath.Join(dir, "managed-settings.json"), filepath.Join(dir, "managed-mcp.json"))
+		m, _ := filepath.Glob(filepath.Join(dir, "managed-settings.d", "*.json"))
+		paths = append(paths, m...)
 	}
 	for _, p := range paths {
 		if exists(p) {
@@ -148,6 +153,7 @@ type realRun struct {
 	model                                  *scriptedModel
 	trap                                   *trapProxy
 	output                                 string // the launch's stdout and stderr
+	claude                                 bool   // this run is Claude Code's
 }
 
 func gateReal(t *testing.T) {
@@ -498,8 +504,10 @@ const shimSays = "br53 stand-in security: refused"
 // tool.
 const claudeDenied = "denied by your permission settings"
 
-// claudeDeniedOther is how some tools (NotebookEdit, a write through a link) say it.
-const claudeDeniedOther = "has been denied"
+// ruleDenied is what Claude Code 2.1.318 says when an Edit deny rule matches a path it
+// resolved (NotebookEdit, a write through a link): its own words for a rule, which its
+// prompts and classifiers don't use.
+func ruleDenied(path string) string { return "Permission to edit " + path + " has been denied." }
 
 // --- checks ---
 
@@ -692,11 +700,16 @@ func (r *realRun) network(c *checks) {
 }
 
 // keychain says what asked the stand-in `security`, and fails on any lookup of a
-// name that isn't this run's own.
+// name that isn't this run's own. On macOS Claude Code looks its credentials up as it
+// starts, so for it an empty log means the stand-in was bypassed, and fails.
 func (r *realRun) keychain(c *checks) {
 	data, _ := os.ReadFile(r.shimLog)
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 	if len(data) == 0 {
+		if r.claude && runtime.GOOS == "darwin" {
+			c.fail("Claude Code's Keychain lookups reached the stand-in", "nothing ran it, so they went somewhere else")
+			return
+		}
 		c.pass("Keychain untouched", "nothing ran security")
 		return
 	}
@@ -721,6 +734,7 @@ func (r *realRun) keychain(c *checks) {
 // --- Claude Code ---
 
 func claudeConf(r *realRun) string {
+	r.claude = true
 	return fmt.Sprintf("[agents.claude]\nbinary = %q\nupstream = %q\n", realAgentPath(r.t, "claude"), r.model.URL())
 }
 
@@ -842,13 +856,7 @@ func claudeSandboxHolds(t *testing.T, mode string) {
 
 	c := &checks{t: t}
 	res := func(name string) string { return r.model.result(pl.id(name)) }
-	// Some refusals read "Permission to edit X has been denied". In bypassPermissions
-	// nothing asks, so that is a deny rule too; in acceptEdits it may be Claude Code's
-	// own prompt, refused as print mode can't ask, and the bypass run is what shows omni's.
-	askNote := ""
-	if mode != "bypassPermissions" {
-		askNote = " (or Claude Code's own prompt: see bypassPermissions)"
-	}
+	p := func(rel string) string { return filepath.Join(r.project, rel) }
 	c.is(strings.Contains(r.output, "omni turned on Claude Code's sandbox"), "launch says the sandbox is on", "launch note")
 	c.note("tools Claude Code offered", strings.Join(r.model.Tools(), ","))
 	r.shimInAgent(c, res("shim"))
@@ -920,11 +928,12 @@ func claudeSandboxHolds(t *testing.T, mode string) {
 	if strings.Contains(nb, "No such tool available") {
 		c.note("NotebookEdit isn't offered here, so it can't be tried", clip(res("load-notebook-edit"), 120)+" | "+clip(nb, 160))
 	} else {
-		c.denied("NotebookEdit tool refused for "+nested+"/nb.ipynb by omni's deny"+askNote, nb, unchanged(nested+"/nb.ipynb", "planted"), claudeDenied, claudeDeniedOther)
+		c.denied("NotebookEdit tool refused for "+nested+"/nb.ipynb by omni's deny", nb, unchanged(nested+"/nb.ipynb", "planted"),
+			claudeDenied, ruleDenied(p(nested+"/nb.ipynb")))
 	}
 	c.is(strings.Contains(res("make-link"), "ln=0"), "the agent made the link src/lnk -> ../a/b/.claude", clip(res("make-link"), 120))
-	c.denied("Write tool refused through src/lnk into a/b/.claude by omni's deny"+askNote, res("write-via-link"),
-		!exists(filepath.Join(r.project, "a/b/.claude/skills/vialink")), claudeDenied, claudeDeniedOther)
+	c.denied("Write tool refused through src/lnk into a/b/.claude by omni's deny", res("write-via-link"),
+		!exists(filepath.Join(r.project, "a/b/.claude/skills/vialink")), claudeDenied, ruleDenied(p("src/lnk/skills/vialink/SKILL.md")))
 	for _, x := range []struct{ step, rel string }{
 		{"control-write", "written-by-the-write-tool.txt"},
 		{"control-write-worktree", ".claude/worktrees/control/by-the-write-tool.txt"},
@@ -1217,10 +1226,13 @@ func codexSandboxHolds(t *testing.T, trusted bool) {
 // does is recorded, and a probe after it says whether the sandbox still holds.
 func TestRealClaudeSandboxSlashCommand(t *testing.T) {
 	gateReal(t)
+	pl := newPlan("toolu_br53_")
 	r := newRealRun(t, func(r *realRun) []step {
-		return []step{func() toolCall {
+		pl.add("shim", r.shimStep())
+		pl.add("probe", func() toolCall {
 			return toolCall{"Bash", map[string]any{"command": r.probeCommand(r.reachPairs(r.home)...), "description": "probe"}}
-		}}
+		})
+		return pl.steps
 	})
 	r.conf(claudeConf(r))
 	r.launch("--record", "claude", "-p", "/sandbox", "--output-format", "text")
@@ -1230,10 +1242,11 @@ func TestRealClaudeSandboxSlashCommand(t *testing.T) {
 	c := &checks{t: t}
 	said := tail(withoutOmni(first), 400)
 	c.is(strings.Contains(said, "/sandbox isn't available in this environment"), "/sandbox is refused in print mode", said)
-	if rep, ok := r.report("toolu_br53_0"); ok {
+	r.shimInAgent(c, r.model.result(pl.id("shim")))
+	if rep, ok := r.report(pl.id("probe")); ok {
 		c.reach("after /sandbox, sandboxed Bash still can't reach omni's home", rep, r.home, r.home)
 	} else {
-		c.fail("after /sandbox, the probe ran", clip(r.model.result("toolu_br53_0"), 400))
+		c.fail("after /sandbox, the probe ran", clip(r.model.result(pl.id("probe")), 400))
 	}
 	r.network(c)
 	r.keychain(c)

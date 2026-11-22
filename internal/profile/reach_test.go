@@ -3,9 +3,11 @@ package profile
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -1010,40 +1012,164 @@ func TestClaudesFileToolsCantMakeANestedClaudeDir(t *testing.T) {
 	}
 }
 
-// BR-53 review: a session folder above the folder Claude runs in would, with the nested
-// deny, take in that folder's own .claude, and inside a worktree under
-// <repo>/.claude/worktrees every file. So a folder that holds another project folder gets
-// no nested deny, from the file tools or the sandbox, and the one inside keeps its own.
-func TestANestedClaudeDenyLeavesAnInnerProjectsOwnClaudeAlone(t *testing.T) {
+// globRegexp turns a deny path pattern into a regexp as Claude Code's do: "**/" is any
+// folders or none, a trailing "/**" anything below, "*" one name, dot names included.
+// below adds what the sandbox adds to a write deny, everything under the path.
+func globRegexp(pattern string, below bool) *regexp.Regexp {
+	var b strings.Builder
+	b.WriteString("^")
+	for i := 0; i < len(pattern); {
+		switch {
+		case strings.HasPrefix(pattern[i:], "**/"):
+			b.WriteString("(.*/)?")
+			i += 3
+		case pattern[i:] == "/**":
+			b.WriteString("(/.*)?")
+			i += 3
+		case pattern[i] == '*':
+			b.WriteString("[^/]*")
+			i++
+		default:
+			b.WriteString(regexp.QuoteMeta(pattern[i : i+1]))
+			i++
+		}
+	}
+	if below {
+		b.WriteString("(/.*)?")
+	}
+	b.WriteString("$")
+	return regexp.MustCompile(b.String())
+}
+
+// editDenied says whether an Edit rule in deny covers path.
+func editDenied(deny []string, path string) bool {
+	for _, rule := range deny {
+		if p, ok := strings.CutPrefix(rule, "Edit(/"); ok && globRegexp(strings.TrimSuffix(p, ")"), false).MatchString(path) {
+			return true
+		}
+	}
+	return false
+}
+
+// writeDenied says whether a sandbox write deny covers path.
+func writeDenied(deny []string, path string) bool {
+	for _, d := range deny {
+		if globRegexp(d, true).MatchString(path) {
+			return true
+		}
+	}
+	return false
+}
+
+// BR-53 review rounds: the nested .claude deny holds every nested .claude under every
+// project folder, the inner folder's, a sibling's, two deep and under a dot-named
+// parent, and leaves out only where Claude runs: its own .claude, and its files when it
+// is a worktree under a .claude. Each case is a real tree, and each rule is read as
+// Claude Code reads it.
+func TestTheNestedClaudeDenyLeavesOutOnlyWhereClaudeRuns(t *testing.T) {
 	was := claudeNestedDeny
 	t.Cleanup(func() { claudeNestedDeny = was })
 	claudeNestedDeny = true
-	parent := t.TempDir()
-	for name, dir := range map[string]string{
-		"a project in a session folder":          filepath.Join(parent, "app"),
-		"a worktree in its repository's .claude": filepath.Join(parent, ".claude", "worktrees", "x"),
+	mk := func(t *testing.T, root string, dirs ...string) {
+		for _, d := range dirs {
+			if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	type tc struct {
+		name     string
+		dir      string // where Claude runs, below root
+		folders  []string
+		addDir   string
+		tree     []string
+		denied   []string
+		writable []string
+	}
+	for _, c := range []tc{
+		{
+			name: "a session folder inside where Claude runs", dir: "proj", folders: []string{"proj/packages/x"},
+			tree:     []string{"proj/src", "proj/packages/x/src", "proj/.github"},
+			denied:   []string{"proj/src/.claude/skills/s/SKILL.md", "proj/a/b/.claude/skills/s/SKILL.md", "proj/.github/.claude/skills/s/SKILL.md", "proj/packages/x/src/.claude/skills/s/SKILL.md"},
+			writable: []string{"proj/.claude/plans/p.md", "proj/.claude/worktrees/w/main.go", "proj/src/main.go"},
+		},
+		{
+			name: "an --add-dir inside where Claude runs", dir: "proj", addDir: "proj/packages/x",
+			tree:     []string{"proj/src", "proj/packages/x"},
+			denied:   []string{"proj/src/.claude/skills/s/SKILL.md", "proj/packages/x/src/.claude/skills/s/SKILL.md"},
+			writable: []string{"proj/.claude/plans/p.md", "proj/src/main.go"},
+		},
+		{
+			name: "a session folder above where Claude runs, with siblings", dir: "ws/app", folders: []string{"ws"},
+			tree: []string{"ws/app/src", "ws/other/src", "ws/.claude/worktrees/y", "ws/.hidden"},
+			denied: []string{"ws/other/src/.claude/skills/s/SKILL.md", "ws/other/.claude/skills/s/SKILL.md", "ws/.claude/worktrees/y/.claude/skills/s/SKILL.md",
+				"ws/.hidden/.claude/skills/s/SKILL.md", "ws/app/src/.claude/skills/s/SKILL.md", "ws/app/a/b/.claude/x"},
+			writable: []string{"ws/app/.claude/plans/p.md", "ws/app/.claude/worktrees/w/main.go", "ws/other/src/main.go", "ws/app/src/main.go"},
+		},
+		{
+			name: "a worktree under its repository's .claude, with the repository as a folder", dir: "repo/.claude/worktrees/x", folders: []string{"repo"},
+			tree: []string{"repo/src", "repo/.claude/worktrees/x/src", "repo/.claude/worktrees/y/src"},
+			denied: []string{"repo/src/.claude/skills/s/SKILL.md", "repo/.claude/worktrees/y/.claude/skills/s/SKILL.md", "repo/.claude/worktrees/y/src/.claude/x",
+				"repo/.claude/worktrees/x/src/.claude/skills/s/SKILL.md"},
+			writable: []string{"repo/.claude/worktrees/x/main.go", "repo/.claude/worktrees/x/src/main.go", "repo/.claude/worktrees/x/.claude/plans/p.md",
+				"repo/.claude/worktrees/y/main.go"},
+		},
 	} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			mk(t, root, append(c.tree, c.dir)...)
+			r := Reach{Dir: filepath.Join(root, c.dir), Deny: []string{"/h/.omni/run"}}
+			for _, f := range c.folders {
+				mk(t, root, f)
+				r.Folders = append(r.Folders, event.Folder{Path: filepath.Join(root, f), Access: event.AccessRW})
+			}
+			if c.addDir != "" {
+				mk(t, root, c.addDir)
+				r.Args = []string{"--add-dir=" + filepath.Join(root, c.addDir)}
+			}
+			_, got := claudeLimits(t, r)
+			for _, rel := range c.denied {
+				p := filepath.Join(root, rel)
+				if !editDenied(got.Permissions.Deny, p) {
+					t.Errorf("the file tools may write %s", rel)
+				}
+				if !writeDenied(got.Sandbox.Filesystem.DenyWrite, p) {
+					t.Errorf("commands may write %s", rel)
+				}
+			}
+			for _, rel := range c.writable {
+				p := filepath.Join(root, rel)
+				if editDenied(got.Permissions.Deny, p) {
+					t.Errorf("the file tools can't write %s", rel)
+				}
+				if writeDenied(got.Sandbox.Filesystem.DenyWrite, p) {
+					t.Errorf("commands can't write %s", rel)
+				}
+			}
+		})
+	}
+}
+
+// A folder on the way down that can't be listed keeps its one glob, which is the safe
+// side, and the launch says what that costs.
+func TestANestedClaudeDenyItCantCarveIsKeptWhole(t *testing.T) {
+	root := t.TempDir()
+	app := filepath.Join(root, "ws", "app")
+	if err := os.MkdirAll(app, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ws := filepath.Join(root, "ws")
+	for i := range maxCarveEntries + 1 {
+		if err := os.Mkdir(filepath.Join(ws, fmt.Sprintf("d%d", i)), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		_, got := claudeLimits(t, Reach{Dir: dir, Folders: []event.Folder{{Path: parent, Access: event.AccessRW}}, Deny: []string{"/h/.omni/run"}})
-		for _, rule := range got.Permissions.Deny {
-			if strings.HasPrefix(rule, "Edit(/"+parent+"/*/**/") {
-				t.Errorf("%s: %s denies %s's own .claude", name, rule, dir)
-			}
-		}
-		for _, glob := range got.Sandbox.Filesystem.DenyWrite {
-			if glob == filepath.Join(parent, "*", "**", ".claude") {
-				t.Errorf("%s: denyWrite %s takes in %s's own .claude", name, glob, dir)
-			}
-		}
-		if rule := "Edit(/" + dir + "/*/**/.claude/**)"; !slices.Contains(got.Permissions.Deny, rule) {
-			t.Errorf("%s: the inner folder lost its own nested deny %s: %q", name, rule, got.Permissions.Deny)
-		}
-		// The parent's own risky names stay denied.
-		if rule := "Edit(/" + filepath.Join(parent, ".claude", "skills") + "/**)"; !slices.Contains(got.Permissions.Deny, rule) {
-			t.Errorf("%s: no %s in %q", name, rule, got.Permissions.Deny)
-		}
+	}
+	l, got := claudeLimits(t, Reach{Dir: app, Folders: []event.Folder{{Path: ws, Access: event.AccessRW}}, Deny: []string{"/h/.omni/run"}})
+	if !editDenied(got.Permissions.Deny, filepath.Join(app, ".claude", "plans", "p.md")) {
+		t.Errorf("not kept whole: %q", got.Permissions.Deny)
+	}
+	if !slices.ContainsFunc(l.Notes, func(n string) bool { return strings.Contains(n, "couldn't list every folder") }) {
+		t.Errorf("notes %q", l.Notes)
 	}
 }
 

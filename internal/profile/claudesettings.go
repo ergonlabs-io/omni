@@ -166,7 +166,7 @@ var claudeNestedDeny = runtime.GOOS == "darwin"
 
 // claudeOwn is what of Claude Code's own a session's commands and file tools are kept
 // from: write is for the sandbox, edit for Claude's file tools.
-type claudeOwn struct{ write, edit []string }
+type claudeOwn struct{ write, edit, notes []string }
 
 // claudeOwnPaths is Claude Code's own files, which say what runs outside its sandbox:
 //
@@ -215,28 +215,20 @@ func claudeOwnPaths(r Reach) claudeOwn {
 			o.edit = append(o.edit, "Edit(/"+p+")")
 		}
 	}
-	dirs := claudeProjectDirs(r)
-	for _, dir := range dirs {
-		// A folder that holds another project folder gets no nested deny: its glob would
-		// take in that folder's own .claude, worktrees and all, and a deny can't be
-		// approved past. A worktree under <repo>/.claude/worktrees/x with <repo> as a
-		// session folder would have nothing Claude could edit (BR-53 review). The folder
-		// inside keeps its own nested deny.
-		nested := !holdsAnother(dir, dirs)
-		// The file tools are held by Claude Code's own rules, on every system, and the
-		// sandbox's glob doesn't reach them: without this, a session that asks about
-		// nothing (bypassPermissions) writes src/.claude/skills/x/SKILL.md (BR-53).
-		for _, p := range both(dir) {
-			if nested {
-				o.edit = append(o.edit, "Edit(/"+p+"/*/**/.claude/**)")
-			}
+	for _, dir := range claudeProjectDirs(r) {
+		// Any .claude below the folder's own, which is where Claude Code finds skills as
+		// the session goes. The file tools are held by Claude Code's own rules, on every
+		// system, and the sandbox's glob doesn't reach them: without the Edit rule, a
+		// session that asks about nothing (bypassPermissions) writes
+		// src/.claude/skills/x/SKILL.md (BR-53). The sandbox's is the directory itself, so
+		// it can't be made and filled.
+		edit, write, note := nestedClaudeDeny(dir, r.Dir)
+		o.edit = append(o.edit, edit...)
+		if claudeNestedDeny {
+			o.write = append(o.write, write...)
 		}
-		if claudeNestedDeny && nested {
-			// Any .claude below the folder's own, which is where Claude Code finds skills
-			// as the session goes: the directory itself, so it can't be made and filled.
-			for _, p := range both(dir) {
-				o.write = append(o.write, filepath.Join(p, "*", "**", ".claude"))
-			}
+		if note != "" {
+			o.notes = append(o.notes, note)
 		}
 		risky(filepath.Join(dir, ".claude"), claudeRiskyFiles, claudeRiskyDirs, true)
 		for _, p := range both(filepath.Join(dir, ".mcp.json")) {
@@ -247,22 +239,107 @@ func claudeOwnPaths(r Reach) claudeOwn {
 	return o
 }
 
-// holdsAnother says whether dir holds another of dirs below it, either spelled as
-// given or with links followed.
-func holdsAnother(dir string, dirs []string) bool {
-	for _, other := range dirs {
-		if other == dir {
+// maxCarveEntries bounds how many entries one folder on the way down to where Claude
+// runs may have before nestedClaudeDeny stops naming them one by one.
+const maxCarveEntries = 256
+
+// nestedClaudeDeny is the deny on every .claude below dir's own: Edit rules for the
+// file tools, and globs for the sandbox, which only macOS's enforces. A path is under a
+// nested .claude when one of its names, two or more below dir, is .claude.
+//
+// One case is carved out. When dir holds cwd, where Claude runs, its one glob would
+// take in cwd's own .claude, and in a worktree under <repo>/.claude/worktrees every
+// file there: a deny can't be approved past, so Claude couldn't edit them at all. So
+// dir's deny then leaves cwd's subtree out, which cwd's own deny covers, and names what
+// is beside the way down instead: each entry of each folder from dir to cwd, other than
+// the next one on the way, gets the deny for what is below it. That is every nested
+// .claude under dir but cwd's own, as the folder is at launch; an entry made beside the
+// way down later isn't covered (the residual the launch note names). A folder on the
+// way that can't be read, or has more than maxCarveEntries entries, gets dir's one glob
+// after all, which keeps the deny and costs cwd's own .claude, and note says so.
+func nestedClaudeDeny(dir, cwd string) (edit, write []string, note string) {
+	full := func(p string) {
+		edit = append(edit, "Edit(/"+p+"/*/**/.claude/**)")
+		write = append(write, filepath.Join(p, "*", "**", ".claude"))
+	}
+	rel, holds := heldBelow(dir, cwd)
+	if !holds {
+		for _, p := range bothPaths(dir) {
+			full(p)
+		}
+		return edit, write, ""
+	}
+	names := strings.Split(rel, string(filepath.Separator))
+	for _, p := range bothPaths(dir) {
+		e, w, ok := carveNested(p, names)
+		if !ok {
+			full(p)
+			note = fmt.Sprintf("omni couldn't list every folder from %s down to %s, so Claude Code's file tools can't change %s either",
+				dir, cwd, filepath.Join(cwd, ".claude"))
 			continue
 		}
-		for _, d := range []string{dir, resolvePrefix(dir)} {
-			for _, o := range []string{other, resolvePrefix(other)} {
-				if within(o, d) && filepath.Clean(o) != filepath.Clean(d) {
-					return true
-				}
+		edit, write = append(edit, e...), append(write, w...)
+	}
+	return edit, write, note
+}
+
+// carveNested is nestedClaudeDeny's carve-out for dir spelled p, with names the way
+// down to cwd. ok is false when a folder on the way can't be listed in full.
+func carveNested(p string, names []string) (edit, write []string, ok bool) {
+	cur := p
+	inside := false // the way down is already under a nested .claude
+	for i, next := range names {
+		entries, err := os.ReadDir(cur)
+		if err != nil || len(entries) > maxCarveEntries {
+			return nil, nil, false
+		}
+		depth := i + 1 // of these entries, below dir
+		for _, e := range entries {
+			if e.Name() == next {
+				continue
+			}
+			path := filepath.Join(cur, e.Name())
+			if inside || (depth >= 2 && e.Name() == ".claude") {
+				// The entry is a nested .claude, or under one: all of it.
+				edit = append(edit, "Edit(/"+path+")", "Edit(/"+path+"/**)")
+				write = append(write, path)
+				continue
+			}
+			edit = append(edit, "Edit(/"+path+"/**/.claude/**)")
+			write = append(write, filepath.Join(path, "**", ".claude"))
+		}
+		if depth >= 2 && next == ".claude" {
+			inside = true
+		}
+		cur = filepath.Join(cur, next)
+	}
+	return edit, write, true
+}
+
+// heldBelow says whether cwd is below dir, with links followed, and the way down.
+func heldBelow(dir, cwd string) (string, bool) {
+	if cwd == "" {
+		return "", false
+	}
+	for _, pair := range [][2]string{{resolvePrefix(dir), resolvePrefix(cwd)}, {dir, cwd}} {
+		d, c := filepath.Clean(pair[0]), filepath.Clean(pair[1])
+		if d != c && within(c, d) {
+			rel, err := filepath.Rel(d, c)
+			if err == nil {
+				return rel, true
 			}
 		}
 	}
-	return false
+	return "", false
+}
+
+// bothPaths is path as given and with links followed, once each.
+func bothPaths(path string) []string {
+	out := []string{path}
+	if real := resolvePrefix(path); real != path {
+		out = append(out, real)
+	}
+	return out
 }
 
 // maxSettingsFile bounds what is read of one of Claude Code's files, and maxStateFile

@@ -69,6 +69,7 @@ func claudeLimit(r Reach) (Limits, error) {
 	own := claudeOwnPaths(r)
 	deny = append(deny, own.edit...)
 	denyWrite = append(denyWrite, own.write...)
+	l.Notes = append(l.Notes, own.notes...)
 	// Whatever turns the sandbox off, or opens a way round it to omni's home, the
 	// launch says, and what it costs.
 	why := claudeSandboxOff(r.Args)
@@ -97,7 +98,8 @@ func claudeLimit(r Reach) (Limits, error) {
 		// denies altogether. So it is said, and closing it is the person's call.
 		l.Notes = append(l.Notes, "omni can't fully keep this agent from making a skill in a .claude directory deeper in a folder it may write "+
 			"(such as src/.claude/skills/x/SKILL.md), whose hooks Claude Code would run outside its sandbox. "+
-			"omni keeps Claude Code's file tools from any such .claude, and on macOS its commands too, but a folder made elsewhere and moved in whole still lands; "+
+			"omni keeps Claude Code's file tools from any such .claude, and on macOS its commands too, but a folder made elsewhere and moved in whole still lands, "+
+			"and so does one made after launch beside the way down from a session folder above this one; "+
 			"on Linux Claude Code's sandbox drops glob write denies, so nothing stops its commands. "+
 			"To close that, set disableAllHooks to true in your Claude Code settings, which turns off your own hooks too. "+
 			"omni also denies EnterWorktree, which would load a worktree's own settings and skills without asking: enter one yourself")
