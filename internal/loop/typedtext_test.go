@@ -3,6 +3,7 @@ package loop
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -70,4 +71,69 @@ func callEntries(entries []event.Entry) string {
 	}
 	out, _ := json.Marshal(calls)
 	return string(out)
+}
+
+// A whole call of a response that was cut off is answered as failed, and its input is
+// logged as any browser call's is (BR-44).
+func TestACutOffCallsTypedTextIsNotOnTheLog(t *testing.T) {
+	const input = `{"server":"omni.browser","tool":"browser_type","arguments":{"ref":"e1","text":"hunter2"}}`
+	var cut strings.Builder
+	cut.WriteString(frame("message_start", `{"type":"message_start","message":{"id":"m","model":"claude-test","usage":{"input_tokens":5,"output_tokens":1}}}`))
+	cut.WriteString(frame("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"c1","name":"mcp","input":{}}}`))
+	cut.WriteString(frame("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":%q}}`, input)))
+	cut.WriteString(frame("content_block_stop", `{"type":"content_block_stop","index":0}`))
+	cut.WriteString(frame("content_block_start", `{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"c2","name":"edit","input":{}}}`))
+	cut.WriteString(frame("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":%q}}`, `{"path":"big.txt","new_str":"aaaa`)))
+	cut.WriteString(frame("content_block_stop", `{"type":"content_block_stop","index":1}`))
+	cut.WriteString(frame("message_delta", `{"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":16000}}`))
+	cut.WriteString(frame("message_stop", `{"type":"message_stop"}`))
+	b := newBench(t, serve([]byte(cut.String())), reply(text("ok")))
+	tool := browserLike{fakeTool{name: "mcp", effect: tools.Mutating}}
+	b.say("go")
+	stop := b.startWith(b.session(), tool)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	log := callEntries(b.entries())
+	if !strings.Contains(log, `"ref":"e1"`) || !strings.Contains(log, "output limit") {
+		t.Fatalf("the cut call isn't on the log as expected: %s", log)
+	}
+	if strings.Contains(log, "hunter2") {
+		t.Errorf("the typed text is on the log: %s", log)
+	}
+}
+
+// withholdAll is a tool that logs nothing of its input, to see that a question about
+// a call is written through the tool's own say.
+type withholdAll struct{ fakeTool }
+
+func (withholdAll) LogInput(json.RawMessage) json.RawMessage { return json.RawMessage(`"[kept out]"`) }
+
+// BR-44: a person's own rule can ask before the mcp or mcp_script tool itself, and the
+// question goes to every approver, so it holds the call as the log does.
+func TestAQuestionAboutABrowserCallHoldsNoTypedText(t *testing.T) {
+	for name, input := range map[string]string{
+		"mcp":        `{"server":"omni.browser","tool":"browser_type","arguments":{"ref":"e1","text":"hunter2"}}`,
+		"mcp_script": `{"code":"await _browser.type('e1', 'hunter2')"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t, reply(call("c1", name, input)), reply(text("ok")))
+			b.gate = true
+			s := b.session()
+			s.extra = []tools.Tool{withholdAll{fakeTool{name: name, effect: tools.Mutating}}}
+			s.cfg.Policy = policyOf(t, "tool "+name+" * ask\n")
+			stop := b.start(s)
+			b.say("go")
+			req := b.waitForRequest()
+			b.decide(req.ApprovalID, event.RejectOnce)
+			b.waitTurns(1)
+			if err := stop(); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(req.Subject.Command, "hunter2") || !strings.Contains(req.Subject.Command, "kept out") {
+				t.Errorf("the question holds %q", req.Subject.Command)
+			}
+		})
+	}
 }

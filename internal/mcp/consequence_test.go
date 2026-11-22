@@ -295,3 +295,51 @@ func TestLogInputFailsClosedForABrowser(t *testing.T) {
 		t.Errorf("a reading script: %s", got)
 	}
 }
+
+// BR-44, BR-43: the log is append-only, so every entry a browser call leaves on it holds
+// the call as LogInput gives it: Report writes the later entries as it writes the
+// first. A call that doesn't decode, or a script that types, is no exception.
+func TestEveryEntryOfABrowserCallIsLoggedScrubbed(t *testing.T) {
+	launcher := firstparty.New(firstparty.Options{Catalog: []firstparty.Definition{{Name: "omni.browser", Tier: event.TierPractice}}})
+	m := New(Options{})
+	m.once.Do(func() {})
+	m.all["omni.browser"] = &server{Server: Server{Name: "omni.browser", launcher: launcher}}
+	m.names = []string{"omni.browser"}
+
+	for name, c := range map[string]struct {
+		tool  tools.Tool
+		input string
+	}{
+		"a call that doesn't decode": {m, `{"server":"omni.browser","tool":"browser_type","arguments":{"ref":"e1","text":"hunter2"},"justfication":"x"}`},
+		"a script that types":        {&mcpScript{m}, `{"code":"await _browser.type('e1', 'hunter2'); await _browser.navigate('bank.example/r?token=BR43SECRET')","bogus":1}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sink := &log{}
+			call := tools.Call{ID: "c1", Name: c.tool.Name(), Input: json.RawMessage(c.input)}
+			_, _ = c.tool.Run(context.Background(), call, tools.Env{Sink: sink})
+			sink.mu.Lock()
+			defer sink.mu.Unlock()
+			n := 0
+			for _, item := range sink.items {
+				if tc, ok := item.Body.(event.ToolCall); ok {
+					n++
+					if got := string(tc.RawInput); strings.Contains(got, "hunter2") || strings.Contains(got, "BR43SECRET") {
+						t.Errorf("an entry (%s) holds %s", tc.Status, got)
+					}
+				}
+			}
+			if n < 2 {
+				t.Errorf("%d entries for the call", n)
+			}
+		})
+	}
+}
+
+// An origin that can't be read is shown without the query it came with.
+func TestAConsequenceShowsAnUnreadableTargetWithoutItsQuery(t *testing.T) {
+	m := New(Options{})
+	c := m.consequence(&connection{}, "browser_click", input{}, stepPlan{Target: "bank.example/r?token=BR47SECRET"}, event.Action{}, tools.Env{})
+	if c.SendsTo != "" && strings.Contains(c.SendsTo, "BR47SECRET") {
+		t.Errorf("it sends to %q", c.SendsTo)
+	}
+}

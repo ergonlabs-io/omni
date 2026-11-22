@@ -24,6 +24,10 @@ type CallInfo struct {
 	// text of a browser_type call is replaced by its length. The model's own copy of
 	// what it asked for isn't this one.
 	Browsing bool
+	// LogInput, when set, says how a browsing call's input is logged, as the tool's
+	// own InputLogger does: every entry for the call is written through it, not only
+	// the first the loop writes.
+	LogInput func(json.RawMessage) json.RawMessage
 }
 
 // CallItemID is the log item that holds a call. Everything said about the
@@ -60,7 +64,11 @@ func reportProcess(call Call, env Env, info CallInfo, fn func(started func(event
 	if info.Browsing {
 		// Text typed into a page is a person's or a model's own, and may be a secret:
 		// it is withheld here, before the driver has judged the field (BR-44).
-		item.RawInput = event.ScrubJSON(event.WithholdTypedCall(item.RawInput))
+		if info.LogInput != nil {
+			item.RawInput = info.LogInput(item.RawInput)
+		} else {
+			item.RawInput = event.ScrubJSON(event.WithholdTypedCall(item.RawInput))
+		}
 		item.Title = event.ScrubURLs(item.Title)
 	}
 	emit := func() error {

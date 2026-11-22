@@ -134,3 +134,25 @@ func TestWithholdTypedCallIsIdempotent(t *testing.T) {
 		t.Fatalf("once %s, twice %s", str, twice)
 	}
 }
+
+// Arguments that a provider keeps as a string of JSON are scrubbed as the JSON they
+// are: a scheme-less address has no "://" to find, and JSON spells "/" as "\/".
+func TestScrubJSONScrubsJSONHeldInAString(t *testing.T) {
+	for name, url := range map[string]string{
+		"scheme-less":     `bank.example/r?token=BR43SECRET`,
+		"escaped slashes": `https:\\/\\/bank.example\\/r?token=BR43SECRET`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			inner := `{"server":"omni.browser","tool":"browser_navigate","arguments":{"url":"` + url + `"}}`
+			outer, _ := json.Marshal(map[string]string{"arguments": inner})
+			got := string(ScrubJSON(outer))
+			if strings.Contains(got, "BR43SECRET") || !strings.Contains(got, "browser_navigate") {
+				t.Errorf("%s", got)
+			}
+		})
+	}
+	// Text that only looks like JSON is scrubbed as text.
+	if got := string(ScrubJSON(json.RawMessage(`{"note":"{not json https://a.example/?t=BR43SECRET"}`))); strings.Contains(got, "BR43SECRET") {
+		t.Errorf("%s", got)
+	}
+}

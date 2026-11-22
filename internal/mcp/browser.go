@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -371,7 +373,7 @@ func (m *Servers) consequence(conn *connection, tool string, in input, plan step
 	var exact []event.ConsequenceValue
 	if tool != navigateTool && plan.Target != "" {
 		if to, err := policy.Origin(plan.Target); err != nil {
-			c.SendsTo = plan.Target // shown as unreadable, never as it is
+			c.SendsTo = event.ScrubAddress(plan.Target) // unreadable to policy, but never shown with its query
 		} else {
 			c.SendsTo = to
 		}
@@ -403,7 +405,15 @@ func (m *Servers) consequence(conn *connection, tool string, in input, plan step
 		}
 	}
 	if len(exact) > 0 {
-		if data, err := event.Marshal(exact); err == nil {
+		// Salted, so that the capture's digest, which names it, can't be used to check a
+		// guess at a short text: a client without the capture grant never sees the
+		// reference, but this doesn't rest on that alone.
+		salt := make([]byte, 16)
+		_, _ = rand.Read(salt)
+		if data, err := event.Marshal(struct {
+			Salt   string                   `json:"salt"`
+			Values []event.ConsequenceValue `json:"values"`
+		}{hex.EncodeToString(salt), exact}); err == nil {
 			if ref, err := env.Captures.Keep(data); err == nil {
 				c.Detail = &ref
 			}

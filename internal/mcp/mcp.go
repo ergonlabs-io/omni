@@ -432,9 +432,11 @@ func (m *Servers) LogInput(raw json.RawMessage) json.RawMessage {
 func (m *Servers) Run(ctx context.Context, call tools.Call, env tools.Env) (tools.Result, error) {
 	in, err := decode(call.Input)
 	info := tools.CallInfo{Kind: event.ToolKindOther, Title: strings.TrimSpace(strings.Join(strings.Fields("mcp "+in.Server+" "+in.Tool+" "+in.Prompt), " "))}
-	// A call that doesn't decode is logged as a browser's all the same if it names a
-	// browser server: a mistyped option is no reason to log a typed text (BR-44).
-	info.Browsing = m.browsing(in.Server) || (err != nil && m.browsing(namedServer(call.Input)))
+	// decode fills in what it can before it fails on a field it doesn't know, so a call
+	// with a mistyped option still names its server, and is logged as a browser's all
+	// the same (BR-44).
+	info.Browsing = m.browsing(in.Server)
+	info.LogInput = m.LogInput
 	return tools.Report(call, env, info, func() (tools.Result, error) {
 		if err != nil {
 			return failure(err.Error())

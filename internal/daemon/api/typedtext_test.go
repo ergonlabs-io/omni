@@ -53,6 +53,18 @@ func TestATypedTextGoesToTheLocalOwnerAlone(t *testing.T) {
 	}
 	more, _ := json.Marshal(snap)
 	theirs = append(theirs, more...)
+	// The pending question reaches the phone by approval.list and by the roster too,
+	// and with the same care: its capture, and the digest that names it, are not for it.
+	pending := rpc[ListApprovalsResult](t, phone, "approval.list", ListApprovalsParams{SessionID: c.id})
+	if len(pending.Approvals) != 2 { // this one, and the one the fixture left
+		t.Fatalf("approval.list: %+v", pending)
+	}
+	listed, _ := json.Marshal(pending)
+	watched, _ := json.Marshal(rpc[WatchResult](t, phone, "daemon.watch", Empty{}))
+	if !bytes.Contains(watched, []byte("apr-type")) {
+		t.Fatalf("the roster has no pending question: %s", watched)
+	}
+	theirs = append(append(theirs, listed...), watched...)
 	for _, secret := range []string{"hunter2", "BR47SECRET", detail.SHA256} {
 		if bytes.Contains(theirs, []byte(secret)) {
 			t.Errorf("the phone was sent %s: %s", secret, theirs)

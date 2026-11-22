@@ -541,7 +541,7 @@ func (s *Session) authorize(ctx context.Context, p *pending, env tools.Env) (too
 		return nil, nil
 	}
 	_, bash := p.tool.(*tools.Bash)
-	return authorizeCall(ctx, p.call, env, bash)
+	return authorizeCall(ctx, p.call, p.tool, env, bash)
 }
 
 // AuthorizeCall is policy's say on a call of a tool, and a person's where policy asks
@@ -550,13 +550,13 @@ func (s *Session) authorize(ctx context.Context, p *pending, env tools.Env) (too
 // rules answer it. It never previews: a front that then runs the command would make
 // the edit again, rather than the one a person was shown.
 func AuthorizeCall(ctx context.Context, call tools.Call, env tools.Env) error {
-	_, err := authorizeCall(ctx, call, env, false)
+	_, err := authorizeCall(ctx, call, nil, env, false)
 	return err
 }
 
-// authorizeCall is AuthorizeCall, previewing a bash call's document edit when
+// authorizeCall is AuthorizeCall (tool is nil for a front that has none), previewing a bash call's document edit when
 // previewBash says the caller will put the preview in place on a yes.
-func authorizeCall(ctx context.Context, call tools.Call, env tools.Env, previewBash bool) (tools.EditPreview, error) {
+func authorizeCall(ctx context.Context, call tools.Call, tool tools.Tool, env tools.Env, previewBash bool) (tools.EditPreview, error) {
 	subject := event.Subject{Type: policy.SubjectTool, Tool: call.Name, Command: string(call.Input)}
 	verdict, err := env.Check(ctx, policy.Query{Subject: subject})
 	if err != nil {
@@ -576,7 +576,11 @@ func authorizeCall(ctx context.Context, call tools.Call, env tools.Env, previewB
 		// The question is on the log, and a browser call's typed text and address
 		// queries aren't to be there (BR-44, BR-47). Policy was judged on the call
 		// itself, above.
-		req.Subject.Command = string(event.ScrubJSON(event.WithholdTypedCall(call.Input)))
+		if tool != nil {
+			req.Subject.Command = string(tools.LoggedInput(tool, call.Input))
+		} else {
+			req.Subject.Command = string(event.ScrubJSON(event.WithholdTypedCall(call.Input)))
+		}
 	}
 	// Only a question gets a preview: an allow runs the command as it is, and a deny
 	// runs nothing, so neither pays for one.

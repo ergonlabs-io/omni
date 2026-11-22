@@ -137,6 +137,15 @@ func ScrubJSON(raw json.RawMessage) json.RawMessage {
 func scrubValue(v any) (any, bool) {
 	switch x := v.(type) {
 	case string:
+		// Arguments some providers keep as a string of JSON are scrubbed as the JSON
+		// they are: an address under "url" there has no scheme to find in the text, or
+		// spells "/" as "\/".
+		if t := strings.TrimSpace(x); (strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[")) && json.Valid([]byte(t)) {
+			if out := string(ScrubJSON(json.RawMessage(t))); out != t {
+				return out, true
+			}
+			return x, false
+		}
 		out := ScrubURLs(x)
 		return out, out != x
 	case []any:

@@ -213,7 +213,7 @@ func (*mcpScript) Classify(json.RawMessage) tools.Effect { return tools.External
 func (t *mcpScript) Run(ctx context.Context, call tools.Call, env tools.Env) (tools.Result, error) {
 	m := t.m
 	m.load()
-	info := tools.CallInfo{Kind: event.ToolKindOther, Title: mcpScriptTool, Browsing: m.anyBrowser()}
+	info := tools.CallInfo{Kind: event.ToolKindOther, Title: mcpScriptTool, Browsing: m.anyBrowser(), LogInput: t.LogInput}
 	return tools.Report(call, env, info, func() (tools.Result, error) {
 		res, err := m.mcpScript(ctx, call, env)
 		var r refusal

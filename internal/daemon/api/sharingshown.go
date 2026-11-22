@@ -189,7 +189,7 @@ func (c *conn) shownSession(s Session) Session {
 // shownPending is pending approvals as this client may have them. One that doesn't
 // survive the scrubbing is left out, never sent as it was.
 func (c *conn) shownPending(in []PendingApproval) []PendingApproval {
-	if !c.scoped() {
+	if c.seesCaptures() && !c.scoped() {
 		return in
 	}
 	out := make([]PendingApproval, 0, len(in))
