@@ -19,7 +19,7 @@ LDFLAGS := -s -w \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(DATE)
 
-.PHONY: bench-fixtures all build test test-live test-search test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux test-mcp-real browser-driver document-engine dist-bundles check-bundles relay relay-image relay-chart-check
+.PHONY: bench-fixtures all build test test-realagent test-live test-search test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux test-mcp-real browser-driver document-engine dist-bundles check-bundles relay relay-image relay-chart-check
 
 # The default ten minutes per package isn't enough on a machine that's busy, and a
 # gate lost to it costs a full rerun. It's a flag rather than GOFLAGS because the
@@ -48,6 +48,12 @@ relay-chart-check:
 
 test:
 	go test -timeout=$(TEST_TIMEOUT) ./...
+
+# BR-53: the installed Claude Code (and, with OMNI_REALAGENT_CODEX=1, Codex) under omni,
+# against a loopback scripted model, with fake homes and no sign-in. Never part of
+# check: it needs the realagent tag and OMNI_REALAGENT=1. See internal/testenv/realagent_test.go.
+test-realagent:
+	OMNI_REALAGENT=1 GOPROXY=off go test -tags realagent -count=1 -v -timeout=20m -run 'TestReal' ./internal/testenv
 
 # Needs make browser-driver output in dist/ and an installed Chrome.
 test-live:
