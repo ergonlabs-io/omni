@@ -6,9 +6,23 @@ export type CommandPart = { text: string; hidden: boolean }
 
 const MAX_BLANK_RUN = 2
 
-// Bidi controls, zero-width characters, and every C0/C1 control but newline.
+// Bidi controls, zero-width and joiner characters, every C0/C1 control but newline,
+// and the characters that render as nothing: tag characters, variation selectors,
+// the Mongolian vowel separator, the combining grapheme joiner, Hangul and
+// interlinear fillers, musical and shorthand format controls. The u flag matters:
+// without it an astral character is two surrogates that no range names.
 const INVISIBLE = new RegExp(
-  '[\\u0000-\\u0009\\u000b-\\u001f\\u007f-\\u009f\\u00ad\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff]',
+  '[' +
+    '\\u0000-\\u0009\\u000b-\\u001f\\u007f-\\u009f' + // controls
+    '\\u00ad\\u034f\\u061c' + // soft hyphen, grapheme joiner, Arabic letter mark
+    '\\u115f\\u1160\\u17b4\\u17b5' + // Hangul and Khmer fillers
+    '\\u180b-\\u180f' + // Mongolian selectors, and the vowel separator U+180E
+    '\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f' + // zero-width, bidi, invisible operators
+    '\\u3164\\ufe00-\\ufe0f\\ufeff\\uffa0\\ufff9-\\ufffb' + // filler, variation selectors, BOM, annotations
+    '\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}' + // shorthand and musical format controls
+    '\\u{e0000}-\\u{e007f}\\u{e0100}-\\u{e01ef}' + // tag characters, variation selectors supplement
+    ']',
+  'u',
 )
 
 function name(ch: string): string {

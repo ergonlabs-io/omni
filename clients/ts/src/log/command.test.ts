@@ -41,4 +41,46 @@ describe('formatCommand', () => {
     const { lines } = formatCommand('a\n\n\n​\n\n\nb')
     expect(lines.some((l) => l.type === 'line' && l.parts.some((p) => p.hidden))).toBe(true)
   })
+
+  // Each of these draws as nothing, so a person can't tell it is there.
+  const SMUGGLERS: [string, string][] = [
+    ['E0041', 'a tag character'],
+    ['E007F', 'the last tag character'],
+    ['FE0F', 'a variation selector'],
+    ['E0100', 'a variation selector from the supplement'],
+    ['180E', 'the Mongolian vowel separator'],
+    ['034F', 'the combining grapheme joiner'],
+    ['115F', 'a Hangul choseong filler'],
+    ['1160', 'a Hangul jungseong filler'],
+    ['3164', 'the Hangul filler'],
+    ['FFA0', 'the halfwidth Hangul filler'],
+    ['061C', 'the Arabic letter mark'],
+    ['17B4', 'a Khmer inherent vowel'],
+    ['FFFB', 'an interlinear annotation terminator'],
+    ['1D173', 'a musical beam control'],
+  ]
+  it.each(SMUGGLERS)('shows U+%s, %s, as a hidden part', (hex, _what) => {
+    const ch = String.fromCodePoint(Number.parseInt(hex, 16))
+    const { lines } = formatCommand(`rm${ch}x`)
+    expect(lines).toEqual([
+      {
+        type: 'line',
+        parts: [
+          { text: 'rm', hidden: false },
+          { text: `U+${hex.padStart(4, '0')}`, hidden: true },
+          { text: 'x', hidden: false },
+        ],
+      },
+    ])
+  })
+
+  it('does not take a line of only a tag character for a blank one', () => {
+    const tag = String.fromCodePoint(0xe0041)
+    const { lines } = formatCommand(`a\n${tag}\nb`)
+    expect(lines[1]).toEqual({ type: 'line', parts: [{ text: 'U+E0041', hidden: true }] })
+  })
+
+  it('still shows ordinary astral text, such as an emoji', () => {
+    expect(formatCommand('echo 😀').lines[0]).toEqual({ type: 'line', parts: [{ text: 'echo 😀', hidden: false }] })
+  })
 })
