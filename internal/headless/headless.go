@@ -216,7 +216,9 @@ func (r *runner) run(ctx context.Context) error {
 			return
 		}
 		stopped = true
-		r.outbox.close()
+		// What is queued gets a moment to go first. An agent that isn't reading
+		// doesn't hold this up for long: closing the pipe frees the write.
+		r.outbox.close(outboxDrain)
 		_ = stdin.Close()
 		go func() {
 			select {
@@ -235,6 +237,8 @@ func (r *runner) run(ctx context.Context) error {
 
 	if err := r.p.begin(r); err != nil {
 		stop()
+		// The reader may be waiting to hand over a line nobody will take now.
+		cancel()
 		<-readDone
 		_ = cmd.Wait()
 		// So stop's goroutine ends, and doesn't signal a pid that has been reaped.
@@ -423,55 +427,87 @@ func (r *runner) ask(id event.ApprovalID, req event.ApprovalRequest, answer func
 	r.addID(event.ItemID("ask:"+string(id)), req)
 }
 
-// write sends the agent one line of JSON.
+// write sends the agent one line of JSON. It fails once the agent's input has.
 func (r *runner) write(v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	r.outbox.put(append(data, '\n'))
-	return nil
+	return r.outbox.put(append(data, '\n'))
 }
+
+// outboxDrain is how long stop waits for what is queued to go to the agent.
+const outboxDrain = 500 * time.Millisecond
 
 // outbox is lines for the agent's stdin, in order and without a bound: the event loop
 // must never wait for the agent to read.
 type outbox struct {
 	mu     sync.Mutex
 	lines  [][]byte
+	err    error // the first write that failed
 	wake   chan struct{}
 	closed chan struct{}
+	done   chan struct{} // closed when flush has ended
 	once   sync.Once
 }
 
 func newOutbox() *outbox {
-	return &outbox{wake: make(chan struct{}, 1), closed: make(chan struct{})}
+	return &outbox{wake: make(chan struct{}, 1), closed: make(chan struct{}), done: make(chan struct{})}
 }
 
-func (o *outbox) put(line []byte) {
+// put queues a line. It returns the error of an earlier write that failed, which is
+// the agent's input being gone, so that a turn which can't be delivered says so.
+func (o *outbox) put(line []byte) error {
 	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.err != nil {
+		return o.err
+	}
 	o.lines = append(o.lines, line)
-	o.mu.Unlock()
 	select {
 	case o.wake <- struct{}{}:
 	default:
 	}
+	return nil
 }
 
-func (o *outbox) close() { o.once.Do(func() { close(o.closed) }) }
+// close ends the outbox once what is queued has gone, or wait has passed.
+func (o *outbox) close(wait time.Duration) {
+	o.once.Do(func() { close(o.closed) })
+	select {
+	case <-o.done:
+	case <-time.After(wait):
+	}
+}
 
-// flush writes the lines until the outbox is closed or a write fails. A failed write
-// is the agent having gone, which the reader sees as its output closing. Closing the
-// pipe is also what frees a write that is waiting on an agent that isn't reading.
+func (o *outbox) take() [][]byte {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	batch := o.lines
+	o.lines = nil
+	return batch
+}
+
+// flush writes the lines until the outbox is closed and empty or a write fails. A
+// failed write is the agent having gone, which the reader sees as its output closing.
 func (o *outbox) flush(w io.Writer) {
-	for {
-		o.mu.Lock()
-		batch := o.lines
-		o.lines = nil
-		o.mu.Unlock()
+	defer close(o.done)
+	write := func(batch [][]byte) bool {
 		for _, l := range batch {
 			if _, err := w.Write(l); err != nil {
-				return
+				o.mu.Lock()
+				o.err = err
+				o.lines = nil
+				o.mu.Unlock()
+				return false
 			}
+		}
+		return true
+	}
+	for {
+		batch := o.take()
+		if !write(batch) {
+			return
 		}
 		if len(batch) > 0 {
 			continue
@@ -479,6 +515,7 @@ func (o *outbox) flush(w io.Writer) {
 		select {
 		case <-o.wake:
 		case <-o.closed:
+			write(o.take())
 			return
 		}
 	}

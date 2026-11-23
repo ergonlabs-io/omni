@@ -184,6 +184,15 @@ func (c *claude) control(r *runner, id string, raw json.RawMessage) {
 		}})
 		return
 	}
+	if r.turn == "" {
+		// Nothing a person could answer: the ID would carry no turn, and one the
+		// agent repeats would read as already answered.
+		_ = r.write(map[string]any{"type": "control_response", "response": map[string]any{
+			"subtype": "success", "request_id": id,
+			"response": map[string]any{"behavior": "deny", "message": "There is no turn in omni to ask about this."},
+		}})
+		return
+	}
 	input := req.Input
 	if len(input) == 0 {
 		input = json.RawMessage("{}")

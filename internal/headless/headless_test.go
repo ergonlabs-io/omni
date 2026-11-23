@@ -471,8 +471,21 @@ type failsToBegin struct{ protocol }
 
 func (failsToBegin) begin(*runner) error { return errors.New("no") }
 
-// An agent that couldn't be begun has been stopped and reaped. Nothing is left to
-// signal its pid stopGrace later.
+// runGoroutines is the IDs of the goroutines in a Run of this package right now.
+func runGoroutines() map[string]bool {
+	buf := make([]byte, 1<<20)
+	out := map[string]bool{}
+	for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+		if strings.Contains(g, "headless.(*runner).run.func") {
+			out[strings.SplitN(g, " [", 2)[0]] = true
+		}
+	}
+	return out
+}
+
+// An agent that couldn't be begun has been stopped and reaped, even when it has
+// printed more than the reader can hand over. Nothing is left waiting to signal it
+// stopGrace later.
 func TestABeginThatFailsLeavesNothingToSignalTheAgent(t *testing.T) {
 	dir := t.TempDir()
 	store := sessionlog.NewStore(filepath.Join(dir, "sessions"))
@@ -483,23 +496,106 @@ func TestABeginThatFailsLeavesNothingToSignalTheAgent(t *testing.T) {
 	defer lease.Release()
 	defer log.Close()
 	script := filepath.Join(dir, "agent")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\ncat >/dev/null\n"), 0o700); err != nil {
+	body := "#!/bin/sh\ni=0\nwhile [ $i -lt 300 ]; do echo '{}'; i=$((i+1)); done\ncat >/dev/null\n"
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	before := runGoroutines() // leftovers from other tests aren't this one's
 	r := &runner{spec: Spec{Path: script, Dir: dir, Log: leased{log, lease}, Label: "Agent"}, p: failsToBegin{}, approvals: map[event.ApprovalID]func(bool){}}
-	if err := r.run(context.Background()); err == nil {
-		t.Fatal("begin's error was lost")
+	errc := make(chan error, 1)
+	go func() { errc <- r.run(context.Background()) }()
+	select {
+	case err := <-errc:
+		if err == nil {
+			t.Fatal("begin's error was lost")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run didn't return: the reader is waiting to hand over a line")
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		buf := make([]byte, 1<<20)
-		stacks := string(buf[:runtime.Stack(buf, true)])
-		if !strings.Contains(stacks, "headless.(*runner).run.func") {
+		left := 0
+		for id := range runGoroutines() {
+			if !before[id] {
+				left++
+			}
+		}
+		if left == 0 {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("a goroutine of run is still waiting to signal the agent:\n%s", stacks)
+			t.Fatalf("%d goroutines of run are still waiting to signal the agent", left)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+type brokenPipe struct{}
+
+func (brokenPipe) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
+// Once the agent's input has failed, a later line says so, so a turn that can't be
+// delivered fails rather than waiting for an answer.
+func TestAWriteAfterAFailedWriteFails(t *testing.T) {
+	o := newOutbox()
+	go o.flush(brokenPipe{})
+	if err := o.put([]byte("a\n")); err != nil {
+		t.Fatal(err)
+	}
+	<-o.done
+	if err := o.put([]byte("b\n")); err == nil {
+		t.Fatal("put after a failed write returned no error")
+	}
+}
+
+type slowWriter struct {
+	mu  sync.Mutex
+	got []string
+}
+
+func (w *slowWriter) Write(p []byte) (int, error) {
+	time.Sleep(20 * time.Millisecond)
+	w.mu.Lock()
+	w.got = append(w.got, string(p))
+	w.mu.Unlock()
+	return len(p), nil
+}
+
+// What is queued when the agent is stopped still goes to it.
+func TestQueuedLinesGoBeforeTheAgentIsStopped(t *testing.T) {
+	o, w := newOutbox(), &slowWriter{}
+	go o.flush(w)
+	for _, l := range []string{"a\n", "b\n", "c\n"} {
+		_ = o.put([]byte(l))
+	}
+	o.close(5 * time.Second)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if strings.Join(w.got, "") != "a\nb\nc\n" {
+		t.Fatalf("written: %q", w.got)
+	}
+}
+
+// A permission prompt with no turn to put it in is refused to the agent, and never
+// reaches the log, where its ID would carry no turn.
+func TestAnApprovalOutsideATurnIsRefused(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	out := filepath.Join(t.TempDir(), "got")
+	body := `echo '{"type":"control_request","request_id":"perm-9","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"},"tool_use_id":"t"}}'` +
+		"\nhead -n 1 > " + out + "\n"
+	done := make(chan error, 1)
+	go func() { done <- scripted(t, ctx, body, func(sessionlog.Log) {}) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if data, _ := os.ReadFile(out); strings.Contains(string(data), `"deny"`) && strings.Contains(string(data), "perm-9") {
+			cancel()
+			<-done
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	t.Fatal("the agent wasn't told no")
 }
