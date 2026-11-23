@@ -244,7 +244,7 @@ func init() {
 
 func browserMethods() []method {
 	return []method{
-		def("browser.watch", grantBrowser, (*call).browserWatch),
+		streams(def("browser.watch", grantBrowser, (*call).browserWatch)),
 		def("browser.unwatch", grantBrowser, (*call).browserUnwatch),
 		def("browser.open", grantBrowser, (*call).browserOpen),
 		def("browser.navigate", grantBrowser, (*call).browserNavigate),

@@ -220,10 +220,12 @@ func (c *conn) handle(data []byte) {
 		})
 		return
 	}
-	if req.ID == nil {
-		return // a notification gets no answer, even a failed one
+	if req.ID != nil {
+		c.reply(req.ID, result, err)
 	}
-	c.reply(req.ID, result, err)
+	// A notification gets no answer, even a failed one, but what waits on the reply
+	// still runs: dispatch refuses the methods that need theirs read, and anything
+	// else that arms on it must not sit unarmed until the connection closes.
 	for _, fn := range call.after {
 		fn()
 	}
@@ -236,6 +238,11 @@ func (c *conn) dispatch(call *call, req request) (any, error) {
 	}
 	if !c.ready && !m.beforeHello {
 		return nil, fail(rpcServerError, CodeNotInitialized, "the first call must be daemon.hello")
+	}
+	if m.stream && req.ID == nil {
+		// Its stream would be named only in a reply nobody gets, so it could never
+		// be unsubscribed, and would hold its session until the connection closed.
+		return nil, fail(rpcInvalidRequest, CodeInvalidRequest, "%s starts a stream, so it needs an id", req.Method)
 	}
 	switch {
 	case c.scoped():

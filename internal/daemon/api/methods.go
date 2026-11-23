@@ -103,9 +103,14 @@ type method struct {
 	name        string
 	grant       string
 	beforeHello bool
-	params      reflect.Type
-	result      reflect.Type
-	call        func(*call, json.RawMessage) (any, error)
+	// stream says the method starts a stream that only its reply names (a
+	// subscription ID the client unsubscribes with), and that flows only once the
+	// reply is out (call.after). Sent as a notification, it would get neither, so
+	// dispatch refuses it.
+	stream bool
+	params reflect.Type
+	result reflect.Type
+	call   func(*call, json.RawMessage) (any, error)
 }
 
 func def[P, R any](name, grant string, fn func(*call, P) (R, error)) method {
@@ -186,7 +191,7 @@ var methodTable = func() map[string]method {
 		def("peer.linkOffer", grantConfigure, (*call).peerLinkOffer),
 		def("peer.linkAccept", grantConfigure, (*call).peerLinkAccept),
 		def("peer.linkRevoke", grantConfigure, (*call).peerLinkRevoke),
-		def("daemon.watch", grantObserve, (*call).daemonWatch),
+		streams(def("daemon.watch", grantObserve, (*call).daemonWatch)),
 		def("daemon.unwatch", grantObserve, (*call).daemonUnwatch),
 
 		def("client.register", grantConfigure, (*call).clientRegister),
@@ -197,7 +202,7 @@ var methodTable = func() map[string]method {
 		def("session.create", grantManage, (*call).sessionCreate),
 		def("session.resume", grantManage, (*call).sessionResume),
 		def("session.fork", grantManage, (*call).sessionFork),
-		def("session.subscribe", grantObserve, (*call).sessionSubscribe),
+		streams(def("session.subscribe", grantObserve, (*call).sessionSubscribe)),
 		def("session.read", grantObserve, (*call).sessionRead),
 		def("session.readCapture", grantCapture, (*call).sessionReadCapture),
 		def("session.unsubscribe", grantObserve, (*call).sessionUnsubscribe),
@@ -294,6 +299,12 @@ var methodTable = func() map[string]method {
 	}
 	return table
 }()
+
+// streams marks a method as one that starts a stream: see method.stream.
+func streams(m method) method {
+	m.stream = true
+	return m
+}
 
 func hello() method {
 	m := def("daemon.hello", "", (*call).daemonHello)

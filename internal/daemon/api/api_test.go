@@ -464,6 +464,36 @@ func TestNotificationGetsNoReply(t *testing.T) {
 	}
 }
 
+// A stream asked for as a notification would never be named to its client, so it
+// could never be unsubscribed. Each is refused, and takes no room: a full
+// connection's worth of them leaves room for a real subscription.
+func TestAStreamSentAsANotificationIsRefused(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("a")
+	s := h.session(c, "a")
+	ws := raw(t, h, localOrigin)
+	exchange(t, ws, `{"jsonrpc":"2.0","id":1,"method":"daemon.hello","params":{"protocol":0,"client":{"name":"raw"}}}`)
+	for i := range maxSubscriptions {
+		frame := `{"jsonrpc":"2.0","method":"daemon.watch"}`
+		if i%2 == 0 {
+			frame = fmt.Sprintf(`{"jsonrpc":"2.0","method":"session.subscribe","params":{"sessionId":%q}}`, s.ID)
+		}
+		if err := websocket.Message.Send(ws, frame); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Calls on a connection run in order, so this one comes after all of them.
+	r := exchange(t, ws, fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"session.subscribe","params":{"sessionId":%q}}`, s.ID))
+	if string(r.ID) != "2" || r.Error != nil {
+		t.Fatalf("subscribe after the notifications: %+v", r)
+	}
+	for _, name := range []string{"session.subscribe", "daemon.watch", "browser.watch"} {
+		if !methodTable[name].stream {
+			t.Errorf("%s isn't marked as a stream", name)
+		}
+	}
+}
+
 func TestBrowserOriginIsRefused(t *testing.T) {
 	h := newHarness(t)
 	nc, err := net.Dial("unix", h.socket)
