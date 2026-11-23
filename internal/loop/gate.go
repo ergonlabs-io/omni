@@ -44,6 +44,9 @@ func (g Gate) Wait(ctx context.Context, req event.ApprovalRequest) (event.Approv
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return event.ApprovalDecision{}, ctxErr
 			}
+			if err == nil {
+				err = errors.New("the log ended")
+			}
 			return event.ApprovalDecision{}, fmt.Errorf("loop: waiting for approval %s: %w", req.ApprovalID, err)
 		}
 	}
