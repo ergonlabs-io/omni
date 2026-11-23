@@ -19,7 +19,7 @@ LDFLAGS := -s -w \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(DATE)
 
-.PHONY: bench-fixtures all build test test-realagent test-live test-search test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux test-mcp-real browser-driver document-engine dist-bundles check-bundles relay relay-image relay-chart-check
+.PHONY: bench-fixtures all build test test-realagent test-live test-search test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs test-linux-gate gate vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux test-mcp-real browser-driver document-engine dist-bundles check-bundles relay relay-image relay-chart-check
 
 # The default ten minutes per package isn't enough on a machine that's busy, and a
 # gate lost to it costs a full rerun. It's a flag rather than GOFLAGS because the
@@ -78,8 +78,17 @@ fmt-check:
 		xargs -0 sh -c 'for f; do [ ! -f "$$f" ] || gofmt -l "$$f"; done' sh); \
 	if [ -n "$$out" ]; then echo "unformatted files:"; echo "$$out"; exit 1; fi
 
-# Full pre-commit gate.
+# Full pre-commit check.
 check: fmt-check vet test test-search
+
+# The gate a change passes before it merges: every step of check, the client,
+# vet for Linux, the race runs, the live browser and document tests and the Linux
+# container, each with a wall-clock limit. The steps are in scripts/gate.sh.
+# GATE_OUT=dir keeps the logs there; GATE_STEPS="race-1 linux" runs only those,
+# GATE_SKIP="linux" all but those. Without Docker running the Linux step is skipped
+# and the summary says so.
+gate:
+	scripts/gate.sh
 
 # The search tool's tests, once on each engine: omni's own with rg hidden from PATH, as
 # on a machine without it, and rg itself. A skip fails, so does finding no tests, and
@@ -143,6 +152,12 @@ test-linux:
 test-linux-quick:
 	$(LINUX_RUN) make test-linux-pkgs LINUX_PKGS="./internal/daemon ./internal/daemon/api ./internal/loop ./internal/launcher"
 
+# The gate's Linux packages: the ones with the most Linux-only paths (the sandbox's
+# escape tests have a target of their own).
+GATE_LINUX_PKGS ?= ./internal/skillrec/... ./internal/skillrun/... ./internal/mcp/... ./internal/daemon/... ./cmd/omni/... ./internal/profile/...
+test-linux-gate:
+	$(LINUX_RUN) make test-linux-pkgs LINUX_PKGS="$(GATE_LINUX_PKGS)"
+
 # What those run in the container. Outside the sandbox package a test skips when
 # there's no sandbox, and the variable that stops that can't go across packages
 # (see test-sandbox), so this looks for those skips in the log instead. Other
@@ -170,8 +185,10 @@ test-mcp-real:
 
 # Doc 09 §3: `omni <agent> 2>/dev/null` must be byte-clean on stdout, and
 # omni must never print a banner. Guard it in the build, not just in review.
+# NPM_CI_FLAGS=--offline installs from npm's cache alone, as the gate does.
+NPM_CI_FLAGS ?=
 client-check:
-	cd clients/ts && npm ci && npm run check
+	cd clients/ts && npm ci $(NPM_CI_FLAGS) && npm run check
 
 smoke: build
 	@test "$$(./bin/$(BIN) 2>/dev/null | wc -c | tr -d ' ')" = "0" \
