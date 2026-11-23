@@ -401,3 +401,66 @@ func TestABigMessageToABusyAgentIsDelivered(t *testing.T) {
 	<-done
 	t.Fatal("the message never reached the agent: stdin and stdout are waiting on each other")
 }
+
+// An agent's request IDs are its own and may repeat from one turn to the next, or
+// after a restart. A second prompt with the same ID is a new question, not one the
+// log has already answered.
+func TestARepeatedRequestIDIsANewQuestion(t *testing.T) {
+	each(t, func(t *testing.T, kind Kind) {
+		h := start(t, kind)
+		var first, req0 event.ApprovalID
+		for i := 1; i <= 2; i++ {
+			h.say("ask")
+			var req event.ApprovalRequest
+			deadline := time.Now().Add(10 * time.Second)
+			if i == 2 {
+				first = req0
+			}
+			for n := 0; ; {
+				n = 0
+				for _, e := range h.entries() {
+					if r, ok := e.Item.Body.(event.ApprovalRequest); ok {
+						if n++; n == i {
+							req = r
+						}
+					}
+				}
+				if n >= i {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("no approval request %d: %s", i, h.dump())
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if i == 1 {
+				req0 = req.ApprovalID
+			} else if req.ApprovalID == first {
+				t.Fatalf("both prompts are %q: the log's first answer to an ID is the only one that counts", first)
+			}
+			h.add(event.ApprovalDecision{ApprovalID: req.ApprovalID, Decision: event.AllowOnce, By: "test"})
+			deadline = time.Now().Add(10 * time.Second)
+			for time.Now().Before(deadline) {
+				done := 0
+				for _, e := range h.entries() {
+					if notice(loop.NoticeTurnCompleted)(e) {
+						done++
+					}
+				}
+				if done == i {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+		completed := 0
+		for _, e := range h.entries() {
+			if notice(loop.NoticeTurnCompleted)(e) {
+				completed++
+			}
+		}
+		if completed != 2 {
+			t.Fatalf("%d turns completed: %s", completed, h.dump())
+		}
+	})
+}

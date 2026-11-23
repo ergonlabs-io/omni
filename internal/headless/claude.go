@@ -192,7 +192,9 @@ func (c *claude) control(r *runner, id string, raw json.RawMessage) {
 	if cmd := field(input, "command"); cmd != "" {
 		subject.Command = cmd
 	}
-	r.ask(event.ApprovalID("claude:"+id), event.ApprovalRequest{
+	// The turn is in the ID because the agent's request IDs are its own: one that
+	// repeats must not read as already answered.
+	r.ask(event.ApprovalID(fmt.Sprintf("claude:%s:%s", r.turn, id)), event.ApprovalRequest{
 		ToolCallID: event.ToolCallID(req.ToolUseID),
 		Subject:    subject,
 		Title:      fmt.Sprintf("Claude Code asks to use %s", claudeTitle(req.ToolName, input)),
