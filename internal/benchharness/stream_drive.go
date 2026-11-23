@@ -128,7 +128,9 @@ type StreamConfig struct {
 	// SendWhen, if set, holds a message past its offset until it says yes, asked
 	// each poll with the main session's log so far. Tests use it to send a message
 	// after something has happened rather than after a time that a busy machine
-	// can overrun.
+	// can overrun. Every message after a held one waits behind it, offsets kept
+	// relative to the start. If the run's deadline comes first, the held message
+	// and those after it aren't sent, and the run ends at the deadline.
 	SendWhen func(m StreamMessage, main []event.Entry) bool
 }
 
@@ -182,11 +184,16 @@ func DriveStream(ctx context.Context, c *api.Client, cfg StreamConfig) (StreamOu
 	go func() { watchDone <- w.run(watchCtx, poll) }()
 
 	ms := func() int64 { return time.Since(start).Milliseconds() }
+	deadline := start.Add(time.Duration(fx.DeadlineMs) * time.Millisecond)
+send:
 	for _, m := range fx.Messages {
 		if err := sleepUntil(ctx, start.Add(time.Duration(m.AtMs)*time.Millisecond)); err != nil {
 			return out, err
 		}
 		for cfg.SendWhen != nil && !cfg.SendWhen(m, w.snapshot()[main]) {
+			if !time.Now().Before(deadline) {
+				break send
+			}
 			if err := sleepUntil(ctx, time.Now().Add(poll)); err != nil {
 				return out, err
 			}
@@ -212,7 +219,6 @@ func DriveStream(ctx context.Context, c *api.Client, cfg StreamConfig) (StreamOu
 	}
 
 	ids, cancelled := fx.WorkRequests()
-	deadline := start.Add(time.Duration(fx.DeadlineMs) * time.Millisecond)
 	out.Ended = "deadline"
 	for time.Now().Before(deadline) {
 		a := analyzeStream(fx, start, main, peer, w.snapshot(), w.doneSnapshot())
