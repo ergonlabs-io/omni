@@ -1009,6 +1009,24 @@ func TestEmptyResponseAfterToolsEndsTheTurn(t *testing.T) {
 	}
 }
 
+// An empty response is asked for once more and no further, however many attempts the
+// limits allow: the comment on the empty-answer notice says asking again changes
+// nothing, and each attempt is billed.
+func TestAnEmptyResponseIsRetriedOnce(t *testing.T) {
+	empty := serve(anthropicStream())
+	b := newBench(t, reply(call("c1", "read", `{"path":"a"}`)), empty, empty, empty, empty, empty)
+	b.limits.MaxAttempts = 5
+	b.file("a", "x\n")
+	b.say("go")
+	b.complete(1)
+	if got := len(b.backend.Requests()); got != 3 { // the tool call, then two tries at the answer
+		t.Fatalf("%d requests, want 3", got)
+	}
+	if got := ends(b.entries()); got[0] != NoticeTurnCompleted {
+		t.Fatalf("ended %v", got)
+	}
+}
+
 func TestStepLimit(t *testing.T) {
 	b := newBench(t, reply(call("c1", "read", `{"path":"a"}`)), reply(call("c2", "read", `{"path":"a"}`)))
 	b.limits.MaxSteps = 2

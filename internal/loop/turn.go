@@ -506,11 +506,19 @@ func (s *Session) settle(ctx context.Context, turn event.TurnID, id event.ItemID
 // ModelCallScope is the scope of a usage item that reports one model call.
 const ModelCallScope = "model_call"
 
+// emptyAttempts is how many tries an empty response gets.
+const emptyAttempts = 2
+
 // retryWait says how long to wait before trying again, if at all. The provider's
 // own deadline wins over the backoff, and a deadline past the budget is the same
 // as being told no.
 func (s *Session) retryWait(failure *provider.Error, attempt int, began time.Time) (time.Duration, bool) {
 	if failure == nil || !failure.Retryable() || attempt >= s.lim.MaxAttempts {
+		return 0, false
+	}
+	// A model that answers nothing once may answer on a second ask. Asking more than
+	// that is billed and changes nothing.
+	if failure.Kind == provider.KindEmptyResponse && attempt >= emptyAttempts {
 		return 0, false
 	}
 	wait := s.lim.Backoff
