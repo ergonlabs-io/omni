@@ -172,7 +172,8 @@ func newClient(family, defaultBase, path string, o Options, headers http.Header)
 }
 
 func isLoopback(host string) bool {
-	if strings.EqualFold(host, "localhost") {
+	// ASCII only: EqualFold would take U+017F for s.
+	if strings.ToLower(host) == "localhost" {
 		return true
 	}
 	ip := net.ParseIP(host)

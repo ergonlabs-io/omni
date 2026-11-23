@@ -336,7 +336,8 @@ func isLoopbackAddr(addr string) bool {
 		host = h
 	}
 	host = strings.Trim(host, "[]")
-	if strings.EqualFold(host, "localhost") {
+	// ASCII only: EqualFold would take U+017F for s.
+	if strings.ToLower(host) == "localhost" {
 		return true
 	}
 	ip := net.ParseIP(host)
