@@ -660,16 +660,17 @@ func (s *Server) treeOf(ctx context.Context, meta event.SessionMeta) event.Sessi
 
 // drive makes sure something is running a session the caller has a use of. The
 // run has a use of its own, which is what keeps the lease when the last client
-// leaves.
-func (s *Server) drive(l *live) {
+// leaves. It says false when the session can't run for a reason of its own, which a
+// run going again needs to know: then nothing else will end the one before it.
+func (s *Server) drive(l *live) bool {
 	meta, w := s.nativeWriter(s.runs, l)
 	if w == nil {
-		return
+		return false
 	}
 	// A wake's fork runs only once startWake has started it, and never after it
 	// finished, whatever else asks.
 	if meta.Wake != nil && (!w.has(wakeStarted) || w.has(wakeFinished)) {
-		return
+		return false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -680,11 +681,13 @@ func (s *Server) drive(l *live) {
 		stop.asked++
 	}
 	if s.closed || s.running[l.id] {
-		return
+		// A run already going ends the session's work, and a daemon going down
+		// leaves its sessions for the next one to settle.
+		return true
 	}
 	run := s.hub.held(l.id)
 	if run == nil {
-		return
+		return false
 	}
 	s.running[l.id] = true
 	ctx, cancel := context.WithCancel(s.runs)
@@ -711,8 +714,11 @@ func (s *Server) drive(l *live) {
 		again := s.finishRun(run, w, stop, err)
 		close(stop.done)
 		if again {
-			s.drive(run)
-			return
+			if s.drive(run) {
+				return // that run ends this one's work, and says so when it does
+			}
+			// The session has work and no run, so nothing else will end this one.
+			s.logf("session %s has more to do, and couldn't run again", l.id)
 		}
 		// A daemon going down ends every run, and that says nothing about any of
 		// them. They are for the next daemon to settle.
@@ -722,6 +728,7 @@ func (s *Server) drive(l *live) {
 			s.sched.runEnded(l.id, err)
 		}
 	}()
+	return true
 }
 
 // finishRun ends a run, and says whether the session has work for another. Input that
