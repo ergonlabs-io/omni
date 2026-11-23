@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/apikeys"
@@ -163,6 +164,9 @@ var newKeys = apikeys.New
 // familyBases moves providers' own APIs, for a test. It's nil outside one.
 var familyBases map[string]string
 
+// sweepSessionsEvery is the hourly session GC, which a test can hold up.
+var sweepSessionsEvery = (*api.Server).SweepSessionsEvery
+
 func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.Duration) error {
 	home, err := filepath.Abs(home)
 	if err != nil {
@@ -239,7 +243,9 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	}
 	defer models.Helpers.Close()
 	// The redactors learn the keys a person added before any session could print one.
-	// Reading them is the keychain's business, and can wait on it.
+	// Reading them is the keychain's business, and can wait on it. That is why
+	// shutdown doesn't wait for this one: a keychain asking a person could hold it
+	// for ever, and it only adds to secrets, which nothing closes.
 	go keys.Values()
 	projects.DefaultModel = models.DefaultIn
 	projects.Network = models.NetworkIn
@@ -317,18 +323,29 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	if err != nil {
 		return fmt.Errorf("daemon: %w", err)
 	}
-	go func() {
+	// Background work, the sweeps and one-off clear-ups, ends before what it works
+	// on is closed: shutdown stops it and waits for it first, so no sweep is still
+	// deleting a tree as the server and stores go. The defer here covers a return
+	// before the server is up; the one after the sweeps start runs before srv.Close.
+	var work sync.WaitGroup
+	workCtx, stopWork := context.WithCancel(ctx)
+	stopBackground := func() {
+		stopWork()
+		work.Wait()
+	}
+	defer stopBackground()
+	work.Go(func() {
 		if err := sweepCheckpoints(root, models.CheckpointRetention()); err != nil {
 			logger.Printf("removing old checkpoints: %v", err)
 		}
-	}()
+	})
 	// An older daemon kept a second fold of every session in roster/. The
 	// summaries hold the same and cover every session, so it is never read.
-	go func() {
+	work.Go(func() {
 		if err := os.RemoveAll(filepath.Join(home, oldRosterDir)); err != nil {
 			logger.Printf("removing the old roster: %v", err)
 		}
-	}()
+	})
 	settings := NewSettings(home, readiness)
 	settings.Logf = logger.Printf
 	settings.Projects = projects.projects
@@ -408,6 +425,10 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		ExternalSandbox: models.SandboxExternal,
 		Changed:         auditTap,
 	})
+	// The servers on the sockets end when srv.Close closes them, and this waits for
+	// that, after it.
+	var serving sync.WaitGroup
+	defer serving.Wait()
 	defer srv.Close()
 	// Messages from sessions on paired devices go to their targets once the server
 	// that holds the logs is there; until then they wait in the peer inbox. Remote
@@ -423,17 +444,18 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		return fmt.Errorf("daemon: %w", err)
 	}
 	defer shared.Close()
-	go func() {
+	serving.Go(func() {
 		if err := srv.ServeSharing(shared); err != nil {
 			logger.Printf("sharing: %v", err)
 		}
-	}()
+	})
 	accepted := make(chan error, 1)
-	go func() { accepted <- srv.Serve(ln) }()
+	serving.Go(func() { accepted <- srv.Serve(ln) })
 	// A browser's captures are kept for days, not until someone runs gc (BR-15).
-	go sweepCaptures(ctx, srv, logger.Printf)
+	work.Go(func() { sweepCaptures(workCtx, srv, logger.Printf) })
 	// And old sessions after sessions.retention_days, at start and every hour (D77).
-	go srv.SweepSessionsEvery(ctx, logger.Printf)
+	work.Go(func() { sweepSessionsEvery(srv, workCtx, logger.Printf) })
+	defer stopBackground()
 	// With the gate shut there is no socket to find.
 	if bridge.Gate() == nil {
 		reach, _, err := listen(p.Bridge)
@@ -441,11 +463,11 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 			return fmt.Errorf("daemon: %w", err)
 		}
 		defer reach.Close()
-		go func() {
+		serving.Go(func() {
 			if err := srv.ServeBridge(reach); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				logger.Printf("bridge: %v", err)
 			}
-		}()
+		})
 	}
 
 	tick := time.NewTicker(checkEvery)
