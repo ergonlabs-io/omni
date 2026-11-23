@@ -6,10 +6,10 @@
 #
 # Nothing here downloads: Go runs with GOPROXY=off and npm with --offline. The
 # Linux step needs Docker running and the omni-sandbox-test image's layers cached.
-# GATE_STEPS="race-1 linux" runs only those steps; GATE_SKIP="linux" all but those.
-# The Linux step is skipped, with a line saying so, when Docker isn't running; the
-# gate never starts Docker. A skipped step doesn't fail the gate, and the summary's
-# last line names it.
+# GATE_STEPS="race-1 linux" runs only those steps, and the summary calls that a
+# partial gate. GATE_SKIP="linux" runs all but those, and the summary names them.
+# The gate never starts Docker: with Docker down the Linux step fails, unless
+# GATE_SKIP names it.
 set -u
 
 # A Mac that sleeps mid-gate stops every clock the tests and go test's -timeout go
@@ -40,6 +40,20 @@ RACE_PKGS=${RACE_PKGS:-./internal/config/... ./internal/daemon/... ./internal/ev
 LIVE_PLAIN="./internal/mcp ./internal/mcp/firstparty/driver ./internal/docs/..."
 LIVE_RACE="./internal/skillrun/... ./internal/skillrec/..."
 LIVE_DAEMON='TestTeachByDemonstrationEndToEnd|TestRecordedSkillRedTeam|TestTeach00aCasesAreNeverAWrongSuccess'
+
+# has_tests fails, naming them, if any of the tests in a |-separated list isn't
+# in the package, so a renamed test can't drop out of a -run list unnoticed.
+# Usage: has_tests "A|B" package [go test flags].
+has_tests() {
+	local want=$1 pkg=$2 have missing
+	shift 2
+	have=$(go test "$@" -list . "$pkg") || return 1
+	missing=$(tr '|' '\n' <<<"$want" | grep -vxF -f <(grep -E '^(Test|Example|Fuzz)' <<<"$have"))
+	if [ -n "$missing" ]; then
+		echo "gate: no such test in $pkg: $missing" >&2
+		return 1
+	fi
+}
 
 # minus lists the packages of the first pattern list that aren't in the second.
 minus() { comm -23 <(go list $1 | sort) <(go list $2 | sort); }
@@ -94,6 +108,7 @@ step_test() {
 
 step_race() {
 	local flags="-race -count=1 -timeout=$TEST_TIMEOUT"
+	has_tests "$LIVE_DAEMON" ./internal/daemon $flags || return 1
 	together \
 		"OMNI_REQUIRE_BUNDLES=1 go test $flags -p 2 $LIVE_RACE &&
 		OMNI_REQUIRE_BUNDLES=1 go test $flags -run '^($LIVE_DAEMON)\$' ./internal/daemon" \
@@ -111,13 +126,18 @@ step_race() {
 DOCS_RACE_TESTS='TestTheBudgetHandsOutNoMoreThanItHas|TestTheBudgetIsFirstComeFirstServed|TestACallLargerThanTheBudgetRunsAlone|TestAWaitingCallIsCancelledOrTurnedAway|TestSharedStageServesConcurrentClientsOnce|TestClientWithoutAStageStagesItsOwn|TestRemoveStaleKeepsOnlyLiveOwners'
 step_docs_race() {
 	local flags="-race -count=1 -timeout=$TEST_TIMEOUT"
+	has_tests "$DOCS_RACE_TESTS" ./internal/docs $flags || return 1
 	together \
 		"go test $flags -short ./internal/docs/docwire ./internal/docs/pdfium" \
 		"OMNI_REQUIRE_BUNDLES=1 go test $flags -run '^($DOCS_RACE_TESTS)\$' ./internal/docs"
 }
 
-export -f minus together sharded step_test step_race step_docs_race
+export -f has_tests minus together sharded step_test step_race step_docs_race
 export DOCS_RACE_TESTS SHARDS TEST_TIMEOUT RACE_PKGS LIVE_PLAIN LIVE_RACE LIVE_DAEMON
+
+# The Linux step's container has this name, so a timeout or an interrupt can stop
+# it: killing the docker client leaves the container running.
+GATE_CONTAINER=omni-gate-$$
 
 # name | limit in minutes | command. The limit is on the whole step, the build
 # included, which go test's -timeout is not: that bounds a test binary only once
@@ -130,12 +150,35 @@ steps=(
 	"race-1|30|step_race"
 	"race-2|30|step_race"
 	"docs-race|10|step_docs_race"
-	"linux|25|make test-linux-gate"
+	"linux|25|make test-linux-gate LINUX_NAME=$GATE_CONTAINER"
 )
 
+# tree lists a process and all its descendants. The document tests' workers, for
+# one, start process groups of their own, so killing the step's group misses them.
+tree() {
+	local c
+	echo "$1"
+	for c in $(pgrep -P "$1"); do tree "$c"; done
+}
+
+# stop sends a signal to the step's process group and to every process under it
+# that is still running, and kills the Linux step's container.
+stop() {
+	local sig=$1 pid=$2 pids
+	pids=$(tree "$pid")
+	kill "-$sig" -- "-$pid" 2>/dev/null
+	kill "-$sig" $pids 2>/dev/null
+	if [ "$sig" != QUIT ]; then
+		docker kill "$GATE_CONTAINER" >/dev/null 2>&1
+	fi
+	echo "$pids"
+}
+
 # run_limited runs a command in its own process group and, past the limit, sends
-# the group SIGQUIT, so Go programs print where they were, then SIGKILL. The
-# watchdog looks every 5 seconds, so it ends soon after the step does.
+# its processes SIGQUIT, so Go programs print where they were, then SIGKILL. The
+# processes are listed before the first signal, while they still have their
+# parents, and the list gets SIGKILL too. The watchdog looks every 5 seconds, so it
+# ends soon after the step does.
 current=
 run_limited() {
 	local limit=$1 log=$2 cmd=$3
@@ -150,9 +193,10 @@ run_limited() {
 			kill -0 "$pid" 2>/dev/null || exit 0
 		done
 		echo "gate: step over its ${limit}m limit, stopped it" >"$log.timeout"
-		kill -QUIT -- "-$pid" 2>/dev/null
+		first=$(stop QUIT "$pid")
 		sleep 20
-		kill -KILL -- "-$pid" 2>/dev/null
+		stop KILL "$pid" >/dev/null
+		kill -KILL $first 2>/dev/null
 	) &
 	local dog=$!
 	wait "$pid"
@@ -162,9 +206,10 @@ run_limited() {
 	return $code
 }
 # The step has its own process group, so an interrupt doesn't reach it on its own.
-trap '[ -n "$current" ] && kill -TERM -- "-$current" 2>/dev/null; exit 130' INT TERM
+trap '[ -n "$current" ] && stop TERM "$current" >/dev/null; exit 130' INT TERM
 
 failed=0
+ran=
 skipped=
 start=$(date +%s)
 printf '%s gate at %s, logs in %s\n' "$(date +%T)" "$(git rev-parse --short HEAD)" "$out" | tee "$out/summary"
@@ -173,15 +218,15 @@ for s in "${steps[@]}"; do
 	if [ -n "${GATE_STEPS:-}" ] && [[ " $GATE_STEPS " != *" $name "* ]]; then
 		continue
 	fi
-	why=
 	if [[ " ${GATE_SKIP:-} " == *" $name "* ]]; then
-		why="GATE_SKIP"
-	elif [ "$name" = linux ] && ! docker info >/dev/null 2>&1; then
-		why="Docker isn't running"
-	fi
-	if [ -n "$why" ]; then
-		printf '%s %-15s SKIPPED   (%s)\n' "$(date +%T)" "$name" "$why" | tee -a "$out/summary"
+		printf '%s %-15s SKIPPED   (GATE_SKIP)\n' "$(date +%T)" "$name" | tee -a "$out/summary"
 		skipped="$skipped $name"
+		continue
+	fi
+	ran="$ran $name"
+	if [ "$name" = linux ] && ! docker info >/dev/null 2>&1; then
+		printf '%s %-15s FAIL      (Docker isn'"'"'t running; GATE_SKIP=linux skips this step)\n' "$(date +%T)" "$name" | tee -a "$out/summary"
+		failed=1
 		continue
 	fi
 	t0=$(date +%s)
@@ -201,7 +246,8 @@ for s in "${steps[@]}"; do
 	printf '%s %-15s %-9s %4ds  load %s\n' "$(date +%T)" "$name" "$result" "$secs" "$load" | tee -a "$out/summary"
 done
 verdict=passed
-[ -z "$skipped" ] || verdict="passed, but these steps did not run:$skipped"
+[ -z "${GATE_STEPS:-}" ] || verdict="partial gate passed (steps:$ran)"
+[ -z "$skipped" ] || verdict="$verdict; skipped:$skipped"
 [ $failed = 0 ] || verdict=FAILED
 printf '%s total %ds, %s\n' "$(date +%T)" $(($(date +%s) - start)) "$verdict" | tee -a "$out/summary"
 exit $failed

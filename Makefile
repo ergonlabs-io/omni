@@ -133,8 +133,9 @@ test-sandbox:
 # the three --security-opt flags to make its namespaces inside a container. --init
 # puts a real PID 1 under the tests, as a machine has: without one nothing reaps
 # what a killed command leaves behind, and a zombie looks like a survivor.
+# LINUX_NAME names the container, so the gate can docker kill it on a timeout.
 LINUX_RUN = docker build -q -t omni-sandbox-test - < internal/tools/sandbox/testdata/linux.Dockerfile && \
-	docker run --rm --init --network none --cap-drop ALL \
+	docker run --rm --init $(if $(LINUX_NAME),--name $(LINUX_NAME)) --network none --cap-drop ALL \
 	--security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
 	-v "$$PWD":/src:ro -v "$$(go env GOMODCACHE)":/go/pkg/mod:ro -w /src \
 	-e GOFLAGS=-buildvcs=false -e GOPROXY=off -e GOTOOLCHAIN=local \
