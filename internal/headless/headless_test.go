@@ -4,8 +4,10 @@ package headless
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -463,4 +465,41 @@ func TestARepeatedRequestIDIsANewQuestion(t *testing.T) {
 			t.Fatalf("%d turns completed: %s", completed, h.dump())
 		}
 	})
+}
+
+type failsToBegin struct{ protocol }
+
+func (failsToBegin) begin(*runner) error { return errors.New("no") }
+
+// An agent that couldn't be begun has been stopped and reaped. Nothing is left to
+// signal its pid stopGrace later.
+func TestABeginThatFailsLeavesNothingToSignalTheAgent(t *testing.T) {
+	dir := t.TempDir()
+	store := sessionlog.NewStore(filepath.Join(dir, "sessions"))
+	log, lease, err := store.Create(context.Background(), event.SessionMeta{ID: "ses_begin", Kind: "wrapped:claude", Headless: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	defer log.Close()
+	script := filepath.Join(dir, "agent")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\ncat >/dev/null\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r := &runner{spec: Spec{Path: script, Dir: dir, Log: leased{log, lease}, Label: "Agent"}, p: failsToBegin{}, approvals: map[event.ApprovalID]func(bool){}}
+	if err := r.run(context.Background()); err == nil {
+		t.Fatal("begin's error was lost")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		buf := make([]byte, 1<<20)
+		stacks := string(buf[:runtime.Stack(buf, true)])
+		if !strings.Contains(stacks, "headless.(*runner).run.func") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("a goroutine of run is still waiting to signal the agent:\n%s", stacks)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }

@@ -237,6 +237,8 @@ func (r *runner) run(ctx context.Context) error {
 		stop()
 		<-readDone
 		_ = cmd.Wait()
+		// So stop's goroutine ends, and doesn't signal a pid that has been reaped.
+		close(exited)
 		return err
 	}
 
