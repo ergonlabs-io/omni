@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -333,7 +334,7 @@ func TestAnAgentThatExitsSaysSo(t *testing.T) {
 }
 
 // scripted runs Run against a shell script that stands in for the agent.
-func scripted(t *testing.T, ctx context.Context, body string, ready func()) error {
+func scripted(t *testing.T, ctx context.Context, body string, ready func(log sessionlog.Log)) error {
 	t.Helper()
 	dir := t.TempDir()
 	store := sessionlog.NewStore(filepath.Join(dir, "sessions"))
@@ -347,7 +348,7 @@ func scripted(t *testing.T, ctx context.Context, body string, ready func()) erro
 	if err := os.WriteFile(script, []byte("#!/bin/sh\n"+body), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	return Run(ctx, Claude, Spec{Path: script, Dir: dir, Log: leased{log, lease}, Label: "Claude Code", Login: "claude auth login", Ready: ready})
+	return Run(ctx, Claude, Spec{Path: script, Dir: dir, Log: leased{log, lease}, Label: "Claude Code", Login: "claude auth login", Ready: func() { ready(leased{log, lease}) }})
 }
 
 // An agent that is still printing when the session is cancelled must not make the
@@ -357,9 +358,46 @@ func TestAnAgentThatPrintsAfterACancelIsNotARace(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var once sync.Once
-	ready := func() { once.Do(func() { time.AfterFunc(100*time.Millisecond, cancel) }) }
+	ready := func(sessionlog.Log) { once.Do(func() { time.AfterFunc(100*time.Millisecond, cancel) }) }
 	body := "i=0\nwhile [ $i -lt 60 ]; do echo '{\"type\":\"system\"}'; i=$((i+1)); sleep 0.01; done\n"
 	if err := scripted(t, ctx, body, ready); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A message bigger than a pipe, sent while the agent is busy printing and not reading,
+// must not stop the output being drained: otherwise omni waits on the agent's input,
+// the agent on its output, and nothing moves until the session is cancelled.
+func TestABigMessageToABusyAgentIsDelivered(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	out := filepath.Join(t.TempDir(), "got")
+	// Sleeps so the message is on the log first, prints more than the pipes and the
+	// channel hold, and only then reads its input.
+	body := "sleep 0.5\ni=0\nwhile [ $i -lt 3000 ]; do echo '{\"type\":\"system\",\"pad\":\"" + strings.Repeat("x", 200) + "\"}'; i=$((i+1)); done\n" +
+		"head -n 1 | wc -c > " + out + "\n"
+	ready := func(log sessionlog.Log) {
+		go func() {
+			big := strings.Repeat("y", 1<<20)
+			_, _ = log.Append(context.Background(), 0, event.Item{ID: "itm_c_big", Body: event.UserMessage{Content: []event.Part{{Type: event.PartText, Text: big}}, Source: event.SourceHuman}})
+		}()
+	}
+	done := make(chan error, 1)
+	go func() { done <- scripted(t, ctx, body, ready) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if data, _ := os.ReadFile(out); strings.TrimSpace(string(data)) != "" {
+			n, _ := strconv.Atoi(strings.TrimSpace(string(data)))
+			if n < 1<<20 {
+				t.Fatalf("the agent read %d bytes", n)
+			}
+			cancel()
+			<-done
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	t.Fatal("the message never reached the agent: stdin and stdout are waiting on each other")
 }

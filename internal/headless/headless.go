@@ -139,7 +139,11 @@ type runner struct {
 	spec Spec
 	p    protocol
 
-	stdin  io.WriteCloser
+	stdin io.WriteCloser
+	// outbox is what is waiting to go to stdin. A goroutine writes it, so that a
+	// message larger than the pipe, sent while the agent is busy printing, can't stop
+	// the event loop draining the agent's output.
+	outbox *outbox
 	stderr *tail
 
 	ctx   context.Context
@@ -181,6 +185,8 @@ func (r *runner) run(ctx context.Context) error {
 		return fmt.Errorf("starting %s: %w", r.spec.Label, err)
 	}
 	r.stdin = stdin
+	r.outbox = newOutbox()
+	go r.outbox.flush(stdin)
 
 	lines := make(chan []byte, 64)
 	readDone := make(chan error, 1)
@@ -210,6 +216,7 @@ func (r *runner) run(ctx context.Context) error {
 			return
 		}
 		stopped = true
+		r.outbox.close()
 		_ = stdin.Close()
 		go func() {
 			select {
@@ -420,8 +427,59 @@ func (r *runner) write(v any) error {
 	if err != nil {
 		return err
 	}
-	_, err = r.stdin.Write(append(data, '\n'))
-	return err
+	r.outbox.put(append(data, '\n'))
+	return nil
+}
+
+// outbox is lines for the agent's stdin, in order and without a bound: the event loop
+// must never wait for the agent to read.
+type outbox struct {
+	mu     sync.Mutex
+	lines  [][]byte
+	wake   chan struct{}
+	closed chan struct{}
+	once   sync.Once
+}
+
+func newOutbox() *outbox {
+	return &outbox{wake: make(chan struct{}, 1), closed: make(chan struct{})}
+}
+
+func (o *outbox) put(line []byte) {
+	o.mu.Lock()
+	o.lines = append(o.lines, line)
+	o.mu.Unlock()
+	select {
+	case o.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (o *outbox) close() { o.once.Do(func() { close(o.closed) }) }
+
+// flush writes the lines until the outbox is closed or a write fails. A failed write
+// is the agent having gone, which the reader sees as its output closing. Closing the
+// pipe is also what frees a write that is waiting on an agent that isn't reading.
+func (o *outbox) flush(w io.Writer) {
+	for {
+		o.mu.Lock()
+		batch := o.lines
+		o.lines = nil
+		o.mu.Unlock()
+		for _, l := range batch {
+			if _, err := w.Write(l); err != nil {
+				return
+			}
+		}
+		if len(batch) > 0 {
+			continue
+		}
+		select {
+		case <-o.wake:
+		case <-o.closed:
+			return
+		}
+	}
 }
 
 func (r *runner) notice(level, code, text string) {
