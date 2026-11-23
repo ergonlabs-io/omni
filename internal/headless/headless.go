@@ -151,6 +151,7 @@ type runner struct {
 	said  bool // Ready has been called
 	queue []string
 
+	started     bool // a turn has been started
 	turn        event.TurnID
 	interrupted bool
 	// approvals are the agent's open questions, by the ID they have on the log.
@@ -249,6 +250,7 @@ func (r *runner) run(ctx context.Context) error {
 	var result error
 	runCtx := ctx
 	follow := sub.Entries()
+	writeFailed := r.outbox.failed
 loop:
 	for {
 		select {
@@ -265,9 +267,23 @@ loop:
 			werr := cmd.Wait()
 			close(exited)
 			if !asked {
-				r.exited(errors.Join(err, werr))
+				// An agent that goes with a turn open, before it has taken one, or
+				// with a failure status didn't finish what it was asked: the run
+				// fails, so a command that runs it doesn't exit as if it had.
+				gone := r.turn != "" || !r.started || err != nil || werr != nil
+				text := r.exited(errors.Join(err, werr))
+				if gone && result == nil {
+					result = errors.New(text)
+				}
 			}
 			break loop
+		case <-writeFailed:
+			// What was queued for the agent didn't go, and the turn it was for will
+			// never get an answer.
+			writeFailed = nil
+			if r.turn != "" {
+				r.failTurn(fmt.Sprintf("%s didn't take the message: %v", r.spec.Label, r.outbox.failure()))
+			}
 		case e, ok := <-follow:
 			if !ok {
 				// A log that ended because ctx did is a stop, not a failure, even once
@@ -329,6 +345,7 @@ func (r *runner) next() {
 	}
 	text := r.queue[0]
 	r.queue = r.queue[1:]
+	r.started = true
 	r.turn = event.TurnID("turn_" + randomHex())
 	r.interrupted = false
 	r.add(event.Notice{Level: "info", Code: loop.NoticeTurnStarted, Text: "turn started"})
@@ -398,7 +415,7 @@ func (r *runner) closeTurn() {
 }
 
 // exited says the agent has gone, and why if it wasn't asked to.
-func (r *runner) exited(err error) {
+func (r *runner) exited(err error) string {
 	text := r.spec.Label + " exited"
 	if err != nil {
 		text += ": " + err.Error()
@@ -413,6 +430,7 @@ func (r *runner) exited(err error) {
 		r.notice("error", NoticeSignedOut, r.signInText())
 	}
 	r.notice("warn", NoticeAgentExited, excerpt(text))
+	return text
 }
 
 func (r *runner) signInText() string {
@@ -444,7 +462,8 @@ const outboxDrain = 500 * time.Millisecond
 type outbox struct {
 	mu     sync.Mutex
 	lines  [][]byte
-	err    error // the first write that failed
+	err    error         // the first write that failed
+	failed chan struct{} // closed when err is set
 	wake   chan struct{}
 	closed chan struct{}
 	done   chan struct{} // closed when flush has ended
@@ -452,7 +471,7 @@ type outbox struct {
 }
 
 func newOutbox() *outbox {
-	return &outbox{wake: make(chan struct{}, 1), closed: make(chan struct{}), done: make(chan struct{})}
+	return &outbox{wake: make(chan struct{}, 1), closed: make(chan struct{}), done: make(chan struct{}), failed: make(chan struct{})}
 }
 
 // put queues a line. It returns the error of an earlier write that failed, which is
@@ -480,6 +499,12 @@ func (o *outbox) close(wait time.Duration) {
 	}
 }
 
+func (o *outbox) failure() error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.err
+}
+
 func (o *outbox) take() [][]byte {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -498,6 +523,7 @@ func (o *outbox) flush(w io.Writer) {
 				o.mu.Lock()
 				o.err = err
 				o.lines = nil
+				close(o.failed)
 				o.mu.Unlock()
 				return false
 			}

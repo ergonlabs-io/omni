@@ -322,9 +322,10 @@ func TestAnAgentThatExitsSaysSo(t *testing.T) {
 	defer log.Close()
 	script := filepath.Join(dir, "claude")
 	os.WriteFile(script, []byte("#!/bin/sh\necho 'something broke' >&2\nexit 3\n"), 0o700)
+	// It left before taking a turn, so the run fails, and says so on the log too.
 	err = Run(context.Background(), Claude, Spec{Path: script, Dir: dir, Log: leased{log, lease}, Label: "Claude Code", Login: "claude auth login"})
-	if err != nil {
-		t.Fatal(err)
+	if err == nil || !strings.Contains(err.Error(), "something broke") {
+		t.Fatalf("Run returned %v, want the agent's exit", err)
 	}
 	es, _ := log.Read(context.Background(), 0, 0)
 	for _, e := range es {
@@ -598,4 +599,44 @@ func TestAnApprovalOutsideATurnIsRefused(t *testing.T) {
 	cancel()
 	<-done
 	t.Fatal("the agent wasn't told no")
+}
+
+// An agent that dies at launch, whether with a failure status or without one, is a run
+// that failed. One that leaves cleanly after its last turn is not.
+func TestAnAgentThatDiesAtLaunchFailsTheRun(t *testing.T) {
+	for name, body := range map[string]string{"failing": "exit 1\n", "clean but early": "exit 0\n"} {
+		t.Run(name, func(t *testing.T) {
+			if err := scripted(t, context.Background(), body, func(sessionlog.Log) {}); err == nil {
+				t.Fatal("Run returned no error")
+			}
+		})
+	}
+}
+
+func TestAnAgentThatLeavesAfterItsLastTurnIsNotAFailure(t *testing.T) {
+	body := "head -n 1 >/dev/null\necho '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"ok\"}'\nexit 0\n"
+	ready := func(log sessionlog.Log) {
+		go func() {
+			_, _ = log.Append(context.Background(), 0, event.Item{ID: "itm_c_one", Body: event.UserMessage{Content: []event.Part{{Type: event.PartText, Text: "hi"}}, Source: event.SourceHuman}})
+		}()
+	}
+	if err := scripted(t, context.Background(), body, ready); err != nil {
+		t.Fatalf("Run returned %v", err)
+	}
+}
+
+// A turn queued behind a write that then fails is told, whichever side of the failure
+// its line was queued on.
+func TestAFailedWriteIsSignalled(t *testing.T) {
+	o := newOutbox()
+	go o.flush(brokenPipe{})
+	_ = o.put([]byte("a\n"))
+	select {
+	case <-o.failed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a failed write wasn't signalled")
+	}
+	if o.failure() == nil {
+		t.Fatal("no failure kept")
+	}
 }
