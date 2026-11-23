@@ -388,7 +388,22 @@ func replayed() (*replaybackend.Backend, *StreamScripted) {
 
 func driveStream(t *testing.T, ctx context.Context, d *streamDaemon, fx StreamFixture, arm string, scale float64) StreamOutcome {
 	t.Helper()
-	out, err := DriveStream(ctx, d.c, StreamConfig{Dir: d.dir, Model: "stream-model", Arm: arm, Fixture: fx.Scaled(scale), Scale: scale, Poll: 20 * time.Millisecond})
+	return driveStreamWith(t, ctx, d, StreamConfig{Arm: arm, Fixture: fx, Scale: scale})
+}
+
+// driveStreamWith runs cfg's fixture at its scale. The work takes real time, and on
+// a busy machine more of it than the scaled deadline gives, so the run waits for
+// the work until shortly before ctx ends instead: these tests are about where the
+// work went, not how fast. A run that settles returns as soon as it has.
+func driveStreamWith(t *testing.T, ctx context.Context, d *streamDaemon, cfg StreamConfig) StreamOutcome {
+	t.Helper()
+	cfg.Dir, cfg.Model, cfg.Poll = d.dir, "stream-model", 20*time.Millisecond
+	cfg.Fixture = cfg.Fixture.Scaled(cfg.Scale)
+	if end, ok := ctx.Deadline(); ok {
+		cfg.Fixture.DeadlineMs = max(cfg.Fixture.DeadlineMs, time.Until(end).Milliseconds()-5000)
+	}
+	arm := cfg.Arm
+	out, err := DriveStream(ctx, d.c, cfg)
 	if err != nil {
 		t.Fatalf("%s: %v (%+v)", arm, err, out)
 	}
@@ -563,7 +578,25 @@ func TestTheDelegateArmStopsWithdrawnWork(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 		}
 	}()
-	out := driveStream(t, ctx, d, fx, ArmDelegate, scale)
+	// A withdrawal that lands before the work has gone to a child leaves nothing
+	// to stop, so it waits for the spawn to have finished, which a busy machine can
+	// take longer than the gap between the two messages to do.
+	handedOver := func(m StreamMessage, main []event.Entry) bool {
+		if m.Kind != KindCancel {
+			return true
+		}
+		for _, e := range main {
+			if c, ok := e.Item.Body.(event.ToolCall); ok && c.Tool == "spawn" && c.Status == event.ToolCompleted {
+				for _, w := range workCmd.FindAllSubmatch(c.RawInput, -1) {
+					if string(w[1]) == m.Request {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+	out := driveStreamWith(t, ctx, d, StreamConfig{Arm: ArmDelegate, Fixture: fx, Scale: scale, SendWhen: handedOver})
 	cancel()
 	<-watched
 	if misses := backend.Misses(); len(misses) > 0 {
@@ -641,8 +674,9 @@ func TestTheDelegateArmStopsWithdrawnWork(t *testing.T) {
 	}
 }
 
-// holdWork makes the work for these requests wait for a file the test makes, for at
-// most 10 seconds, and returns what makes it. It can be called more than once.
+// holdWork makes the work for these requests wait for a file the test makes, and
+// returns what makes it. The test's cleanup makes it too, so nothing waits past the
+// test. It can be called more than once.
 func holdWork(t *testing.T, dir string, ids []string) func() {
 	t.Helper()
 	path := filepath.Join(dir, "work.sh")
@@ -651,7 +685,7 @@ func holdWork(t *testing.T, dir string, ids []string) func() {
 		t.Fatal(err)
 	}
 	gate := filepath.Join(dir, ".release")
-	hold := fmt.Sprintf("case \"$id\" in\n%s) i=0; while [ ! -e %q ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done ;;\nesac\nsleep \"$sec\"", strings.Join(ids, "|"), gate)
+	hold := fmt.Sprintf("case \"$id\" in\n%s) while [ ! -e %q ]; do sleep 0.05; done ;;\nesac\nsleep \"$sec\"", strings.Join(ids, "|"), gate)
 	held := bytes.Replace(work, []byte(`sleep "$sec"`), []byte(hold), 1)
 	if bytes.Equal(held, work) {
 		t.Fatal("work.sh has no sleep to hold")

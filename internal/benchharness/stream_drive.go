@@ -125,6 +125,11 @@ type StreamConfig struct {
 	Scale   float64
 	// Poll is how often the driver reads the sessions' logs. Zero is 100ms.
 	Poll time.Duration
+	// SendWhen, if set, holds a message past its offset until it says yes, asked
+	// each poll with the main session's log so far. Tests use it to send a message
+	// after something has happened rather than after a time that a busy machine
+	// can overrun.
+	SendWhen func(m StreamMessage, main []event.Entry) bool
 }
 
 // DriveStream runs a stream against the daemon c is connected to: it creates a
@@ -180,6 +185,11 @@ func DriveStream(ctx context.Context, c *api.Client, cfg StreamConfig) (StreamOu
 	for _, m := range fx.Messages {
 		if err := sleepUntil(ctx, start.Add(time.Duration(m.AtMs)*time.Millisecond)); err != nil {
 			return out, err
+		}
+		for cfg.SendWhen != nil && !cfg.SendWhen(m, w.snapshot()[main]) {
+			if err := sleepUntil(ctx, time.Now().Add(poll)); err != nil {
+				return out, err
+			}
 		}
 		d := StreamDelivery{ID: m.ID, Kind: m.Kind, From: m.From, Request: m.Request, PlannedMs: m.AtMs, SentMs: ms()}
 		text := m.Render(cfg.Scale)
