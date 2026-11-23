@@ -33,8 +33,14 @@ export async function followRoster(
   let roster: Roster
   let stopped = false
   let ended = false
+  let opened = false // onClose is for a roster the caller has, so not before the first open is done
+  let early: Error | undefined
   const end = (error: Error) => {
     if (ended || stopped) return
+    if (!opened) {
+      early ??= error
+      return
+    }
     ended = true
     unlisten()
     onClose?.(error)
@@ -89,8 +95,11 @@ export async function followRoster(
 
   await open().catch((error: unknown) => {
     unlisten() // the caller gets this error, so nothing is left to tell onClose about
+    ended = true
     throw error
   })
+  opened = true
+  if (early) end(early)
   return {
     stop: () => {
       stopped = true

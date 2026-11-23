@@ -324,7 +324,37 @@ describe('follow ends', () => {
   })
 })
 
+describe('close listeners', () => {
+  it('runs every listener and closes the transport even when one throws', async () => {
+    const t = fake()
+    const c = await connect(t)
+    let closes = 0
+    t.close = () => {
+      closes++
+    }
+    let later = false
+    c.onClose(() => {
+      throw new Error('listener bug')
+    })
+    c.onClose(() => (later = true))
+    expect(() => t.onFrame?.('not json {')).not.toThrow() // a bad frame closes the connection
+    expect(later).toBe(true)
+    expect(closes).toBe(1)
+  })
+})
+
 describe('follow onClose', () => {
+  it('does not call onClose when the connection drops during the first open', async () => {
+    const t = fake()
+    const c = await connect(t)
+    let ends = 0
+    const opening = follow(c, 's', { from: 0, onChange: () => {}, onClose: () => ends++ }).catch((x: unknown) => x)
+    t.onClose?.(new Error('gone')) // the first subscribe is still in flight
+    expect(await opening).toBeInstanceOf(ClosedError)
+    await tick()
+    expect(ends).toBe(0)
+  })
+
   it('stops listening when the first open fails, and does not tell onClose', async () => {
     const t = fake()
     const c = await connect(t)
@@ -447,6 +477,17 @@ describe('follow earlier', () => {
 describe('followRoster', () => {
   const row = (id: string, lastSeq: number) => ({ id, lastSeq })
   const request = { approvalId: 'a', title: 't', options: [], subject: { type: 'tool' } }
+
+  it('does not call onClose when the connection drops during the first watch', async () => {
+    const t = fake()
+    const c = await connect(t)
+    let ends = 0
+    const opening = followRoster(c, () => {}, () => ends++).catch((x: unknown) => x)
+    t.onClose?.(new Error('gone'))
+    expect(await opening).toBeInstanceOf(ClosedError)
+    await tick()
+    expect(ends).toBe(0)
+  })
 
   it('replaces a session on change, and clears an approval no longer listed', async () => {
     const t = fake()

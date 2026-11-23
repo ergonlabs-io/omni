@@ -31,11 +31,17 @@ export async function follow(client: OmniClient, sessionId: string, opts: Follow
   let stopped = false
   let unsubscribe: (() => Promise<void>) | undefined
   let ended = false
+  let opened = false // onClose is for a feed the caller has, so not before the first open is done
+  let early: Error | undefined // how it ended before then, to tell once it has
   let unlisten: () => void = () => {}
 
   // end tells onClose, once, whichever way the feed ended first.
   const end = (error: Error) => {
     if (ended || stopped) return
+    if (!opened) {
+      early ??= error
+      return
+    }
     ended = true
     unlisten()
     opts.onClose?.(error)
@@ -84,6 +90,8 @@ export async function follow(client: OmniClient, sessionId: string, opts: Follow
     unlisten() // the caller gets this error, so nothing is left to tell onClose about
     throw error
   })
+  opened = true
+  if (early) end(early)
   let reading: Promise<void> | undefined
   const earlier = (count = EARLIER): Promise<void> =>
     (reading ??= (async () => {

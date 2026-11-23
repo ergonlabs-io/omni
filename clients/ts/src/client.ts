@@ -401,7 +401,13 @@ export class OmniClient {
     this.subscriptions.clear()
     this.watches.clear()
     this.panes.clear()
-    for (const listener of this.closeListeners) listener(error)
+    for (const listener of this.closeListeners) {
+      try {
+        listener(error)
+      } catch {
+        // One listener's failure must not skip the rest, or leave the transport open.
+      }
+    }
     this.closeListeners.clear()
   }
 }
