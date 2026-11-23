@@ -396,7 +396,7 @@ func (c *Client) exec(ctx context.Context, cmd tools.Command, body []byte, lim l
 			// Not the resident set alone: macOS compresses memory under pressure,
 			// and compressed pages leave the resident set, so a worker could hold
 			// far past its cap and read under it. The footprint keeps them.
-			rss := groupMemory(pgid)
+			rss := memoryOf(pgid)
 			peak = max(peak, rss)
 			if rss > lim.maxRSS {
 				kill()

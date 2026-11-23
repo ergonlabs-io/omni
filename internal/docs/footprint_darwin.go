@@ -33,10 +33,13 @@ func groupMemory(pgid int) int64 {
 		}
 		pid, _ := strconv.Atoi(string(f[0]))
 		kib, _ := strconv.ParseInt(string(f[2]), 10, 64)
-		total += max(kib<<10, footprint(pid))
+		total += max(kib<<10, footprintOf(pid))
 	}
 	return total
 }
+
+// footprintOf is footprint; tests replace it.
+var footprintOf = footprint
 
 // footprint is a process's physical footprint, from proc_pid_rusage, or 0.
 func footprint(pid int) int64 {
