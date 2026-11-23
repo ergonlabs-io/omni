@@ -60,9 +60,18 @@ export async function followRoster(
       onResync: () => {
         if (!stopped) void open().catch(() => {}) // only a closed connection fails this
       },
+    },
+    // This runs as the result arrives, so the roster is there for the first change.
+    // The daemon sends none before its result, but the two can come in one read.
+    (result) => {
+      roster = fromSnapshot(result)
     })
     unwatch = watch.unwatch
-    update(fromSnapshot(watch.result))
+    if (stopped) {
+      void watch.unwatch().catch(() => {})
+      return
+    }
+    onChange(roster)
   }
 
   await open()

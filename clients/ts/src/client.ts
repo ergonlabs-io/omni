@@ -54,6 +54,18 @@ export class ClosedError extends Error {
   }
 }
 
+// TimeoutError fails a call the daemon didn't answer in time. The connection may
+// well be up, and the call may still be carried out: retry with the same clientMsgId.
+export class TimeoutError extends Error {
+  constructor(
+    readonly method: string,
+    readonly timeoutMs: number,
+  ) {
+    super(`${method} got no answer from the daemon in ${timeoutMs}ms`)
+    this.name = 'TimeoutError'
+  }
+}
+
 export type SubscriptionHandlers = {
   onEntry?: (entry: EntryParams['entry']) => void
   onDelta?: (delta: DeltaParams) => void
@@ -97,11 +109,15 @@ type Pending = {
   reject: (error: Error) => void
   timer: ReturnType<typeof setTimeout>
   onResult: ((result: never) => void) | undefined
+  onLate: ((result: never) => void) | undefined
 }
 
 export class OmniClient {
   private nextId = 1
   private readonly pending = new Map<number, Pending>()
+  // What to do with an answer that comes after its call timed out, for the calls
+  // that leave something on the daemon (a subscription) which nobody now holds.
+  private readonly abandoned = new Map<number, (result: never) => void>()
   private readonly subscriptions = new Map<string, SubscriptionHandlers>()
   private readonly watches = new Map<string, WatchHandlers>()
   private readonly panes = new Map<string, BrowserHandlers>()
@@ -140,10 +156,16 @@ export class OmniClient {
     handlers: SubscriptionHandlers,
     onResult?: (result: SubscribeResult) => void,
   ): Promise<Subscription> {
-    const result = await this.request('session.subscribe', params, undefined, (r: SubscribeResult) => {
-      this.subscriptions.set(r.subscriptionId, handlers)
-      onResult?.(r)
-    })
+    const result = await this.request(
+      'session.subscribe',
+      params,
+      undefined,
+      (r: SubscribeResult) => {
+        this.subscriptions.set(r.subscriptionId, handlers)
+        onResult?.(r)
+      },
+      (r) => this.release('session.unsubscribe', r.subscriptionId),
+    )
     return {
       result,
       unsubscribe: async () => {
@@ -153,11 +175,19 @@ export class OmniClient {
     }
   }
 
-  // watch follows every session on the daemon, and takes no session's lease.
-  async watch(handlers: WatchHandlers): Promise<Watch> {
-    const result = await this.request('daemon.watch', {}, undefined, (r: WatchResult) => {
-      this.watches.set(r.subscriptionId, handlers)
-    })
+  // watch follows every session on the daemon, and takes no session's lease. Like
+  // subscribe, it calls onResult as the result arrives, before any change can.
+  async watch(handlers: WatchHandlers, onResult?: (result: WatchResult) => void): Promise<Watch> {
+    const result = await this.request(
+      'daemon.watch',
+      {},
+      undefined,
+      (r: WatchResult) => {
+        this.watches.set(r.subscriptionId, handlers)
+        onResult?.(r)
+      },
+      (r) => this.release('daemon.unwatch', r.subscriptionId),
+    )
     return {
       result,
       unwatch: async () => {
@@ -170,9 +200,15 @@ export class OmniClient {
   // browserWatch follows a session's browser for a pane: its state, and with
   // frames: true the screencast too.
   async browserWatch(params: BrowserWatchParams, handlers: BrowserHandlers): Promise<BrowserWatch> {
-    const result = await this.request('browser.watch', params, undefined, (r: BrowserWatchResult) => {
-      this.panes.set(r.subscriptionId, handlers)
-    })
+    const result = await this.request(
+      'browser.watch',
+      params,
+      undefined,
+      (r: BrowserWatchResult) => {
+        this.panes.set(r.subscriptionId, handlers)
+      },
+      (r) => this.release('browser.unwatch', r.subscriptionId),
+    )
     return {
       result,
       unwatch: async () => {
@@ -198,28 +234,37 @@ export class OmniClient {
     params: MethodParams<M>,
     timeoutMs = DEFAULT_TIMEOUT_MS,
     onResult?: (result: MethodResult<M>) => void,
+    onLate?: (result: MethodResult<M>) => void,
   ): Promise<MethodResult<M>> {
     if (this.closedWith) return Promise.reject(this.closedWith)
     const id = this.nextId++
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id)
-        reject(new ClosedError(new Error(`${method} timed out after ${timeoutMs}ms`)))
+        if (onLate) this.abandoned.set(id, onLate as (result: never) => void)
+        reject(new TimeoutError(method, timeoutMs))
       }, timeoutMs)
       this.pending.set(id, {
         resolve: resolve as (result: unknown) => void,
         reject,
         timer,
         onResult: onResult as ((result: never) => void) | undefined,
+        onLate: onLate as ((result: never) => void) | undefined,
       })
       this.transport.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }))
     })
   }
 
   private receive(frame: string): void {
-    const message = JSON.parse(frame)
+    let message: { method?: unknown; params?: unknown; id?: number }
+    try {
+      message = JSON.parse(frame)
+    } catch {
+      return // a frame this build can't read is skipped, like a notification it doesn't know
+    }
+    if (typeof message !== 'object' || message === null) return
     if (typeof message.method === 'string') this.notification(message.method, message.params)
-    else this.response(message)
+    else this.response(message as Parameters<OmniClient['response']>[0])
   }
 
   private response(message: {
@@ -228,7 +273,13 @@ export class OmniClient {
     error?: { code: number; message: string; data?: ErrorData }
   }): void {
     const call = this.pending.get(message.id)
-    if (!call) return // it timed out
+    if (!call) {
+      // It timed out. A subscription it opened would otherwise stay on the daemon.
+      const late = this.abandoned.get(message.id)
+      this.abandoned.delete(message.id)
+      if (late && !message.error && message.result) late(message.result as never)
+      return
+    }
     this.pending.delete(message.id)
     clearTimeout(call.timer)
     if (message.error) {
@@ -240,7 +291,9 @@ export class OmniClient {
   }
 
   // A notification method this build doesn't know is skipped, like an unknown item.
-  private notification(method: string, params: { subscriptionId: string }): void {
+  private notification(method: string, raw: unknown): void {
+    if (typeof raw !== 'object' || raw === null) return
+    const params = raw as { subscriptionId: string }
     const pane = this.panes.get(params.subscriptionId)
     if (pane) {
       if (method === 'browser.state') pane.onState?.((params as unknown as { state: BrowserState }).state)
@@ -269,6 +322,12 @@ export class OmniClient {
     }
   }
 
+  // release gives back a subscription whose call timed out before its answer came.
+  private release(method: 'session.unsubscribe' | 'daemon.unwatch' | 'browser.unwatch', subscriptionId: string): void {
+    if (this.closedWith) return
+    this.call(method, { subscriptionId }).catch(() => {}) // the connection may be going
+  }
+
   private closed(error: ClosedError): void {
     if (this.closedWith) return
     this.closedWith = error
@@ -277,6 +336,7 @@ export class OmniClient {
       call.reject(error)
     }
     this.pending.clear()
+    this.abandoned.clear()
     this.subscriptions.clear()
     this.watches.clear()
     this.panes.clear()

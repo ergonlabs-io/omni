@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "description": "Typed client for the omni daemon's protocol",
   "type": "module",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "omniProtocol": 0,
   "files": ["dist"],
   "exports": {

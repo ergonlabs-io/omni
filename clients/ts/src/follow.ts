@@ -1,4 +1,4 @@
-import type { ClosedError, OmniClient } from './client.js'
+import type { OmniClient } from './client.js'
 import type { SubscribeResult } from './generated.js'
 import type { Delta, Entry } from './items.js'
 import { applyDelta, applyEntry, initial, prepend, type LogState } from './log/reducer.js'
@@ -8,7 +8,9 @@ export type FollowOptions = {
   state?: LogState // a store from an earlier connection, to carry on from its cursor
   deltas?: boolean
   onChange: (state: LogState, snapshot: SubscribeResult) => void
-  onClose?: (error: ClosedError) => void
+  // The feed has ended: the connection closed, or a resubscribe after a gap failed
+  // (the session is gone, or the daemon didn't answer). It stays ended.
+  onClose?: (error: Error) => void
 }
 
 const EARLIER = 500 // entries one call to earlier() reads
@@ -50,11 +52,19 @@ export async function follow(client: OmniClient, sessionId: string, opts: Follow
           flush()
         },
         onGap: () => {
-          if (!stopped && state) void open(state.cursor + 1)
+          if (stopped || !state) return
+          open(state.cursor + 1).catch((error: unknown) => {
+            if (!stopped) opts.onClose?.(error instanceof Error ? error : new Error(String(error)))
+          })
         },
       },
       start,
     )
+    if (stopped) {
+      // stop() ran while this was in flight, so it has nothing of this one to undo.
+      void sub.unsubscribe().catch(() => {})
+      return
+    }
     unsubscribe = sub.unsubscribe
     flush()
   }
