@@ -30,8 +30,8 @@ const (
 	// DefaultTimeout is how long a call can take. DOC-01's slowest render took
 	// 2.5 s; a call is one document, opened once.
 	DefaultTimeout = 2 * time.Minute
-	// DefaultMaxRSS is how much resident memory a call's processes can hold
-	// together. DOC-01's engines peaked at about 550 MB on a 12-page render.
+	// DefaultMaxRSS is how much memory a call's processes can hold together,
+	// counted as groupMemory does. DOC-01's engines peaked at about 550 MB on a 12-page render.
 	DefaultMaxRSS int64 = 1536 << 20
 	// DefaultHeapMiB is Node's own limit on its JavaScript heap, under MaxRSS so
 	// that Node stops itself first, with an error omni can name.
@@ -393,7 +393,10 @@ func (c *Client) exec(ctx context.Context, cmd tools.Command, body []byte, lim l
 			kill()
 			return nil, peak, errorf(Limit, "The document took longer than %s, so it was stopped.", lim.timeout)
 		case <-tick.C:
-			rss := groupRSS(pgid)
+			// Not the resident set alone: macOS compresses memory under pressure,
+			// and compressed pages leave the resident set, so a worker could hold
+			// far past its cap and read under it. The footprint keeps them.
+			rss := groupMemory(pgid)
 			peak = max(peak, rss)
 			if rss > lim.maxRSS {
 				kill()

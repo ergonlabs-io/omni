@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -132,16 +133,21 @@ func fakeEngine() int {
 		time.Sleep(2 * time.Second)
 		fmt.Println(`{"ok":true}`)
 	case "eat":
+		// Take 1 GiB and keep it until the cap stops it. It never answers, so a
+		// watcher that misses it ends the call at its time limit, not with a reply:
+		// a run that finished before the watcher looked would test nothing. The
+		// bytes compress well, as macOS does to memory under pressure, which takes
+		// them out of the resident set but not out of the footprint the cap reads.
 		var keep [][]byte
-		for i := 0; i < 64; i++ {
+		for range 64 {
 			b := make([]byte, 16<<20)
 			for j := range b {
 				b[j] = byte(j)
 			}
 			keep = append(keep, b)
-			time.Sleep(20 * time.Millisecond)
 		}
-		fmt.Println(`{"ok":true}`, len(keep))
+		time.Sleep(time.Hour)
+		runtime.KeepAlive(keep)
 	case "crash":
 		fmt.Fprintln(os.Stderr, "TypeError: Cannot read properties of undefined\n    at Object.<anonymous> (/secret/path/engine.mjs:12:3)\nSECRET-DOCUMENT-TEXT")
 		panic("engine crashed")
