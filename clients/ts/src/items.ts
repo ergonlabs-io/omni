@@ -1,5 +1,6 @@
 // The item union, which the generator can't derive from the schema's if/then.
 import type {
+  Activity,
   ApprovalDecision,
   ApprovalRequest,
   AssistantMessage,
@@ -20,6 +21,7 @@ import type {
   Taint,
   Task,
   Todo,
+  Tombstone,
   ToolCall,
   Usage,
   UserMessage,
@@ -51,6 +53,40 @@ export type KnownItem =
   | Tagged<'git_write_grant', GitWriteGrant>
   | Tagged<'mcp_sign_in', MCPSignIn>
   | Tagged<'mcp_server', MCPServer>
+  | Tagged<'activity', Activity>
+  | Tagged<'tombstone', Tombstone>
+
+// Every kind in the union, as values. The record is typed by the union, so adding a
+// kind to one and not the other doesn't compile; items.test.ts checks the list
+// against the daemon's schema.
+const KIND_SET: Record<KnownItem['kind'], true> = {
+  user_message: true,
+  assistant_message: true,
+  reasoning: true,
+  tool_call: true,
+  diff: true,
+  document_check: true,
+  todo: true,
+  approval_request: true,
+  approval_decision: true,
+  peer_message: true,
+  task: true,
+  child_session: true,
+  result: true,
+  usage: true,
+  compaction: true,
+  sharing: true,
+  taint: true,
+  notice: true,
+  folder_grant: true,
+  network_grant: true,
+  git_write_grant: true,
+  mcp_sign_in: true,
+  mcp_server: true,
+  activity: true,
+  tombstone: true,
+}
+export const KNOWN_KINDS: readonly string[] = Object.keys(KIND_SET)
 
 // Any kind this build doesn't know, which the protocol says is never fatal.
 export type UnknownItem = { kind: string; id: string; [field: string]: unknown }
