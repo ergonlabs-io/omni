@@ -477,26 +477,3 @@ func TestOnlyCredentialHeadersAreRemoved(t *testing.T) {
 		t.Errorf("Authorization = %q, want the backend's own key", got)
 	}
 }
-
-// A body over the limit isn't held to look for a model. It still reaches the upstream
-// whole, as it would with no rule.
-func TestAnOversizedBodyIsNotReadForRouting(t *testing.T) {
-	old := maxRoutedBody
-	maxRoutedBody = 1 << 10
-	t.Cleanup(func() { maxRoutedBody = old })
-
-	def, backend := newCapture(t), newCapture(t)
-	s := startRouted(t, def, []Rule{{
-		Match:   "claude-opus-5",
-		Model:   "other",
-		Backend: &Backend{Name: "b", URL: backend.url(t), APIKey: "k"},
-	}})
-	body := `{"model":"claude-opus-5","pad":"` + strings.Repeat("x", 4<<10) + `"}`
-	postMessages(t, s, body)
-	if backend.body != nil {
-		t.Fatal("an oversized body was routed")
-	}
-	if string(def.body) != body {
-		t.Fatalf("the upstream got %d bytes, want the whole %d", len(def.body), len(body))
-	}
-}

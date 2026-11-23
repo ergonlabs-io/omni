@@ -199,11 +199,6 @@ func routableRequest(r *http.Request) bool {
 		strings.HasSuffix(p, "/chat/completions")
 }
 
-// maxRoutedBody is the largest body routing reads to find the model. A compaction
-// carries a whole conversation, images included, so it is generous. It is a variable
-// for tests.
-var maxRoutedBody int64 = 256 << 20
-
 // RoutingMiddleware rewrites the model name on Anthropic Messages requests
 // and, when the matched route names a backend, retargets the request to it.
 //
@@ -226,20 +221,8 @@ func RoutingMiddleware(rt *Router) RawMiddleware {
 				return
 			}
 
-			orig := r.Body
-			body, err := io.ReadAll(io.LimitReader(orig, maxRoutedBody+1))
-			if err == nil && int64(len(body)) > maxRoutedBody {
-				// Too big to hold to look for a model name: nothing local sends
-				// one, and a route isn't worth the memory. What was read goes on
-				// ahead of what wasn't, so the body is whole.
-				r.Body = struct {
-					io.Reader
-					io.Closer
-				}{io.MultiReader(bytes.NewReader(body), orig), orig}
-				rt.routeUnread(w, r, next, fmt.Sprintf("request body is over %d bytes", maxRoutedBody))
-				return
-			}
-			orig.Close()
+			body, err := io.ReadAll(r.Body)
+			r.Body.Close()
 			if err != nil {
 				// Fail open, exactly as the recorder does: forward what we
 				// have rather than turning a read hiccup into an outage.
