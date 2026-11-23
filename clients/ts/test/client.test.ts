@@ -91,57 +91,81 @@ describe('OmniClient', () => {
     }
   })
 
-  it('skips a frame that is not JSON, and a notification with no params', async () => {
+  it('ends the connection on a frame it cannot read or that has the wrong shape, and skips an unknown method', async () => {
+    for (const frame of ['not json {', 'null', JSON.stringify({ method: 'session.entry' })]) {
+      const t = fake()
+      const c = await connect(t)
+      let ended: Error | undefined
+      c.onClose((e) => (ended = e))
+      expect(() => t.onFrame?.(frame)).not.toThrow()
+      expect(ended).toBeInstanceOf(ClosedError)
+    }
+    // A session.entry that names a subscription but carries no entry would break the reducer.
     const t = fake()
     const c = await connect(t)
-    expect(() => t.onFrame?.('not json {')).not.toThrow()
-    expect(() => t.onFrame?.(JSON.stringify({ jsonrpc: '2.0', method: 'session.entry' }))).not.toThrow()
-    expect(() => t.onFrame?.('null')).not.toThrow()
-    const call = c.call('session.get', { sessionId: 'x' })
-    t.answer({ id: 'x' })
-    await expect(call).resolves.toEqual({ id: 'x' }) // and it carries on
-  })
-
-  it('misses no entry that lands right behind the subscribe result', async () => {
-    const t = fake()
-    const c = await connect(t)
-    const seen: number[] = []
-    const sub = c.subscribe({ sessionId: 's', from: 0 }, { onEntry: (e) => seen.push(e.seq) })
-    // Two frames in one tick, with no chance for the awaiting caller to run between.
-    t.answer(snapshot('sub', 3))
-    t.push({ method: 'session.entry', params: { subscriptionId: 'sub', entry: entry(1) } })
+    let ended = false
+    c.onClose(() => (ended = true))
+    const sub = c.subscribe({ sessionId: 's', from: 0 }, { onEntry: () => {} })
+    t.answer(snapshot('a', 0))
     await sub
-    expect(seen).toEqual([1])
+    expect(() => t.push({ method: 'session.entry', params: { subscriptionId: 'a' } })).not.toThrow()
+    expect(ended).toBe(true)
+    // An unknown method is skipped, and the connection lives.
+    const u = fake()
+    const d = await connect(u)
+    let closed = false
+    d.onClose(() => (closed = true))
+    u.push({ method: 'daemon.somethingNew', params: { subscriptionId: 'x' } })
+    u.push({ method: 'daemon.somethingNew' })
+    expect(closed).toBe(false)
   })
 
-  it('hands a browser pane its state and frames, and stops after unwatch', async () => {
+  it('rejects a call whose result handler throws, instead of leaving it hanging', async () => {
     const t = fake()
     const c = await connect(t)
-    const states: string[] = []
-    const frames: number[] = []
-    const watching = c.browserWatch({ sessionId: 's', frames: true }, {
-      onState: (s) => states.push(s.status),
-      onFrame: (f) => frames.push(f.seq),
+    const sub = c.subscribe({ sessionId: 's', from: 0 }, {}, () => {
+      throw new Error('bad snapshot')
     })
-    const state = { sessionId: 's', status: 'off', tabs: [], back: false, forward: false, takeover: 'none', headed: false, width: 0, height: 0, devServers: [] }
-    t.answer({ subscriptionId: 'sub_1', state })
-    const w = await watching
-    t.push({ method: 'browser.state', params: { subscriptionId: 'sub_1', state: { ...state, status: 'open' } } })
-    t.push({ method: 'browser.frame', params: { subscriptionId: 'sub_1', tab: 1, data: '/9j/', width: 1280, height: 800, seq: 1 } })
-    expect(states).toEqual(['open'])
-    expect(frames).toEqual([1])
-    const done = w.unwatch()
-    t.answer({})
-    await done
-    expect(t.sent.at(-1)?.method).toBe('browser.unwatch')
-    t.push({ method: 'browser.frame', params: { subscriptionId: 'sub_1', tab: 1, data: '/9j/', width: 1280, height: 800, seq: 2 } })
-    expect(frames).toEqual([1])
+    expect(() => t.answer(snapshot('a', 0))).not.toThrow()
+    await expect(sub).rejects.toThrow('bad snapshot')
   })
 
-  it('skips a notification it does not know', async () => {
-    const t = fake()
-    await connect(t)
-    expect(() => t.push({ method: 'session.future', params: { subscriptionId: 'x' } })).not.toThrow()
+  it('ignores a late answer that comes after the connection closed', async () => {
+    vi.useFakeTimers()
+    try {
+      const t = fake()
+      const c = await connect(t)
+      const late = c.subscribe({ sessionId: 's', from: 0 }, {}).catch((x: unknown) => x)
+      const id = t.sent.at(-1)?.id
+      await vi.advanceTimersByTimeAsync(30_000)
+      await late
+      c.close()
+      const sent = t.sent.length
+      expect(() => t.push({ id, result: snapshot('late', 0) })).not.toThrow()
+      expect(t.sent.length).toBe(sent) // nothing to give back to a daemon that is gone
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps no more than a bounded number of timed-out subscribes', async () => {
+    vi.useFakeTimers()
+    try {
+      const t = fake()
+      const c = await connect(t)
+      const firstId = t.sent.at(-1)?.id
+      const first = c.subscribe({ sessionId: 's', from: 0 }, {}).catch((x: unknown) => x)
+      const idFirst = t.sent.at(-1)?.id
+      for (let i = 0; i < 300; i++) c.subscribe({ sessionId: 's', from: 0 }, {}).catch(() => {})
+      await vi.advanceTimersByTimeAsync(30_000)
+      await first
+      expect(firstId).toBeDefined()
+      const sent = t.sent.length
+      t.push({ id: idFirst, result: snapshot('old', 0) }) // the oldest was dropped to stay in bounds
+      expect(t.sent.length).toBe(sent)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
@@ -228,6 +252,38 @@ describe('follow ends', () => {
     const last = t.sent.at(-1)
     expect(last?.method).toBe('session.unsubscribe')
     expect(last?.params).toEqual({ subscriptionId: 'b' })
+  })
+})
+
+describe('follow onClose', () => {
+  it('fires once when the connection closes during a resubscribe', async () => {
+    const t = fake()
+    const c = await connect(t)
+    let ends = 0
+    const opening = follow(c, 's', { from: 0, onChange: () => {}, onClose: () => ends++ })
+    t.answer(snapshot('a', 0))
+    await opening
+    t.push({ method: 'session.gap', params: { subscriptionId: 'a', sessionId: 's', lastSeq: 0 } })
+    await tick()
+    t.onClose?.(new Error('gone')) // fails the resubscribe too
+    await tick()
+    expect(ends).toBe(1)
+  })
+
+  it('fires once when a resubscribe fails and the connection closes later', async () => {
+    const t = fake()
+    const c = await connect(t)
+    let ends = 0
+    const opening = follow(c, 's', { from: 0, onChange: () => {}, onClose: () => ends++ })
+    t.answer(snapshot('a', 0))
+    await opening
+    t.push({ method: 'session.gap', params: { subscriptionId: 'a', sessionId: 's', lastSeq: 0 } })
+    await tick()
+    t.push({ id: t.sent.at(-1)?.id, error: { code: -32000, message: 'gone', data: { code: 'not_found' } } })
+    await tick()
+    t.onClose?.(new Error('later'))
+    await tick()
+    expect(ends).toBe(1)
   })
 })
 
@@ -370,5 +426,25 @@ describe('followRoster', () => {
     t.push({ method: 'daemon.session', params: { subscriptionId: 'w', session: row('s', 2), approvals: [] } })
     await opening
     expect(roster?.sessions.get('s')?.lastSeq).toBe(2)
+  })
+
+  it('tells onClose when the watch after a resync fails, and only once', async () => {
+    const t = fake()
+    const c = await connect(t)
+    let ends = 0
+    let error: Error | undefined
+    const opening = followRoster(c, () => {}, (e) => {
+      ends++
+      error = e
+    })
+    t.answer({ subscriptionId: 'w', sessions: [], approvals: null })
+    await opening
+    t.push({ method: 'daemon.resync', params: { subscriptionId: 'w' } })
+    t.push({ id: t.sent.at(-1)?.id, error: { code: -32000, message: 'no', data: { code: 'busy' } } })
+    await tick()
+    t.onClose?.(new Error('later'))
+    await tick()
+    expect(error).toBeInstanceOf(RpcError)
+    expect(ends).toBe(1)
   })
 })

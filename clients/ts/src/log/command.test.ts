@@ -58,6 +58,11 @@ describe('formatCommand', () => {
     ['17B4', 'a Khmer inherent vowel'],
     ['FFFB', 'an interlinear annotation terminator'],
     ['1D173', 'a musical beam control'],
+    ['FFF0', 'an unassigned default-ignorable'],
+    ['E0080', 'an unassigned tag-block code point'],
+    ['E01F0', 'an unassigned variation-selector-block code point'],
+    ['E0FFF', 'the last of the default-ignorable plane 14 range'],
+    ['2800', 'the braille blank'],
   ]
   it.each(SMUGGLERS)('shows U+%s, %s, as a hidden part', (hex, _what) => {
     const ch = String.fromCodePoint(Number.parseInt(hex, 16))
@@ -82,5 +87,11 @@ describe('formatCommand', () => {
 
   it('still shows ordinary astral text, such as an emoji', () => {
     expect(formatCommand('echo 😀').lines[0]).toEqual({ type: 'line', parts: [{ text: 'echo 😀', hidden: false }] })
+  })
+
+  it('marks lines of only a braille blank, so a run of them is not taken for plain text', () => {
+    const { lines } = formatCommand(`a\n${'\u2800\n'.repeat(6)}b`)
+    expect(lines).toHaveLength(8)
+    expect(lines.slice(1, 7).every((l) => l.type === 'line' && l.parts[0]?.hidden === true)).toBe(true)
   })
 })

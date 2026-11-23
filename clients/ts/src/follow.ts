@@ -8,8 +8,9 @@ export type FollowOptions = {
   state?: LogState // a store from an earlier connection, to carry on from its cursor
   deltas?: boolean
   onChange: (state: LogState, snapshot: SubscribeResult) => void
-  // The feed has ended: the connection closed, or a resubscribe after a gap failed
-  // (the session is gone, or the daemon didn't answer). It stays ended.
+  // The feed has ended, once. Either the connection closed, or a resubscribe after a
+  // gap failed (the session is gone, or the daemon didn't answer), in which case the
+  // connection may still be up. Either way follow doesn't carry on: call it again.
   onClose?: (error: Error) => void
 }
 
@@ -29,6 +30,16 @@ export async function follow(client: OmniClient, sessionId: string, opts: Follow
   let snapshot: SubscribeResult
   let stopped = false
   let unsubscribe: (() => Promise<void>) | undefined
+  let ended = false
+  let unlisten: () => void = () => {}
+
+  // end tells onClose, once, whichever way the feed ended first.
+  const end = (error: Error) => {
+    if (ended || stopped) return
+    ended = true
+    unlisten()
+    opts.onClose?.(error)
+  }
 
   const flush = () => {
     if (!stopped && state) opts.onChange(state, snapshot)
@@ -53,9 +64,7 @@ export async function follow(client: OmniClient, sessionId: string, opts: Follow
         },
         onGap: () => {
           if (stopped || !state) return
-          open(state.cursor + 1).catch((error: unknown) => {
-            if (!stopped) opts.onClose?.(error instanceof Error ? error : new Error(String(error)))
-          })
+          open(state.cursor + 1).catch((error: unknown) => end(error instanceof Error ? error : new Error(String(error))))
         },
       },
       start,
@@ -69,9 +78,7 @@ export async function follow(client: OmniClient, sessionId: string, opts: Follow
     flush()
   }
 
-  const unlisten = client.onClose((error) => {
-    if (!stopped) opts.onClose?.(error)
-  })
+  unlisten = client.onClose((error) => end(error))
   await open(opts.state ? opts.state.cursor + 1 : opts.from)
   let reading: Promise<void> | undefined
   const earlier = (count = EARLIER): Promise<void> =>

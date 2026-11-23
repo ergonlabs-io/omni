@@ -28,6 +28,21 @@ export type MethodResult<M extends Method> = Methods[M]['result']
 // A daemon that is stopped still has its connections accepted by the kernel and
 // just never answers, so every call has a deadline.
 const DEFAULT_TIMEOUT_MS = 30_000
+const MAX_ABANDONED = 256 // timed-out subscribes kept, to give back a late answer
+
+// The notifications this build acts on, so that any other is skipped.
+const NOTIFICATIONS = new Set([
+  'browser.state',
+  'browser.frame',
+  'daemon.session',
+  'daemon.sessionRemoved',
+  'daemon.escalations',
+  'daemon.resync',
+  'session.entry',
+  'session.delta',
+  'session.unfollowed',
+  'session.gap',
+])
 
 // RpcError is a refusal from the daemon. Branch on code, never on message.
 export class RpcError extends Error {
@@ -241,7 +256,11 @@ export class OmniClient {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id)
-        if (onLate) this.abandoned.set(id, onLate as (result: never) => void)
+        if (onLate) {
+          this.abandoned.set(id, onLate as (result: never) => void)
+          // A daemon that never answers would otherwise grow this without end.
+          if (this.abandoned.size > MAX_ABANDONED) this.abandoned.delete(this.abandoned.keys().next().value as number)
+        }
         reject(new TimeoutError(method, timeoutMs))
       }, timeoutMs)
       this.pending.set(id, {
@@ -256,15 +275,18 @@ export class OmniClient {
   }
 
   private receive(frame: string): void {
-    let message: { method?: unknown; params?: unknown; id?: number }
+    // A frame that can't be read, or has the wrong shape, may be an entry the log
+    // will now have a hole for, and a hole never heals. So the connection ends, and
+    // follow reconnects from its cursor. Only a method this build doesn't know is skipped.
     try {
-      message = JSON.parse(frame)
-    } catch {
-      return // a frame this build can't read is skipped, like a notification it doesn't know
+      const message = JSON.parse(frame)
+      if (typeof message !== 'object' || message === null) throw new Error('a frame that is not an object')
+      if (typeof message.method === 'string') this.notification(message.method, message.params)
+      else this.response(message)
+    } catch (error) {
+      this.closed(new ClosedError(error instanceof Error ? error : new Error(String(error))))
+      this.transport.close()
     }
-    if (typeof message !== 'object' || message === null) return
-    if (typeof message.method === 'string') this.notification(message.method, message.params)
-    else this.response(message as Parameters<OmniClient['response']>[0])
   }
 
   private response(message: {
@@ -286,13 +308,19 @@ export class OmniClient {
       call.reject(new RpcError(message.error.code, message.error.message, message.error.data))
       return
     }
-    call.onResult?.(message.result as never)
+    try {
+      call.onResult?.(message.result as never)
+    } catch (error) {
+      call.reject(error instanceof Error ? error : new Error(String(error)))
+      return
+    }
     call.resolve(message.result)
   }
 
   // A notification method this build doesn't know is skipped, like an unknown item.
   private notification(method: string, raw: unknown): void {
-    if (typeof raw !== 'object' || raw === null) return
+    if (!NOTIFICATIONS.has(method)) return
+    if (typeof raw !== 'object' || raw === null) throw new Error(`${method} without params`)
     const params = raw as { subscriptionId: string }
     const pane = this.panes.get(params.subscriptionId)
     if (pane) {
@@ -313,7 +341,11 @@ export class OmniClient {
     }
     const sub = this.subscriptions.get(params.subscriptionId)
     if (!sub) return // it was unsubscribed while this was on its way
-    if (method === 'session.entry') sub.onEntry?.((params as EntryParams).entry)
+    if (method === 'session.entry') {
+      const { entry } = params as EntryParams
+      if (typeof entry !== 'object' || entry === null || typeof entry.seq !== 'number') throw new Error('session.entry without an entry')
+      sub.onEntry?.(entry)
+    }
     else if (method === 'session.delta') sub.onDelta?.(params as DeltaParams)
     else if (method === 'session.unfollowed') sub.onUnfollowed?.(params as UnfollowedParams)
     else if (method === 'session.gap') {

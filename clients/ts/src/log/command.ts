@@ -6,24 +6,14 @@ export type CommandPart = { text: string; hidden: boolean }
 
 const MAX_BLANK_RUN = 2
 
-// Bidi controls, zero-width and joiner characters, every C0/C1 control but newline,
-// and the characters that render as nothing: tag characters, variation selectors,
-// the Mongolian vowel separator, the combining grapheme joiner, Hangul and
-// interlinear fillers, musical and shorthand format controls. The u flag matters:
-// without it an astral character is two surrogates that no range names.
-const INVISIBLE = new RegExp(
-  '[' +
-    '\\u0000-\\u0009\\u000b-\\u001f\\u007f-\\u009f' + // controls
-    '\\u00ad\\u034f\\u061c' + // soft hyphen, grapheme joiner, Arabic letter mark
-    '\\u115f\\u1160\\u17b4\\u17b5' + // Hangul and Khmer fillers
-    '\\u180b-\\u180f' + // Mongolian selectors, and the vowel separator U+180E
-    '\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f' + // zero-width, bidi, invisible operators
-    '\\u3164\\ufe00-\\ufe0f\\ufeff\\uffa0\\ufff9-\\ufffb' + // filler, variation selectors, BOM, annotations
-    '\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}' + // shorthand and musical format controls
-    '\\u{e0000}-\\u{e007f}\\u{e0100}-\\u{e01ef}' + // tag characters, variation selectors supplement
-    ']',
-  'u',
-)
+// Controls (but not newline), format characters, and everything Unicode marks as
+// default-ignorable, which is what renders as nothing: tag characters, variation
+// selectors, joiners, fillers, the Mongolian vowel separator and so on. The Hangul
+// fillers are listed too, as some fonts draw them. U+2028 and U+2029 are line
+// breaks to a reader. U+2800, the braille blank, draws as a space that trim() keeps.
+// The u flag matters: without it an astral character is two surrogates no range names.
+const INVISIBLE =
+  /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800\u115f\u1160\u3164\uffa0]/u
 
 function name(ch: string): string {
   if (ch === '\t') return '⇥'

@@ -21,12 +21,25 @@ const fromSnapshot = (r: WatchResult): Roster => ({
 
 // followRoster keeps every session's row current, and watches again after a resync.
 // A closed connection ends it: call it again on a new client.
+//
+// onClose is told once if the roster stops being kept: the connection closed, or a
+// watch after a resync failed (the daemon didn't answer in time, or refused), in
+// which case the connection may still be up. Either way, call followRoster again.
 export async function followRoster(
   client: OmniClient,
   onChange: (roster: Roster) => void,
+  onClose?: (error: Error) => void,
 ): Promise<{ stop: () => void }> {
   let roster: Roster
   let stopped = false
+  let ended = false
+  const end = (error: Error) => {
+    if (ended || stopped) return
+    ended = true
+    unlisten()
+    onClose?.(error)
+  }
+  const unlisten = client.onClose(end)
   let unwatch: (() => Promise<void>) | undefined
   const update = (next: Roster) => {
     roster = next
@@ -58,7 +71,7 @@ export async function followRoster(
         update({ ...roster, sessions, approvals: pending })
       },
       onResync: () => {
-        if (!stopped) void open().catch(() => {}) // only a closed connection fails this
+        if (!stopped) open().catch((error: unknown) => end(error instanceof Error ? error : new Error(String(error))))
       },
     },
     // This runs as the result arrives, so the roster is there for the first change.
@@ -74,10 +87,14 @@ export async function followRoster(
     onChange(roster)
   }
 
-  await open()
+  await open().catch((error: unknown) => {
+    unlisten() // the caller gets this error, so nothing is left to tell onClose about
+    throw error
+  })
   return {
     stop: () => {
       stopped = true
+      unlisten()
       void unwatch?.().catch(() => {}) // the connection may already be gone
     },
   }
