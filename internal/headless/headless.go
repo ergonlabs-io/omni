@@ -184,6 +184,8 @@ func (r *runner) run(ctx context.Context) error {
 
 	lines := make(chan []byte, 64)
 	readDone := make(chan error, 1)
+	// The reader gets the channel, not the variable: the loop below rebinds ctx.
+	cancelled := ctx.Done()
 	go func() {
 		sc := bufio.NewScanner(stdout)
 		sc.Buffer(make([]byte, 0, 64<<10), maxLine)
@@ -191,7 +193,7 @@ func (r *runner) run(ctx context.Context) error {
 			line := bytes.Clone(sc.Bytes())
 			select {
 			case lines <- line:
-			case <-ctx.Done():
+			case <-cancelled:
 				readDone <- nil
 				return
 			}
@@ -232,6 +234,7 @@ func (r *runner) run(ctx context.Context) error {
 	}
 
 	var result error
+	runCtx := ctx
 	follow := sub.Entries()
 loop:
 	for {
@@ -254,7 +257,9 @@ loop:
 			break loop
 		case e, ok := <-follow:
 			if !ok {
-				if sub.Err() != nil && ctx.Err() == nil {
+				// A log that ended because ctx did is a stop, not a failure, even once
+				// the loop has rebound ctx.
+				if sub.Err() != nil && runCtx.Err() == nil {
 					result = fmt.Errorf("following the session's log: %w", sub.Err())
 				}
 				follow = nil

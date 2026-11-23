@@ -331,3 +331,35 @@ func TestAnAgentThatExitsSaysSo(t *testing.T) {
 	}
 	t.Fatalf("no agent_exited notice in %d entries", len(es))
 }
+
+// scripted runs Run against a shell script that stands in for the agent.
+func scripted(t *testing.T, ctx context.Context, body string, ready func()) error {
+	t.Helper()
+	dir := t.TempDir()
+	store := sessionlog.NewStore(filepath.Join(dir, "sessions"))
+	log, lease, err := store.Create(context.Background(), event.SessionMeta{ID: "ses_script", Kind: "wrapped:claude", Headless: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	defer log.Close()
+	script := filepath.Join(dir, "claude")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\n"+body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return Run(ctx, Claude, Spec{Path: script, Dir: dir, Log: leased{log, lease}, Label: "Claude Code", Login: "claude auth login", Ready: ready})
+}
+
+// An agent that is still printing when the session is cancelled must not make the
+// stdout reader and the event loop disagree about the context. Run under -race, it
+// fails if the reader reads a variable the loop rebinds.
+func TestAnAgentThatPrintsAfterACancelIsNotARace(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var once sync.Once
+	ready := func() { once.Do(func() { time.AfterFunc(100*time.Millisecond, cancel) }) }
+	body := "i=0\nwhile [ $i -lt 60 ]; do echo '{\"type\":\"system\"}'; i=$((i+1)); sleep 0.01; done\n"
+	if err := scripted(t, ctx, body, ready); err != nil {
+		t.Fatal(err)
+	}
+}
