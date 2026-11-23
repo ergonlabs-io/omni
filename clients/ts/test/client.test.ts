@@ -120,6 +120,33 @@ describe('OmniClient', () => {
     expect(closed).toBe(false)
   })
 
+  it('leaves the connection up when an app callback throws on an entry', async () => {
+    const t = fake()
+    const c = await connect(t)
+    let closed = false
+    c.onClose(() => (closed = true))
+    const sub = c.subscribe({ sessionId: 's', from: 0 }, { onEntry: () => { throw new Error('render bug') } })
+    t.answer(snapshot('a', 0))
+    await sub
+    expect(() => t.push({ method: 'session.entry', params: { subscriptionId: 'a', entry: entry(1) } })).toThrow('render bug')
+    expect(closed).toBe(false)
+  })
+
+  it('removes the handlers and unsubscribes when the result handler throws', async () => {
+    const t = fake()
+    const c = await connect(t)
+    const seen: number[] = []
+    const sub = c.subscribe({ sessionId: 's', from: 0 }, { onEntry: (e) => seen.push(e.seq) }, () => {
+      throw new Error('bad snapshot')
+    })
+    t.answer(snapshot('a', 0))
+    await expect(sub).rejects.toThrow('bad snapshot')
+    expect(t.sent.at(-1)?.method).toBe('session.unsubscribe')
+    expect(t.sent.at(-1)?.params).toEqual({ subscriptionId: 'a' })
+    t.push({ method: 'session.entry', params: { subscriptionId: 'a', entry: entry(1) } })
+    expect(seen).toEqual([])
+  })
+
   it('rejects a call whose result handler throws, instead of leaving it hanging', async () => {
     const t = fake()
     const c = await connect(t)
@@ -130,6 +157,8 @@ describe('OmniClient', () => {
     await expect(sub).rejects.toThrow('bad snapshot')
   })
 
+  // A regression guard: request() also refuses calls on a closed client, so no single
+  // revert of the close-time handling makes this fail.
   it('ignores a late answer that comes after the connection closed', async () => {
     vi.useFakeTimers()
     try {
@@ -153,19 +182,59 @@ describe('OmniClient', () => {
     try {
       const t = fake()
       const c = await connect(t)
-      const firstId = t.sent.at(-1)?.id
       const first = c.subscribe({ sessionId: 's', from: 0 }, {}).catch((x: unknown) => x)
       const idFirst = t.sent.at(-1)?.id
       for (let i = 0; i < 300; i++) c.subscribe({ sessionId: 's', from: 0 }, {}).catch(() => {})
       await vi.advanceTimersByTimeAsync(30_000)
       await first
-      expect(firstId).toBeDefined()
       const sent = t.sent.length
       t.push({ id: idFirst, result: snapshot('old', 0) }) // the oldest was dropped to stay in bounds
       expect(t.sent.length).toBe(sent)
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('misses no entry that lands right behind the subscribe result', async () => {
+    const t = fake()
+    const c = await connect(t)
+    const seen: number[] = []
+    const sub = c.subscribe({ sessionId: 's', from: 0 }, { onEntry: (e) => seen.push(e.seq) })
+    // Two frames in one tick, with no chance for the awaiting caller to run between.
+    t.answer(snapshot('sub', 3))
+    t.push({ method: 'session.entry', params: { subscriptionId: 'sub', entry: entry(1) } })
+    await sub
+    expect(seen).toEqual([1])
+  })
+
+  it('hands a browser pane its state and frames, and stops after unwatch', async () => {
+    const t = fake()
+    const c = await connect(t)
+    const states: string[] = []
+    const frames: number[] = []
+    const watching = c.browserWatch({ sessionId: 's', frames: true }, {
+      onState: (s) => states.push(s.status),
+      onFrame: (f) => frames.push(f.seq),
+    })
+    const state = { sessionId: 's', status: 'off', tabs: [], back: false, forward: false, takeover: 'none', headed: false, width: 0, height: 0, devServers: [] }
+    t.answer({ subscriptionId: 'sub_1', state })
+    const w = await watching
+    t.push({ method: 'browser.state', params: { subscriptionId: 'sub_1', state: { ...state, status: 'open' } } })
+    t.push({ method: 'browser.frame', params: { subscriptionId: 'sub_1', tab: 1, data: '/9j/', width: 1280, height: 800, seq: 1 } })
+    expect(states).toEqual(['open'])
+    expect(frames).toEqual([1])
+    const done = w.unwatch()
+    t.answer({})
+    await done
+    expect(t.sent.at(-1)?.method).toBe('browser.unwatch')
+    t.push({ method: 'browser.frame', params: { subscriptionId: 'sub_1', tab: 1, data: '/9j/', width: 1280, height: 800, seq: 2 } })
+    expect(frames).toEqual([1])
+  })
+
+  it('skips a notification it does not know', async () => {
+    const t = fake()
+    await connect(t)
+    expect(() => t.push({ method: 'session.future', params: { subscriptionId: 'x' } })).not.toThrow()
   })
 })
 
@@ -256,6 +325,18 @@ describe('follow ends', () => {
 })
 
 describe('follow onClose', () => {
+  it('stops listening when the first open fails, and does not tell onClose', async () => {
+    const t = fake()
+    const c = await connect(t)
+    let ends = 0
+    const opening = follow(c, 's', { from: 0, onChange: () => {}, onClose: () => ends++ }).catch((x: unknown) => x)
+    t.push({ id: t.sent.at(-1)?.id, error: { code: -32000, message: 'no', data: { code: 'not_found' } } })
+    expect(await opening).toBeInstanceOf(RpcError)
+    t.onClose?.(new Error('later'))
+    await tick()
+    expect(ends).toBe(0)
+  })
+
   it('fires once when the connection closes during a resubscribe', async () => {
     const t = fake()
     const c = await connect(t)

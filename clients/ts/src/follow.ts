@@ -79,7 +79,11 @@ export async function follow(client: OmniClient, sessionId: string, opts: Follow
   }
 
   unlisten = client.onClose((error) => end(error))
-  await open(opts.state ? opts.state.cursor + 1 : opts.from)
+  await open(opts.state ? opts.state.cursor + 1 : opts.from).catch((error: unknown) => {
+    ended = true
+    unlisten() // the caller gets this error, so nothing is left to tell onClose about
+    throw error
+  })
   let reading: Promise<void> | undefined
   const earlier = (count = EARLIER): Promise<void> =>
     (reading ??= (async () => {

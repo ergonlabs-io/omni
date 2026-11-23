@@ -81,6 +81,14 @@ export class TimeoutError extends Error {
   }
 }
 
+// BadFrame is a frame from the daemon that this build can't make sense of.
+class BadFrame extends Error {
+  constructor(message: string, cause?: unknown) {
+    super(message, { cause })
+    this.name = 'BadFrame'
+  }
+}
+
 export type SubscriptionHandlers = {
   onEntry?: (entry: EntryParams['entry']) => void
   onDelta?: (delta: DeltaParams) => void
@@ -177,7 +185,14 @@ export class OmniClient {
       undefined,
       (r: SubscribeResult) => {
         this.subscriptions.set(r.subscriptionId, handlers)
-        onResult?.(r)
+        try {
+          onResult?.(r)
+        } catch (error) {
+          // The caller gets the error and no Subscription, so nobody could undo this.
+          this.subscriptions.delete(r.subscriptionId)
+          this.release('session.unsubscribe', r.subscriptionId)
+          throw error
+        }
       },
       (r) => this.release('session.unsubscribe', r.subscriptionId),
     )
@@ -199,7 +214,13 @@ export class OmniClient {
       undefined,
       (r: WatchResult) => {
         this.watches.set(r.subscriptionId, handlers)
-        onResult?.(r)
+        try {
+          onResult?.(r)
+        } catch (error) {
+          this.watches.delete(r.subscriptionId)
+          this.release('daemon.unwatch', r.subscriptionId)
+          throw error
+        }
       },
       (r) => this.release('daemon.unwatch', r.subscriptionId),
     )
@@ -277,14 +298,22 @@ export class OmniClient {
   private receive(frame: string): void {
     // A frame that can't be read, or has the wrong shape, may be an entry the log
     // will now have a hole for, and a hole never heals. So the connection ends, and
-    // follow reconnects from its cursor. Only a method this build doesn't know is skipped.
+    // follow reconnects from its cursor. Only a method this build doesn't know is
+    // skipped. A throw from an app's own callback is not the frame's fault: it goes on
+    // up as it always did, and the connection stays.
     try {
-      const message = JSON.parse(frame)
-      if (typeof message !== 'object' || message === null) throw new Error('a frame that is not an object')
+      let message: { method?: unknown; params?: unknown }
+      try {
+        message = JSON.parse(frame)
+      } catch (error) {
+        throw new BadFrame('a frame that is not JSON', error)
+      }
+      if (typeof message !== 'object' || message === null) throw new BadFrame('a frame that is not an object')
       if (typeof message.method === 'string') this.notification(message.method, message.params)
-      else this.response(message)
+      else this.response(message as Parameters<OmniClient['response']>[0])
     } catch (error) {
-      this.closed(new ClosedError(error instanceof Error ? error : new Error(String(error))))
+      if (!(error instanceof BadFrame)) throw error
+      this.closed(new ClosedError(error))
       this.transport.close()
     }
   }
@@ -320,7 +349,7 @@ export class OmniClient {
   // A notification method this build doesn't know is skipped, like an unknown item.
   private notification(method: string, raw: unknown): void {
     if (!NOTIFICATIONS.has(method)) return
-    if (typeof raw !== 'object' || raw === null) throw new Error(`${method} without params`)
+    if (typeof raw !== 'object' || raw === null) throw new BadFrame(`${method} without params`)
     const params = raw as { subscriptionId: string }
     const pane = this.panes.get(params.subscriptionId)
     if (pane) {
@@ -343,7 +372,7 @@ export class OmniClient {
     if (!sub) return // it was unsubscribed while this was on its way
     if (method === 'session.entry') {
       const { entry } = params as EntryParams
-      if (typeof entry !== 'object' || entry === null || typeof entry.seq !== 'number') throw new Error('session.entry without an entry')
+      if (typeof entry !== 'object' || entry === null || typeof entry.seq !== 'number') throw new BadFrame('session.entry without an entry')
       sub.onEntry?.(entry)
     }
     else if (method === 'session.delta') sub.onDelta?.(params as DeltaParams)
