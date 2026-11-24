@@ -228,7 +228,7 @@ func TestAnsweredNudgeIsNotReported(t *testing.T) {
 	}
 	r.poll("m1")
 	<-done
-	time.Sleep(20 * time.Millisecond)
+	time.Sleep(20 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): nothing-happened check after the nudge turned into a prompt
 	if len(r.codes(CodeUnanswered)) != 0 {
 		t.Fatalf("log items = %+v", r.notes)
 	}
@@ -285,7 +285,7 @@ func waitFor(t *testing.T, ok func() bool) {
 		if ok() {
 			return
 		}
-		time.Sleep(5 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
 	}
 	t.Fatal("timed out")
 }

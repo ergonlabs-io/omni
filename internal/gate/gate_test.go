@@ -349,7 +349,7 @@ func TestClosingTheGateDeniesWhatsWaiting(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("never asked")
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
 	}
 	go srv.Close()
 	select {

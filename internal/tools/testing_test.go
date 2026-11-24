@@ -35,7 +35,7 @@ func TestMain(m *testing.M) {
 		// Only now can the test tell it got out: a signal before this would
 		// have reached it.
 		_ = os.WriteFile("escaped", fmt.Appendf(nil, "%d\n", os.Getpid()), 0o644)
-		time.Sleep(time.Minute)
+		time.Sleep(time.Minute) // sleep: helper process outlives the test until killed
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -157,7 +157,7 @@ func eventually(t *testing.T, what string, cond func() bool) {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting: %s", what)
 		}
-		time.Sleep(5 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
 	}
 }
 

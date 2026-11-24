@@ -203,7 +203,7 @@ func FuzzClientFrames(f *testing.F) {
 			}
 		}
 		// Hang up after a moment, so whatever is waiting on the client hears it.
-		time.Sleep(time.Millisecond)
+		time.Sleep(time.Millisecond) // sleep: hang up after a moment so the client is already waiting
 	})
 	me := newDevice(f)
 	env, _ := seal(f, me, []byte("x"), time.Now().Add(time.Hour))

@@ -130,7 +130,7 @@ func (h *harness) waitFor(what string, match func(event.Entry) bool) event.Entry
 				return e
 			}
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
 	}
 	h.t.Fatalf("no %s on the log: %s", what, h.dump())
 	return event.Entry{}
@@ -398,7 +398,7 @@ func TestABigMessageToABusyAgentIsDelivered(t *testing.T) {
 			<-done
 			return
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
 	}
 	cancel()
 	<-done
@@ -434,7 +434,7 @@ func TestARepeatedRequestIDIsANewQuestion(t *testing.T) {
 				if time.Now().After(deadline) {
 					t.Fatalf("no approval request %d: %s", i, h.dump())
 				}
-				time.Sleep(10 * time.Millisecond)
+				time.Sleep(10 * time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
 			}
 			if i == 1 {
 				req0 = req.ApprovalID
@@ -453,7 +453,7 @@ func TestARepeatedRequestIDIsANewQuestion(t *testing.T) {
 				if done == i {
 					break
 				}
-				time.Sleep(10 * time.Millisecond)
+				time.Sleep(10 * time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
 			}
 		}
 		completed := 0
@@ -527,7 +527,7 @@ func TestABeginThatFailsLeavesNothingToSignalTheAgent(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("%d goroutines of run are still waiting to signal the agent", left)
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
 	}
 }
 
@@ -555,7 +555,7 @@ type slowWriter struct {
 }
 
 func (w *slowWriter) Write(p []byte) (int, error) {
-	time.Sleep(20 * time.Millisecond)
+	time.Sleep(20 * time.Millisecond) // sleep: a slow writer is what this test sends
 	w.mu.Lock()
 	w.got = append(w.got, string(p))
 	w.mu.Unlock()
@@ -594,7 +594,7 @@ func TestAnApprovalOutsideATurnIsRefused(t *testing.T) {
 			<-done
 			return
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
 	}
 	cancel()
 	<-done

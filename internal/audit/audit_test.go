@@ -168,7 +168,7 @@ func runTap(t *testing.T, w *world, x *Exporter, content bool, state string, ids
 	for _, id := range ids {
 		tap.Touched(event.SessionID(id))
 	}
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(200 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): no hook for the tap to say it drained
 	cancel()
 	tap.Wait()
 }
@@ -344,7 +344,7 @@ func TestADownCollectorNeitherBlocksNorGoesUncounted(t *testing.T) {
 	if d := time.Since(start); d > 2*time.Second {
 		t.Fatalf("20000 Emits took %v with the collector down", d)
 	}
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(200 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): no hook for the exporter to say the drop was counted
 	if x.Dropped() == 0 {
 		t.Fatal("nothing counted as dropped")
 	}
@@ -367,11 +367,11 @@ func TestACollectorThatComesBackGetsTheBacklog(t *testing.T) {
 	c.set(503)
 	x := newExporter(t, Options{Settings: Settings{OTLPEndpoint: c.url()}, Attempts: 1000})
 	x.Emit(Event{TimeMs: 1, Kind: ModelCost, Session: "s"})
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): no hook for the first failed attempt
 	c.set(200)
 	deadline := time.Now().Add(5 * time.Second)
 	for x.Exported() == 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
 	}
 	x.Close(ctx)
 	if x.Exported() != 1 || x.Dropped() != 0 {
@@ -400,7 +400,7 @@ func TestClosingWithTheCollectorDownReturnsInTime(t *testing.T) {
 	c.set(503)
 	x := newExporter(t, Options{Settings: Settings{OTLPEndpoint: c.url()}, Attempts: 1000, Backoff: time.Hour, MaxBackoff: time.Hour})
 	x.Emit(Event{TimeMs: 1, Kind: ModelCost, Session: "s"})
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): no hook for the first failed attempt
 	short, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 	defer cancel()
 	start := time.Now()
@@ -420,7 +420,7 @@ func TestFilesRotateBySizeAndByDay(t *testing.T) {
 	x := newExporter(t, Options{Settings: Settings{JSONLDir: dir, JSONLRotateBytes: 100, JSONLDaily: true}, Now: func() time.Time { mu.Lock(); defer mu.Unlock(); return now }})
 	for i := range 6 {
 		x.Emit(Event{TimeMs: int64(i + 1), Kind: ModelCost, Session: "s"})
-		time.Sleep(30 * time.Millisecond) // one batch each
+		time.Sleep(30 * time.Millisecond) // one batch each // sleep: unconverted (C0-42 phase 2): one batch per emit needs a drained hook
 	}
 	mu.Lock()
 	now = now.Add(2 * time.Hour)
@@ -459,7 +459,7 @@ func TestARestartExportsNothingTwiceAndCatchesUp(t *testing.T) {
 		if first {
 			tap.Touched("ses_b")
 		}
-		time.Sleep(150 * time.Millisecond)
+		time.Sleep(150 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): no hook for the tap to say it drained
 		cancel()
 		tap.Wait()
 		x.Close(ctx)
@@ -494,14 +494,14 @@ func TestARestartExportsNothingTwiceAndCatchesUp(t *testing.T) {
 func TestSessionsFromBeforeTheTrailBeganAreNotBackfilled(t *testing.T) {
 	w := newWorld(t)
 	w.session(t, "ses_old", trailItems()...)
-	time.Sleep(20 * time.Millisecond)
+	time.Sleep(20 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): session must predate the trail start by file time
 	dir := t.TempDir()
 	x := newExporter(t, Options{Settings: Settings{JSONLDir: dir}})
 	tap := NewTap(w.store, x, false, filepath.Join(t.TempDir(), "state"), t.Logf, nil)
 	rctx, cancel := context.WithCancel(ctx)
 	go tap.Run(rctx)
 	tap.Touched("ses_old")
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): nothing-happened check needs a tap drained hook
 	cancel()
 	tap.Wait()
 	x.Close(ctx)

@@ -400,7 +400,7 @@ func TestStalledErrorBodyDoesNotHoldBackTheStatus(t *testing.T) {
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for len(fr.all()) == 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
 	}
 	if got := fr.all(); len(got) != 1 || got[0].Status != 503 || got[0].Body != `{"error":"overloaded"}` {
 		t.Errorf("failures = %+v", got)
@@ -417,7 +417,7 @@ func TestKeySplitAcrossReadsIsStillRedacted(t *testing.T) {
 		for _, piece := range []string{`{"error":"bad key ` + key[:10], key[10:20], key[20:] + `"}`} {
 			io.WriteString(w, piece)
 			w.(http.Flusher).Flush()
-			time.Sleep(20 * time.Millisecond)
+			time.Sleep(20 * time.Millisecond) // sleep: upstream sends the body in slow pieces on purpose
 		}
 	}))
 	defer up.Close()
@@ -435,7 +435,7 @@ func TestKeySplitAcrossReadsIsStillRedacted(t *testing.T) {
 
 	deadline := time.Now().Add(5 * time.Second)
 	for len(fr.all()) == 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
 	}
 	got := fr.all()
 	if len(got) != 1 {

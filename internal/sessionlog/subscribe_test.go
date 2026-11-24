@@ -204,7 +204,7 @@ func waitCaughtUp(t *testing.T, sub Subscription) {
 		if time.Now().After(deadline) {
 			t.Fatal("subscription never caught up")
 		}
-		time.Sleep(time.Millisecond)
+		time.Sleep(time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
 	}
 }
 
@@ -232,7 +232,7 @@ func TestConcurrentSubscribers(t *testing.T) {
 				return
 			}
 			if i%100 == 0 {
-				time.Sleep(time.Millisecond)
+				time.Sleep(time.Millisecond) // sleep: yield so the writer interleaves with the subscriber
 			}
 		}
 	}()

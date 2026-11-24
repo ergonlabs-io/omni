@@ -48,7 +48,7 @@ func TestHelperConnects(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	time.Sleep(time.Minute)
+	time.Sleep(time.Minute) // sleep: helper process holds its connection until the test kills it
 }
 
 func TestOfKnowsNothingOfOtherConnections(t *testing.T) {
@@ -155,7 +155,7 @@ func TestAProcessThatHasGoneIsNotThere(t *testing.T) {
 	}
 	pid := cmd.Process.Pid
 	// Not waited for yet, or waited for: neither counts as a process.
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): the child must have exited and be a zombie
 	if _, err := Get(pid); err == nil {
 		t.Error("a zombie counted")
 	}

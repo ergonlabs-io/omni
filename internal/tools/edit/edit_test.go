@@ -1228,10 +1228,10 @@ func TestEditHoldsUpAgainstAConcurrentSwap(t *testing.T) {
 		for !stop.Load() {
 			os.Rename(b.path("sub"), b.path("subreal"))
 			os.Symlink(outside, b.path("sub"))
-			time.Sleep(5 * time.Millisecond)
+			time.Sleep(5 * time.Millisecond) // sleep: the symlink swap window is what the race test creates
 			os.Remove(b.path("sub"))
 			os.Rename(b.path("subreal"), b.path("sub"))
-			time.Sleep(300 * time.Microsecond)
+			time.Sleep(300 * time.Microsecond) // sleep: the symlink swap window is what the race test creates
 		}
 	}()
 	deadline := time.Now().Add(2 * time.Second)

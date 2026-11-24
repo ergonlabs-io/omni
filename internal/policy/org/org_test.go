@@ -471,7 +471,7 @@ func TestInstallsAtOnceKeepTheNewest(t *testing.T) {
 	installPause = func(v int64) {
 		if v == 4 {
 			close(held)
-			time.Sleep(300 * time.Millisecond)
+			time.Sleep(300 * time.Millisecond) // sleep: the install is paused mid-way so the reader sees the old version
 		}
 	}
 	t.Cleanup(func() { installPause = nil })

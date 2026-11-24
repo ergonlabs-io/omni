@@ -172,7 +172,7 @@ func TestARoutedRequestIsAnotherAccount(t *testing.T) {
 	if resp.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
-	time.Sleep(50 * time.Millisecond) // anything it would have said, it has by now
+	time.Sleep(50 * time.Millisecond) // anything it would have said, it has by now // sleep: unconverted (C0-42 phase 2): nothing-happened check on a rejected request
 	if entered, _, limited := c.counts(); entered != 0 || len(limited) != 0 {
 		t.Fatalf("a routed request counted: entered %d, limited %v", entered, limited)
 	}
@@ -277,7 +277,7 @@ func TestCapacityWithNoFilesDoesNotStopTheProxy(t *testing.T) {
 type delayedCapacity struct{}
 
 func (delayedCapacity) Enter(context.Context) func() {
-	time.Sleep(20 * time.Millisecond)
+	time.Sleep(20 * time.Millisecond) // sleep: slow capacity enter is what this fake models
 	return func() {}
 }
 func (delayedCapacity) Limited(time.Time) {}

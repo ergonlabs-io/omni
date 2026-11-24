@@ -688,7 +688,7 @@ func TestPingsCountAsLife(t *testing.T) {
 			for i := 0; i < 10; i++ {
 				io.WriteString(w, "event: ping\ndata: {\"type\":\"ping\"}\n\n")
 				w.(http.Flusher).Flush()
-				time.Sleep(idle / 5)
+				time.Sleep(idle / 5) // sleep: pings spaced inside the idle timeout under test
 			}
 			io.WriteString(w, fixture(t, f.fixture))
 		})
@@ -716,7 +716,7 @@ func TestSlowConsumerIsNotIdle(t *testing.T) {
 			}
 			defer s.Close()
 			for range 3 {
-				time.Sleep(idle * 3 / 2)
+				time.Sleep(idle * 3 / 2) // sleep: the consumer idles past the timeout under test
 				if _, err := s.Next(); errors.Is(err, io.EOF) {
 					break
 				} else if err != nil {
@@ -741,7 +741,7 @@ func TestSlowFrameIsNotIdle(t *testing.T) {
 					for i := 0; i < len(first); i += step {
 						io.WriteString(w, first[i:min(i+step, len(first))])
 						w.(http.Flusher).Flush()
-						time.Sleep(idle / 4)
+						time.Sleep(idle / 4) // sleep: chunks spaced inside the idle timeout under test
 					}
 					io.WriteString(w, strings.TrimPrefix(text, first))
 				})

@@ -255,7 +255,7 @@ func TestAStoppedHelperLeavesNothingRunning(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("%d is still running", pid)
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
 	}
 }
 
@@ -271,7 +271,7 @@ func TestASlowRefreshHoldsUpNobodyWithAKey(t *testing.T) {
 	if err := os.WriteFile(flag, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(5 * time.Millisecond)
+	time.Sleep(5 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): must outlast the helper's flag-file mtime tick
 	began := time.Now()
 	for range 5 {
 		if key, err := h.Key(quickly(t)); err != nil || key != secret {
@@ -286,7 +286,7 @@ func TestASlowRefreshHoldsUpNobodyWithAKey(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("nothing asked for a new key")
 		}
-		time.Sleep(5 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
 	}
 	if n := runsOf(t, runs); n != 2 {
 		t.Fatalf("%d runs at once", n)
@@ -303,7 +303,7 @@ func TestANewKeyReplacesAnOldOne(t *testing.T) {
 	}
 	deadline := time.Now().Add(wait)
 	for {
-		time.Sleep(2 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
 		key, err := h.Key(quickly(t))
 		if err != nil {
 			t.Fatal(err)
@@ -329,7 +329,7 @@ func TestAFailedRefreshKeepsTheKey(t *testing.T) {
 	if err := os.WriteFile(flag, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(5 * time.Millisecond)
+	time.Sleep(5 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): must outlast the helper's flag-file mtime tick
 	deadline := time.Now().Add(wait)
 	for !strings.Contains(l.String(), "exit status 7") {
 		if time.Now().After(deadline) {
@@ -338,7 +338,7 @@ func TestAFailedRefreshKeepsTheKey(t *testing.T) {
 		if key, err := h.Key(quickly(t)); err != nil || key != secret {
 			t.Fatalf("%q %v", key, err)
 		}
-		time.Sleep(time.Millisecond)
+		time.Sleep(time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
 	}
 	if key, err := h.Key(quickly(t)); err != nil || key != secret {
 		t.Fatalf("%q %v", key, err)
@@ -373,7 +373,7 @@ func TestAHungHelperHoldsUpOnlyThoseWaitingForIt(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("it never ran")
 		}
-		time.Sleep(5 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
 	}
 
 	if key, err := s.For("other", []string{good}).Key(quickly(t)); err != nil || key != secret {
@@ -424,7 +424,7 @@ func TestAFailureStands(t *testing.T) {
 	if n := runsOf(t, runs); n != 1 {
 		t.Fatalf("%d runs", n)
 	}
-	time.Sleep(250 * time.Millisecond)
+	time.Sleep(250 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): the helper's failure backoff has to elapse
 	if _, err := h.Key(quickly(t)); err == nil {
 		t.Fatal("no error")
 	}
@@ -466,7 +466,7 @@ func TestTheSameKeyAfterARefusal(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "just refused") || strings.Contains(err.Error(), secret) {
 		t.Fatalf("%v", err)
 	}
-	time.Sleep(60 * time.Millisecond)
+	time.Sleep(60 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): the helper's reject backoff has to elapse
 	if key, err := h.Key(quickly(t)); err != nil || key != secret {
 		t.Fatalf("%q %v", key, err)
 	}
@@ -486,7 +486,7 @@ func TestCloseStopsARun(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("it never ran")
 		}
-		time.Sleep(5 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
 	}
 	s.Close()
 	select {

@@ -58,7 +58,7 @@ func TestLiveNoticeThenNextLaunch(t *testing.T) {
 		if notice.Code != "" {
 			break
 		}
-		time.Sleep(5 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
 	}
 	if notice.Code == "" || !strings.Contains(notice.Text, "1.0.0 → 2.0.0: system prompt") {
 		t.Fatalf("no live notice: %+v", notice)

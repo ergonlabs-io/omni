@@ -677,7 +677,7 @@ func TestABackgroundCommandAsksForRoom(t *testing.T) {
 	if b.Processes.Running() != 0 {
 		t.Fatal("it is in the table")
 	}
-	time.Sleep(50 * time.Millisecond)
+	time.Sleep(50 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): nothing-happened check on a refused command
 	if _, err := os.Stat(mark); err == nil {
 		t.Fatal("it ran")
 	}
@@ -941,7 +941,7 @@ func TestStopKillsAnEscapeeThatIgnoresSIGTERM(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("pid %d survived SIGKILL", child)
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
 	}
 }
 

@@ -195,7 +195,7 @@ func TestRun_ContextCancellationSendsSIGTERM(t *testing.T) {
 		done <- runOutcome{res, err}
 	}()
 
-	time.Sleep(150 * time.Millisecond)
+	time.Sleep(150 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): no signal that the child has started
 	cancel()
 
 	select {

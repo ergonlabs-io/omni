@@ -114,7 +114,7 @@ func pair(t *testing.T, origin string, a, b machine, typed func(Code) string, ed
 	if rb.err != nil {
 		// A waits for a reply that may never come; B's failure ends the test's wait.
 		go func() {
-			time.Sleep(2 * time.Second)
+			time.Sleep(2 * time.Second) // sleep: bounds how long side A waits for a reply that never comes
 			cancel()
 		}()
 	}

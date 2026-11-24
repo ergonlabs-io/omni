@@ -30,7 +30,7 @@ func sseUpstream(frames int, gap time.Duration) *httptest.Server {
 				f.Flush()
 			}
 			if gap > 0 {
-				time.Sleep(gap)
+				time.Sleep(gap) // sleep: the upstream frame gap is what the benchmark models
 			}
 		}
 		fmt.Fprint(w, "event: message_stop\ndata: {\"usage\":{\"output_tokens\":10}}\n\n")

@@ -59,7 +59,7 @@ func TestARefusalWithNoCodeIsNotAnAccept(t *testing.T) {
 			return
 		}
 		_ = websocket.Message.Send(ws, frame(msgRejected, h.RelayID[:]))
-		time.Sleep(time.Second)
+		time.Sleep(time.Second) // sleep: the hostile relay lingers after rejecting
 	})
 	d := newDevice(t)
 	c, err := Dial(context.Background(), origin, d, DialOptions{AllowInsecure: true, Timeout: 5 * time.Second})

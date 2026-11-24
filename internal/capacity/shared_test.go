@@ -169,7 +169,7 @@ func TestSoftWaitsForASlot(t *testing.T) {
 	}
 	s := NewSoft(dir, "acct", 1)
 	go func() {
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond) // sleep: the slot is held for a while so the second acquire must wait
 		slot.Release()
 	}()
 	began := time.Now()

@@ -173,7 +173,7 @@ func TestStoreLocksWaitAndNeverWaitOnAGeneration(t *testing.T) {
 	release()
 
 	brief := holdLock(t, filepath.Join(root, skillgen.PublishLockName))
-	go func() { time.Sleep(200 * time.Millisecond); brief() }()
+	go func() { time.Sleep(200 * time.Millisecond); brief() }() // sleep: the lock is held briefly so Show must wait for it
 	if _, err := s.Show(testProject, v.Name, "pending"); err != nil {
 		t.Fatalf("a brief publication wasn't waited for: %v", err)
 	}

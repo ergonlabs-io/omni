@@ -91,7 +91,7 @@ func TestNeverMoreThanTheLimit(t *testing.T) {
 			n := now.Add(1)
 			for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
 			}
-			time.Sleep(time.Millisecond)
+			time.Sleep(time.Millisecond) // sleep: work held inside the slot so peak concurrency is observable
 			now.Add(-1)
 		})
 	}
@@ -228,7 +228,7 @@ func (q *queue) waitFor(n int) string {
 			return q.in[n-1]
 		}
 		q.mu.Unlock()
-		time.Sleep(time.Millisecond)
+		time.Sleep(time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
 	}
 	q.t.Fatalf("%d never went", n)
 	return ""
@@ -257,7 +257,7 @@ func TestLowPriorityCantStarveForever(t *testing.T) {
 		})
 	}
 	for a.Waiting() < 5 {
-		time.Sleep(time.Millisecond)
+		time.Sleep(time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
 	}
 	free()
 	if got := q.order(); len(got) != 1 {
@@ -425,7 +425,7 @@ func TestQueueTimeIsReported(t *testing.T) {
 		got <- s.Queued()
 	}()
 	<-queued
-	time.Sleep(held)
+	time.Sleep(held) // sleep: the queue wait under test must span the hold
 	free()
 	if d := <-got; d < held {
 		t.Fatalf("queued for %s, and it was held for %s", d, held)

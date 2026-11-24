@@ -869,7 +869,7 @@ func TestAnEditToASettledFileIsSeen(t *testing.T) {
 	if err := os.Chtimes(f.path("a"), stamp, stamp); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(racyWindow + 200*time.Millisecond)
+	time.Sleep(racyWindow + 200*time.Millisecond) // sleep: the mtime racy window under test must pass on the real clock
 	f.turn()
 	f.call(func() {})
 	f.call(func() {

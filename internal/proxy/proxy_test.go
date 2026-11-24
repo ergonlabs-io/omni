@@ -251,7 +251,7 @@ func TestSSEFramesFlushedIndividually(t *testing.T) {
 			fmt.Fprintf(w, "data: {\"i\":%d}\n\n", i)
 			flusher.Flush()
 			if i < frameCount-1 {
-				time.Sleep(frameDelay)
+				time.Sleep(frameDelay) // sleep: upstream frame delay is what this test sends
 			}
 		}
 	}))
@@ -364,7 +364,7 @@ func TestSlowUpstreamDoesNotTripTimeout(t *testing.T) {
 	}
 	const delay = 3 * time.Second
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(delay) // simulate a long "thinking" delay before first byte
+		time.Sleep(delay) // simulate a long "thinking" delay before first byte // sleep: a slow upstream is what this test sends
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		io.WriteString(w, `{"ok":true}`)
