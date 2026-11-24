@@ -42,18 +42,35 @@ type summary struct {
 	meta event.SessionMeta
 	fold *fold
 	pos  sessionlog.Cursor
-	seen map[event.ItemID]uint64 // first seq of each client's item
+	// seen is the first seq of each client's item, which a writer starts from to
+	// answer a retry. It is as big as the session's client items, and is shared
+	// with the summary this one came from until a client item is added: most updates
+	// add none, and a copy each time would cost the whole table.
+	seen    map[event.ItemID]uint64
+	seenOwn bool // seen is this summary's own, to add to
 
 	durable bool  // everything up to pos is known to be fsynced
 	stamp   int64 // what the store says of meta as read
 }
 
 func emptySummary() *summary {
-	return &summary{fold: foldOf(nil), seen: map[event.ItemID]uint64{}}
+	return &summary{fold: foldOf(nil), seen: map[event.ItemID]uint64{}, seenOwn: true}
 }
 
+// clone is s to update. Its seen is s's until it adds to it.
 func (s *summary) clone() *summary {
-	return &summary{meta: s.meta, fold: s.fold.view(), pos: s.pos, seen: maps.Clone(s.seen), durable: s.durable, stamp: s.stamp}
+	return &summary{meta: s.meta, fold: s.fold.view(), pos: s.pos, seen: s.seen, durable: s.durable, stamp: s.stamp}
+}
+
+// see keeps the first seq of a client's item.
+func (s *summary) see(id event.ItemID, seq uint64) {
+	if _, ok := s.seen[id]; ok {
+		return
+	}
+	if !s.seenOwn {
+		s.seen, s.seenOwn = maps.Clone(s.seen), true
+	}
+	s.seen[id] = seq
 }
 
 // summaries knows every session in a store without reading their logs to answer a
@@ -362,9 +379,7 @@ func (t *summaries) scan(ctx context.Context, s *summary) error {
 		s.fold.lastSeq = l.Seq
 		s.fold.activityMs = max(s.fold.activityMs, l.EmittedAtMs)
 		if sessionlog.ClientItem(l.ID) {
-			if _, ok := s.seen[l.ID]; !ok {
-				s.seen[l.ID] = l.Seq
-			}
+			s.see(l.ID, l.Seq)
 		}
 		if !s.fold.wants(l.Kind) {
 			return nil
@@ -417,7 +432,7 @@ func (s savedSummary) summary() *summary {
 	if seen == nil {
 		seen = map[event.ItemID]uint64{}
 	}
-	return &summary{meta: s.Meta, fold: s.Fold.fold(), pos: s.Pos, seen: seen, durable: true, stamp: s.Stamp}
+	return &summary{meta: s.Meta, fold: s.Fold.fold(), pos: s.Pos, seen: seen, seenOwn: true, durable: true, stamp: s.Stamp}
 }
 
 // load reads the saved summaries, if there are any that can be read. A file that
