@@ -228,7 +228,7 @@ func TestAnsweredNudgeIsNotReported(t *testing.T) {
 	}
 	r.poll("m1")
 	<-done
-	time.Sleep(20 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): nothing-happened check after the nudge turned into a prompt
+	time.Sleep(20 * time.Millisecond) // sleep: no event to wait on yet: nothing-happened check after the nudge turned into a prompt
 	if len(r.codes(CodeUnanswered)) != 0 {
 		t.Fatalf("log items = %+v", r.notes)
 	}

@@ -80,11 +80,11 @@ func TestReadOfADownloadedOrEmailedFileTaints(t *testing.T) {
 func TestReadOfAFileTheSessionFetchedTaints(t *testing.T) {
 	sr := newServiceRig(t)
 	old := put(t, sr.r.project, "before.docx", richDocx().zip(t))
-	// sleep: unconverted (C0-42 phase 2): the files' ctime is the filesystem's own clock and can't be set, so the order rests on its grain
+	// sleep: no event to wait on yet: the files' ctime is the filesystem's own clock and can't be set, so the order rests on its grain
 	time.Sleep(20 * time.Millisecond)
 	fetchedAt := time.Now()
 	sr.svc.Fetched = func(_ context.Context, mod time.Time) (bool, error) { return !mod.Before(fetchedAt), nil }
-	// sleep: unconverted (C0-42 phase 2): the files' ctime is the filesystem's own clock and can't be set, so the order rests on its grain
+	// sleep: no event to wait on yet: the files' ctime is the filesystem's own clock and can't be set, so the order rests on its grain
 	time.Sleep(20 * time.Millisecond)
 
 	call(t, sr.svc, sr.s, docwire.CLIRequest{Verb: "read", Files: []string{old}})

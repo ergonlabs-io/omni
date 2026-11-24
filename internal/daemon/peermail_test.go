@@ -526,7 +526,7 @@ func TestAPauseHoldsWhatIsStoredAndNotDelivered(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.back.link.StartDelivery(p.back.srv)
-	time.Sleep(300 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): a few passes of delivery that must not deliver; no pass hook
+	time.Sleep(300 * time.Millisecond) // sleep: no event to wait on yet: a few passes of delivery that must not deliver; no pass hook
 	p.neverSeen(t, words)
 	if msgs, _ := p.back.link.Inbox().Messages(); len(msgs) != 1 {
 		t.Fatalf("%d in the inbox, want the one waiting", len(msgs))

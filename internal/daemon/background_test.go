@@ -72,7 +72,7 @@ func (tr *tree) childOf(t *testing.T, id event.SessionID) event.SessionID {
 // quietly checks that a session has done no more than this after a moment for it to.
 func (tr *tree) quietly(t *testing.T, id event.SessionID, turns int) {
 	t.Helper()
-	// sleep: unconverted (C0-42 phase 2): no event marks a turn that did not happen
+	// sleep: no event to wait on yet: no event marks a turn that did not happen
 	time.Sleep(100 * time.Millisecond)
 	if got := turnsDone(tr.entries(t, id)); got != turns {
 		t.Fatalf("%d turns, not %d: %s", got, turns, describe(tr.entries(t, id)))

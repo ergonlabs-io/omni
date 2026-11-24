@@ -190,7 +190,7 @@ func TestAStopForgetsEveryStepJudgedBeforeIt(t *testing.T) {
 	if !strings.Contains(out, "wasn't approved as it stands") {
 		t.Fatalf("a step judged before the stop was taken after it: %s", out)
 	}
-	// sleep: unconverted (C0-42 phase 2): a request that must never happen has no event to wait on
+	// sleep: no event to wait on yet: a request that must never happen has no event to wait on
 	time.Sleep(300 * time.Millisecond)
 	if hits := site.hits(); len(hits) != 0 {
 		t.Fatalf("reached a site: %v", hits)

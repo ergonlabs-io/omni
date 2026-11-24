@@ -267,7 +267,7 @@ func TestAWakesForkRunsOnlyWhenTheDaemonStartsIt(t *testing.T) {
 	if e := callErr(t, f.c, "session.fork", api.ForkParams{SessionID: fork, ClientMsgID: "copy"}); e.Data.Code != api.CodeNotPermitted {
 		t.Fatalf("fork: %+v", e)
 	}
-	time.Sleep(50 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): a model request that is never made gives no event
+	time.Sleep(50 * time.Millisecond) // sleep: no event to wait on yet: a model request that is never made gives no event
 	if n := len(f.backend.Requests()); n != 1 {
 		t.Fatalf("%d model requests, want the wake's one", n)
 	}

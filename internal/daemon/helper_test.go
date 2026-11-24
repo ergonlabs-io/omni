@@ -52,7 +52,7 @@ func helperConf(url, helper, native string) string {
 // notRan gives a helper time to show up, as a run isn't tied to who started it.
 func notRan(t *testing.T, mark string) {
 	t.Helper()
-	time.Sleep(300 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): a helper that never runs gives no event to wait on
+	time.Sleep(300 * time.Millisecond) // sleep: no event to wait on yet: a helper that never runs gives no event to wait on
 	if _, err := os.Stat(mark); err == nil {
 		t.Fatal("the helper ran")
 	}

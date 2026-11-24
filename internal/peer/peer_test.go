@@ -155,7 +155,7 @@ func TestAProcessThatHasGoneIsNotThere(t *testing.T) {
 	}
 	pid := cmd.Process.Pid
 	// Not waited for yet, or waited for: neither counts as a process.
-	time.Sleep(100 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): the child must have exited and be a zombie
+	time.Sleep(100 * time.Millisecond) // sleep: no event to wait on yet: the child must have exited and be a zombie
 	if _, err := Get(pid); err == nil {
 		t.Error("a zombie counted")
 	}

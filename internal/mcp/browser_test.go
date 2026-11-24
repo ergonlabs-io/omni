@@ -781,7 +781,7 @@ func TestACoveredButtonFailsFast(t *testing.T) {
 	if !strings.Contains(out, "wasn't clicked") {
 		t.Errorf("click: %s", out)
 	}
-	// sleep: unconverted (C0-42 phase 2): a request that must never happen has no event to wait on
+	// sleep: no event to wait on yet: a request that must never happen has no event to wait on
 	time.Sleep(300 * time.Millisecond)
 	if hits := site.hits(); len(hits) != 0 {
 		t.Errorf("reached the site: %v", hits)

@@ -50,14 +50,14 @@ func TestPeerLinkTakesTheOrgPolicyFromTheRelay(t *testing.T) {
 		return 0
 	}
 
-	time.Sleep(200 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): a refused policy gives no event; waits several 20 ms fetches
+	time.Sleep(200 * time.Millisecond) // sleep: no event to wait on yet: a refused policy gives no event; waits several 20 ms fetches
 	if st := org.Load(src); st.Policy != nil {
 		t.Fatalf("a forged policy was taken: %+v", st.Policy)
 	}
 	serve(policy(key, "3", "tool bash * deny"))
 	waitUntil(t, "the signed policy", 10*time.Second, func() bool { return version() == 3 })
 	serve(policy(key, "2", "tool bash * allow"))
-	time.Sleep(200 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): a refused replay gives no event; waits several 20 ms fetches
+	time.Sleep(200 * time.Millisecond) // sleep: no event to wait on yet: a refused replay gives no event; waits several 20 ms fetches
 	if v := version(); v != 3 {
 		t.Fatalf("a replayed older policy replaced v3: now v%d", v)
 	}

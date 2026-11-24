@@ -281,7 +281,7 @@ func (p *person) settle() {
 	}) {
 		p.t.Fatal("the recorder didn't settle")
 	}
-	time.Sleep(450 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): the page gives no signal that a step's navigation has finished starting
+	time.Sleep(450 * time.Millisecond) // sleep: no event to wait on yet: the page gives no signal that a step's navigation has finished starting
 	p.control("status", "")
 }
 
@@ -336,7 +336,7 @@ func (p *person) typeInto(role, name, text string) {
 func (p *person) back() {
 	p.t.Helper()
 	p.do(map[string]any{"op": "back"})
-	time.Sleep(200 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): the page gives no signal that going back has started
+	time.Sleep(200 * time.Millisecond) // sleep: no event to wait on yet: the page gives no signal that going back has started
 	p.settle()
 }
 

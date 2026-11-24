@@ -1252,7 +1252,7 @@ func TestABackgroundTaskStaysConfinedAndReachable(t *testing.T) {
 	taskCall(t, bt, env, "c3", map[string]any{"task": id, "signal": "USR1"})
 	waitOutput(t, bt, id, "got usr1\n")
 	// A signal the command handled is no reason for the sandbox around it to go.
-	// sleep: unconverted (C0-42 phase 2): the sandbox going away after a handled signal has no event, only its absence
+	// sleep: no event to wait on yet: the sandbox going away after a handled signal has no event, only its absence
 	time.Sleep(200 * time.Millisecond)
 	taskCall(t, bt, env, "c5", map[string]any{"task": id, "stdin": "still here\n"})
 	waitOutput(t, bt, id, "got still here\n")

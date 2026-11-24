@@ -70,7 +70,7 @@ func TestTheBudgetIsFirstComeFirstServed(t *testing.T) {
 			r()
 		}
 	}()
-	// sleep: unconverted (C0-42 phase 2): the small call's reserve has no hook to say it queued behind the large one
+	// sleep: no event to wait on yet: the small call's reserve has no hook to say it queued behind the large one
 	time.Sleep(100 * time.Millisecond)
 	held()
 	if first := <-order; first != "large" {

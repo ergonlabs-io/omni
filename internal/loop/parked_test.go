@@ -90,7 +90,7 @@ func TestATopSessionsRequestHasNoLimit(t *testing.T) {
 	stop := b.start(b.session())
 	b.say("go")
 	req := b.waitForRequest()
-	// sleep: unconverted (C0-42 phase 2): a top session has no limit check to observe; that none runs is the point
+	// sleep: no event to wait on yet: a top session has no limit check to observe; that none runs is the point
 	time.Sleep(50 * time.Millisecond)
 	if len(decisionsOn(b.entries())) != 0 {
 		t.Fatalf("ended:\n%s", dump(b.entries()))

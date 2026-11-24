@@ -175,7 +175,7 @@ func TestRestartWaitsForAPersonToCarryOn(t *testing.T) {
 	waitForState(t, next.client, created.ID, func(s api.Session) bool {
 		return s.State == api.StateIdle && s.LastTurn != nil && s.LastTurn.Outcome == api.TurnStopped
 	})
-	time.Sleep(100 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): a restart that does not ask the model gives no event
+	time.Sleep(100 * time.Millisecond) // sleep: no event to wait on yet: a restart that does not ask the model gives no event
 	if got := len(backend.Requests()); got != 1 {
 		t.Fatalf("a restart asked the model: %d requests", got)
 	}
@@ -226,7 +226,7 @@ func TestARestartLosesATaskAndKeepsItsOutput(t *testing.T) {
 	if output.Data != "before the restart\n" {
 		t.Fatalf("%+v", output)
 	}
-	time.Sleep(100 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): a restart that does not ask the model gives no event
+	time.Sleep(100 * time.Millisecond) // sleep: no event to wait on yet: a restart that does not ask the model gives no event
 	if got := len(backend.Requests()); got != 2 {
 		t.Fatalf("a restart asked the model: %d requests", got)
 	}
@@ -258,7 +258,7 @@ func TestRestartLeavesWaitingInputAlone(t *testing.T) {
 
 	broken.Store(false)
 	startServer(t, home, upstream.URL, pick)
-	time.Sleep(200 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): a restart that does not ask the model gives no event
+	time.Sleep(200 * time.Millisecond) // sleep: no event to wait on yet: a restart that does not ask the model gives no event
 	if got := len(backend.Requests()); got != 0 {
 		t.Fatalf("%d model requests", got)
 	}

@@ -347,7 +347,7 @@ func TestASignalLeavesASandboxsWrapperAlone(t *testing.T) {
 		t.Fatalf("%s", res.Output)
 	}
 	outputOf(t, b, id, "got usr1\n")
-	time.Sleep(100 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): nothing-happened check after a signal
+	time.Sleep(100 * time.Millisecond) // sleep: no event to wait on yet: nothing-happened check after a signal
 	if status, _ := b.Processes.Status(id); status.State != event.TaskRunning {
 		t.Fatalf("%+v", status)
 	}

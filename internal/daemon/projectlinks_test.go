@@ -537,7 +537,7 @@ func TestAnOlderDeviceIsNeverOfferedALink(t *testing.T) {
 	if l := p.front.links(t); len(l) != 0 {
 		t.Fatalf("an offer kept for an older device: %+v", l)
 	}
-	time.Sleep(100 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): no event for a statement that is never sent
+	time.Sleep(100 * time.Millisecond) // sleep: no event to wait on yet: no event for a statement that is never sent
 	for _, body := range p.wire.all() {
 		if strings.HasPrefix(body, projectlink.MessageType) {
 			t.Fatal("a link statement went to an older device")
@@ -775,7 +775,7 @@ func TestASubscriptionGoesWithItsLink(t *testing.T) {
 	waitUntil(t, "the subscription dropped", nativeTimeout, func() bool { return len(subs()) == 0 })
 	// A new link, under the same names both sides.
 	p.link(t, []string{"ask"}, []string{"ask", "read"})
-	time.Sleep(100 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): no event for a subscription that does not come back
+	time.Sleep(100 * time.Millisecond) // sleep: no event to wait on yet: no event for a subscription that does not come back
 	if n := len(subs()); n != 0 {
 		t.Fatalf("%d subscriptions came back with a new link", n)
 	}

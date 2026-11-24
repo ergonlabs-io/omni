@@ -328,7 +328,7 @@ func (p *person) back() {
 func (p *person) scroll(dy int) {
 	p.t.Helper()
 	p.input(map[string]any{"type": "wheel", "x": 400, "y": 400, "dx": 0, "dy": dy})
-	// sleep: unconverted (C0-42 phase 2): the page's scroll handling has no event to wait on
+	// sleep: no event to wait on yet: the page's scroll handling has no event to wait on
 	time.Sleep(300 * time.Millisecond)
 	p.settle()
 }

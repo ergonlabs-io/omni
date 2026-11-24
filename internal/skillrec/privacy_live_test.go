@@ -33,7 +33,7 @@ func TestRecordKeepsTheSigninOut(t *testing.T) {
 	p.clickAt(bx, by)
 	for _, d := range plantedOTP {
 		p.keys(string(d))
-		// sleep: unconverted (C0-42 phase 2): the page moves focus a box per digit with no event to wait on
+		// sleep: no event to wait on yet: the page moves focus a box per digit with no event to wait on
 		time.Sleep(60 * time.Millisecond)
 	}
 	p.input(map[string]any{"type": "keydown", "key": "Tab"}, map[string]any{"type": "keyup", "key": "Tab"})

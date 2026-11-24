@@ -457,7 +457,7 @@ func TestASessionsNextTurnDoesntGoToAGatewayThatWent(t *testing.T) {
 				s, client, store, backend := goneDaemon(t, idle, anthropicReply("hi", ""), anthropicReply("should not happen", ""))
 				id := openOnGateway(t, client)
 				if idle != time.Hour {
-					time.Sleep(100 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): the run closes on a 10 ms idle timer with no signal
+					time.Sleep(100 * time.Millisecond) // sleep: no event to wait on yet: the run closes on a 10 ms idle timer with no signal
 				}
 				if err := c.leave(s); err != nil {
 					t.Fatal(err)

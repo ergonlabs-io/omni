@@ -271,7 +271,7 @@ func TestASlowRefreshHoldsUpNobodyWithAKey(t *testing.T) {
 	if err := os.WriteFile(flag, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(5 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): must outlast the helper's flag-file mtime tick
+	time.Sleep(5 * time.Millisecond) // sleep: no event to wait on yet: must outlast the helper's flag-file mtime tick
 	began := time.Now()
 	for range 5 {
 		if key, err := h.Key(quickly(t)); err != nil || key != secret {
@@ -329,7 +329,7 @@ func TestAFailedRefreshKeepsTheKey(t *testing.T) {
 	if err := os.WriteFile(flag, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(5 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): must outlast the helper's flag-file mtime tick
+	time.Sleep(5 * time.Millisecond) // sleep: no event to wait on yet: must outlast the helper's flag-file mtime tick
 	deadline := time.Now().Add(wait)
 	for !strings.Contains(l.String(), "exit status 7") {
 		if time.Now().After(deadline) {
@@ -424,7 +424,7 @@ func TestAFailureStands(t *testing.T) {
 	if n := runsOf(t, runs); n != 1 {
 		t.Fatalf("%d runs", n)
 	}
-	time.Sleep(250 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): the helper's failure backoff has to elapse
+	time.Sleep(250 * time.Millisecond) // sleep: no event to wait on yet: the helper's failure backoff has to elapse
 	if _, err := h.Key(quickly(t)); err == nil {
 		t.Fatal("no error")
 	}
@@ -466,7 +466,7 @@ func TestTheSameKeyAfterARefusal(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "just refused") || strings.Contains(err.Error(), secret) {
 		t.Fatalf("%v", err)
 	}
-	time.Sleep(60 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): the helper's reject backoff has to elapse
+	time.Sleep(60 * time.Millisecond) // sleep: no event to wait on yet: the helper's reject backoff has to elapse
 	if key, err := h.Key(quickly(t)); err != nil || key != secret {
 		t.Fatalf("%q %v", key, err)
 	}

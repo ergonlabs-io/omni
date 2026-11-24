@@ -677,7 +677,7 @@ func TestABackgroundCommandAsksForRoom(t *testing.T) {
 	if b.Processes.Running() != 0 {
 		t.Fatal("it is in the table")
 	}
-	time.Sleep(50 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): nothing-happened check on a refused command
+	time.Sleep(50 * time.Millisecond) // sleep: no event to wait on yet: nothing-happened check on a refused command
 	if _, err := os.Stat(mark); err == nil {
 		t.Fatal("it ran")
 	}

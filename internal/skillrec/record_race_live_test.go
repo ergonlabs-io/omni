@@ -116,7 +116,7 @@ func TestABackReadAfterAPauseIsNotRecorded(t *testing.T) {
 	if err := <-gone; err != nil {
 		t.Fatal(err)
 	}
-	// sleep: unconverted (C0-42 phase 2): after a pause nothing is meant to happen, and no event marks that
+	// sleep: no event to wait on yet: after a pause nothing is meant to happen, and no event marks that
 	time.Sleep(300 * time.Millisecond)
 	if _, n := p.status(); n != 0 {
 		t.Fatalf("something is still pending after a pause: %d", n)
