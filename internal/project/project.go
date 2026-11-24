@@ -136,17 +136,14 @@ func NewStore(omniHome string) *Store {
 	return &Store{dir: filepath.Join(omniHome, "projects"), home: home, now: time.Now}
 }
 
-// Get returns a project by ID.
+// Get returns a project by ID. It takes no lock, as NameOf doesn't: a record is
+// replaced whole, so a read finds the old one or the new one. Config reads a session's
+// project on every load, and a writer stopped halfway would otherwise fail them all.
 func (s *Store) Get(id event.ProjectID) (Project, error) {
 	path, err := s.file(id)
 	if err != nil {
 		return Project{}, err
 	}
-	release, err := s.exclusive()
-	if err != nil {
-		return Project{}, err
-	}
-	defer release()
 	r, err := readRecord(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return Project{}, fmt.Errorf("%w: %s", ErrNotFound, id)

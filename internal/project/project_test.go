@@ -674,3 +674,23 @@ func TestStoppedWriterIsWaitedOutThenRefused(t *testing.T) {
 		t.Errorf("waited %v", waited)
 	}
 }
+
+// Reading a project takes no lock: a writer stopped halfway holds up nothing that
+// only reads, such as config, which reads a session's project on every load.
+func TestAHeldLockDoesntStopARead(t *testing.T) {
+	s := newStore(t)
+	p, err := s.Create("", "shop", []event.Folder{rw(tempDir(t))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := NewStore(filepath.Dir(s.dir))
+	release, err := other.exclusive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	got, err := s.Get(p.ID)
+	if err != nil || got.ID != p.ID {
+		t.Fatalf("%+v, %v", got, err)
+	}
+}
