@@ -83,7 +83,7 @@ Element.prototype.querySelectorAll = () => [];</script>`))
 			io.WriteString(w, page("Closer", `<main><button onclick="window.open('`+s.other.URL+`/inner'); window.close()">Accept</button></main>`))
 		case "/popup-auto":
 			w.Header().Set("Content-Type", "text/html")
-			io.WriteString(w, page("Auto", `<main><p>Auto.</p></main><script>setTimeout(() => window.open('`+s.other.URL+`/inner'), 0)</script>`))
+			io.WriteString(w, page("Auto", `<main><p>Auto.</p></main><script>setTimeout(() => { window.open('`+s.other.URL+`/inner'); fetch('/ping/auto-tried') }, 0)</script>`))
 		case "/plain":
 			w.Header().Set("Content-Type", "text/html")
 			io.WriteString(w, page("Plain", `<main><h1>Plain page</h1><label>Search <input name="q" aria-label="Search"></label></main>`))
@@ -93,7 +93,7 @@ Element.prototype.querySelectorAll = () => [];</script>`))
 			// field that appears in between, has no deterministic test: nothing a page can
 			// see says when omni looks.
 			w.Header().Set("Content-Type", "text/html")
-			io.WriteString(w, page("Late", `<p>Late.</p><script>setTimeout(() => { const i = document.createElement('input'); i.type = 'password'; i.value = 'hunter2-late'; i.style.cssText = 'position:absolute;left:20px;top:20px;width:240px;height:80px'; document.body.append(i); }, 40)</script>`))
+			io.WriteString(w, page("Late", `<p>Late.</p><script>setTimeout(() => { const i = document.createElement('input'); i.type = 'password'; i.value = 'hunter2-late'; i.style.cssText = 'position:absolute;left:20px;top:20px;width:240px;height:80px'; document.body.append(i); fetch('/ping/late-added'); }, 40)</script>`))
 		case "/cross-ok":
 			w.Header().Set("Content-Type", "text/html")
 			io.WriteString(w, page("Cross ok", `<p>Frame below.</p><iframe src="`+s.other.URL+`/inner" style="position:absolute;left:20px;top:60px;width:300px;height:100px;border:0"></iframe>`))

@@ -4,7 +4,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
@@ -15,7 +14,7 @@ func noShot(t *testing.T, l *live, path string) string {
 	t.Helper()
 	l.text("browser_navigate", map[string]any{"url": l.site.url(path)})
 	if path == "/late" {
-		time.Sleep(500 * time.Millisecond)
+		l.site.await(t, "late-added")
 	}
 	res := l.browse("browser_screenshot", map[string]any{})
 	if len(res.Images) != 0 {

@@ -55,6 +55,7 @@ func newCheckout(t *testing.T) *checkout {
 <label>Name on order <input name="name" autocomplete="off"></label>
 <button type="submit">`+checkoutButton+`</button></form></main>`))
 		case "/slow":
+			s.ping("slow-arrived")
 			select {
 			case <-s.slow:
 			case <-r.Context().Done():
@@ -189,6 +190,7 @@ func TestAStopForgetsEveryStepJudgedBeforeIt(t *testing.T) {
 	if !strings.Contains(out, "wasn't approved as it stands") {
 		t.Fatalf("a step judged before the stop was taken after it: %s", out)
 	}
+	// sleep: unconverted (C0-42 phase 2): a request that must never happen has no event to wait on
 	time.Sleep(300 * time.Millisecond)
 	if hits := site.hits(); len(hits) != 0 {
 		t.Fatalf("reached a site: %v", hits)
@@ -213,7 +215,8 @@ func TestAStopEndsANavigationUnderWay(t *testing.T) {
 
 	done := make(chan string, 1)
 	go func() { done <- l.text("browser_navigate", map[string]any{"url": site.url("/slow")}) }()
-	time.Sleep(1500 * time.Millisecond)
+	// The browser is waiting on the page, so the navigation is under way.
+	site.await(t, "slow-arrived")
 	start := time.Now()
 	raw, err := v.Do(context.Background(), map[string]any{"op": "stop"})
 	if err != nil || !strings.Contains(string(raw), `"stopped":true`) {

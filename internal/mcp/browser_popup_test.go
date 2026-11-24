@@ -20,6 +20,7 @@ func TestAPopupDoesNotBecomeTheAgentsPage(t *testing.T) {
 	// The tab is reported once, by the click or by the read after it, and the agent
 	// stays on its own page.
 	told := strings.Contains(out, "left alone")
+	// sleep: deadline-bounded poll; a tab Chrome opens has no event to wait on
 	for deadline := time.Now().Add(5 * time.Second); !told && time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
 		read = l.text("browser_read", map[string]any{})
 		told = strings.Contains(read, "left alone")
@@ -47,6 +48,7 @@ func TestAClosedTabDoesNotHandOverAPopup(t *testing.T) {
 	read := l.text("browser_read", map[string]any{})
 	l.text("browser_click", map[string]any{"ref": ref(t, read, "button", "Open it")})
 	var agent, stranger int
+	// sleep: deadline-bounded poll; a tab Chrome opens has no event to wait on
 	for deadline := time.Now().Add(5 * time.Second); stranger == 0 && time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
 		tabs, err := paneDo(t, v, map[string]any{"op": "tabs"})
 		if err != nil {
@@ -118,7 +120,8 @@ func TestAPopupWithoutAClickIsBlocked(t *testing.T) {
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/popup-auto")})
-	time.Sleep(2 * time.Second)
+	// The page has tried: a window it opened would be a tab by now.
+	site.await(t, "auto-tried")
 	if out := l.text("browser_read", map[string]any{}); strings.Contains(out, "left alone") {
 		t.Errorf("a tab opened with no click: %s", out)
 	}

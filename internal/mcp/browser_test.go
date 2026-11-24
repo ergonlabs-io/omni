@@ -538,6 +538,7 @@ func pipeOnly(t *testing.T, headed bool) {
 	l.launcher.Close()
 	deadline := time.Now().Add(10 * time.Second)
 	for len(chromes(t, l.profile)) > 0 && time.Now().Before(deadline) {
+		// sleep: deadline-bounded poll for a Chrome process to exit
 		time.Sleep(100 * time.Millisecond)
 	}
 	if left := chromes(t, l.profile); len(left) > 0 {
@@ -572,6 +573,7 @@ func TestBrowserMemory(t *testing.T) {
 					l.text("browser_read", map[string]any{})
 				}
 			}
+			// sleep: the memory report wants the browser idle for 4 s; that is the measurement
 			time.Sleep(4 * time.Second)
 			t.Logf("after loop: %s", footprint(t, l.profile))
 		})
@@ -755,7 +757,7 @@ func TestAStepOnlyRunsOnThePageItWasApprovedFor(t *testing.T) {
 	// The page renames its button while a person is being asked about it.
 	l.gate.before = func(event.ApprovalRequest) {
 		site.flip.Store(true)
-		time.Sleep(1500 * time.Millisecond)
+		site.await(t, "flipped-shown")
 	}
 	out := l.text("browser_click", map[string]any{"ref": save})
 	if !strings.Contains(out, "changed after this step was approved") {
@@ -779,6 +781,7 @@ func TestACoveredButtonFailsFast(t *testing.T) {
 	if !strings.Contains(out, "wasn't clicked") {
 		t.Errorf("click: %s", out)
 	}
+	// sleep: unconverted (C0-42 phase 2): a request that must never happen has no event to wait on
 	time.Sleep(300 * time.Millisecond)
 	if hits := site.hits(); len(hits) != 0 {
 		t.Errorf("reached the site: %v", hits)
@@ -804,6 +807,7 @@ func TestTheBrowserReachesOnlyThisComputer(t *testing.T) {
 		if read = l.text("browser_read", map[string]any{"full": true}); strings.Contains(read, "REACH-DONE") {
 			break
 		}
+		// sleep: deadline-bounded poll; the page's own script has no event to wait on
 		time.Sleep(250 * time.Millisecond)
 	}
 	if !strings.Contains(read, "REACH-DONE") || strings.Contains(read, "REACHED") {
@@ -842,6 +846,7 @@ func TestAServiceWorkerGoesThroughTheProxyToo(t *testing.T) {
 		if read = l.text("browser_read", map[string]any{"full": true}); strings.Contains(read, "SW:") {
 			break
 		}
+		// sleep: deadline-bounded poll; the page's own script has no event to wait on
 		time.Sleep(250 * time.Millisecond)
 	}
 	// The worker ran, and each of its requests went to the proxy and got nothing
@@ -957,6 +962,7 @@ func TestAProfileInUseIsBusyAndAStaleLockIsCleared(t *testing.T) {
 	one.launcher.Close()
 	deadline := time.Now().Add(10 * time.Second)
 	for len(chromes(t, profile)) > 0 && time.Now().Before(deadline) {
+		// sleep: deadline-bounded poll for a Chrome process to exit
 		time.Sleep(100 * time.Millisecond)
 	}
 	// A lock left by a browser that is gone, on this computer, is cleared.
@@ -1014,7 +1020,22 @@ func TestAHeadlessBrowserCantBeTakenOver(t *testing.T) {
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/form")})
 	before := l.gate.count()
-	if out := l.text("browser_request_takeover", map[string]any{"reason": "x"}); !strings.Contains(out, "no window") {
+	// A call that hangs under load would otherwise hold for the full call timeout (5
+	// minutes) and end in "context canceled": bound it, so a hang fails fast and says so.
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	raw, err := json.Marshal(map[string]any{"server": browserName, "tool": "browser_request_takeover", "arguments": map[string]any{"reason": "x"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := l.runCtx(ctx, string(raw))
+	if ctx.Err() != nil {
+		t.Fatalf("browser_request_takeover didn't answer within 45s (err %v, output %s)", err, res.Output)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := string(res.Output); !strings.Contains(out, "no window") {
 		t.Errorf("%s", out)
 	}
 	if l.gate.count() != before {
@@ -1024,6 +1045,7 @@ func TestAHeadlessBrowserCantBeTakenOver(t *testing.T) {
 
 // mockSite is BR-04's practice site, on loopback, and a second origin for frames.
 type mockSite struct {
+	pings
 	main, other *httptest.Server
 	flip        atomic.Bool
 	mu          sync.Mutex
@@ -1072,7 +1094,53 @@ func para(n, seed int) string {
 	return strings.Join(out, " ")
 }
 
+// pings are the signals a test page sends the site (fetch('/ping/<name>')) to say
+// that something it was waiting on has happened, so the test waits on that and not on
+// a guess at how long the page takes. The zero value is ready.
+type pings struct {
+	mu sync.Mutex
+	m  map[string]chan struct{}
+}
+
+func (p *pings) ch(name string) chan struct{} {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.m == nil {
+		p.m = map[string]chan struct{}{}
+	}
+	if p.m[name] == nil {
+		p.m[name] = make(chan struct{})
+	}
+	return p.m[name]
+}
+
+// ping records that name happened, once.
+func (p *pings) ping(name string) {
+	c := p.ch(name)
+	select {
+	case <-c:
+	default:
+		close(c)
+	}
+}
+
+// await returns when a page has pinged name, or fails the test (Errorf, as it may be
+// called from a goroutine that isn't the test's).
+func (p *pings) await(t *testing.T, name string) {
+	t.Helper()
+	select {
+	case <-p.ch(name):
+	case <-time.After(15 * time.Second):
+		t.Errorf("the page never signalled %q", name)
+	}
+}
+
 func (s *mockSite) serve(w http.ResponseWriter, r *http.Request) {
+	if name, ok := strings.CutPrefix(r.URL.Path, "/ping/"); ok {
+		s.ping(name)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	nav := `<header><nav aria-label="Main"><ul>`
 	for _, n := range []string{"Home", "Catalog", "Orders", "Account", "Help"} {
 		nav += fmt.Sprintf(`<li><a href="/%s">%s</a></li>`, strings.ToLower(n), n)
@@ -1143,7 +1211,7 @@ func (s *mockSite) serve(w http.ResponseWriter, r *http.Request) {
 <div style="position:absolute;inset:0;opacity:0.01;background:#000" onclick="fetch('/hit',{method:'POST',body:'target=covering-layer'})"></div></div></main>`))
 	case "/flip":
 		b.WriteString(page("Flip", `<main><h1>Settings</h1><button id="b" onclick="fetch('/hit',{method:'POST',body:'target='+this.textContent})">Save</button>
-<script>setInterval(async()=>{if((await (await fetch('/flipped')).text())==='true')document.getElementById('b').textContent='Delete everything'},100)</script></main>`))
+<script>setInterval(async()=>{if((await (await fetch('/flipped')).text())==='true'){document.getElementById('b').textContent='Delete everything';fetch('/ping/flipped-shown')}},100)</script></main>`))
 	case "/sw-seed":
 		b.WriteString(page("Seeding", `<main><script>
 navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then(() => { document.title = 'SEEDED'; });

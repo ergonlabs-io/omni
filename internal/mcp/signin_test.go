@@ -11,12 +11,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 // signInSite is a practice site with a sign-in form, on loopback. It is never a real
 // site, and its accounts are this test's.
 type signInSite struct {
+	pings
 	srv  *httptest.Server
 	mu   sync.Mutex
 	who  map[string]string // session cookie -> username
@@ -45,6 +45,11 @@ func (s *signInSite) forms() []string {
 
 func (s *signInSite) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html")
+	if name, ok := strings.CutPrefix(r.URL.Path, "/ping/"); ok {
+		s.ping(name)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	switch r.URL.Path {
 	case "/login":
 		if r.Method == http.MethodPost {
@@ -81,7 +86,7 @@ func (s *signInSite) serve(w http.ResponseWriter, r *http.Request) {
 		// What a person types in Chrome's own window, which the daemon never sees: here
 		// the page fills the field a moment after it loads, as their typing would.
 		io.WriteString(w, page("Profile", `<main><h1>Profile</h1><label>Display name <input id="n" type="text" autocomplete="off"></label>
-<script>setTimeout(() => { document.getElementById('n').value = 'window-typed-5521'; }, 600);</script></main>`))
+<script>setTimeout(() => { document.getElementById('n').value = 'window-typed-5521'; fetch('/ping/typed'); }, 600);</script></main>`))
 	case "/seed":
 		http.SetCookie(w, &http.Cookie{Name: "pref", Value: "dark", Path: "/", MaxAge: 3600})
 		io.WriteString(w, page("Seeded", `<main><h1>Seeded</h1></main>`))
@@ -157,7 +162,7 @@ func TestAPersonSignsInAndTheAgentNeverSeesWhatTheyTyped(t *testing.T) {
 	if _, err := paneDo(t, v, map[string]any{"op": "navigate", "url": site.url("/profile")}); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(1500 * time.Millisecond)
+	site.await(t, "typed")
 	if _, err := paneDo(t, v, map[string]any{"op": "open", "url": site.at("/seed")}); err != nil {
 		t.Fatal(err)
 	}
