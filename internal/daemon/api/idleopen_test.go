@@ -77,3 +77,23 @@ func TestAnOpenWaitsWithoutTheLock(t *testing.T) {
 	cancel()
 	<-done
 }
+
+// A session closed while its first write waits for the log opens nothing after:
+// its lease is given up, and a writer on it would hold the log for nobody.
+func TestAnOpenStopsWhenTheSessionCloses(t *testing.T) {
+	i, store := waitingIdle(t)
+	done := make(chan error, 1)
+	go func() {
+		_, err := i.writer(context.Background())
+		done <- err
+	}()
+	<-store.refused
+	i.close()
+	tried := store.tries.Load()
+	if err := <-done; !errors.Is(err, errIdleClosed) {
+		t.Fatalf("got %v", err)
+	}
+	if n := store.tries.Load(); n != tried {
+		t.Errorf("tried %d more opens after the close", n-tried)
+	}
+}

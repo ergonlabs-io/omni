@@ -35,7 +35,13 @@ type idle struct {
 	lease sessionlog.Lease
 	w     *writer       // set by the first write, and then everything goes to it
 	woke  chan struct{} // closed when w is set
+	// closed is set by close. A first write waiting between tries for the log
+	// doesn't hold mu, so it can find this, and then opens nothing.
+	closed bool
 }
+
+// errIdleClosed is a first write to a session whose use ended while it waited.
+var errIdleClosed = errors.New("api: the session was closed")
 
 func newIdle(ctx context.Context, store sessionlog.Store, sums *summaries, id event.SessionID, hold sessionlog.Hold, changed func(event.SessionID)) (*idle, error) {
 	meta, err := store.Get(ctx, id)
@@ -79,6 +85,9 @@ func (i *idle) tryWriter(ctx context.Context) (*writer, error) {
 	defer i.mu.Unlock()
 	if i.w != nil {
 		return i.w, nil
+	}
+	if i.closed {
+		return nil, errIdleClosed
 	}
 	if i.lease == nil {
 		lease, err := i.hold.Lease()
@@ -174,6 +183,7 @@ func (i *idle) epoch() uint64 {
 func (i *idle) close() {
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	i.closed = true
 	switch {
 	case i.w != nil:
 		i.w.close()
