@@ -132,6 +132,7 @@ func TestPlaceholderStaysForTheLastCommand(t *testing.T) {
 				t.Fatal(err)
 			}
 			for !exists(ready) {
+				// sleep: poll interval of a deadline-bounded poll; there is no event to wait on
 				time.Sleep(10 * time.Millisecond)
 			}
 			first.Cleanup()

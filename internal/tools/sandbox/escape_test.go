@@ -1222,6 +1222,7 @@ func waitOutput(t *testing.T, bt *tools.Bash, id event.TaskID, want string) stri
 		if time.Now().After(deadline) {
 			t.Fatalf("no %q in %q", want, chunk.Text)
 		}
+		// sleep: poll interval of a deadline-bounded poll; there is no event to wait on
 		time.Sleep(10 * time.Millisecond)
 	}
 }
@@ -1251,6 +1252,7 @@ func TestABackgroundTaskStaysConfinedAndReachable(t *testing.T) {
 	taskCall(t, bt, env, "c3", map[string]any{"task": id, "signal": "USR1"})
 	waitOutput(t, bt, id, "got usr1\n")
 	// A signal the command handled is no reason for the sandbox around it to go.
+	// sleep: unconverted (C0-42 phase 2): the sandbox going away after a handled signal has no event, only its absence
 	time.Sleep(200 * time.Millisecond)
 	taskCall(t, bt, env, "c5", map[string]any{"task": id, "stdin": "still here\n"})
 	waitOutput(t, bt, id, "got still here\n")
@@ -1379,6 +1381,7 @@ func requireNoneLeft(t *testing.T, pattern string) {
 		if time.Now().After(deadline) {
 			t.Fatalf("left running: %s", out)
 		}
+		// sleep: poll interval of a deadline-bounded poll; there is no event to wait on
 		time.Sleep(50 * time.Millisecond)
 	}
 }
@@ -1391,6 +1394,7 @@ func waitStarted(t *testing.T, marker string) {
 		if time.Now().After(deadline) {
 			t.Fatal("the command never started")
 		}
+		// sleep: poll interval of a deadline-bounded poll; there is no event to wait on
 		time.Sleep(10 * time.Millisecond)
 	}
 }

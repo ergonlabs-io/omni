@@ -159,6 +159,7 @@ func egressHelper(op, arg string) error {
 			if _, err := os.Stat(filepath.Join(dir, "go")); err == nil {
 				break
 			}
+			// sleep: poll interval of a deadline-bounded poll; there is no event to wait on
 			time.Sleep(50 * time.Millisecond)
 		}
 		if err := viaHTTP(target); err != nil {
@@ -362,6 +363,7 @@ func TestEgressFollowsTaintPerConnection(t *testing.T) {
 			<-done
 			t.Fatalf("the first connection never got through: %s", out)
 		}
+		// sleep: poll interval of a deadline-bounded poll; there is no event to wait on
 		time.Sleep(20 * time.Millisecond)
 	}
 	b.net.tainted.Store(true)

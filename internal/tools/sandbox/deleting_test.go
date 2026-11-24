@@ -292,14 +292,14 @@ func TestARunningCommandCantFillWhatAnotherOneRemoved(t *testing.T) {
 	flag := filepath.Join(b.rw, "go")
 	done := make(chan string, 1)
 	go func() {
-		out, _ := b.sh(t, "while [ ! -e "+flag+" ]; do sleep 0.05; done"+
+		out, _ := b.sh(t, "touch started; while [ ! -e "+flag+" ]; do sleep 0.05; done"+
 			"; echo /evil > "+filepath.Join(kid, "commondir")+
 			"; echo /evil > "+filepath.Join(kid, "gitdir")+
 			"; echo gitdir: /evil > W/.git"+
 			"; rmdir W; mv W W2; true")
 		done <- out
 	}()
-	time.Sleep(500 * time.Millisecond)
+	waitStarted(t, filepath.Join(b.rw, "started"))
 	pointer := read(t, filepath.Join(b.rw, "W", ".git"))
 	b.sh(t, "git -C repo worktree remove ../W; touch "+flag)
 	select {
