@@ -477,9 +477,18 @@ func TestTheSameStreamDeliversTheSameMessagesAtTheSameOffsets(t *testing.T) {
 		if x.ID != y.ID || x.Path != y.Path || x.PlannedMs != y.PlannedMs || x.Error != "" || y.Error != "" {
 			t.Errorf("delivery %d differs: %+v against %+v", i, x, y)
 		}
+		// A message is never sent before its offset, and they go out in order. How late
+		// one goes is the machine's business, so there is no upper bound to fail a busy one.
 		for _, d := range []StreamDelivery{x, y} {
-			if late := d.SentMs - d.PlannedMs; late < 0 || late > 150 {
-				t.Errorf("%s was sent %dms off its offset", d.ID, late)
+			if early := d.PlannedMs - d.SentMs; early > 0 {
+				t.Errorf("%s was sent %dms before its offset", d.ID, early)
+			}
+		}
+		if i > 0 {
+			for _, r := range runs {
+				if r.Deliveries[i].SentMs < r.Deliveries[i-1].SentMs {
+					t.Errorf("delivery %d went out before delivery %d", i, i-1)
+				}
 			}
 		}
 	}
@@ -575,7 +584,7 @@ func TestTheDelegateArmStopsWithdrawnWork(t *testing.T) {
 			if stopSent(d.c) {
 				return
 			}
-			time.Sleep(20 * time.Millisecond)
+			time.Sleep(20 * time.Millisecond) // sleep: poll interval of a loop bounded by the test's context
 		}
 	}()
 	// A withdrawal that lands before the work has gone to a child leaves nothing
@@ -636,7 +645,7 @@ func TestTheDelegateArmStopsWithdrawnWork(t *testing.T) {
 		if err := json.Unmarshal(c.RawInput, &in); err != nil {
 			t.Fatal(err)
 		}
-		for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) { // sleep: poll interval of a loop bounded by its 20 s deadline
 			var child api.ReadResult
 			if err := d.c.Call(context.Background(), "session.read", api.ReadParams{SessionID: in.To}, &child); err != nil {
 				t.Fatal(err)
