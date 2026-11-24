@@ -148,8 +148,20 @@ func (t *Tap) drain(ctx context.Context) {
 	}
 	clear(t.dirty)
 	t.mu.Unlock()
-	for _, id := range ids {
+	for i, id := range ids {
 		t.read(ctx, id)
+		if ctx.Err() != nil {
+			// The stop landed in the middle: this read and the rest failed or didn't
+			// run, and they're out of the dirty set. Put them back for the final read,
+			// which isn't cancelled. What a read already took stays taken (its place
+			// and seqs are kept), so nothing is exported twice.
+			t.mu.Lock()
+			for _, left := range ids[i:] {
+				t.dirty[left] = struct{}{}
+			}
+			t.mu.Unlock()
+			return
+		}
 	}
 }
 

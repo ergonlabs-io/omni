@@ -592,3 +592,37 @@ func TestATouchThatArrivesWithTheStopIsStillRead(t *testing.T) {
 		}
 	}
 }
+
+// cancelOnGet is a store that stops the run the first time a session is looked up: the
+// stop lands while the tap is in the middle of reading what was touched.
+type cancelOnGet struct {
+	sessionlog.Store
+	cancel func()
+	once   sync.Once
+}
+
+func (s *cancelOnGet) Get(ctx context.Context, id event.SessionID) (event.SessionMeta, error) {
+	s.once.Do(s.cancel)
+	return s.Store.Get(ctx, id)
+}
+
+func TestAStopInTheMiddleOfAReadLosesNothing(t *testing.T) {
+	w := newWorld(t)
+	w.session(t, "ses_b", trailItems()...)
+	w.session(t, "ses_c", trailItems()...)
+	dir := t.TempDir()
+	x := newExporter(t, Options{Settings: Settings{JSONLDir: dir}})
+	rctx, cancel := context.WithCancel(ctx)
+	store := &cancelOnGet{Store: w.store, cancel: cancel}
+	tap := NewTap(store, x, false, freshState(t), t.Logf, nil)
+	tap.Touched("ses_b")
+	tap.Touched("ses_c")
+	tap.Run(rctx)
+	x.Close(ctx)
+	text, _ := readFiles(t, dir)
+	for _, id := range []string{"ses_b", "ses_c"} {
+		if !strings.Contains(text, id) {
+			t.Errorf("%s's events were lost to a stop in the middle of a read", id)
+		}
+	}
+}
