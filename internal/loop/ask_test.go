@@ -212,15 +212,19 @@ func (n *admitNest) Parked(_ context.Context, approval event.ApprovalID) error {
 	return nil
 }
 
-// waitAdmits returns once the tree's limits have been asked n times.
-func (n *admitNest) waitAdmits(t *testing.T, want int) {
+// waitAdmits returns once the tree's limits have been asked n more times than
+// when it was called.
+func (n *admitNest) waitAdmits(t *testing.T, more int) {
 	t.Helper()
+	n.mu.Lock()
+	want := n.admits + more
+	n.mu.Unlock()
 	if !poll(testTimeout, func() bool {
 		n.mu.Lock()
 		defer n.mu.Unlock()
 		return n.admits >= want
 	}) {
-		t.Fatalf("the limits were asked fewer than %d times", want)
+		t.Fatalf("the limits were asked fewer than %d more times", more)
 	}
 }
 

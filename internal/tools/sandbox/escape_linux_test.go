@@ -131,7 +131,15 @@ func TestPlaceholderStaysForTheLastCommand(t *testing.T) {
 				second.Cleanup()
 				t.Fatal(err)
 			}
+			deadline := time.Now().Add(10 * time.Second)
 			for !exists(ready) {
+				if time.Now().After(deadline) {
+					first.Cleanup()
+					second.Cleanup()
+					_ = c.Process.Kill()
+					_ = c.Wait()
+					t.Fatal("the second command never started")
+				}
 				// sleep: poll interval of a deadline-bounded poll; there is no event to wait on
 				time.Sleep(10 * time.Millisecond)
 			}

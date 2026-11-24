@@ -236,7 +236,6 @@ func logged(tool, args, want string) func(*realSession) error {
 		if _, err := r.tool(tool, args); err != nil {
 			return err
 		}
-		// sleep: deadline-bounded poll on the sign-in's state
 		// A notification has no reply to wait for: look until it has arrived.
 		deadline := time.Now().Add(3 * time.Second)
 		for !strings.Contains(r.log.notices(NoticeLog), want) && time.Now().Before(deadline) {

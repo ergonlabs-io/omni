@@ -256,7 +256,11 @@ func TestLowPriorityCantStarveForever(t *testing.T) {
 			}
 		})
 	}
+	deadline := time.Now().Add(10 * time.Second)
 	for a.Waiting() < 5 {
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d requests queued", a.Waiting())
+		}
 		time.Sleep(time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
 	}
 	free()
