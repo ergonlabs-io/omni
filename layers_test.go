@@ -112,10 +112,11 @@ var layers = map[string]layer{
 	"internal/pdfeval":      layerRuntime, // DOC-23: reads PDFs through the document service
 	"internal/testenv":      layerRuntime, // drives cmd/omni as processes, and imports none of it
 
-	"cmd/omni":       layerCommands,
-	"cmd/omni-bench": layerCommands,
-	"cmd/omni-relay": layerCommands,
-	"":               layerCommands, // the module root, which holds only this test
+	"cmd/omni":            layerCommands,
+	"cmd/omni-bench":      layerCommands,
+	"cmd/omni-relay":      layerCommands,
+	"scripts/checksleeps": layerCommands, // a dev tool that reads Go syntax and imports nothing of omni
+	"":                    layerCommands, // the module root, which holds only this test
 }
 
 // edge is one import, from one package to another.
