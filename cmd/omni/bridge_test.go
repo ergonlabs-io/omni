@@ -542,6 +542,7 @@ func TestNothingButAPersonTurnsTheBridgeOn(t *testing.T) {
 		}
 		done := make(chan error, 1)
 		go func() { done <- cmd.Wait() }()
+		// sleep: poll interval of a deadline-bounded poll for the child's started file
 		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 			if _, err := os.Stat(filepath.Join(dir, "started")); err == nil {
 				data, err := os.ReadFile(filepath.Join(dir, "args"))

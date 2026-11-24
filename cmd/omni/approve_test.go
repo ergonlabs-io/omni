@@ -63,7 +63,25 @@ func waitingOn(t *testing.T) (home, dir string, pending api.PendingApproval) {
 		if time.Now().After(deadline) {
 			t.Skip("nothing came to be waited for: no sandbox here, probably")
 		}
+		// sleep: poll interval of a deadline-bounded poll; nothing signals a new approval
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// turnEnded waits for the session's turn to end, which a rejected command lets it
+// do. Had the command been going to run, it would have run before that.
+func turnEnded(t *testing.T, home string, pending api.PendingApproval) {
+	t.Helper()
+	waitEntry(t, dialDaemon(t, home), pending.SessionID, "the turn to end", hasNotice(api.NoticeTurnCompleted))
+}
+
+// stillWaiting checks, with the daemon, that the approval is unanswered: a command
+// held for it can't have run, and nothing else would let it.
+func stillWaiting(t *testing.T, env []string, pending api.PendingApproval) {
+	t.Helper()
+	out, stderr, err := omni(t, env, "approve", "--json")
+	if err != nil || !strings.Contains(out, string(pending.Request.ApprovalID)) {
+		t.Fatalf("the approval isn't waiting any more: %q, %q, %v", out, stderr, err)
 	}
 }
 
@@ -129,7 +147,7 @@ func TestApproveCanSayNo(t *testing.T) {
 	if err != nil || out != "" {
 		t.Fatalf("%q, %v", out, err)
 	}
-	time.Sleep(200 * time.Millisecond)
+	turnEnded(t, home, pending)
 	if ran(dir) {
 		t.Fatal("it ran")
 	}

@@ -18,11 +18,19 @@ type fakeBrowserDaemon struct {
 	calls   []string
 	already api.BrowserTakeover // who had the browser before signin
 	fail    map[string]error
+	popped  chan struct{} // closed on the first browser.popOut, when set
 }
 
 func (f *fakeBrowserDaemon) call(_ context.Context, method string, params, out any) error {
 	raw, _ := json.Marshal(params)
 	f.calls = append(f.calls, method+" "+string(raw))
+	if method == "browser.popOut" && f.popped != nil {
+		select {
+		case <-f.popped:
+		default:
+			close(f.popped)
+		}
+	}
 	if err := f.fail[method]; err != nil {
 		return err
 	}
@@ -77,11 +85,11 @@ func TestSignInHandsBackOnlyWhenThePersonSaysSo(t *testing.T) {
 	}
 
 	// Nor does leaving with a signal.
-	d = &fakeBrowserDaemon{}
+	d = &fakeBrowserDaemon{popped: make(chan struct{})}
 	ctx, cancel := context.WithCancel(context.Background())
 	pr, pw := io.Pipe()
 	defer pw.Close()
-	go func() { time.Sleep(50 * time.Millisecond); cancel() }()
+	go func() { <-d.popped; cancel() }()
 	if err := browserSignIn(ctx, d, shopProject, "", pr, &out); err != nil {
 		t.Fatal(err)
 	}

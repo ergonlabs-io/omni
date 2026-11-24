@@ -797,6 +797,7 @@ func TestSessionsShowWhoIsWatching(t *testing.T) {
 		t.Fatalf("table: %q", stdout)
 	}
 	reviewer.Close()
+	// sleep: poll interval of a deadline-bounded poll; the watcher's departure has no event on this side
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		stdout, _, _ = omni(t, env, "sessions", "--json")
 		if !strings.Contains(stdout, `"watchers"`) {

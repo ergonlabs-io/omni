@@ -66,6 +66,7 @@ func taintedAndWaiting(t *testing.T) (home, dir string, pending api.PendingAppro
 		if time.Now().After(deadline) {
 			t.Fatal("nothing came to be waited for")
 		}
+		// sleep: poll interval of a deadline-bounded poll; nothing signals a new approval
 		time.Sleep(50 * time.Millisecond)
 	}
 }
@@ -147,7 +148,7 @@ func TestATaintedSessionIsAnsweredFromATerminal(t *testing.T) {
 			t.Errorf("no %q in: %s", want, stderr)
 		}
 	}
-	time.Sleep(200 * time.Millisecond)
+	stillWaiting(t, env, pending)
 	if ran(dir) {
 		t.Fatal("it ran")
 	}
@@ -165,7 +166,7 @@ func TestATaintedSessionTakesANoFromAPipe(t *testing.T) {
 	if _, stderr, err := omni(t, env, "approve", string(pending.Request.ApprovalID), "--reject"); err != nil {
 		t.Fatalf("%v: %s", err, stderr)
 	}
-	time.Sleep(200 * time.Millisecond)
+	turnEnded(t, home, pending)
 	if ran(dir) {
 		t.Fatal("it ran")
 	}
@@ -222,7 +223,7 @@ mv %[1]q/code.tmp %[1]q/code
 	if _, err := os.Stat(filepath.Join(mail, "had-a-terminal")); err != nil {
 		t.Error("the agent had no terminal, so this proved less than it says")
 	}
-	time.Sleep(200 * time.Millisecond)
+	stillWaiting(t, []string{config.HomeEnvVar + "=" + home}, pending)
 	if ran(dir) {
 		t.Fatal("it ran")
 	}

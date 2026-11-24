@@ -67,6 +67,7 @@ func (l *leash) release() {
 		return
 	}
 	defer f.Close()
+	// sleep: poll interval of a deadline-bounded poll; a flock has no readiness event
 	for deadline := time.Now().Add(leashGrace); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
 			return
@@ -85,6 +86,7 @@ func followLeash(path string) {
 		for errors.Is(syscall.Flock(int(f.Fd()), syscall.LOCK_SH), syscall.EINTR) {
 		}
 		syscall.Kill(os.Getpid(), syscall.SIGTERM)
+		// sleep: the grace between SIGTERM and the forced exit is the leash's contract
 		time.Sleep(leashGrace)
 		os.Exit(exitSoftware)
 	}()
@@ -135,6 +137,7 @@ func runSuite(m *testing.M) int {
 	}
 
 	var left map[int]string
+	// sleep: poll interval of a deadline-bounded poll for strays to exit
 	for deadline := time.Now().Add(strayWait); ; time.Sleep(50 * time.Millisecond) {
 		if left = strays(); len(left) == 0 {
 			return code

@@ -102,6 +102,7 @@ func waitUntil(t *testing.T, what string, cond func() bool) {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting: %s", what)
 		}
+		// sleep: poll interval of a deadline-bounded poll; there is no event to wait on
 		time.Sleep(5 * time.Millisecond)
 	}
 }
@@ -230,6 +231,7 @@ func TestConcurrentAutostartsLeaveOneDaemon(t *testing.T) {
 	var log []byte
 	waitUntil(t, "the losers to finish", func() bool {
 		prev := log
+		// sleep: the quiet window is the check; the losers' exits have no event, only the log they stop writing
 		time.Sleep(300 * time.Millisecond)
 		log, _ = os.ReadFile(logPath)
 		return len(log) > 0 && bytes.Equal(prev, log)
