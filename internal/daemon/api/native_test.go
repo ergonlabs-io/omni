@@ -175,8 +175,14 @@ func TestRunHoldsTheSessionAfterItsClientsLeave(t *testing.T) {
 	say(t, c, s.ID, "m1", "go")
 	started(t, f)
 	c.Close()
-
-	time.Sleep(20 * time.Millisecond)
+	// The daemon has let go of the client once its connection is gone.
+	if !pollUntil(testTimeout, func() bool {
+		h.srv.mu.Lock()
+		defer h.srv.mu.Unlock()
+		return len(h.srv.conns) == 0
+	}) {
+		t.Fatal("the daemon kept the connection")
+	}
 	if _, err := h.store.Acquire(context.Background(), s.ID); err == nil {
 		t.Fatal("the lease was free while the session ran")
 	}
@@ -298,7 +304,7 @@ func TestSettlingAloneStartsNoRun(t *testing.T) {
 	h.start()
 	waitFor(t, func() bool { return f.settleCount() == 1 })
 	waitState(t, h.client("b"), s.ID, StateIdle)
-	time.Sleep(50 * time.Millisecond)
+	h.afterStart()
 	if got := f.runCount(); got != 1 {
 		t.Fatalf("%d runs", got)
 	}
@@ -318,7 +324,7 @@ func TestRestartDoesNotRunWaitingInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.start()
-	time.Sleep(50 * time.Millisecond)
+	h.afterStart()
 	if got := f.runCount(); got != before {
 		t.Fatalf("%d runs, want %d", got, before)
 	}
@@ -668,7 +674,8 @@ func TestAskingAsARunFailsStartsAnother(t *testing.T) {
 	waitOn(t, n.entered)
 	n.fail <- struct{}{}
 	// Nobody asked again, so that's the end of it: a run that fails doesn't loop.
-	time.Sleep(100 * time.Millisecond)
+	// The lease coming free is the run, and anything it would start in its place, over.
+	waitIdle(t, h, s.ID)
 	if got := n.runCount(); got != 2 {
 		t.Errorf("%d runs, want 2", got)
 	}

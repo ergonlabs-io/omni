@@ -462,7 +462,6 @@ func TestACrashBeforeTheStoreCaughtUpDoesntFireTwice(t *testing.T) {
 	})
 	h.update(sch.ID, scheduleResume, "")
 	h.pass()
-	time.Sleep(10 * time.Millisecond)
 	h.settled()
 	if got := h.firings(s.ID); len(got) != 1 {
 		t.Fatalf("%d firings", len(got))
@@ -517,7 +516,9 @@ func TestAFiringLeftOnALogStartsNothingAfterARestart(t *testing.T) {
 	s := h.session(h.c, "s")
 	h.seed(s.ID, event.PeerMessage{From: "schedule:sch_x", Type: "chat", Authority: inbox.AuthoritySchedule, Body: json.RawMessage(`"p"`), Schedule: &event.ScheduleFiring{ID: "sch_x"}})
 	h.restart2()
-	time.Sleep(20 * time.Millisecond)
+	h.afterStart()
+	h.pass()
+	h.settled()
 	h.wantTurns(0)
 }
 
@@ -1140,7 +1141,9 @@ func TestAFiringsChildStaysPutOverARestart(t *testing.T) {
 				waitFor(t, func() bool { return h.native.runs.Load() > before })
 				return
 			}
-			time.Sleep(50 * time.Millisecond)
+			h.afterStart()
+			h.pass()
+			h.settled()
 			if got := h.native.runs.Load(); got != before {
 				t.Fatalf("%d runs after the restart", got-before)
 			}

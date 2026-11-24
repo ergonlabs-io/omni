@@ -363,6 +363,10 @@ type Server struct {
 	watchBacklog int
 	// settleAtStart clears up what the last daemon left, as Serve starts.
 	settleAtStart bool
+	// settled is closed once Serve's clean-up of the last daemon's sessions, and every
+	// run it started, is under way. Tests wait on it to know that a start has had its
+	// say, instead of sleeping and hoping.
+	settled chan struct{}
 	// grantsFor supplies the trusted owner socket grants. Enrolled clients and
 	// paired-device clients have separate authenticated, scoped grants.
 	grantsFor func(ClientInfo) []string
@@ -456,6 +460,7 @@ func New(cfg Config) *Server {
 		writeTimeout:  writeTimeout,
 		helloTimeout:  helloTimeout,
 		settleAtStart: true,
+		settled:       make(chan struct{}),
 		settling:      map[event.SessionID]bool{},
 		watchBacklog:  watchBacklog,
 		sweepEvery:    sweepEvery,
@@ -762,16 +767,19 @@ func (s *Server) finishRun(l *live, w *writer, stop *runStop, why error) bool {
 // so a stopped turn and waiting input both stay put until a person asks.
 func (s *Server) settleSessions() {
 	if s.cfg.Native == nil || !s.settleAtStart {
+		close(s.settled)
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
+		close(s.settled)
 		return
 	}
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
+		defer close(s.settled)
 		metas, err := s.cfg.Sessions.List(s.runs, event.SessionFilter{})
 		if err != nil {
 			s.logf("resume sessions: %v", err)

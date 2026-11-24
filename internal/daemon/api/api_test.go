@@ -208,6 +208,23 @@ func (h *harness) start() {
 }
 
 // restart stands in for the daemon going down and coming back.
+// afterStart waits until the daemon has done what a start does about the sessions the
+// last one left, and says if any run is going then: a run only starts through drive,
+// which counts it before it returns, so none going means none was started.
+func (h *harness) afterStart() {
+	h.t.Helper()
+	select {
+	case <-h.srv.settled:
+	case <-time.After(testTimeout):
+		h.t.Fatal("the start never finished clearing up")
+	}
+	h.srv.mu.Lock()
+	defer h.srv.mu.Unlock()
+	if len(h.srv.running) != 0 {
+		h.t.Fatalf("a start left runs going: %v", h.srv.running)
+	}
+}
+
 func (h *harness) restart() {
 	h.t.Helper()
 	if err := h.srv.Close(); err != nil {
