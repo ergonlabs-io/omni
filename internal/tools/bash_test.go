@@ -668,13 +668,15 @@ func TestABackgroundCommandAsksForRoom(t *testing.T) {
 	mark := filepath.Join(env.Workspace, "ran")
 
 	// It stays up if it starts, so a start can't have come and gone by the time the table is looked at.
-	res, err := b.Run(context.Background(), newCall(t, "bash", bashInput{Command: "touch " + mark + "; exec sleep 300", Background: true}), env)
+	res, err := b.Run(context.Background(), newCall(t, "bash", bashInput{Command: "touch " + mark + "; exec sleep 30", Background: true}), env)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := errorOf(t, res); !strings.Contains(got, "did not run: no room") {
 		t.Fatalf("error %q", got)
 	}
+	// A command started later would have touched the mark and be in the table by now.
+	time.Sleep(200 * time.Millisecond) // sleep: bounded quiet window for a start that isn't synchronous with the refusal
 	if b.Processes.Running() != 0 {
 		t.Fatal("it is in the table")
 	}

@@ -54,6 +54,8 @@ func helperConf(url, helper, native string) string {
 // it and whoever stopped waiting for it; the mark is what one that began would have left.
 func notRan(t *testing.T, set *keyhelper.Set, mark string) {
 	t.Helper()
+	// A helper started from a goroutine after this call would begin within the window.
+	time.Sleep(200 * time.Millisecond) // sleep: bounded quiet window for a start that isn't synchronous with the request
 	if n := set.Begun(); n != 0 {
 		t.Fatalf("%d helper runs began", n)
 	}

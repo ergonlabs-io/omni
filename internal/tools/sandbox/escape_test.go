@@ -1255,6 +1255,9 @@ func TestABackgroundTaskStaysConfinedAndReachable(t *testing.T) {
 	// comes next has to get through it, and be answered.
 	taskCall(t, bt, env, "c5", map[string]any{"task": id, "stdin": "still here\n"})
 	waitOutput(t, bt, id, "got still here\n")
+	if bt.Processes.Running() != 1 {
+		t.Errorf("%d tasks running after the signal, want the one", bt.Processes.Running())
+	}
 
 	data, err := os.ReadFile(filepath.Join(b.rw, "child"))
 	if err != nil {

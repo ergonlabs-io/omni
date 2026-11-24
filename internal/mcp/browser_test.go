@@ -796,6 +796,10 @@ func (l *live) passedBy(t *testing.T, site interface {
 	await(*testing.T, string)
 }, name string) {
 	t.Helper()
+	// A navigation to the ping can cancel one the page had under way, so the site would
+	// never hear of the request being checked for. The quiet window gives that one time
+	// to arrive first.
+	time.Sleep(300 * time.Millisecond) // sleep: bounded quiet window before the ping, see above
 	l.text("browser_navigate", map[string]any{"url": site.url("/ping/" + name)})
 	site.await(t, name)
 }
