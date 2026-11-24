@@ -20,6 +20,12 @@ import (
 // pausePair is a paired a and b, each with a running link; b logs to logs.
 func pausePair(t *testing.T) (r *testRelay, a, b *testDevice, la, lb *PeerLink, logs *lockedBuffer) {
 	t.Helper()
+	return pausePairWith(t, nil)
+}
+
+// pausePairWith is pausePair with edit changing b's link's options.
+func pausePairWith(t *testing.T, edit func(*PeerLinkOptions)) (r *testRelay, a, b *testDevice, la, lb *PeerLink, logs *lockedBuffer) {
+	t.Helper()
 	r = runRelay(t, "", "")
 	a, b = pairedDevice(t, "priya-mac"), pairedDevice(t, "sam-laptop")
 	pairDevices(t, r.origin, a, b)
@@ -28,6 +34,9 @@ func pausePair(t *testing.T) (r *testRelay, a, b *testDevice, la, lb *PeerLink, 
 	la = startLink(t, a, []string{r.origin}, fast)
 	lb = startLink(t, b, []string{r.origin}, func(o *PeerLinkOptions) {
 		fast(o)
+		if edit != nil {
+			edit(o)
+		}
 		o.Log = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	})
 	waitConnected(t, la, lb)
@@ -40,7 +49,10 @@ func heldCount(l *PeerLink, why string) int64 {
 }
 
 func TestPausedDaemonOpensNothingAndResumesAtOnce(t *testing.T) {
-	_, a, b, la, lb, logs := pausePair(t)
+	rechecks := make(chan struct{}, 1024)
+	_, a, b, la, lb, logs := pausePairWith(t, func(o *PeerLinkOptions) {
+		o.rechecked = func() { rechecks <- struct{}{} }
+	})
 	store := cliStore(t, b)
 	if _, already, err := store.Pause(); err != nil || already {
 		t.Fatalf("pause: %v %v", already, err)
@@ -57,7 +69,13 @@ func TestPausedDaemonOpensNothingAndResumesAtOnce(t *testing.T) {
 		t.Fatal("a paused daemon stored a message")
 	}
 	// Held for a pause, it doesn't make the connection reconnect every recheck.
-	time.Sleep(400 * time.Millisecond) // sleep: no event to wait on yet: several rechecks must pass without a reconnect; no recheck hook
+	for range 3 { // several rechecks have passed with the envelope held, and none ended the connection
+		select {
+		case <-rechecks:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the held envelope was never rechecked")
+		}
+	}
 	if n := strings.Count(logs.String(), "relay connected"); n != 1 {
 		t.Fatalf("%d connections while paused, want 1:\n%s", n, logs)
 	}

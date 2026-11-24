@@ -350,12 +350,18 @@ type refusalPair struct {
 
 func newRefusalPair(t *testing.T, backRules string, deliver bool, backOpts ...func(*api.Config)) *refusalPair {
 	t.Helper()
+	return newRefusalPairLink(t, backRules, deliver, nil, backOpts...)
+}
+
+// newRefusalPairLink is newRefusalPair with edit changing the backend's peer link's options.
+func newRefusalPairLink(t *testing.T, backRules string, deliver bool, edit func(*PeerLinkOptions), backOpts ...func(*api.Config)) *refusalPair {
+	t.Helper()
 	p := &refusalPair{r: runRelay(t, "", "")}
 	p.fd, p.bd = pairedDevice(t, "frontend-box"), pairedDevice(t, "backend-box")
 	pairDevices(t, p.r.origin, p.fd, p.bd)
-	p.back = startPeerNode(t, p.bd, p.r.origin, backRules, deliver, func(body string) replaybackend.Exchange {
+	p.back = startPeerNodeLink(t, p.bd, p.r.origin, backRules, deliver, func(body string) replaybackend.Exchange {
 		return text("backend turn")
-	}, backOpts...)
+	}, edit, backOpts...)
 	p.front = startPeerNode(t, p.fd, p.r.origin, "peer backend-box * allow\n", true, func(string) replaybackend.Exchange {
 		return text("frontend turn")
 	})
@@ -517,7 +523,10 @@ func TestAPausedDaemonDeliversNothingUntilResumed(t *testing.T) {
 
 // A pause thrown while a message is in the inbox and not yet delivered holds it there.
 func TestAPauseHoldsWhatIsStoredAndNotDelivered(t *testing.T) {
-	p := newRefusalPair(t, "peer frontend-box * allow\n", false)
+	passes := make(chan struct{}, 1024)
+	p := newRefusalPairLink(t, "peer frontend-box * allow\n", false, func(o *PeerLinkOptions) {
+		o.pausedPass = func() { passes <- struct{}{} }
+	})
 	words := "stored before the pause"
 	p.send(t, p.backendAddr, "chat", words)
 	waitUntil(t, "the message stored", nativeTimeout, func() bool { _, in := p.back.link.Status(); return in.Stored == 1 })
@@ -526,7 +535,13 @@ func TestAPauseHoldsWhatIsStoredAndNotDelivered(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.back.link.StartDelivery(p.back.srv)
-	time.Sleep(300 * time.Millisecond) // sleep: no event to wait on yet: a few passes of delivery that must not deliver; no pass hook
+	for range 2 { // passes of delivery that came to the pause and stopped there
+		select {
+		case <-passes:
+		case <-time.After(nativeTimeout):
+			t.Fatal("delivery never came to the pause")
+		}
+	}
 	p.neverSeen(t, words)
 	if msgs, _ := p.back.link.Inbox().Messages(); len(msgs) != 1 {
 		t.Fatalf("%d in the inbox, want the one waiting", len(msgs))

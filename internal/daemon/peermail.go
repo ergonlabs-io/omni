@@ -100,6 +100,9 @@ func (p *PeerLink) deliverWaiting(ctx context.Context) {
 			return
 		}
 		if paused, err := p.checkPause(); paused || err != nil {
+			if paused && p.opts.pausedPass != nil {
+				p.opts.pausedPass()
+			}
 			return // they wait in the inbox, unread, for resume
 		}
 		if m.Type == projectlink.MessageType {

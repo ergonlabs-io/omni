@@ -39,10 +39,28 @@ func TestPeerLinkTakesTheOrgPolicyFromTheRelay(t *testing.T) {
 	}
 	serve(policy(forger, "9", "tool bash * allow"))
 	r := runRelayWith(t, "", "", func(c *relay.Config) { c.OrgPolicy = served })
+	fetched := make(chan struct{}, 1024)
 	startLink(t, me, []string{r.origin}, func(o *PeerLinkOptions) {
 		o.org = &src
 		o.orgEvery = 20 * time.Millisecond
+		o.orgFetched = func() { fetched <- struct{}{} }
 	})
+	// afterFetches waits for n asks that began after it was called, so the file
+	// served just before it has been seen and refused (or taken) by then.
+	afterFetches := func(t *testing.T, fetched chan struct{}, n int) {
+		t.Helper()
+		for len(fetched) > 0 { // asks that may have read the file before it changed
+			<-fetched
+		}
+		<-fetched // one in flight when the drain ended may predate the change: not counted
+		for i := 0; i < n; i++ {
+			select {
+			case <-fetched:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the relay was not asked for the org policy again")
+			}
+		}
+	}
 	version := func() int64 {
 		if p := org.Load(src).Policy; p != nil {
 			return p.Version
@@ -50,14 +68,14 @@ func TestPeerLinkTakesTheOrgPolicyFromTheRelay(t *testing.T) {
 		return 0
 	}
 
-	time.Sleep(200 * time.Millisecond) // sleep: no event to wait on yet: a refused policy gives no event; waits several 20 ms fetches
+	afterFetches(t, fetched, 3)
 	if st := org.Load(src); st.Policy != nil {
 		t.Fatalf("a forged policy was taken: %+v", st.Policy)
 	}
 	serve(policy(key, "3", "tool bash * deny"))
 	waitUntil(t, "the signed policy", 10*time.Second, func() bool { return version() == 3 })
 	serve(policy(key, "2", "tool bash * allow"))
-	time.Sleep(200 * time.Millisecond) // sleep: no event to wait on yet: a refused replay gives no event; waits several 20 ms fetches
+	afterFetches(t, fetched, 3)
 	if v := version(); v != 3 {
 		t.Fatalf("a replayed older policy replaced v3: now v%d", v)
 	}

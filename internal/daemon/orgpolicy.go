@@ -36,6 +36,9 @@ func (l *relayLink) watchOrgPolicy(ctx context.Context, c *relay.Client) {
 
 func (l *relayLink) fetchOrgPolicy(ctx context.Context, c *relay.Client) {
 	opts := l.p.opts
+	if opts.orgFetched != nil {
+		defer opts.orgFetched()
+	}
 	ctx, cancel := context.WithTimeout(ctx, opts.sendTimeout)
 	defer cancel()
 	signed, err := c.OrgPolicy(ctx)

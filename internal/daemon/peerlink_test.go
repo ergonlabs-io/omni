@@ -293,7 +293,8 @@ func TestPeerLinkRelayRestartLosesNothing(t *testing.T) {
 	waitUntil(t, "the relay to have nothing waiting", 10*time.Second, func() bool {
 		return len(waiting(r, me)) == 0
 	})
-	time.Sleep(100 * time.Millisecond) // sleep: no event to wait on yet: no event for a duplicate that does not arrive
+	// The relay holds an envelope until it is acknowledged, and sends a held one again
+	// only on a new connection, so with nothing held no duplicate is on its way.
 	checkExactlyOnce(t, link, want)
 	if _, in := link.Status(); in.Stored != int64(len(want)) || len(in.Dropped) != 0 {
 		t.Errorf("counts %+v, want %d stored and nothing dropped", in, len(want))

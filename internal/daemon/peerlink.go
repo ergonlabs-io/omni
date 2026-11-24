@@ -109,6 +109,11 @@ type PeerLinkOptions struct {
 	noBundles       bool          // send peers no bundles: for tests that count envelopes
 	org             *org.Source   // where the org's policy is; nil is this device's
 	orgEvery        time.Duration // how often a connected relay is asked for the org's policy
+	orgFetched      func()        // test hook: runs after each ask for the org's policy, whatever came of it
+	renewed         func()        // test hook: runs after a connection ended to be made again for no fault
+	rechecked       func()        // test hook: runs when a recheck found only envelopes held for a pause, and went on
+	pausedPass      func()        // test hook: runs when a pass of delivery stops at a pause
+	pastStall       func()        // test hook: runs when an envelope has been held past stallAfter for a reason that doesn't stall
 }
 
 // PeerLink is the daemon's connections to its relays.
@@ -908,6 +913,9 @@ func (l *relayLink) run(ctx context.Context) {
 		if errors.As(err, &again) {
 			l.set(func() { l.state, l.next, l.reason, l.failures = api.RelayConnecting, time.Time{}, "", 0 })
 			failed = 0
+			if opts.renewed != nil {
+				opts.renewed()
+			}
 			continue
 		}
 		if time.Since(up) >= relayStableAfter {
@@ -1071,6 +1079,9 @@ func (l *relayLink) serve(ctx context.Context, c *relay.Client) error {
 					return &errReconnect{why: "to have the envelopes it couldn't store sent again"}
 				}
 			}
+			if len(held) > 0 && opts.rechecked != nil {
+				opts.rechecked()
+			}
 		case <-resumed:
 			return &errReconnect{why: "peer traffic was resumed"}
 		case env := <-c.Deliveries():
@@ -1116,8 +1127,14 @@ func (l *relayLink) serve(ctx context.Context, c *relay.Client) error {
 				}
 			}
 			for _, h := range held {
-				if h.why == heldNotStored && time.Since(h.since) >= opts.stallAfter {
+				if time.Since(h.since) < opts.stallAfter {
+					continue
+				}
+				if h.why == heldNotStored {
 					return &errStalled{n: len(held), why: h.why}
+				}
+				if opts.pastStall != nil {
+					opts.pastStall()
 				}
 			}
 		}

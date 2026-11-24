@@ -537,7 +537,12 @@ func TestAnOlderDeviceIsNeverOfferedALink(t *testing.T) {
 	if l := p.front.links(t); len(l) != 0 {
 		t.Fatalf("an offer kept for an older device: %+v", l)
 	}
-	time.Sleep(100 * time.Millisecond) // sleep: no event to wait on yet: no event for a statement that is never sent
+	// A note sent after it, over the same relay, has been opened by the time any
+	// statement sent before it would have been.
+	sendNote(t, p.front.link, p.fd, "backend-box", "after the refused offer")
+	waitUntil(t, "the note to cross the wire", nativeTimeout, func() bool {
+		return slices.Contains(p.wire.all(), "test.note after the refused offer")
+	})
 	for _, body := range p.wire.all() {
 		if strings.HasPrefix(body, projectlink.MessageType) {
 			t.Fatal("a link statement went to an older device")
@@ -774,8 +779,8 @@ func TestASubscriptionGoesWithItsLink(t *testing.T) {
 	nativeCall[api.PeerLinkResult](t, p.front.c, "peer.linkRevoke", api.PeerLinkRef{LinkID: link})
 	waitUntil(t, "the subscription dropped", nativeTimeout, func() bool { return len(subs()) == 0 })
 	// A new link, under the same names both sides.
-	p.link(t, []string{"ask"}, []string{"ask", "read"})
-	time.Sleep(100 * time.Millisecond) // sleep: no event to wait on yet: no event for a subscription that does not come back
+	again := p.link(t, []string{"ask"}, []string{"ask", "read"})
+	p.back.waitLink(t, again, "active") // the back's side of it holds, so a subscription that came back with it would be there
 	if n := len(subs()); n != 0 {
 		t.Fatalf("%d subscriptions came back with a new link", n)
 	}

@@ -152,15 +152,23 @@ func TestPeerLinkManyUnstorableStillLetAGoodOneThrough(t *testing.T) {
 	me.pin(t, other)
 	r := runRelay(t, "", "")
 	var fixed atomic.Bool
+	renewed := make(chan struct{}, 1024)
 	late := fast.sendTo(t, fast.sender(t), fast.dial(t, r.origin), me, "late", 30)
 	good := other.sendTo(t, other.sender(t), other.dial(t, r.origin), me, "good", 1)
 	link := startLink(t, me, []string{r.origin}, func(o *PeerLinkOptions) {
 		o.openHook = lateHook(&fixed)
 		o.recheck = 200 * time.Millisecond
+		o.renewed = func() { renewed <- struct{}{} }
 	})
 	waitUntil(t, "the good one to arrive", 10*time.Second, func() bool { return len(inboxBodies(t, link)) == 1 })
 	checkExactlyOnce(t, link, good)
-	time.Sleep(500 * time.Millisecond) // sleep: no event to wait on yet: waits a couple of 200 ms renewals, no hook for a renewal
+	for range 2 { // a couple of renewals, each of which must not have counted as a failure
+		select {
+		case <-renewed:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the connection was never renewed")
+		}
+	}
 	if s := linkState(link, 0); s.Failures != 0 || s.State == api.RelayFailing {
 		t.Errorf("renewing the connection counted as failing: %+v", s)
 	}
@@ -177,14 +185,22 @@ func TestPeerLinkFullInboxWaitsForRoom(t *testing.T) {
 	me.pin(t, peer)
 	r := runRelay(t, "", "")
 	want := peer.sendTo(t, peer.sender(t), peer.dial(t, r.origin), me, "full", 3)
+	pastStall := make(chan struct{}, 1024)
 	link := startLink(t, me, []string{r.origin}, func(o *PeerLinkOptions) {
 		o.stallAfter = 50 * time.Millisecond // a full inbox mustn't be taken for a stall
+		o.pastStall = func() { pastStall <- struct{}{} }
 	})
 	waitUntil(t, "the inbox to fill", 10*time.Second, func() bool {
 		_, in := link.Status()
 		return len(inboxBodies(t, link)) == 2 && in.Held[heldInboxFull] > 0
 	})
-	time.Sleep(300 * time.Millisecond) // sleep: no event to wait on yet: a full inbox must stay unstalled past the 50 ms stall time, no event for that
+	for range 2 { // the held one has been looked at past the stall time, and not taken for a stall
+		select {
+		case <-pastStall:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the held envelope was never looked at past the stall time")
+		}
+	}
 	_, in := link.Status()
 	if s := linkState(link, 0); s.State != api.RelayConnected || s.Failures != 0 {
 		t.Errorf("relay %+v", s)
