@@ -57,12 +57,8 @@ func (b *bench) hold(n int) (free func()) {
 
 func (b *bench) waitRunning(n int) {
 	b.t.Helper()
-	deadline := time.Now().Add(testTimeout)
-	for b.account.Running() != n {
-		if time.Now().After(deadline) {
-			b.t.Fatalf("%d running, want %d", b.account.Running(), n)
-		}
-		time.Sleep(time.Millisecond)
+	if !poll(testTimeout, func() bool { return b.account.Running() == n }) {
+		b.t.Fatalf("%d running, want %d", b.account.Running(), n)
 	}
 }
 
@@ -214,7 +210,7 @@ func TestAQueuedSessionSaysSoAndItsCallRecordsTheWait(t *testing.T) {
 		t.Fatalf("%d request(s) went out while queued", n)
 	}
 	const held = 20 * time.Millisecond
-	time.Sleep(held)
+	time.Sleep(held) // sleep: the queue time under test is real elapsed time
 	free()
 	b.waitTurns(1)
 	if err := stop(); err != nil {
@@ -349,12 +345,13 @@ func TestOnlyA429Pauses(t *testing.T) {
 // The retry budget is for retries. A long queue doesn't use it up.
 func TestQueueTimeDoesNotCountAgainstTheRetryBudget(t *testing.T) {
 	b := newBench(t, failing(http.StatusInternalServerError, "api_error"), reply(text("done")))
-	b.limits.RetryBudget = time.Second
+	b.limits.RetryBudget = 300 * time.Millisecond
 	free := b.hold(b.limit)
 	b.say("go")
 	stop := b.start(b.session())
 	b.waitFor("the wait", func(entries []event.Entry) bool { return len(notices(entries, NoticeWaiting)) == 1 })
-	time.Sleep(b.limits.RetryBudget + 100*time.Millisecond)
+	// sleep: the wait has to outlast the retry budget, in real time, to show it isn't counted
+	time.Sleep(b.limits.RetryBudget + 50*time.Millisecond)
 	free()
 	b.waitTurns(1)
 	if err := stop(); err != nil {

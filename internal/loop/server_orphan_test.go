@@ -1,12 +1,12 @@
 package loop
 
 import (
+	"bufio"
 	"context"
 	"os/exec"
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/tools"
@@ -16,16 +16,22 @@ import (
 // to stop, as an MCP server that ignores stdin closing might.
 func deafServer(t *testing.T) event.ProcessRef {
 	t.Helper()
-	cmd := exec.Command("/bin/sh", "-c", `trap '' TERM HUP; while :; do sleep 1; done`)
+	cmd := exec.Command("/bin/sh", "-c", `trap '' TERM HUP; echo ready; while :; do sleep 1; done`)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(done) }()
 	t.Cleanup(func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); <-done })
-	// The shell sets its traps up as it starts.
-	time.Sleep(200 * time.Millisecond)
+	// The shell sets its traps up as it starts, and says so when it has.
+	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil || line != "ready\n" {
+		t.Fatalf("the server never said it was ready: %q, %v", line, err)
+	}
 	ref, err := tools.Identify(cmd.Process.Pid)
 	if err != nil {
 		t.Fatal(err)

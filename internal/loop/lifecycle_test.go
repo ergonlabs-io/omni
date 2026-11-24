@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -88,12 +89,10 @@ func TestInterruptBeforeTheSlotDoesNotRunAnotherTurn(t *testing.T) {
 	b := newBench(t, reply(text("answered after the interrupt")))
 	atTurnStart(b, func() { b.command(NoticeInterrupt, "") })
 	b.say("go")
-	stop := b.start(b.session())
+	s := b.session()
+	stop := b.start(s)
 	b.waitTurns(1)
-	deadline := time.Now().Add(200 * time.Millisecond)
-	for time.Now().Before(deadline) && len(ends(b.entries())) < 2 {
-		time.Sleep(5 * time.Millisecond)
-	}
+	b.cycled(s) // a second turn would start as the loop comes round
 	if err := stop(); err != nil {
 		t.Fatal(err)
 	}
@@ -299,10 +298,7 @@ func TestSubscriptionErrorLeavesARunInterruptible(t *testing.T) {
 	stop := b.start(b.session())
 	<-saw
 	b.command(NoticeInterrupt, "")
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && len(ends(b.entries())) == 0 {
-		time.Sleep(5 * time.Millisecond)
-	}
+	poll(2*time.Second, func() bool { return len(ends(b.entries())) > 0 })
 	got := ends(b.entries())
 	stopErr := stop()
 	if len(got) == 0 {
@@ -366,17 +362,27 @@ func crashWithCommand(t *testing.T, b *bench) int {
 
 	pidFile := filepath.Join(b.workspace, "pid")
 	var pid int
-	deadline := time.Now().Add(testTimeout)
-	for pid == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("no pid")
-		}
+	if !poll(testTimeout, func() bool {
 		data, _ := os.ReadFile(pidFile) // absent until the command gets there
 		pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
-		time.Sleep(5 * time.Millisecond)
+		return pid != 0
+	}) {
+		t.Fatal("no pid")
 	}
 	t.Cleanup(func() { syscall.Kill(pid, syscall.SIGKILL) })
-	time.Sleep(100 * time.Millisecond)
+	// The daemon has put the process on the log, as a crash is to find it.
+	if !poll(testTimeout, func() bool {
+		entries, err := b.store.Peek(context.Background(), sessionID, 0)
+		if err != nil {
+			return false
+		}
+		return slices.ContainsFunc(entries, func(e event.Entry) bool {
+			c, ok := e.Item.Body.(event.ToolCall)
+			return ok && c.Process != nil && c.Status == event.ToolInProgress
+		})
+	}) {
+		t.Fatal("the command's process was never recorded")
+	}
 	child.Process.Kill()
 	child.Wait()
 
@@ -526,11 +532,12 @@ func TestCrashAtEveryWrite(t *testing.T) {
 				b.backend, b.url = second, srv2.URL
 				entries := b.entries()
 				work := HasWork(entries) || NeedsRecovery(entries)
-				stop := b.start(b.session())
+				resumed := b.session()
+				stop := b.start(resumed)
 				if work {
 					b.waitFor("the resume to finish", func(e []event.Entry) bool { return !HasWork(e) && !turnOpen(e) })
 				} else {
-					time.Sleep(50 * time.Millisecond)
+					b.cycled(resumed) // nothing to resume, so nothing should start
 				}
 				if err := stop(); err != nil {
 					t.Fatalf("resume: %v", err)

@@ -7,7 +7,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
@@ -200,7 +199,7 @@ func TestARequestWaitsForATool(t *testing.T) {
 	defer stop()
 	<-running
 	b.requestCompaction()
-	time.Sleep(20 * time.Millisecond) // long enough for it to do the wrong thing
+	b.waitFollowed() // the request is noted, and the turn is busy with a tool
 	if got := compactions(b.entries()); len(got) != 0 {
 		t.Fatalf("compacted during a tool: %+v", got)
 	}
@@ -254,7 +253,7 @@ func TestARequestWaitsForAModelCall(t *testing.T) {
 	defer stop()
 	<-streaming
 	b.requestCompaction()
-	time.Sleep(20 * time.Millisecond)
+	b.waitFollowed() // the request is noted, and the turn is busy with a response
 	if summaries.Load() != 0 {
 		t.Fatal("asked for a summary during a response")
 	}
@@ -444,11 +443,7 @@ func TestACrashDuringARequestLeavesTheSessionAsItWas(t *testing.T) {
 			b.wrapLog = func(l Log) Log { return crashingLog{l, point.fail, point.after, &dead} }
 			stop = b.start(b.session())
 			b.requestCompaction()
-			deadline := time.Now().Add(testTimeout)
-			for !dead.Load() && time.Now().Before(deadline) {
-				time.Sleep(time.Millisecond)
-			}
-			if !dead.Load() {
+			if !poll(testTimeout, dead.Load) {
 				t.Fatalf("never reached that point:\n%s", dump(b.entries()))
 			}
 			if err := stop(); !errors.Is(err, errCrashed) {

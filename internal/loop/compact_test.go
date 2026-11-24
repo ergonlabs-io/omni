@@ -506,11 +506,7 @@ func TestCompactionSurvivesACrashAtAnyStep(t *testing.T) {
 			s := b.session()
 			s.cfg.OutputDir = filepath.Join(t.TempDir(), "output")
 			stop := b.startWith(s, big(4000))
-			deadline := time.Now().Add(testTimeout)
-			for !dead.Load() && time.Now().Before(deadline) {
-				time.Sleep(time.Millisecond)
-			}
-			if !dead.Load() {
+			if !poll(testTimeout, dead.Load) {
 				t.Fatalf("never reached that point:\n%s", dump(b.entries()))
 			}
 			if err := stop(); !errors.Is(err, errCrashed) {

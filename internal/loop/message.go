@@ -551,6 +551,11 @@ func (t messageTool) awaitReply(ctx context.Context, question string, mark uint6
 		}) {
 			return errors.New("your parent session ended without answering: carry on with your own judgment, and say what you assumed")
 		}
+		scanned := mark
+		if n := len(entries); n > 0 {
+			scanned = max(scanned, entries[n-1].Seq)
+		}
+		s.askScanned.Store(scanned)
 		select {
 		case <-arrived:
 		case <-ctx.Done():

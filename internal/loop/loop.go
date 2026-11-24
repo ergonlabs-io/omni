@@ -343,6 +343,12 @@ type Session struct {
 
 	arrived  chan struct{} // closed by the next thing a waiting tool could want
 	mailSeen atomic.Uint64 // the latest peer message follow has seen, for noteWaiting
+
+	// Test hooks: where a test that checks "nothing happened" waits for the thing
+	// that would have made it happen, in place of a sleep. Neither is read by
+	// anything else.
+	followed   atomic.Uint64 // the latest entry follow has finished observing
+	askScanned atomic.Uint64 // the latest entry a waiting ask has weighed, or its mark
 }
 
 // activeTurn is the turn in progress.
@@ -1016,6 +1022,7 @@ func (s *Session) follow(ctx context.Context, from uint64) {
 }
 
 func (s *Session) observe(e event.Entry) {
+	defer s.followed.Store(e.Seq)
 	switch b := e.Item.Body.(type) {
 	case event.UserMessage:
 		if b.Source != event.SourceSystem {

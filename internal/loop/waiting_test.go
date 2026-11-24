@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/inbox"
@@ -35,12 +34,8 @@ func (b *bench) postPeer(s *Session, id event.ItemID, m event.PeerMessage) {
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	deadline := time.Now().Add(testTimeout)
-	for s.mailSeen.Load() < e.Seq {
-		if time.Now().After(deadline) {
-			b.t.Fatal("the session never saw the message")
-		}
-		time.Sleep(time.Millisecond)
+	if !poll(testTimeout, func() bool { return s.mailSeen.Load() >= e.Seq }) {
+		b.t.Fatal("the session never saw the message")
 	}
 }
 

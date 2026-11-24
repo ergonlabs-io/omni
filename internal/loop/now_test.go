@@ -9,7 +9,6 @@ import (
 	"slices"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
@@ -218,7 +217,7 @@ func TestNowWaitsForAWritingTool(t *testing.T) {
 			return ok && m.Mode == event.ModeNow
 		})
 	})
-	time.Sleep(100 * time.Millisecond) // long enough for a cut to land, if there were one
+	b.waitFollowed() // a cut lands as the message is observed, if there is one
 	if c := finalCall(t, b.entries(), "w"); c.Status != event.ToolInProgress {
 		t.Fatalf("the writing call didn't keep running: %+v", c)
 	}
@@ -268,7 +267,7 @@ func TestSteerLetsASafeToolFinish(t *testing.T) {
 	stop := b.startWith(s, reader)
 	b.waitFor("the call to start", callRunning("r"))
 	b.sayAs("steer this way", event.SourceHuman, event.ModeSteer)
-	time.Sleep(100 * time.Millisecond)
+	b.waitFollowed()
 	close(release)
 	if <-cancelled {
 		t.Fatal("a steered message cut off a call")
@@ -304,7 +303,7 @@ func TestOnlyAPersonSendsNow(t *testing.T) {
 			<-wrote
 			b.sayAs("from "+string(source), source, event.ModeNow)
 			b.post("m1", "a peer's note", false)
-			time.Sleep(150 * time.Millisecond)
+			b.waitFollowed()
 			if n := len(b.backend.Requests()); n != 1 {
 				t.Fatalf("%d requests: the response was cut off", n)
 			}
@@ -421,7 +420,7 @@ func TestNowLetsAPreviewedDocEditFinish(t *testing.T) {
 			return ok && m.Mode == event.ModeNow
 		})
 	})
-	time.Sleep(100 * time.Millisecond) // long enough for a cut to land, if there were one
+	b.waitFollowed() // a cut lands as the message is observed, if there is one
 	if _, _, committed, discarded := docs.counts(); committed != 0 || discarded != 0 {
 		t.Fatalf("the preview was settled before the answer: committed %d, discarded %d", committed, discarded)
 	}

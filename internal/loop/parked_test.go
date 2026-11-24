@@ -65,11 +65,11 @@ func TestATreesLimitEndsAChildsUnansweredRequest(t *testing.T) {
 
 // Within the limits the request waits for its person, and a yes runs the call.
 func TestAChildsRequestWaitsWhileItsTreeHasRoom(t *testing.T) {
-	b, _ := parkedChild(t, 1<<30)
+	b, nest := parkedChild(t, 1<<30)
 	stop := b.start(b.session())
 	b.say("go")
 	req := b.waitForRequest()
-	time.Sleep(50 * time.Millisecond) // many checks of the limits
+	nest.waitAdmits(t, 5) // many checks of the limits
 	if len(decisionsOn(b.entries())) != 0 {
 		t.Fatalf("ended:\n%s", dump(b.entries()))
 	}
@@ -90,6 +90,7 @@ func TestATopSessionsRequestHasNoLimit(t *testing.T) {
 	stop := b.start(b.session())
 	b.say("go")
 	req := b.waitForRequest()
+	// sleep: unconverted (C0-42 phase 2): a top session has no limit check to observe; that none runs is the point
 	time.Sleep(50 * time.Millisecond)
 	if len(decisionsOn(b.entries())) != 0 {
 		t.Fatalf("ended:\n%s", dump(b.entries()))

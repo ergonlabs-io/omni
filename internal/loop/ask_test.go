@@ -44,10 +44,21 @@ func (b *bench) logMessage(id string, env inbox.Envelope, m event.PeerMessage) e
 	}
 	m.Body = body
 	item := event.Item{ID: event.ItemID("in:" + id), Version: event.Version, Body: m}
-	if _, err := b.log.Append(context.Background(), b.lease.Epoch(), item); err != nil {
+	e, err := b.log.Append(context.Background(), b.lease.Epoch(), item)
+	if err != nil {
 		b.t.Fatal(err)
 	}
+	b.posted = e.Seq
 	return item.ID
+}
+
+// waitAsked returns once the child's waiting ask has weighed the log up to seq, so
+// that whatever it was going to make of what's there, it has.
+func (b *bench) waitAsked(seq uint64) {
+	b.t.Helper()
+	if !poll(testTimeout, func() bool { return b.running.askScanned.Load() >= seq }) {
+		b.t.Fatalf("the ask never weighed entry %d", seq)
+	}
 }
 
 func waitPosted(t *testing.T, mail *fakeMail) {
@@ -79,7 +90,7 @@ func TestAnAnswerToAnotherQuestionLeavesAChildWaiting(t *testing.T) {
 	b.say("go")
 	waitPosted(t, mail)
 	stale := b.answerFromParent("a0", "msg_earlier", "about something else")
-	time.Sleep(20 * time.Millisecond)
+	b.waitAsked(b.posted) // the waiting ask has weighed it
 	if got := len(b.backend.Requests()); got != 1 {
 		t.Fatalf("it went on without hearing: %d requests", got)
 	}
@@ -107,7 +118,7 @@ func TestAChildsQuestionHoldsItsTurnUntilItsParentReplies(t *testing.T) {
 	defer stop()
 	b.say("go")
 	waitPosted(t, mail)
-	time.Sleep(20 * time.Millisecond)
+	b.waitAsked(1) // the wait is parked on its select
 	if got := len(b.backend.Requests()); got != 1 {
 		t.Fatalf("it went on without hearing: %d requests", got)
 	}
@@ -157,7 +168,7 @@ func TestOnlyWhatItsParentSaysAfterTheQuestionEndsTheWait(t *testing.T) {
 	close(held.release)
 	waitPosted(t, mail)
 	child := b.fromChild("q1", "from below")
-	time.Sleep(20 * time.Millisecond)
+	b.waitAsked(b.posted)
 	if got := len(b.backend.Requests()); got != 2 {
 		t.Fatalf("%d requests:\n%s", got, dump(b.entries()))
 	}
@@ -189,6 +200,7 @@ type admitNest struct {
 	await     []event.Result
 	abandoned []event.ToolCallID
 	parked    []event.ApprovalID
+	admits    int
 }
 
 func (n *admitNest) AdmitCommand(context.Context) (func(), error) { return func() {}, nil }
@@ -200,9 +212,22 @@ func (n *admitNest) Parked(_ context.Context, approval event.ApprovalID) error {
 	return nil
 }
 
+// waitAdmits returns once the tree's limits have been asked n times.
+func (n *admitNest) waitAdmits(t *testing.T, want int) {
+	t.Helper()
+	if !poll(testTimeout, func() bool {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		return n.admits >= want
+	}) {
+		t.Fatalf("the limits were asked fewer than %d times", want)
+	}
+}
+
 func (n *admitNest) Admit(context.Context) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	n.admits++
 	if n.left > 0 {
 		n.left--
 		return nil
@@ -274,12 +299,10 @@ func TestSteeringAChildThatIsWaitingStopsTheWait(t *testing.T) {
 	waitPosted(t, mail)
 	id := b.fromParent("a1", "stop that", true)
 	// Whether the wait or the interrupt gets there first, the child ends up hearing.
-	deadline := time.Now().Add(testTimeout)
-	for !slices.ContainsFunc(b.backend.Requests(), func(r []byte) bool { return requestHas(r, "stop that") }) {
-		if time.Now().After(deadline) {
-			t.Fatalf("never heard:\n%s", dump(b.entries()))
-		}
-		time.Sleep(time.Millisecond)
+	if !poll(testTimeout, func() bool {
+		return slices.ContainsFunc(b.backend.Requests(), func(r []byte) bool { return requestHas(r, "stop that") })
+	}) {
+		t.Fatalf("never heard:\n%s", dump(b.entries()))
 	}
 	if !delivered(b.entries(), id) {
 		t.Fatal("heard, and still pending")

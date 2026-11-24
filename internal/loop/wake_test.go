@@ -42,7 +42,7 @@ func (b *bench) fromBackground(id, text string, kind inbox.Type, quiet bool) eve
 
 func (b *bench) noRequests() {
 	b.t.Helper()
-	time.Sleep(30 * time.Millisecond)
+	b.cycled(b.running) // the idle loop has been round since the message, which is when a turn would start
 	if got := len(b.backend.Requests()); got != 0 {
 		b.t.Fatalf("%d requests:\n%s", got, dump(b.entries()))
 	}

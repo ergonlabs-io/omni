@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -120,6 +121,8 @@ type bench struct {
 	family    string
 	model     string
 	limits    Limits
+	running   *Session // the one start ran last
+	posted    uint64   // the seq of the last entry logMessage appended
 	effort    string
 	subagent  string
 	route     func(routing.Segment, string) (routing.Decision, bool, []error)
@@ -262,6 +265,7 @@ func (b *bench) session() *Session {
 // start runs a session until the returned function is called, which waits for it.
 func (b *bench) start(s *Session) (stop func() error) {
 	b.t.Helper()
+	b.running = s
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- s.Run(ctx) }()
@@ -311,14 +315,56 @@ func (b *bench) entries() []event.Entry {
 // do any faster, and without one a failure here would hang rather than fail.
 func (b *bench) waitFor(what string, cond func([]event.Entry) bool) {
 	b.t.Helper()
-	deadline := time.Now().Add(testTimeout)
-	for time.Now().Before(deadline) {
-		if cond(b.entries()) {
-			return
-		}
-		time.Sleep(2 * time.Millisecond)
+	if !poll(testTimeout, func() bool { return cond(b.entries()) }) {
+		b.t.Fatalf("timed out waiting for %s; log:\n%s", what, dump(b.entries()))
 	}
-	b.t.Fatalf("timed out waiting for %s; log:\n%s", what, dump(b.entries()))
+}
+
+// poll calls cond until it holds, or limit passes, and says which. It is the last
+// resort, for what nothing signals: a file appearing, a process going. Anything the
+// session itself does has an event to wait on instead.
+func poll(limit time.Duration, cond func() bool) bool {
+	deadline := time.Now().Add(limit)
+	for {
+		if cond() {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(2 * time.Millisecond) // sleep: the interval of a deadline-bounded poll
+	}
+}
+
+// waitFollowed returns once the running session has observed everything on the log so
+// far, which is when anything a message or command there does at once has been done.
+// It is what a "nothing happened" check waits for, in place of a sleep.
+func (b *bench) waitFollowed() {
+	b.t.Helper()
+	entries := b.entries()
+	if len(entries) == 0 {
+		return
+	}
+	last := entries[len(entries)-1].Seq
+	if !poll(testTimeout, func() bool { return b.running.followed.Load() >= last }) {
+		b.t.Fatalf("the session never observed entry %d", last)
+	}
+}
+
+// cycled returns once s's idle loop has gone round at least once, from the log as it
+// is now. Its wake channel holds one token, so each send blocks until the loop has
+// taken the one before: when the third goes in, the loop took the second and so
+// finished what the first set going. Only for a session that is between turns.
+func (b *bench) cycled(s *Session) {
+	b.t.Helper()
+	timeout := time.After(testTimeout)
+	for range 3 {
+		select {
+		case s.wake <- struct{}{}:
+		case <-timeout:
+			b.t.Fatal("the session's loop isn't taking wakes")
+		}
+	}
 }
 
 func (b *bench) waitTurns(n int) {
@@ -1258,6 +1304,13 @@ func TestInterruptForAnotherTurnIsIgnored(t *testing.T) {
 	b.say("go")
 	stop := b.start(b.session())
 	<-saw
+	// The turn's cancel is watched, as the wrong answer to this is to call it: the
+	// turn's end would come later than the log can say.
+	var cancelled atomic.Bool
+	b.running.mu.Lock()
+	cancel := b.running.turn.cancel
+	b.running.turn.cancel = func() { cancelled.Store(true); cancel() }
+	b.running.mu.Unlock()
 	b.command(NoticeInterrupt, "turn_old")
 	var turn event.TurnID
 	for _, e := range b.entries() {
@@ -1265,7 +1318,10 @@ func TestInterruptForAnotherTurnIsIgnored(t *testing.T) {
 			turn = e.TurnID
 		}
 	}
-	time.Sleep(50 * time.Millisecond)
+	b.waitFollowed() // an interrupt is acted on as it is observed
+	if cancelled.Load() {
+		t.Fatal("a stale interrupt cancelled the turn")
+	}
 	if got := ends(b.entries()); len(got) != 0 {
 		t.Fatalf("a stale interrupt ended the turn: %v", got)
 	}

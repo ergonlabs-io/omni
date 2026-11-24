@@ -62,12 +62,8 @@ func (b *bench) processGone(pidFile string) {
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	deadline := time.Now().Add(testTimeout)
-	for !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
-		if time.Now().After(deadline) {
-			b.t.Fatalf("process %d is still running", pid)
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !poll(testTimeout, func() bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) }) {
+		b.t.Fatalf("process %d is still running", pid)
 	}
 }
 
@@ -78,12 +74,8 @@ func (b *bench) hasFile(name string) bool {
 
 func (b *bench) waitFile(name string) {
 	b.t.Helper()
-	deadline := time.Now().Add(testTimeout)
-	for !b.hasFile(name) {
-		if time.Now().After(deadline) {
-			b.t.Fatalf("no file %s; log:\n%s", name, dump(b.entries()))
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !poll(testTimeout, func() bool { return b.hasFile(name) }) {
+		b.t.Fatalf("no file %s; log:\n%s", name, dump(b.entries()))
 	}
 }
 
@@ -340,7 +332,7 @@ func TestAChildsTasksOutliveItsTurnAndEndWithItsRun(t *testing.T) {
 	b.say("go")
 	b.waitTurns(1)
 	b.waitFile("leader")
-	time.Sleep(100 * time.Millisecond)
+	b.cycled(s) // the loop has been round since the turn ended, and found the command
 	if s.procs.Running() != 1 {
 		t.Fatal("the child's command ended with its turn")
 	}
