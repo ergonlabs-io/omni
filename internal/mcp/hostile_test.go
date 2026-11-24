@@ -120,39 +120,46 @@ func hostile(t *testing.T, method, answer string, modern, split bool) *httptest.
 // All a hostile answer can do is fail its own request. It's a test of whether anything
 // on the way trusts one: a panic on any goroutine here would be the daemon's.
 func TestHostileAnswersOnlyFailTheirOwnRequest(t *testing.T) {
-	defer func(wait time.Duration) { settleWait = wait }(settleWait)
+	// Cleanup, not defer: the parallel subtests below run after this function returns.
+	was := settleWait
+	t.Cleanup(func() { settleWait = was })
 	settleWait = time.Millisecond
 	var cases atomic.Int32
+	// One subtest per shape and method, side by side: each case has a server and a
+	// bench of its own, and nothing is shared between them.
 	for _, shape := range []struct{ modern, split bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
 		modern := shape.modern
 		for _, method := range []string{"server/discover", "initialize", "tools/list", "prompts/list", "resources/list", "resources/templates/list",
 			"tools/call", "prompts/get", "resources/read", "completion/complete"} {
-			for _, answer := range answers {
-				name := fmt.Sprintf("%+v/%s/%s", shape, method, answer)
-				server := hostile(t, method, answer, modern, shape.split)
-				b := newBench(t, Server{Name: "s", URL: server.URL})
-				b.env.Gate = gate{answer: event.AllowOnce, response: json.RawMessage(`{"name":"x"}`)}
-				for _, input := range []string{
-					`{"server":"s"}`,
-					`{"server":"s","tool":"t","arguments":{}}`,
-					`{"server":"s","prompt":"p"}`,
-					`{"server":"s","resource":"file:///a"}`,
-					`{"server":"s","prompt":"p","complete":"a","value":"b"}`,
-				} {
-					cases.Add(1)
-					if res, err := b.runCtx(t.Context(), input); err != nil {
-						t.Errorf("%s: %s: a Go error, not an answer: %v (%+v)", name, input, err, res)
+			t.Run(fmt.Sprintf("%+v/%s", shape, strings.ReplaceAll(method, "/", "_")), func(t *testing.T) {
+				t.Parallel()
+				for _, answer := range answers {
+					name := fmt.Sprintf("%+v/%s/%s", shape, method, answer)
+					server := hostile(t, method, answer, modern, shape.split)
+					b := newBench(t, Server{Name: "s", URL: server.URL})
+					b.env.Gate = gate{answer: event.AllowOnce, response: json.RawMessage(`{"name":"x"}`)}
+					for _, input := range []string{
+						`{"server":"s"}`,
+						`{"server":"s","tool":"t","arguments":{}}`,
+						`{"server":"s","prompt":"p"}`,
+						`{"server":"s","resource":"file:///a"}`,
+						`{"server":"s","prompt":"p","complete":"a","value":"b"}`,
+					} {
+						cases.Add(1)
+						if res, err := b.runCtx(t.Context(), input); err != nil {
+							t.Errorf("%s: %s: a Go error, not an answer: %v (%+v)", name, input, err, res)
+						}
 					}
+					if listing := b.ok(`{}`); !strings.Contains(listing, `"servers"`) {
+						t.Errorf("%s: listing: %s", name, listing)
+					}
+					b.servers.Close()
+					server.Close()
 				}
-				if listing := b.ok(`{}`); !strings.Contains(listing, `"servers"`) {
-					t.Errorf("%s: listing: %s", name, listing)
-				}
-				b.servers.Close()
-				server.Close()
-			}
+			})
 		}
 	}
-	t.Logf("%d requests", cases.Load())
+	t.Cleanup(func() { t.Logf("%d requests", cases.Load()) })
 }
 
 // messages are what a server can send without being asked, on a stream it has open.
