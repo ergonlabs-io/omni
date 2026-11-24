@@ -147,20 +147,13 @@ func TestPlantedStdioSecretGoesNowhere(t *testing.T) {
 		Input: &api.Input{Content: []event.Part{{Type: event.PartText, Text: "go"}}},
 	}).Session
 	sawNote := false
-	deadline := time.Now().Add(nativeTimeout)
-	for answered := 0; ; {
-		if time.Now().After(deadline) {
-			t.Fatal("the session didn't finish")
-		}
+	answered := 0
+	if !pollUntil(nativeTimeout, time.Millisecond, func() bool {
 		list := nativeCall[api.ListApprovalsResult](t, d.client, "approval.list", api.ListApprovalsParams{SessionID: s.ID})
 		record(list)
 		if len(list.Approvals) == 0 {
 			got := nativeCall[api.SessionResult](t, d.client, "session.get", api.SessionRef{SessionID: s.ID}).Session
-			if got.State == api.StateIdle && answered > 0 {
-				break
-			}
-			time.Sleep(time.Millisecond)
-			continue
+			return got.State == api.StateIdle && answered > 0
 		}
 		req := list.Approvals[0].Request
 		sawNote = sawNote || strings.Contains(req.Title, "as "+secretName)
@@ -168,6 +161,9 @@ func TestPlantedStdioSecretGoesNowhere(t *testing.T) {
 			SessionID: s.ID, ApprovalID: req.ApprovalID, ClientMsgID: fmt.Sprintf("d%d", answered), Decision: event.AllowOnce,
 		})
 		answered++
+		return false
+	}) {
+		t.Fatal("the session didn't finish")
 	}
 	record(nativeCall[api.SessionResult](t, d.client, "session.get", api.SessionRef{SessionID: s.ID}))
 	if !sawNote {

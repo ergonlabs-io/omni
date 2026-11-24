@@ -182,15 +182,14 @@ func (n *peerNode) entries(t *testing.T, id event.SessionID) []event.Entry {
 
 func (n *peerNode) waitFor(t *testing.T, id event.SessionID, ok func([]event.Entry) bool) []event.Entry {
 	t.Helper()
-	deadline := time.Now().Add(nativeTimeout)
-	for time.Now().Before(deadline) {
-		if entries := n.entries(t, id); ok(entries) {
-			return entries
-		}
-		time.Sleep(5 * time.Millisecond)
+	var entries []event.Entry
+	if !pollUntil(nativeTimeout, 5*time.Millisecond, func() bool {
+		entries = n.entries(t, id)
+		return ok(entries)
+	}) {
+		t.Fatalf("timed out on %s: %s\nlink log:\n%s", id, describe(n.entries(t, id)), n.logs)
 	}
-	t.Fatalf("timed out on %s: %s\nlink log:\n%s", id, describe(n.entries(t, id)), n.logs)
-	return nil
+	return entries
 }
 
 // modelSaw reports whether any request this node's model was sent holds s.
@@ -527,7 +526,7 @@ func TestAPauseHoldsWhatIsStoredAndNotDelivered(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.back.link.StartDelivery(p.back.srv)
-	time.Sleep(300 * time.Millisecond) // a few passes of delivery
+	time.Sleep(300 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): a few passes of delivery that must not deliver; no pass hook
 	p.neverSeen(t, words)
 	if msgs, _ := p.back.link.Inbox().Messages(); len(msgs) != 1 {
 		t.Fatalf("%d in the inbox, want the one waiting", len(msgs))

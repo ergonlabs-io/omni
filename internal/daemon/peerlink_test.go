@@ -56,12 +56,10 @@ func runRelayWith(t *testing.T, addr, dir string, edit func(*relay.Config), opts
 	var ln net.Listener
 	var err error
 	// A port just given up can take a moment to be free again.
-	for i := 0; i < 50; i++ {
-		if ln, err = net.Listen("tcp", addr); err == nil {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	pollUntil(time.Second, 20*time.Millisecond, func() bool {
+		ln, err = net.Listen("tcp", addr)
+		return err == nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,12 +228,8 @@ func startLink(t *testing.T, me *testDevice, urls []string, edit func(*PeerLinkO
 
 func waitUntil(t *testing.T, what string, within time.Duration, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(within)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !pollUntil(within, 10*time.Millisecond, cond) {
+		t.Fatalf("timed out waiting for %s", what)
 	}
 }
 
@@ -284,7 +278,7 @@ func TestPeerLinkRelayRestartLosesNothing(t *testing.T) {
 
 	// Storing is slowed down so the relay goes away with deliveries in flight.
 	link := startLink(t, me, []string{r.origin}, func(o *PeerLinkOptions) {
-		o.afterStore = func(*relay.Client) { time.Sleep(15 * time.Millisecond) }
+		o.afterStore = func(*relay.Client) { time.Sleep(15 * time.Millisecond) } // sleep: a slow commit is what this test injects
 	})
 	waitUntil(t, "some messages to arrive", 10*time.Second, func() bool { return len(inboxBodies(t, link)) >= 3 })
 	r.stop()
@@ -299,7 +293,7 @@ func TestPeerLinkRelayRestartLosesNothing(t *testing.T) {
 	waitUntil(t, "the relay to have nothing waiting", 10*time.Second, func() bool {
 		return len(waiting(r, me)) == 0
 	})
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): no event for a duplicate that does not arrive
 	checkExactlyOnce(t, link, want)
 	if _, in := link.Status(); in.Stored != int64(len(want)) || len(in.Dropped) != 0 {
 		t.Errorf("counts %+v, want %d stored and nothing dropped", in, len(want))
@@ -607,12 +601,12 @@ func TestPeerLinkCloseStopsEverything(t *testing.T) {
 	}
 	cancel()
 	wait()
-	deadline := time.Now().Add(5 * time.Second)
-	for left := relayGoroutines(); len(left) > 0; left = relayGoroutines() {
-		if time.Now().After(deadline) {
-			t.Fatalf("%d goroutines left running:\n%s", len(left), strings.Join(left, "\n\n"))
-		}
-		time.Sleep(10 * time.Millisecond)
+	var left []string
+	if !pollUntil(5*time.Second, 10*time.Millisecond, func() bool {
+		left = relayGoroutines()
+		return len(left) == 0
+	}) {
+		t.Fatalf("%d goroutines left running:\n%s", len(left), strings.Join(left, "\n\n"))
 	}
 	// What it held is let go: another link can open the send counters.
 	again := startLink(t, me, []string{up.origin}, nil)

@@ -58,10 +58,7 @@ func TestForkOfACancelledSessionRuns(t *testing.T) {
 	}
 	nativeCall[api.SubmitResult](t, c, "session.submit", api.SubmitParams{SessionID: fork.ID, ClientMsgID: "m", Input: say("two")})
 
-	deadline := time.Now().Add(nativeTimeout)
-	for time.Now().Before(deadline) && len(backend.Requests()) < 2 {
-		time.Sleep(10 * time.Millisecond)
-	}
+	pollUntil(nativeTimeout, 10*time.Millisecond, func() bool { return len(backend.Requests()) >= 2 })
 	if got := len(backend.Requests()); got != 2 {
 		t.Fatalf("%d model requests", got)
 	}
@@ -161,12 +158,8 @@ func TestRestartWaitsForAPersonToCarryOn(t *testing.T) {
 	first := startServer(t, home, upstream.URL, anthropicOnly)
 	input := say("go")
 	created := nativeCall[api.SessionResult](t, first.client, "session.create", api.CreateSessionParams{ClientMsgID: "c1", Path: folder(t), Model: "claude-test", Input: &input}).Session
-	deadline := time.Now().Add(nativeTimeout)
-	for len(backend.Requests()) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("no request")
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !pollUntil(nativeTimeout, 5*time.Millisecond, func() bool { return len(backend.Requests()) != 0 }) {
+		t.Fatal("no request")
 	}
 	first.client.Close()
 	first.stop()
@@ -182,17 +175,14 @@ func TestRestartWaitsForAPersonToCarryOn(t *testing.T) {
 	waitForState(t, next.client, created.ID, func(s api.Session) bool {
 		return s.State == api.StateIdle && s.LastTurn != nil && s.LastTurn.Outcome == api.TurnStopped
 	})
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): a restart that does not ask the model gives no event
 	if got := len(backend.Requests()); got != 1 {
 		t.Fatalf("a restart asked the model: %d requests", got)
 	}
 
 	nativeCall[api.SessionResult](t, next.client, "session.resume", api.ResumeParams{SessionID: created.ID, ClientMsgID: "go-on"})
-	for !hasNotice(t, store, created.ID, loop.NoticeTurnCompleted) {
-		if time.Now().After(deadline) {
-			t.Fatalf("not resumed; %d model requests", len(backend.Requests()))
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !pollUntil(nativeTimeout, 5*time.Millisecond, func() bool { return hasNotice(t, store, created.ID, loop.NoticeTurnCompleted) }) {
+		t.Fatalf("not resumed; %d model requests", len(backend.Requests()))
 	}
 	if got := len(backend.Requests()); got != 2 {
 		t.Fatalf("%d model requests", got)
@@ -213,14 +203,12 @@ func TestARestartLosesATaskAndKeepsItsOutput(t *testing.T) {
 	created := nativeCall[api.SessionResult](t, first.client, "session.create", api.CreateSessionParams{ClientMsgID: "c1", Path: workspace, Model: "claude-test", Input: &input}).Session
 	waitTask(t, first.client, event.TaskRunning)
 	waitForState(t, first.client, created.ID, func(s api.Session) bool { return s.State == api.StateIdle && s.LastSeq > 5 })
-	deadline := time.Now().Add(nativeTimeout)
 	var leader []byte
-	for len(leader) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the command never ran")
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !pollUntil(nativeTimeout, 5*time.Millisecond, func() bool {
 		leader, _ = os.ReadFile(filepath.Join(workspace, "leader"))
+		return len(leader) != 0
+	}) {
+		t.Fatal("the command never ran")
 	}
 	pid, err := strconv.Atoi(strings.TrimSpace(string(leader)))
 	if err != nil {
@@ -238,7 +226,7 @@ func TestARestartLosesATaskAndKeepsItsOutput(t *testing.T) {
 	if output.Data != "before the restart\n" {
 		t.Fatalf("%+v", output)
 	}
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): a restart that does not ask the model gives no event
 	if got := len(backend.Requests()); got != 2 {
 		t.Fatalf("a restart asked the model: %d requests", got)
 	}
@@ -262,19 +250,15 @@ func TestRestartLeavesWaitingInputAlone(t *testing.T) {
 	broken.Store(true)
 	nativeCall[api.SubmitResult](t, first.client, "session.submit", api.SubmitParams{SessionID: created.ID, ClientMsgID: "m", Input: say("go")})
 	store := sessionlog.NewStore(filepath.Join(home, "sessions"))
-	deadline := time.Now().Add(nativeTimeout)
-	for !hasNotice(t, store, created.ID, loop.NoticeCannotRun) {
-		if time.Now().After(deadline) {
-			t.Fatal("no notice")
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !pollUntil(nativeTimeout, 5*time.Millisecond, func() bool { return hasNotice(t, store, created.ID, loop.NoticeCannotRun) }) {
+		t.Fatal("no notice")
 	}
 	first.client.Close()
 	first.stop()
 
 	broken.Store(false)
 	startServer(t, home, upstream.URL, pick)
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(200 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): a restart that does not ask the model gives no event
 	if got := len(backend.Requests()); got != 0 {
 		t.Fatalf("%d model requests", got)
 	}
@@ -324,23 +308,15 @@ func TestProviderFailureAtRunIsOnTheLog(t *testing.T) {
 	// The input is still there for when the problem is fixed.
 	broken.Store(false)
 	nativeCall[api.SessionResult](t, c, "session.resume", api.ResumeParams{SessionID: created.ID, ClientMsgID: "r"})
-	deadline := time.Now().Add(nativeTimeout)
-	for len(backend.Requests()) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the input never ran")
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !pollUntil(nativeTimeout, 5*time.Millisecond, func() bool { return len(backend.Requests()) != 0 }) {
+		t.Fatal("the input never ran")
 	}
 }
 
 func waitForNotice(t *testing.T, store sessionlog.Store, id event.SessionID, code string) {
 	t.Helper()
-	deadline := time.Now().Add(nativeTimeout)
-	for !hasNotice(t, store, id, code) {
-		if time.Now().After(deadline) {
-			t.Fatalf("no %s notice", code)
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !pollUntil(nativeTimeout, 5*time.Millisecond, func() bool { return hasNotice(t, store, id, code) }) {
+		t.Fatalf("no %s notice", code)
 	}
 }
 
@@ -350,21 +326,17 @@ func TestInputRacingAnIdleExitIsNotLost(t *testing.T) {
 	created := nativeCall[api.SessionResult](t, c, "session.create", api.CreateSessionParams{ClientMsgID: "c1", Path: folder(t), Model: "claude-test"}).Session
 	for i := range 60 {
 		nativeCall[api.SubmitResult](t, c, "session.submit", api.SubmitParams{SessionID: created.ID, ClientMsgID: fmt.Sprint("m", i), Input: say("go")})
-		time.Sleep(time.Duration(i%7) * time.Millisecond)
+		time.Sleep(time.Duration(i%7) * time.Millisecond) // sleep: the jitter varies where each input lands against the idle exit under test
 	}
-	deadline := time.Now().Add(nativeTimeout)
-	for {
-		entries, err := store.Peek(context.Background(), created.ID, 0)
-		if err != nil {
+	var entries []event.Entry
+	if !pollUntil(nativeTimeout, 10*time.Millisecond, func() bool {
+		var err error
+		if entries, err = store.Peek(context.Background(), created.ID, 0); err != nil {
 			t.Fatal(err)
 		}
-		if !loop.HasWork(entries) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("input stranded with no run; last seq %d", entries[len(entries)-1].Seq)
-		}
-		time.Sleep(10 * time.Millisecond)
+		return !loop.HasWork(entries)
+	}) {
+		t.Fatalf("input stranded with no run; last seq %d", entries[len(entries)-1].Seq)
 	}
 }
 
@@ -377,7 +349,7 @@ func TestRemovedSocketAfterStartupIsTheWatchersError(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, home, quiet, 5*time.Millisecond) }()
 	waitFor(t, func() bool { return Ready(home) })
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond) // sleep: the socket must go well after startup (5 ms watch interval), which is what the test is about
 	if err := os.Remove(p.Socket); err != nil {
 		t.Fatal(err)
 	}

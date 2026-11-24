@@ -52,7 +52,7 @@ func helperConf(url, helper, native string) string {
 // notRan gives a helper time to show up, as a run isn't tied to who started it.
 func notRan(t *testing.T, mark string) {
 	t.Helper()
-	time.Sleep(300 * time.Millisecond)
+	time.Sleep(300 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): a helper that never runs gives no event to wait on
 	if _, err := os.Stat(mark); err == nil {
 		t.Fatal("the helper ran")
 	}
@@ -253,12 +253,8 @@ func runWithHelper(t *testing.T, m Models, workspace, until string, logs ...*syn
 		ClientMsgID: "c1", Path: workspace, Model: "claude-test",
 		Input: &api.Input{Content: []event.Part{{Type: event.PartText, Text: "go"}}},
 	}).Session
-	deadline := time.Now().Add(nativeTimeout)
-	for !strings.Contains(sessionText(t, home), until) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the session never said %q: %s", until, sessionText(t, home))
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !pollUntil(nativeTimeout, 5*time.Millisecond, func() bool { return strings.Contains(sessionText(t, home), until) }) {
+		t.Fatalf("the session never said %q: %s", until, sessionText(t, home))
 	}
 	waitForState(t, c, created.ID, func(s api.Session) bool { return s.State == api.StateIdle })
 	return helperRun{home: home, logText: sessionText(t, home)}
@@ -495,15 +491,11 @@ func TestAHungHelperIsNoOnesProblemButItsBackends(t *testing.T) {
 		_, err := p.Stream(ctx, providerRequest())
 		returned <- err
 	}()
-	deadline := time.Now().Add(nativeTimeout)
-	for {
-		if b, err := os.ReadFile(mark); err == nil && len(b) > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("it never ran")
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !pollUntil(nativeTimeout, 5*time.Millisecond, func() bool {
+		b, err := os.ReadFile(mark)
+		return err == nil && len(b) > 0
+	}) {
+		t.Fatal("it never ran")
 	}
 
 	began := time.Now()
@@ -552,15 +544,11 @@ func TestADaemonStopsAHelperWhenItStops(t *testing.T) {
 		_, err := p.Stream(context.Background(), providerRequest())
 		returned <- err
 	}()
-	deadline := time.Now().Add(nativeTimeout)
-	for {
-		if b, err := os.ReadFile(pidFile); err == nil && len(b) > 1 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("it never ran")
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !pollUntil(nativeTimeout, 5*time.Millisecond, func() bool {
+		b, err := os.ReadFile(pidFile)
+		return err == nil && len(b) > 1
+	}) {
+		t.Fatal("it never ran")
 	}
 	m.Helpers.Close()
 	select {

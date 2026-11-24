@@ -146,14 +146,9 @@ func (f *wakeFixture) ask(t *testing.T, id, text, topic string) api.RemoteDelive
 }
 func wakeWait(t *testing.T, what string, fn func() bool) {
 	t.Helper()
-	until := time.Now().Add(nativeTimeout)
-	for time.Now().Before(until) {
-		if fn() {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !pollUntil(nativeTimeout, 5*time.Millisecond, fn) {
+		t.Fatal("timed out: " + what)
 	}
-	t.Fatal("timed out: " + what)
 }
 func (f *wakeFixture) entries(t *testing.T, id event.SessionID) []event.Entry {
 	t.Helper()
@@ -272,7 +267,7 @@ func TestAWakesForkRunsOnlyWhenTheDaemonStartsIt(t *testing.T) {
 	if e := callErr(t, f.c, "session.fork", api.ForkParams{SessionID: fork, ClientMsgID: "copy"}); e.Data.Code != api.CodeNotPermitted {
 		t.Fatalf("fork: %+v", e)
 	}
-	time.Sleep(50 * time.Millisecond)
+	time.Sleep(50 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): a model request that is never made gives no event
 	if n := len(f.backend.Requests()); n != 1 {
 		t.Fatalf("%d model requests, want the wake's one", n)
 	}

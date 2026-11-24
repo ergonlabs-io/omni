@@ -215,17 +215,28 @@ func nativeCall[R any](t *testing.T, c *api.Client, method string, params any) R
 
 func waitForState(t *testing.T, c *api.Client, id event.SessionID, ok func(api.Session) bool) api.Session {
 	t.Helper()
-	deadline := time.Now().Add(nativeTimeout)
 	var s api.Session
-	for time.Now().Before(deadline) {
+	if !pollUntil(nativeTimeout, 2*time.Millisecond, func() bool {
 		s = nativeCall[api.SessionResult](t, c, "session.get", api.SessionRef{SessionID: id}).Session
-		if ok(s) {
-			return s
-		}
-		time.Sleep(2 * time.Millisecond)
+		return ok(s)
+	}) {
+		t.Fatalf("timed out; session is %+v", s)
 	}
-	t.Fatalf("timed out; session is %+v", s)
 	return s
+}
+
+// deleteWhenFree deletes a session that was just stopped, which takes a moment to let go.
+func deleteWhenFree(t *testing.T, c *api.Client, id event.SessionID) {
+	t.Helper()
+	var err error
+	if !pollUntil(nativeTimeout, 5*time.Millisecond, func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), nativeTimeout)
+		defer cancel()
+		err = c.Call(ctx, "session.delete", api.SessionRef{SessionID: id}, nil)
+		return err == nil
+	}) {
+		t.Fatalf("session.delete: %v", err)
+	}
 }
 
 func TestNativeSessionOverTheClientProtocol(t *testing.T) {
@@ -432,23 +443,19 @@ func TestSessionThatCantBeSandboxedIsRefused(t *testing.T) {
 		SessionID: created.ID, ClientMsgID: "m1", Input: api.Input{Content: []event.Part{{Type: event.PartText, Text: "go"}}},
 	})
 
-	deadline := time.Now().Add(nativeTimeout)
-	for {
+	var last event.Notice
+	if !pollUntil(nativeTimeout, 2*time.Millisecond, func() bool {
 		entries, err := store.Peek(context.Background(), created.ID, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		last, _ := entries[len(entries)-1].Item.Body.(event.Notice)
-		if last.Code == noticeSandbox {
-			if !strings.Contains(last.Text, sandbox.ErrUnavailable.Error()) {
-				t.Fatalf("%+v", last)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the session never said why it isn't running")
-		}
-		time.Sleep(2 * time.Millisecond)
+		last, _ = entries[len(entries)-1].Item.Body.(event.Notice)
+		return last.Code == noticeSandbox
+	}) {
+		t.Fatal("the session never said why it isn't running")
+	}
+	if !strings.Contains(last.Text, sandbox.ErrUnavailable.Error()) {
+		t.Fatalf("%+v", last)
 	}
 	if got := len(backend.Requests()); got != 0 {
 		t.Fatalf("%d requests went out with no sandbox", got)
@@ -507,8 +514,8 @@ func TestAClientLeavingLeavesNoSlotHeld(t *testing.T) {
 		}).Session.ID
 	}
 	start("first")
-	for account.Running() != 1 {
-		time.Sleep(time.Millisecond)
+	if !pollUntil(nativeTimeout, time.Millisecond, func() bool { return account.Running() == 1 }) {
+		t.Fatal("the first run never started")
 	}
 	second := start("second")
 	waitForState(t, c, second, func(s api.Session) bool { return s.State == api.StateWaiting })
@@ -516,12 +523,10 @@ func TestAClientLeavingLeavesNoSlotHeld(t *testing.T) {
 	c.Close()
 	open()
 
-	deadline := time.Now().Add(nativeTimeout)
-	for len(backend.Requests()) < 2 || account.Running() != 0 || account.Waiting() != 0 {
-		if time.Now().After(deadline) {
-			t.Fatalf("%d request(s), %d running, %d waiting", len(backend.Requests()), account.Running(), account.Waiting())
-		}
-		time.Sleep(time.Millisecond)
+	if !pollUntil(nativeTimeout, time.Millisecond, func() bool {
+		return len(backend.Requests()) >= 2 && account.Running() == 0 && account.Waiting() == 0
+	}) {
+		t.Fatalf("%d request(s), %d running, %d waiting", len(backend.Requests()), account.Running(), account.Waiting())
 	}
 }
 
@@ -557,17 +562,14 @@ const backgroundTask = event.TaskID("bash-c1")
 // waitTask waits for the session's task to reach a state.
 func waitTask(t *testing.T, c *api.Client, state string) {
 	t.Helper()
-	deadline := time.Now().Add(nativeTimeout)
-	for {
-		var res api.TaskResult
-		err := c.Call(context.Background(), "task.get", api.TaskRef{TaskID: backgroundTask}, &res)
-		if err == nil && res.Task.State == state {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("task is %q, want %q: %v", res.Task.State, state, err)
-		}
-		time.Sleep(5 * time.Millisecond)
+	var res api.TaskResult
+	var err error
+	if !pollUntil(nativeTimeout, 5*time.Millisecond, func() bool {
+		res = api.TaskResult{}
+		err = c.Call(context.Background(), "task.get", api.TaskRef{TaskID: backgroundTask}, &res)
+		return err == nil && res.Task.State == state
+	}) {
+		t.Fatalf("task is %q, want %q: %v", res.Task.State, state, err)
 	}
 }
 
@@ -603,14 +605,12 @@ func TestClientsCanTalkToATask(t *testing.T) {
 			t.Fatalf("write_stdin: %v", err)
 		}
 	}
-	deadline := time.Now().Add(nativeTimeout)
-	res := readTask(t, c, 0)
-	for !strings.Contains(res.Data, "\n") {
-		if time.Now().After(deadline) {
-			t.Fatal("no answer")
-		}
-		time.Sleep(5 * time.Millisecond)
+	var res api.ReadOutputResult
+	if !pollUntil(nativeTimeout, 5*time.Millisecond, func() bool {
 		res = readTask(t, c, 0)
+		return strings.Contains(res.Data, "\n")
+	}) {
+		t.Fatal("no answer")
 	}
 	if res.Data != "got hello\n" || res.NextOffset != int64(len(res.Data)) {
 		t.Fatalf("%+v", res)

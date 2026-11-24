@@ -179,9 +179,13 @@ func TestNoReaderSeesTheNewAddressWithTheOldKey(t *testing.T) {
 			t.Fatal(err)
 		}
 		done := make(chan struct{})
+		started := make(chan struct{})
 		go func() {
 			defer close(done)
-			for range 25 {
+			for i := range 25 {
+				if i == 1 {
+					close(started) // the readers are going before the move starts
+				}
 				s.TestGateway(context.Background(), api.GatewayTestParams{Name: "acme", Model: "m"})
 				if p, _, err := s.Readiness.Models.Provider(event.SessionMeta{Model: "m"}); err == nil {
 					body := []byte(`{"model":"m","max_tokens":1,"stream":true,"messages":[{"role":"user","content":"x"}]}`)
@@ -191,7 +195,7 @@ func TestNoReaderSeesTheNewAddressWithTheOldKey(t *testing.T) {
 				}
 			}
 		}()
-		time.Sleep(time.Millisecond)
+		<-started
 		if _, err := s.SaveGateway(api.GatewaySaveParams{Name: "acme", URL: b.URL, APIStyle: "anthropic", Replace: true, Models: []string{"m"}}); err != nil {
 			t.Fatal(err)
 		}
@@ -415,15 +419,14 @@ func goneNotices(t *testing.T, store sessionlog.Store, id event.SessionID) []str
 
 func waitForNotices(t *testing.T, store sessionlog.Store, id event.SessionID, want int) []string {
 	t.Helper()
-	deadline := time.Now().Add(nativeTimeout)
-	for time.Now().Before(deadline) {
-		if got := goneNotices(t, store, id); len(got) >= want {
-			return got
-		}
-		time.Sleep(2 * time.Millisecond)
+	var got []string
+	if !pollUntil(nativeTimeout, 2*time.Millisecond, func() bool {
+		got = goneNotices(t, store, id)
+		return len(got) >= want
+	}) {
+		t.Fatalf("no notice")
 	}
-	t.Fatalf("no notice")
-	return nil
+	return got
 }
 
 func openOnGateway(t *testing.T, c *api.Client) event.SessionID {
@@ -454,7 +457,7 @@ func TestASessionsNextTurnDoesntGoToAGatewayThatWent(t *testing.T) {
 				s, client, store, backend := goneDaemon(t, idle, anthropicReply("hi", ""), anthropicReply("should not happen", ""))
 				id := openOnGateway(t, client)
 				if idle != time.Hour {
-					time.Sleep(100 * time.Millisecond) // its run has ended
+					time.Sleep(100 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): the run closes on a 10 ms idle timer with no signal
 				}
 				if err := c.leave(s); err != nil {
 					t.Fatal(err)
@@ -491,10 +494,7 @@ func TestASessionToldItsGatewayWentCanGoOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	tell(t, client, id, "second")
-	deadline := time.Now().Add(nativeTimeout)
-	for time.Now().Before(deadline) && len(backend.Requests()) < 2 {
-		time.Sleep(2 * time.Millisecond)
-	}
+	pollUntil(nativeTimeout, 2*time.Millisecond, func() bool { return len(backend.Requests()) >= 2 })
 	if n := len(backend.Requests()); n != 2 {
 		t.Fatalf("%d requests", n)
 	}
@@ -515,10 +515,7 @@ func TestChoosingAnotherGatewayLeavesAnOpenSessionWhereItIs(t *testing.T) {
 		t.Fatal(err)
 	}
 	tell(t, client, id, "still there")
-	deadline := time.Now().Add(nativeTimeout)
-	for time.Now().Before(deadline) && len(backend.Requests()) < 2 {
-		time.Sleep(2 * time.Millisecond)
-	}
+	pollUntil(nativeTimeout, 2*time.Millisecond, func() bool { return len(backend.Requests()) >= 2 })
 	if n := len(backend.Requests()); n != 2 || len(goneNotices(t, store, id)) != 0 {
 		t.Fatalf("%d requests", n)
 	}

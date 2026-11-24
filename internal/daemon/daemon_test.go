@@ -66,13 +66,23 @@ func start(t *testing.T, home string) (stop func() error) {
 
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	if !pollUntil(5*time.Second, time.Millisecond, cond) {
+		t.Fatal("condition not met in time")
+	}
+}
+
+// pollUntil is the package's one deadline-bounded wait, for state that no event or
+// channel announces (a file on disk, a counter another goroutine bumps). It reports
+// whether cond held before within ran out. Prefer a channel or the event stream.
+func pollUntil(within, every time.Duration, cond func() bool) bool {
+	deadline := time.Now().Add(within)
 	for !cond() {
 		if time.Now().After(deadline) {
-			t.Fatal("condition not met in time")
+			return false
 		}
-		time.Sleep(time.Millisecond)
+		time.Sleep(every) // sleep: the poll interval of the deadline-bounded last-resort wait
 	}
+	return true
 }
 
 func TestRunServesThenShutsDownClean(t *testing.T) {
@@ -425,12 +435,10 @@ func fakeServe(dir string, args []string) {
 		Detached()
 	}
 	os.WriteFile(filepath.Join(dir, "pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
-	for range 300 {
-		if _, err := os.Stat(filepath.Join(dir, "stop")); err == nil {
-			return
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+	pollUntil(30*time.Second, 100*time.Millisecond, func() bool {
+		_, err := os.Stat(filepath.Join(dir, "stop"))
+		return err == nil
+	})
 }
 
 // ownerHolderFlag makes this binary print which process the kernel says holds the

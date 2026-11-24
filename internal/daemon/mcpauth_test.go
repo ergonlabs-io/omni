@@ -177,16 +177,15 @@ func TestPlantedTokenGoesNowhere(t *testing.T) {
 	if _, err := authtest.Browser(opened.AuthorizeURL); err != nil {
 		t.Fatal(err)
 	}
-	for {
+	if !pollUntil(nativeTimeout, time.Millisecond, func() bool {
 		p := nativeCall[auth.SignInProgress](t, d.client, "mcpAuth.status", api.MCPSignInRef{SignIn: prompt.SignIn})
 		record(p)
-		if p.State == auth.SignInDone {
-			break
-		}
 		if p.State == auth.SignInFailed {
 			t.Fatalf("%+v", p)
 		}
-		time.Sleep(time.Millisecond)
+		return p.State == auth.SignInDone
+	}) {
+		t.Fatal("the sign-in never finished")
 	}
 	record(nativeCall[api.MCPListResult](t, d.client, "mcpAuth.list", api.Empty{}))
 
@@ -208,19 +207,20 @@ func TestPlantedTokenGoesNowhere(t *testing.T) {
 		Input:       &api.Input{Content: []event.Part{{Type: event.PartText, Text: "go"}}},
 	}).Session
 	sawTitle := false
-	for answered := 0; answered < 1; {
+	if !pollUntil(nativeTimeout, time.Millisecond, func() bool {
 		list := nativeCall[api.ListApprovalsResult](t, d.client, "approval.list", api.ListApprovalsParams{SessionID: s.ID})
 		record(list)
 		if len(list.Approvals) == 0 {
-			time.Sleep(time.Millisecond)
-			continue
+			return false
 		}
 		req := list.Approvals[0].Request
 		sawTitle = sawTitle || strings.Contains(req.Title, "your sign-in at")
 		nativeCall[api.SeqResult](t, d.client, "approval.decide", api.DecideParams{
-			SessionID: s.ID, ApprovalID: req.ApprovalID, ClientMsgID: fmt.Sprintf("d%d", answered), Decision: event.AllowOnce,
+			SessionID: s.ID, ApprovalID: req.ApprovalID, ClientMsgID: "d0", Decision: event.AllowOnce,
 		})
-		answered++
+		return true
+	}) {
+		t.Fatal("no approval was asked")
 	}
 	waitForState(t, d.client, s.ID, func(s api.Session) bool { return s.State == api.StateIdle })
 	record(nativeCall[api.SessionResult](t, d.client, "session.get", api.SessionRef{SessionID: s.ID}))

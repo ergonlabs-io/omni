@@ -271,21 +271,18 @@ func (p *person) control(op, arg string) api.SkillRecordStatus {
 // that step's has passed.
 func (p *person) settle() {
 	p.t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
+	if !pollUntil(15*time.Second, 50*time.Millisecond, func() bool {
 		var st struct {
 			Pending int  `json:"pending"`
 			Fresh   bool `json:"fresh"`
 		}
 		_ = json.Unmarshal(p.do(map[string]any{"op": "record", "do": "status"}), &st)
-		if st.Pending == 0 && st.Fresh {
-			time.Sleep(450 * time.Millisecond)
-			p.control("status", "")
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
+		return st.Pending == 0 && st.Fresh
+	}) {
+		p.t.Fatal("the recorder didn't settle")
 	}
-	p.t.Fatal("the recorder didn't settle")
+	time.Sleep(450 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): the page gives no signal that a step's navigation has finished starting
+	p.control("status", "")
 }
 
 // where is the middle of the one element a locator names, on the viewport now.
@@ -299,17 +296,14 @@ func (p *person) where(role, name string) (int, int) {
 		Matches int `json:"matches"`
 		X, Y    *int
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	if !pollUntil(5*time.Second, 100*time.Millisecond, func() bool {
+		at.Matches, at.X, at.Y = 0, nil, nil
 		_ = json.Unmarshal(p.do(map[string]any{"op": "record", "do": "locate", "locator": l}), &at)
-		if at.Matches == 1 && at.X != nil {
-			return *at.X, *at.Y
-		}
-		if time.Now().After(deadline) {
-			p.t.Fatalf("%s %q: %d matches", role, name, at.Matches)
-		}
-		time.Sleep(100 * time.Millisecond)
+		return at.Matches == 1 && at.X != nil
+	}) {
+		p.t.Fatalf("%s %q: %d matches", role, name, at.Matches)
 	}
+	return *at.X, *at.Y
 }
 
 func (p *person) input(events ...map[string]any) {
@@ -342,7 +336,7 @@ func (p *person) typeInto(role, name, text string) {
 func (p *person) back() {
 	p.t.Helper()
 	p.do(map[string]any{"op": "back"})
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(200 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): the page gives no signal that going back has started
 	p.settle()
 }
 

@@ -34,17 +34,15 @@ func TestShutdownWaitsForTheSessionGC(t *testing.T) {
 
 	cancel()
 	<-stopping
-	deadline := time.Now().Add(5 * time.Second)
-	for !waitingInRun() {
+	if !pollUntil(5*time.Second, time.Millisecond, func() bool {
 		select {
 		case err := <-done:
 			t.Fatalf("run returned (%v) with the session GC still going", err)
 		default:
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("run never waited for the session GC")
-		}
-		time.Sleep(time.Millisecond)
+		return waitingInRun()
+	}) {
+		t.Fatal("run never waited for the session GC")
 	}
 	close(release)
 	if err := <-done; err != nil {

@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ergonlabs-io/omni/internal/address"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
@@ -282,19 +281,7 @@ func TestDeleteTakesTheWholeTreeFromTheTop(t *testing.T) {
 		t.Errorf("while open: %s", code)
 	}
 	nativeCall[api.CancelResult](t, tr.c, "session.cancel", api.CancelParams{SessionID: id, ClientMsgID: "stop"})
-	deadline := time.Now().Add(nativeTimeout)
-	for {
-		ctx, cancel := context.WithTimeout(context.Background(), nativeTimeout)
-		err := tr.c.Call(ctx, "session.delete", api.SessionRef{SessionID: id}, nil)
-		cancel()
-		if err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal(err)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	deleteWhenFree(t, tr.c, id)
 	for _, gone := range []event.SessionID{id, child.ID} {
 		if code := refusal(t, tr.c, "session.resolve", api.ResolveAddressParams{Address: string(gone)}); code != api.CodeGone {
 			t.Errorf("%s: %s", gone, code)

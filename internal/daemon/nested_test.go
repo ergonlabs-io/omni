@@ -170,15 +170,14 @@ func (tr *tree) entries(t *testing.T, id event.SessionID) []event.Entry {
 // waitFor waits for a session's log to have what it's looking for.
 func (tr *tree) waitFor(t *testing.T, id event.SessionID, ok func([]event.Entry) bool) []event.Entry {
 	t.Helper()
-	deadline := time.Now().Add(nativeTimeout)
-	for time.Now().Before(deadline) {
-		if entries := tr.entries(t, id); ok(entries) {
-			return entries
-		}
-		time.Sleep(2 * time.Millisecond)
+	var entries []event.Entry
+	if !pollUntil(nativeTimeout, 2*time.Millisecond, func() bool {
+		entries = tr.entries(t, id)
+		return ok(entries)
+	}) {
+		t.Fatalf("timed out on %s: %s", id, describe(tr.entries(t, id)))
 	}
-	t.Fatalf("timed out on %s: %s", id, describe(tr.entries(t, id)))
-	return nil
+	return entries
 }
 
 func describe(entries []event.Entry) string {
@@ -498,13 +497,10 @@ func threeLevels(t *testing.T) (*tree, event.SessionID, event.SessionID, event.S
 	tr.waitFor(t, second, logHasNotice(loop.NoticeTurnStarted))
 	// The turn starts before its request reaches the model. Wait for the request too,
 	// so a test that counts requests from here doesn't count this one.
-	for deadline := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
-		if slices.ContainsFunc(tr.backend.Requests(), func(b []byte) bool { return strings.Contains(string(b), "level two") }) {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the bottom session's request never reached the model")
-		}
+	if !pollUntil(time.Minute, 10*time.Millisecond, func() bool {
+		return slices.ContainsFunc(tr.backend.Requests(), func(b []byte) bool { return strings.Contains(string(b), "level two") })
+	}) {
+		t.Fatal("the bottom session's request never reached the model")
 	}
 	return tr, root, first, second
 }
@@ -1210,19 +1206,7 @@ func TestRepoRulesOutliveAForksSource(t *testing.T) {
 	fork := nativeCall[api.ForkResult](t, tr.c, "session.fork", api.ForkParams{SessionID: child, ClientMsgID: "f"}).Session
 	// A child goes with its tree, and then nothing but the record can say.
 	nativeCall[api.CancelResult](t, tr.c, "session.cancel", api.CancelParams{SessionID: id, ClientMsgID: "stop"})
-	deadline := time.Now().Add(nativeTimeout)
-	for {
-		ctx, cancel := context.WithTimeout(context.Background(), nativeTimeout)
-		err := tr.c.Call(ctx, "session.delete", api.SessionRef{SessionID: id}, &api.Empty{})
-		cancel()
-		if err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal(err)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	deleteWhenFree(t, tr.c, id)
 	if _, err := tr.store.Get(context.Background(), child); !errors.Is(err, sessionlog.ErrNotFound) {
 		t.Fatalf("still there: %v", err)
 	}

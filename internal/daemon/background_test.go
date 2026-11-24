@@ -72,6 +72,7 @@ func (tr *tree) childOf(t *testing.T, id event.SessionID) event.SessionID {
 // quietly checks that a session has done no more than this after a moment for it to.
 func (tr *tree) quietly(t *testing.T, id event.SessionID, turns int) {
 	t.Helper()
+	// sleep: unconverted (C0-42 phase 2): no event marks a turn that did not happen
 	time.Sleep(100 * time.Millisecond)
 	if got := turnsDone(tr.entries(t, id)); got != turns {
 		t.Fatalf("%d turns, not %d: %s", got, turns, describe(tr.entries(t, id)))
@@ -422,12 +423,8 @@ func TestABackgroundChildResumesAfterARestart(t *testing.T) {
 	id := tr.start(t, folder(t), "start a job")
 	child := tr.childOf(t, id)
 	tr.waitFor(t, id, afterTurns(1))
-	deadline := time.Now().Add(nativeTimeout)
-	for childAsks.Load() == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the child never asked")
-		}
-		time.Sleep(time.Millisecond)
+	if !pollUntil(nativeTimeout, time.Millisecond, func() bool { return childAsks.Load() != 0 }) {
+		t.Fatal("the child never asked")
 	}
 
 	tr.restart(t)

@@ -136,12 +136,8 @@ func TestARevertOverTheClientProtocol(t *testing.T) {
 	}
 	before := len(backend.Requests())
 	askIn(t, c, s.ID, "c3", "carry on")
-	deadline := time.Now().Add(nativeTimeout)
-	for len(backend.Requests()) == before {
-		if time.Now().After(deadline) {
-			t.Fatal("the next turn never asked the model")
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !pollUntil(nativeTimeout, 5*time.Millisecond, func() bool { return len(backend.Requests()) != before }) {
+		t.Fatal("the next turn never asked the model")
 	}
 	requests := backend.Requests()
 	if last := string(requests[len(requests)-1]); !strings.Contains(last, "reverted the working tree") {
@@ -220,19 +216,7 @@ func TestDeletingASessionDeletesItsCheckpoints(t *testing.T) {
 	nativeCall[api.CancelResult](t, c, "session.cancel", api.CancelParams{SessionID: s.ID, ClientMsgID: "c2"})
 	waitForState(t, c, s.ID, func(s api.Session) bool { return s.State == api.StateEnded })
 	// A session that has been stopped takes a moment to let go.
-	deadline := time.Now().Add(nativeTimeout)
-	for {
-		ctx, cancel := context.WithTimeout(context.Background(), nativeTimeout)
-		err := c.Call(ctx, "session.delete", api.SessionRef{SessionID: s.ID}, nil)
-		cancel()
-		if err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("session.delete: %v", err)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	deleteWhenFree(t, c, s.ID)
 	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the store outlived its session: %v", err)
 	}
