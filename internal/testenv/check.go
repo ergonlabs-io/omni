@@ -134,7 +134,6 @@ func Notices(entries []event.Entry) []string {
 	return out
 }
 
-// Head is the last seq in a session's log, as a reader sees it now.
 // ModelCalls is how many model calls the session's log holds so far.
 func (e *Env) ModelCalls(id event.SessionID) int {
 	e.t.Helper()
@@ -145,6 +144,7 @@ func (e *Env) ModelCalls(id event.SessionID) int {
 	return len(Of(entries, event.KindModelCall))
 }
 
+// Head is the last seq in a session's log, as a reader sees it now.
 func (e *Env) Head(id event.SessionID) uint64 {
 	e.t.Helper()
 	entries, err := sessionlog.NewStore(filepath.Join(e.Home, "sessions")).Peek(context.Background(), id, 0)

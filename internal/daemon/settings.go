@@ -79,8 +79,8 @@ func NewSettings(home string, r *Readiness) *Settings {
 	self, _ := os.Executable()
 	fresh := agentFreshFor
 	// Test hook: a test that drives a serve child can't move its clock, so it sets
-	// this to make every ask run the status commands afresh. Unset in real use.
-	if v, err := time.ParseDuration(os.Getenv(agentFreshEnv)); err == nil && v >= 0 {
+	// this to make every ask run the status commands afresh (it can only shorten the cache, never lengthen it). Unset in real use.
+	if v, err := time.ParseDuration(os.Getenv(agentFreshEnv)); err == nil && v >= 0 && v < fresh { // it can only shorten the cache
 		fresh = v
 	}
 	return &Settings{

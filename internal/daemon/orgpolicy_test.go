@@ -52,7 +52,11 @@ func TestPeerLinkTakesTheOrgPolicyFromTheRelay(t *testing.T) {
 		for len(fetched) > 0 { // asks that may have read the file before it changed
 			<-fetched
 		}
-		<-fetched // one in flight when the drain ended may predate the change: not counted
+		select { // one in flight when the drain ended may predate the change: not counted
+		case <-fetched:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the relay was not asked for the org policy again")
+		}
 		for i := 0; i < n; i++ {
 			select {
 			case <-fetched:
