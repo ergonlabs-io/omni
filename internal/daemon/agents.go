@@ -40,9 +40,18 @@ type AgentProbe struct {
 	Timeout time.Duration
 	Fresh   time.Duration
 
+	now func() time.Time // the clock; tests move it instead of waiting out Fresh
+
 	mu    sync.Mutex
 	asked time.Time
 	last  []api.AgentStatus
+}
+
+func (a *AgentProbe) clock() time.Time {
+	if a.now != nil {
+		return a.now()
+	}
+	return time.Now()
 }
 
 // Read answers from the last run if that's fresh. Callers that overlap wait for one
@@ -50,7 +59,7 @@ type AgentProbe struct {
 func (a *AgentProbe) Read() []api.AgentStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.asked.IsZero() && time.Since(a.asked) < a.Fresh {
+	if !a.asked.IsZero() && a.clock().Sub(a.asked) < a.Fresh {
 		return a.last
 	}
 	agents := profile.All()
@@ -68,7 +77,7 @@ func (a *AgentProbe) Read() []api.AgentStatus {
 			got = append(got, s)
 		}
 	}
-	a.last, a.asked = got, time.Now()
+	a.last, a.asked = got, a.clock()
 	return got
 }
 

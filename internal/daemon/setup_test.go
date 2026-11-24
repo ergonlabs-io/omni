@@ -217,14 +217,15 @@ func TestRepeatedAsksStartOneRun(t *testing.T) {
 func TestAnAnswerGoesStale(t *testing.T) {
 	f := newFakeAgents(t)
 	s := settingsIn(t, "")
-	s.Probe.Fresh = 50 * time.Millisecond
+	now := time.Now()
+	s.Probe.now = func() time.Time { return now }
 	f.install(t, "claude", "1.0", claudeOut)
 	f.install(t, "codex", "1.0", codexOut)
 	if a := agentNamed(t, s, "claude"); a.State != api.AgentSignedOut {
 		t.Fatalf("%+v", a)
 	}
 	f.install(t, "claude", "1.0", claudeIn)
-	time.Sleep(100 * time.Millisecond)
+	now = now.Add(s.Probe.Fresh + time.Millisecond)
 	if a := agentNamed(t, s, "claude"); a.State != api.AgentSignedIn {
 		t.Fatalf("a person signed in and it didn't show: %+v", a)
 	}
