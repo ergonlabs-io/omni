@@ -22,6 +22,7 @@ func TestAPageCantReachOrForgeTheRecorder(t *testing.T) {
 		if n > 0 || time.Now().After(deadline) {
 			break
 		}
+		// sleep: poll interval of a deadline-bounded poll; there is no event to wait on
 		time.Sleep(50 * time.Millisecond)
 	}
 	p.settle()
@@ -126,6 +127,7 @@ func TestAWriteStepSurvivesABurstOfRequests(t *testing.T) {
 		if n >= 600 || time.Now().After(deadline) {
 			break
 		}
+		// sleep: poll interval of a deadline-bounded poll; there is no event to wait on
 		time.Sleep(50 * time.Millisecond)
 	}
 	p.settle()

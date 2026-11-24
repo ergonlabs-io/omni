@@ -212,12 +212,14 @@ func (p *person) settle() {
 		}
 		_ = json.Unmarshal(p.do(map[string]any{"op": "record", "do": "status"}), &st)
 		if st.Pending == 0 && st.Fresh {
+			// sleep: the moment after a step, in which a navigation is still that step's to pass, is what settle waits out
 			time.Sleep(450 * time.Millisecond)
 			if _, err := p.rec.Drain(context.Background()); err != nil {
 				p.t.Fatal(err)
 			}
 			return
 		}
+		// sleep: poll interval of a deadline-bounded poll; there is no event to wait on
 		time.Sleep(50 * time.Millisecond)
 	}
 	p.t.Fatal("the recorder didn't settle")
@@ -243,6 +245,7 @@ func (p *person) where(role, name string) (int, int) {
 		if time.Now().After(deadline) {
 			p.t.Fatalf("%s %q: %d matches", role, name, at.Matches)
 		}
+		// sleep: poll interval of a deadline-bounded poll; there is no event to wait on
 		time.Sleep(100 * time.Millisecond)
 	}
 }
@@ -316,6 +319,7 @@ func (p *person) back() {
 		if time.Now().After(deadline) {
 			p.t.Fatal("the recorder never took in the back")
 		}
+		// sleep: poll interval of a deadline-bounded poll; there is no event to wait on
 		time.Sleep(50 * time.Millisecond)
 	}
 	p.settle()
@@ -324,6 +328,7 @@ func (p *person) back() {
 func (p *person) scroll(dy int) {
 	p.t.Helper()
 	p.input(map[string]any{"type": "wheel", "x": 400, "y": 400, "dx": 0, "dy": dy})
+	// sleep: unconverted (C0-42 phase 2): the page's scroll handling has no event to wait on
 	time.Sleep(300 * time.Millisecond)
 	p.settle()
 }

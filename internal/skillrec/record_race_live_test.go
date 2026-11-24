@@ -30,6 +30,7 @@ func (p *person) backAsync() chan error {
 // waitWorking waits until the recorder has started finishing a step.
 func (p *person) waitWorking() {
 	p.t.Helper()
+	// sleep: poll interval of a deadline-bounded poll; there is no event to wait on
 	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		var st struct {
 			Working bool `json:"working"`
@@ -45,6 +46,7 @@ func (p *person) waitWorking() {
 // waitPending waits until the recorder is holding something it hasn't finished.
 func (p *person) waitPending() {
 	p.t.Helper()
+	// sleep: poll interval of a deadline-bounded poll; there is no event to wait on
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if _, n := p.status(); n > 0 {
 			return
@@ -114,6 +116,7 @@ func TestABackReadAfterAPauseIsNotRecorded(t *testing.T) {
 	if err := <-gone; err != nil {
 		t.Fatal(err)
 	}
+	// sleep: unconverted (C0-42 phase 2): after a pause nothing is meant to happen, and no event marks that
 	time.Sleep(300 * time.Millisecond)
 	if _, n := p.status(); n != 0 {
 		t.Fatalf("something is still pending after a pause: %d", n)
