@@ -206,11 +206,12 @@ func (s *Server) wrappedBrowserFor(ctx context.Context, id event.SessionID) (*wr
 	}
 	b := &wrappedBrowser{s: s, id: id, l: l, line: line, name: name, launcher: launcher}
 	b.servers = mcp.New(mcp.Options{
-		Load:      func() ([]mcp.Server, error) { return shipped, nil },
-		Project:   string(meta.ProjectID),
-		Tainted:   func() bool { return line.view().tainted },
-		TaintedBy: func() []event.TaintKind { return line.view().taintedBy },
-		Now:       s.now,
+		Load:        func() ([]mcp.Server, error) { return shipped, nil },
+		Project:     string(meta.ProjectID),
+		Tainted:     func() bool { return line.view().tainted },
+		TaintedBy:   func() []event.TaintKind { return line.view().taintedBy },
+		Now:         s.now,
+		PlanChecked: s.planChecked,
 	})
 
 	s.mu.Lock()

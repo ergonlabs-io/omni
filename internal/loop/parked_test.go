@@ -87,23 +87,30 @@ func TestAChildsRequestWaitsWhileItsTreeHasRoom(t *testing.T) {
 func TestATopSessionsRequestHasNoLimit(t *testing.T) {
 	b, nest := parkedChild(t, 1)
 	b.parent = false
-	stop := b.start(b.session())
+	s := b.session()
+	stop := b.start(s)
 	b.say("go")
 	req := b.waitForRequest()
-	// sleep: no event to wait on yet: a top session has no limit check to observe; that none runs is the point
-	time.Sleep(50 * time.Millisecond)
-	if len(decisionsOn(b.entries())) != 0 {
-		t.Fatalf("ended:\n%s", dump(b.entries()))
+	// The way to its person is the plain gate, with no check of the tree in it. That
+	// is what a request that is never ended by a limit is, and unlike waiting to see
+	// no limit fire, it holds however long a check would have taken to come.
+	if _, tree := s.gate("t1").(treeGate); tree {
+		t.Fatal("a top session's request is behind its tree's limits")
+	}
+	b.decide(req.ApprovalID, event.RejectOnce)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	// The person's no is the first decision there is.
+	decisions := decisionsOn(b.entries())
+	if len(decisions) == 0 || decisions[0].IsAutomatic || decisions[0].Decision != event.RejectOnce {
+		t.Fatalf("decisions:\n%s", dump(b.entries()))
 	}
 	nest.mu.Lock()
 	parked := len(nest.parked)
 	nest.mu.Unlock()
 	if parked != 0 {
 		t.Fatal("a top session has no parent to tell")
-	}
-	b.decide(req.ApprovalID, event.RejectOnce)
-	b.waitTurns(1)
-	if err := stop(); err != nil {
-		t.Fatal(err)
 	}
 }

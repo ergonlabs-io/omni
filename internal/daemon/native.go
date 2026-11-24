@@ -112,6 +112,8 @@ type Native struct {
 	// that changed under it. Nil logs none.
 	Budget func(event.ProjectID) (api.Budget, error)
 	Limits loop.Limits
+	// Parked is a test hook, passed to each session's loop (loop.Config.Parked).
+	Parked func(id event.SessionID, seq uint64)
 	// Secrets says what this daemon knows to be secret by value. It is asked by every
 	// run, so a key added to the credentials file counts from a session's next one. Nil
 	// means what is in its environment.
@@ -510,6 +512,7 @@ func (n *Native) configWith(rc runConfig, s api.NativeSession, p provider.Provid
 		guard = nil
 	}
 	return loop.Config{
+		Parked:          n.Parked,
 		UserSettings:    settings,
 		Meta:            s.Meta,
 		Tree:            s.Tree,

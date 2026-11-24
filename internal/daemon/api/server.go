@@ -413,6 +413,9 @@ type Server struct {
 	// see endWithLaunch.
 	launchTrees sync.Map
 
+	// planChecked is a test hook: see mcp.Options.PlanChecked.
+	planChecked func()
+
 	topics *topicService
 	sched  *scheduler
 

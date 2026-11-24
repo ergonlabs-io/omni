@@ -281,7 +281,7 @@ func (p *person) settle() {
 	}) {
 		p.t.Fatal("the recorder didn't settle")
 	}
-	time.Sleep(450 * time.Millisecond) // sleep: no event to wait on yet: the page gives no signal that a step's navigation has finished starting
+	time.Sleep(450 * time.Millisecond) // sleep: no event to wait on yet: Chrome reports a click's navigation to the recorder only after the input call returns, and a click may not navigate at all, so neither the recorder's status nor the practice site's requests can say one is still to come
 	p.control("status", "")
 }
 
@@ -336,7 +336,8 @@ func (p *person) typeInto(role, name, text string) {
 func (p *person) back() {
 	p.t.Helper()
 	p.do(map[string]any{"op": "back"})
-	time.Sleep(200 * time.Millisecond) // sleep: no event to wait on yet: the page gives no signal that going back has started
+	// The back call returns once the navigation has committed, after the page's
+	// framenavigated listener has marked the page changed, so settle sees it started.
 	p.settle()
 }
 

@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -53,6 +54,30 @@ type tree struct {
 	mcpLimits map[string]config.MCPLimit
 	// ahead is how far the daemon's clock is past the real one.
 	ahead atomic.Int64
+
+	// settled is, for each session, how far its log had been read when its loop last
+	// settled to wait: see loop.Config.Parked.
+	parkMu  sync.Mutex
+	settled map[event.SessionID]uint64
+	// recovered is closed once the running daemon has cleared up what the last one left.
+	recovered <-chan struct{}
+}
+
+// park is what sessions' loops say as they settle to wait.
+func (tr *tree) park(id event.SessionID, seq uint64) {
+	tr.parkMu.Lock()
+	defer tr.parkMu.Unlock()
+	if tr.settled == nil {
+		tr.settled = map[event.SessionID]uint64{}
+	}
+	tr.settled[id] = seq
+}
+
+// settledAt is how far a session's log had been read when its loop last settled to wait.
+func (tr *tree) settledAt(id event.SessionID) uint64 {
+	tr.parkMu.Lock()
+	defer tr.parkMu.Unlock()
+	return tr.settled[id]
 }
 
 func treeDaemon(t *testing.T, limits api.TreeLimits, confine func(api.NativeSession) (Confinement, error), respond func(string) replaybackend.Exchange) *tree {
@@ -107,6 +132,7 @@ func budgetDaemon(t *testing.T, limits api.TreeLimits, confine func(api.NativeSe
 					return p, Reach{}, err
 				},
 				Capacity:  capacity.New(capacity.Options{}),
+				Parked:    tr.park,
 				Confine:   confine,
 				Policy:    rules,
 				Limits:    loop.Limits{Backoff: time.Millisecond, IdleTimeout: time.Hour, EventSettle: time.Millisecond, AskCheck: 20 * time.Millisecond},
@@ -120,6 +146,7 @@ func budgetDaemon(t *testing.T, limits api.TreeLimits, confine func(api.NativeSe
 			Version:    "test",
 			Logger:     log.New(io.Discard, "", 0),
 		})
+		tr.recovered = srv.Settled()
 		socket := filepath.Join(home, "s.sock")
 		ln, err := net.Listen("unix", socket)
 		if err != nil {
@@ -145,6 +172,9 @@ func budgetDaemon(t *testing.T, limits api.TreeLimits, confine func(api.NativeSe
 	tr.restart = func(t *testing.T) {
 		t.Helper()
 		stop()
+		tr.parkMu.Lock()
+		tr.settled = nil // what the last daemon's loops had settled to means nothing to this one
+		tr.parkMu.Unlock()
 		boot(t)
 	}
 	return tr

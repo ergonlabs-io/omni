@@ -16,7 +16,13 @@ func TestWaitingMessageIsAnnouncedOnTheWrappedLogByDefault(t *testing.T) {
 	h := newHarness(t)
 	w := h.wrap("wrapped")
 
-	n := nudge.New(nudge.Config{Monitor: nudge.NewMonitor(nil), Log: w.host.Notify})
+	polls := make(chan struct{}, 64)
+	n := nudge.New(nudge.Config{Monitor: nudge.NewMonitor(nil), Log: w.host.Notify, Polled: func() {
+		select {
+		case polls <- struct{}{}:
+		default:
+		}
+	}})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- nudge.Follow(ctx, w.host, n, 20*time.Millisecond) }()
@@ -35,7 +41,18 @@ func TestWaitingMessageIsAnnouncedOnTheWrappedLogByDefault(t *testing.T) {
 		}
 		return false
 	})
-	time.Sleep(100 * time.Millisecond) // sleep: no event to wait on yet: nudge.Follow polls on its own 20 ms ticker and exposes no poll hook; several ticks must pass
+	// The message's own poll is over, so the polls from here on are the timer's: let
+	// several of them look at the waiting message before counting.
+	for len(polls) > 0 {
+		<-polls
+	}
+	for range 5 {
+		select {
+		case <-polls:
+		case <-time.After(10 * time.Second):
+			t.Fatal("no poll came")
+		}
+	}
 	count := 0
 	entries, err := w.host.Read(context.Background(), 1, 100)
 	if err != nil {

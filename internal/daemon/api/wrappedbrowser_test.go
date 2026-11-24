@@ -54,6 +54,9 @@ type wrappedBrowsing struct {
 	launcher *firstparty.Launcher
 	// launched is what the daemon was told of each session asking.
 	launched chan bool
+	// checked has a mark for each time a waiting question looked at the clock and kept
+	// its plan.
+	checked chan struct{}
 
 	mu sync.Mutex
 	// refusal, if set, is the daemon refusing every session its browser.
@@ -93,7 +96,7 @@ func newWrappedBrowsingWith(t *testing.T, fake ...string) *wrappedBrowsing {
 		Enabled: func() []string { return []string{firstparty.BrowserName} }})
 	t.Cleanup(launcher.Close)
 
-	b := &wrappedBrowsing{rules: &ruleList{}, launched: make(chan bool, 16), launcher: launcher}
+	b := &wrappedBrowsing{rules: &ruleList{}, launched: make(chan bool, 16), checked: make(chan struct{}, 64), launcher: launcher}
 	h, f := nativeTerminalHarnessTuned(t, func(s *Server) {
 		s.cfg.Policy = b.rules.engine
 		s.cfg.SessionFiles = filepath.Join(s.cfg.Writers, "..", "sessions")
@@ -111,6 +114,12 @@ func newWrappedBrowsingWith(t *testing.T, fake ...string) *wrappedBrowsing {
 			return launcher.ForSession("prj_A", meta.ID), nil
 		}
 		s.bridgeGate = func() error { return nil }
+		s.planChecked = func() {
+			select {
+			case b.checked <- struct{}{}:
+			default:
+			}
+		}
 	})
 	b.h, b.f = h, f
 	b.socket = filepath.Join(h.home, "b.sock")
@@ -708,7 +717,18 @@ func TestABrowserQuestionExpiresWithItsPlanAcrossASleep(t *testing.T) {
 	req := b.asked(c, a.id)
 	// Nothing expires while the plan is good, however long the wait in real time.
 	b.f.advance(13 * time.Minute)
-	time.Sleep(1500 * time.Millisecond) // sleep: no event to wait on yet: the plan-expiry timer in internal/mcp has no hook for "looked at the clock and kept the plan"
+	// A check that began before the clock moved may have been counted, so the one that
+	// shows the question kept its plan is the second.
+	for len(b.checked) > 0 {
+		<-b.checked
+	}
+	for range 2 {
+		select {
+		case <-b.checked:
+		case <-time.After(30 * time.Second):
+			t.Fatal("the question never looked at the clock again")
+		}
+	}
 	stillWaiting(t, c, a.id)
 
 	b.f.advance(20 * time.Minute)

@@ -121,6 +121,9 @@ type Options struct {
 	// Now is the time, as the wall clock has it, which a sleeping computer moves on
 	// too. Nil is time.Now. A browser step's question expires by it.
 	Now func() time.Time
+	// PlanChecked is a test hook: it is called each time a waiting browser question has
+	// looked at the clock and kept its plan. Nil is none.
+	PlanChecked func()
 	// Script turns on mcp_script, which reaches every server and omni's documents:
 	// off when nil, which is the default. See mcpscript.go.
 	Script *ScriptRunner

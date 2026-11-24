@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -18,6 +20,32 @@ import (
 // childInResult is the child's ID in a spawn's result, as a request carries it.
 var childInResult = regexp.MustCompile(`session: (ses_[A-Z0-9]+)`)
 
+// shellPID waits for the shell a command's first words (echo $$ > file) wrote its
+// process number to, which says it is running.
+func shellPID(t *testing.T, file string) int {
+	t.Helper()
+	pid := 0
+	if !pollUntil(nativeTimeout, time.Millisecond, func() bool {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			return false
+		}
+		pid, err = strconv.Atoi(strings.TrimSpace(string(b)))
+		return err == nil
+	}) {
+		t.Fatal("the command never started")
+	}
+	return pid
+}
+
+// processGone waits for a process to be gone, so that what it would have done last, it can't.
+func processGone(t *testing.T, pid int) {
+	t.Helper()
+	if !pollUntil(nativeTimeout, time.Millisecond, func() bool { return syscall.Kill(pid, 0) == syscall.ESRCH }) {
+		t.Fatalf("process %d is still running", pid)
+	}
+}
+
 // The whole way, against the replay backend: a person withdraws work a session has
 // already handed to a background child, and the session stops the child with the
 // message tool. The child's turn ends as a person's stop ends it, so the mutating
@@ -26,14 +54,14 @@ var childInResult = regexp.MustCompile(`session: (ses_[A-Z0-9]+)`)
 // and the parent's log has the stop as its message call.
 func TestAParentStopsTheWorkItHandedToAChild(t *testing.T) {
 	workspace := folder(t)
-	mark := filepath.Join(workspace, "done")
+	mark, pidFile := filepath.Join(workspace, "done"), filepath.Join(workspace, "pid")
 	tr := treeDaemon(t, api.DefaultTreeLimits(), func(api.NativeSession) (Confinement, error) { return unconfined{workspace}, nil }, func(body string) replaybackend.Exchange {
 		switch {
 		case !strings.Contains(body, "start the job"): // the child
 			if answered(body) {
 				return text("the job is done")
 			}
-			return toolCall("bash", map[string]any{"command": "sleep 30 && touch " + mark})
+			return toolCall("bash", map[string]any{"command": "echo $$ > " + pidFile + "; sleep 30 && touch " + mark})
 		case strings.Contains(body, "drop the job") && !answeredCall(body, "c2"):
 			m := childInResult.FindStringSubmatch(body)
 			if m == nil {
@@ -55,6 +83,7 @@ func TestAParentStopsTheWorkItHandedToAChild(t *testing.T) {
 		})
 	})
 
+	pid := shellPID(t, pidFile)
 	stopped := time.Now()
 	tr.say(t, root, "drop", "drop the job")
 	entries := tr.waitFor(t, child, logHasNotice(loop.NoticeTurnInterrupted))
@@ -88,7 +117,7 @@ func TestAParentStopsTheWorkItHandedToAChild(t *testing.T) {
 	if st := nativeCall[api.SessionResult](t, tr.c, "session.get", api.SessionRef{SessionID: child}).Session.State; st == api.StateEnded {
 		t.Fatal("the stop ended the child")
 	}
-	time.Sleep(200 * time.Millisecond) // sleep: no event to wait on yet: withdrawn work that never runs gives no event
+	processGone(t, pid)
 	if _, err := os.Stat(mark); err == nil {
 		t.Fatal("the withdrawn work was done")
 	}
@@ -99,14 +128,14 @@ func TestAParentStopsTheWorkItHandedToAChild(t *testing.T) {
 // with it. Without that, staying for background work would let withdrawn work finish.
 func TestAStopEndsWorkAChildLeftInTheBackground(t *testing.T) {
 	workspace := folder(t)
-	mark := filepath.Join(workspace, "done")
+	mark, pidFile := filepath.Join(workspace, "done"), filepath.Join(workspace, "pid")
 	tr := treeDaemon(t, api.DefaultTreeLimits(), func(api.NativeSession) (Confinement, error) { return unconfined{workspace}, nil }, func(body string) replaybackend.Exchange {
 		switch {
 		case !strings.Contains(body, "start the job"): // the child
 			if answered(body) {
 				return text("started it")
 			}
-			return toolCall("bash", map[string]any{"command": "sleep 1 && touch " + mark, "background": true})
+			return toolCall("bash", map[string]any{"command": "echo $$ > " + pidFile + "; sleep 1 && touch " + mark, "background": true})
 		case strings.Contains(body, "drop the job") && !answeredCall(body, "c2"):
 			m := childInResult.FindStringSubmatch(body)
 			if m == nil {
@@ -127,12 +156,15 @@ func TestAStopEndsWorkAChildLeftInTheBackground(t *testing.T) {
 		t.Fatal("the child reported before its command ended")
 	}
 
+	pid := shellPID(t, pidFile)
 	tr.say(t, root, "drop", "drop the job")
 	res := resultOf(tr.waitFor(t, child, hasResult))
 	if res.Status != event.ResultInterrupted {
 		t.Fatalf("the child ended %+v: child %s\nparent %s", res, describe(tr.entries(t, child)), describe(tr.entries(t, root)))
 	}
-	time.Sleep(1500 * time.Millisecond) // sleep: no event to wait on yet: ended work must not finish its command; waits out a shell timer
+	// Its shell is gone, whether it was ended or came to the end of its second: only
+	// the second would have touched the mark.
+	processGone(t, pid)
 	if _, err := os.Stat(mark); err == nil {
 		t.Fatal("the withdrawn work was done")
 	}

@@ -258,6 +258,14 @@ func TestAWakesForkRunsOnlyWhenTheDaemonStartsIt(t *testing.T) {
 	f.ask(t, "q1", "what is the contract?", "")
 	f.waitNotice(t)
 	fork := f.forks(t)[0].ID
+	sessions := func() int {
+		metas, err := f.store.List(context.Background(), event.SessionFilter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(metas)
+	}
+	before := sessions()
 	if e := callErr(t, f.c, "session.submit", api.SubmitParams{SessionID: fork, ClientMsgID: "push", Input: api.Input{Content: []event.Part{{Type: event.PartText, Text: "carry on"}}}}); e.Data.Code != api.CodeNotNative {
 		t.Fatalf("submit: %+v", e)
 	}
@@ -267,7 +275,17 @@ func TestAWakesForkRunsOnlyWhenTheDaemonStartsIt(t *testing.T) {
 	if e := callErr(t, f.c, "session.fork", api.ForkParams{SessionID: fork, ClientMsgID: "copy"}); e.Data.Code != api.CodeNotPermitted {
 		t.Fatalf("fork: %+v", e)
 	}
-	time.Sleep(50 * time.Millisecond) // sleep: no event to wait on yet: a model request that is never made gives no event
+	// A model request starts from input on a session's log, and each call above is
+	// answered after it would have put some there, so what is there now is all that
+	// could start one: the person's words aren't, and no session was made from the fork.
+	for _, e := range f.entries(t, fork) {
+		if m, ok := e.Item.Body.(event.UserMessage); ok && len(m.Content) > 0 && strings.Contains(m.Content[0].Text, "carry on") {
+			t.Fatalf("the fork took the person's input: %s", describe(f.entries(t, fork)))
+		}
+	}
+	if after := sessions(); after != before {
+		t.Fatalf("%d sessions, from %d", after, before)
+	}
 	if n := len(f.backend.Requests()); n != 1 {
 		t.Fatalf("%d model requests, want the wake's one", n)
 	}

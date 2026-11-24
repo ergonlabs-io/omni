@@ -69,11 +69,35 @@ func (tr *tree) childOf(t *testing.T, id event.SessionID) event.SessionID {
 	return childrenOf(entries)[0]
 }
 
-// quietly checks that a session has done no more than this after a moment for it to.
+// quietly checks that a session has done no more than this once it has settled: its
+// loop has read its log as it is now, found nothing to start, and waits. What comes to
+// the log after that read and doesn't wake the loop (its own notice that it holds a
+// message, a child's record) isn't input, so it doesn't count as unread.
 func (tr *tree) quietly(t *testing.T, id event.SessionID, turns int) {
 	t.Helper()
-	// sleep: no event to wait on yet: no event marks a turn that did not happen
-	time.Sleep(100 * time.Millisecond)
+	wakes := func(e event.Entry) bool {
+		switch b := e.Item.Body.(type) {
+		case event.UserMessage:
+			return b.Source != event.SourceSystem
+		case event.PeerMessage:
+			return true
+		case event.Notice:
+			return b.Code == loop.NoticeInterrupt || b.Code == loop.NoticeCompactionRequested || b.Code == loop.NoticeCancelled
+		}
+		return false
+	}
+	settled := func() bool {
+		at := tr.settledAt(id)
+		for _, e := range tr.entries(t, id) {
+			if e.Seq > at && wakes(e) {
+				return false
+			}
+		}
+		return at > 0
+	}
+	if !pollUntil(nativeTimeout, time.Millisecond, settled) {
+		t.Fatalf("the session never settled, at entry %d: %s", tr.settledAt(id), describe(tr.entries(t, id)))
+	}
 	if got := turnsDone(tr.entries(t, id)); got != turns {
 		t.Fatalf("%d turns, not %d: %s", got, turns, describe(tr.entries(t, id)))
 	}
@@ -446,9 +470,17 @@ func TestABackgroundChildResumesAfterARestart(t *testing.T) {
 		t.Fatalf("%d turns, %d requests", turns, childAsks.Load())
 	}
 
-	// And the next daemon has nothing to do about it.
+	// And the next daemon has nothing to do about it: once it has cleared up what the
+	// last one left, it has started no session.
 	tr.restart(t)
-	tr.quietly(t, id, 2)
+	select {
+	case <-tr.recovered:
+	case <-time.After(nativeTimeout):
+		t.Fatal("the daemon didn't finish clearing up")
+	}
+	if got := turnsDone(tr.entries(t, id)); got != 2 {
+		t.Fatalf("%d turns, not 2: %s", got, describe(tr.entries(t, id)))
+	}
 	if parentHears.Load() != 1 {
 		t.Fatalf("the parent heard %d times", parentHears.Load())
 	}

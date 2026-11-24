@@ -101,6 +101,9 @@ func (m *Servers) expire(ctx context.Context, stop <-chan struct{}, asked <-chan
 		case <-tick.C:
 		}
 		if m.now().Before(deadline) {
+			if m.opts.PlanChecked != nil {
+				m.opts.PlanChecked()
+			}
 			continue
 		}
 		if approval == "" || sink == nil {

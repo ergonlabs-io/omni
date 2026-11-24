@@ -211,6 +211,11 @@ type RequestStore interface {
 
 // Config is what a Session is built from.
 type Config struct {
+	// Parked is a test hook: where a test that checks "nothing happened" waits for the
+	// session to have looked at its log as far as seq, started nothing and settled to
+	// wait, in place of a sleep. Nil is none, and nothing else reads it.
+	Parked func(id event.SessionID, seq uint64)
+
 	Meta     event.SessionMeta
 	Log      Log
 	Lease    sessionlog.Lease
@@ -838,6 +843,9 @@ func (s *Session) drive(ctx context.Context, resume *startedTurn) error {
 			if done {
 				return nil
 			}
+		}
+		if s.cfg.Parked != nil {
+			s.cfg.Parked(s.cfg.Meta.ID, lastSeq(entries))
 		}
 		select {
 		case <-ctx.Done():

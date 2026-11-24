@@ -49,10 +49,14 @@ func helperConf(url, helper, native string) string {
 		"api_key_helper = [\"" + helper + "\"]\n"
 }
 
-// notRan gives a helper time to show up, as a run isn't tied to who started it.
-func notRan(t *testing.T, mark string) {
+// notRan checks that no helper was run. A helper runs only when a request needs its key,
+// and starts as that call is made, so the set having begun none says it, whoever started
+// it and whoever stopped waiting for it; the mark is what one that began would have left.
+func notRan(t *testing.T, set *keyhelper.Set, mark string) {
 	t.Helper()
-	time.Sleep(300 * time.Millisecond) // sleep: no event to wait on yet: a helper that never runs gives no event to wait on
+	if n := set.Begun(); n != 0 {
+		t.Fatalf("%d helper runs began", n)
+	}
 	if _, err := os.Stat(mark); err == nil {
 		t.Fatal("the helper ran")
 	}
@@ -77,7 +81,7 @@ func TestTheHoldRefusesAHelper(t *testing.T) {
 			m := modelsIn(t, helperConf(url, path, ""))
 			helpers(t, &m, keyhelper.Options{})
 			refused(t, m, "m")
-			notRan(t, mark)
+			notRan(t, m.Helpers, mark)
 			eff, err := config.LoadFrom(m.Home, NativeAgent, config.AgentDefaults{})
 			if err != nil {
 				t.Fatal(err)
@@ -116,7 +120,7 @@ func TestNoRequestLiftsTheHoldOffAHelper(t *testing.T) {
 	if _, _, err := m.Provider(event.SessionMeta{Model: "m"}); err == nil {
 		t.Fatal("-c lifted the hold")
 	}
-	notRan(t, mark)
+	notRan(t, m.Helpers, mark)
 }
 
 // Clients poll status, so it must not run anything, whatever the hold says.
@@ -143,7 +147,7 @@ func TestStatusDoesntRunAHelper(t *testing.T) {
 					t.Fatalf("%+v", p)
 				}
 			}
-			notRan(t, mark)
+			notRan(t, m.Helpers, mark)
 		})
 	}
 }
@@ -158,7 +162,7 @@ func TestBuildingAProviderDoesntRunAHelper(t *testing.T) {
 	if err != nil || p == nil || !reach.Overridden || !reach.Hosted {
 		t.Fatalf("%v %v %v", p, reach, err)
 	}
-	notRan(t, mark)
+	notRan(t, m.Helpers, mark)
 }
 
 func TestSettingsTakeABackendsRetryKeys(t *testing.T) {
