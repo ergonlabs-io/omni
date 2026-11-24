@@ -83,7 +83,7 @@ Element.prototype.querySelectorAll = () => [];</script>`))
 			io.WriteString(w, page("Closer", `<main><button onclick="window.open('`+s.other.URL+`/inner'); window.close()">Accept</button></main>`))
 		case "/popup-auto":
 			w.Header().Set("Content-Type", "text/html")
-			io.WriteString(w, page("Auto", `<main><p>Auto.</p></main><script>setTimeout(() => { window.open('`+s.other.URL+`/inner'); fetch('/ping/auto-tried') }, 0)</script>`))
+			io.WriteString(w, page("Auto", `<main><p>Auto.</p></main><script>setTimeout(() => { const w = window.open('`+s.other.URL+`/inner'); fetch('/ping/auto-' + (w === null ? 'blocked' : 'opened')) }, 0)</script>`))
 		case "/plain":
 			w.Header().Set("Content-Type", "text/html")
 			io.WriteString(w, page("Plain", `<main><h1>Plain page</h1><label>Search <input name="q" aria-label="Search"></label></main>`))

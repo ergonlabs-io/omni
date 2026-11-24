@@ -120,8 +120,26 @@ func TestAPopupWithoutAClickIsBlocked(t *testing.T) {
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/popup-auto")})
-	// The page has tried: a window it opened would be a tab by now.
-	site.await(t, "auto-tried")
+	// The page has tried, and window.open gave it nothing back: a blocked popup.
+	site.await(t, "auto-blocked")
+	v, err := l.launcher.View(browserName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	// A tab Chrome opens reaches omni a moment after window.open: look for a while.
+	// sleep: a window that must never open has no event to wait on
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		tabs, err := paneDo(t, v, map[string]any{"op": "tabs"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tab := range tabs.Tabs {
+			if strings.HasPrefix(tab.URL, site.other.URL) {
+				t.Fatalf("a tab opened with no click: %+v", tabs)
+			}
+		}
+	}
 	if out := l.text("browser_read", map[string]any{}); strings.Contains(out, "left alone") {
 		t.Errorf("a tab opened with no click: %s", out)
 	}
