@@ -19,7 +19,7 @@ LDFLAGS := -s -w \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(DATE)
 
-.PHONY: bench-fixtures all build test test-realagent test-live test-search test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs test-linux-gate gate vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux test-mcp-real browser-driver document-engine dist-bundles check-bundles relay relay-image relay-chart-check
+.PHONY: check-test-sleeps bench-fixtures all build test test-realagent test-live test-search test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs test-linux-gate gate vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux test-mcp-real browser-driver document-engine dist-bundles check-bundles relay relay-image relay-chart-check
 
 # The default ten minutes per package isn't enough on a machine that's busy, and a
 # gate lost to it costs a full rerun. It's a flag rather than GOFLAGS because the
@@ -79,7 +79,11 @@ fmt-check:
 	if [ -n "$$out" ]; then echo "unformatted files:"; echo "$$out"; exit 1; fi
 
 # Full pre-commit check.
-check: fmt-check vet test test-search
+check: fmt-check vet check-test-sleeps test test-search
+
+# No time.Sleep in a test unless a "// sleep: reason" comment says why (scripts/check-test-sleeps.sh).
+check-test-sleeps:
+	@scripts/check-test-sleeps.sh
 
 # The gate a change passes before it merges: every step of check, the client,
 # vet for Linux, the race runs, the live browser and document tests and the Linux

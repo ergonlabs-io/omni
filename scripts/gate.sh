@@ -143,7 +143,7 @@ GATE_CONTAINER=omni-gate-$$
 # included, which go test's -timeout is not: that bounds a test binary only once
 # it has started.
 steps=(
-	"fmt-vet|10|make fmt-check vet"
+	"fmt-vet|10|make fmt-check vet check-test-sleeps"
 	"vet-linux|10|GOOS=linux go vet ./..."
 	"client|10|make client-check NPM_CI_FLAGS='--offline --no-audit --no-fund'"
 	"test|30|step_test"
