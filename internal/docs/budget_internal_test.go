@@ -3,6 +3,7 @@ package docs
 import (
 	"context"
 	"errors"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -53,7 +54,15 @@ func TestTheBudgetIsFirstComeFirstServed(t *testing.T) {
 			r()
 		}
 	}()
-	time.Sleep(100 * time.Millisecond)
+	// The large call is queued once a one-byte try is turned away, which a free
+	// byte would not be unless someone were waiting ahead of it.
+	for deadline := time.Now().Add(5 * time.Second); b.sem.TryAcquire(1); {
+		b.sem.Release(1)
+		if time.Now().After(deadline) {
+			t.Fatal("the large call never queued")
+		}
+		runtime.Gosched()
+	}
 	go func() {
 		r, err := b.reserve(ctx, 1<<20)
 		if err == nil {
@@ -61,6 +70,7 @@ func TestTheBudgetIsFirstComeFirstServed(t *testing.T) {
 			r()
 		}
 	}()
+	// sleep: unconverted (C0-42 phase 2): the small call's reserve has no hook to say it queued behind the large one
 	time.Sleep(100 * time.Millisecond)
 	held()
 	if first := <-order; first != "large" {

@@ -127,9 +127,11 @@ func fakeEngine() int {
 	case "escape-page":
 		fmt.Println(`{"ok":true,"pages":[{"page":1,"file":"../checked.docx"}]}`)
 	case "sleep":
+		// sleep: the engine outlives any time limit under test
 		time.Sleep(time.Hour)
 	case "pause":
 		// A short call, for tests of how calls share the memory budget.
+		// sleep: a call that takes a while, as the point of tests of how calls share the budget
 		time.Sleep(2 * time.Second)
 		fmt.Println(`{"ok":true}`)
 	case "eat":
@@ -146,6 +148,7 @@ func fakeEngine() int {
 			}
 			keep = append(keep, b)
 		}
+		// sleep: the engine outlives any time limit under test
 		time.Sleep(time.Hour)
 		runtime.KeepAlive(keep)
 	case "crash":

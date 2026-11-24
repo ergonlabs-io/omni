@@ -117,6 +117,7 @@ func fakeLlama(mode string, args []string) int {
 				}
 				hog = append(hog, b)
 			}
+			// sleep: the fake server holds the request for the whole test, with 400 MB resident, as the point of the hog
 			time.Sleep(30 * time.Second)
 		}
 		var req struct {
@@ -280,6 +281,7 @@ func TestTeleOCRReadsInTwoSteps(t *testing.T) {
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for docs.OCRLoaded(p) && time.Now().Before(deadline) {
+		// sleep: poll interval of a deadline-bounded poll for the idle unload; no event announces it
 		time.Sleep(50 * time.Millisecond)
 	}
 	if docs.OCRLoaded(p) {
@@ -416,6 +418,7 @@ func TestTeleOCRReservesItsMemoryFirst(t *testing.T) {
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for docs.OCRLoaded(p) && time.Now().Before(deadline) {
+		// sleep: poll interval of a deadline-bounded poll for the idle unload; no event announces it
 		time.Sleep(50 * time.Millisecond)
 	}
 	if !free() {
