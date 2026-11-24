@@ -1325,7 +1325,7 @@ func TestSweepRemovesWhatNothingUses(t *testing.T) {
 	if err := os.Chtimes(filepath.Join(old, refsDir), stale, stale); err != nil {
 		t.Fatal(err)
 	}
-	n, err := Sweep(root, "checkpoints", time.Now().Add(-24*time.Hour))
+	n, err := Sweep(context.Background(), root, "checkpoints", time.Now().Add(-24*time.Hour))
 	if err != nil || n != 1 {
 		t.Fatalf("swept %d, %v", n, err)
 	}
@@ -1334,6 +1334,28 @@ func TestSweepRemovesWhatNothingUses(t *testing.T) {
 	}
 	if _, err := os.Stat(fresh); err != nil {
 		t.Error("the fresh store went")
+	}
+}
+
+// A sweep that is told to stop removes nothing more, and says why it stopped.
+func TestASweepStopsWithItsContext(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "old", "checkpoints")
+	if _, err := Open(Options{Dir: dir, Root: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	stale := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, refsDir), stale, stale); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	n, err := Sweep(ctx, root, "checkpoints", time.Now().Add(-24*time.Hour))
+	if n != 0 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("swept %d, %v", n, err)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Error("a stopped sweep removed a store")
 	}
 }
 

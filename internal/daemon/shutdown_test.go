@@ -2,6 +2,9 @@ package daemon
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -69,4 +72,29 @@ func waitingInRun() bool {
 		}
 	}
 	return false
+}
+
+// Removing an old roster stops between sessions' folds when the daemon does, and
+// what is left goes at the next start.
+func TestRemovingTheOldRosterStopsWithTheDaemon(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), oldRosterDir)
+	for _, name := range []string{"ses_a", "ses_b"} {
+		if err := os.MkdirAll(filepath.Join(dir, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := removeOldRoster(ctx, dir); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v", err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 2 {
+		t.Fatalf("a stopped removal took %v, %v", entries, err)
+	}
+	if err := removeOldRoster(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the roster is still there: %v", err)
+	}
 }

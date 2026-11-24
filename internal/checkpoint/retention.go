@@ -244,13 +244,17 @@ func Remove(dir string) error { return os.RemoveAll(dir) }
 
 // Sweep removes the stores under the sessions directory that nothing has added to
 // since cutoff. Prune only runs for a session that runs, and most never do again.
-func Sweep(sessions string, dirName string, cutoff time.Time) (removed int, err error) {
+// It stops between stores once ctx ends, and says so.
+func Sweep(ctx context.Context, sessions string, dirName string, cutoff time.Time) (removed int, err error) {
 	var failed []error
 	matches, err := filepath.Glob(filepath.Join(sessions, "*", dirName, refsDir))
 	if err != nil {
 		return 0, err
 	}
 	for _, refs := range matches {
+		if err := ctx.Err(); err != nil {
+			return removed, errors.Join(append(failed, err)...)
+		}
 		info, err := os.Stat(refs)
 		if err != nil || !info.ModTime().Before(cutoff) {
 			continue

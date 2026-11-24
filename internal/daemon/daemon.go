@@ -335,14 +335,14 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	}
 	defer stopBackground()
 	work.Go(func() {
-		if err := sweepCheckpoints(root, models.CheckpointRetention()); err != nil {
+		if err := sweepCheckpoints(workCtx, root, models.CheckpointRetention()); err != nil && workCtx.Err() == nil {
 			logger.Printf("removing old checkpoints: %v", err)
 		}
 	})
 	// An older daemon kept a second fold of every session in roster/. The
 	// summaries hold the same and cover every session, so it is never read.
 	work.Go(func() {
-		if err := os.RemoveAll(filepath.Join(home, oldRosterDir)); err != nil {
+		if err := removeOldRoster(workCtx, filepath.Join(home, oldRosterDir)); err != nil && workCtx.Err() == nil {
 			logger.Printf("removing the old roster: %v", err)
 		}
 	})
@@ -503,6 +503,27 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 			}
 		}
 	}
+}
+
+// removeOldRoster removes the roster an older daemon kept, a session's fold at a
+// time, and stops between them once ctx ends: what is left goes at the next start.
+func removeOldRoster(ctx context.Context, dir string) error {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+			return err
+		}
+	}
+	return os.Remove(dir)
 }
 
 // listen binds the socket, replacing a dead daemon's. The caller must hold the

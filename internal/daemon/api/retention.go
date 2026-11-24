@@ -39,8 +39,9 @@ const (
 type CheckpointStores interface {
 	// RemoveCheckpoints drops one session's store, and says whether it had one.
 	RemoveCheckpoints(meta event.SessionMeta) (bool, error)
-	// SweepCheckpoints drops every store nothing has added to since cutoff.
-	SweepCheckpoints(cutoff time.Time) (int, error)
+	// SweepCheckpoints drops every store nothing has added to since cutoff, and
+	// stops between stores once ctx ends.
+	SweepCheckpoints(ctx context.Context, cutoff time.Time) (int, error)
 }
 
 // retention is how long a session is kept after it last changed, and false when
@@ -124,6 +125,10 @@ func (c *call) sessionsGC(p GCParams) (GCResult, error) {
 		known[m.ID] = true
 	}
 	for _, top := range all {
+		// A daemon going down stops between trees: one is removed whole or not at all.
+		if err := c.ctx.Err(); err != nil {
+			return out, err
+		}
 		if top.Parent != nil && known[top.Parent.Session] {
 			continue // it goes with its tree
 		}
@@ -164,7 +169,7 @@ func (c *call) sessionsGC(p GCParams) (GCResult, error) {
 		return out, err
 	}
 	if c.s.cfg.Checkpoints != nil {
-		n, err := c.s.cfg.Checkpoints.SweepCheckpoints(cutoff)
+		n, err := c.s.cfg.Checkpoints.SweepCheckpoints(c.ctx, cutoff)
 		out.Checkpoints = n
 		if err != nil {
 			return out, err
