@@ -154,7 +154,7 @@ func TestLaunchKilledMidSession(t *testing.T) {
 	// A model call's items reach the log a moment after it returns, batched with
 	// the fsync of its request body, and a kill in that moment loses them. That is
 	// the recorder's choice, and what this checks is everything before it.
-	e.WaitFor("both calls to be logged", func() bool { return e.Head(a.ID) >= 4 })
+	e.WaitFor("both calls to be logged", func() bool { return e.ModelCalls(a.ID) >= 2 })
 
 	release := e.HoldModel()
 	a.StartCall()
