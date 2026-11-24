@@ -762,6 +762,11 @@ func (s *Server) finishRun(l *live, w *writer, stop *runStop, why error) bool {
 	}
 }
 
+// Settled is closed once Serve has finished clearing up what the last daemon left.
+// It exists for tests of a restart, which have no other event to wait on when the
+// right outcome is that nothing happens.
+func (s *Server) Settled() <-chan struct{} { return s.settled }
+
 // settleSessions clears up the native sessions the last daemon left in the middle of
 // something, however it ended. Nothing here runs a model: carrying on costs money,
 // so a stopped turn and waiting input both stay put until a person asks.

@@ -740,7 +740,7 @@ func TestAnUnverifiedWriterIsntStuck(t *testing.T) {
 		t.Fatalf("not shown as unverified: %+v", s)
 	}
 	// Many more sweeps than make a writer stuck.
-	for range h.srv.hub.stuckProbes {
+	for range 2 * h.srv.hub.stuckProbes {
 		h.srv.hub.sweep(context.Background())
 	}
 	s = rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: "other"}).Session

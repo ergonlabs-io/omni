@@ -362,6 +362,30 @@ func TestAHelpersArgumentsAreListed(t *testing.T) {
 // goneDaemon is a daemon whose sessions run on a keyless gateway on this machine.
 func goneDaemon(t *testing.T, idle time.Duration, script ...replaybackend.Exchange) (*Settings, *api.Client, sessionlog.Store, *replaybackend.Backend) {
 	t.Helper()
+	s, c, store, backend, _ := goneDaemonEnding(t, idle, script...)
+	return s, c, store, backend
+}
+
+// endedClose is a run's sandbox being let go of, which is the last thing a run does
+// before it is over. It says so on a channel.
+type endedClose struct {
+	unconfined
+	ended chan<- struct{}
+}
+
+func (e endedClose) Close() error {
+	select {
+	case e.ended <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+// goneDaemonEnding is goneDaemon that also says, on its last result, each time a run
+// ends: how a test tells that a run closed on its idle timer.
+func goneDaemonEnding(t *testing.T, idle time.Duration, script ...replaybackend.Exchange) (*Settings, *api.Client, sessionlog.Store, *replaybackend.Backend, <-chan struct{}) {
+	t.Helper()
+	ended := make(chan struct{}, 16)
 	home, err := os.MkdirTemp("", "omni-gw")
 	if err != nil {
 		t.Fatal(err)
@@ -383,9 +407,11 @@ func goneDaemon(t *testing.T, idle time.Duration, script ...replaybackend.Exchan
 	}
 	c, store := serveNative(t, home, io.Discard, &Native{
 		Provider: m.Provider, DefaultModel: m.Default, Capacity: capacity.New(capacity.Options{}),
-		Gone:    func(name string) error { return m.Gone(name, "") },
-		Confine: func(api.NativeSession) (Confinement, error) { return unconfined{t.TempDir()}, nil },
-		Limits:  loop.Limits{Backoff: time.Millisecond, IdleTimeout: idle},
+		Gone: func(name string) error { return m.Gone(name, "") },
+		Confine: func(api.NativeSession) (Confinement, error) {
+			return endedClose{unconfined{t.TempDir()}, ended}, nil
+		},
+		Limits: loop.Limits{Backoff: time.Millisecond, IdleTimeout: idle},
 		// As the daemon wires it: a run starts from one read of config, and its
 		// gateway is still asked about at each request.
 		snapshot: func() runConfig {
@@ -393,7 +419,7 @@ func goneDaemon(t *testing.T, idle time.Duration, script ...replaybackend.Exchan
 			return runConfig{Provider: sn.Provider, DefaultModel: sn.Default}
 		},
 	})
-	return s, c, store, backend
+	return s, c, store, backend, ended
 }
 
 func tell(t *testing.T, c *api.Client, id event.SessionID, words string) {
@@ -454,10 +480,15 @@ func TestASessionsNextTurnDoesntGoToAGatewayThatWent(t *testing.T) {
 	} {
 		for how, idle := range map[string]time.Duration{"with its run open": time.Hour, "between runs": 10 * time.Millisecond} {
 			t.Run(name+" "+how, func(t *testing.T) {
-				s, client, store, backend := goneDaemon(t, idle, anthropicReply("hi", ""), anthropicReply("should not happen", ""))
+				s, client, store, backend, ended := goneDaemonEnding(t, idle, anthropicReply("hi", ""), anthropicReply("should not happen", ""))
 				id := openOnGateway(t, client)
 				if idle != time.Hour {
-					time.Sleep(100 * time.Millisecond) // sleep: no event to wait on yet: the run closes on a 10 ms idle timer with no signal
+					// The run closes on its idle timer; its sandbox is let go of as it ends.
+					select {
+					case <-ended:
+					case <-time.After(nativeTimeout):
+						t.Fatal("the run never closed on its idle timer")
+					}
 				}
 				if err := c.leave(s); err != nil {
 					t.Fatal(err)

@@ -75,6 +75,17 @@ type server struct {
 	stop   func()
 }
 
+// settled waits for the start to finish clearing up what the last daemon left, so a
+// check that no model was asked sees all that the start does.
+func (s *server) settled(t *testing.T) {
+	t.Helper()
+	select {
+	case <-s.srv.Settled():
+	case <-time.After(nativeTimeout):
+		t.Fatal("the start never finished clearing up")
+	}
+}
+
 func startServer(t *testing.T, home, url string, pick func(event.SessionMeta, string) (provider.Provider, error)) *server {
 	t.Helper()
 	root := filepath.Join(home, "sessions")
@@ -175,7 +186,7 @@ func TestRestartWaitsForAPersonToCarryOn(t *testing.T) {
 	waitForState(t, next.client, created.ID, func(s api.Session) bool {
 		return s.State == api.StateIdle && s.LastTurn != nil && s.LastTurn.Outcome == api.TurnStopped
 	})
-	time.Sleep(100 * time.Millisecond) // sleep: no event to wait on yet: a restart that does not ask the model gives no event
+	next.settled(t)
 	if got := len(backend.Requests()); got != 1 {
 		t.Fatalf("a restart asked the model: %d requests", got)
 	}
@@ -226,7 +237,7 @@ func TestARestartLosesATaskAndKeepsItsOutput(t *testing.T) {
 	if output.Data != "before the restart\n" {
 		t.Fatalf("%+v", output)
 	}
-	time.Sleep(100 * time.Millisecond) // sleep: no event to wait on yet: a restart that does not ask the model gives no event
+	next.settled(t)
 	if got := len(backend.Requests()); got != 2 {
 		t.Fatalf("a restart asked the model: %d requests", got)
 	}
@@ -257,8 +268,7 @@ func TestRestartLeavesWaitingInputAlone(t *testing.T) {
 	first.stop()
 
 	broken.Store(false)
-	startServer(t, home, upstream.URL, pick)
-	time.Sleep(200 * time.Millisecond) // sleep: no event to wait on yet: a restart that does not ask the model gives no event
+	startServer(t, home, upstream.URL, pick).settled(t)
 	if got := len(backend.Requests()); got != 0 {
 		t.Fatalf("%d model requests", got)
 	}

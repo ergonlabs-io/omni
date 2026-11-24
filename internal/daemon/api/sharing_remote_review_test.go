@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -100,8 +101,6 @@ func TestADeviceWithNothingSharedIsToldNothing(t *testing.T) {
 	say(t, owner, s.ID, "m", "more words")
 	other := h.session(owner, "secret-other")
 	rpc[SubscribeResult](t, owner, "session.subscribe", SubscribeParams{SessionID: s.ID})
-	// The owner hears of the new session; by then the roster has offered it to every
-	// watcher, and the device's would be on its way.
 	waitFor(t, func() bool {
 		for {
 			select {
@@ -115,10 +114,42 @@ func TestADeviceWithNothingSharedIsToldNothing(t *testing.T) {
 			}
 		}
 	})
-	// Whatever was on its way to the device is ahead of this reply on its connection.
+	// The owner hearing of the new session doesn't mean the device's note, had there
+	// been one, has gone out: each watcher sends on its own goroutine, so a reply on the
+	// device's connection isn't ordered after it. The roster's goroutine has offered the
+	// change to every watcher once a call on it returns, and a watcher whose queue is
+	// empty has handed everything to its connection, so what is left to wait for is the
+	// connection itself, which the reply to a call does (see watchersHandedOver).
+	h.watchersHandedOver()
 	d.listed()
 	for _, note := range d.drain() {
 		t.Errorf("a device with nothing shared was told: %s", note)
+	}
+}
+
+// watchersHandedOver waits until the roster has offered every change so far to its
+// watchers and each watcher has passed what it was offered to its connection. A note
+// that was going to the device is then on the device's connection, ahead of the reply
+// to the next call on it. The one gap is a watcher between taking its queue and
+// queueing the first note on the connection, which is a few instructions long.
+func (h *harness) watchersHandedOver() {
+	h.t.Helper()
+	if !pollUntil(testTimeout, func() bool {
+		empty := true
+		if !h.srv.roster.call(context.Background(), func() {
+			for w := range h.srv.roster.watchers {
+				w.mu.Lock()
+				if len(w.queue) > 0 {
+					empty = false
+				}
+				w.mu.Unlock()
+			}
+		}) {
+			h.t.Fatal("the roster is shut")
+		}
+		return empty
+	}) {
+		h.t.Fatal("a watcher never handed over what it was offered")
 	}
 }
 
@@ -154,21 +185,38 @@ func TestScopedWatchersArentToldWhoElseCameOrWent(t *testing.T) {
 	waitFor(t, ownerSees(1))
 	named.Close()
 	waitFor(t, ownerSees(0))
-	// Whatever was on its way to the device is ahead of this reply on its connection.
-	d.listed()
-	for _, note := range d.drain() {
+	// A real change still reaches it, and it is the signal that nothing else is on its
+	// way: the roster handles changes in order, and a watcher sends in the order it was
+	// offered them, so a note about someone coming or going would be ahead of it.
+	seq := say(t, owner, s.ID, "m", "words")
+	for _, note := range d.notesUntilRosterSeq(s.ID, seq) {
 		t.Errorf("the device heard someone else come or go: %s", note)
 	}
-	// A real change still reaches it.
-	say(t, owner, s.ID, "m", "words")
-	waitFor(t, func() bool {
-		for _, note := range d.drain() {
-			if strings.Contains(string(note), NotifyRosterSession) {
+}
+
+// notesUntilRosterSeq waits for the device to be told of a session at seq or later,
+// and returns every other notification that came before it. Notes about other
+// sessions the device sees, from before, are among them.
+func (d *device) notesUntilRosterSeq(id event.SessionID, seq uint64) []string {
+	d.t.Helper()
+	var before []string
+	found := pollUntil(testTimeout, func() bool {
+		for _, raw := range d.drain() {
+			var n struct {
+				Method string             `json:"method"`
+				Params WatchSessionParams `json:"params"`
+			}
+			if json.Unmarshal(raw, &n) == nil && n.Method == NotifyRosterSession && n.Params.Session.ID == id && n.Params.Session.LastSeq >= seq {
 				return true
 			}
+			before = append(before, string(raw))
 		}
 		return false
 	})
+	if !found {
+		d.t.Fatalf("the device was never told of the change at %d; it got %q", seq, before)
+	}
+	return before
 }
 
 // Stopping, interrupting or compacting is control: from a device, its pin has to

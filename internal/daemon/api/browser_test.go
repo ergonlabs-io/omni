@@ -228,11 +228,22 @@ func TestFramesGoToTheWatcherAndNowhereElse(t *testing.T) {
 	}
 
 	// Nothing of it reaches another client's subscription, the daemon's log or disk.
-	// Anything for the other client went out ahead of this reply on its connection.
-	rpc[SessionResult](t, other, "session.get", SessionRef{SessionID: s.ID})
-	for len(other.Notifications()) > 0 {
-		if n := <-other.Notifications(); bytes.Contains(n.Params, []byte("frame-pixels")) || strings.HasPrefix(n.Method, "browser.") {
-			t.Errorf("another client got %s", n.Method)
+	// A reply on another connection doesn't order it after what was queued for it by
+	// others, so the signal is an entry the other client does get: the log's entries go
+	// to a subscription in order, and one written now would come after any frame data
+	// that was put in front of it.
+	say(t, a, s.ID, "after-frame", "words-after-the-frame")
+	reached := false
+	deadline = time.After(testTimeout)
+	for !reached {
+		select {
+		case n := <-other.Notifications():
+			if bytes.Contains(n.Params, []byte("frame-pixels")) || strings.HasPrefix(n.Method, "browser.") {
+				t.Errorf("another client got %s", n.Method)
+			}
+			reached = bytes.Contains(n.Params, []byte("words-after-the-frame"))
+		case <-deadline:
+			t.Fatal("the other client never got the entry written after the frame")
 		}
 	}
 	if strings.Contains(h.logged(), "frame-pixels") {

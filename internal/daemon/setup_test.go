@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -217,15 +218,18 @@ func TestRepeatedAsksStartOneRun(t *testing.T) {
 func TestAnAnswerGoesStale(t *testing.T) {
 	f := newFakeAgents(t)
 	s := settingsIn(t, "")
-	now := time.Now()
-	s.Probe.now = func() time.Time { return now }
+	var now atomic.Pointer[time.Time]
+	start := time.Now()
+	now.Store(&start)
+	s.Probe.now = func() time.Time { return *now.Load() }
 	f.install(t, "claude", "1.0", claudeOut)
 	f.install(t, "codex", "1.0", codexOut)
 	if a := agentNamed(t, s, "claude"); a.State != api.AgentSignedOut {
 		t.Fatalf("%+v", a)
 	}
 	f.install(t, "claude", "1.0", claudeIn)
-	now = now.Add(s.Probe.Fresh + time.Millisecond)
+	later := start.Add(s.Probe.Fresh + time.Millisecond)
+	now.Store(&later)
 	if a := agentNamed(t, s, "claude"); a.State != api.AgentSignedIn {
 		t.Fatalf("a person signed in and it didn't show: %+v", a)
 	}
