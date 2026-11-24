@@ -281,7 +281,7 @@ func (p *person) settle() {
 	}) {
 		p.t.Fatal("the recorder didn't settle")
 	}
-	time.Sleep(450 * time.Millisecond) // sleep: no event to wait on yet: Chrome reports a click's navigation to the recorder only after the input call returns, and a click may not navigate at all, so neither the recorder's status nor the practice site's requests can say one is still to come
+	time.Sleep(450 * time.Millisecond) // sleep: Chrome reports a click's navigation to the recorder only after the input call returns, and a click may not navigate at all, so neither the recorder's status nor the practice site's requests can say one is still to come
 	p.control("status", "")
 }
 

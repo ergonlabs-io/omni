@@ -287,7 +287,7 @@ func TestARestartSpendsNothingOnAWrappedSession(t *testing.T) {
 	waitUntil(t, "the daemon to go", func() bool { return !daemon.Ready(h.home) })
 	startServe(t, h.home)
 	c = dialDaemon(t, h.home)
-	// sleep: no event to wait on yet: the new daemon's first sweep re-adopts the launch process in the serve child, and nothing outside it shows that pass is done
+	// sleep: the new daemon's first sweep re-adopts the launch process in the serve child, and nothing outside it shows that pass is done
 	time.Sleep(500 * time.Millisecond)
 	if state := h.liveOn(t, c, s.ID); state != api.StateIdle {
 		t.Fatalf("after a restart the session is %q", state)
