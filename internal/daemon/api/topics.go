@@ -1,6 +1,7 @@
 package api
 
 import (
+	"container/list"
 	"context"
 	"encoding/json"
 	"errors"
@@ -598,12 +599,77 @@ type topicService struct {
 	// have nothing known pending. busy is the subscriptions with a delivery running.
 	due  map[string]time.Time
 	busy map[string]bool
+	// scanned is how far scanLoop has read each session it was touched for lately.
+	scanned *scanCursors
+}
+
+// scanCursorLimit is how many sessions' scan positions are kept.
+const scanCursorLimit = 1024
+
+// scanCursors is how far each session's log has been scanned for contract changes,
+// for the sessions touched most lately. One that falls out is scanned from its start
+// when it's next touched, as after a restart, and a subscription's own cursor keeps
+// that from telling anyone twice. Without the limit it would hold every session the
+// daemon ever touched.
+type scanCursors struct {
+	mu    sync.Mutex
+	limit int
+	order *list.List // of *scanCursor, most lately set first
+	at    map[event.SessionID]*list.Element
+}
+
+type scanCursor struct {
+	id  event.SessionID
+	seq uint64
+}
+
+func newScanCursors(limit int) *scanCursors {
+	return &scanCursors{limit: limit, order: list.New(), at: map[event.SessionID]*list.Element{}}
+}
+
+// get is how far id has been scanned, or 0 if it isn't kept.
+func (c *scanCursors) get(id event.SessionID) uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e := c.at[id]; e != nil {
+		return e.Value.(*scanCursor).seq
+	}
+	return 0
+}
+
+func (c *scanCursors) set(id event.SessionID, seq uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e := c.at[id]; e != nil {
+		e.Value.(*scanCursor).seq = seq
+		c.order.MoveToFront(e)
+		return
+	}
+	c.at[id] = c.order.PushFront(&scanCursor{id: id, seq: seq})
+	for c.order.Len() > c.limit {
+		oldest := c.order.Back()
+		c.order.Remove(oldest)
+		delete(c.at, oldest.Value.(*scanCursor).id)
+	}
+}
+
+func (c *scanCursors) has(id event.SessionID) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.at[id] != nil
+}
+
+func (c *scanCursors) len() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.at)
 }
 
 func newTopicService(s *Server) *topicService {
 	return &topicService{
 		receipts: map[string]subscriptionWait{}, s: s, touched: map[event.SessionID]bool{},
 		wake: make(chan struct{}, 1), kick: make(chan struct{}, 1), due: map[string]time.Time{}, busy: map[string]bool{},
+		scanned: newScanCursors(scanCursorLimit),
 	}
 }
 func (t *topicService) resume(store *artifacts.ProjectStore) {
@@ -674,7 +740,6 @@ func (t *topicService) touch(id event.SessionID) {
 }
 
 func (t *topicService) scanLoop() {
-	last := map[event.SessionID]uint64{}
 	for {
 		select {
 		case <-t.s.runs.Done():
@@ -686,10 +751,10 @@ func (t *topicService) scanLoop() {
 		t.touched = map[event.SessionID]bool{}
 		t.mu.Unlock()
 		for id := range touched {
-			if seq, err := t.scan(id, last[id]); err != nil {
+			if seq, err := t.scan(id, t.scanned.get(id)); err != nil {
 				t.s.logf("contract change scan for %s: %v", id, err)
 			} else {
-				last[id] = seq
+				t.scanned.set(id, seq)
 			}
 		}
 	}
