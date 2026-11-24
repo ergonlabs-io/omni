@@ -190,8 +190,15 @@ func TestARoutedRequestIsAnotherAccount(t *testing.T) {
 		}
 		c.wait(t)
 	}
-	if entered, _, limited := c.counts(); entered != 1 || len(limited) != 1 {
+	entered, _, limited := c.counts()
+	if entered != 1 || len(limited) != 1 {
 		t.Fatalf("a routed request counted: entered %d (only the default upstream's should), limited %v", entered, limited)
+	}
+	// The one 429 told is the default upstream's (come back in 7 s), not the routed
+	// backend's (5 s): each is told from a goroutine of its own, so a count of one
+	// could be either.
+	if wait := time.Until(limited[0]); wait < 6*time.Second || wait > 7*time.Second {
+		t.Fatalf("capacity was told to wait %v, which isn't the default upstream's 7 s", wait)
 	}
 }
 
