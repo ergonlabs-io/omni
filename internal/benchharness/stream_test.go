@@ -477,11 +477,12 @@ func TestTheSameStreamDeliversTheSameMessagesAtTheSameOffsets(t *testing.T) {
 		if x.ID != y.ID || x.Path != y.Path || x.PlannedMs != y.PlannedMs || x.Error != "" || y.Error != "" {
 			t.Errorf("delivery %d differs: %+v against %+v", i, x, y)
 		}
-		// A message is never sent before its offset, and they go out in order. How late
-		// one goes is the machine's business, so there is no upper bound to fail a busy one.
+		// A message is never sent before its offset, and they go out in order. The bound
+		// on how late is generous: it catches a driver that stalls or drifts for seconds
+		// and not a busy machine's tens of milliseconds.
 		for _, d := range []StreamDelivery{x, y} {
-			if early := d.PlannedMs - d.SentMs; early > 0 {
-				t.Errorf("%s was sent %dms before its offset", d.ID, early)
+			if late := d.SentMs - d.PlannedMs; late < 0 || late > 2000 {
+				t.Errorf("%s was sent %dms off its offset", d.ID, late)
 			}
 		}
 		if i > 0 {
