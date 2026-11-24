@@ -780,7 +780,13 @@ func TestASubscriptionGoesWithItsLink(t *testing.T) {
 	waitUntil(t, "the subscription dropped", nativeTimeout, func() bool { return len(subs()) == 0 })
 	// A new link, under the same names both sides.
 	again := p.link(t, []string{"ask"}, []string{"ask", "read"})
-	p.back.waitLink(t, again, "active") // the back's side of it holds, so a subscription that came back with it would be there
+	p.back.waitLink(t, again, "active")
+	// A note sent from the front once the new link is up, over the same relay, has been
+	// opened by the back by the time any subscription the front re-sent with the link would have been.
+	sendNote(t, p.front.link, p.fd, "backend-box", "after the new link")
+	waitUntil(t, "the note to cross the wire", nativeTimeout, func() bool {
+		return slices.Contains(p.wire.all(), "test.note after the new link")
+	})
 	if n := len(subs()); n != 0 {
 		t.Fatalf("%d subscriptions came back with a new link", n)
 	}
