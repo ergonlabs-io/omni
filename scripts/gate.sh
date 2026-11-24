@@ -76,9 +76,10 @@ together() {
 # Usage: [SHARD_SKIP=regexp] sharded n package [go test flags]. SHARD_SKIP leaves out
 # the tests it matches, as -skip would; go test -list doesn't apply -skip.
 sharded() {
-	local n=$1 pkg=$2 names re i p pids=() code=0
+	local n=$1 pkg=$2 names re i p pids=() code=0 listflags=() f
 	shift 2
-	names=$(go test "$@" -list . "$pkg" | grep -E '^(Test|Example|Fuzz)') || return 1
+	for f in "$@"; do [ "$f" = -json ] || listflags+=("$f"); done # -list prints names, not events
+	names=$(go test "${listflags[@]}" -list . "$pkg" | grep -E '^(Test|Example|Fuzz)') || return 1
 	if [ -n "${SHARD_SKIP:-}" ]; then
 		names=$(grep -vxE "$SHARD_SKIP" <<<"$names")
 	fi
@@ -109,13 +110,17 @@ step_test() {
 step_race() {
 	local flags="-race -count=1 -timeout=$TEST_TIMEOUT"
 	has_tests "$LIVE_DAEMON" ./internal/daemon $flags || return 1
+	flags="$flags ${GATE_GOFLAGS:-}"
 	together \
 		"OMNI_REQUIRE_BUNDLES=1 go test $flags -p 2 $LIVE_RACE &&
 		OMNI_REQUIRE_BUNDLES=1 go test $flags -run '^($LIVE_DAEMON)\$' ./internal/daemon" \
 		"sharded $SHARDS ./cmd/omni $flags" \
 		"SHARD_SKIP='$LIVE_DAEMON' sharded 2 ./internal/daemon $flags" \
 		"sharded 2 ./internal/daemon/api $flags" \
-		"go test $flags -p 3 $(minus "$RACE_PKGS" "$LIVE_RACE ./cmd/omni ./internal/daemon ./internal/daemon/api" | tr '\n' ' ')"
+		"sharded 2 ./internal/loop $flags" \
+		"sharded 2 ./internal/peerproto $flags" \
+		"go test $flags -p 3 ./internal/tools/sandbox ./internal/testenv ./internal/benchharness" \
+		"go test $flags -p 3 $(minus "$RACE_PKGS" "$LIVE_RACE ./cmd/omni ./internal/daemon ./internal/daemon/api ./internal/loop ./internal/peerproto ./internal/tools/sandbox ./internal/testenv ./internal/benchharness" | tr '\n' ' ')"
 }
 
 # The document worker is this test binary, so under race the worker is race-built
@@ -133,7 +138,7 @@ step_docs_race() {
 }
 
 export -f has_tests minus together sharded step_test step_race step_docs_race
-export DOCS_RACE_TESTS SHARDS TEST_TIMEOUT RACE_PKGS LIVE_PLAIN LIVE_RACE LIVE_DAEMON
+export GATE_GOFLAGS DOCS_RACE_TESTS SHARDS TEST_TIMEOUT RACE_PKGS LIVE_PLAIN LIVE_RACE LIVE_DAEMON
 
 # The Linux step's container has this name, so a timeout or an interrupt can stop
 # it: killing the docker client leaves the container running.
