@@ -10,12 +10,11 @@ import (
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
-const (
-	// lockRetries and lockRetryWait cover the moment after a lease moves, when
-	// the last holder has yet to close its log.
-	lockRetries   = 20
-	lockRetryWait = 10 * time.Millisecond
-)
+// lockRetries and lockRetryWait cover the moment after a lease moves, when the last
+// holder has yet to close its log. A test can lengthen the wait.
+var lockRetries = 20
+
+const lockRetryWait = 10 * time.Millisecond
 
 // sessionWriter is what this daemon does to a session it has open, whichever
 // process writes it: this one, with the lease, or a launch process, down a socket.

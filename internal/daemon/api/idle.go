@@ -53,7 +53,28 @@ func newIdle(ctx context.Context, store sessionlog.Store, sums *summaries, id ev
 
 // writer takes up the lease and opens the log, once. If the log won't open the
 // lease is kept and the next write tries again, so that subscribers stay on.
+//
+// It waits out the moment after a lease moves, when the last holder has yet to
+// close its log, between tries and not holding mu: a read of the files only has to
+// stay out of an open itself, which repairs the log's tail. A caller that gives up
+// stops waiting.
 func (i *idle) writer(ctx context.Context) (*writer, error) {
+	for try := 1; ; try++ {
+		w, err := i.tryWriter(ctx)
+		if !errors.Is(err, sessionlog.ErrLocked) || try == lockRetries {
+			return w, err
+		}
+		wait := time.NewTimer(lockRetryWait)
+		select {
+		case <-ctx.Done():
+			wait.Stop()
+			return nil, ctx.Err()
+		case <-wait.C:
+		}
+	}
+}
+
+func (i *idle) tryWriter(ctx context.Context) (*writer, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if i.w != nil {
@@ -66,7 +87,7 @@ func (i *idle) writer(ctx context.Context) (*writer, error) {
 		}
 		i.lease = lease
 	}
-	log, err := i.open(ctx)
+	log, err := i.store.Open(ctx, i.id)
 	if err != nil {
 		return nil, err
 	}
@@ -79,19 +100,6 @@ func (i *idle) writer(ctx context.Context) (*writer, error) {
 	i.w = w
 	close(i.woke)
 	return w, nil
-}
-
-// open waits out the moment after a lease moves, when the last holder has yet to
-// close its log.
-func (i *idle) open(ctx context.Context) (log sessionlog.Log, err error) {
-	for range lockRetries {
-		log, err = i.store.Open(ctx, i.id)
-		if !errors.Is(err, sessionlog.ErrLocked) {
-			return log, err
-		}
-		time.Sleep(lockRetryWait)
-	}
-	return nil, err
 }
 
 func (i *idle) once(ctx context.Context, item event.Item, g guard) (uint64, error) {
