@@ -32,8 +32,11 @@ package api
 //     locked log between tries, not under idle.mu, and stops with its caller's ctx.
 //
 // In the daemon package, gatewayMoving (RW) is held around a read of config that
-// pairs a gateway's key with its address, and taken for writing by a gateway's move;
-// a Models snapshot reads under it, and its own mutex is a leaf. A reader holding
-// gatewayMoving can't take it again (RWMutex reads don't nest), which is why
-// Provider reads through loadInHeld. The projects lock file (project.Store.exclusive)
+// pairs a gateway's key with its address, and taken for writing by a gateway's move.
+// A Models snapshot's per-project read (configRead.once) is not a leaf: its first
+// Do takes gatewayMoving for reading, unless the caller already holds it, so
+// configRead.once -> gatewayMoving, and nothing holding gatewayMoving for writing may
+// ask a snapshot. configSnapshot.mu is a leaf, let go before Do. A reader holding
+// gatewayMoving can't take it again (RWMutex reads don't nest), which is why Provider
+// reads through loadInHeld. The projects lock file (project.Store.exclusive)
 // is taken only by writers of project records; reads take no lock.

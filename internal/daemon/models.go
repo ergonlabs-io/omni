@@ -71,9 +71,17 @@ type configRead struct {
 // Snapshot is a Models for one request, which reads config once and answers every
 // accessor from that, so a request that asks several can't see a change land between
 // two. Each call is a read of its own; the Models it came from goes on reading every
-// time.
+// time. A read that fails stays failed for the request, which would otherwise go by
+// two configs; the next request reads again. What has to be asked as config is at
+// the moment, such as Gone, reads live.
 func (m Models) Snapshot() Models {
 	m.snap = &configSnapshot{reads: map[event.ProjectID]*configRead{}}
+	return m
+}
+
+// live is m reading config every time, whatever snapshot it is.
+func (m Models) live() Models {
+	m.snap = nil
 	return m
 }
 
@@ -353,7 +361,9 @@ func (m Models) Provider(meta event.SessionMeta) (provider.Provider, Reach, erro
 	}
 	p, err := provider.ForModel(eff, meta.Model, m.Helpers)
 	if b, ok := eff.Backends.V[eff.NativeBackend.V]; err == nil && ok && b.Gateway {
-		p = onGateway{Provider: p, models: m, name: b.Name, base: b.BaseURL}
+		// The gateway is asked about at each request, as config is then, not as the
+		// run's snapshot read it.
+		p = onGateway{Provider: p, models: m.live(), name: b.Name, base: b.BaseURL}
 	}
 	if err != nil {
 		return p, Reach{}, err
@@ -388,7 +398,8 @@ func (m Models) Gone(name, base string) error {
 	if _, err := config.LoadGateways(m.Home); err != nil {
 		return fmt.Errorf("omni can't read its gateways, so nothing was sent to %s: %w", name, err)
 	}
-	eff, err := m.load()
+	// Whether a gateway has gone is about now, so it never answers from a snapshot.
+	eff, err := m.live().load()
 	if err != nil {
 		return err
 	}

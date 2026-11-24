@@ -382,6 +382,12 @@ func goneDaemon(t *testing.T, idle time.Duration, script ...replaybackend.Exchan
 		Gone:    func(name string) error { return m.Gone(name, "") },
 		Confine: func(api.NativeSession) (Confinement, error) { return unconfined{t.TempDir()}, nil },
 		Limits:  loop.Limits{Backoff: time.Millisecond, IdleTimeout: idle},
+		// As the daemon wires it: a run starts from one read of config, and its
+		// gateway is still asked about at each request.
+		snapshot: func() runConfig {
+			sn := m.Snapshot()
+			return runConfig{Provider: sn.Provider, DefaultModel: sn.Default}
+		},
 	})
 	return s, c, store, backend
 }
