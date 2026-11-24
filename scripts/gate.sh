@@ -155,7 +155,7 @@ steps=(
 	"race-1|30|step_race"
 	"race-2|30|step_race"
 	"docs-race|10|step_docs_race"
-	"linux|25|make test-linux-gate LINUX_NAME=$GATE_CONTAINER"
+	"linux|25|make -k test-linux-gate test-sandbox-linux LINUX_NAME=$GATE_CONTAINER"
 )
 
 # tree lists a process and all its descendants. The document tests' workers, for
