@@ -363,6 +363,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 			return docs.DetectOCR(docs.OCRProbe{OmniHome: home, GPU: models.LocalOCRGPU(), Reserve: documentStage.ReserveMemory})
 		},
 		Tesseract: func() []string { return docs.FindTesseract(nil) },
+		snapshot:  func() runConfig { return models.Snapshot().runConfig() },
 	}
 	srv = api.New(api.Config{
 		SharingClients: api.NewSharingClients(filepath.Join(home, "clients.json")),

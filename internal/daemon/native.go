@@ -142,6 +142,9 @@ type Native struct {
 	// Policy makes the rules a session runs under. It is asked by every run, so an
 	// edited file applies from a session's next one. Nil means omni's defaults.
 	Policy func(context.Context, api.NativeSession) (policy.Engine, error)
+	// snapshot, if set, is the runConfig a run starts from in place of the fields
+	// above: the daemon's reads config once for it (Models.Snapshot).
+	snapshot func() runConfig
 
 	// egress holds each session's answers about hosts for its commands, across its
 	// runs, for as long as the daemon is up.
@@ -247,17 +250,21 @@ func (n *Native) orgBound(base func() (sandbox.Policy, error)) func() (sandbox.P
 // confine makes a run's sandbox. Grants are read from the log, so one takes effect
 // on the next command with no restart. It never falls back to no sandbox.
 func (n *Native) confine(s api.NativeSession) (Confinement, error) {
+	return n.confineWith(n.fields(), s)
+}
+
+func (n *Native) confineWith(rc runConfig, s api.NativeSession) (Confinement, error) {
 	if n.Confine != nil {
 		return n.Confine(s)
 	}
 	reach := func(a event.Artifact) (string, bool) { return artifacts.Reach(n.Root, a) }
 	opts := sandbox.Options{Policy: n.orgBound(sandbox.FromLog(s.Log, s.Meta.Folders, false, reach))}
-	opts.External = n.external(s)
+	opts.External = n.externalWith(rc, s)
 	if !opts.External {
 		opts.Egress = &sandbox.Egress{Rules: n.egressRules(s.Meta.ID), Tainted: taintOf(s.Log), Mark: markTaint(s)}
 	}
-	if n.SandboxEnv != nil {
-		opts.Env = n.SandboxEnv(s.Meta.ProjectID)
+	if rc.SandboxEnv != nil {
+		opts.Env = rc.SandboxEnv(s.Meta.ProjectID)
 	}
 	return sandbox.New(opts)
 }
@@ -405,23 +412,61 @@ func taintOf(log sandbox.LogReader) func(context.Context) (bool, error) {
 // external says a run goes without omni's sandbox. It takes both the session's record,
 // set when it started, and omni.conf as it is now: turning the key off sandboxes even
 // a session that started without, and turning it on changes no session already there.
-func (n *Native) external(s api.NativeSession) bool {
-	return s.Meta.Sandbox == event.SandboxExternal && n.External != nil && n.External()
+func (n *Native) external(s api.NativeSession) bool { return n.externalWith(n.fields(), s) }
+
+func (n *Native) externalWith(rc runConfig, s api.NativeSession) bool {
+	return s.Meta.Sandbox == event.SandboxExternal && rc.External != nil && rc.External()
 }
 
 var _ api.Native = (*Native)(nil)
 
+// runConfig is what starting a run asks of config: its model and API, and how it is
+// tuned, sandboxed and paid for.
+type runConfig struct {
+	DefaultModel func() string
+	ProjectModel func(event.ProjectID) (string, bool)
+	Provider     func(event.SessionMeta) (provider.Provider, Reach, error)
+	Account      func(family string) (string, int)
+	Settings     func(event.ProjectID, string) SessionSettings
+	Secrets      func() *tools.Secrets
+	SandboxEnv   func(event.ProjectID) config.SandboxEnv
+	External     func() bool
+	Budget       func(event.ProjectID) (api.Budget, error)
+}
+
+// fields is runConfig as Native's own fields have it.
+func (n *Native) fields() runConfig {
+	return runConfig{
+		DefaultModel: n.DefaultModel, ProjectModel: n.ProjectModel, Provider: n.Provider, Account: n.Account,
+		Settings: n.Settings, Secrets: n.Secrets, SandboxEnv: n.SandboxEnv, External: n.External, Budget: n.Budget,
+	}
+}
+
+// runConfig is what one run, or one Prepare or Settle, starts from. With a snapshot
+// that is one read of config, so nothing it asks can see a change land between two
+// of its questions; without one it is Native's fields.
+func (n *Native) runConfig() runConfig {
+	if n.snapshot != nil {
+		return n.snapshot()
+	}
+	return n.fields()
+}
+
 // resolve picks a session's model and API. It is asked again by every run, so
 // setting a model or adding a key is enough to mend a session that couldn't run.
 func (n *Native) resolve(s api.NativeSession) (api.NativeSession, provider.Provider, Reach, error) {
-	s, err := n.followProject(s)
+	return n.resolveWith(n.fields(), s)
+}
+
+func (n *Native) resolveWith(rc runConfig, s api.NativeSession) (api.NativeSession, provider.Provider, Reach, error) {
+	s, err := n.followProjectWith(rc, s)
 	if err != nil {
 		return s, nil, Reach{}, err
 	}
-	if s.Meta.Model == "" && n.DefaultModel != nil {
-		s.Meta.Model = n.DefaultModel()
+	if s.Meta.Model == "" && rc.DefaultModel != nil {
+		s.Meta.Model = rc.DefaultModel()
 	}
-	p, reach, err := n.Provider(s.Meta)
+	p, reach, err := rc.Provider(s.Meta)
 	return s, p, reach, err
 }
 
@@ -430,14 +475,18 @@ func (n *Native) resolve(s api.NativeSession) (api.NativeSession, provider.Provi
 // first-party servers need enablement to allow a real model too, which no setting
 // does.
 func (n *Native) config(s api.NativeSession, p provider.Provider, reach Reach, sb Confinement, engine policy.Engine, requests loop.RequestStore, outputDir string) loop.Config {
+	return n.configWith(n.fields(), s, p, reach, sb, engine, requests, outputDir)
+}
+
+func (n *Native) configWith(rc runConfig, s api.NativeSession, p provider.Provider, reach Reach, sb Confinement, engine policy.Engine, requests loop.RequestStore, outputDir string) loop.Config {
 	account, limit := p.Family(), 0
-	if n.Account != nil {
-		account, limit = n.Account(p.Family())
+	if rc.Account != nil {
+		account, limit = rc.Account(p.Family())
 	}
 	settings := userSettings()
 	tuned := SessionSettings{Limits: n.Limits}
-	if n.Settings != nil {
-		tuned = n.Settings(s.Meta.ProjectID, s.Meta.Model)
+	if rc.Settings != nil {
+		tuned = rc.Settings(s.Meta.ProjectID, s.Meta.Model)
 	}
 	var mcpLimits func() (map[string]config.MCPLimit, error)
 	if n.MCPLimits != nil {
@@ -449,8 +498,8 @@ func (n *Native) config(s api.NativeSession, p provider.Provider, reach Reach, s
 		shipped = shipped.OnRealModel()
 	}
 	var secrets *tools.Secrets
-	if n.Secrets != nil {
-		secrets = n.Secrets()
+	if rc.Secrets != nil {
+		secrets = rc.Secrets()
 	}
 	var documents tools.Documents = n.documents(s, sb)
 	guard := n.Documents
@@ -554,16 +603,17 @@ func (n *Native) TaskOutput(id event.SessionID, task event.TaskID, offset int64,
 // it may only need a key adding, so it is created, and its log says what's missing.
 // The sandbox lasts only as long as the instructions take to read.
 func (n *Native) Prepare(ctx context.Context, s api.NativeSession) error {
-	s, p, reach, err := n.resolve(s)
+	rc := n.runConfig()
+	s, p, reach, err := n.resolveWith(rc, s)
 	if err != nil {
 		return note(ctx, s, loop.NoticeCannotRun, err)
 	}
-	sb, err := n.confine(s)
+	sb, err := n.confineWith(rc, s)
 	if err != nil {
 		return err
 	}
 	defer sb.Close()
-	session, err := loop.New(n.config(s, p, reach, sb, nil, nil, ""))
+	session, err := loop.New(n.configWith(rc, s, p, reach, sb, nil, nil, ""))
 	if err != nil {
 		return err
 	}
@@ -573,16 +623,17 @@ func (n *Native) Prepare(ctx context.Context, s api.NativeSession) error {
 // Settle implements api.Native. It's a daemon's own doing, not an answer to anyone,
 // so what stops it goes to the daemon's log, and a run says so when someone asks.
 func (n *Native) Settle(ctx context.Context, s api.NativeSession) error {
-	s, p, reach, err := n.resolve(s)
+	rc := n.runConfig()
+	s, p, reach, err := n.resolveWith(rc, s)
 	if err != nil {
 		return err
 	}
-	sb, err := n.confine(s)
+	sb, err := n.confineWith(rc, s)
 	if err != nil {
 		return err
 	}
 	defer sb.Close()
-	session, err := loop.New(n.config(s, p, reach, sb, nil, nil, ""))
+	session, err := loop.New(n.configWith(rc, s, p, reach, sb, nil, nil, ""))
 	if err != nil {
 		return err
 	}
@@ -601,11 +652,13 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 		return refuse(ctx, s, loop.NoticeGatewayGone, err)
 	}
 	started := s.Meta.Model
-	s, p, reach, err := n.resolve(s)
+	// Everything the run starts with is from one read of config.
+	rc := n.runConfig()
+	s, p, reach, err := n.resolveWith(rc, s)
 	if err != nil {
 		return refuse(ctx, s, loop.NoticeCannotRun, err)
 	}
-	if err := n.logApplied(ctx, s, started); err != nil {
+	if err := n.logAppliedWith(rc, ctx, s, started); err != nil {
 		return err
 	}
 	// Rules that can't be read can't be followed, and leaving them out could allow
@@ -616,14 +669,14 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 			return refuse(ctx, s, loop.NoticeCannotRun, err)
 		}
 	}
-	sb, err := n.confine(s)
+	sb, err := n.confineWith(rc, s)
 	if err != nil {
 		return refuse(ctx, s, noticeSandbox, err)
 	}
 	defer sb.Close()
 	requests := sessionlog.OpenRequests(dir)
 	defer requests.Close()
-	cfg := n.config(s, p, reach, sb, engine, requests, filepath.Join(sb.Scratch(), "output"))
+	cfg := n.configWith(rc, s, p, reach, sb, engine, requests, filepath.Join(sb.Scratch(), "output"))
 	// The engine is staged on the first call that needs it, and removed here.
 	if svc, ok := cfg.Documents.(*docs.Service); ok {
 		defer svc.Close()
@@ -741,7 +794,11 @@ func (n *Native) route(seg routing.Segment, from string) (routing.Decision, bool
 // the session's model has answered it: from then on it is pinned (L-09), and a new
 // model is for new sessions.
 func (n *Native) followProject(s api.NativeSession) (api.NativeSession, error) {
-	follows := s.Meta.ModelFrom == event.ModelFromProject && n.ProjectModel != nil
+	return n.followProjectWith(n.fields(), s)
+}
+
+func (n *Native) followProjectWith(rc runConfig, s api.NativeSession) (api.NativeSession, error) {
+	follows := s.Meta.ModelFrom == event.ModelFromProject && rc.ProjectModel != nil
 	if !follows && s.Meta.Model != "" {
 		return s, nil
 	}
@@ -758,7 +815,7 @@ func (n *Native) followProject(s api.NativeSession) (api.NativeSession, error) {
 	if !follows {
 		return s, nil
 	}
-	if model, ok := n.ProjectModel(s.Meta.ProjectID); ok && model != "" {
+	if model, ok := rc.ProjectModel(s.Meta.ProjectID); ok && model != "" {
 		s.Meta.Model = model
 	}
 	return s, nil
@@ -770,13 +827,17 @@ func (n *Native) followProject(s api.NativeSession) (api.NativeSession, error) {
 // that and nothing else, so a budget changed while it was down goes unremarked, and a
 // model it already followed is said again, once.
 func (n *Native) logApplied(ctx context.Context, s api.NativeSession, started string) error {
+	return n.logAppliedWith(n.fields(), ctx, s, started)
+}
+
+func (n *Native) logAppliedWith(rc runConfig, ctx context.Context, s api.NativeSession, started string) error {
 	project := ""
-	if s.Meta.ModelFrom == event.ModelFromProject && n.ProjectModel != nil {
-		project, _ = n.ProjectModel(s.Meta.ProjectID)
+	if s.Meta.ModelFrom == event.ModelFromProject && rc.ProjectModel != nil {
+		project, _ = rc.ProjectModel(s.Meta.ProjectID)
 	}
 	now := appliedSettings{model: s.Meta.Model, project: project}
-	if n.Budget != nil && s.Meta.ProjectID != "" {
-		if b, err := n.Budget(s.Meta.ProjectID); err == nil {
+	if rc.Budget != nil && s.Meta.ProjectID != "" {
+		if b, err := rc.Budget(s.Meta.ProjectID); err == nil {
 			now.budget = budgetText(b)
 		}
 	}

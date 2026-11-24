@@ -31,7 +31,8 @@ const NativeAgent = "native"
 
 // Models picks native sessions' models and APIs from config. It reads config every
 // time, because the daemon outlives a change to it, and a person who has just added
-// a key expects that to be the end of the problem.
+// a key expects that to be the end of the problem. A request that asks it several
+// things asks a Snapshot, which reads once.
 type Models struct {
 	Home string
 	// Overrides are `omni -c` keys, which last as long as this daemon does.
@@ -50,6 +51,49 @@ type Models struct {
 	bases map[string]string
 	// org is where the organization's policy is, for a test. Nil is this device's.
 	org *org.Source
+	// snap, if set, is config as this Models first read it: see Snapshot.
+	snap *configSnapshot
+}
+
+// configSnapshot is config as one request read it: each project's once, the first
+// time something asked, so every accessor answers from that read.
+type configSnapshot struct {
+	mu    sync.Mutex
+	reads map[event.ProjectID]*configRead
+}
+
+type configRead struct {
+	once sync.Once
+	eff  *config.Effective
+	err  error
+}
+
+// Snapshot is a Models for one request, which reads config once and answers every
+// accessor from that, so a request that asks several can't see a change land between
+// two. Each call is a read of its own; the Models it came from goes on reading every
+// time.
+func (m Models) Snapshot() Models {
+	m.snap = &configSnapshot{reads: map[event.ProjectID]*configRead{}}
+	return m
+}
+
+// runConfig is what a run starts from, bound to m.
+func (m Models) runConfig() runConfig {
+	return runConfig{
+		DefaultModel: m.Default, ProjectModel: m.DefaultIn, Provider: m.Provider, Account: m.Account,
+		Settings: m.SettingsIn, Secrets: m.Known, SandboxEnv: m.SandboxEnvIn, External: m.SandboxExternal, Budget: m.BudgetIn,
+	}
+}
+
+func (c *configSnapshot) read(id event.ProjectID) *configRead {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	r := c.reads[id]
+	if r == nil {
+		r = &configRead{}
+		c.reads[id] = r
+	}
+	return r
 }
 
 func (m Models) orgSource() org.Source {
@@ -70,10 +114,39 @@ var gatewayMoving sync.RWMutex
 func (m Models) load() (*config.Effective, error) { return m.loadIn("") }
 
 // loadIn reads config as it is now for a session in project, whose settings go in
-// between ./.omni.conf and the daemon's -c. A project that is gone has no settings,
-// and the empty one is none. A record that can't be read is an error: going on
-// without its settings could be running with less care than they ask for.
+// between ./.omni.conf and the daemon's -c, or as a snapshot first read it. A
+// project that is gone has no settings, and the empty one is none. A record that
+// can't be read is an error: going on without its settings could be running with
+// less care than they ask for.
 func (m Models) loadIn(id event.ProjectID) (*config.Effective, error) {
+	return m.loadPinned(id, false)
+}
+
+// loadInHeld is loadIn for a caller that holds gatewayMoving for reading, which a
+// snapshot's read can't take again.
+func (m Models) loadInHeld(id event.ProjectID) (*config.Effective, error) {
+	return m.loadPinned(id, true)
+}
+
+func (m Models) loadPinned(id event.ProjectID, held bool) (*config.Effective, error) {
+	if m.snap == nil {
+		return m.read(id)
+	}
+	r := m.snap.read(id)
+	r.once.Do(func() {
+		// The read a whole request goes by reads a gateway's key and address
+		// together, whatever asked first.
+		if !held {
+			gatewayMoving.RLock()
+			defer gatewayMoving.RUnlock()
+		}
+		r.eff, r.err = m.read(id)
+	})
+	return r.eff, r.err
+}
+
+// read reads config from its files.
+func (m Models) read(id event.ProjectID) (*config.Effective, error) {
 	src := m.orgSource()
 	opts := config.LoadOptions{Org: &src}
 	if id != "" {
@@ -244,7 +317,7 @@ type Reach struct {
 func (m Models) Provider(meta event.SessionMeta) (provider.Provider, Reach, error) {
 	gatewayMoving.RLock()
 	defer gatewayMoving.RUnlock()
-	eff, err := m.loadIn(meta.ProjectID)
+	eff, err := m.loadInHeld(meta.ProjectID)
 	if err != nil {
 		return nil, Reach{}, err
 	}
