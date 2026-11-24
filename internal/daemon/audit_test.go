@@ -49,6 +49,7 @@ func TestAuditStreamsASessionsLogToTheConfiguredDirectory(t *testing.T) {
 	l.Close()
 	lease.Release()
 	hook("ses_1")
+	// sleep: unconverted (C0-42 phase 2): the tap loses a touch if stop lands first (its kick path reads with the cancelled ctx), and it has no "read" hook
 	time.Sleep(300 * time.Millisecond)
 	stop() // flushes
 	entries, err := os.ReadDir(dir)

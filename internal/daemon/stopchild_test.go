@@ -88,7 +88,7 @@ func TestAParentStopsTheWorkItHandedToAChild(t *testing.T) {
 	if st := nativeCall[api.SessionResult](t, tr.c, "session.get", api.SessionRef{SessionID: child}).Session.State; st == api.StateEnded {
 		t.Fatal("the stop ended the child")
 	}
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(200 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): withdrawn work that never runs gives no event
 	if _, err := os.Stat(mark); err == nil {
 		t.Fatal("the withdrawn work was done")
 	}
@@ -132,7 +132,7 @@ func TestAStopEndsWorkAChildLeftInTheBackground(t *testing.T) {
 	if res.Status != event.ResultInterrupted {
 		t.Fatalf("the child ended %+v: child %s\nparent %s", res, describe(tr.entries(t, child)), describe(tr.entries(t, root)))
 	}
-	time.Sleep(1500 * time.Millisecond)
+	time.Sleep(1500 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): ended work must not finish its command; waits out a shell timer
 	if _, err := os.Stat(mark); err == nil {
 		t.Fatal("the withdrawn work was done")
 	}

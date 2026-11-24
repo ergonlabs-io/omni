@@ -287,7 +287,7 @@ func TestEnvelopesWithAChangedKeyAreCountedNotWarned(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(60 * time.Millisecond) // under the relay's rate
+		time.Sleep(60 * time.Millisecond) // sleep: sends stay under the relay's rate limit
 	}
 	waitUntil(t, "the changed keys refused", 10*time.Second, func() bool { return dropped(la, "key_changed") == forged })
 	if _, in := la.Status(); strings.Contains(in.Problem, "WARNING") {

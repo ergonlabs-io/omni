@@ -57,7 +57,7 @@ func TestPausedDaemonOpensNothingAndResumesAtOnce(t *testing.T) {
 		t.Fatal("a paused daemon stored a message")
 	}
 	// Held for a pause, it doesn't make the connection reconnect every recheck.
-	time.Sleep(400 * time.Millisecond)
+	time.Sleep(400 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): several rechecks must pass without a reconnect; no recheck hook
 	if n := strings.Count(logs.String(), "relay connected"); n != 1 {
 		t.Fatalf("%d connections while paused, want 1:\n%s", n, logs)
 	}

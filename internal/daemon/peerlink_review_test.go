@@ -56,6 +56,7 @@ func TestPeerLinkInboxThatStaysBrokenBacksOff(t *testing.T) {
 	})
 	// Watch it for 2s: the most failures in a row seen, and whether status said why.
 	most, said := 0, false
+	// sleep: the test watches retries and backoff over a window of real time
 	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 		s := linkState(link, 0)
 		most = max(most, s.Failures)
@@ -159,7 +160,7 @@ func TestPeerLinkManyUnstorableStillLetAGoodOneThrough(t *testing.T) {
 	})
 	waitUntil(t, "the good one to arrive", 10*time.Second, func() bool { return len(inboxBodies(t, link)) == 1 })
 	checkExactlyOnce(t, link, good)
-	time.Sleep(500 * time.Millisecond) // a couple of renewed connections
+	time.Sleep(500 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): waits a couple of 200 ms renewals, no hook for a renewal
 	if s := linkState(link, 0); s.Failures != 0 || s.State == api.RelayFailing {
 		t.Errorf("renewing the connection counted as failing: %+v", s)
 	}
@@ -183,7 +184,7 @@ func TestPeerLinkFullInboxWaitsForRoom(t *testing.T) {
 		_, in := link.Status()
 		return len(inboxBodies(t, link)) == 2 && in.Held[heldInboxFull] > 0
 	})
-	time.Sleep(300 * time.Millisecond)
+	time.Sleep(300 * time.Millisecond) // sleep: unconverted (C0-42 phase 2): a full inbox must stay unstalled past the 50 ms stall time, no event for that
 	_, in := link.Status()
 	if s := linkState(link, 0); s.State != api.RelayConnected || s.Failures != 0 {
 		t.Errorf("relay %+v", s)
