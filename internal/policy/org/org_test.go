@@ -468,17 +468,30 @@ func TestInstallsAtOnceKeepTheNewest(t *testing.T) {
 		t.Fatal(err)
 	}
 	held := make(chan struct{})
+	blocked := make(chan struct{})
+	second := make(chan struct{}) // closed when the second install has returned
 	installPause = func(v int64) {
 		if v == 4 {
 			close(held)
-			time.Sleep(300 * time.Millisecond) // sleep: no event to wait on yet: the second install blocks on the install lock with no hook saying it got there, so the pause must outlast it
+			// Held until the second install is waiting on the lock. Without a lock it
+			// would not wait, and would be done: the pause ends then too, and the older
+			// one lands last.
+			select {
+			case <-blocked:
+			case <-second:
+			case <-time.After(10 * time.Second):
+			}
 		}
 	}
-	t.Cleanup(func() { installPause = nil })
+	installBlocked = func() { close(blocked) }
+	t.Cleanup(func() { installPause, installBlocked = nil, nil })
 	var wg sync.WaitGroup
 	wg.Go(func() { _, _ = Install(f.src, Sign(f.key, []byte(body(4, "")))) })
 	<-held
-	wg.Go(func() { _, _ = Install(f.src, Sign(f.key, []byte(body(5, "")))) })
+	wg.Go(func() {
+		defer close(second)
+		_, _ = Install(f.src, Sign(f.key, []byte(body(5, ""))))
+	})
 	wg.Wait()
 	wantPolicy(t, Load(f.src), ViaRelay, 5)
 }

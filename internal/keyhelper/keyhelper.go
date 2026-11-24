@@ -30,6 +30,7 @@ import (
 	"os/exec"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -59,6 +60,8 @@ type Options struct {
 	// key to compare against and do nothing else with it.
 	Seen                 func(key string)
 	Timeout, Fresh, Hold time.Duration
+	// Now is the clock that dates a key and a failure. Only tests set it.
+	Now func() time.Time
 }
 
 // Set is a daemon's helpers, one per backend.
@@ -67,6 +70,7 @@ type Set struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	runs   sync.WaitGroup
+	begun  atomic.Int64 // runs begun, for Begun
 
 	mu      sync.Mutex
 	closed  bool
@@ -78,6 +82,9 @@ func New(o Options) *Set {
 	o.Timeout = cmp.Or(o.Timeout, Timeout)
 	o.Fresh = cmp.Or(o.Fresh, Fresh)
 	o.Hold = cmp.Or(o.Hold, FailureHold)
+	if o.Now == nil {
+		o.Now = time.Now
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Set{opts: o, ctx: ctx, cancel: cancel, helpers: map[string]*Helper{}}
 }
@@ -91,12 +98,17 @@ func (s *Set) Close() {
 	s.runs.Wait()
 }
 
+// Begun is how many runs have begun. It is a test hook, for a test that checks that
+// no helper was run; nothing else reads it.
+func (s *Set) Begun() int { return int(s.begun.Load()) }
+
 // begin counts a run in, unless the Set has closed.
 func (s *Set) begin() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.closed {
 		s.runs.Add(1)
+		s.begun.Add(1)
 	}
 	return !s.closed
 }
@@ -147,7 +159,7 @@ func (h *Helper) Key(ctx context.Context) (string, error) {
 		h.mu.Lock()
 		if h.key != "" {
 			key := h.key
-			if time.Since(h.got) >= h.set.opts.Fresh && !h.holding() {
+			if h.set.opts.Now().Sub(h.got) >= h.set.opts.Fresh && !h.holding() {
 				h.start()
 			}
 			h.mu.Unlock()
@@ -181,7 +193,7 @@ func (h *Helper) Reject(key string) {
 
 // holding says a failure is recent enough to stand. h.mu is held.
 func (h *Helper) holding() bool {
-	return h.failed != nil && time.Since(h.failedAt) < h.set.opts.Hold
+	return h.failed != nil && h.set.opts.Now().Sub(h.failedAt) < h.set.opts.Hold
 }
 
 // start begins a run unless one is going, and says when that one ends. The run isn't
@@ -213,7 +225,7 @@ func (h *Helper) start() <-chan struct{} {
 			if h.set.opts.Seen != nil {
 				h.set.opts.Seen(key)
 			}
-			h.key, h.got, h.failed = key, time.Now(), nil
+			h.key, h.got, h.failed = key, h.set.opts.Now(), nil
 		}
 		h.running = nil
 		close(done)
@@ -224,7 +236,7 @@ func (h *Helper) start() <-chan struct{} {
 // fail records why there's no new key. A key still held stays in use. h.mu is held.
 func (h *Helper) fail(err error) {
 	h.failed = fmt.Errorf("backend %s: api_key_helper %w", h.backend, err)
-	h.failedAt = time.Now()
+	h.failedAt = h.set.opts.Now()
 	if h.set.opts.Logf != nil {
 		h.set.opts.Logf("%v", h.failed)
 	}

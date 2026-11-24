@@ -32,10 +32,11 @@ type collector struct {
 	mu     sync.Mutex
 	bodies []string
 	status int
+	hit    chan struct{} // one token per request, whatever the answer
 }
 
 func newCollector(t *testing.T) *collector {
-	c := &collector{status: 200}
+	c := &collector{status: 200, hit: make(chan struct{}, 1000)}
 	c.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		c.mu.Lock()
@@ -47,6 +48,10 @@ func newCollector(t *testing.T) *collector {
 			c.bodies = append(c.bodies, string(b))
 		}
 		w.WriteHeader(c.status)
+		select {
+		case c.hit <- struct{}{}:
+		default:
+		}
 	}))
 	t.Cleanup(c.Close)
 	return c
@@ -57,6 +62,16 @@ func (c *collector) all() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return strings.Join(c.bodies, "\n")
+}
+
+// waitHit returns once the collector has been asked for something.
+func (c *collector) waitHit(t *testing.T) {
+	t.Helper()
+	select {
+	case <-c.hit:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the collector was never asked")
+	}
 }
 func (c *collector) set(status int) { c.mu.Lock(); c.status = status; c.mu.Unlock() }
 
@@ -163,14 +178,43 @@ func freshState(t *testing.T) string {
 func runTap(t *testing.T, w *world, x *Exporter, content bool, state string, ids ...string) {
 	t.Helper()
 	tap := NewTap(w.store, x, content, state, t.Logf, nil)
-	rctx, cancel := context.WithCancel(ctx)
-	go tap.Run(rctx)
+	idle := tapIdle(tap)
 	for _, id := range ids {
 		tap.Touched(event.SessionID(id))
 	}
-	time.Sleep(200 * time.Millisecond) // sleep: no event to wait on yet: no hook for the tap to say it drained
+	rctx, cancel := context.WithCancel(ctx)
+	go tap.Run(rctx)
+	waitIdle(t, idle)
 	cancel()
 	tap.Wait()
+}
+
+// tapIdle makes the tap say, on the returned channel, that it has read everything it was
+// told about. Call it before the tap runs, and touch the sessions before Run starts, so
+// that a read can't finish between two touches.
+func tapIdle(tap *Tap) <-chan struct{} {
+	ch := make(chan struct{}, 1)
+	tap.drained = func() {
+		tap.mu.Lock()
+		n := len(tap.dirty)
+		tap.mu.Unlock()
+		if n == 0 {
+			select {
+			case ch <- struct{}{}:
+			default:
+			}
+		}
+	}
+	return ch
+}
+
+func waitIdle(t *testing.T, idle <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-idle:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the tap never finished reading")
+	}
 }
 
 func newExporter(t *testing.T, o Options) *Exporter {
@@ -344,7 +388,9 @@ func TestADownCollectorNeitherBlocksNorGoesUncounted(t *testing.T) {
 	if d := time.Since(start); d > 2*time.Second {
 		t.Fatalf("20000 Emits took %v with the collector down", d)
 	}
-	time.Sleep(200 * time.Millisecond) // sleep: no event to wait on yet: no hook for the exporter to say the drop was counted
+	for deadline := time.Now().Add(5 * time.Second); x.Dropped() == 0 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
+	}
 	if x.Dropped() == 0 {
 		t.Fatal("nothing counted as dropped")
 	}
@@ -367,7 +413,7 @@ func TestACollectorThatComesBackGetsTheBacklog(t *testing.T) {
 	c.set(503)
 	x := newExporter(t, Options{Settings: Settings{OTLPEndpoint: c.url()}, Attempts: 1000})
 	x.Emit(Event{TimeMs: 1, Kind: ModelCost, Session: "s"})
-	time.Sleep(100 * time.Millisecond) // sleep: no event to wait on yet: no hook for the first failed attempt
+	c.waitHit(t) // the first attempt has failed
 	c.set(200)
 	deadline := time.Now().Add(5 * time.Second)
 	for x.Exported() == 0 && time.Now().Before(deadline) {
@@ -400,7 +446,7 @@ func TestClosingWithTheCollectorDownReturnsInTime(t *testing.T) {
 	c.set(503)
 	x := newExporter(t, Options{Settings: Settings{OTLPEndpoint: c.url()}, Attempts: 1000, Backoff: time.Hour, MaxBackoff: time.Hour})
 	x.Emit(Event{TimeMs: 1, Kind: ModelCost, Session: "s"})
-	time.Sleep(100 * time.Millisecond) // sleep: no event to wait on yet: no hook for the first failed attempt
+	c.waitHit(t) // the first attempt has failed, and the next is an hour away
 	short, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 	defer cancel()
 	start := time.Now()
@@ -420,7 +466,9 @@ func TestFilesRotateBySizeAndByDay(t *testing.T) {
 	x := newExporter(t, Options{Settings: Settings{JSONLDir: dir, JSONLRotateBytes: 100, JSONLDaily: true}, Now: func() time.Time { mu.Lock(); defer mu.Unlock(); return now }})
 	for i := range 6 {
 		x.Emit(Event{TimeMs: int64(i + 1), Kind: ModelCost, Session: "s"})
-		time.Sleep(30 * time.Millisecond) // one batch each // sleep: no event to wait on yet: one batch per emit needs a drained hook
+		for deadline := time.Now().Add(5 * time.Second); x.Exported() < uint64(i+1) && time.Now().Before(deadline); {
+			time.Sleep(time.Millisecond) // sleep: poll interval inside a deadline-bounded loop; one batch each
+		}
 	}
 	mu.Lock()
 	now = now.Add(2 * time.Hour)
@@ -454,12 +502,15 @@ func TestARestartExportsNothingTwiceAndCatchesUp(t *testing.T) {
 	run := func(first bool) {
 		x := newExporter(t, Options{Settings: Settings{JSONLDir: dir}})
 		tap := NewTap(w.store, x, false, state, t.Logf, nil)
-		rctx, cancel := context.WithCancel(ctx)
-		go tap.Run(rctx)
+		idle := tapIdle(tap)
 		if first {
 			tap.Touched("ses_b")
 		}
-		time.Sleep(150 * time.Millisecond) // sleep: no event to wait on yet: no hook for the tap to say it drained
+		rctx, cancel := context.WithCancel(ctx)
+		go tap.Run(rctx)
+		if first {
+			waitIdle(t, idle)
+		}
 		cancel()
 		tap.Wait()
 		x.Close(ctx)
@@ -494,14 +545,16 @@ func TestARestartExportsNothingTwiceAndCatchesUp(t *testing.T) {
 func TestSessionsFromBeforeTheTrailBeganAreNotBackfilled(t *testing.T) {
 	w := newWorld(t)
 	w.session(t, "ses_old", trailItems()...)
-	time.Sleep(20 * time.Millisecond) // sleep: no event to wait on yet: session must predate the trail start by file time
 	dir := t.TempDir()
 	x := newExporter(t, Options{Settings: Settings{JSONLDir: dir}})
-	tap := NewTap(w.store, x, false, filepath.Join(t.TempDir(), "state"), t.Logf, nil)
+	// The trail begins a minute from now by the tap's clock, after the session was made.
+	later := func() time.Time { return time.Now().Add(time.Minute) }
+	tap := NewTap(w.store, x, false, filepath.Join(t.TempDir(), "state"), t.Logf, later)
+	idle := tapIdle(tap)
+	tap.Touched("ses_old")
 	rctx, cancel := context.WithCancel(ctx)
 	go tap.Run(rctx)
-	tap.Touched("ses_old")
-	time.Sleep(100 * time.Millisecond) // sleep: no event to wait on yet: nothing-happened check needs a tap drained hook
+	waitIdle(t, idle) // the tap has looked at the session and decided
 	cancel()
 	tap.Wait()
 	x.Close(ctx)

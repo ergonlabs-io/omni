@@ -80,12 +80,10 @@ func TestReadOfADownloadedOrEmailedFileTaints(t *testing.T) {
 func TestReadOfAFileTheSessionFetchedTaints(t *testing.T) {
 	sr := newServiceRig(t)
 	old := put(t, sr.r.project, "before.docx", richDocx().zip(t))
-	// sleep: no event to wait on yet: the files' ctime is the filesystem's own clock and can't be set, so the order rests on its grain
-	time.Sleep(20 * time.Millisecond)
-	fetchedAt := time.Now()
+	// A file's ctime is the file system's own clock and can't be set, so the fetch is
+	// dated by that clock too: by a file made once it reads later than the old one.
+	fetchedAt := fileClockAfter(t, old)
 	sr.svc.Fetched = func(_ context.Context, mod time.Time) (bool, error) { return !mod.Before(fetchedAt), nil }
-	// sleep: no event to wait on yet: the files' ctime is the filesystem's own clock and can't be set, so the order rests on its grain
-	time.Sleep(20 * time.Millisecond)
 
 	call(t, sr.svc, sr.s, docwire.CLIRequest{Verb: "read", Files: []string{old}})
 	if got := sr.s.sources(); len(got) != 0 {
@@ -108,6 +106,33 @@ func TestReadOfAFileTheSessionFetchedTaints(t *testing.T) {
 			t.Fatalf("%s: marks %v", name, got)
 		}
 	}
+}
+
+// fileClockAfter is a time on the file system's clock later than the file's own.
+// It makes scratch files beside it until one reads later, which on a coarse clock
+// takes as long as the grain.
+func fileClockAfter(t *testing.T, path string) time.Time {
+	t.Helper()
+	ref, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := path + ".probe"
+	defer os.Remove(probe)
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
+		if err := os.WriteFile(probe, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(probe)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.ModTime().After(ref.ModTime()) {
+			return info.ModTime()
+		}
+	}
+	t.Fatal("the file system's clock never moved on")
+	return time.Time{}
 }
 
 // A file the session made, in a session that has fetched nothing, is clean.

@@ -159,7 +159,7 @@ func TestOnlyModelRequestsCount(t *testing.T) {
 // A request a route sends to a backend of its own is another account's.
 func TestARoutedRequestIsAnotherAccount(t *testing.T) {
 	backend := failingUpstream(t, http.StatusTooManyRequests, map[string]string{"Retry-After": "5"}, `{"error":"slow down"}`)
-	def := failingUpstream(t, http.StatusOK, nil, `{}`)
+	def := failingUpstream(t, http.StatusTooManyRequests, map[string]string{"Retry-After": "7"}, `{}`)
 	c := newCountingCapacity()
 	s := startCapacityProxy(t, def.String(), c, RoutingMiddleware(NewRouter(openrouterRule(backend, "sk-test"))))
 
@@ -172,9 +172,26 @@ func TestARoutedRequestIsAnotherAccount(t *testing.T) {
 	if resp.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
-	time.Sleep(50 * time.Millisecond) // anything it would have said, it has by now // sleep: no event to wait on yet: nothing-happened check on a rejected request
-	if entered, _, limited := c.counts(); entered != 0 || len(limited) != 0 {
-		t.Fatalf("a routed request counted: entered %d, limited %v", entered, limited)
+	// What capacity is told of a 429 is told in the background, so there is nothing to
+	// wait on for it not to be. A request to the default upstream, which is capacity's
+	// own account and answers 429 too, is told after the routed one's would have been;
+	// once it has been heard, the routed one's would have been heard with it.
+	sentinel, err := http.Post(s.URL()+"/v1/messages", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sentinel.Body.Close()
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		if _, _, limited := c.counts(); len(limited) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the proxy never told capacity of the default upstream's 429")
+		}
+		c.wait(t)
+	}
+	if entered, _, limited := c.counts(); entered != 1 || len(limited) != 1 {
+		t.Fatalf("a routed request counted: entered %d (only the default upstream's should), limited %v", entered, limited)
 	}
 }
 

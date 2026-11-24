@@ -3,10 +3,12 @@
 package launcher
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -178,11 +180,18 @@ func TestRun_ContextCancellationSendsSIGTERM(t *testing.T) {
 	sh := findShell(t)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	// The child says it has started before it sleeps, so the cancel can't land before it.
+	started, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer started.Close()
+	defer w.Close()
 	spec := Spec{
 		Path:   sh,
-		Args:   []string{"-c", "sleep 30"}, // does not trap SIGTERM: default disposition kills it promptly
+		Args:   []string{"-c", "echo started; sleep 30"}, // does not trap SIGTERM: default disposition kills it promptly
 		Stdin:  strings.NewReader(""),
-		Stdout: &bytes.Buffer{},
+		Stdout: w,
 	}
 
 	type runOutcome struct {
@@ -195,7 +204,19 @@ func TestRun_ContextCancellationSendsSIGTERM(t *testing.T) {
 		done <- runOutcome{res, err}
 	}()
 
-	time.Sleep(150 * time.Millisecond) // sleep: no event to wait on yet: no signal that the child has started
+	line := make(chan error, 1)
+	go func() {
+		_, err := bufio.NewReader(started).ReadString('\n')
+		line <- err
+	}()
+	select {
+	case err := <-line:
+		if err != nil {
+			t.Fatalf("the child never said it had started: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the child never started")
+	}
 	cancel()
 
 	select {

@@ -71,6 +71,24 @@ func newSet(t *testing.T, o Options) (*Set, *logged) {
 	return s, l
 }
 
+// clock is a clock the test moves.
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func newClock() *clock { return &clock{t: time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)} }
+func (c *clock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+func (c *clock) advance(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
 func quickly(t *testing.T) context.Context {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
@@ -263,7 +281,8 @@ func TestAStoppedHelperLeavesNothingRunning(t *testing.T) {
 func TestASlowRefreshHoldsUpNobodyWithAKey(t *testing.T) {
 	flag := filepath.Join(t.TempDir(), "second")
 	path, runs := script(t, "[ -e "+flag+" ] && sleep 300\necho "+secret)
-	s, _ := newSet(t, Options{Fresh: time.Millisecond, Timeout: 30 * time.Second})
+	clk := newClock()
+	s, _ := newSet(t, Options{Fresh: time.Minute, Timeout: 30 * time.Second, Now: clk.now})
 	h := s.For("b", []string{path})
 	if _, err := h.Key(quickly(t)); err != nil {
 		t.Fatal(err)
@@ -271,7 +290,7 @@ func TestASlowRefreshHoldsUpNobodyWithAKey(t *testing.T) {
 	if err := os.WriteFile(flag, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(5 * time.Millisecond) // sleep: no event to wait on yet: must outlast the helper's flag-file mtime tick
+	clk.advance(2 * time.Minute) // the key is past Fresh
 	began := time.Now()
 	for range 5 {
 		if key, err := h.Key(quickly(t)); err != nil || key != secret {
@@ -321,7 +340,8 @@ func TestANewKeyReplacesAnOldOne(t *testing.T) {
 func TestAFailedRefreshKeepsTheKey(t *testing.T) {
 	flag := filepath.Join(t.TempDir(), "second")
 	path, runs := script(t, "[ -e "+flag+" ] && exit 7\necho "+secret)
-	s, l := newSet(t, Options{Fresh: time.Millisecond, Hold: time.Hour})
+	clk := newClock()
+	s, l := newSet(t, Options{Fresh: time.Minute, Hold: time.Hour, Now: clk.now})
 	h := s.For("b", []string{path})
 	if _, err := h.Key(quickly(t)); err != nil {
 		t.Fatal(err)
@@ -329,7 +349,7 @@ func TestAFailedRefreshKeepsTheKey(t *testing.T) {
 	if err := os.WriteFile(flag, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(5 * time.Millisecond) // sleep: no event to wait on yet: must outlast the helper's flag-file mtime tick
+	clk.advance(2 * time.Minute) // the key is past Fresh
 	deadline := time.Now().Add(wait)
 	for !strings.Contains(l.String(), "exit status 7") {
 		if time.Now().After(deadline) {
@@ -414,7 +434,8 @@ func TestSessionsShareOneRun(t *testing.T) {
 
 func TestAFailureStands(t *testing.T) {
 	path, runs := script(t, "exit 1")
-	s, _ := newSet(t, Options{Hold: 200 * time.Millisecond})
+	clk := newClock()
+	s, _ := newSet(t, Options{Hold: 200 * time.Millisecond, Now: clk.now})
 	h := s.For("b", []string{path})
 	for range 5 {
 		if _, err := h.Key(quickly(t)); err == nil {
@@ -424,7 +445,7 @@ func TestAFailureStands(t *testing.T) {
 	if n := runsOf(t, runs); n != 1 {
 		t.Fatalf("%d runs", n)
 	}
-	time.Sleep(250 * time.Millisecond) // sleep: no event to wait on yet: the helper's failure backoff has to elapse
+	clk.advance(250 * time.Millisecond) // the hold has run out
 	if _, err := h.Key(quickly(t)); err == nil {
 		t.Fatal("no error")
 	}
@@ -456,7 +477,8 @@ func TestARefusedKeyIsReplaced(t *testing.T) {
 // server may have been the one that was wrong.
 func TestTheSameKeyAfterARefusal(t *testing.T) {
 	path, _ := script(t, "echo "+secret)
-	s, _ := newSet(t, Options{Hold: 50 * time.Millisecond})
+	clk := newClock()
+	s, _ := newSet(t, Options{Hold: 50 * time.Millisecond, Now: clk.now})
 	h := s.For("b", []string{path})
 	if _, err := h.Key(quickly(t)); err != nil {
 		t.Fatal(err)
@@ -466,7 +488,7 @@ func TestTheSameKeyAfterARefusal(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "just refused") || strings.Contains(err.Error(), secret) {
 		t.Fatalf("%v", err)
 	}
-	time.Sleep(60 * time.Millisecond) // sleep: no event to wait on yet: the helper's reject backoff has to elapse
+	clk.advance(60 * time.Millisecond) // the hold has run out
 	if key, err := h.Key(quickly(t)); err != nil || key != secret {
 		t.Fatalf("%q %v", key, err)
 	}

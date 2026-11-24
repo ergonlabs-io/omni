@@ -41,6 +41,10 @@ type Tap struct {
 	flushed time.Time
 	done    chan struct{}
 
+	// drained is a test hook: called after each read that a touch asked for, with
+	// the state saved. Nil outside tests.
+	drained func()
+
 	// SweepEvery is how often every session in the store is looked at, for the ones
 	// whose writer never told the daemon: a wrapped agent a person runs in a terminal.
 	// Zero means a minute.
@@ -126,6 +130,9 @@ func (t *Tap) Run(ctx context.Context) {
 			}
 			t.drain(ctx)
 			t.save(false)
+			if t.drained != nil {
+				t.drained()
+			}
 		}
 	}
 }

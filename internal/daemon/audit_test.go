@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -49,9 +48,7 @@ func TestAuditStreamsASessionsLogToTheConfiguredDirectory(t *testing.T) {
 	l.Close()
 	lease.Release()
 	hook("ses_1")
-	// sleep: no event to wait on yet: the tap loses a touch if stop lands first (its kick path reads with the cancelled ctx), and it has no "read" hook
-	time.Sleep(300 * time.Millisecond)
-	stop() // flushes
+	stop() // reads what was touched, then flushes
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("files %v, %v", entries, err)

@@ -647,8 +647,17 @@ var installMu sync.Mutex
 // installPause runs between Install's checks and its write. Only a test sets it.
 var installPause func(version int64)
 
+// installBlocked runs when an Install finds another one holding installMu, just
+// before it waits. Only a test sets it.
+var installBlocked func()
+
 func lockCache(cache string) (func(), error) {
-	installMu.Lock()
+	if !installMu.TryLock() {
+		if installBlocked != nil {
+			installBlocked()
+		}
+		installMu.Lock()
+	}
 	if err := os.MkdirAll(cache, 0o700); err != nil {
 		installMu.Unlock()
 		return nil, err

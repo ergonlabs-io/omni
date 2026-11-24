@@ -155,13 +155,32 @@ func TestAProcessThatHasGoneIsNotThere(t *testing.T) {
 	}
 	pid := cmd.Process.Pid
 	// Not waited for yet, or waited for: neither counts as a process.
-	time.Sleep(100 * time.Millisecond) // sleep: no event to wait on yet: the child must have exited and be a zombie
+	waitZombie(t, pid)
 	if _, err := Get(pid); err == nil {
 		t.Error("a zombie counted")
 	}
 	cmd.Wait()
 	if _, err := Get(pid); err == nil {
 		t.Error("a process that has gone was found")
+	}
+}
+
+// waitZombie returns once ps says the process has exited and is waiting to be waited for.
+func waitZombie(t *testing.T, pid int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+		if err != nil {
+			t.Fatalf("ps: %v", err)
+		}
+		if strings.HasPrefix(strings.TrimSpace(string(out)), "Z") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("process %d never became a zombie: %q", pid, out)
+		}
+		time.Sleep(2 * time.Millisecond) // sleep: poll interval inside a deadline-bounded loop
 	}
 }
 

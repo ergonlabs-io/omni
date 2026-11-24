@@ -28,6 +28,9 @@ var budgetWait = 2 * time.Minute
 type budget struct {
 	total int64
 	sem   *semaphore.Weighted
+	// queued is a test hook: called when a call has found its bytes taken, just
+	// before it waits in line for them. Nil outside tests.
+	queued func()
 }
 
 func newBudget(total int64) *budget {
@@ -41,6 +44,9 @@ func (b *budget) reserve(ctx context.Context, n int64) (func(), error) {
 	n = min(max(n, 1), b.total)
 	if b.sem.TryAcquire(n) {
 		return func() { b.sem.Release(n) }, nil
+	}
+	if b.queued != nil {
+		b.queued()
 	}
 	wait, cancel := context.WithTimeout(ctx, budgetWait)
 	defer cancel()

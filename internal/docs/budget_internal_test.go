@@ -47,6 +47,8 @@ func TestTheBudgetIsFirstComeFirstServed(t *testing.T) {
 	ctx := context.Background()
 	held, _ := b.reserve(ctx, 3<<20)
 	order := make(chan string, 2)
+	queued := make(chan struct{}, 2)
+	b.queued = func() { queued <- struct{}{} }
 	go func() {
 		r, err := b.reserve(ctx, 4<<20)
 		if err == nil {
@@ -70,8 +72,19 @@ func TestTheBudgetIsFirstComeFirstServed(t *testing.T) {
 			r()
 		}
 	}()
-	// sleep: no event to wait on yet: the small call's reserve has no hook to say it queued behind the large one
-	time.Sleep(100 * time.Millisecond)
+	// Its megabyte is free, so unless it waits behind the large call it is served now.
+	select {
+	case <-queued: // the large call, which queued before the loop above saw it
+	case <-time.After(5 * time.Second):
+		t.Fatal("no call queued")
+	}
+	select {
+	case <-queued:
+	case first := <-order:
+		t.Fatalf("%s went without waiting its turn", first)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the small call never queued")
+	}
 	held()
 	if first := <-order; first != "large" {
 		t.Fatalf("%s went first", first)
