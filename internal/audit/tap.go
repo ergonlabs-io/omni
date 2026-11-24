@@ -119,6 +119,11 @@ func (t *Tap) Run(ctx context.Context) {
 			t.save(true)
 			return
 		case <-t.kick:
+			if ctx.Err() != nil {
+				// The stop came with the touch: the read below the Done case takes
+				// it, with a context that isn't cancelled. Reading here would lose it.
+				continue
+			}
 			t.drain(ctx)
 			t.save(false)
 		}

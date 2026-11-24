@@ -518,3 +518,24 @@ func TestADirectoryThatCantBeUsedIsReportedAtStart(t *testing.T) {
 		t.Error("a directory under a file was accepted")
 	}
 }
+
+// A touch that arrives with the stop is read, not lost. Both are ready when Run starts,
+// and select takes either first, so this runs it many times: with the touch read under
+// the stopped context, which fails every read, about half the runs export nothing.
+func TestATouchThatArrivesWithTheStopIsStillRead(t *testing.T) {
+	w := newWorld(t)
+	w.session(t, "ses_b", trailItems()...)
+	for i := range 40 {
+		dir := t.TempDir()
+		x := newExporter(t, Options{Settings: Settings{JSONLDir: dir}})
+		tap := NewTap(w.store, x, false, freshState(t), t.Logf, nil)
+		tap.Touched("ses_b")
+		stopped, cancel := context.WithCancel(ctx)
+		cancel()
+		tap.Run(stopped)
+		x.Close(ctx)
+		if text, _ := readFiles(t, dir); text == "" {
+			t.Fatalf("run %d: a touch that came with the stop was never read", i)
+		}
+	}
+}
