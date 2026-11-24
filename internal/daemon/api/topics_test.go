@@ -92,6 +92,14 @@ func TestLocalContractSubscriptionChangeNoticeAndStaleAnswer(t *testing.T) {
 // subscription is marked busy, so the service's own loop doesn't deliver it too.
 func (svc *topicService) flushAtForTest(t *testing.T, now time.Time) {
 	t.Helper()
+	// Something is due once the queue has caught up, which is all there is to wait for.
+	pollUntil(5*time.Second, func() bool { return svc.drainDueForTest(t, now) > 0 })
+}
+
+// drainDueForTest is one pass of flushAtForTest, for a caller that wants whatever is
+// due now and has no reason to think anything is: it says how many it delivered.
+func (svc *topicService) drainDueForTest(t *testing.T, now time.Time) int {
+	t.Helper()
 	projects, err := svc.store.SubscriptionProjects()
 	if err != nil {
 		t.Fatal(err)
@@ -101,33 +109,31 @@ func (svc *topicService) flushAtForTest(t *testing.T, now time.Time) {
 		defer svc.mu.Unlock()
 		return svc.busy[key]
 	}
+	delivered := 0
 	for _, p := range projects {
-		var pending []artifacts.Notification
-		pollUntil(5*time.Second, func() bool {
-			for {
-				got, _, err := svc.store.DueNotifications(context.Background(), p, now, busy)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if len(got) == 0 {
-					break
-				}
-				pending = append(pending, got...)
-				// Deliver now, so the subscription's next entry (another sender's)
-				// is claimed in order on the next round.
-				for _, n := range got {
-					svc.mu.Lock()
-					svc.busy[n.Subscription] = true
-					svc.mu.Unlock()
-					svc.deliverOne(context.Background(), p, n)
-					svc.mu.Lock()
-					delete(svc.busy, n.Subscription)
-					svc.mu.Unlock()
-				}
+		for {
+			got, _, err := svc.store.DueNotifications(context.Background(), p, now, busy)
+			if err != nil {
+				t.Fatal(err)
 			}
-			return len(pending) > 0
-		})
+			if len(got) == 0 {
+				break
+			}
+			delivered += len(got)
+			// Deliver now, so the subscription's next entry (another sender's)
+			// is claimed in order on the next round.
+			for _, n := range got {
+				svc.mu.Lock()
+				svc.busy[n.Subscription] = true
+				svc.mu.Unlock()
+				svc.deliverOne(context.Background(), p, n)
+				svc.mu.Lock()
+				delete(svc.busy, n.Subscription)
+				svc.mu.Unlock()
+			}
+		}
 	}
+	return delivered
 }
 
 func TestTopicFanoutIsolatedGrantRefusalAndCoalescing(t *testing.T) {

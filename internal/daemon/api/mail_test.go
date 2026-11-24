@@ -353,7 +353,7 @@ func TestAStrangersMessageStartsNoRun(t *testing.T) {
 	if !posted.Waiting {
 		t.Fatalf("%+v", posted)
 	}
-	time.Sleep(50 * time.Millisecond)
+	// A run starts inside Post, before it returns, so there is nothing to wait for.
 	if s.isRunning(stranger.Meta.ID) {
 		t.Fatal("the message started a run")
 	}
@@ -401,8 +401,8 @@ func TestAStrangersMessageWhileSettlingStartsNoRun(t *testing.T) {
 		t.Fatalf("%+v", posted)
 	}
 	close(release)
-	waitFor(t, func() bool { return !h.srv.isRunning(target.ID) })
-	time.Sleep(50 * time.Millisecond)
+	// Idle is the lease coming free, which is after a run has decided against another.
+	waitIdle(t, h, target.ID)
 	select {
 	case <-f.started:
 		t.Fatal("the message started a run")

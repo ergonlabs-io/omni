@@ -228,7 +228,8 @@ func TestFramesGoToTheWatcherAndNowhereElse(t *testing.T) {
 	}
 
 	// Nothing of it reaches another client's subscription, the daemon's log or disk.
-	time.Sleep(200 * time.Millisecond)
+	// Anything for the other client went out ahead of this reply on its connection.
+	rpc[SessionResult](t, other, "session.get", SessionRef{SessionID: s.ID})
 	for len(other.Notifications()) > 0 {
 		if n := <-other.Notifications(); bytes.Contains(n.Params, []byte("frame-pixels")) || strings.HasPrefix(n.Method, "browser.") {
 			t.Errorf("another client got %s", n.Method)

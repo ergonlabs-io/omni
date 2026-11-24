@@ -708,7 +708,7 @@ func TestABrowserQuestionExpiresWithItsPlanAcrossASleep(t *testing.T) {
 	req := b.asked(c, a.id)
 	// Nothing expires while the plan is good, however long the wait in real time.
 	b.f.advance(13 * time.Minute)
-	time.Sleep(1500 * time.Millisecond)
+	time.Sleep(1500 * time.Millisecond) // sleep: no event to wait on yet: the plan-expiry timer in internal/mcp has no hook for "looked at the clock and kept the plan"
 	stillWaiting(t, c, a.id)
 
 	b.f.advance(20 * time.Minute)

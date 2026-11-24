@@ -609,7 +609,7 @@ func TestADeadWritersSocketIsClearedOnlyWithTheLease(t *testing.T) {
 	defer lease.Release()
 	defer log.Close()
 	stale(WriterSocket(dir, "held"))
-	time.Sleep(50 * time.Millisecond)
+	h.srv.hub.sweep(context.Background()) // one that began after the socket did
 	if gone("held") {
 		t.Fatal("removed the socket of a session whose lease is held")
 	}

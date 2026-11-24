@@ -323,7 +323,7 @@ func TestAConnectionThatNeverSaysHelloIsDropped(t *testing.T) {
 
 	// One that did stays, past the same timeout.
 	c := h.client("cli")
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(200 * time.Millisecond) // sleep: the connection must outlive the 50 ms hello timeout under test
 	h.session(c, "s")
 }
 
@@ -502,7 +502,6 @@ func TestACancelledCallerDoesntFailTheOthersWaitingOnAnOpen(t *testing.T) {
 		return hub.sessions[s.ID] != nil && hub.sessions[s.ID].refs == 2
 	})
 	cancel()
-	time.Sleep(20 * time.Millisecond)
 	close(store.release)
 	if err := <-waiter; err != nil {
 		t.Fatalf("the caller waiting on the open got %v", err)

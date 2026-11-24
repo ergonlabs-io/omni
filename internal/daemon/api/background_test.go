@@ -180,7 +180,7 @@ func TestAQuietMessageStartsNoRun(t *testing.T) {
 	if got := messagesOn(history(t, h, s.ID)); len(got) != 1 || !got[0].Quiet {
 		t.Fatalf("%+v", got)
 	}
-	time.Sleep(20 * time.Millisecond)
+	// A run starts inside Post, before it returns, so there is nothing to wait for.
 	if h.srv.isRunning(s.ID) {
 		t.Fatal("a quiet message started a run")
 	}

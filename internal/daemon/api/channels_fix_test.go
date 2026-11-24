@@ -156,7 +156,23 @@ func TestAChannelLabelIsOnlyForChannelNotifies(t *testing.T) {
 	if got := inbound("r1"); got.Metadata.Channel != "" || got.Text() != "from far" {
 		t.Fatalf("an unjoined channel kept its label: %+v", got)
 	}
-	// Once the producer joins web on that device, a notify from there keeps it.
+	// Once the producer joins web on that device, a notify from there keeps it. The
+	// device answers the join, or the join waits out the relay's whole time limit.
+	remote.onSend = func() {
+		go func() {
+			receipt := inbox.Remote{From: inbox.RemoteSession{Session: "questioner"}, To: inbox.RemoteSession{Session: string(producer.Meta.ID)},
+				Envelope:     inbox.New("subscription-join-there", "", inbox.Metadata{Type: inbox.Subscribe, Topic: "orders", ReplyTo: "join-there"}),
+				Subscription: &inbox.SubscriptionReceipt{Topic: "orders", Paths: []string{}}}
+			body, err := receipt.Marshal()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if _, err := h.srv.TakeRemote(ctx, RemoteInbound{Peer: "broad", PeerKey: "key-broad", Body: body}); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
 	if _, err := producer.Mail.Post(ctx, "broad/questioner", joinEnvelope("join-there", "web", "orders")); err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +221,6 @@ func TestRemoteJoinPastTheGeneralLimitsIsRefusedWithAReceipt(t *testing.T) {
 	remote.onSend = func() {
 		once.Do(func() {
 			go func() {
-				time.Sleep(20 * time.Millisecond)
 				receipt := inbox.Remote{From: inbox.RemoteSession{Session: "questioner"}, To: inbox.RemoteSession{Session: string(local.Meta.ID)},
 					Envelope:     inbox.New("subscription-mine", "", inbox.Metadata{Type: inbox.Subscribe, Topic: "orders", ReplyTo: "mine"}),
 					Subscription: &inbox.SubscriptionReceipt{Topic: "orders", Paths: []string{}, Refused: inbox.ReceiptTooMany}}

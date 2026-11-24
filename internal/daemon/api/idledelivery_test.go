@@ -35,7 +35,7 @@ func TestWaitingMessageIsAnnouncedOnTheWrappedLogByDefault(t *testing.T) {
 		}
 		return false
 	})
-	time.Sleep(100 * time.Millisecond) // several polls later, still one
+	time.Sleep(100 * time.Millisecond) // sleep: no event to wait on yet: nudge.Follow polls on its own 20 ms ticker and exposes no poll hook; several ticks must pass
 	count := 0
 	entries, err := w.host.Read(context.Background(), 1, 100)
 	if err != nil {

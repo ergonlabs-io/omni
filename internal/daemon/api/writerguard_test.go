@@ -16,7 +16,6 @@ import (
 	"sync"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 )
@@ -741,7 +740,9 @@ func TestAnUnverifiedWriterIsntStuck(t *testing.T) {
 		t.Fatalf("not shown as unverified: %+v", s)
 	}
 	// Many more sweeps than make a writer stuck.
-	time.Sleep(20 * 5 * time.Millisecond * time.Duration(h.srv.hub.stuckProbes))
+	for range h.srv.hub.stuckProbes {
+		h.srv.hub.sweep(context.Background())
+	}
 	s = rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: "other"}).Session
 	if s.StuckWriter != nil || s.UnverifiedWriter == nil {
 		t.Fatalf("after sweeps: %+v", s)

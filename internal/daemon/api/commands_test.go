@@ -211,9 +211,13 @@ func TestCommandsDontHoldBackEvents(t *testing.T) {
 func TestACommandOnlyNeedsRoom(t *testing.T) {
 	_, n, root := treeWithTasks(t, 8, func(l *TreeLimits) { l.MaxWall = time.Nanosecond })
 	background(t, n, root, "c1", event.WakeOnEvent)
-	time.Sleep(2 * time.Millisecond)
+	// A nanosecond of wall time is up as soon as the clock moves on.
 	var over *loop.LimitError
-	if err := root.Nest.AdmitEvent(context.Background()); !errors.As(err, &over) || over.Limit != "time" {
+	var err error
+	if !pollUntil(testTimeout, func() bool {
+		err = root.Nest.AdmitEvent(context.Background())
+		return errors.As(err, &over)
+	}) || over.Limit != "time" {
 		t.Fatalf("admit = %v", err)
 	}
 	if task, refused := startCommand(t, root, "first"); task == "" {

@@ -88,7 +88,7 @@ func TestChannelNotifyIsCheckedPerRecipient(t *testing.T) {
 			t.Fatalf("remote copy: %+v", m)
 		}
 	}
-	time.Sleep(50 * time.Millisecond)
+	// Who was queued is settled in Post's result above, and second isn't among them.
 	if got := topicMessages(t, second); len(got) != 0 {
 		t.Fatalf("refused subscriber got mail: %+v", got)
 	}
@@ -165,7 +165,8 @@ func TestChannelTopicsDoNotCross(t *testing.T) {
 		text string
 	}{{web, "for web"}, {mobile, "for mobile"}, {plain, "for no channel"}} {
 		got := waitTopicMessages(t, want.s, 1)
-		time.Sleep(30 * time.Millisecond)
+		// Whatever else is due goes now, so a copy that crossed channels is here to see.
+		h.srv.topics.drainDueForTest(t, time.Now().Add(time.Minute))
 		got = topicMessages(t, want.s)
 		if len(got) != 1 || got[0].Text() != want.text {
 			t.Fatalf("%s got %+v", want.text, got)

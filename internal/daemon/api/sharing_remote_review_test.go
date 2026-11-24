@@ -115,7 +115,8 @@ func TestADeviceWithNothingSharedIsToldNothing(t *testing.T) {
 			}
 		}
 	})
-	time.Sleep(200 * time.Millisecond)
+	// Whatever was on its way to the device is ahead of this reply on its connection.
+	d.listed()
 	for _, note := range d.drain() {
 		t.Errorf("a device with nothing shared was told: %s", note)
 	}
@@ -153,7 +154,8 @@ func TestScopedWatchersArentToldWhoElseCameOrWent(t *testing.T) {
 	waitFor(t, ownerSees(1))
 	named.Close()
 	waitFor(t, ownerSees(0))
-	time.Sleep(200 * time.Millisecond)
+	// Whatever was on its way to the device is ahead of this reply on its connection.
+	d.listed()
 	for _, note := range d.drain() {
 		t.Errorf("the device heard someone else come or go: %s", note)
 	}
