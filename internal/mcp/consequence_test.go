@@ -49,6 +49,11 @@ func newCheckout(t *testing.T) *checkout {
 	s.other = httptest.NewServer(http.HandlerFunc(record))
 	s.main = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
+		if name, ok := strings.CutPrefix(r.URL.Path, "/ping/"); ok {
+			s.ping(name)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		switch r.URL.Path {
 		case "/checkout":
 			io.WriteString(w, page(checkoutTitle, `<main><h1>Place order</h1><form action="`+s.other.URL+`/hit" method="post">
@@ -190,14 +195,13 @@ func TestAStopForgetsEveryStepJudgedBeforeIt(t *testing.T) {
 	if !strings.Contains(out, "wasn't approved as it stands") {
 		t.Fatalf("a step judged before the stop was taken after it: %s", out)
 	}
-	// sleep: no event to wait on yet: a request that must never happen has no event to wait on
-	time.Sleep(300 * time.Millisecond)
-	if hits := site.hits(); len(hits) != 0 {
-		t.Fatalf("reached a site: %v", hits)
-	}
 	// The browser's refusal comes back as any failed step does, which is what it says.
 	if s := l.steps(); s[len(s)-1].Outcome != event.StepFailed || !strings.HasPrefix(s[len(s)-1].Text, "Tried to pay") {
 		t.Errorf("activity: %+v", s[len(s)-1])
+	}
+	l.passedBy(t, site, "stop-settled")
+	if hits := site.hits(); len(hits) != 0 {
+		t.Fatalf("reached a site: %v", hits)
 	}
 }
 

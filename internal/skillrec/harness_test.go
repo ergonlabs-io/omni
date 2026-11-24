@@ -328,7 +328,7 @@ func (p *person) back() {
 func (p *person) scroll(dy int) {
 	p.t.Helper()
 	p.input(map[string]any{"type": "wheel", "x": 400, "y": 400, "dx": 0, "dy": dy})
-	// sleep: no event to wait on yet: the page's scroll handling has no event to wait on
+	// sleep: the recorder's status has no scroll count, and adding one is a change to the pinned browser server (a re-pin); the page's scroll handling has no other event
 	time.Sleep(300 * time.Millisecond)
 	p.settle()
 }
@@ -379,4 +379,18 @@ func traceFiles(t *testing.T, dir string) map[string]string {
 		}
 	}
 	return out
+}
+
+// pollUntil waits, up to a deadline, for cond: for a page's own work that nothing
+// but the page's signal to the site marks as done.
+func pollUntil(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		// sleep: poll interval of a deadline-bounded poll; there is no event to wait on
+		time.Sleep(10 * time.Millisecond)
+	}
 }

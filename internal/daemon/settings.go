@@ -77,9 +77,15 @@ var _ api.Settings = (*Settings)(nil)
 // NewSettings returns the settings of an omni home.
 func NewSettings(home string, r *Readiness) *Settings {
 	self, _ := os.Executable()
+	fresh := agentFreshFor
+	// Test hook: a test that drives a serve child can't move its clock, so it sets
+	// this to make every ask run the status commands afresh. Unset in real use.
+	if v, err := time.ParseDuration(os.Getenv(agentFreshEnv)); err == nil && v >= 0 {
+		fresh = v
+	}
 	return &Settings{
 		Home: home, Readiness: r, budget: dataCountBudget, Self: self,
-		Probe: &AgentProbe{Home: home, Timeout: agentProbeTimeout, Fresh: agentFreshFor},
+		Probe: &AgentProbe{Home: home, Timeout: agentProbeTimeout, Fresh: fresh},
 	}
 }
 

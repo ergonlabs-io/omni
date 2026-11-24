@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 const (
@@ -119,7 +120,11 @@ const (
 
 // signin is a mock sign-in, identifier first: an email page with no password field,
 // then a password page, then six one-character code boxes with no label, then home.
-type signin struct{ broker }
+type signin struct {
+	broker
+	// digits counts the code boxes the page has taken a digit into and moved on from.
+	digits atomic.Int64
+}
 
 func (s *signin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
@@ -136,6 +141,9 @@ func (s *signin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
+	case "/signin/digit":
+		s.digits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
 	case "/signin":
 		s.page(w, "Sign in", `<main><h1>Sign in</h1><form method="get" action="/signin/password"><label>Email <input type="email" name="email"></label> <button>Continue</button></form></main>`)
 	case "/signin/password":
@@ -143,7 +151,7 @@ func (s *signin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/signin/code":
 		boxes := strings.Repeat(`<input maxlength="1" inputmode="numeric" style="width:2em">`, 6)
 		s.page(w, "Check", `<main><h1>Check your phone</h1><form method="post" action="/signin/code"><div class="code">`+boxes+`</div> <button>Verify</button></form>
-<script>document.querySelectorAll('.code input').forEach(function(b){b.addEventListener('input',function(){if(b.value&&b.nextElementSibling)b.nextElementSibling.focus()})})</script></main>`)
+<script>document.querySelectorAll('.code input').forEach(function(b){b.addEventListener('input',function(){if(b.value&&b.nextElementSibling)b.nextElementSibling.focus();if(b.value)fetch('/signin/digit')})})</script></main>`)
 	case "/stepup":
 		// Two fields, so no identifier-first page; a password field appears on the same
 		// page after Next.

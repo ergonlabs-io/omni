@@ -336,20 +336,25 @@ func (wrapped) Confine(cmd Command) (Command, error) {
 	return cmd, nil
 }
 
-// The leader has no handler here, as a sandbox's wrapper has none.
+// The leader has no handler here, as a sandbox's wrapper has none. The command ends
+// at the signal, so the task's end says whether the wrapper was left out of it: a
+// wrapper that had the signal would have died of it, and the task with it.
 func TestASignalLeavesASandboxsWrapperAlone(t *testing.T) {
 	b := newBash(t)
 	env, _ := newEnv(t)
 	env.Sandbox = wrapped{}
-	id := background(t, b, env, `(trap 'echo got usr1' USR1; echo ready; while :; do sleep 0.05; done) & wait`, "")
+	id := background(t, b, env, `(trap 'echo got usr1; exit 0' USR1; echo ready; while :; do sleep 0.05; done) & wait`, "")
 	outputOf(t, b, id, "ready\n")
 	if _, res := talkTo(t, b, env, bashInput{Task: id, Signal: "USR1"}); res.IsError {
 		t.Fatalf("%s", res.Output)
 	}
 	outputOf(t, b, id, "got usr1\n")
-	time.Sleep(100 * time.Millisecond) // sleep: no event to wait on yet: nothing-happened check after a signal
-	if status, _ := b.Processes.Status(id); status.State != event.TaskRunning {
-		t.Fatalf("%+v", status)
+	eventually(t, "the task to end", func() bool {
+		status, _ := b.Processes.Status(id)
+		return status.State != event.TaskRunning
+	})
+	if status, _ := b.Processes.Status(id); status.State != event.TaskCompleted || status.ExitCode == nil || *status.ExitCode != 0 || status.Signal != "" {
+		t.Fatalf("the task didn't end by itself, cleanly: %+v", status)
 	}
 }
 

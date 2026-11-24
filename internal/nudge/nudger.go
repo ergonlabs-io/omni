@@ -60,6 +60,12 @@ type Config struct {
 	// Now reads the clock, and Wait waits for d or ctx. Both are for tests.
 	Now  func() time.Time
 	Wait func(ctx context.Context, d time.Duration) bool
+	// Polled is called as each Poll ends, for tests that wait on a poll in place of a
+	// pause. Nil is none.
+	Polled func()
+	// Confirmed is called as each check that a prompt followed a nudge ends, whatever it
+	// found, for tests that wait on one in place of a pause. Nil is none.
+	Confirmed func()
 }
 
 // Nudger tells the owner about waiting messages and, if asked to, nudges the agent.
@@ -102,6 +108,9 @@ func New(cfg Config) *Nudger {
 // with the person away, one nudge goes for all of them. An error is a log that
 // failed, and costs nothing else.
 func (n *Nudger) Poll(ctx context.Context, waiting []event.ItemID) error {
+	if n.cfg.Polled != nil {
+		defer n.cfg.Polled()
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if len(waiting) == 0 {
@@ -195,6 +204,9 @@ func (n *Nudger) skip(ctx context.Context, waiting []event.ItemID, reason string
 // confirm checks that a prompt followed the nudge. None means it landed somewhere
 // else, so the owner is told and no second one is typed.
 func (n *Nudger) confirm(ctx context.Context, submits uint64) {
+	if n.cfg.Confirmed != nil {
+		defer n.cfg.Confirmed()
+	}
 	if !n.cfg.Wait(ctx, AnswerWithin) {
 		return
 	}

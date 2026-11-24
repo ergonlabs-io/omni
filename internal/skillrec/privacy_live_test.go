@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 // A mock sign-in's email, password and code appear in no trace, capture or error: the
@@ -27,14 +26,14 @@ func TestRecordKeepsTheSigninOut(t *testing.T) {
 	p.typeInto("textbox", "Password", plantedPassword)
 	p.click("button", "Sign in")
 	x, y := p.where("heading", "Check your phone")
-	_, _ = x, y
-	// The first box, then a digit a box: the page moves the focus on.
-	bx, by := p.firstBox()
-	p.clickAt(bx, by)
-	for _, d := range plantedOTP {
+	// The first box, which no locator names, is what Tab reaches from the heading;
+	// then a digit a box: the page moves the focus on.
+	p.clickAt(x, y)
+	p.input(map[string]any{"type": "keydown", "key": "Tab"}, map[string]any{"type": "keyup", "key": "Tab"})
+	for i, d := range plantedOTP {
 		p.keys(string(d))
-		// sleep: no event to wait on yet: the page moves focus a box per digit with no event to wait on
-		time.Sleep(60 * time.Millisecond)
+		// The page says it has moved on, so the next digit goes to the next box.
+		pollUntil(t, "the page to take the digit and move on", func() bool { return s.digits.Load() > int64(i) })
 	}
 	p.input(map[string]any{"type": "keydown", "key": "Tab"}, map[string]any{"type": "keyup", "key": "Tab"})
 	p.settle()
@@ -75,21 +74,6 @@ func TestRecordKeepsTheSigninOut(t *testing.T) {
 	if len(lits) != 0 {
 		t.Fatalf("literals kept from a sign-in: %v", lits)
 	}
-}
-
-// firstBox is the first of the split code boxes, which no locator names.
-func (p *person) firstBox() (int, int) {
-	p.t.Helper()
-	var at struct {
-		X, Y int
-	}
-	raw := p.do(map[string]any{"op": "record", "do": "locate", "locator": map[string]any{"role": "heading", "name": "Check your phone"}})
-	_ = raw
-	// The boxes sit under the heading, from the page's left margin.
-	hx, hy := p.where("heading", "Check your phone")
-	_ = hx
-	at.X, at.Y = 16+14, hy+34
-	return at.X, at.Y
 }
 
 // An account number in a row no step touches is in no keyframe that is sent: not as

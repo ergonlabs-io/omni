@@ -781,11 +781,23 @@ func TestACoveredButtonFailsFast(t *testing.T) {
 	if !strings.Contains(out, "wasn't clicked") {
 		t.Errorf("click: %s", out)
 	}
-	// sleep: no event to wait on yet: a request that must never happen has no event to wait on
-	time.Sleep(300 * time.Millisecond)
+	l.passedBy(t, site, "covered-button-settled")
 	if hits := site.hits(); len(hits) != 0 {
 		t.Errorf("reached the site: %v", hits)
 	}
+}
+
+// passedBy has the browser ask the site for name, and waits for the site to hear it.
+// Whatever the page sent for an earlier step went from the same browser before this,
+// so a site that has heard this and no earlier request is one that won't hear it. A
+// 204 leaves the page where it is.
+func (l *live) passedBy(t *testing.T, site interface {
+	url(string) string
+	await(*testing.T, string)
+}, name string) {
+	t.Helper()
+	l.text("browser_navigate", map[string]any{"url": site.url("/ping/" + name)})
+	site.await(t, name)
 }
 
 func TestTheBrowserReachesOnlyThisComputer(t *testing.T) {

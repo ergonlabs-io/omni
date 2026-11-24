@@ -233,6 +233,9 @@ func (h *headlessHome) liveOn(t *testing.T, c *api.Client, id event.SessionID) s
 // none of it.
 func TestAWrappedSessionThatCantStartSaysWhatToRun(t *testing.T) {
 	h := newHeadlessHome(t)
+	// The serve child asks the agents afresh on every ask, rather than keep an
+	// answer for a couple of seconds, so a change to them shows at once.
+	t.Setenv("OMNI_TEST_AGENT_FRESH_FOR", "0s")
 	startServe(t, h.home)
 	c := dialDaemon(t, h.home)
 	link(t, c, "claude")
@@ -240,8 +243,6 @@ func TestAWrappedSessionThatCantStartSaysWhatToRun(t *testing.T) {
 	if err := os.WriteFile(h.signedOut, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// sleep: no event to wait on yet: the serve child keeps agent status for agentFreshFor (2 s) with no seam across the process
-	time.Sleep(2500 * time.Millisecond)
 	_, err := create(c, api.CreateSessionParams{ClientMsgID: "c1", Agent: "claude", Path: h.work})
 	if err == nil || !strings.Contains(err.Error(), "run claude auth login in a terminal") {
 		t.Fatalf("signed out: %v", err)
@@ -253,8 +254,6 @@ func TestAWrappedSessionThatCantStartSaysWhatToRun(t *testing.T) {
 	conf, _ := os.ReadFile(filepath.Join(h.home, "omni.conf"))
 	missing := strings.Replace(string(conf), "[agents.claude]\nbinary = ", "[agents.claude]\nbinary = \"/nonexistent/claude\"\n#", 1)
 	os.WriteFile(filepath.Join(h.home, "omni.conf"), []byte(missing), 0o600)
-	// sleep: no event to wait on yet: same agentFreshFor status cache in the serve child
-	time.Sleep(2500 * time.Millisecond)
 	_, err = create(c, api.CreateSessionParams{ClientMsgID: "c2", Agent: "claude", Path: h.work})
 	if err == nil || !strings.Contains(err.Error(), "isn't installed") || !strings.Contains(err.Error(), "claude auth login") {
 		t.Fatalf("missing: %v", err)
@@ -288,7 +287,7 @@ func TestARestartSpendsNothingOnAWrappedSession(t *testing.T) {
 	waitUntil(t, "the daemon to go", func() bool { return !daemon.Ready(h.home) })
 	startServe(t, h.home)
 	c = dialDaemon(t, h.home)
-	// sleep: no event to wait on yet: a restart that must spend nothing has no event to wait on after it
+	// sleep: no event to wait on yet: the new daemon's first sweep re-adopts the launch process in the serve child, and nothing outside it shows that pass is done
 	time.Sleep(500 * time.Millisecond)
 	if state := h.liveOn(t, c, s.ID); state != api.StateIdle {
 		t.Fatalf("after a restart the session is %q", state)

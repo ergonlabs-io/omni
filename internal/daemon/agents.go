@@ -25,6 +25,8 @@ const (
 	// agentFreshFor is how long one answer stands. A client asks on every window
 	// focus, and each ask starts two programs per agent.
 	agentFreshFor = 2 * time.Second
+	// agentFreshEnv names the test hook that overrides agentFreshFor in a serve child.
+	agentFreshEnv = "OMNI_TEST_AGENT_FRESH_FOR"
 	// agentOutputLimit is more than a status command prints.
 	agentOutputLimit = 64 << 10
 )

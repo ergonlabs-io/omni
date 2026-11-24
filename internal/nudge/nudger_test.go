@@ -219,16 +219,14 @@ func TestUnansweredNudgeTellsTheOwnerAndIsNotRepeated(t *testing.T) {
 }
 
 func TestAnsweredNudgeIsNotReported(t *testing.T) {
-	r := newRig(t, nil)
-	done := make(chan struct{})
+	confirmed := make(chan struct{})
+	r := newRig(t, func(c *Config) { c.Confirmed = func() { close(confirmed) } })
 	r.wait = func(context.Context, time.Duration) bool {
-		defer close(done)
 		r.mon.Hook(EventSubmit) // the nudge became a prompt
 		return true
 	}
 	r.poll("m1")
-	<-done
-	time.Sleep(20 * time.Millisecond) // sleep: no event to wait on yet: nothing-happened check after the nudge turned into a prompt
+	<-confirmed // the check that a prompt followed has run, and had its say
 	if len(r.codes(CodeUnanswered)) != 0 {
 		t.Fatalf("log items = %+v", r.notes)
 	}

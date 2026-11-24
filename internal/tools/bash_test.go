@@ -667,7 +667,8 @@ func TestABackgroundCommandAsksForRoom(t *testing.T) {
 	b.Admit = func(context.Context) (func(), error) { return nil, errors.New("no room") }
 	mark := filepath.Join(env.Workspace, "ran")
 
-	res, err := b.Run(context.Background(), newCall(t, "bash", bashInput{Command: "touch " + mark, Background: true}), env)
+	// It stays up if it starts, so a start can't have come and gone by the time the table is looked at.
+	res, err := b.Run(context.Background(), newCall(t, "bash", bashInput{Command: "touch " + mark + "; exec sleep 300", Background: true}), env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -677,7 +678,6 @@ func TestABackgroundCommandAsksForRoom(t *testing.T) {
 	if b.Processes.Running() != 0 {
 		t.Fatal("it is in the table")
 	}
-	time.Sleep(50 * time.Millisecond) // sleep: no event to wait on yet: nothing-happened check on a refused command
 	if _, err := os.Stat(mark); err == nil {
 		t.Fatal("it ran")
 	}

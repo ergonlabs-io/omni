@@ -116,7 +116,7 @@ func TestABackReadAfterAPauseIsNotRecorded(t *testing.T) {
 	if err := <-gone; err != nil {
 		t.Fatal(err)
 	}
-	// sleep: no event to wait on yet: after a pause nothing is meant to happen, and no event marks that
+	// sleep: after a pause nothing is meant to happen; the recorder status has no count of finished history reads, and adding one changes the pinned browser server (a re-pin)
 	time.Sleep(300 * time.Millisecond)
 	if _, n := p.status(); n != 0 {
 		t.Fatalf("something is still pending after a pause: %d", n)
