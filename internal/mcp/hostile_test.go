@@ -311,6 +311,7 @@ type slowConn struct {
 }
 
 func (c slowConn) Close() error {
+	// sleep: a slow close is what slowConn is
 	time.Sleep(c.wait)
 	return c.Connection.Close()
 }

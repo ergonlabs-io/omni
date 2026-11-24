@@ -17,6 +17,7 @@ func TestAStepOnAPageThatIsNotWebIsRefused(t *testing.T) {
 	l.text("browser_navigate", map[string]any{"url": site.url("/blob")})
 	const want = "won't read or act on"
 	var out string
+	// sleep: deadline-bounded poll; the tab's own navigation has no event to wait on
 	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
 		if out = l.text("browser_read", map[string]any{}); strings.Contains(out, want) {
 			break

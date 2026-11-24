@@ -340,6 +340,7 @@ func TestPopOutKeepsTheTabsAndComesBack(t *testing.T) {
 	}
 	stream.Close()
 	waitFor(t, "no one watching", func() bool { return true })
+	// sleep: unconverted (C0-42 phase 2): the browser server noticing a closed frames stream has no observable
 	time.Sleep(300 * time.Millisecond)
 	quitChrome(t, l.profile)
 	waitFor(t, "stopped", func() bool {

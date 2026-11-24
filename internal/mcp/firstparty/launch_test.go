@@ -58,6 +58,7 @@ func orphan(args []string) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	// sleep: the orphan has to stay up until the test kills it
 	time.Sleep(time.Hour)
 }
 
@@ -119,6 +120,7 @@ func (r *rig) empty(t *testing.T) {
 
 func eventually(t *testing.T, what string, done func() bool) {
 	t.Helper()
+	// sleep: deadline-bounded poll on another process's state
 	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if done() {
 			return

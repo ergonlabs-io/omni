@@ -120,6 +120,7 @@ type slowGate struct {
 }
 
 func (g slowGate) Wait(ctx context.Context, r event.ApprovalRequest) (event.ApprovalDecision, error) {
+	// sleep: a slow approver is what slowGate is
 	time.Sleep(g.wait)
 	return g.gate.Wait(ctx, r)
 }

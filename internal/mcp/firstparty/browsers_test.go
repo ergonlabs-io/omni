@@ -116,6 +116,7 @@ func TestABrowserNobodyHoldsStopsInTime(t *testing.T) {
 	r := newBrowserRig(t, 200*time.Millisecond)
 	c := r.must(t, "prj_A", "ses_1")
 	pid := readPid(t, filepath.Join(r.home, "pid"))
+	// sleep: the idle time under test is 200 ms; a held browser must outlive it
 	time.Sleep(400 * time.Millisecond)
 	if !firstpartytest.Alive(pid) {
 		t.Fatal("stopped while held")
@@ -237,6 +238,7 @@ func TestAPaneNeitherTakesTheSessionsTurnNorIsBlockedByIt(t *testing.T) {
 	// With the agent gone, an open pane keeps the browser up past its idle time.
 	pid := readPid(t, filepath.Join(r.home, "pid"))
 	agent.Close()
+	// sleep: the idle time under test is 200 ms; a watched browser must outlive it
 	time.Sleep(500 * time.Millisecond)
 	if !firstpartytest.Alive(pid) {
 		t.Fatal("the browser stopped while a pane watched it")

@@ -236,7 +236,13 @@ func logged(tool, args, want string) func(*realSession) error {
 		if _, err := r.tool(tool, args); err != nil {
 			return err
 		}
-		time.Sleep(200 * time.Millisecond) // a notification has no reply to wait for
+		// sleep: deadline-bounded poll on the sign-in's state
+		// A notification has no reply to wait for: look until it has arrived.
+		deadline := time.Now().Add(3 * time.Second)
+		for !strings.Contains(r.log.notices(NoticeLog), want) && time.Now().Before(deadline) {
+			// sleep: deadline-bounded poll for a notification, which has no hook to wait on
+			time.Sleep(10 * time.Millisecond)
+		}
 		return wants(r.log.notices(NoticeLog), want)
 	}
 }
@@ -305,6 +311,7 @@ func followed(uri, tool string, args string) func(*realSession) error {
 			if time.Now().After(deadline) {
 				return fmt.Errorf("no change showed: %s", summary)
 			}
+			// sleep: deadline-bounded poll on a real server's state
 			time.Sleep(50 * time.Millisecond)
 		}
 	}
@@ -328,6 +335,7 @@ func reread(tool, args string) func(*realSession) error {
 			if time.Now().After(deadline) {
 				return fmt.Errorf("the list was never read again")
 			}
+			// sleep: deadline-bounded poll on a real server's state
 			time.Sleep(50 * time.Millisecond)
 		}
 		return nil
@@ -396,6 +404,7 @@ var olderFeatures = []feature{
 			if summary, _ := r.servers.Summary(); strings.Contains(summary, "subscribed resources have changed") {
 				return nil
 			}
+			// sleep: deadline-bounded poll on a real server's state
 			time.Sleep(100 * time.Millisecond)
 		}
 		return fmt.Errorf("no update came")
@@ -412,6 +421,7 @@ var olderFeatures = []feature{
 			if r.log.notices(NoticeLog) != "" {
 				return nil
 			}
+			// sleep: deadline-bounded poll on a real server's state
 			time.Sleep(500 * time.Millisecond)
 		}
 		return fmt.Errorf("no log came")
@@ -477,6 +487,7 @@ var filesystemFeatures = []feature{
 			if time.Now().After(deadline) {
 				return wants(out, r.workspace)
 			}
+			// sleep: deadline-bounded poll on a real server's state
 			time.Sleep(100 * time.Millisecond)
 		}
 	}},
@@ -485,7 +496,14 @@ var filesystemFeatures = []feature{
 		if err != nil {
 			return err
 		}
-		time.Sleep(500 * time.Millisecond)
+		// The server asks for its folders after it has started: write once it has them.
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+			if out, err := r.tool("list_allowed_directories", `{}`); err == nil && strings.Contains(out, r.workspace) {
+				break
+			}
+			// sleep: deadline-bounded poll on a real server's state
+			time.Sleep(50 * time.Millisecond)
+		}
 		if _, err := r.tool("write_file", fmt.Sprintf(`{"path":%s,"content":"written"}`, path)); err != nil {
 			return err
 		}
@@ -571,6 +589,7 @@ func listening(t *testing.T, suffix, legacyPath string, legacy bool, argv func(p
 		if svc.Ended() || time.Now().After(deadline) {
 			t.Fatalf("the server didn't start: %s", svc.Stderr())
 		}
+		// sleep: deadline-bounded poll on a real server's state
 		time.Sleep(100 * time.Millisecond)
 	}
 	path := suffix
@@ -868,6 +887,7 @@ func signInTo(m *auth.Manager, url string) error {
 		case auth.SignInFailed:
 			return fmt.Errorf("the sign-in failed: %s", progress.Problem)
 		}
+		// sleep: deadline-bounded poll on the sign-in's state
 		time.Sleep(20 * time.Millisecond)
 	}
 	return ctx.Err()

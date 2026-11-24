@@ -82,6 +82,7 @@ func serveStdio(args []string) {
 		os.Exit(3)
 	}
 	if b["mute"] {
+		// sleep: the helper server hangs or outlives its stdin on purpose
 		time.Sleep(time.Hour)
 	}
 	in := bufio.NewReaderSize(os.Stdin, 1<<20)
@@ -92,6 +93,7 @@ func serveStdio(args []string) {
 			if b["ignore-eof"] {
 				// A server that takes no notice of stdin closing, and of being asked nicely.
 				signal.Ignore(syscall.SIGTERM, syscall.SIGHUP)
+				// sleep: the helper server hangs or outlives its stdin on purpose
 				time.Sleep(time.Hour)
 			}
 			return
@@ -104,6 +106,7 @@ func serveStdio(args []string) {
 			data, _ := os.ReadFile(flood)
 			out.Write(data)
 			out.Flush()
+			// sleep: the helper server lets the client take the flood before it answers
 			time.Sleep(200 * time.Millisecond)
 		}
 		if b["ask-for-sampling"] && req.Method == "tools/list" {
@@ -123,6 +126,7 @@ func serveStdio(args []string) {
 			os.Exit(1)
 		}
 		if b["hang-on-call"] && req.Method == "tools/call" {
+			// sleep: the helper server hangs or outlives its stdin on purpose
 			time.Sleep(time.Hour)
 		}
 		out.Write(answer(req))

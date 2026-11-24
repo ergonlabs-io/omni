@@ -373,6 +373,7 @@ func waitFor(t *testing.T, what string, done func() bool) {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
+		// sleep: deadline-bounded poll; a notification has no hook to wait on
 		time.Sleep(10 * time.Millisecond)
 	}
 }

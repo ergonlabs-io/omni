@@ -370,6 +370,7 @@ func (c *openRouter) chat(messages []map[string]any, tools []map[string]any) (ma
 	limited := 0
 	for try := 0; ; try++ {
 		if wait := 4*time.Second - time.Since(c.last); wait > 0 {
+			// sleep: pacing under the API's rate limit, which is real time
 			time.Sleep(wait)
 		}
 		c.last = time.Now()
@@ -381,6 +382,7 @@ func (c *openRouter) chat(messages []map[string]any, tools []map[string]any) (ma
 		if err != nil {
 			stop()
 			if try < 3 {
+				// sleep: backoff before retrying a real API
 				time.Sleep(10 * time.Second)
 				continue
 			}
@@ -394,6 +396,7 @@ func (c *openRouter) chat(messages []map[string]any, tools []map[string]any) (ma
 				limited++
 			}
 			if try < 5 {
+				// sleep: backoff before retrying a real API
 				time.Sleep(time.Duration(15*(try+1)) * time.Second)
 				continue
 			}
@@ -414,6 +417,7 @@ func (c *openRouter) chat(messages []map[string]any, tools []map[string]any) (ma
 		}
 		if out.Error != nil || len(out.Choices) == 0 {
 			if try < 3 {
+				// sleep: backoff before retrying a real API
 				time.Sleep(15 * time.Second)
 				continue
 			}
