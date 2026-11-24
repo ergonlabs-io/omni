@@ -149,7 +149,7 @@ func ServeFake(args []string) {
 		fatal(err)
 	}
 	if stubborn {
-		time.Sleep(time.Hour)
+		time.Sleep(time.Hour) // sleep: a stubborn server ignores its stop and stays until the test kills it
 	}
 }
 

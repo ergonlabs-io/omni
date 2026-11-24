@@ -81,9 +81,9 @@ fmt-check:
 # Full pre-commit check.
 check: fmt-check vet check-test-sleeps test test-search
 
-# No time.Sleep in a test unless a "// sleep: reason" comment says why (scripts/check-test-sleeps.sh).
+# No time.Sleep in a test unless a "// sleep: reason" comment says why (scripts/checksleeps).
 check-test-sleeps:
-	@scripts/check-test-sleeps.sh
+	@go run ./scripts/checksleeps
 
 # The gate a change passes before it merges: every step of check, the client,
 # vet for Linux, the race runs, the live browser and document tests and the Linux

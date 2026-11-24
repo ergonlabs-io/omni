@@ -128,7 +128,7 @@ func (l *leash) release() {
 		return
 	}
 	defer f.Close()
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) { // sleep: poll interval of a loop bounded by its 10 s deadline
 		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
 			return
 		}
@@ -387,7 +387,7 @@ func (e *Env) WaitFor(what string, cond func() bool) {
 		if time.Now().After(deadline) {
 			e.t.Fatalf("timed out waiting for %s", what)
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond) // sleep: poll interval of a loop that fails at its deadline
 	}
 }
 
