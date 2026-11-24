@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/inbox"
@@ -136,9 +135,9 @@ func TestAWakeACrashCutOffEndsAtTheNextStart(t *testing.T) {
 	lease.Release()
 
 	h.start()
-	deadline := time.Now().Add(testTimeout)
-	for {
-		var finished, told bool
+	var finished, told bool
+	if !pollUntil(testTimeout, func() bool {
+		finished, told = false, false
 		for _, e := range logged(t, h, fork) {
 			finished = finished || e.Item.ID == wakeFinished
 		}
@@ -147,16 +146,12 @@ func TestAWakeACrashCutOffEndsAtTheNextStart(t *testing.T) {
 				told = true
 			}
 		}
-		if finished && told {
-			break
-		}
-		if time.Now().After(deadline) {
-			h.mu.Lock()
-			t.Logf("daemon log:\n%s", h.logs.String())
-			h.mu.Unlock()
-			t.Fatalf("finished %v, owner told %v", finished, told)
-		}
-		time.Sleep(5 * time.Millisecond)
+		return finished && told
+	}) {
+		h.mu.Lock()
+		t.Logf("daemon log:\n%s", h.logs.String())
+		h.mu.Unlock()
+		t.Fatalf("finished %v, owner told %v", finished, told)
 	}
 	if got := remote.messages(); len(got) != 1 || got[0].Envelope.Text() != wakeNoAnswer || got[0].Envelope.Metadata.ReplyTo != "q1" {
 		t.Fatalf("sent %+v", got)

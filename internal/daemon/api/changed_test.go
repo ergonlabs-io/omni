@@ -19,15 +19,11 @@ func TestChangedHearsOfASessionThatIsWritten(t *testing.T) {
 	c := h.client("t")
 	s := h.session(c, "m1")
 	say(t, c, s.ID, "m2", "hello")
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	if !pollUntil(5*time.Second, func() bool {
 		mu.Lock()
-		ok := heard[s.ID]
-		mu.Unlock()
-		if ok {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
+		defer mu.Unlock()
+		return heard[s.ID]
+	}) {
+		t.Error("Changed was never told of the session")
 	}
-	t.Error("Changed was never told of the session")
 }

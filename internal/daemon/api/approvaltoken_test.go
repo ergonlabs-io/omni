@@ -218,9 +218,10 @@ func TestATaintedSessionSaysWhatItRefuses(t *testing.T) {
 	w.append(t, event.Taint{Reason: "read the web", Source: "test"})
 	// The daemon reads a wrapped session's log as it grows, so this takes a moment.
 	var said *ApprovalRefusal
-	for deadline := time.Now().Add(5 * time.Second); said == nil && time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+	pollUntil(5*time.Second, func() bool {
 		said = session().ApprovalRefused
-	}
+		return said != nil
+	})
 	if said == nil || said.Reason == "" || !slices.Equal(said.Answers, []event.ApprovalOption{event.RejectOnce}) {
 		t.Fatalf("session says %+v", said)
 	}

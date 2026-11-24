@@ -310,12 +310,14 @@ func TestARevokeInFlightStallsOnlyNamedClients(t *testing.T) {
 		revoked <- h.admin.Call(ctx, "project.config.unset", ProjectConfigUnsetParams{ProjectConfigRef: ProjectConfigRef{ProjectID: s.ProjectID}, Key: "sharing"}, nil)
 	}()
 	// Wait until the revoke is queued behind it.
-	for deadline := time.Now().Add(testTimeout); h.srv.sharingMu.TryRLock(); {
-		h.srv.sharingMu.RUnlock()
-		if time.Now().After(deadline) {
-			t.Fatal("the revoke never queued")
+	if !pollUntil(testTimeout, func() bool {
+		if h.srv.sharingMu.TryRLock() {
+			h.srv.sharingMu.RUnlock()
+			return false
 		}
-		time.Sleep(time.Millisecond)
+		return true
+	}) {
+		t.Fatal("the revoke never queued")
 	}
 	// The owner's calls go on.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

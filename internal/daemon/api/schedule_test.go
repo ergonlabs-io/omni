@@ -170,16 +170,12 @@ func (h *scheduling) left(count func(*scheduler) int) int {
 // settled waits for every firing to be over, as a look at the clock finds them.
 func (h *scheduling) settled() {
 	h.t.Helper()
-	deadline := time.Now().Add(testTimeout)
-	for time.Now().Before(deadline) {
+	if !pollUntil(testTimeout, func() bool {
 		h.pass()
-		left := h.left(func(e *scheduler) int { return len(e.firings) })
-		if left == 0 {
-			return
-		}
-		time.Sleep(time.Millisecond)
+		return h.left(func(e *scheduler) int { return len(e.firings) }) == 0
+	}) {
+		h.t.Fatal("a firing didn't end")
 	}
-	h.t.Fatal("a firing didn't end")
 }
 
 func (h *scheduling) create(spec schedule.Spec, session event.SessionID, newSession bool) schedule.Schedule {

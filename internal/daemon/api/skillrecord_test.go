@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/peer"
@@ -133,17 +132,13 @@ func TestARecordingStopsWithItsConnection(t *testing.T) {
 	start := SkillRecordStartParams{ProjectID: s.ProjectID, Name: "read-portfolio", URL: "http://127.0.0.1:1/accounts", Token: tokenOf(t, person)}
 	got := rpc[SkillRecordStatus](t, person, "skill.record.start", start)
 	person.Close()
-	deadline := time.Now().Add(testTimeout)
-	for {
+	var ops []string
+	if !pollUntil(testTimeout, func() bool {
 		rec.mu.Lock()
-		ops := slices.Clone(rec.ops)
+		ops = slices.Clone(rec.ops)
 		rec.mu.Unlock()
-		if slices.Contains(ops, "abort "+got.RecordingID) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the recording outlived its connection: %v", ops)
-		}
-		time.Sleep(10 * time.Millisecond)
+		return slices.Contains(ops, "abort "+got.RecordingID)
+	}) {
+		t.Fatalf("the recording outlived its connection: %v", ops)
 	}
 }

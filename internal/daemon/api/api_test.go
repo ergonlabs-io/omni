@@ -865,19 +865,19 @@ func TestOneTornRecordingLeavesTheListWhole(t *testing.T) {
 // waitIdle returns once nothing has the session open.
 func waitIdle(t *testing.T, h *harness, id event.SessionID) {
 	t.Helper()
-	deadline := time.Now().Add(testTimeout)
-	for {
-		hold, err := h.store.Hold(context.Background(), id)
-		if err == nil {
-			if err := hold.Release(); err != nil {
-				t.Fatal(err)
-			}
-			return
+	var err error
+	if !pollUntil(testTimeout, func() bool {
+		var hold sessionlog.Hold
+		hold, err = h.store.Hold(context.Background(), id)
+		if err != nil {
+			return !errors.Is(err, sessionlog.ErrLeaseHeld)
 		}
-		if !errors.Is(err, sessionlog.ErrLeaseHeld) || time.Now().After(deadline) {
+		if err = hold.Release(); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(time.Millisecond)
+		return true
+	}) || err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -1257,13 +1257,22 @@ func TestDroppedConnectionFreesTheSession(t *testing.T) {
 
 func waitFor(t *testing.T, ok func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(testTimeout)
+	if !pollUntil(testTimeout, ok) {
+		t.Fatal("timed out")
+	}
+}
+
+// pollUntil is the one deadline-bounded poll these tests share, for state the daemon
+// gives no event for. A channel or the event stream is better wherever there is one.
+func pollUntil(timeout time.Duration, ok func() bool) bool {
+	deadline := time.Now().Add(timeout)
 	for !ok() {
 		if time.Now().After(deadline) {
-			t.Fatal("timed out")
+			return false
 		}
-		time.Sleep(time.Millisecond)
+		time.Sleep(time.Millisecond) // sleep: the shared deadline-bounded poll, last resort
 	}
+	return true
 }
 
 func TestCloseGivesUpEveryLease(t *testing.T) {

@@ -126,20 +126,15 @@ func TestARunThatEndedHoldsNoSlot(t *testing.T) {
 	}
 	release, _ := n.channels(child.Meta.ID)
 	close(release)
-	deadline := time.Now().Add(testTimeout)
-	for {
+	if !pollUntil(testTimeout, func() bool {
 		task, _ := startCommand(t, root, fmt.Sprintf("after-%d", time.Now().UnixNano()))
-		if task != "" {
-			// The child's slot and its command's: the tree is empty.
-			if task, refused := startCommand(t, root, "last"); task == "" {
-				t.Fatal(refused)
-			}
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the slot was never freed")
-		}
-		time.Sleep(10 * time.Millisecond)
+		return task != ""
+	}) {
+		t.Fatal("the slot was never freed")
+	}
+	// The child's slot and its command's: the tree is empty.
+	if task, refused := startCommand(t, root, "last"); task == "" {
+		t.Fatal(refused)
 	}
 }
 

@@ -108,8 +108,7 @@ func waitForCompact(t *testing.T, c *Client, p CompactParams) (<-chan CompactRes
 
 func waitForRequest(t *testing.T, s NativeSession, n int) {
 	t.Helper()
-	deadline := time.Now().Add(testTimeout)
-	for time.Now().Before(deadline) {
+	if !pollUntil(testTimeout, func() bool {
 		entries, err := s.Log.Read(context.Background(), 0, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -120,12 +119,10 @@ func waitForRequest(t *testing.T, s NativeSession, n int) {
 				found++
 			}
 		}
-		if found >= n {
-			return
-		}
-		time.Sleep(2 * time.Millisecond)
+		return found >= n
+	}) {
+		t.Fatal("no request on the log")
 	}
-	t.Fatal("no request on the log")
 }
 
 func settleOnLog(t *testing.T, s NativeSession, body event.Body) {

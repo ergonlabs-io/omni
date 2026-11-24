@@ -57,16 +57,12 @@ func (h *scheduling) watch(s event.SessionID, wake string) schedule.Schedule {
 func (h *scheduling) tick(at time.Time) {
 	h.t.Helper()
 	h.clock.go2(at)
-	deadline := time.Now().Add(testTimeout)
-	for time.Now().Before(deadline) {
+	if !pollUntil(testTimeout, func() bool {
 		h.pass()
-		left := h.left(func(e *scheduler) int { return len(e.firings) + len(e.checks) })
-		if left == 0 {
-			return
-		}
-		time.Sleep(time.Millisecond)
+		return h.left(func(e *scheduler) int { return len(e.firings) + len(e.checks) }) == 0
+	}) {
+		h.t.Fatal("a check or a firing didn't end")
 	}
-	h.t.Fatal("a check or a firing didn't end")
 }
 
 func (h *scheduling) wantChecks(want int64) {

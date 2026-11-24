@@ -20,12 +20,8 @@ import (
 
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !ok() {
-		if time.Now().After(deadline) {
-			t.Fatal(what)
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !pollUntil(5*time.Second, ok) {
+		t.Fatal(what)
 	}
 }
 

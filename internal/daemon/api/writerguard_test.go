@@ -634,10 +634,8 @@ func TestAnUnverifiedWritersSocketMustBeTheHoldersToCountAsAlive(t *testing.T) {
 
 func waitUntilTrue(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(testTimeout); !cond(); time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting: %s", what)
-		}
+	if !pollUntil(testTimeout, cond) {
+		t.Fatalf("timed out waiting: %s", what)
 	}
 }
 
@@ -735,12 +733,10 @@ func TestAnUnverifiedWriterIsntStuck(t *testing.T) {
 	child := startWriterChild(t, h, "other", "stop", "API_WRITER_SECRET=another secret, as long as it is")
 	c := h.client("owner")
 	var s Session
-	for deadline := time.Now().Add(testTimeout); ; time.Sleep(20 * time.Millisecond) {
+	pollUntil(testTimeout, func() bool {
 		s = rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: "other"}).Session
-		if s.UnverifiedWriter != nil || time.Now().After(deadline) {
-			break
-		}
-	}
+		return s.UnverifiedWriter != nil
+	})
 	if s.UnverifiedWriter == nil || !strings.Contains(s.UnverifiedWriter.Reason, "secret") {
 		t.Fatalf("not shown as unverified: %+v", s)
 	}

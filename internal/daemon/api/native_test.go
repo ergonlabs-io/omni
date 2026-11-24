@@ -10,6 +10,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
 // fakeNative stands in for the loop: each run is a turn the test finishes.
@@ -118,16 +119,13 @@ func (h *harness) nativeSession(c *Client) (Session, *fakeNative) {
 
 func waitState(t *testing.T, c *Client, id event.SessionID, want string) {
 	t.Helper()
-	deadline := time.Now().Add(testTimeout)
 	var got string
-	for time.Now().Before(deadline) {
+	if !pollUntil(testTimeout, func() bool {
 		got = rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: id}).Session.State
-		if got == want {
-			return
-		}
-		time.Sleep(2 * time.Millisecond)
+		return got == want
+	}) {
+		t.Fatalf("state %q, want %q", got, want)
 	}
-	t.Fatalf("state %q, want %q", got, want)
 }
 
 func started(t *testing.T, f *fakeNative) NativeSession {
@@ -183,17 +181,16 @@ func TestRunHoldsTheSessionAfterItsClientsLeave(t *testing.T) {
 		t.Fatal("the lease was free while the session ran")
 	}
 	f.finish <- nil
-	deadline := time.Now().Add(testTimeout)
-	for {
-		lease, err := h.store.Acquire(context.Background(), s.ID)
+	var err error
+	if !pollUntil(testTimeout, func() bool {
+		var lease sessionlog.Lease
+		lease, err = h.store.Acquire(context.Background(), s.ID)
 		if err == nil {
 			lease.Release()
-			break
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the lease was never given up: %v", err)
-		}
-		time.Sleep(2 * time.Millisecond)
+		return err == nil
+	}) {
+		t.Fatalf("the lease was never given up: %v", err)
 	}
 }
 
@@ -446,12 +443,8 @@ func TestARunStartingDoesNotBringARequestBack(t *testing.T) {
 	h.start()
 	c := h.client("b")
 	rpc[SessionResult](t, c, "session.resume", ResumeParams{SessionID: id, ClientMsgID: "go-on"})
-	deadline := time.Now().Add(testTimeout)
-	for f.runCount() < 2 {
-		if time.Now().After(deadline) {
-			t.Fatal("nothing resumed the session")
-		}
-		time.Sleep(2 * time.Millisecond)
+	if !pollUntil(testTimeout, func() bool { return f.runCount() >= 2 }) {
+		t.Fatal("nothing resumed the session")
 	}
 	waitState(t, c, id, StateRunning)
 	refused(t, c, "approval.decide", DecideParams{SessionID: id, ApprovalID: "a1", ClientMsgID: "d", Decision: event.AllowOnce}, CodeAlreadyDecided)

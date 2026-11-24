@@ -37,12 +37,8 @@ func topicMessages(t *testing.T, s NativeSession) []inbox.Envelope {
 }
 func waitTopicMessages(t *testing.T, s NativeSession, n int) []inbox.Envelope {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if got := topicMessages(t, s); len(got) >= n {
-			return got
-		}
-		time.Sleep(5 * time.Millisecond)
+	if pollUntil(5*time.Second, func() bool { return len(topicMessages(t, s)) >= n }) {
+		return topicMessages(t, s)
 	}
 	t.Fatalf("notifications = %+v, wanted %d", topicMessages(t, s), n)
 	return nil
@@ -72,14 +68,10 @@ func TestLocalContractSubscriptionChangeNoticeAndStaleAnswer(t *testing.T) {
 		}
 	}
 	// Force due time through the store instead of a 30-second wall clock wait.
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	pollUntil(5*time.Second, func() bool {
 		a, err := h.srv.cfg.ProjectArtifacts.Read(string(producer.Meta.ProjectID), answerKey(producer.Meta.ID, "contract", artifacts.ForLocal))
-		if err == nil && a.Stale {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		return err == nil && a.Stale
+	})
 	h.srv.topics.flushAtForTest(t, time.Now().Add(time.Minute))
 	got := waitTopicMessages(t, subscriber, 1)
 	if got[0].Text() != "Contract paths changed: orders.json." || strings.Contains(got[0].Text(), "PRIVATE") {
@@ -111,8 +103,7 @@ func (svc *topicService) flushAtForTest(t *testing.T, now time.Time) {
 	}
 	for _, p := range projects {
 		var pending []artifacts.Notification
-		deadline := time.Now().Add(5 * time.Second)
-		for len(pending) == 0 && time.Now().Before(deadline) {
+		pollUntil(5*time.Second, func() bool {
 			for {
 				got, _, err := svc.store.DueNotifications(context.Background(), p, now, busy)
 				if err != nil {
@@ -134,10 +125,8 @@ func (svc *topicService) flushAtForTest(t *testing.T, now time.Time) {
 					svc.mu.Unlock()
 				}
 			}
-			if len(pending) == 0 {
-				time.Sleep(5 * time.Millisecond)
-			}
-		}
+			return len(pending) > 0
+		})
 	}
 }
 
@@ -263,10 +252,7 @@ func TestTopicFanoutUsesIndependentDeliveryBudgets(t *testing.T) {
 	}
 	waitTopicMessages(t, first, 1)
 	waitTopicMessages(t, second, 1)
-	deadline := time.Now().Add(5 * time.Second)
-	for len(notices(t, third, event.NoticeBreakerTripped)) == 0 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
+	pollUntil(5*time.Second, func() bool { return len(notices(t, third, event.NoticeBreakerTripped)) != 0 })
 	if len(topicMessages(t, third)) != 0 || len(notices(t, third, event.NoticeBreakerTripped)) == 0 {
 		t.Fatal("recipient budget did not refuse delivery")
 	}

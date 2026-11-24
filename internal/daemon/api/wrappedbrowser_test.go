@@ -580,11 +580,8 @@ func TestAWrappedBrowserGoesWithItsLaunch(t *testing.T) {
 	}
 	_ = launch.Wait()
 	killed := time.Now()
-	for firstpartytest.Alive(server) || firstpartytest.Alive(chrome) {
-		if time.Since(killed) > 10*time.Second {
-			t.Fatalf("still running 10s after the launch went: server %v, chrome %v", firstpartytest.Alive(server), firstpartytest.Alive(chrome))
-		}
-		time.Sleep(20 * time.Millisecond)
+	if !pollUntil(10*time.Second, func() bool { return !firstpartytest.Alive(server) && !firstpartytest.Alive(chrome) }) {
+		t.Fatalf("still running 10s after the launch went: server %v, chrome %v", firstpartytest.Alive(server), firstpartytest.Alive(chrome))
 	}
 	t.Logf("the browser went %v after its launch", time.Since(killed).Round(10*time.Millisecond))
 	if running, holder := b.launcher.Browsing("prj_A"); running || holder != "" {
