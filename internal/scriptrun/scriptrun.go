@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/procmem"
+	"github.com/ergonlabs-io/omni/internal/scratch"
 	"github.com/ergonlabs-io/omni/internal/tools"
 	"github.com/ergonlabs-io/omni/internal/tools/sandbox"
 )
@@ -338,7 +339,7 @@ func (r *Runner) Run(ctx context.Context, job Job) (*Outcome, error) {
 	if job.Limit <= 0 {
 		job.Limit = r.Limit(0)
 	}
-	dir, err := os.MkdirTemp("", "omni-script-")
+	dir, err := scratch.MkdirTemp(scratch.Script)
 	if err != nil {
 		return nil, err
 	}

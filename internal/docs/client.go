@@ -15,6 +15,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/documentengine"
+	"github.com/ergonlabs-io/omni/internal/scratch"
 	"github.com/ergonlabs-io/omni/internal/tools"
 	"github.com/ergonlabs-io/omni/internal/tools/sandbox"
 )
@@ -147,7 +148,7 @@ func (c *Client) Do(ctx context.Context, req Request) (*Result, error) {
 			staged = ""
 		}
 	}
-	call, err := os.MkdirTemp("", "omni-doc-")
+	call, err := scratch.MkdirTemp(scratch.Doc)
 	if err != nil {
 		return nil, errorf(Unavailable, "The document worker couldn't make a directory for this call.")
 	}

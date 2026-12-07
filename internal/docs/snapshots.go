@@ -6,13 +6,14 @@ import (
 	"path/filepath"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/scratch"
 )
 
 // DiffSnapshots compares checkpoint bytes in a sandbox that can read only its
 // private copies. No Office parser runs in the caller. A nil side is absent;
 // a non-nil, empty side is an invalid document, not an absent one.
 func (c *Client) DiffSnapshots(ctx context.Context, path string, before, after []byte, limit int) (*SemanticDiff, error) {
-	dir, err := os.MkdirTemp("", "omni-doc-diff-")
+	dir, err := scratch.MkdirTemp(scratch.DocDiff)
 	if err != nil {
 		return nil, errorf(Failed, "The document diff couldn't make its copies.")
 	}
@@ -89,7 +90,7 @@ func (c *Client) RenderSnapshot(ctx context.Context, path string, data []byte, p
 			return nil, errorf(Invalid, "Pages are numbered from 1.")
 		}
 	}
-	dir, err := os.MkdirTemp("", "omni-doc-render-")
+	dir, err := scratch.MkdirTemp(scratch.DocRender)
 	if err != nil {
 		return nil, errorf(Failed, "The document render couldn't make its copy.")
 	}

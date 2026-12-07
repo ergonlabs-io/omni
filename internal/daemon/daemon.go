@@ -44,6 +44,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/policy/org"
 	"github.com/ergonlabs-io/omni/internal/proxy/routing"
 	"github.com/ergonlabs-io/omni/internal/schedule"
+	"github.com/ergonlabs-io/omni/internal/scratch"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
@@ -281,6 +282,11 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	// `omni doc`, and removed when the daemon stops.
 	if err := docs.RemoveStale(home); err != nil {
 		logger.Printf("removing a staged document engine a stopped daemon left: %v", err)
+	}
+	// The copies of documents a stopped daemon's calls left in the temp directory
+	// go too.
+	if err := scratch.RemoveStale(""); err != nil {
+		logger.Printf("removing the document copies a stopped daemon left: %v", err)
 	}
 	documentStage := docs.NewStage(documentEngine, home)
 	defer documentStage.Close()

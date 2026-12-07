@@ -10,6 +10,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/docs"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
+	"github.com/ergonlabs-io/omni/internal/scratch"
 )
 
 // DocumentGuard is the daemon's side of the post-edit check: it hands each
@@ -29,7 +30,7 @@ var _ loop.DocumentGuard = (*DocumentGuard)(nil)
 // what the turn left, not what the working tree holds by now.
 func (g *DocumentGuard) Check(ctx context.Context, files []checkpoint.TurnFile) []event.DocumentFile {
 	out := make([]event.DocumentFile, 0, len(files))
-	dir, err := os.MkdirTemp("", "omni-guard-")
+	dir, err := scratch.MkdirTemp(scratch.Guard)
 	if err == nil {
 		defer os.RemoveAll(dir)
 		dir, err = filepath.EvalSymlinks(dir)

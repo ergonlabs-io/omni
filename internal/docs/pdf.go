@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/ergonlabs-io/omni/internal/scratch"
 )
 
 // PDF is a PDF. Unlike the Office formats, no Node engine reads it: PDFium,
@@ -301,7 +303,7 @@ func (c *Client) pdfCall(ctx context.Context, req Request, key *pdfKey) (*Result
 	// The cache is the stage's, not this call's: priming goes on to its own
 	// limit if this call is cancelled, so the next call has it.
 	cache := c.stage.pdfCacheDir(func(into string) error { return c.primePDF(context.WithoutCancel(ctx), into) })
-	call, err := os.MkdirTemp("", "omni-doc-")
+	call, err := scratch.MkdirTemp(scratch.Doc)
 	if err != nil {
 		return nil, errorf(Unavailable, "The document worker couldn't make a directory for this call.")
 	}
@@ -321,7 +323,7 @@ func (c *Client) pdfCall(ctx context.Context, req Request, key *pdfKey) (*Result
 // into a cache in its own directory, then copies what it made into into, where
 // the calls after it read it and can't change it.
 func (c *Client) primePDF(ctx context.Context, into string) error {
-	call, err := os.MkdirTemp("", "omni-doc-")
+	call, err := scratch.MkdirTemp(scratch.Doc)
 	if err != nil {
 		return err
 	}
