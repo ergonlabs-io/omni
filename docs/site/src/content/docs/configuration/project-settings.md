@@ -131,8 +131,8 @@ project settings kept tighter (these only ever tighten):
 And none of it reaches omni's floor. Project policy rules decide ahead of yours, but
 behind your organization's, and the [floor](../permissions/) still holds: a sandbox
 escalation, and what a tainted session does to the world, wait for a person whatever
-a rule allows. The bridge from project settings is the same safe launch as
-`--bridge`. Real provider credentials stay held for native sessions unless
+a rule allows. The bridge is on unless `bridge = false` turns it off, and on it is the
+same safe launch as `--bridge`. Real provider credentials stay held for native sessions unless
 `omni.conf` lifts that.
 
 ## Loosening asks first
@@ -140,13 +140,14 @@ a rule allows. The bridge from project settings is the same safe launch as
 A change that gives sessions more than they had asks before it's made:
 
 ```
-$ omni project config set bridge true
+$ omni project config set bridge false
 this change loosens what sessions in the project may do:
-  bridge: false → true
+  bridge: true → false
 go ahead? [y/N]
 ```
 
-That covers the bridge or the network going on, a folder more to write, a
+That covers the bridge going on or off (off takes the taint gate away from Claude Code
+and Codex), the network going on, a folder more to write, a
 `read_only` path taken away, a bigger cap or none (budgets and the child-session
 limits), a policy rule that allows or the removal of one that denies or asks, more
 of the environment reaching commands, and an MCP server or tool turned back on.
@@ -207,7 +208,9 @@ A project made before project settings kept a model, the bridge and nudging as i
 `defaults`. Those become `native.model`, `bridge` and `nudge` when omni reads the
 record, and the record is rewritten in the new shape the next time it changes.
 `project.update`'s `defaults` still works: it sets those three keys, and turning the
-bridge on through it needs `confirm` like any other loosening.
+bridge on through it needs `confirm` like any other loosening. Its `bridge` reads true
+unless the project turns the bridge off, and `false` there leaves the project to the
+default, which is on: turn it off with `bridge = false` in the settings.
 
 ## For clients
 

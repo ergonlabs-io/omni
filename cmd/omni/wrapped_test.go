@@ -415,7 +415,10 @@ func TestWrappedSessionWithNoDaemonWarnsOnce(t *testing.T) {
 	})
 	r.signal("call0")
 	waitUntil(t, "the model call", func() bool { return r.calls.Load() == 1 })
-	if got := warnings(r.finish()); len(got) != 1 || !strings.Contains(got[0], "clients can't see this session") {
+	// One that the session can't be seen, and one for what that costs: the bridge is
+	// on by default, and its gate needs a session omni can reach.
+	if got := warnings(r.finish()); len(got) != 2 || !strings.Contains(got[0], "clients can't see this session") ||
+		!strings.Contains(got[1], "taint gate isn't in front") {
 		t.Errorf("warnings: %q", got)
 	}
 }

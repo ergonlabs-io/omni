@@ -44,8 +44,13 @@ func TestTheBridgeRefusesPermissionBypassAndFullAccess(t *testing.T) {
 			home := socketHome(t)
 			dir, userHome := agentHome(t, home)
 			cwd := t.TempDir()
-			turnOnForProject(t, home, cwd)
+			// On by default, the launch is refused, and told how to go without it.
 			out, err := runOmni(t, home, cwd, dir, userHome, tc.args...)
+			if exitCode(t, err) != exitUsage || !strings.Contains(out, "the bridge can't be used with this launch") || !strings.Contains(out, "--no-bridge") {
+				t.Fatalf("%v: %s", err, out)
+			}
+			turnOnForProject(t, home, cwd)
+			out, err = runOmni(t, home, cwd, dir, userHome, tc.args...)
 			if exitCode(t, err) != exitUsage || !strings.Contains(out, "the bridge can't be used with this launch") {
 				t.Fatalf("%v: %s", err, out)
 			}
@@ -60,13 +65,19 @@ func TestTheBridgeRefusesPermissionBypassAndFullAccess(t *testing.T) {
 	}
 }
 
-// A project that hasn't turned the bridge on can still be launched with the flags the
-// bridge refuses, and with --bridge for one session it can't.
+// A session with the bridge off, for itself or for its project, can still be launched
+// with the flags the bridge refuses, and with --bridge for one session it can't.
 func TestTheBridgeRefusalIsOnlyForTheBridge(t *testing.T) {
 	home := socketHome(t)
 	dir, userHome := agentHome(t, home)
 	cwd := t.TempDir()
-	r := launchFake(t, os.Args[0], home, cwd, dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "claude", "--dangerously-skip-permissions")
+	r := launchFake(t, os.Args[0], home, cwd, dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "--no-bridge", "claude", "--dangerously-skip-permissions")
+	if got := strings.Join(r.args(), " "); !strings.Contains(got, "--dangerously-skip-permissions") || strings.Contains(got, "WebSearch") {
+		t.Fatalf("%q", got)
+	}
+	r.stop()
+	turnOffForProject(t, home, cwd)
+	r = launchFake(t, os.Args[0], home, cwd, dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "claude", "--dangerously-skip-permissions")
 	if got := strings.Join(r.args(), " "); !strings.Contains(got, "--dangerously-skip-permissions") || strings.Contains(got, "WebSearch") {
 		t.Fatalf("%q", got)
 	}
@@ -118,7 +129,11 @@ func TestDryRunSaysWhetherTheBridgeIsOn(t *testing.T) {
 	dir, userHome := agentHome(t, home)
 	cwd := t.TempDir()
 	out, err := runOmni(t, home, cwd, dir, userHome, "--dry-run", "claude")
-	if err != nil || !strings.Contains(out, "bridge: off") {
+	if err != nil || !strings.Contains(out, "bridge: on, on by default") {
+		t.Fatalf("%v: %s", err, out)
+	}
+	out, err = runOmni(t, home, cwd, dir, userHome, "--dry-run", "--no-bridge", "claude")
+	if err != nil || !strings.Contains(out, "bridge: off") || !strings.Contains(out, "taint gate isn't in front") {
 		t.Fatalf("%v: %s", err, out)
 	}
 	out, err = runOmni(t, home, cwd, dir, userHome, "--dry-run", "--bridge", "claude")

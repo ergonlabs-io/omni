@@ -145,7 +145,8 @@ func TestWriteProjectConfigConfirmsAndLogs(t *testing.T) {
 			return config.SetProjectSetting(text, key, value)
 		})
 	}
-	_, err := set("bridge", "true", false)
+	// Off takes the taint gate away from Claude Code and Codex.
+	_, err := set("bridge", "false", false)
 	var refused *api.Error
 	if !errors.As(err, &refused) || refused.Data.Code != api.CodeConfirmationRequired || len(refused.Data.Loosened) != 1 {
 		t.Fatalf("unconfirmed loosening: %v", err)
@@ -153,8 +154,8 @@ func TestWriteProjectConfigConfirmsAndLogs(t *testing.T) {
 	if got, _ := s.projects.Get(p.ID); got.Settings != "" {
 		t.Fatalf("written anyway: %q", got.Settings)
 	}
-	res, err := set("bridge", "true", true)
-	if err != nil || !res.Project.Defaults.Bridge || len(res.Loosened) != 1 || !strings.Contains(res.Note, "relaunched") {
+	res, err := set("bridge", "false", true)
+	if err != nil || res.Project.Defaults.Bridge || len(res.Loosened) != 1 || !strings.Contains(res.Note, "relaunched") {
 		t.Fatalf("confirmed: %+v, %v", res, err)
 	}
 	// Tightening needs nothing.
@@ -186,22 +187,25 @@ func TestWriteProjectConfigConfirmsAndLogs(t *testing.T) {
 	}
 }
 
-// The old Defaults field keeps working, and turning the bridge on through it needs
-// confirming like any other way.
+// The old Defaults field keeps working, and turning the bridge back on through it
+// needs confirming like any other way.
 func TestUpdateProjectDefaults(t *testing.T) {
-	s, p, _ := projectWith(t, "", "")
+	s, p, _ := projectWith(t, "", "bridge = false\n")
 	on := project.Defaults{Model: "m", Bridge: true}
 	var refused *api.Error
 	if _, err := s.UpdateProject(p.ID, project.Update{Defaults: &on}); !errors.As(err, &refused) || refused.Data.Code != api.CodeConfirmationRequired {
 		t.Fatalf("unconfirmed: %v", err)
 	}
 	got, err := s.UpdateProject(p.ID, project.Update{Defaults: &on, Confirmed: true, By: "old-client"})
-	if err != nil || got.Defaults.Model != "m" || !got.Defaults.Bridge || !s.bridgeOn(p.ID) {
+	if err != nil || got.Defaults.Model != "m" || !got.Defaults.Bridge || !first(s.bridgeOn(p.ID)) {
 		t.Fatalf("confirmed: %+v, %v", got, err)
 	}
+	// The old field can't turn the bridge off: an old client sends false for a bridge
+	// it read as unset, so false leaves it to the default, which is on.
 	off := project.Defaults{Model: "m"}
-	if _, err := s.UpdateProject(p.ID, project.Update{Defaults: &off}); err != nil || s.bridgeOn(p.ID) {
-		t.Fatalf("turning it off: %v", err)
+	got, err = s.UpdateProject(p.ID, project.Update{Defaults: &off})
+	if on, byDefault := s.bridgeOn(p.ID); err != nil || !on || !byDefault || !got.Defaults.Bridge {
+		t.Fatalf("false on the old field: %+v, %v, on %v, by default %v", got.Defaults, err, on, byDefault)
 	}
 }
 
@@ -316,3 +320,5 @@ func TestLayerOf(t *testing.T) {
 		}
 	}
 }
+
+func first(on, _ bool) bool { return on }

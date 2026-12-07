@@ -106,10 +106,15 @@ FLAGS
                                 off by default, because recorded prompts
                                 contain your working directory's source
     --no-record                 force recording off for this run
-    --bridge                    let this session message other sessions, whether
-                                or not the project turned the bridge on. Refused
-                                with permission checks skipped or full access;
-                                interactive shells and web search stay off
+    --bridge                    the bridge, which is on by default for Claude Code
+                                and Codex: this session can message other sessions,
+                                and omni's taint gate is in front of every tool it
+                                calls. Refused with permission checks skipped or
+                                full access; interactive shells and web search
+                                stay off. --bridge turns it on where the project
+                                turned it off
+    --no-bridge                 start this session without the bridge, and so
+                                without omni's taint gate
     --browser                   let this session drive omni's browser as well
                                 as its own browser tools, on real websites, as
                                 omni's egress rules allow, signed out. It never

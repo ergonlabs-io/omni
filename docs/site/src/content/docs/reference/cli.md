@@ -44,6 +44,8 @@ name is ambiguous, `omni run <agent>` is the unambiguous form.
 | `--record` | | Record this session to `~/.omni/sessions`. Off by default. |
 | `--no-record` | | Force recording off for this run. Wins over `--record`. |
 | `--record-only` | | Shorthand for `--mode record --record`. |
+| `--bridge` | | Turn the bridge on for this session where the project turned it off. It is on by default for Claude Code and Codex: the session can message other sessions, and omni's taint gate is in front of every tool it calls. Refused with permission checks skipped or full access. See [Claude Code and Codex: the bridge and the gate](../../configuration/permissions/#claude-code-and-codex-the-bridge-and-the-gate). |
+| `--no-bridge` | | Start this Claude Code or Codex session without the bridge, and so without omni's taint gate. |
 | `--browser` | | Let a Claude Code or Codex session drive omni's browser for this launch, beside its own browser tools. What pages show reaches the agent's provider as tool results, under your own plan. Steps that need you are asked in omni, never in the agent. See [the browser in Claude Code and Codex](../../sessions/mcp-servers/#the-browser-in-claude-code-and-codex). |
 | `--model-map` | `from=to` | One-off model rewrite. Repeatable. |
 | `--all-traffic` | | Full MITM of all traffic, not just the LLM API. Requires a CA, and fails loudly on agents with no confirmed trust mechanism. |

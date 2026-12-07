@@ -61,7 +61,8 @@ func TestWrappedSessionsStartWithTheProjectsFolders(t *testing.T) {
 				t.Fatal(err)
 			}
 			argsFile := filepath.Join(t.TempDir(), "args")
-			cmd := exec.Command(os.Args[0], agent)
+			// Folders, not the bridge: this fake Codex doesn't answer the gate's preflight.
+			cmd := exec.Command(os.Args[0], "--no-bridge", agent)
 			cmd.Dir = repo
 			cmd.Env = append(os.Environ(), leashEnv(t), config.HomeEnvVar+"="+home, "ARGS_FILE="+argsFile, "CODEX_HOME="+t.TempDir())
 			var output strings.Builder

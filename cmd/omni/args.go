@@ -40,6 +40,7 @@ var flagSpec = map[string]bool{ // name -> takes a value
 	"--record":      false,
 	"--no-record":   false,
 	"--bridge":      false,
+	"--no-bridge":   false,
 	"--browser":     false,
 	"--nudge":       false,
 }

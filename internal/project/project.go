@@ -90,7 +90,9 @@ type Defaults struct {
 	Model  string `json:"model,omitempty"`
 	Policy string `json:"policy,omitempty"`
 	Budget string `json:"budget,omitempty"`
-	Bridge bool   `json:"bridge"`
+	// Bridge is whether the project's wrapped sessions have the bridge, which they do
+	// unless its settings turn it off.
+	Bridge bool `json:"bridge"`
 	// Nudge lets omni type a short reminder into an idle wrapped agent's terminal when a
 	// message is waiting for it. Off by default: the owner is notified either way.
 	Nudge bool `json:"nudge"`

@@ -65,13 +65,17 @@ func defaultsOf(settings string, legacy Defaults) Defaults {
 	if err != nil {
 		return d
 	}
-	d.Model, d.Bridge, d.Nudge = ps.Model(), ps.Bridge(), ps.Nudge()
+	d.Model, d.Nudge = ps.Model(), ps.Nudge()
+	// The bridge is on unless the project turns it off.
+	on, set := ps.BridgeSet()
+	d.Bridge = on || !set
 	return d
 }
 
 // withDefaults returns settings with what an Update's Defaults says, for a client of
 // the old field: model, bridge and nudge become native.model, bridge and nudge. The
-// rest of the settings stay as they are.
+// rest of the settings stay as they are. A false bridge leaves the project to the
+// default, which is on: an old client can't turn the bridge off this way.
 func withDefaults(settings string, d Defaults) (string, error) {
 	var err error
 	set := func(key, value string, on bool) {

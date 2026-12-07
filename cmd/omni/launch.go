@@ -143,10 +143,16 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		reach, err = planBridge(home, p, &plan, inv, eff, h != nil)
 		if err != nil {
 			errorf("%v", err)
-			if browserAsked(inv) && bridgeAsked(inv, plan) == "" {
+			switch source := bridgeFor(inv, plan, p); {
+			case browserAsked(inv) && source == "":
 				errorf("  drop what it names, or leave --browser off")
-			} else {
-				errorf("  drop what it names, or leave --bridge off and turn the bridge off for this project")
+			case plan.BridgeOff:
+				errorf("  leave --bridge off")
+			case source == bridgeFromOrg, inv.Has("--bridge") && inv.Has("--no-bridge"):
+			case source == bridgeFromSession:
+				errorf("  drop what it names, or give --no-bridge in place of --bridge to start %s without the bridge and omni's taint gate", p.Name)
+			default:
+				errorf("  drop what it names, or add --no-bridge to start %s without the bridge and omni's taint gate", p.Name)
 			}
 			return exitUsage
 		}
@@ -182,9 +188,16 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 			defer startDaemonFor(home)()
 		}
 	}
-	if err := reach.refused(); err != nil {
+	if err := reach.refused(); err != nil && reach.byDefaultOnly() {
+		// Nobody asked for the bridge, and a session omni can't reach can't have it or
+		// its gate. An agent doesn't need the daemon to run, so it starts, and the
+		// person is told what it is starting without.
+		errorf("warning: omni's taint gate isn't in front of this session's tools: %v", err)
+		reach.close()
+		reach = nil
+	} else if err != nil {
 		errorf("%v", err)
-		errorf("  you turned the bridge or omni's browser on for this session, and omni doesn't start one without it")
+		errorf("  the bridge or omni's browser is on for this session, and omni doesn't start one without it; --no-bridge starts it without the bridge")
 		return exitUnavailable
 	}
 	if h != nil && !taint.served.Load() {

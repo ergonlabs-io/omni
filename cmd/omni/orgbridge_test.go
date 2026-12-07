@@ -29,6 +29,30 @@ func TestOrgKeepsTheBridgeOffAtLaunch(t *testing.T) {
 	}
 }
 
+// With the organization keeping the bridge on, --no-bridge refuses the launch rather
+// than start a session without the gate the org asked for.
+func TestOrgKeepsTheBridgeOnAtLaunch(t *testing.T) {
+	agent := profile.Lookup("claude")
+	off := &Invocation{Agent: "claude", Flags: []Flag{{Name: "--no-bridge"}}}
+	plan := daemon.WrappedPlan{Bridge: true, BridgeOrg: true}
+	if _, err := planBridge(t.TempDir(), agent, &plan, off, nil, false); err == nil || !strings.Contains(err.Error(), "keeps the bridge on") {
+		t.Fatalf("--no-bridge under an org that keeps it on: %v", err)
+	}
+	if got := bridgeAsked(off, plan); got != bridgeFromOrg {
+		t.Fatalf("source %q", got)
+	}
+	// Without the org, --no-bridge is the person's to give, over the default and the
+	// project's own record alike.
+	for _, p := range []daemon.WrappedPlan{{Bridge: true, BridgeDefault: true}, {Bridge: true}} {
+		if got := bridgeAsked(off, p); got != "" {
+			t.Fatalf("%+v: --no-bridge left it on: %q", p, got)
+		}
+	}
+	if got := bridgeAsked(&Invocation{Agent: "claude"}, daemon.WrappedPlan{Bridge: true, BridgeDefault: true}); got != bridgeByDefault {
+		t.Fatalf("default: %q", got)
+	}
+}
+
 // A launch under an org with a model allow-list puts the gate in its proxy.
 func TestALaunchGatesTheOrgsModels(t *testing.T) {
 	root := t.TempDir()

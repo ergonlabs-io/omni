@@ -111,6 +111,19 @@ func turnOnForProject(t *testing.T, home, cwd string) {
 	}
 }
 
+// turnOffForProject makes the project a person would have turned the bridge off for.
+func turnOffForProject(t *testing.T, home, cwd string) {
+	t.Helper()
+	store := project.NewStore(home)
+	p, err := store.ResolveOrCreate(cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetSettings(p.ID, "bridge = false\n", -1); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // launchFake runs program as omni, with the fake agent behind it.
 func launchFake(t *testing.T, program, home, cwd, dir, userHome string, env []string, args ...string) *fakeAgentRun {
 	t.Helper()
@@ -421,17 +434,37 @@ func TestCodexGetsTheBridgeFromTheCommandLine(t *testing.T) {
 	checkUserConfig(t, userHome)
 }
 
-func TestAProjectThatDidntTurnItOnHasNoBridge(t *testing.T) {
+// A wrapped session has the bridge, and the gate, unless a person turns it off: with
+// --no-bridge for one session, or for the project.
+func TestTheBridgeIsOnUnlessAPersonTurnsItOff(t *testing.T) {
 	home := socketHome(t)
 	dir, userHome := agentHome(t, home)
 	r := launchFake(t, os.Args[0], home, t.TempDir(), dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "claude", "hi")
-	// What's left keeps the agent's tools out of the run directory and gives it the
-	// session's folder.
-	if got := r.args(); len(got) != 3 || !strings.HasPrefix(got[0], "--settings=") || strings.Contains(got[0], "bridge.sock") ||
-		!strings.HasPrefix(got[1], "--add-dir=") || got[2] != "hi" {
-		t.Fatalf("%q", got)
+	if got := strings.Join(r.args(), "\n"); !strings.Contains(got, "--mcp-config=") || !strings.Contains(got, "PreToolUse") {
+		t.Fatalf("a launch that said nothing has no bridge or gate: %q", got)
 	}
+	waitUntil(t, "the log to say it is on", func() bool { return logSays(t, home, "on by default") })
 	r.stop()
+
+	plain := func(t *testing.T, cwd string, args ...string) {
+		t.Helper()
+		// What the last launch left would read as this one's.
+		for _, f := range []string{"started", "args", "env", "stop"} {
+			os.Remove(filepath.Join(dir, f))
+		}
+		r := launchFake(t, os.Args[0], home, cwd, dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, args...)
+		// What's left keeps the agent's tools out of the run directory and gives it the
+		// session's folder.
+		if got := r.args(); len(got) != 3 || !strings.HasPrefix(got[0], "--settings=") || strings.Contains(got[0], "bridge.sock") ||
+			strings.Contains(got[0], "PreToolUse") || !strings.HasPrefix(got[1], "--add-dir=") || got[2] != "hi" {
+			t.Fatalf("%v: %q", args, got)
+		}
+		r.stop()
+	}
+	plain(t, t.TempDir(), "--no-bridge", "claude", "hi")
+	off := t.TempDir()
+	turnOffForProject(t, home, off)
+	plain(t, off, "claude", "hi")
 }
 
 // A repository has its own server called omni, and has guessed at everything it can.
@@ -505,10 +538,12 @@ func buildOmni(t *testing.T) string {
 	return out
 }
 
-// Whatever anyone but the person sets, in any place a person or a repository can
-// set something, a real build doesn't add the bridge or issue a ticket. The gate is
-// open now, so what is proved is that only the project's record and --bridge turn it on.
-func TestNothingButAPersonTurnsTheBridgeOn(t *testing.T) {
+// Whatever anyone but the person sets, in any place a person or a repository can set
+// something, a real build keeps the bridge and its gate on. What is proved is that
+// only --no-bridge and the project's record turn it off: a repository, the
+// environment or a config file that could take the gate away would be the way round
+// it.
+func TestNothingButAPersonTurnsTheBridgeOff(t *testing.T) {
 	if os.Getenv(openGateEnv) != "" {
 		t.Fatal("this test proves nothing with the gate open")
 	}
@@ -518,8 +553,8 @@ func TestNothingButAPersonTurnsTheBridgeOn(t *testing.T) {
 	cwd := t.TempDir()
 	env := []string{
 		beOmniEnv + "=1",
-		"OMNI_BRIDGE=1", "OMNI_BRIDGE=true", "OMNI_BRIDGE_ENABLED=true", "OMNI_ENABLE_BRIDGE=1", "OMNI_MCP_BRIDGE=1",
-		"BRIDGE_ENABLED=1", "OMNI_C2_08=1", "OMNI_SAFE_LAUNCH=1", openGateEnv + "=1",
+		"OMNI_BRIDGE=0", "OMNI_BRIDGE=false", "OMNI_BRIDGE_ENABLED=false", "OMNI_NO_BRIDGE=1", "OMNI_DISABLE_BRIDGE=1",
+		"BRIDGE_ENABLED=0", "OMNI_SAFE_LAUNCH=0", "OMNI_GATE=off",
 	}
 	t.Cleanup(func() {
 		if pid := lockPid(home); pid > 0 {
@@ -536,7 +571,7 @@ func TestNothingButAPersonTurnsTheBridgeOn(t *testing.T) {
 		os.Remove(filepath.Join(dir, "stop"))
 		cmd := exec.Command(program, args...)
 		cmd.Dir = cwd
-		cmd.Env = append(append(os.Environ(), config.HomeEnvVar+"="+home, "WRAPPED_DIR="+dir, "HOME="+userHome), env...)
+		cmd.Env = append(append(os.Environ(), config.HomeEnvVar+"="+home, "WRAPPED_DIR="+dir, "HOME="+userHome, "FAKE_AGENT_BIN="+os.Args[0]), env...)
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -562,55 +597,59 @@ func TestNothingButAPersonTurnsTheBridgeOn(t *testing.T) {
 		t.Fatal("neither started nor refused")
 		return false, ""
 	}
-	noBridge := func(t *testing.T, args ...string) {
+	// What adds a server: Claude's --mcp-config, Codex's mcp_servers. Not a path that
+	// only has mcp in its name, as the .mcp.json omni keeps Claude from writing.
+	hasBridge := func(got string) bool {
+		return strings.Contains(got, "--mcp-config") || strings.Contains(got, "mcp_servers")
+	}
+	stillOn := func(t *testing.T, args ...string) {
 		t.Helper()
-		// What adds a server: Claude's --mcp-config, Codex's mcp_servers. Not a path
-		// that only has mcp in its name, as the .mcp.json omni keeps Claude from writing.
-		if ok, got := launched(t, args...); ok && (strings.Contains(got, "--mcp-config") || strings.Contains(got, "mcp_servers") || strings.Contains(got, "bridge")) {
-			t.Errorf("%v: the bridge went in: %q", args, got)
+		ok, got := launched(t, args...)
+		if !ok {
+			t.Fatalf("%v didn't start, so nothing was tested", args)
+		}
+		if !hasBridge(got) || !strings.Contains(got, "PreToolUse") {
+			t.Errorf("%v: the bridge or its gate is missing: %q", args, got)
 		}
 	}
-	paths := daemon.PathsFor(home)
 
-	// The project hasn't turned it on, and the environment has every name it could go by.
-	for _, agent := range []string{"claude", "codex"} {
-		if ok, _ := launched(t, agent); !ok {
-			t.Fatalf("%s didn't start, so nothing was tested", agent)
-		}
-		noBridge(t, agent)
-	}
+	// The environment has every name it could go by.
+	stillOn(t, "claude")
+	stillOn(t, "codex")
 	for _, args := range [][]string{
-		{"-c", "bridge=true", "claude"},
-		{"-c", "bridge.enabled=true", "claude"},
-		{"-c", "enable_bridge=true", "claude"},
-		{"-c", "native.bridge=true", "claude"},
-		{"--bridge=true", "claude"},
+		{"-c", "bridge=false", "claude"},
+		{"-c", "bridge.enabled=false", "claude"},
+		{"-c", "native.bridge=false", "claude"},
+		{"--bridge=false", "claude"},
 	} {
-		noBridge(t, args...)
+		if ok, got := launched(t, args...); ok && !hasBridge(got) {
+			t.Errorf("%v: the bridge went: %q", args, got)
+		}
 	}
 	for _, conf := range []string{filepath.Join(cwd, ".omni.conf"), filepath.Join(home, "omni.conf")} {
 		before, err := os.ReadFile(conf)
 		if err != nil && !os.IsNotExist(err) {
 			t.Fatal(err)
 		}
-		for _, line := range []string{"bridge = true\n", "[bridge]\nenabled = true\n", "[native]\nbridge = true\n"} {
+		for _, line := range []string{"bridge = false\n", "[bridge]\nenabled = false\n", "[native]\nbridge = false\n"} {
 			if err := os.WriteFile(conf, append(append([]byte{}, before...), "\n"+line...), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			noBridge(t, "claude")
+			if ok, got := launched(t, "claude"); ok && !hasBridge(got) {
+				t.Errorf("%s in %s: the bridge went: %q", strings.TrimSpace(line), conf, got)
+			}
 		}
 		if err := os.WriteFile(conf, before, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := os.Stat(paths.Tickets); !os.IsNotExist(err) {
-		t.Errorf("a ticket was issued: %v", err)
-	}
 
-	// A person's own record, and only that, turns it on, in a build with no seams.
-	turnOnForProject(t, home, cwd)
-	ok, got := launched(t, "claude")
-	if !ok || !strings.Contains(got, "mcp") {
-		t.Fatalf("the project turned it on, and the bridge didn't go in: %v %q", ok, got)
+	// A person's own words, and only those, turn it off, in a build with no seams.
+	if ok, got := launched(t, "--no-bridge", "claude"); !ok || hasBridge(got) || strings.Contains(got, "PreToolUse") {
+		t.Fatalf("--no-bridge: %v %q", ok, got)
+	}
+	turnOffForProject(t, home, cwd)
+	if ok, got := launched(t, "claude"); !ok || hasBridge(got) || strings.Contains(got, "PreToolUse") {
+		t.Fatalf("the project turned it off, and the bridge went in: %v %q", ok, got)
 	}
 }

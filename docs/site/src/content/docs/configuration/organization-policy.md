@@ -131,7 +131,9 @@ What each setting binds:
   sets it to `true`.
 - `sandbox.network = false` keeps every command off the network. `session.grantNetwork`
   is refused, and no command can ask for the network.
-- `bridge = false` keeps the bridge off. `--bridge` refuses the launch.
+- `bridge = false` keeps the bridge off, and with it the taint gate on Claude Code and
+  Codex. `--bridge` refuses the launch. `bridge = true` keeps it on, and `--no-bridge`
+  refuses the launch.
 - `models` and `hosts` hold for the model API a native session is given, whoever chose
   the model, and are checked again when a session is created or forked. A wrapped
   agent's requests go through omni's proxy, which refuses any other model, even after

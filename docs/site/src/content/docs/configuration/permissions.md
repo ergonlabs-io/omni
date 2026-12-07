@@ -2,7 +2,7 @@
 title: Permissions
 summary: The rules that say what a native session may do, the layers they come
   from, and how to answer what they ask.
-last_updated: 2026-11-02
+last_updated: 2026-12-07
 related:
   - ../configuration/per-project-config/
   - ../sessions/mcp-servers/
@@ -18,7 +18,8 @@ may send messages to. Each rule ends in `allow`, `ask`, `person` or `deny`. An
 time: see [Person-only](#person-only).
 
 Rules only apply to native sessions. `omni claude` and `omni codex` keep their
-own permission systems.
+own permission systems, with omni's taint gate in front of them: see
+[What a wrapped session is and isn't protected by](#what-a-wrapped-session-is-and-isnt-protected-by).
 
 ## Rules
 
@@ -102,8 +103,10 @@ A Claude Code or Codex session sends through the bridge under the same rules. Wh
 a rule asks, or allows within a budget, omni asks you in its own approvals, not in
 the agent's conversation, and the agent's call waits for your answer. The agent runs
 as you, so only a yes from a terminal of your own counts, the way `omni approve` gives
-one. A program the agent runs can only say no. If the agent gives up on the call or
-its session ends first, the question is withdrawn and the message isn't sent.
+one. A program the agent runs is refused a yes from the agent's own terminal and
+process tree, but not from a terminal it makes for itself: see
+[Answering](#answering). If the agent gives up on the call or its session ends first,
+the question is withdrawn and the message isn't sent.
 
 ## Messages between devices
 
@@ -485,9 +488,8 @@ A session waiting like this stays waiting, however long that takes, including a
 background child and a turn that a task or a child started. Nothing fails or moves on
 by itself, so check `omni approve` when one goes quiet.
 
-Saying yes to these approvals takes more than access to the daemon. A client needs a token, which the daemon gives only to a
-process that
-the kernel says is:
+Saying yes to these approvals takes a token as well as access to the daemon. The
+daemon gives one only to a process that the kernel says is:
 
 - the one that connected,
 - in the foreground of a terminal,
@@ -505,7 +507,12 @@ This makes it harder for a session to approve itself. It doesn't make that impos
 `omni` runs as you, and so does an agent, so a process that isn't in a sandbox can
 still:
 
-- leave its session's process tree, make a terminal of its own, and ask from there
+- leave its session's process tree, make a terminal of its own, and ask from there.
+  Two forks, `setsid` and a new pseudo-terminal are enough, and the kernel then says
+  of it what it says of a terminal you opened. A native session's commands run in
+  omni's sandbox, which keeps them from the daemon's socket. A Claude Code or Codex
+  session's commands run in the agent's own sandbox, if it has one, and that is all
+  that stands between them and a yes
 - read another process's memory, where the system allows that
 - change `~/.omni` directly, the policy file and session logs included
 - put something on your `PATH` or in your shell's startup files, and wait for you
@@ -533,12 +540,17 @@ session's `bash` and `edit` still wait for a person.
 A browser step whose session was tainted by anything but pages counts the words it
 types or sends as coming from another site, as they could be a file's or a peer's.
 
-#### Claude Code and Codex with the bridge or the browser on
+#### Claude Code and Codex: the bridge and the gate
 
-A Claude Code or Codex session with the bridge on, or launched with `--browser`, carries
-omni's gate in front of every tool it calls, as a pre-tool hook added on the command line. Nothing is written to your
-settings, and the agent's own permissions, sandbox and settings still decide everything
-the gate lets through.
+A Claude Code or Codex session has the bridge, and with it omni's taint gate, unless
+you turn it off: `--no-bridge` for one session, or `bridge = false` in the project's
+[settings](../project-settings/). An [organization policy](../organization-policy/)
+can keep it off, or keep it on whatever you say. `omni --dry-run claude` says which,
+and why. A session launched with `--browser` carries the gate too.
+
+The gate is a pre-tool hook added on the command line, in front of every tool the agent
+calls. Nothing is written to your settings, and the agent's own permissions, sandbox
+and settings still decide everything the gate lets through.
 
 - Tools that only read the machine, such as `Read`, `Grep` and the todo list, go on as
   before. So does starting a subagent, whose own calls come back through the gate.
@@ -548,6 +560,14 @@ the gate lets through.
   outright in a tainted session, because they run outside the gate.
 - A web fetch or search and anything an MCP server answers taint the session before
   the agent sees it, including a subagent's.
+- A read that names a file outside the session's folders taints the session before the
+  agent sees the file, as a native session's does: Claude Code's `Read`, `Grep`, `Glob`,
+  `LS` and `NotebookRead`, and Codex's `view_image`. Where a link leads is what counts,
+  and the toolchains' and package managers' caches count as the project's. A file
+  under `~/.claude`, such as a plan Claude Code wrote there, is outside too.
+- A command that asks to leave the agent's sandbox taints the session, as it could
+  reach the network: Claude Code's `dangerouslyDisableSandbox`, and Codex's
+  `sandbox_permissions`.
 - If omni's daemon isn't running, nobody can be asked, so a tainted session runs
   nothing and a clean one only reads.
 - A call nobody answers is refused after 58 minutes, before the agent's hook gives up.
@@ -555,8 +575,11 @@ the gate lets through.
   itself and asks you in omni, so the gate doesn't ask about it again. What it shows
   taints the session before the agent sees it.
 
-omni refuses to start such a session, and says why, rather than start it without the
-gate: when you pass Claude Code `--bare` or a `--settings` of your own, when Claude Code's
+With the bridge on, omni refuses to start the agent with its permission checks
+skipped or with full access, and holds off interactive shells and web search for the
+whole session. omni refuses to start such a session, and says why, rather than start
+it without the gate: for the reasons above, and when you pass Claude Code `--bare` or a
+`--settings` of your own, when Claude Code's
 managed settings turn hooks off, allow only their own, or keep hooks from calling
 `127.0.0.1`, when you pass Codex `-c` settings for `hooks` or `features.hooks`,
 `--disable hooks` or `--dangerously-bypass-hook-trust`, when Codex itself, asked
@@ -565,7 +588,13 @@ hook, run through your shell the way Codex runs it, doesn't answer cleanly. Code
 hooks with `$SHELL -lc`, so a shell startup file that prints anything would hide the
 gate's answer from it. `disableAllHooks` in
 your own Claude Code settings and `features.hooks = false` in your Codex config are
-overridden for that session.
+overridden for that session. To start one of these anyway, add `--no-bridge`, and the
+session has no gate.
+
+The gate reads the session's taint where omni writes it. If omni can't set the session
+up at all, so that no client could see it either, a session with the bridge on only by
+default starts without the bridge and the gate, and says so in a warning. One you, the
+project or your organization turned the bridge on for is refused instead.
 
 What the gate can't stop:
 
@@ -574,6 +603,31 @@ What the gate can't stop:
 - Codex lets a tool run if the hook process is killed before it answers.
 - A Claude Code plugin hook that approves a call can get there before the gate.
 - Anything that can read the agent's command line can read the gate's address.
+
+### What a wrapped session is and isn't protected by
+
+A native session runs inside omni: its commands are in omni's sandbox, its network goes
+through omni's proxy, and omni sees every tool call. A Claude Code or Codex session runs
+the agent's own loop, its own tools and its own sandbox. omni sees each tool call's name
+and input through the gate, before the call runs, and the model's traffic through its
+proxy. It doesn't see what a command does. So a wrapped session is protected less, in
+these ways:
+
+| | Native session | Claude Code or Codex, with the bridge |
+|---|---|---|
+| Taint gate | Always. | On by default. Off with `--no-bridge` or the project's `bridge = false`, and then nothing below applies. |
+| Taints on a web fetch or search, or an MCP answer | Yes. | Yes. |
+| Taints on a file read from outside the project | Yes, by its read tools and by a command that could read there. | By the agent's read tools only. A command that reads a file outside, such as `cat ~/notes.txt`, doesn't taint, and Codex reads files with commands. |
+| Taints on a command's network use | Yes: a command with network, or a host it reaches. | Only when the command asks to leave the agent's sandbox. A command that reaches the network inside it, through Claude Code's proxy or with Codex's network on, doesn't taint: the agent's hook isn't told. |
+| What a tainted session does waits for you | Commands, edits, MCP tools, messages. | The same, by tool name, with the gaps above. |
+| Commands kept from omni's daemon and its keys | omni's sandbox keeps them out. | Only the agent's own sandbox does, where it holds: see the table [below](#how-far-sessions-can-reach-omnis-own-files). |
+| A yes only you can give | A command can't reach the daemon to try. | A command that makes a terminal of its own can get a token and say yes to its own session's approvals: see [Answering](#answering). |
+| Network | Only through omni's proxy and its hosts. | Whatever the agent's sandbox allows. Claude Code's asks you before a new host; Codex's is on or off. omni's egress rules don't apply. |
+
+So treat the gate on a wrapped session as a check that catches the common ways in,
+web pages, searches, MCP servers and files from elsewhere, and asks before what follows
+them. It isn't a boundary against an agent that is trying to get past it. For that,
+run a native session.
 
 ### File attachments
 

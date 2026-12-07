@@ -8,9 +8,11 @@
 // Codex's hook. Allow says nothing more than "omni has no objection": the agent's own
 // permissions, sandbox and settings still decide, so a person's config stays theirs.
 //
-// Nothing in a call can open the gate. A call's name picks the row, and the only
-// thing read from its input is what makes a spawn refused. What a model or a page
-// wrote can make an answer stricter and never looser.
+// Nothing in a call can open the gate. A call's name picks the row, and its input is
+// read only for what makes a spawn refused, a read that taints because it names a
+// file outside the session's folders, and a command that taints because it asks to
+// leave the agent's sandbox. What a model or a page wrote can make an answer stricter
+// and never looser.
 package gate
 
 import (
@@ -67,6 +69,12 @@ type Config struct {
 	Browser string
 	// Deadline bounds one call, approval and all. Zero means the package's Deadline.
 	Deadline time.Duration
+	// Dir is the folder the agent started in, which a relative path in a call is
+	// from. "" is this process's.
+	Dir string
+	// Folders are the session's folders. A read that names a file outside them and
+	// Dir, and outside the toolchains' caches, taints the session.
+	Folders []string
 }
 
 // Call is one hook call, as both agents send it. session_id, agent_id and the like
@@ -126,16 +134,20 @@ func (c *Config) Decide(ctx context.Context, call Call) Answer {
 		}
 		return Answer{Allow: true}
 	}
+	if t.kind == safe && c.readsOutside(call) {
+		t.taints, t.source = true, "file:"+call.Tool
+	}
+	if t.kind == gated && leavesSandbox(c.Agent, call) {
+		t.taints, t.source = true, "bash:network"
+	}
 	switch {
 	case t.kind != gated && !tainted:
-		return Answer{Allow: true}
 	case !up():
 		if tainted {
 			return deny("this session has taken in untrusted content, and omni's daemon isn't running to ask a person, so nothing runs")
 		}
 		return deny("omni's daemon isn't running, so only tools that read are allowed")
 	case t.kind != gated:
-		return Answer{Allow: true}
 	case tainted:
 		if a := c.ask(ctx, call); !a.Allow {
 			return a

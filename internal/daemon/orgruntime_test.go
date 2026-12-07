@@ -193,11 +193,11 @@ func TestOrgDeniesEscalations(t *testing.T) {
 // turns it on.
 func TestOrgKeepsTheBridgeOff(t *testing.T) {
 	s, p, dir := projectWith(t, "", "bridge = true\n")
-	if !s.bridgeOn(p.ID) {
+	if on, _ := s.bridgeOn(p.ID); !on {
 		t.Fatal("the project's bridge isn't on to begin with; the test proves nothing")
 	}
 	s.Org = orgIs(&org.Policy{Set: map[string]bool{"bridge": false}})
-	if s.bridgeOn(p.ID) {
+	if on, _ := s.bridgeOn(p.ID); on {
 		t.Error("the project turned on a bridge the org keeps off")
 	}
 	w := planWrapped(s.home, dir, s.Org)
@@ -207,6 +207,36 @@ func TestOrgKeepsTheBridgeOff(t *testing.T) {
 	w = planWrapped(s.home, dir, orgUntrusted)
 	if w.Bridge || !w.BridgeOff {
 		t.Errorf("with no trusted policy: bridge %v, off %v", w.Bridge, w.BridgeOff)
+	}
+}
+
+// A wrapped session has the bridge unless something turns it off: the project's own
+// record, or the org. The org's yes is the answer even where a project said no.
+func TestTheBridgeIsOnByDefault(t *testing.T) {
+	s, p, dir := projectWith(t, "", "")
+	if on, byDefault := s.bridgeOn(p.ID); !on || !byDefault {
+		t.Fatalf("a project that says nothing: on %v, by default %v", on, byDefault)
+	}
+	w := planWrapped(s.home, dir, s.Org)
+	if !w.Bridge || !w.BridgeDefault || w.BridgeOff || w.BridgeOrg {
+		t.Errorf("wrapped plan: %+v", w)
+	}
+	// No project at all is the same.
+	w = planWrapped(s.home, "/", s.Org)
+	if !w.Bridge || !w.BridgeDefault || w.BridgeOff {
+		t.Errorf("no project: %+v", w)
+	}
+
+	s, p, dir = projectWith(t, "", "bridge = false\n")
+	if on, byDefault := s.bridgeOn(p.ID); on || byDefault {
+		t.Fatalf("a project that turned it off: on %v, by default %v", on, byDefault)
+	}
+	if w := planWrapped(s.home, dir, s.Org); w.Bridge || w.BridgeOff {
+		t.Errorf("turned off for the project: %+v", w)
+	}
+	s.Org = orgIs(&org.Policy{Set: map[string]bool{"bridge": true}})
+	if w := planWrapped(s.home, dir, s.Org); !w.Bridge || w.BridgeDefault || !w.BridgeOrg {
+		t.Errorf("the org keeps it on: %+v", w)
 	}
 }
 

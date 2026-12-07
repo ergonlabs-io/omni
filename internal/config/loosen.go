@@ -50,8 +50,10 @@ func ProjectLoosenings(home, oldText, newText string) ([]Loosening, error) {
 			add("sharing."+entry.Audience, previous, entry.Level)
 		}
 	}
-	if !before.Bridge.V && after.Bridge.V {
-		add("bridge", false, true)
+	// On, it lets sessions message others; off, it takes the taint gate away from
+	// Claude Code and Codex. Either way is a person's to confirm.
+	if before.Bridge.V != after.Bridge.V {
+		add("bridge", before.Bridge.V, after.Bridge.V)
 	}
 	if !before.SandboxNetwork.V && after.SandboxNetwork.V {
 		add("sandbox.network", false, true)

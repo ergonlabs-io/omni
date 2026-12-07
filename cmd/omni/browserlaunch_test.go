@@ -84,7 +84,7 @@ func browserOf(servers map[string][]string) (string, []string) {
 func TestBrowserForOneLaunchOfClaude(t *testing.T) {
 	home := socketHome(t)
 	dir, userHome := browserHome(t, home)
-	r := launchFake(t, os.Args[0], home, t.TempDir(), dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "--browser", "claude", "hi")
+	r := launchFake(t, os.Args[0], home, t.TempDir(), dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "--no-bridge", "--browser", "claude", "hi")
 	args := r.args()
 	servers := claudeServers(t, args)
 	if len(servers) != 1 {
@@ -190,7 +190,8 @@ func TestBrowserRefusesWhatTheBridgeRefuses(t *testing.T) {
 			} else {
 				dir, userHome = browserHome(t, home)
 			}
-			out, err := runOmni(t, home, t.TempDir(), dir, userHome, append([]string{"--browser"}, tc.args...)...)
+			// The bridge, on by default, refuses the same launches: this is the browser's own refusal.
+			out, err := runOmni(t, home, t.TempDir(), dir, userHome, append([]string{"--no-bridge", "--browser"}, tc.args...)...)
 			if exitCode(t, err) != exitUsage || !strings.Contains(out, tc.want) || !strings.Contains(out, "leave --browser off") {
 				t.Fatalf("%v: %s", err, out)
 			}
@@ -245,7 +246,7 @@ func TestDryRunSaysWhetherTheBrowserIsOn(t *testing.T) {
 	}{
 		{[]string{"--dry-run", "claude"}, "browser: off"},
 		{[]string{"--dry-run", "--browser", "claude"}, "browser: on, turned on for this run; pages it shows go to claude's provider as tool results"},
-		{[]string{"--dry-run", "--browser", "codex", "--yolo"}, "browser: refused — omni's browser can't be used"},
+		{[]string{"--dry-run", "--no-bridge", "--browser", "codex", "--yolo"}, "browser: refused — omni's browser can't be used"},
 		{[]string{"--dry-run", "--browser", "--record", "claude"}, "browser: refused — omni's browser isn't used in a recorded session"},
 	} {
 		out, err := runOmni(t, home, cwd, dir, userHome, tc.args...)

@@ -18,9 +18,15 @@ type WrappedPlan struct {
 	Warning string
 	// Notices go first in the session's log.
 	Notices []event.Item
-	// Bridge says a person has turned the bridge on for this project. It has no say
+	// Bridge says this project's sessions have the bridge: the organization's policy
+	// or the project's record turns it on, or nothing turns it off. It has no say
 	// without the gate.
 	Bridge bool
+	// BridgeDefault says Bridge is on only because nothing said otherwise.
+	BridgeDefault bool
+	// BridgeOrg says the organization's policy decides Bridge, which a person's
+	// flag can't change.
+	BridgeOrg bool
 	// Nudge says a person has turned nudging on for this project.
 	Nudge bool
 	// BridgeOff says the organization's policy keeps the bridge off, or that there is
@@ -45,28 +51,50 @@ func planWrapped(home, path string, orgStatus func() org.Status) WrappedPlan {
 	meta, ignored, err := s.PlanSession(event.SessionMeta{}, path)
 	if err != nil {
 		w := WrappedPlan{Warning: noProject(err, path), BridgeOff: s.bridgeForbidden()}
+		w.BridgeOrg = s.bridgeOrgSet()
+		w.Bridge, w.BridgeDefault = !w.BridgeOff, !w.BridgeOff && !w.BridgeOrg
 		w.Notice("no_project", w.Warning)
 		return w
 	}
-	w := WrappedPlan{projectID: meta.ProjectID, folders: meta.Folders, Bridge: s.bridgeOn(meta.ProjectID), Nudge: s.nudgeOn(meta.ProjectID), BridgeOff: s.bridgeForbidden()}
+	w := WrappedPlan{projectID: meta.ProjectID, folders: meta.Folders, Nudge: s.nudgeOn(meta.ProjectID), BridgeOff: s.bridgeForbidden()}
+	w.Bridge, w.BridgeDefault = s.bridgeOn(meta.ProjectID)
+	w.BridgeOrg = s.bridgeOrgSet()
 	if ignored != "" {
 		w.Notice("repo_rule_ignored", ignored)
 	}
 	return w
 }
 
-// bridgeOn says whether a project has the bridge turned on. One that can't be read
-// doesn't. The organization's bridge setting is the answer wherever it has one.
-func (s *Projects) bridgeOn(id event.ProjectID) bool {
+// bridgeOn says whether a project's sessions have the bridge, and whether that is only
+// the default. The organization's bridge setting is the answer wherever it has one,
+// then the project's record. With neither, it is on: a record that can't be read says
+// nothing, so it is on as well. An enrolled device with no policy it can trust has it
+// off, as nothing may turn it on there.
+func (s *Projects) bridgeOn(id event.ProjectID) (on, byDefault bool) {
+	pol, err := s.orgPolicy()
+	if err != nil {
+		return false, false
+	}
+	if on, set := pol.SetValue("bridge"); set {
+		return on, false
+	}
+	ps, _, err := s.projects.Settings(id)
+	if err == nil {
+		if on, set := ps.BridgeSet(); set {
+			return on, false
+		}
+	}
+	return true, true
+}
+
+// bridgeOrgSet says the organization's policy has a bridge setting.
+func (s *Projects) bridgeOrgSet() bool {
 	pol, err := s.orgPolicy()
 	if err != nil {
 		return false
 	}
-	if on, set := pol.SetValue("bridge"); set {
-		return on
-	}
-	ps, _, err := s.projects.Settings(id)
-	return err == nil && ps.Bridge()
+	_, set := pol.SetValue("bridge")
+	return set
 }
 
 // bridgeForbidden says nothing may turn the bridge on: the org keeps it off, or this

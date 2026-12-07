@@ -259,6 +259,15 @@ func CheckSharing(entries []event.SharingEntry) error {
 // Bridge says the project turns the bridge on.
 func (p *ProjectSettings) Bridge() bool { return p != nil && p.raw.Bridge != nil && *p.raw.Bridge }
 
+// BridgeSet says what the project says of the bridge, and whether it says anything:
+// a wrapped session has it unless something turns it off.
+func (p *ProjectSettings) BridgeSet() (on, set bool) {
+	if p == nil || p.raw.Bridge == nil {
+		return false, false
+	}
+	return *p.raw.Bridge, true
+}
+
 // Nudge says the project turns nudging on.
 func (p *ProjectSettings) Nudge() bool { return p != nil && p.raw.Nudge != nil && *p.raw.Nudge }
 

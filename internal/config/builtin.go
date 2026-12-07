@@ -76,7 +76,9 @@ func builtinDefaults(agent string) *Effective {
 	e.SandboxExclude = Value[[]string]{nil, builtinSource}
 	e.SandboxSet = map[string]Value[string]{}
 	e.SandboxNetwork = Value[bool]{false, builtinSource}
-	e.Bridge = Value[bool]{false, builtinSource}
+	// A wrapped session has the bridge, and the gate that comes with it, unless a
+	// person turns it off for a session or a project.
+	e.Bridge = Value[bool]{true, builtinSource}
 	e.Nudge = Value[bool]{false, builtinSource}
 
 	return e

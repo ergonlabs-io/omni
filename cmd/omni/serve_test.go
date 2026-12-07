@@ -338,7 +338,9 @@ func TestAgentsDontNeedTheDaemon(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%v: %q", err, stderr)
 		}
-		if got := warnings(stderr); len(got) != 1 {
+		// That the session can't be seen, and that the bridge, on by default, and its
+		// gate can't be had without it.
+		if got := warnings(stderr); len(got) != 2 || !strings.Contains(got[1], "taint gate isn't in front") {
 			t.Errorf("warnings: %q", got)
 		}
 	})

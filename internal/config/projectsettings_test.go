@@ -318,8 +318,13 @@ func TestProjectLoosenings(t *testing.T) {
 		old, new string
 		want     []string
 	}{
-		{"", "bridge = true\n", []string{"bridge"}},
+		// The bridge is on by default: off takes the gate away, and back on lets sessions
+		// message others, so either way is a loosening, and saying what's already so isn't.
+		{"", "bridge = true\n", nil},
 		{"bridge = true\n", "", nil},
+		{"", "bridge = false\n", []string{"bridge"}},
+		{"bridge = false\n", "", []string{"bridge"}},
+		{"bridge = false\n", "bridge = true\n", []string{"bridge"}},
 		{"", "[sandbox]\nnetwork = true\n", []string{"sandbox.network"}},
 		{"", "[sandbox]\nwritable = [\"/tmp/a\"]\n", []string{"sandbox.writable"}},
 		{"[budget]\nsession_max_dollars = 2\n", "[budget]\nsession_max_dollars = 5\n", []string{"budget.session_max_dollars"}},

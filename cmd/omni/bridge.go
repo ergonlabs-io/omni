@@ -35,20 +35,28 @@ type bridgeLaunch struct {
 	// safe are the flags that hold off interactive shells and web search for the whole
 	// session.
 	safe []string
+	// dir is where the agent starts, and folders are the session's: a read outside
+	// them taints the session.
+	dir     string
+	folders []string
 	// failed is why the ticket couldn't be made, which refuses the launch.
 	failed error
 }
 
-// bridgeSource is who turned the bridge on for a launch.
+// bridgeSource is what turned the bridge on for a launch.
 const (
 	bridgeFromSession = "session"
 	bridgeFromProject = "project"
+	// bridgeByDefault is a launch nothing turned it off for.
+	bridgeByDefault = "default"
+	bridgeFromOrg   = "organization"
 )
 
-// bridgeAsked is who turned the bridge on, or "" if nobody did. Only a person's
-// own words count: the --bridge flag for one session, or the project's record in
-// omni's own files, which no repository can write. The environment and config files
-// have no say, and the organization's policy can keep it off whatever a person says.
+// bridgeAsked is what turned the bridge on, or "" if it is off. A wrapped session
+// has it unless something turns it off, and only a person's own words do: the
+// --no-bridge flag for one session, or the project's record in omni's own files,
+// which no repository can write. The environment and config files have no say either
+// way, and the organization's policy can keep it off, or on, whatever a person says.
 func bridgeAsked(inv *Invocation, plan daemon.WrappedPlan) string {
 	switch {
 	case plan.BridgeOff:
@@ -56,10 +64,43 @@ func bridgeAsked(inv *Invocation, plan daemon.WrappedPlan) string {
 		return ""
 	case inv.Has("--bridge"):
 		return bridgeFromSession
+	case inv.Has("--no-bridge") && !(plan.Bridge && plan.BridgeOrg):
+		// planBridge refuses a --no-bridge the organization's policy overrules.
+		return ""
+	case plan.Bridge && plan.BridgeOrg:
+		return bridgeFromOrg
+	case plan.Bridge && plan.BridgeDefault:
+		return bridgeByDefault
 	case plan.Bridge:
 		return bridgeFromProject
 	}
 	return ""
+}
+
+// bridgeFor is bridgeAsked for one agent. The default is for the agents omni can
+// launch safely with the bridge: any other has none unless a person asks for it by
+// name, which is refused.
+func bridgeFor(inv *Invocation, plan daemon.WrappedPlan, agent *profile.Profile) string {
+	source := bridgeAsked(inv, plan)
+	if source == bridgeByDefault && !canBridge(agent) {
+		return ""
+	}
+	return source
+}
+
+func canBridge(agent *profile.Profile) bool {
+	return agent.AddServer != nil && agent.Gate != nil && agent.Safe != nil
+}
+
+// bridgeWhy says what turned the bridge on, for the session's log and a dry run.
+func bridgeWhy(source string) string {
+	switch source {
+	case bridgeByDefault:
+		return "on by default; turn it off for one run with --no-bridge"
+	case bridgeFromOrg:
+		return "turned on by the organization's policy"
+	}
+	return "turned on for the " + source
 }
 
 // browserAsked says the person typed --browser for this launch. Nothing else turns
@@ -82,7 +123,13 @@ func planBridge(home string, agent *profile.Profile, plan *daemon.WrappedPlan, i
 	if plan.BridgeOff && inv.Has("--bridge") {
 		return nil, errors.New("the organization's policy keeps the bridge off, so --bridge can't turn it on")
 	}
-	source := bridgeAsked(inv, *plan)
+	if inv.Has("--bridge") && inv.Has("--no-bridge") {
+		return nil, errors.New("--bridge and --no-bridge can't both be given")
+	}
+	if inv.Has("--no-bridge") && plan.Bridge && plan.BridgeOrg {
+		return nil, errors.New("the organization's policy keeps the bridge on, so --no-bridge can't turn it off")
+	}
+	source := bridgeFor(inv, *plan, agent)
 	browser := browserAsked(inv)
 	if source == "" && !browser {
 		return nil, nil
@@ -94,7 +141,7 @@ func planBridge(home string, agent *profile.Profile, plan *daemon.WrappedPlan, i
 	if source == "" {
 		what = "omni's browser"
 	}
-	if agent.AddServer == nil || agent.Gate == nil || agent.Safe == nil {
+	if !canBridge(agent) {
 		return nil, fmt.Errorf("%s can't be launched safely with %s", agent.Name, what)
 	}
 	if browser {
@@ -115,14 +162,18 @@ func planBridge(home string, agent *profile.Profile, plan *daemon.WrappedPlan, i
 		return nil, err
 	}
 	if source != "" {
-		plan.Info("bridge_on", fmt.Sprintf("the bridge is on for this session, turned on for the %s. Interactive shells and web search are off for the whole session, and %s won't start with permission checks skipped or full access", source, agent.Name))
+		plan.Info("bridge_on", fmt.Sprintf("the bridge is on for this session, %s. omni's taint gate is in front of every tool %s calls. Interactive shells and web search are off for the whole session, and %s won't start with permission checks skipped or full access", bridgeWhy(source), agent.Name, agent.Name))
 	}
 	if browser {
 		plan.Info("browser_on", fmt.Sprintf("omni's browser is on for this session, turned on as it was launched. Interactive shells and web search are off for the whole session, and %s won't start with permission checks skipped or full access. "+
 			"What the browser shows %s goes to %s's provider as tool results, under your own plan, as its own browser tools' results do. "+
 			"Steps that need a person are asked here, in omni, and only you can say yes, from a terminal of your own", agent.Name, agent.Name, agent.Name))
 	}
-	return &bridgeLaunch{home: home, agent: agent, bridge: source, browser: browser, safe: safe}, nil
+	var folders []string
+	for _, f := range plan.Folders() {
+		folders = append(folders, f.Path)
+	}
+	return &bridgeLaunch{home: home, agent: agent, bridge: source, browser: browser, safe: safe, dir: cwd, folders: folders}, nil
 }
 
 // browserRefused says why this launch can't have omni's browser, before anything
@@ -151,16 +202,20 @@ func printBridge(out io.Writer, inv *Invocation, p *profile.Profile, eff *config
 	}
 	cwd, _ := os.Getwd()
 	plan := daemon.PlanWrapped(home, cwd)
-	source := bridgeAsked(inv, plan)
+	source := bridgeFor(inv, plan, p)
 	browser := browserAsked(inv)
 	_, err = planBridge(home, p, &plan, inv, eff, false)
 	switch {
-	case source == "":
-		fmt.Fprintf(out, "bridge: off — turn it on for one run with --bridge\n")
-	case err != nil:
+	case err != nil && source != "":
 		fmt.Fprintf(out, "bridge: refused — %v\n", err)
+	case source == "" && plan.BridgeOff:
+		fmt.Fprintf(out, "bridge: off — the organization's policy keeps it off, so omni's taint gate isn't in front of %s's tools\n", p.Name)
+	case source == "" && !canBridge(p):
+		fmt.Fprintf(out, "bridge: off — %s can't be launched with it\n", p.Name)
+	case source == "":
+		fmt.Fprintf(out, "bridge: off — omni's taint gate isn't in front of %s's tools; turn it on for one run with --bridge\n", p.Name)
 	default:
-		fmt.Fprintf(out, "bridge: on, turned on for the %s; interactive shells and web search off\n", source)
+		fmt.Fprintf(out, "bridge: on, %s; omni's taint gate in front of every tool, interactive shells and web search off\n", bridgeWhy(source))
 	}
 	switch {
 	case !browser:
@@ -201,6 +256,12 @@ func (b *bridgeLaunch) offer(host *api.Host) {
 		host.OfferBrowser(ticket.Key)
 	}
 	b.ticket = ticket
+}
+
+// byDefaultOnly says the bridge is on only because nothing turned it off, and omni's
+// browser isn't on.
+func (b *bridgeLaunch) byDefaultOnly() bool {
+	return b != nil && b.bridge == bridgeByDefault && !b.browser
 }
 
 // refused is why a launch with the bridge or the browser on can't go ahead, if it
@@ -288,6 +349,8 @@ func (b *bridgeLaunch) guard(ctx context.Context, host *api.Host, binPath string
 		Agent:    b.agent.Name,
 		Session:  host,
 		DaemonUp: func() bool { return daemon.Ready(home) },
+		Dir:      b.dir,
+		Folders:  b.folders,
 	}
 	if b.bridge != "" {
 		cfg.Own = b.ticket.Server

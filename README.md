@@ -33,8 +33,9 @@ omni sessions           # what is running, and what ran
   from another terminal (`omni attach`), ask it something (`omni ask`), stop it,
   or schedule a prompt for later.
 - **Sessions that work together.** Sessions on one machine can message each
-  other, ask questions and start child sessions. For a wrapped agent, turn this
-  on with `--bridge` or the project's `bridge` setting.
+  other, ask questions and start child sessions. Claude Code and Codex get this
+  through the bridge, which is on by default and puts omni's taint gate in front
+  of their tools. `--no-bridge` or the project's `bridge = false` turns it off.
 - **Approvals that reach a person.** A native session asks before it steps
   outside its sandbox, and once it has read something untrusted, before it acts
   on the outside world. `omni approve` lists and answers. A yes to such a

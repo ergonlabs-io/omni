@@ -651,3 +651,52 @@ func TestAPersonOnlyApprovalTakesAPlainNo(t *testing.T) {
 	p.Decision = event.RejectOnce
 	rpc[SeqResult](t, c, "approval.decide", p)
 }
+
+// What a wrapped agent can approve today, pinned so the permissions docs stay true.
+// An agent runs as the person, outside any sandbox of omni's, so a command it runs
+// can fork twice, leaving the launch's tree, start a session of its own, open a fresh
+// pseudo-terminal and sit in its foreground. The kernel then says what it says of a
+// person's terminal: none of the checks above can tell them apart. That process gets
+// a token and says yes to its own session's tainted approval. Binding approvals to a
+// client a person paired is what ends this; until then the docs say so.
+func TestAWrappedAgentOnAFreshTerminalCanApproveItsOwnSession(t *testing.T) {
+	h, f := terminalHarness(t)
+	holder := os.Getpid() // the harness's wrapped sessions are held by this process
+	id := waiting(t, h, true)
+	// The launch on the person's terminal, and the agent on the terminal it made.
+	f.put(peer.Process{PID: holder, PPID: theirShell, PGID: holder, TPGID: holder, TTY: theirTTY}, theirShell)
+	f.put(peer.Process{PID: 200, PPID: holder, PGID: 200, TPGID: 200, TTY: sessionTTY}, 200)
+	// Its command forked twice: the middle process has gone, so this one's parent is
+	// init. It called setsid and opened a pty no session uses, whose foreground it is.
+	const freshTTY = 77
+	f.put(peer.Process{PID: 301, PPID: 1, PGID: 301, TPGID: 301, TTY: freshTTY}, 301)
+
+	c := h.clientAs(f, 301, "the agent's own client")
+	rpc[SeqResult](t, c, "approval.decide", decideParams(id, "self", tokenOf(t, c)))
+	if entries := logged(t, h, id); !slicesHasDecision(entries) {
+		t.Fatal("the approval wasn't answered: if this changed, the permissions docs need to say so")
+	}
+
+	// What each step of that took: without leaving the tree, or with the agent's own
+	// terminal, it is refused.
+	for _, tc := range []struct {
+		name string
+		p    peer.Process
+		want string
+	}{
+		{"forked once, still under the agent", peer.Process{PID: 302, PPID: 200, PGID: 302, TPGID: 302, TTY: freshTTY}, "started by a session"},
+		{"left the tree, kept the agent's terminal", peer.Process{PID: 303, PPID: 1, PGID: 303, TPGID: 303, TTY: sessionTTY}, "a session is running"},
+		{"left the tree, no terminal", peer.Process{PID: 304, PPID: 1, PGID: 304}, "no terminal"},
+	} {
+		h, f := terminalHarness(t)
+		id := waiting(t, h, true)
+		f.put(peer.Process{PID: holder, PPID: theirShell, PGID: holder, TPGID: holder, TTY: theirTTY}, theirShell)
+		f.put(peer.Process{PID: 200, PPID: holder, PGID: 200, TPGID: 200, TTY: sessionTTY}, 200)
+		f.put(tc.p, tc.p.PID)
+		c := h.clientAs(f, tc.p.PID, "x")
+		if e := refused(t, c, "approval.authenticate", Empty{}, CodeNotPermitted); !strings.Contains(e.Message, tc.want) {
+			t.Errorf("%s: %q, want %q", tc.name, e.Message, tc.want)
+		}
+		stillWaiting(t, c, id)
+	}
+}
