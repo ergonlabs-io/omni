@@ -2356,7 +2356,7 @@ function clean(nodes, secrets, shown) {
       if (secrets.some((s) => c.text.includes(s))) c.text = HIDDEN;
     }
     if (n.children) c.children = clean(n.children, secrets, shown);
-    if (c.ref) shown.set(c.ref, { role: c.role, name: c.name || '' });
+    if (c.ref) shown.set(c.ref, { role: c.role, name: c.name || '', url: c.role === 'link' && typeof c.url === 'string' ? c.url : '' });
     out.push(c);
   }
   return out;
@@ -2724,6 +2724,7 @@ async function plan(tool, args) {
   if (tool === 'browser_navigate') {
     out.target = checkURL(args.url);
     out.class = 'navigate';
+    out.offered = offered(out.target, url);
   } else if (!out.origin) {
     refuse('No page is open yet: use browser_navigate first.');
   }
@@ -2744,6 +2745,21 @@ async function plan(tool, args) {
     out.takeover = true;
   }
   return out;
+}
+
+// offered is whether an address is, exactly, one a link in the last read of this page
+// pointed to. Such an address is the page's own words; any other is the model's, and
+// its path and query can carry whatever the model has read, so the daemon asks.
+function offered(target, base) {
+  for (const s of state.shown.values()) {
+    if (!s.url) continue;
+    try {
+      if (new URL(s.url, base).href === target) return true;
+    } catch {
+      // An href that isn't an address offers nothing.
+    }
+  }
+  return false;
 }
 
 // usable refuses an element no step should touch, whatever it would bring about.
@@ -3576,6 +3592,7 @@ async function call(params, lease) {
         // An address or an element's words may hold what the person typed: they go to a
         // person's question and the log, so they go without it.
         const out = { plan: id, url: hideTyped(p.url, 'typed-by-the-person'), target: hideTyped(p.target, 'typed-by-the-person'), class: p.class, element: hideTyped(p.element), takeover: p.takeover };
+        if (p.offered) out.offered = true;
         if (p.point) out.point = p.point;
         return json(out);
       } catch (e) {

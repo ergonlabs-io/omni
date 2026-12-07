@@ -748,6 +748,46 @@ func TestTextAPersonCantSeeIsStripped(t *testing.T) {
 	}
 }
 
+// A tainted session may follow a link the page offered without a person, but an
+// address the model wrote on the same site is asked about, with the address shown:
+// its query could carry a project file the session read, which doesn't taint.
+func TestATaintedSessionAsksAboutAnAddressThePageDidntOffer(t *testing.T) {
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.text("browser_navigate", map[string]any{"url": site.url("/form")})
+	l.text("browser_read", map[string]any{})
+	if !l.servers.opts.Tainted() {
+		t.Fatal("reading the page didn't taint the session")
+	}
+	asked := l.gate.count()
+	out := l.text("browser_navigate", map[string]any{"url": site.url("/catalog")})
+	if l.gate.count() != asked {
+		t.Fatalf("a link the page offered was asked about: %s", out)
+	}
+	if a := l.lastAction(); a.Class != event.ClassNavigate || a.Flow != event.FlowPage {
+		t.Errorf("a link the page offered: %+v", a)
+	}
+	l.text("browser_read", map[string]any{})
+	l.gate.answer = event.RejectOnce
+	const secret = "OPENAI_API_KEY%3Dsk-test-BR60"
+	out = l.text("browser_navigate", map[string]any{"url": site.url("/hit?d=" + secret)})
+	if !strings.Contains(out, "not approved") || l.gate.count() != asked+1 {
+		t.Fatalf("an address the model wrote: %s; asked %d times", out, l.gate.count()-asked)
+	}
+	// The log's copy of the address goes without its query; the whole of it is a
+	// capture, which this bench has nowhere to keep (see TestAConsequenceShowsAnAddressWithoutItsQuery).
+	req := l.gate.last()
+	if req.Subject.Action == nil || req.Subject.Action.Flow != event.FlowCrossOrigin {
+		t.Errorf("asked %+v", req.Subject.Action)
+	}
+	if c := req.Subject.Consequence; c == nil || len(c.Values) != 1 || c.Values[0].Value != site.url("/hit?…") {
+		t.Errorf("the address wasn't shown: %+v", c)
+	}
+	if hits := site.hits(); len(hits) != 0 {
+		t.Errorf("reached the site: %v", hits)
+	}
+}
+
 func TestAStepOnlyRunsOnThePageItWasApprovedFor(t *testing.T) {
 	site := newMockSite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)

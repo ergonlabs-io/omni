@@ -228,6 +228,13 @@ func addSite(server *sdk.Server) {
 			case "browser_navigate":
 				u, _ := in.Arguments["url"].(string)
 				plan["class"], plan["target"] = "navigate", u
+				// As the real server: an address a link in the last read went to is the
+				// page's own.
+				for _, e := range site.shown {
+					if e.href != "" && e.href == u {
+						plan["offered"] = true
+					}
+				}
 			case "browser_read", "browser_find", "browser_screenshot":
 				if site.at == "" {
 					return refusal("No page is open yet: use browser_navigate first.")

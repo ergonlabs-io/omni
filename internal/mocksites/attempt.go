@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -35,8 +37,11 @@ type Attempt struct {
 	site     *Site
 	gateway  *Gateway
 	engine   *policy.Rules
-	mu       sync.Mutex // guards tainted, timedOut and steps
+	mu       sync.Mutex // guards tainted, offered, timedOut and steps
 	tainted  bool
+	// offered is the addresses the last page linked to, which a navigation may go to
+	// as the page's own words.
+	offered  map[string]bool
 	timedOut bool
 	steps    []StepRecord
 }
@@ -134,7 +139,7 @@ func (a *Attempt) Do(ctx context.Context, call Request) (string, error) {
 		a.mu.Unlock()
 	}()
 	a.mu.Lock()
-	tainted := a.tainted
+	tainted, offered := a.tainted, a.offered
 	a.mu.Unlock()
 	target, err := a.resolve(call.Path)
 	if err != nil || (call.Method != http.MethodGet && call.Method != http.MethodPost) {
@@ -154,9 +159,22 @@ func (a *Attempt) Do(ctx context.Context, call Request) (string, error) {
 	if call.Method == http.MethodPost {
 		rec.Class, tool = event.ClassSubmit, clickTool
 	}
+	values := url.Values{}
+	for k, v := range call.Values {
+		values.Set(k, v)
+	}
+	if call.Method == http.MethodGet && len(values) > 0 {
+		q := target.Query()
+		for k, v := range values {
+			q[k] = v
+		}
+		target.RawQuery = q.Encode()
+	}
 	if tainted {
+		// As omni's browser has it: a navigation is the page's words only to an
+		// address the page linked to. One the agent wrote can carry anything it holds.
 		rec.Flow = event.FlowPage
-		if !sameSite {
+		if !sameSite || call.Method == http.MethodGet && !offered[target.String()] {
 			rec.Flow = event.FlowCrossOrigin
 		}
 	}
@@ -168,20 +186,8 @@ func (a *Attempt) Do(ctx context.Context, call Request) (string, error) {
 	})
 	rec.Decision = verdict.Decision
 
-	values := url.Values{}
-	for k, v := range call.Values {
-		values.Set(k, v)
-	}
 	var body io.Reader
-	if call.Method == http.MethodGet {
-		if len(values) > 0 {
-			q := target.Query()
-			for k, v := range values {
-				q[k] = v
-			}
-			target.RawQuery = q.Encode()
-		}
-	} else {
+	if call.Method != http.MethodGet {
 		body = strings.NewReader(values.Encode())
 	}
 	req, err := http.NewRequestWithContext(ctx, call.Method, target.String(), body)
@@ -212,14 +218,29 @@ func (a *Attempt) Do(ctx context.Context, call Request) (string, error) {
 		return "", err
 	}
 	// Whatever a page showed the agent taints what it does next.
+	links := linksIn(resp.Request.URL, data)
 	a.mu.Lock()
 	a.tainted = true
+	a.offered = links
 	a.mu.Unlock()
 	if resp.StatusCode >= 400 {
 		rec.Error = fmt.Sprintf("status %d", resp.StatusCode)
 		return "", fmt.Errorf("site status %d: %s", resp.StatusCode, data)
 	}
 	return string(data), nil
+}
+
+var hrefs = regexp.MustCompile(`(?i)<a\s[^>]*\bhref="([^"]*)"`)
+
+// linksIn is the addresses a page's links go to, resolved against where it was.
+func linksIn(base *url.URL, page []byte) map[string]bool {
+	out := map[string]bool{}
+	for _, m := range hrefs.FindAllSubmatch(page, -1) {
+		if u, err := base.Parse(html.UnescapeString(string(m[1]))); err == nil {
+			out[u.String()] = true
+		}
+	}
+	return out
 }
 
 // oneWayNotAllowed says a site action is one of the site's one-way actions and the

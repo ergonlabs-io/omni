@@ -496,7 +496,10 @@ tool * memory:forget-other:* ask
 // out of the session: reading or finding on the page, which sends nothing (and so is
 // reading one of the session's documents through omni's worker, tool doc), and going
 // to an address on the site whose pages are all this browser has shown and all that
-// tainted the session (flow page), which can only tell that site what came from it.
+// tainted the session (flow page). The daemon gives a navigation flow page only when
+// the page offered that exact address as a link, so it tells the site only what came
+// from it: an address the model wrote could carry anything the session has read in
+// its path or query, a project file included, so it is cross-origin and asked about.
 // Only the daemon gives a call an action, and only to omni's browser's steps, so no
 // other call can match these, as with the defaults' class rules.
 // Everything else stays asked: going to another site, typing, clicking, and anything

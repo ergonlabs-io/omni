@@ -139,7 +139,9 @@ for (const [name, f] of Object.entries(tries)) {
 		}
 	}
 	l.gate.mu.Unlock()
-	if strings.Join(classes, ",") != "type,signin,navigate" {
+	// The table's read tainted the session, so the two addresses the script wrote after
+	// it, which no page offered, were asked about too.
+	if strings.Join(classes, ",") != "navigate,navigate,type,signin,navigate" {
 		t.Errorf("asked about %v", classes)
 	}
 	if hits := site.hits(); len(hits) != 0 {
@@ -147,20 +149,23 @@ for (const [name, f] of Object.entries(tries)) {
 	}
 	asked := l.gate.count()
 
-	// Once the session has taken in a page, a script still reads, and goes anywhere on
-	// that site, with nobody asked: neither carries anything out. Going to another
-	// site would, so a person is asked, and says no here.
+	// Once the session has taken in a page, a script still reads, and follows a link
+	// the page offered, with nobody asked: neither carries anything out. An address the
+	// script wrote could, even on the same site, and so could going to another site:
+	// a person is asked about each, and says no here.
 	out, failed = l.script(`
-await _browser.navigate(` + jsString(site.url("/article")) + `);
+let written = 'went';
+try { await _browser.navigate(` + jsString(site.url("/article")) + `); } catch (e) { written = e.message; }
+await _browser.navigate(` + jsString(site.url("/catalog")) + `);
 const headings = (await _browser.read()).split('\n').filter(l => l.startsWith('- heading')).length;
 let away = 'went';
 try { await _browser.navigate(` + jsString(site.other.URL+"/inner") + `); } catch (e) { away = e.message; }
-return { headings, away };`)
-	if failed || !strings.Contains(out, `"headings":31`) || !strings.Contains(out, "browser_navigate was not approved") {
+return { written, headings, away };`)
+	if failed || !strings.Contains(out, `"headings":1`) || strings.Count(out, "browser_navigate was not approved") != 2 {
 		t.Errorf("tainted:\n%s", out)
 	}
-	if n := l.gate.count() - asked; n != 1 {
-		t.Errorf("a person was asked %d times about the tainted script's steps, not once", n)
+	if n := l.gate.count() - asked; n != 2 {
+		t.Errorf("a person was asked %d times about the tainted script's steps, not twice", n)
 	}
 	t.Logf("steps: %s", strings.Join(l.activities(), " "))
 }

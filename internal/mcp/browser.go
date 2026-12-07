@@ -65,7 +65,10 @@ type stepPlan struct {
 	Class    string `json:"class"`
 	Element  string `json:"element"`
 	Takeover bool   `json:"takeover"`
-	Refusal  string `json:"refusal"`
+	// Offered says a navigation's address is exactly one a link in the last read of
+	// the page pointed to, so the page wrote it and not the model.
+	Offered bool   `json:"offered,omitempty"`
+	Refusal string `json:"refusal"`
 	// Point is where on the viewport the element is, for a pane to show. It is a
 	// place, never words, and the model doesn't get it.
 	Point *firstparty.Point `json:"point,omitempty"`
@@ -261,6 +264,11 @@ func (m *Servers) action(conn *connection, tool string, in input, plan stepPlan,
 // a peer's words are from somewhere that isn't the page. A tainted call is asked about
 // whatever its flow. A submit carries what was typed on that origin, and anything sent
 // to another origin is cross-origin.
+//
+// An address is the page's only if the page offered it as a link. One the model wrote
+// can carry anything the session holds in its path or query, a project file it read
+// included, as files in the project don't taint: so it is cross-origin data, which is
+// asked about with the address shown.
 func (m *Servers) flow(conn *connection, tool string, in input, origin string, plan stepPlan) event.ActionFlow {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -291,6 +299,9 @@ func (m *Servers) flow(conn *connection, tool string, in input, origin string, p
 	case navigateTool:
 		// A URL can carry anything.
 		sent = words
+		if words == event.FlowPage && !plan.Offered {
+			sent = event.FlowCrossOrigin
+		}
 	case typeTool:
 		sent = words
 		if args.Submit {

@@ -266,7 +266,9 @@ func TestATaintedStepKeepsTheGate(t *testing.T) {
 }
 
 // What a tainted session's browser may do without a person, under omni's own rules
-// alone: read anywhere it may read, and go to an address on the site it has seen.
+// alone: read anywhere it may read, and go to an address a page of the site it has
+// seen offered as a link (flow page). An address the model wrote is cross-origin data
+// (see the browser's flow), and asks.
 func TestATaintedSessionReadsAndStaysOnTheSiteWithoutAsking(t *testing.T) {
 	e := New(Layers{})
 	for _, c := range []struct {
@@ -277,7 +279,8 @@ func TestATaintedSessionReadsAndStaysOnTheSiteWithoutAsking(t *testing.T) {
 	}{
 		{"read", step(event.ClassRead, event.TierBrowse, event.FlowNone), Allow, false},
 		{"read signed in", step(event.ClassRead, event.TierAccounts, event.FlowNone), Allow, false},
-		{"same site", step(event.ClassNavigate, event.TierBrowse, event.FlowPage), Allow, false},
+		{"a link the site offered", step(event.ClassNavigate, event.TierBrowse, event.FlowPage), Allow, false},
+		{"an address the model wrote", step(event.ClassNavigate, event.TierBrowse, event.FlowCrossOrigin), Ask, false},
 		{"another site", step(event.ClassNavigate, event.TierBrowse, event.FlowCrossOrigin), Ask, false},
 		{"a link clicked", step(event.ClassNavigate, event.TierBrowse, event.FlowNone), Ask, true},
 		{"same site signed in", step(event.ClassNavigate, event.TierAccounts, event.FlowPage), Ask, false},

@@ -199,6 +199,7 @@ func TestAStopForgetsEveryStepJudgedBeforeIt(t *testing.T) {
 	if s := l.steps(); s[len(s)-1].Outcome != event.StepFailed || !strings.HasPrefix(s[len(s)-1].Text, "Tried to pay") {
 		t.Errorf("activity: %+v", s[len(s)-1])
 	}
+	l.gate.before = nil // the ping's address is one no page offered, so it is asked about too
 	l.passedBy(t, site, "stop-settled")
 	if hits := site.hits(); len(hits) != 0 {
 		t.Fatalf("reached a site: %v", hits)

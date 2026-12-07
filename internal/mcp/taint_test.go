@@ -41,3 +41,33 @@ func TestAStepsWordsArePagesOnlyWhenPagesAloneTainted(t *testing.T) {
 		})
 	}
 }
+
+// A tainted session's navigation is the page's words only when the page offered that
+// address as a link. One the model wrote can carry a file it read in its query, even
+// to the same site, so it goes as cross-origin data, which is asked about.
+func TestATaintedNavigationIsThePagesOnlyWhenThePageOfferedIt(t *testing.T) {
+	const origin = "http://127.0.0.1:8080"
+	m := New(Options{Tainted: func() bool { return true }})
+	m.opts.TaintedBy = func() []event.TaintKind { return []event.TaintKind{event.TaintPage} }
+	conn := &connection{browsing: &browsing{seen: map[string]bool{origin: true}, typed: map[string]event.ActionFlow{}}}
+	for name, c := range map[string]struct {
+		plan stepPlan
+		want event.ActionFlow
+	}{
+		"a link the page offered":    {stepPlan{Target: origin + "/catalog", Offered: true}, event.FlowPage},
+		"an address the model wrote": {stepPlan{Target: origin + "/x?d=API_KEY%3Dsk-live-1"}, event.FlowCrossOrigin},
+		"a path the model wrote":     {stepPlan{Target: origin + "/API_KEY=sk-live-1"}, event.FlowCrossOrigin},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := input{Arguments: json.RawMessage(`{"url":"` + c.plan.Target + `"}`)}
+			if got := m.flow(conn, navigateTool, in, origin, c.plan); got != c.want {
+				t.Errorf("flow %q, want %q", got, c.want)
+			}
+		})
+	}
+	// Before the session is tainted, the model's address is the person's request.
+	m.opts.Tainted = func() bool { return false }
+	if got := m.flow(conn, navigateTool, input{}, origin, stepPlan{Target: origin + "/x?d=1"}); got != event.FlowRequest {
+		t.Errorf("clean: %q", got)
+	}
+}
