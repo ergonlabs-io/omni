@@ -189,3 +189,32 @@ func TestATestBinaryNeverGetsARealKeychain(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// A key that can't be listed isn't kept, and the one it was replacing stays.
+func TestAFailedSaveKeepsTheOldKey(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root writes to a read-only folder")
+	}
+	s, k, _ := newStore(t)
+	const old, replacement = "sk-ant-api03-the-old-key", "sk-ant-api03-the-new-key"
+	if _, _, err := s.Add(apikeys.Anthropic, old, apikeys.Scope{All: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(s.Home, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(s.Home, 0o700) })
+	if _, _, err := s.Add(apikeys.Anthropic, replacement, apikeys.Scope{All: true}); err == nil {
+		t.Fatal("want the save to fail")
+	}
+	if got, err := k.Get(apikeys.Anthropic); err != nil || got != old {
+		t.Errorf("the old key is gone (have the new one: %v): %v", got == replacement, err)
+	}
+	// With none before, the new one is taken out again.
+	if _, _, err := s.Add(apikeys.OpenAI, "sk-proj-another-key", apikeys.Scope{All: true}); err == nil {
+		t.Fatal("want the save to fail")
+	}
+	if _, err := k.Get(apikeys.OpenAI); !errors.Is(err, keychain.ErrNoItem) {
+		t.Errorf("an unlisted key was left in the keychain: %v", err)
+	}
+}

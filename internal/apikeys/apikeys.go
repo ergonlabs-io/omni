@@ -249,6 +249,10 @@ func (s *Store) Add(family, value string, scope Scope) (e Entry, first bool, err
 	if err != nil {
 		return Entry{}, false, err
 	}
+	// The key being replaced, to put back if the new one can't be listed.
+	old, oldErr := s.keychain().Get(family)
+	s.seen(old)
+	_, listed := r.Keys[family]
 	if err := s.keychain().Put(family, value); err != nil {
 		return Entry{}, false, keychainError("keep the key", err)
 	}
@@ -256,9 +260,16 @@ func (s *Store) Add(family, value string, scope Scope) (e Entry, first bool, err
 	e = Entry{Family: family, AddedAt: s.now().UTC().Truncate(time.Second), Scope: scope.clean()}
 	r.Keys[family] = e
 	if err := s.save(r); err != nil {
-		// The key is in the keychain with nothing saying so. Take it out again, so a
-		// key a person thinks wasn't added isn't left there.
-		_ = s.keychain().Delete(family)
+		// The new key is in the keychain with nothing saying so. Put the old one back, or
+		// take the new one out if there was none, so a key a person thinks wasn't added
+		// isn't left there. One that was listed and couldn't be read stays replaced: the
+		// new key is more use than none.
+		switch {
+		case oldErr == nil:
+			_ = s.keychain().Put(family, old)
+		case errors.Is(oldErr, keychain.ErrNoItem) || !listed:
+			_ = s.keychain().Delete(family)
+		}
 		return Entry{}, false, err
 	}
 	return e, first, nil
