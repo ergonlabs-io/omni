@@ -1,14 +1,21 @@
 package provider
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
-// imageModels are the names of models known to take images. A request with an image
+// laterGPT is gpt-5 and every generation after it, which take images.
+var laterGPT = regexp.MustCompile(`^gpt-([5-9]|[1-9][0-9])`)
+
+// imageModels are the names of models known to take images, the default for a model
+// that [models] says nothing about. A request with an image
 // that a model can't take fails, and so does every one after it, so a name that isn't
 // here gets text: that covers a local model, and whatever a gateway calls one.
 var imageModels = map[string]struct{ takes, refuses []string }{
 	FamilyAnthropic:       {takes: []string{"claude-"}, refuses: []string{"claude-1", "claude-2", "claude-instant"}},
 	FamilyAnthropicVertex: {takes: []string{"claude-"}, refuses: []string{"claude-1", "claude-2", "claude-instant"}},
-	FamilyOpenAI:          {takes: []string{"gpt-4o", "gpt-4.1", "gpt-4.5", "gpt-5", "o1", "o3", "o4"}, refuses: []string{"o1-mini", "o1-preview", "o3-mini"}},
+	FamilyOpenAI:          {takes: []string{"gpt-4o", "gpt-4.1", "gpt-4.5", "o1", "o3", "o4"}, refuses: []string{"o1-mini", "o1-preview", "o3-mini"}},
 }
 
 // ModelTakesImages is TakesImages for a model whose family isn't to hand. No name
@@ -28,5 +35,6 @@ func TakesImages(family, model string) bool {
 		}
 		return false
 	}
-	return has(known.takes) && !has(known.refuses)
+	takes := has(known.takes) || (family == FamilyOpenAI && laterGPT.MatchString(model))
+	return takes && !has(known.refuses)
 }

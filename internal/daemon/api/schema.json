@@ -2471,6 +2471,16 @@
         "family": {
           "type": "string"
         },
+        "images": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "model": {
           "type": "string"
         },

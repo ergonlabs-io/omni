@@ -96,6 +96,7 @@ type rawModel struct {
 	ContextWindow   *int64  `toml:"context_window"`
 	MaxOutputTokens *int    `toml:"max_output_tokens"`
 	ReasoningEffort *string `toml:"reasoning_effort"`
+	Images          *bool   `toml:"images"`
 }
 
 // rawNative mirrors omni.conf's [native] table. It is global only, for the same

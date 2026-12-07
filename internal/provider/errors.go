@@ -2,6 +2,7 @@ package provider
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -102,18 +103,39 @@ func statusKind(status int) Kind {
 	return KindUnknown
 }
 
+// contextStop is the stop reason, or error code, of a model that ran out of its context
+// window.
+const contextStop = "model_context_window_exceeded"
+
+// overflowWordings are how providers and gateways say a prompt doesn't fit, in lower
+// case.
+var overflowWordings = []string{
+	"prompt is too long",         // Anthropic
+	"exceed context limit",       // Anthropic: input length and max_tokens together
+	"input is too long",          // Anthropic on Bedrock and Vertex
+	"exceeds the context window", // OpenAI Responses
+	"maximum context length",     // OpenAI, and servers that copy it
+	"context_length_exceeded",    // a gateway quoting OpenAI's code
+	contextStop,
+}
+
+func saysOverflow(message string) bool {
+	message = strings.ToLower(message)
+	return slices.ContainsFunc(overflowWordings, func(w string) bool { return strings.Contains(message, w) })
+}
+
 // anthropicKind classifies an Anthropic error type. The result is empty for a
 // type it doesn't know.
 func anthropicKind(code, message string) Kind {
 	switch code {
 	case "invalid_request_error":
-		if strings.Contains(strings.ToLower(message), "prompt is too long") {
+		if saysOverflow(message) {
 			return KindContextOverflow
 		}
 		return KindInvalidRequest
 	case "not_found_error":
 		return KindInvalidRequest
-	case "request_too_large":
+	case "request_too_large", contextStop:
 		return KindContextOverflow
 	case "authentication_error", "permission_error":
 		return KindAuth
@@ -126,14 +148,17 @@ func anthropicKind(code, message string) Kind {
 	case "api_error", "timeout_error":
 		return KindServer
 	}
+	if saysOverflow(message) {
+		return KindContextOverflow // a gateway with codes of its own
+	}
 	return ""
 }
 
 // openaiKind classifies an OpenAI error code. The result is empty for a code
 // it doesn't know.
-func openaiKind(code, _ string) Kind {
+func openaiKind(code, message string) Kind {
 	switch code {
-	case "context_length_exceeded":
+	case "context_length_exceeded", contextStop:
 		return KindContextOverflow
 	case "insufficient_quota":
 		return KindQuota
@@ -145,8 +170,16 @@ func openaiKind(code, _ string) Kind {
 		return KindServer
 	case "invalid_api_key":
 		return KindAuth
-	case "invalid_prompt", "invalid_request_error", "model_not_found":
+	case "model_not_found":
 		return KindInvalidRequest
+	case "invalid_prompt", "invalid_request_error":
+		if saysOverflow(message) {
+			return KindContextOverflow
+		}
+		return KindInvalidRequest
+	}
+	if saysOverflow(message) {
+		return KindContextOverflow
 	}
 	return ""
 }

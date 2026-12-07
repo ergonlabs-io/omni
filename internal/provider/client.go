@@ -677,6 +677,10 @@ func (t *turn) done(stop, reason string, output []json.RawMessage) ([]StreamEven
 		})}, true, nil
 	case t.broken != nil:
 		return nil, true, t.broken
+	case reason == contextStop && !t.text && len(calls) == 0:
+		// There was no room to answer in at all, so this is the same as a refusal of
+		// the request, and the session can compact and ask again.
+		return fail(KindContextOverflow, "the context window was full before the model could answer")
 	case stop == StopEnd && len(calls) > 0:
 		stop = StopToolUse
 	case stop == StopEnd && !t.text:

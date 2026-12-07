@@ -287,6 +287,9 @@ type Config struct {
 	// ReasoningEffort is what the session's model is asked for. Empty leaves it to the
 	// model. Like the response limit it is frozen with the session's prefix.
 	ReasoningEffort string
+	// Images says whether the session's model takes images, if config says. Nil leaves
+	// it to the model's name. It is frozen with the session's prefix too.
+	Images *bool
 	// SubagentModel is what a new child runs on if the call that starts it names no
 	// model. Empty means the session's own.
 	SubagentModel string

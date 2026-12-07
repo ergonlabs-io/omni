@@ -16,6 +16,10 @@ const (
 	FamilyAnthropicVertex = "anthropic-vertex"
 )
 
+// FilledContext reports whether a finished response stopped because the context window
+// was full.
+func (d *Done) FilledContext() bool { return d.ProviderReason == contextStop }
+
 // MessagesShaped reports whether a family speaks the Anthropic Messages API's
 // request and response shapes: the same cache breakpoints, usage fields, effort
 // setting and response limit.

@@ -237,7 +237,7 @@ func anthropicStop(reason string) string {
 		return StopEnd
 	case "tool_use":
 		return StopToolUse
-	case "max_tokens", "model_context_window_exceeded":
+	case "max_tokens", contextStop:
 		return StopMaxTokens
 	case "refusal":
 		return StopRefusal

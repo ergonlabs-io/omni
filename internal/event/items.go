@@ -773,6 +773,7 @@ type ContextPrefix struct {
 	CacheKey          string           `json:"cacheKey,omitempty"`
 	ProjectionVersion int              `json:"projectionVersion"`
 	Reason            string           `json:"reason,omitempty"`
+	Images            *bool            `json:"images,omitempty"` // whether the model takes images, if config said
 }
 
 // ToolDefinition is a tool as the model is told about it.

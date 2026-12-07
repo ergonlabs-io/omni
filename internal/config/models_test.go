@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -28,10 +29,10 @@ reasoning_effort = "high"
 		model string
 		want  ModelSettings
 	}{
-		{"claude-opus-5", ModelSettings{300, 20, "high"}},
-		{"claude-opus-4", ModelSettings{300, 20, "low"}},
-		{"claude-haiku", ModelSettings{200, 20, "low"}},
-		{"gpt-5", ModelSettings{100, 0, "low"}},
+		{"claude-opus-5", ModelSettings{300, 20, "high", nil}},
+		{"claude-opus-4", ModelSettings{300, 20, "low", nil}},
+		{"claude-haiku", ModelSettings{200, 20, "low", nil}},
+		{"gpt-5", ModelSettings{100, 0, "low", nil}},
 	} {
 		if got := e.ModelSettings(tc.model); got != tc.want {
 			t.Errorf("%s = %+v, want %+v", tc.model, got, tc.want)
@@ -352,6 +353,21 @@ func TestTemplateShowsEveryNativeSessionKey(t *testing.T) {
 			if !bytes.Contains(omniConfTemplate, []byte("# "+k)) {
 				t.Errorf("omni.conf.tmpl doesn't show %s", k)
 			}
+		}
+	}
+}
+
+// [models] says whether a model takes images, and the most specific table that says
+// so wins, a no included.
+func TestModelImages(t *testing.T) {
+	e := loadNative(t, "[models.\"my-*\"]\nimages = true\n[models.\"my-text-*\"]\nimages = false\n[models.\"my-text-big\"]\ncontext_window = 5\n")
+	for model, want := range map[string]string{"my-vision": "true", "my-text-big": "false", "other": "unsaid"} {
+		got := "unsaid"
+		if v := e.ModelSettings(model).Images; v != nil {
+			got = strconv.FormatBool(*v)
+		}
+		if got != want {
+			t.Errorf("%s: images %s, want %s", model, got, want)
 		}
 	}
 }

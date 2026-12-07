@@ -309,6 +309,12 @@ func setRawModelField(m *rawModel, path, v string) (known bool, err error) {
 		m.MaxOutputTokens = &i
 	case "reasoning_effort":
 		m.ReasoningEffort = &v
+	case "images":
+		b, e := strconv.ParseBool(v)
+		if e != nil {
+			return true, e
+		}
+		m.Images = &b
 	default:
 		return false, nil
 	}

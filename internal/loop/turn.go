@@ -282,6 +282,14 @@ func (s *Session) step(ctx context.Context, turn event.TurnID, n int) (end endin
 		}
 		return end, s.failure() == nil
 	}
+	if done.FilledContext() {
+		// What it did say stands, and what comes next needs room.
+		defer func() {
+			if s.failure() == nil && ctx.Err() == nil {
+				s.compact(ctx, turn, compactOverflow)
+			}
+		}()
+	}
 	if len(done.CutCalls) > 0 {
 		// Sending this again would run out again. The model is told, and goes on,
 		// unless it keeps doing the same thing.

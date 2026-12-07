@@ -61,7 +61,7 @@ const (
 // pickImages chooses what a request shows, newest first, as what the model saw last
 // matters most. An image that falls out reads as text from then on.
 func (s *state) pickImages(r rules, frozen event.ContextPrefix, load func(event.Image) ([]byte, bool)) {
-	if r.unseen == "" || load == nil || !provider.TakesImages(frozen.Family, frozen.Model) {
+	if r.unseen == "" || load == nil || !takesImages(frozen) {
 		return
 	}
 	s.pictures = map[pictureKey]picture{}
@@ -347,6 +347,12 @@ func (s *state) tail(f dialect, r rules) ([]turn, []Repair, error) {
 					repairs = append(repairs, Repair{Kind: RepairForeignReasoning, ItemID: id})
 				}
 			}
+			empty := false
+			if f.family() == provider.FamilyOpenAI {
+				// In every version: a request that held one of these was refused, so no
+				// request that ever worked changes.
+				items, empty = withoutEmptyReasoning(items)
+			}
 			for i, item := range items {
 				items[i] = wire(item)
 			}
@@ -357,6 +363,9 @@ func (s *state) tail(f dialect, r rules) ([]turn, []Repair, error) {
 			if !visible {
 				repairs = append(repairs, Repair{Kind: RepairNoOutput, ItemID: id})
 				continue
+			}
+			if empty {
+				repairs = append(repairs, Repair{Kind: RepairEmptyReasoning, ItemID: id})
 			}
 			sent, err := f.unique(items, calls, wired)
 			if err != nil {
@@ -526,6 +535,45 @@ func withoutReasoning(items []json.RawMessage) (kept []json.RawMessage, dropped 
 		}
 	}
 	return kept, dropped
+}
+
+// withoutEmptyReasoning drops OpenAI reasoning that has no encrypted content. Requests
+// are stateless (store is false), so the provider has nothing behind such an item's ID
+// and refuses the request. The items that came with it lose their IDs too, which tie
+// them to the reasoning that is gone; a call is answered by its call_id.
+func withoutEmptyReasoning(items []json.RawMessage) (kept []json.RawMessage, dropped bool) {
+	kept = make([]json.RawMessage, 0, len(items))
+	for _, item := range items {
+		var fields struct {
+			Type             string `json:"type"`
+			EncryptedContent string `json:"encrypted_content"`
+		}
+		_ = json.Unmarshal(item, &fields) // clean has already read it
+		if fields.Type == "reasoning" && fields.EncryptedContent == "" {
+			dropped = true
+			continue
+		}
+		kept = append(kept, item)
+	}
+	if !dropped {
+		return items, false
+	}
+	for i, item := range kept {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(item, &fields) != nil {
+			continue
+		}
+		switch string(fields["type"]) {
+		case `"message"`, `"function_call"`, `"custom_tool_call"`:
+		default:
+			continue
+		}
+		delete(fields, "id")
+		if without, err := json.Marshal(fields); err == nil {
+			kept[i] = without
+		}
+	}
+	return kept, true
 }
 
 // outcome is what the model is told about a call. repaired means nothing on

@@ -24,7 +24,7 @@ import (
 )
 
 // Version is the projection version new sessions are frozen at.
-const Version = 5
+const Version = 6
 
 // MainThread is the thread a native session's own requests belong to.
 const MainThread event.ThreadID = "main"
@@ -59,6 +59,11 @@ type rules struct {
 	// request changes early only once in ten images: see pickImages.
 	batchImages bool
 }
+
+// askReasoningFrom is the version from which an OpenAI model that reasons is asked for
+// its reasoning back, whether or not an effort was set. It is part of the prefix, so it
+// goes by the version a session was frozen at.
+const askReasoningFrom = 6
 
 // versions must keep every released version, unchanged: TestGoldenRequests pins
 // their bytes.
@@ -115,6 +120,7 @@ func init() {
 	v5.plain = true
 	v5.batchImages = true
 	versions[5] = v5
+	versions[6] = v5 // the head differs: see askReasoningFrom
 }
 
 // Policy is the part of a projection that isn't in the log. A zero Policy
@@ -185,6 +191,8 @@ const (
 	RepairBadOutput     = "bad_output"     // a response held an item no request can carry
 	// A response by another model lost its thinking or reasoning, which only that model reads.
 	RepairForeignReasoning = "foreign_reasoning"
+	// A response's reasoning came back with nothing in it to send, and was dropped.
+	RepairEmptyReasoning = "empty_reasoning"
 )
 
 // Repair is one thing the projection changed on the way out. The log still
@@ -233,7 +241,7 @@ func Frozen(entries []event.Entry) bool { return scan(entries).prefix != nil }
 func ShowsImages(entries []event.Entry) bool {
 	state := scan(entries)
 	return state.prefix != nil && versions[state.prefix.ProjectionVersion].unseen != "" &&
-		provider.TakesImages(state.prefix.Family, state.prefix.Model)
+		takesImages(*state.prefix)
 }
 
 // Project builds the request for the log's next model call.

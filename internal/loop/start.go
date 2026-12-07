@@ -122,21 +122,13 @@ func (s *Session) freeze(ctx context.Context, system string, params []byte, reas
 		Params:   params,
 		CacheKey: string(s.cfg.Meta.ID),
 		Reason:   reason,
+		Images:   s.cfg.Images,
 	})
 	if err != nil {
 		return err
 	}
 	_, err = s.cfg.Log.Append(ctx, s.cfg.Lease.Epoch(), item)
 	return err
-}
-
-// reasoningEfforts are the values each family's API takes. A value its model doesn't
-// take would be frozen into the session and refused on every request, so this is said
-// before there's a prefix, while mending config is enough to mend the session.
-var reasoningEfforts = map[string][]string{
-	provider.FamilyAnthropic:       {"low", "medium", "high", "xhigh", "max"},
-	provider.FamilyAnthropicVertex: {"low", "medium", "high", "xhigh", "max"},
-	provider.FamilyOpenAI:          {"none", "minimal", "low", "medium", "high", "xhigh"},
 }
 
 // effort is how both APIs spell a reasoning effort, under different names.
@@ -154,9 +146,12 @@ func (s *Session) params() ([]byte, error) {
 		Reasoning       *effort `json:"reasoning,omitempty"`
 	}
 	want := s.cfg.ReasoningEffort
-	if want != "" && !slices.Contains(reasoningEfforts[s.family], want) {
+	// A value the model's API doesn't take would be frozen into the session and refused
+	// on every request, so this is said before there's a prefix, while mending config is
+	// enough to mend the session.
+	if efforts := provider.ReasoningEfforts(s.family); want != "" && !slices.Contains(efforts, want) {
 		return nil, fmt.Errorf("reasoning_effort %q isn't one the %s API takes (%s): change it under [models] in omni.conf",
-			want, s.family, strings.Join(reasoningEfforts[s.family], ", "))
+			want, s.family, strings.Join(efforts, ", "))
 	}
 	if provider.MessagesShaped(s.family) {
 		p.MaxTokens = s.lim.MaxTokens

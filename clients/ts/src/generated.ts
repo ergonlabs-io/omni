@@ -859,6 +859,7 @@ why: string
 export interface ContextPrefix {
 cacheKey?: (string | null)
 family: string
+images?: (boolean | null)
 model: string
 params?: unknown
 projectionVersion: number

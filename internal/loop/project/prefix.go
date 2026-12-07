@@ -26,6 +26,7 @@ type Spec struct {
 	Params   []byte // other request fields, as a JSON object
 	CacheKey string
 	Reason   string // why, when this replaces an earlier prefix
+	Images   *bool  // whether the model takes images, if config said
 }
 
 // Freeze makes the item that fixes a session's prefix, at this build's
@@ -40,6 +41,7 @@ func Freeze(s Spec) (event.Item, error) {
 		CacheKey:          s.CacheKey,
 		ProjectionVersion: Version,
 		Reason:            s.Reason,
+		Images:            s.Images,
 	}
 	for _, t := range s.Tools {
 		prefix.Tools = append(prefix.Tools, event.ToolDefinition{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema})
@@ -84,6 +86,15 @@ func Advance(entries []event.Entry) (item event.Item, ok bool, err error) {
 		return event.Item{}, false, err
 	}
 	return event.Item{ID: event.ItemID("prefix:" + prefixHash(prefix.Family, prefix.Model, head)), Version: event.Version, Body: prefix}, true, nil
+}
+
+// takesImages says whether a prefix's model takes images: as config said when it was
+// frozen, or else by what omni knows of the name.
+func takesImages(p event.ContextPrefix) bool {
+	if p.Images != nil {
+		return *p.Images
+	}
+	return provider.TakesImages(p.Family, p.Model)
 }
 
 // checkPrefix refuses a prefix no request could be built from.

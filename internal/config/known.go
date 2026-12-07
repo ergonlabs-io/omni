@@ -62,6 +62,7 @@ var knownModelPaths = map[string]bool{
 	"context_window":    true,
 	"max_output_tokens": true,
 	"reasoning_effort":  true,
+	"images":            true,
 }
 
 // knownBackendModelPaths are the recognized keys of a [backends.<name>.models.<glob>]

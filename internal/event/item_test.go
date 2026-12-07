@@ -28,7 +28,7 @@ func allBodies() []Body {
 		ContextPrefix{
 			Family: "anthropic", Model: "m", System: "frozen",
 			Tools:  []ToolDefinition{{Name: "read", Description: "Read a file", InputSchema: json.RawMessage(`{"type":"object"}`)}},
-			Params: json.RawMessage(`{"max_tokens":1}`), CacheKey: "ses_1", ProjectionVersion: 1, Reason: "model switch",
+			Params: json.RawMessage(`{"max_tokens":1}`), CacheKey: "ses_1", ProjectionVersion: 1, Reason: "model switch", Images: &sampleTrue,
 		},
 		ModelOutput{Family: "anthropic", Items: []json.RawMessage{json.RawMessage(`{"type":"text","text":"ok"}`)}},
 		Tombstone{Of: KindToolCall, Hash: "sha256:00"},
@@ -122,6 +122,9 @@ func sampleEntry(body Body) Entry {
 		Item: Item{ID: "itm_1", Version: Version, Body: body},
 	}
 }
+
+// sampleTrue is for a sample's optional flag.
+var sampleTrue = true
 
 // The round trip and the required-field tests only cover what the samples
 // set, so a field added to a type without a sample fails here.

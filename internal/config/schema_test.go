@@ -58,6 +58,7 @@ var modelProbes = map[string]string{
 	"context_window":    "1000",
 	"max_output_tokens": "10",
 	"reasoning_effort":  "high",
+	"images":            "true",
 }
 
 // backendProbes are probes for what -c can set of a [backends.<name>] table. Every

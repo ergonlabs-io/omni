@@ -431,7 +431,7 @@ func (openai) head(p event.ContextPrefix) ([]byte, []event.PrefixPart, error) {
 	b.Write(model)
 	b.WriteString(`,"stream":true,"store":false,`)
 	// Stateless, so reasoning has to come back to be echoed.
-	if slices.Contains(names, "reasoning") {
+	if slices.Contains(names, "reasoning") || (p.ProjectionVersion >= askReasoningFrom && provider.Reasons(p.Model)) {
 		b.WriteString(`"include":["reasoning.encrypted_content"],`)
 	}
 	b.Write(extra)

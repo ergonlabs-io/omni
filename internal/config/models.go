@@ -10,9 +10,23 @@ import (
 	"github.com/ergonlabs-io/omni/internal/glob"
 )
 
+// The values each API takes for reasoning_effort, weakest first.
+var (
+	AnthropicEfforts = []string{"low", "medium", "high", "xhigh", "max"}
+	OpenAIEfforts    = []string{"none", "minimal", "low", "medium", "high", "xhigh"}
+)
+
 // reasoningEfforts are the values reasoning_effort takes across providers. Which of
 // them a model takes is the session's to find out: a glob can span providers.
-var reasoningEfforts = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+var reasoningEfforts = func() []string {
+	all := slices.Clone(OpenAIEfforts)
+	for _, e := range AnthropicEfforts {
+		if !slices.Contains(all, e) {
+			all = append(all, e)
+		}
+	}
+	return all
+}()
 
 // ModelRule is one [models.<glob>] table, with provenance per key. A key the table
 // doesn't set has an empty Source.
@@ -23,11 +37,12 @@ type ModelRule struct {
 	ContextWindow   Value[int64]
 	MaxOutputTokens Value[int]
 	ReasoningEffort Value[string]
+	Images          Value[bool]
 }
 
 // source is where the table was set, for an issue about the table itself.
 func (r ModelRule) source() string {
-	return cmp.Or(r.ContextWindow.Source, r.MaxOutputTokens.Source, r.ReasoningEffort.Source)
+	return cmp.Or(r.ContextWindow.Source, r.MaxOutputTokens.Source, r.ReasoningEffort.Source, r.Images.Source)
 }
 
 // ModelSettings is what [models] says about one model. A zero field means nothing
@@ -36,6 +51,9 @@ type ModelSettings struct {
 	ContextWindow   int64
 	MaxOutputTokens int
 	ReasoningEffort string
+	// Images says whether the model takes images. Nil leaves it to what omni knows
+	// of the name.
+	Images *bool
 }
 
 // moreSpecific orders globs, most specific first: the one with more literal
@@ -70,6 +88,10 @@ func (e *Effective) ModelSettings(model string) ModelSettings {
 		if out.ReasoningEffort == "" {
 			out.ReasoningEffort = r.ReasoningEffort.V
 		}
+		if out.Images == nil && r.Images.Source != "" {
+			takes := r.Images.V
+			out.Images = &takes
+		}
 	}
 	return out
 }
@@ -103,6 +125,9 @@ func applyModels(e *Effective, tables map[string]rawModel, loc locator, issues *
 					Level:   LevelError,
 				})
 			}
+		}
+		if r.Images != nil {
+			rule.Images = Value[bool]{*r.Images, loc(base + "images")}
 		}
 		e.Models[pattern] = rule
 	}
