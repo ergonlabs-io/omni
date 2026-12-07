@@ -6,8 +6,7 @@ import (
 )
 
 // TestCredentialRejection checks that a credential-shaped value anywhere in
-// config is rejected at Load, per internal-docs/08-configuration.md
-// §Security: "No credentials in config. Ever."
+// config is rejected at Load: no credentials in config, ever.
 func TestCredentialRejection(t *testing.T) {
 	cases := []struct {
 		name string
@@ -69,8 +68,8 @@ model = "claude-sonnet-5"
 // and TestLoopbackBindAccepted there.
 
 // TestRoutingCapability checks that routing rules on codex (openai style,
-// cannot rewrite) is flagged as an error naming the limitation, per
-// internal-docs/08-configuration.md's `config check` semantics.
+// cannot rewrite) is flagged as an error naming the limitation, as part of
+// `config check`'s semantic validation.
 // TestRoutingCapability pins what a codex rule may and may not do.
 //
 // Rewriting for the OpenAI style landed once Codex's request was actually

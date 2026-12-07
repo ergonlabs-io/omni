@@ -26,9 +26,9 @@ const PDF Format = "pdf"
 func isPDF(path string) bool { return strings.EqualFold(filepath.Ext(path), ".pdf") }
 
 const (
-	// DefaultPDFMemoryMiB caps the PDF engine's WebAssembly memory. The spike
-	// behind it found ordinary files read well within it, and a stream that
-	// inflates to 400 MB stop inside the engine at it.
+	// DefaultPDFMemoryMiB caps the PDF engine's WebAssembly memory. Ordinary
+	// files read well within it, and a stream that inflates to 400 MB stops
+	// inside the engine at it.
 	DefaultPDFMemoryMiB = 512
 	// pdfReadPages is how many pages a read takes when it names none.
 	pdfReadPages = maxPages

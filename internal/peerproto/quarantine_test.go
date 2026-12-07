@@ -8,9 +8,9 @@ import (
 	"github.com/ergonlabs-io/omni/internal/identity"
 )
 
-// C3-18 L1: a key caught cloned is refused "until it is paired again", and pairing
+// A key caught cloned is refused "until it is paired again", and pairing
 // it again lets it in, in the daemon that is running as well as in the next one. The
-// pair's sequence stream starts afresh at the re-pair, as SP-04 has it, so what was
+// pair's sequence stream starts afresh at the re-pair, so what was
 // sent before it is still refused, and a clone that goes on sending is caught again.
 func TestPairingAgainLiftsACloneQuarantine(t *testing.T) {
 	a, b, c := pair2(t)

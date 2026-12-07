@@ -9,14 +9,14 @@ import (
 
 // browserOff says why a session has no browser of omni's, or "" if it can have one.
 // It goes by what the daemon recorded when it started the session, and by launched,
-// which is the session's own launch process saying the person typed --browser (BR-33),
+// which is the session's own launch process saying the person typed --browser,
 // never by anything a model, a page or a repository said. No setting lifts it.
 //
 // A wake fork is a session a peer's message started: page text must not reach what
-// answers to a peer, so it has none, and nor does anything under it (BR-11).
+// answers to a peer, so it has none, and nor does anything under it.
 //
-// A wrapped agent keeps the browser it brought (D53), and has omni's as well only when
-// the person asked for it as they launched it (D73). The session's record can't say
+// A wrapped agent keeps the browser it brought, and has omni's as well only when
+// the person asked for it as they launched it. The session's record can't say
 // that, as the switch is per launch and a record outlives one, so the answer comes
 // from the launch process, on its writer socket, as the bridge's secret does. Anything
 // that started a wrapped session other than a person at a terminal is refused however

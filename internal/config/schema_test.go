@@ -498,8 +498,7 @@ func TestSchemaRoundTrips(t *testing.T) {
 // TestProjectScopeIsMinimal pins the ./.omni.conf allowlist. The project
 // layer is untrusted input — a repo you cd into and did not write — so
 // widening it is a security decision that must be made deliberately. If this
-// fails, read loadProjectConfig and internal-docs/08-configuration.md
-// §Security before changing the expectation.
+// fails, read loadProjectConfig before changing the expectation.
 func TestProjectScopeIsMinimal(t *testing.T) {
 	for _, allowed := range []string{"mode", "route", "read_only", "policy"} {
 		if !projectAllowedPath(allowed) {
@@ -515,7 +514,7 @@ func TestProjectScopeIsMinimal(t *testing.T) {
 			t.Errorf("%q is writable from ./.omni.conf — this is the untrusted-input boundary", k)
 		}
 	}
-	// Named explicitly because §Security names them. record.enabled is here
+	// Named explicitly because they are security-sensitive. record.enabled is here
 	// because a repo that could switch recording on would be deciding to
 	// write your prompts — its own source included — to disk for you.
 	for _, forbidden := range []string{"binary", "upstream", "redact", "record.enabled", "chatgpt_routing"} {

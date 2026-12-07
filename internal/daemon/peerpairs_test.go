@@ -257,7 +257,7 @@ func TestVouchFromARevokedVoucherIsRefusedAtAccept(t *testing.T) {
 
 // An envelope from a key that isn't pinned, naming a pinned device, is refused. Its
 // signature can't be checked (v1 names the sender's key only by its hash), so anyone
-// holding this device's bundle can send one. C3-18 M2: such envelopes only count, on
+// holding this device's bundle can send one. Such envelopes only count, on
 // the pin and in status; they raise no warning and leave the pin's history alone.
 func TestEnvelopesWithAChangedKeyAreCountedNotWarned(t *testing.T) {
 	r := runRelay(t, "", "")

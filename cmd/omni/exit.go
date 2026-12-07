@@ -9,7 +9,7 @@ package main
 //
 // Collisions remain possible in principle. The disambiguator is that every
 // omni-originated failure prints to stderr prefixed "omni: " and the child's
-// output never is. See internal-docs/09-cli-design.md §4.
+// output never is.
 const (
 	exitOK = 0
 

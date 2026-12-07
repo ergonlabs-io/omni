@@ -46,7 +46,7 @@ type Config struct {
 	MaxQueueEntries int `toml:"max_queue_entries"`
 
 	// RequireAllowLists queues envelopes only for devices that have published a
-	// signed allow-list here, and only from the senders it names (D34). Off, a
+	// signed allow-list here, and only from the senders it names. Off, a
 	// device with no list takes envelopes from anyone; one with a list still takes
 	// them only from the senders it names.
 	RequireAllowLists bool `toml:"require_allow_lists"`

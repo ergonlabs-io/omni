@@ -267,7 +267,7 @@ async function betteroffice(req, bytes) {
       case 'check':
         // Opening it is the first check. A workbook is then recalculated by a
         // second engine, since BetterOffice keeps a saved value for a function
-        // it can't calculate and says nothing (DOC-01).
+        // it can't calculate and says nothing.
         if (fmt === 'xlsx') Object.assign(out, await recalcBoth(doc, req.maxCells || 200000));
         else if (fmt === 'pptx') slidesOf(doc);
         else doc.overview();

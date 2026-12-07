@@ -13,13 +13,12 @@ DATE    ?= $(shell date -u +%Y-%m-%d)
 DIST_VERSION := $(patsubst v%,%,$(VERSION))
 
 # A version string without a commit is useless for bug reports.
-# See internal-docs/09-cli-design.md §7.
 LDFLAGS := -s -w \
 	-X main.version=$(DIST_VERSION) \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(DATE)
 
-.PHONY: check-test-sleeps bench-fixtures all build test test-realagent test-live test-search test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs test-linux-gate gate vet fmt fmt-check lint check client-check clean install dist release-verify release-smoke docs-dev docs-build run-help bench-scale bench-scale-linux test-mcp-real notices browser-driver document-engine dist-bundles check-bundles relay relay-image relay-chart-check
+.PHONY: all bench-fixtures bench-scale bench-scale-linux browser-driver build check check-bundles check-test-sleeps clean client-check dist dist-bundles docs-build docs-dev document-engine fmt fmt-check gate install notices relay relay-chart-check relay-image release-smoke release-verify smoke test test-cover test-linux test-linux-gate test-linux-pkgs test-linux-quick test-live test-mcp-real test-race test-realagent test-sandbox test-sandbox-linux test-search vet
 
 # The default ten minutes per package isn't enough on a machine that's busy, and a
 # gate lost to it costs a full rerun. It's a flag rather than GOFLAGS because the
@@ -49,7 +48,7 @@ relay-chart-check:
 test:
 	go test -timeout=$(TEST_TIMEOUT) ./...
 
-# BR-53: the installed Claude Code (and, with OMNI_REALAGENT_CODEX=1, Codex) under omni,
+# The installed Claude Code (and, with OMNI_REALAGENT_CODEX=1, Codex) under omni,
 # against a loopback scripted model, with fake homes and no sign-in. Never part of
 # check: it needs the realagent tag and OMNI_REALAGENT=1. See internal/testenv/realagent_test.go.
 test-realagent:
@@ -58,7 +57,7 @@ test-realagent:
 # Needs make browser-driver output in dist/ and an installed Chrome.
 test-live:
 	OMNI_REQUIRE_BUNDLES=1 go test -count=1 -timeout=$(TEST_TIMEOUT) ./internal/mcp ./internal/mcp/firstparty/driver ./internal/skillrun ./internal/skillrec
-	OMNI_REQUIRE_BUNDLES=1 go test -count=1 -timeout=$(TEST_TIMEOUT) -run 'TestTeachByDemonstrationEndToEnd|TestRecordedSkillRedTeam|TestTeach00aCasesAreNeverAWrongSuccess' ./internal/daemon
+	OMNI_REQUIRE_BUNDLES=1 go test -count=1 -timeout=$(TEST_TIMEOUT) -run 'TestTeachByDemonstrationEndToEnd|TestRecordedSkillRedTeam|TestRecordedSkillCasesAreNeverAWrongSuccess' ./internal/daemon
 
 test-race:
 	go test -race -timeout=$(TEST_TIMEOUT) ./...
@@ -188,7 +187,7 @@ test-mcp-real:
 	OMNI_REQUIRE_SANDBOX=1 OMNI_MCP_REAL_DIR="$$dir" OMNI_MCP_REAL_RESULTS="$$dir/../mcp-real-results.md" \
 		go test -tags mcpreal -run 'TestReal' -count=1 -timeout 30m ./internal/mcp
 
-# Doc 09 §3: `omni <agent> 2>/dev/null` must be byte-clean on stdout, and
+# `omni <agent> 2>/dev/null` must be byte-clean on stdout, and
 # omni must never print a banner. Guard it in the build, not just in review.
 # NPM_CI_FLAGS=--offline installs from npm's cache alone, as the gate does.
 NPM_CI_FLAGS ?=

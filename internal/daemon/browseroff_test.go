@@ -9,7 +9,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 )
 
-// BR-33 narrows BR-11: a wrapped session has omni's browser when its own launch
+// A wrapped session has omni's browser when its own launch
 // offered it, which only a person's --browser does, and nothing else does. A wake
 // fork, and a wrapped session anything but a person at a terminal started, stays
 // without, whatever its launch says.

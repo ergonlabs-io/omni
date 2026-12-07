@@ -808,8 +808,8 @@ func (c *call) sessionCreate(p CreateSessionParams) (SessionResult, error) {
 	return SessionResult{s}, err
 }
 
-// createWrapped starts Claude Code or Codex for a client, with no terminal (D67). Its
-// launch process is the session's writer (D30), and this waits until it can be
+// createWrapped starts Claude Code or Codex for a client, with no terminal. Its
+// launch process is the session's writer, and this waits until it can be
 // reached, and then gives it the input as session.submit would. The key makes the
 // ID, as for a native session, and a retry finds the session the first attempt
 // started rather than start another.

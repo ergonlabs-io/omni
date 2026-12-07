@@ -606,7 +606,7 @@ func (n *nest) start(ctx context.Context, req loop.Spawn) (event.SessionID, *chi
 		meta.Role = event.RoleBrowser
 	}
 	// What is taken from a session in a wake fork is taken from everything it starts,
-	// and a browser child is the one thing it can't ask for (BR-11).
+	// and a browser child is the one thing it can't ask for.
 	if parent.Role == event.RoleWake {
 		if req.Browser {
 			return "", nil, errors.New("a session started by a wake has no browser, so it can't start a browser child")
@@ -815,8 +815,7 @@ func (s *Server) startChild(ctx context.Context, l *live, parent sessionWriter, 
 	}
 	// A browser child reads pages, so what it sends back is read as a page would be,
 	// from the first word: its result taints its parent whatever it turns out to have
-	// seen. Whether a result of fields the parent set in advance could be exempt is
-	// decision 12, and until it is made nothing is.
+	// seen. No result is exempt, not even one of fields the parent set in advance.
 	if meta.Role == event.RoleBrowser {
 		if err := taintFrom(ctx, l, event.TaintPage, taintBrowserReason, taintBrowserSource); err != nil {
 			return err

@@ -22,10 +22,10 @@ const DefaultBrowserIdle = 10 * time.Minute
 const LeaseHeader = "Omni-Lease"
 
 // A project has one browser for each browser server, which the daemon owns. Chrome
-// opens a profile once, and the profile is the project's (D57), so sessions in a
+// opens a profile once, and the profile is the project's, so sessions in a
 // project take turns: one holds the browser at a time, and another is told so. The
 // browser outlives whoever held it, for DefaultBrowserIdle, so that a turn, a session
-// or a pane (BR-31) can come back to it.
+// or a pane can come back to it.
 type browserKey struct {
 	name    string
 	project event.ProjectID

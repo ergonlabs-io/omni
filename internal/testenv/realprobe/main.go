@@ -1,6 +1,6 @@
 // Command realprobe is what the real-agent harness (realagent_test.go in testenv) has a
 // wrapped agent run with its own shell tool, inside that agent's sandbox. It tries what
-// BR-41 says the agent's commands can't do, and prints what happened as one line of
+// omni says the agent's commands can't do, and prints what happened as one line of
 // JSON after "REALPROBE ", which the harness's scripted model reads back from the tool
 // result:
 //

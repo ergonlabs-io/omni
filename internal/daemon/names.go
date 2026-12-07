@@ -15,7 +15,7 @@ import (
 
 // Names is what the daemon calls things: this device, and each session by address.
 // It puts an address together when one is asked for, so a project rename shows at
-// once in every session, running or not, and the logs only ever hold IDs (D35).
+// once in every session, running or not, and the logs only ever hold IDs.
 type Names struct {
 	home     string
 	names    *address.Store

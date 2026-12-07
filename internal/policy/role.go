@@ -6,7 +6,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
-// browserFloor is what a browser child (BR-10) is never allowed, whatever any layer
+// browserFloor is what a browser child is never allowed, whatever any layer
 // says: it reads pages, so it must not hold a shell or a file edit. Spawning is
 // refused too, or it could hand the work to a child that does. Each line is a layer
 // of its own, so a deny here can't be answered by an allow anywhere.
@@ -39,7 +39,7 @@ tool search * allow
 tool * * deny
 `)}, readOnlyMemory...)
 	case event.RoleSkillrun:
-		// A skillrun session (TEACH-01) runs a recorded skill with no model, on pages from its
+		// A skillrun session runs a recorded skill with no model, on pages from its
 		// first step, so it gets what a browser child does: no shell, no edits, no children and
 		// no notes.
 		return append(slices.Clone(browserFloor), readOnlyMemory...)

@@ -15,7 +15,7 @@ import (
 )
 
 // Every document here is built from nothing by these tests: no real person's
-// file. Each hidden kind DOC-05 names has a case, with a visible neighbour to
+// file. Each hidden kind the view labels has a case, with a visible neighbour to
 // show the label lands on the hidden text and nowhere else.
 
 const nsW = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="` + nsRel + `" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:v="urn:schemas-microsoft-com:vml"`

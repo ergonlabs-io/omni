@@ -80,7 +80,7 @@ func TestClaudeGateDecides(t *testing.T) {
 		{tool: "Write", up: true, allow: true},
 		{tool: "mcp__docs__find", up: true, allow: true},
 		{tool: "Read", up: true, allow: true},
-		// Daemon down: what reads stays allowed, everything else is refused (D26).
+		// Daemon down: what reads stays allowed, everything else is refused.
 		{tool: "Read", allow: true},
 		{tool: "Grep", allow: true},
 		{tool: "Agent", allow: true},
@@ -193,7 +193,7 @@ func TestReadingFromOutsideTaints(t *testing.T) {
 	}
 }
 
-// A child's calls reach the parent's gate with the parent's session (SP-08), so what a
+// A child's calls reach the parent's gate with the parent's session, so what a
 // child reads taints the session the parent runs in.
 func TestAChildsReadTaintsTheSession(t *testing.T) {
 	for _, agent := range []string{Claude, Codex} {
@@ -362,7 +362,7 @@ func TestClosingTheGateDeniesWhatsWaiting(t *testing.T) {
 	}
 }
 
-// BR-21. A vendor's browser and computer-use tools are denied outright in a session
+// A vendor's browser and computer-use tools are denied outright in a session
 // with the bridge on, clean or tainted, daemon up or down, and whatever a person
 // would say, for both agents. Their cousins that aren't screens are untouched.
 func TestVendorBrowserAndComputerToolsAreOff(t *testing.T) {
@@ -408,7 +408,7 @@ func TestVendorBrowserAndComputerToolsAreOff(t *testing.T) {
 	}
 }
 
-// BR-33. omni's own browser in this launch is its own row, checked before any name
+// omni's own browser in this launch is its own row, checked before any name
 // can look like a vendor's: the browser server judges each step and asks a person
 // itself, so the gate lets it through, clean or tainted, asks nobody and marks
 // nothing, and denies it only when the daemon it lives in is down. The vendor's own
@@ -449,7 +449,7 @@ func TestOmnisBrowserIsTheBrowsersToJudge(t *testing.T) {
 }
 
 // Without the bridge, a launch with omni's browser keeps the agent's own browser
-// tools (D53, D73): they are network tools that read pages, so a tainted session's
+// tools: they are network tools that read pages, so a tainted session's
 // call waits for a person and what they return taints.
 func TestWithoutTheBridgeTheAgentsOwnBrowserIsGated(t *testing.T) {
 	for _, agent := range []string{Claude, Codex} {

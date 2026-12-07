@@ -42,7 +42,7 @@ var toolsChanged = []byte(`{"jsonrpc":"2.0","method":"notifications/tools/list_c
 func Path(t Ticket) string { return firstparty.URL + "/" + string(t.Session) }
 
 // BrowserPath is where a session's requests to omni's browser go on the same socket
-// (BR-33). The daemon serves it only to a launch whose person turned the browser on.
+// The daemon serves it only to a launch whose person turned the browser on.
 func BrowserPath(t Ticket) string {
 	return "http://" + firstparty.Host + "/browser/" + string(t.Session)
 }

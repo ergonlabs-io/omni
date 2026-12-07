@@ -1,21 +1,20 @@
 // Package record captures the request/response traffic omni's proxy forwards
 // between a coding agent and its upstream API, writing it to disk as a
-// session corpus for later analysis. See internal-docs/07-testing.md — this
-// corpus is what every later phase (adapter golden files, cache-regression
-// checks) is built against.
+// session corpus for later analysis. This corpus is what adapter golden files
+// and cache-regression checks are built against.
 //
 // Three invariants shape the whole package:
 //
-//   - Credential redaction is ON by default and is a positive opt-out only
-//     (internal-docs/05-constraints.md §6). The corpus gets committed to
-//     testdata/; a leaked key in git history is unrecoverable.
+//   - Credential redaction is ON by default and is a positive opt-out only.
+//     The corpus gets committed to testdata/; a leaked key in git history is
+//     unrecoverable.
 //   - Recording never breaks proxying. Every write path here is fail-open:
 //     errors are logged to stderr and swallowed, never returned to a caller
-//     in a way that could abort an in-flight response (internal-docs/05
-//     §5). Package record never writes to stdout (internal-docs/09 §3).
-//   - Bodies stay verbatim, outside the index. The round-trip gate in
-//     internal-docs/07 §Tier 1 requires the exact bytes off the wire, so a
-//     body is never re-encoded, and never escaped into a JSON string where
+//     in a way that could abort an in-flight response. Package record never
+//     writes to stdout.
+//   - Bodies stay verbatim, outside the index. The round-trip gate requires the
+//     exact bytes off the wire, so a body is never re-encoded, and never
+//     escaped into a JSON string where
 //     jq, git diff, and a human reading testdata/ could no longer see it.
 //     A response has its own file. A request repeats the whole conversation,
 //     so it is stored as a delta and rebuilt byte for byte by
@@ -129,8 +128,7 @@ func WithRequestObserver(observe func(string, http.Header, []byte) []event.Item)
 // parameters in recorded URLs, and of OAuth exchanges' bodies.
 // Redaction is ON by default; this exists to let a caller turn it OFF
 // explicitly. There is deliberately no way to disable redaction other than
-// this explicit call — see internal-docs/05-constraints.md §6: "Un-redaction
-// is an explicit opt-in flag, never the default."
+// this explicit call: un-redaction is an explicit opt-in, never the default.
 func WithRedaction(enabled bool) Option {
 	return func(r *Recorder) { r.redact = enabled }
 }
@@ -371,7 +369,7 @@ func (e *Exchange) requestRef() event.BlobRef {
 // Recording catches up when the store does. Only if the store has fallen far behind (see
 // requestQueue) is one dropped, with FlagRequestDropped on its call and row and a warning.
 //
-// Begin is fail-open (internal-docs/05 §5): if writing fails, it logs to
+// Begin is fail-open: if writing fails, it logs to
 // stderr and returns an Exchange that safely no-ops for the rest of its
 // lifetime. Callers never need to special-case recorder errors — recording
 // failures must never affect the proxied request/response.
@@ -482,7 +480,7 @@ func (r *Recorder) storeRequest(ex *Exchange, ev exchangeEvent, body []byte, cha
 // it streams through the proxy. status and header are the response's status
 // line and headers as they are about to be sent to the client (header is
 // used, among other things, to detect text/event-stream and choose the
-// ".sse" vs ".json" file extension per internal-docs/07's corpus layout).
+// ".sse" vs ".json" file extension).
 //
 // The matching "response" line is appended to exchanges.jsonl here, when the
 // headers are known rather than when the body finishes: that keeps the index
@@ -493,7 +491,7 @@ func (r *Recorder) storeRequest(ex *Exchange, ev exchangeEvent, body []byte, cha
 // bytes to a background goroutine) and never return an error — a struggling
 // or failed recorder degrades to dropping frames for this exchange, not to
 // interrupting the proxied response. This is what "record in parallel with
-// passthrough, never in front of it" (internal-docs/05 §2) means in practice.
+// passthrough, never in front of it" means in practice.
 //
 // The caller must Close the returned writer exactly once, after the response
 // body is fully copied (or the copy aborts), to flush and release resources.
@@ -677,12 +675,11 @@ func exchangeFile(n int, suffix string) string {
 // Close finalizes the session: waits for any in-flight response recording to
 // flush, closes the exchange index and usage rows, then writes the final meta.json
 // (start/end time, exchange count, and the usage summary — including the
-// cache_read_input_tokens totals that are our canary for prompt-cache health
-// per internal-docs/05 §1). Safe to call once; a second call is a no-op.
+// cache_read_input_tokens totals that are our canary for prompt-cache health).
+// Safe to call once; a second call is a no-op.
 //
-// Close should be called from the same defer that shuts down the proxy
-// (internal-docs/02's lifecycle), so a session's corpus is guaranteed
-// complete on process exit.
+// Close should be called from the same defer that shuts down the proxy, so a
+// session's corpus is guaranteed complete on process exit.
 func (r *Recorder) Close() error {
 	r.mu.Lock()
 	if !r.storeClosed {
@@ -768,9 +765,9 @@ type sessionMeta struct {
 	Summary      summary    `json:"summary"`
 }
 
-// summary is the per-session usage rollup. cache_read_input_tokens is called
-// out in internal-docs/05-constraints.md §1 as "our canary that omni is not
-// silently costing the user money": if it stays at zero across a multi-turn
+// summary is the per-session usage rollup. cache_read_input_tokens is
+// our canary that omni is not
+// silently costing the user money: if it stays at zero across a multi-turn
 // session, the prompt cache prefix is being invalidated somewhere.
 //
 // The classes don't overlap: as in [ledger.Tokens], input_tokens_total is
@@ -824,8 +821,7 @@ func writeJSONFile(path string, v any) error {
 }
 
 func warnf(format string, args ...any) {
-	// stderr only. Package record must never write to stdout — see
-	// internal-docs/09-cli-design.md §3: any stdout byte from omni corrupts
-	// the child TUI's display.
+	// stderr only. Package record must never write to stdout: any stdout byte
+	// from omni corrupts the child TUI's display.
 	fmt.Fprintf(os.Stderr, "omni: "+format+"\n", args...)
 }

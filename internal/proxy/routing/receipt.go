@@ -1,7 +1,7 @@
 // Package routing decides which segments of a session's work may run on another
-// model (L-09). Only a fresh-context segment may, which today is a child started
+// model. Only a fresh-context segment may, which today is a child started
 // without its parent's context, and only on a proposal that carries an eval receipt:
-// what L-08's replay-as-eval measured when that work ran on the other model.
+// what replay-as-eval measured when that work ran on the other model.
 //
 // A session's own model never changes here. That is pinned in the loop: see
 // loop.ModelPinned.
@@ -45,7 +45,7 @@ type Delta struct {
 	Defined bool    `json:"defined"`
 }
 
-// Receipt is the evidence a routing proposal stands on: one variant arm of an L-08
+// Receipt is the evidence a routing proposal stands on: one variant arm of an eval
 // experiment against its baseline. It is a summary, made by FromReport; the report
 // itself is named by its hash.
 type Receipt struct {

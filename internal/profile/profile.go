@@ -1,7 +1,7 @@
 // Package profile is the agent registry: how to launch each supported coding
 // agent, and how to steer its HTTP traffic into omni's proxy.
 //
-// Adding an agent should be a struct literal. See internal-docs/03-agent-profiles.md.
+// Adding an agent should be a struct literal.
 package profile
 
 import (
@@ -101,7 +101,7 @@ type Profile struct {
 	Idle func(IdleSpec) (IdleLaunch, error)
 
 	// Safe checks this launch can have the bridge, and returns the flags that hold off
-	// interactive shells and web search for the whole session (D25), or refuses with a
+	// interactive shells and web search for the whole session, or refuses with a
 	// SafeRefused when the person typed, or configured, a way around the gate: skipping
 	// permission checks, or full access. Nil means the agent can't be launched safely
 	// with the bridge.
@@ -135,7 +135,7 @@ type MCPServer struct {
 	// Nothing else of the server's, and nothing of anyone else's, is let through.
 	Tools []string
 	// Instructions is told to the agent as instructions of its own, as a server's
-	// alone reach some models less surely (SP-01).
+	// alone reach some models less surely.
 	Instructions string
 	// Launch is what the person typed after the agent's name, so that a launch adds to
 	// their flags and never takes the place of one.
@@ -190,7 +190,6 @@ func (p *Profile) Locate(configured string) (string, error) {
 }
 
 // Reserved names can never be agent names; they always resolve as subcommands.
-// See internal-docs/09-cli-design.md §2.
 var Reserved = []string{
 	"init", "config", "ca", "version", "help", "completions", "sessions", "attach", "chat", "revert", "todo", "approve", "ask", "acp", "inbox", "escalations", "tasks", "schedule", "memory", "device", "run", "serve", "mcp", "bridge", "gate", "idle-hook",
 	"status", "agents", "models", "gateway", "stop", "activity", "report", "breaker", "browser", "doc", "key", "whoami", "peers", "eval", "route", "project", "unlock", "ocr", "setup", "skill", "daemon",

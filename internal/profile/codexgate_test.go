@@ -117,7 +117,7 @@ func TestCodexPreflight(t *testing.T) {
 	}{
 		{name: "trusted", answer: denyAnswer, ok: true},
 		// The person turned hooks off in their own config. omni's -c turns them on for
-		// this launch, which is what Codex was seen to do (SP-03, SP-08).
+		// this launch, which is what Codex was seen to do.
 		{name: "a person's features.hooks=false", config: "[features]\nhooks = false\n", answer: denyAnswer, ok: true},
 		{name: "a later Codex hashes differently", env: []string{fakeagent.HashEnv + "=drifted"}, answer: denyAnswer, ok: true},
 		{name: "a hook of the person's own", config: "[[hooks.PreToolUse]]\nmatcher = \"Bash\"\n[[hooks.PreToolUse.hooks]]\ntype = \"command\"\ncommand = \"mine\"\n", answer: denyAnswer, ok: true, warns: true},

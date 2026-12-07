@@ -574,7 +574,7 @@ func authorizeCall(ctx context.Context, call tools.Call, tool tools.Tool, env to
 	}
 	if call.Name == "mcp" || call.Name == "mcp_script" {
 		// The question is on the log, and a browser call's typed text and address
-		// queries aren't to be there (BR-44, BR-47). Policy was judged on the call
+		// queries aren't to be there. Policy was judged on the call
 		// itself, above.
 		if tool != nil {
 			req.Subject.Command = string(tools.LoggedInput(tool, call.Input))

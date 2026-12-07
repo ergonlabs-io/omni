@@ -15,8 +15,8 @@ import (
 )
 
 // TeleOCR is the local OCR model omni runs when a person turns on
-// native.local_ocr (D80, DOC-27): about 1.2B parameters, Apache-2.0, run by a
-// llama-server the person installed. DOC-27 measured it on an M1 Pro: 1% of
+// native.local_ocr: about 1.2B parameters, Apache-2.0, run by a
+// llama-server the person installed. Measured on an M1 Pro, it got 1% of
 // characters wrong on bad scans, where tesseract got 65% wrong.
 //
 // Its files are pinned by hash. omni fetches them only when the person asks,

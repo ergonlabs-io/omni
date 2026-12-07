@@ -16,8 +16,8 @@ import (
 	"testing"
 )
 
-// What a browser showed a session never goes into a corpus (BR-16, the browser
-// report's 5.8). Fixtures for browsing come from mock sites, written by hand. A corpus
+// What a browser showed a session never goes into a corpus. Fixtures for browsing
+// come from mock sites, written by hand. A corpus
 // is anything under a testdata folder, and in one this refuses:
 //
 //   - a capture as omni marks one: a "capture" reference, or a picture with
@@ -221,7 +221,7 @@ func fileProblems(inside []string, rel string, data []byte) []string {
 	if slices.Contains(inside[:len(inside)-1], "captures") {
 		out = append(out, "a session's captures folder")
 	}
-	// A person's recorded demonstration (TEACH-03) holds what they did on a site and
+	// A person's recorded demonstration holds what they did on a site and
 	// references into what it showed: no corpus is made from one, by folder or shape.
 	if slices.ContainsFunc(inside[:len(inside)-1], demonstrationFolder.MatchString) {
 		out = append(out, "a recorded demonstration's folder")

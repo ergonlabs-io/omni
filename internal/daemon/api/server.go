@@ -207,9 +207,9 @@ type Config struct {
 	Projects    Projects
 	// Browsers is the projects' browsers, for the desktop app's pane. Nil has none.
 	Browsers Browsers
-	// Recordings records skills by demonstration (TEACH-03). Nil has none.
+	// Recordings records skills by demonstration. Nil has none.
 	Recordings Recordings
-	// Generator makes skills from recordings (TEACH-04). Nil has none.
+	// Generator makes skills from recordings. Nil has none.
 	Generator        Generator
 	Skills           *skillstore.Store
 	SkillRunner      SkillRunner
@@ -302,7 +302,7 @@ type Config struct {
 	// methods for those say so.
 	MCPCommands MCPCommands
 	// WrappedBrowser is omni's browser for a wrapped session the person launched with
-	// it (BR-33). Nil means no wrapped session has one.
+	// it. Nil means no wrapped session has one.
 	WrappedBrowser WrappedBrowser
 	// Policy makes the rules a wrapped session's messages go under, from its record and
 	// its log. Without it they go under none, which allows nothing.
@@ -428,7 +428,7 @@ type Server struct {
 	memoryWatch map[*conn]event.ProjectID
 	stopMemory  func()
 	bridges     []*http.Server // guarded by mu
-	// wrappedBrowsers are the browsers of wrapped sessions launched with one (BR-33).
+	// wrappedBrowsers are the browsers of wrapped sessions launched with one.
 	wrappedBrowsers map[event.SessionID]*wrappedBrowser
 	running         map[event.SessionID]bool             // sessions Native is running
 	tasks           map[event.SessionID]*tools.Processes // the background commands of those

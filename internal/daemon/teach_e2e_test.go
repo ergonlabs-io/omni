@@ -117,7 +117,7 @@ func (rig *teachRig) acceptedSkill() taught {
 	return k
 }
 
-// TEACH-05: record → generate → review → try → accept → run, on the practice site omni
+// Record → generate → review → try → accept → run, on the practice site omni
 // ships, with an imperfect demonstration (a promo start page, a detour, a corrected
 // typo) and the generator's model on a replay backend. The run returns the marked
 // outputs with their account, period, currency and source (templated); its log reads

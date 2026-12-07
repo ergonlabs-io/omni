@@ -1,4 +1,4 @@
-// Package skillgen makes a recorded skill's plan from a demonstration (TEACH-04).
+// Package skillgen makes a recorded skill's plan from a demonstration.
 //
 // One model call, with no tools, reads the trace (its structure, slots, links and
 // tags, never a literal), the person's goal and notes and, only if the person saw and
@@ -22,8 +22,8 @@
 // that goes to a field it wasn't typed into, a drop of a step nobody marked, a string
 // that is neither one of omni's own, a token of the trace, nor the person's words. A
 // refused proposal writes nothing. An accepted one is written to the skill's pending/
-// folder as plan.json, meta.json, SKILL.md and the review's questions, for TEACH-02's
-// review and trial; it is never active.
+// folder as plan.json, meta.json, SKILL.md and the review's questions, for the
+// person's review and trial; it is never active.
 //
 // The call goes through no session: its body is built here, sent once, and kept
 // nowhere. The daemon holds it to the project's day budget before it and charges what

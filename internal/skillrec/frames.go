@@ -21,7 +21,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
-// Keyframes (decision 9): on the practice browser, a crop of the target on a step its
+// Keyframes: on the practice browser, a crop of the target on a step its
 // target doesn't describe, and on no other. The crop is the target's box with a
 // padding, and everything but the box itself is filled opaque: the padding, and,
 // inside the box, whatever is drawn with no text a reader gets (pictures, SVG, canvas,

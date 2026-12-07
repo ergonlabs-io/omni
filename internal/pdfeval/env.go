@@ -1,11 +1,11 @@
-// Package pdfeval asks questions over PDFs and scores the answers (DOC-23).
+// Package pdfeval asks questions over PDFs and scores the answers.
 //
 // A reader is shown what an arm of the eval would put in front of a model, and
 // answers each question. Three arms differ only in that: the shell (the text
 // layer, in the order the file draws it, as pdftotext or a script would give
 // it), omni's plain PDF read (PDFium's text, no layout, no labels), and the
-// full pipeline (DOC-17 visibility, DOC-18's drawn check, DOC-19 layout and
-// DOC-20's handling of pages with no text to trust).
+// full pipeline (visibility, the drawn check, layout and
+// the handling of pages with no text to trust).
 //
 // The readers here are scripted: no model runs and no credential is used. They
 // measure what the pipeline lets reach a model, under stated policies for how a
@@ -76,7 +76,7 @@ func New(o Options) (*Env, error) {
 		Xattr: func(string, string) (bool, error) { return false, nil },
 	}
 	if len(o.Tesseract) > 0 {
-		// Tesseract stands in for the local OCR model DOC-20 prefers: the same
+		// Tesseract stands in for the preferred local OCR model: the same
 		// path, a different engine. A real model reading the picture is the real run.
 		svc.OCR = tesseractOCR{argv: o.Tesseract}
 	}

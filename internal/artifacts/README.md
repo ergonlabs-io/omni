@@ -144,7 +144,7 @@ source/destination sessions and pinned peer key. Receipt content is sanitized,
 redacted and taints the subscriber before its tool result. If no receipt arrives
 within the relay send timeout, the result says `pending`; it never claims remote
 admission. Paths, cancel and receipts are body version 3, so a build that reads
-version 2 (C4-01) or 1, which parse strictly, never sees them: such a peer gets
+version 2 or 1, which parse strictly, never sees them: such a peer gets
 a topic-only subscribe and unchanged notify envelopes, its paths are reported as
 `dropped`, a cancel is refused without sending a renewal, and the result stays
 pending because those versions have no receipt.

@@ -8,7 +8,7 @@
 //	daemon (Client) ── stdin/stdout ──▶ sandbox ▶ omni __omni-doc-worker ▶ node engine.mjs
 //
 // The worker is omni's own binary. It reads the document the call names,
-// inflates every part with the bounds DOC-02 checks in the central directory,
+// inflates every part with the bounds checked in the central directory,
 // now held while the bytes actually come out (512 MiB in all, 10,000 entries,
 // 1,000:1 for any entry), refuses a DTD anywhere a part is XML, and lists macros
 // and external relationships itself. Only then does it write a copy, rebuilt from

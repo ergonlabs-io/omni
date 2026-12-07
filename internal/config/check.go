@@ -16,8 +16,7 @@ import (
 // CodexChatGPTUpstream is Codex's default endpoint for ChatGPT logins.
 const CodexChatGPTUpstream = "https://chatgpt.com/backend-api/codex"
 
-// credentialPatterns match the key shapes internal-docs/08-configuration.md
-// §Security calls out by name: an Anthropic API key ("sk-ant-..."), a
+// credentialPatterns match the key shapes of an Anthropic API key ("sk-ant-..."), a
 // generic OpenAI-style secret key ("sk-..."), and a bearer token. Config
 // values are never credentials — they come from the environment or the
 // agent's own auth — so any match is rejected wherever it appears.
@@ -159,8 +158,7 @@ func (e *Effective) ChatGPTUpstreamWarning() string {
 // scanCredentials rejects any string value in the merged config that looks
 // like a credential, wherever it appears. This is Fatal — the one Fatal
 // category — because Load and Override both refuse to hand back a
-// configuration in this state, per internal-docs/08-configuration.md's
-// "No credentials in config. Ever."
+// configuration in this state: no credentials in config, ever.
 func scanCredentials(e *Effective) {
 	check := func(path, source, val string) {
 		if val != "" && looksLikeCredential(val) {
@@ -345,9 +343,9 @@ func isLoopbackAddr(addr string) bool {
 }
 
 // checkRoutingCapability errors (LevelError, not Fatal — this does not
-// stop Load, matching the doc's placement of this rule under `config
-// check`'s semantic validation rather than under §Security's "reject at
-// load" items) when routing rules are set for an agent whose wire style
+// stop Load, as this is part of `config check`'s semantic validation rather
+// than one of the "reject at load" rules) when routing rules are set for an
+// agent whose wire style
 // cannot be rewritten.
 func checkRoutingCapability(e *Effective) {
 	if len(e.Routes.V) == 0 {

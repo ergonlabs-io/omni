@@ -13,7 +13,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
 )
 
-// BR-33. A wrapped agent is let call omni's browser's tools by exact name, so the
+// A wrapped agent is let call omni's browser's tools by exact name, so the
 // list has to be the pinned server's: one it doesn't name would wait on the agent's
 // own prompt, and one the server doesn't have would be allowed for nothing.
 func TestBrowserToolsAreThePinnedServersTools(t *testing.T) {

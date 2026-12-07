@@ -1114,8 +1114,8 @@ func TestACrashTakesBackAPromptThatHadntGoneIn(t *testing.T) {
 	}
 }
 
-// What C1-17 picks up by itself after a restart stops short of a schedule's children,
-// and only those.
+// What the daemon picks up by itself after a restart stops short of
+// a schedule's children, and only those.
 func TestAFiringsChildStaysPutOverARestart(t *testing.T) {
 	for name, c := range map[string]struct {
 		schedule string

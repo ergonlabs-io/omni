@@ -54,7 +54,7 @@ func TestSandboxGrantsShowInTheSession(t *testing.T) {
 	}
 }
 
-// On a tainted session only a person opens either one, as C2-07 has it for a yes.
+// On a tainted session only a person opens either one, as for a yes.
 // Taking access away needs nothing.
 func TestATaintedSessionsGrantNeedsAToken(t *testing.T) {
 	h, _ := terminalHarness(t)

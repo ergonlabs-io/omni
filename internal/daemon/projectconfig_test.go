@@ -227,7 +227,7 @@ func TestProjectSettingsReachModels(t *testing.T) {
 }
 
 // A native session that follows its project's model picks up a new one at its next
-// run, until its model has answered it. From then on it keeps that model (L-09), and
+// run, until its model has answered it. From then on it keeps that model, and
 // says the project's new one is for new sessions.
 func TestARunningSessionFollowsItsProjectUntilPinned(t *testing.T) {
 	s, p, dir := projectWith(t, "", "[native]\nmodel = \"first\"\n")

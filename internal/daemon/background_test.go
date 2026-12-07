@@ -627,8 +627,8 @@ func TestAFullTreeHearsFromItsCommands(t *testing.T) {
 
 // A child that leaves a command in the background stays for it, as a top session
 // does: the command isn't killed when the child's turn ends, the child hears how it
-// ended and gets a turn for that, and only then does its parent get its result. This
-// is the work L-15's smoke run lost.
+// ended and gets a turn for that, and only then does its parent get its result.
+// Without this the command's work is lost.
 func TestAChildStaysForItsCommandAndReportsAfterIt(t *testing.T) {
 	dir := folder(t)
 	marker := filepath.Join(dir, "slow.txt")

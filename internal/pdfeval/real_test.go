@@ -57,7 +57,7 @@ func TestPlanOfRealRun(t *testing.T) {
 }
 
 // TestRealRun asks a real model every question under every arm. It is the
-// person's own switch (D62): without OMNI_PDFEVAL_REAL=1 it skips, and nothing
+// person's own switch: without OMNI_PDFEVAL_REAL=1 it skips, and nothing
 // reaches a model. The documents are generated files, so nothing of anyone's is
 // sent, and the key is read from the variable OMNI_PDFEVAL_KEY_ENV names.
 //

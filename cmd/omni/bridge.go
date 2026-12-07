@@ -20,7 +20,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/profile"
 )
 
-// bridgeLaunch is one launch's way to the bridge, and to omni's browser (BR-33). A nil
+// bridgeLaunch is one launch's way to the bridge, and to omni's browser. A nil
 // one is a session with neither, and every method says so. Either one makes the same
 // safe launch: the person's permission checks kept, interactive shells and web search
 // off, and omni's taint gate in front of every tool.
@@ -33,7 +33,7 @@ type bridgeLaunch struct {
 	bridge  string
 	browser bool
 	// safe are the flags that hold off interactive shells and web search for the whole
-	// session (D25).
+	// session.
 	safe []string
 	// failed is why the ticket couldn't be made, which refuses the launch.
 	failed error
@@ -64,7 +64,7 @@ func bridgeAsked(inv *Invocation, plan daemon.WrappedPlan) string {
 
 // browserAsked says the person typed --browser for this launch. Nothing else turns
 // omni's browser on for a wrapped agent: no project record, config key, environment
-// variable or repository file, and nothing a model says (D73).
+// variable or repository file, and nothing a model says.
 func browserAsked(inv *Invocation) bool { return inv.Has("--browser") }
 
 // browserServer is what omni's browser is called in this launch: the bridge's random
@@ -76,7 +76,7 @@ func browserServer(ticket *bridge.Issued) string { return ticket.Server + "-brow
 // The gate decides first. Past that a person has to have turned one on, and
 // everything that follows is checked before the agent, the ticket or the session's
 // writer has been told: a launch that can't have them safely is refused with its
-// reason, never started without them (D32). It records the opt-in on the session's
+// reason, never started without them. It records the opt-in on the session's
 // log. headless is a session a client started, which no person's --browser reaches.
 func planBridge(home string, agent *profile.Profile, plan *daemon.WrappedPlan, inv *Invocation, eff *config.Effective, headless bool) (*bridgeLaunch, error) {
 	if plan.BridgeOff && inv.Has("--bridge") {
@@ -136,7 +136,7 @@ func browserRefused(eff *config.Effective, headless bool) error {
 	case eff.Mode.V != config.ModeOff && eff.RecordEnabled.V:
 		// A recording holds everything the agent sends its provider, page text
 		// included, for as long as sessions are kept, which is longer than a
-		// capture may be (BR-15).
+		// capture may be.
 		return errors.New("omni's browser isn't used in a recorded session: a recording would keep what pages show for longer than captures are kept. Add --no-record")
 	}
 	return nil
@@ -267,8 +267,8 @@ type guarded struct {
 }
 
 // guard puts the taint gate in front of every tool the agent calls, for a session
-// with the bridge on (D26). This process serves it, next to the session's writer
-// (D30), so it reads the session's taint where it is written. Anything that keeps the
+// with the bridge on. This process serves it, next to the session's writer,
+// so it reads the session's taint where it is written. Anything that keeps the
 // gate from being sure to run refuses the launch: the person turned the bridge on,
 // and a bridge without its gate is what must never start. A session without the
 // bridge gets none of this, so it is no different from before.

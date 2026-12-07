@@ -26,8 +26,7 @@ var backendNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 // format it speaks, and the model to ask it for.
 //
 // Backends are global (~/.omni/omni.conf); rules are per-agent. An endpoint
-// is an endpoint, but "claude-opus-5" is meaningless to Codex — see
-// internal-docs/08-configuration.md §Routing and backends.
+// is an endpoint, but "claude-opus-5" is meaningless to Codex.
 //
 // A project-local .omni.conf can never declare a backend. Declaring one is
 // declaring somewhere your prompts may be sent, which is not a decision a
@@ -47,8 +46,7 @@ type Backend struct {
 	// a backend that is the agent's own upstream — see AuthPolicy.
 	APIKeyEnv string
 	// APIStyle is the wire format this backend speaks. It must match the
-	// agent's own style: omni routes, it does not translate (see
-	// internal-docs/04-interception.md §Cross-provider).
+	// agent's own style: omni routes, it does not translate.
 	APIStyle string
 	// Model is what to actually ask this backend for, when a rule targeting
 	// it does not name a model of its own.

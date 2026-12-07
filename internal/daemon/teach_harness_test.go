@@ -1,6 +1,6 @@
 package daemon
 
-// The harness for teach-by-demonstration end to end (TEACH-05): the daemon's own
+// The harness for teach-by-demonstration end to end: the daemon's own
 // recorder, store and runner, as newRecordings makes them, on omni's browser server
 // from this build and the installed Chrome, against the practice site omni ships,
 // with a test acting as the person through the pane's input path. The generator's

@@ -12,7 +12,7 @@ import (
 // grantCapture is seeing what a browser showed: page text, pictures of pages, and web
 // addresses whole. Only the local owner holds it, as part of everything. A paired
 // phone, a peer, or any client given named grants doesn't: it gets the steps, as the
-// log words them, never what was on the page (BR-15).
+// log words them, never what was on the page.
 const grantCapture = "capture.read"
 
 // seesCaptures says whether this client gets captures and whole web addresses.
@@ -60,7 +60,7 @@ func withoutCaptures(item event.Item) event.Item {
 	}
 	var out event.Item
 	// A typed text is withheld wherever a browser_type call is in the item: in a
-	// tool call, and in the model's own copy of its response (BR-44).
+	// tool call, and in the model's own copy of its response.
 	if err := json.Unmarshal(event.ScrubJSON(event.WithholdTypedDeep(raw)), &out); err != nil {
 		return capturesLeftOut(item)
 	}

@@ -13,8 +13,7 @@ import (
 //
 // This exists because github.com/BurntSushi/toml's MetaData does not expose
 // per-key line numbers (only line numbers on syntax errors), and
-// `omni config show` needs real "file:line" provenance per
-// internal-docs/08-configuration.md.
+// `omni config show` needs real "file:line" provenance.
 func lineIndex(content string) map[string]int {
 	idx := map[string]int{}
 	var section []string

@@ -15,7 +15,7 @@ import (
 )
 
 // What an engine saved is mended or refused here, after the edit and before
-// omni's checks, for two faults DOC-01 found.
+// omni's checks, for two faults of the engines.
 //
 // BetterOffice gives a tracked change's deletion and insertion the same w:id,
 // which the schema doesn't allow and Word may "repair" on open. Each revision

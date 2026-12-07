@@ -54,8 +54,8 @@ var (
 	dateRe    = regexp.MustCompile(`[0-9]{4}-[0-9]{2}-[0-9]{2}`)
 	showingRe = regexp.MustCompile(`(?i)showing\s+[0-9]+\D+?([0-9]+)\s+of\s+([0-9]+)`)
 	moreRe    = regexp.MustCompile(`(?i)^(next|next page|load more|show more|more)$`)
-	// emptyRe is fixture wording, as TEACH-00a found: in a later slice the person
-	// says at review how a page says there are none.
+	// emptyRe is fixture wording; later the person is to say at review how a
+	// page says there are none.
 	emptyRe = regexp.MustCompile(`(?i)\b(no|none|nothing)\b.*\b(holdings|positions|transactions|results|items|rows|records)\b`)
 )
 

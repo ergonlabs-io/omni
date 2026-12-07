@@ -40,7 +40,7 @@ import (
 // retry it doesn't catch from being taken twice. So records never count against a
 // recipient's queue, and never keep an envelope out. A stranger whose junk the
 // recipient opened, dropped and acked can't lock the queue with what that left
-// behind (C3-18 M1). A recipient keeps at most MaxQueueEntries records, and past
+// behind. A recipient keeps at most MaxQueueEntries records, and past
 // that its oldest go. Each still counts TombstoneCost bytes against the store's
 // max_store_bytes, which bounds them all together.
 //

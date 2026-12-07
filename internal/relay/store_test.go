@@ -53,7 +53,7 @@ func TestTombstonesAreCappedAndKeptInOneLog(t *testing.T) {
 		t.Fatalf("store charged %d", got)
 	}
 	// At the cap of records, the next envelope is still taken: records never keep
-	// one out (C3-18 M1).
+	// one out.
 	acked = append(acked, putAck(t, s, me, now))
 	if n := s.Tombstones(me.id); n != 5 {
 		t.Fatalf("%d delivery records past the cap, want 5", n)

@@ -14,7 +14,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
-// testPDFDrawn is the drawn check (DOC-18), run inside TestPDF on the real
+// testPDFDrawn is the drawn check, run inside TestPDF on the real
 // worker under its sandbox, with this binary as a fake tesseract that reads
 // nothing, and with the real one where it is installed: a PDF from outside
 // is compared by default, in the background, and says it is unchecked until

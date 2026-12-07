@@ -9,7 +9,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
-// BR-44, BR-47: what a person typed into a page, and the exact addresses a step uses,
+// What a person typed into a page, and the exact addresses a step uses,
 // are for the local owner alone. They are in an approval's capture, which only a
 // client with the capture grant reads, and a client without it is never sent the typed
 // text, in any item: the model's own copy of its response included.
@@ -18,7 +18,7 @@ func TestATypedTextGoesToTheLocalOwnerAlone(t *testing.T) {
 	sessions := c.srv.cfg.SessionFiles
 	exact, _ := event.Marshal([]event.ConsequenceValue{
 		{Label: event.ValueTyped, Value: "hunter2"},
-		{Label: event.ValueAddress, Value: "https://bank.example/r?token=BR47SECRET"},
+		{Label: event.ValueAddress, Value: "https://bank.example/r?token=QUERYSECRET"},
 	})
 	detail, err := (&tools.CaptureStore{Root: sessions, Session: c.id}).Keep(exact)
 	if err != nil {
@@ -38,7 +38,7 @@ func TestATypedTextGoesToTheLocalOwnerAlone(t *testing.T) {
 
 	// The owner reads the exact values as it reads any capture, and the log holds none.
 	got := rpc[ReadCaptureResult](t, c.owner, "session.readCapture", ReadCaptureParams{SessionID: c.id, SHA256: detail.SHA256})
-	if !bytes.Contains(got.Data, []byte("hunter2")) || !bytes.Contains(got.Data, []byte("BR47SECRET")) {
+	if !bytes.Contains(got.Data, []byte("hunter2")) || !bytes.Contains(got.Data, []byte("QUERYSECRET")) {
 		t.Fatalf("the owner's detail: %+v", got)
 	}
 
@@ -65,7 +65,7 @@ func TestATypedTextGoesToTheLocalOwnerAlone(t *testing.T) {
 		t.Fatalf("the roster has no pending question: %s", watched)
 	}
 	theirs = append(append(theirs, listed...), watched...)
-	for _, secret := range []string{"hunter2", "BR47SECRET", detail.SHA256} {
+	for _, secret := range []string{"hunter2", "QUERYSECRET", detail.SHA256} {
 		if bytes.Contains(theirs, []byte(secret)) {
 			t.Errorf("the phone was sent %s: %s", secret, theirs)
 		}

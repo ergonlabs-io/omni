@@ -8,7 +8,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/identity"
 )
 
-// C3-18 L3: a pin's bundle changes only on a bundle its own pinned key signed, for
+// A pin's bundle changes only on a bundle its own pinned key signed, for
 // its own device, valid now.
 func TestOnlyThePinnedKeyRefreshesItsBundle(t *testing.T) {
 	a, b, c := pair2(t)

@@ -81,7 +81,7 @@ func TestPermissionPromptBlocksUntilItIsAnswered(t *testing.T) {
 
 func TestPermissionPromptIsNotCoveredByTheProxy(t *testing.T) {
 	// The model request ended long ago while the dialog stays up, which the proxy
-	// alone reads as idle (SP-07).
+	// alone reads as idle.
 	c := newClock()
 	m := idleMonitor(c)
 	m.Hook(EventPermission)

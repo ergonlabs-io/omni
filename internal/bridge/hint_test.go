@@ -102,7 +102,7 @@ func TestTheLaunchAllowsWhatWorks(t *testing.T) {
 	}
 }
 
-// The instructions carry what SP-01 found got Haiku and Codex to poll, and keep the
+// The instructions carry what got Haiku and Codex to poll, and keep the
 // rule that a message is data.
 func TestTheInstructionsSayWhenToRead(t *testing.T) {
 	for name, text := range map[string]string{"server": instructions, "launch": LaunchInstructions("omni-ab")} {

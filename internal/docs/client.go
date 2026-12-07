@@ -29,11 +29,12 @@ var engineScript []byte
 const scriptName = "omni-engine.mjs"
 
 const (
-	// DefaultTimeout is how long a call can take. DOC-01's slowest render took
+	// DefaultTimeout is how long a call can take. The slowest render measured took
 	// 2.5 s; a call is one document, opened once.
 	DefaultTimeout = 2 * time.Minute
 	// DefaultMaxRSS is how much memory a call's processes can hold together,
-	// including compressed pages and GPU allocations on macOS.
+	// including compressed pages and GPU allocations on macOS. The engines peaked
+	// at about 550 MB on a 12-page render.
 	DefaultMaxRSS int64 = 1536 << 20
 	// DefaultHeapMiB is Node's own limit on its JavaScript heap, under MaxRSS so
 	// that Node stops itself first, with an error omni can name.

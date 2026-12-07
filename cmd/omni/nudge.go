@@ -37,7 +37,7 @@ func nudgeAsked(inv *Invocation, plan daemon.WrappedPlan) string {
 	return ""
 }
 
-// idleDelivery is one terminal session's idle delivery (D23). Every wrapped session
+// idleDelivery is one terminal session's idle delivery. Every wrapped session
 // has one: the owner's clients are told when a message is waiting. A person who opted
 // in also gets the agent reminded, which needs the agent's hooks, the proxy and the
 // terminal, and is skipped whenever any of them can't be had.

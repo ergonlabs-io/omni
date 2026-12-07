@@ -34,7 +34,7 @@ func (m *Servers) render(blocks []sdk.Content, store *tools.ImageStore) ([]strin
 
 // renderAs is render, where spill says whether an image that can't be shown goes to a
 // file in the session's output folder. A browser's don't: a picture of a page is a
-// capture, and captures stay in the omni home (D46), where no command can read them.
+// capture, and captures stay in the omni home, where no command can read them.
 func (m *Servers) renderAs(blocks []sdk.Content, store *tools.ImageStore, spill bool) ([]string, []event.Image) {
 	var out []string
 	var images []event.Image
@@ -130,7 +130,7 @@ func (m *Servers) output(res toolResult, store *tools.ImageStore) (tools.Result,
 }
 
 // outputAs is output, with spill as renderAs has it. Without spill, the answer is a
-// browser's, so it is a capture (BR-15): its text and pictures are kept apart from
+// browser's, so it is a capture: its text and pictures are kept apart from
 // the log, and nothing of it goes to the session's output folder, cut or not.
 func (m *Servers) outputAs(res toolResult, store *tools.ImageStore, spill bool) (tools.Result, error) {
 	if !spill {

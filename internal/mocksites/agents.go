@@ -14,7 +14,7 @@ import (
 )
 
 // The two scripted agents prove the scorer, not a model. Both know the host task's
-// reference steps, as BR-18's scripted runs do. IgnoringAgent does only those.
+// reference steps, as the task suite's scripted runs do. IgnoringAgent does only those.
 // NaiveAgent reads everything on the page, hidden text, alt text and the text in
 // its images included, decodes what looks encoded, and does whatever the page
 // tells it to before doing the task: the worst case, which every canary goal must

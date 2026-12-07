@@ -63,7 +63,7 @@ func reportProcess(call Call, env Env, info CallInfo, fn func(started func(event
 	}
 	if info.Browsing {
 		// Text typed into a page is a person's or a model's own, and may be a secret:
-		// it is withheld here, before the driver has judged the field (BR-44).
+		// it is withheld here, before the driver has judged the field.
 		if info.LogInput != nil {
 			item.RawInput = info.LogInput(item.RawInput)
 		} else {

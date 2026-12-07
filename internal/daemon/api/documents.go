@@ -12,7 +12,7 @@ import (
 )
 
 // The desktop app shows the Office document a turn changed in a pane beside the chat,
-// as it shows the browser (DOC-09, BR-31). It draws pages of the file as the turn left
+// as it shows the browser. It draws pages of the file as the turn left
 // it and as it was before, beside the guard's findings and the turn's diff, which
 // clients already read from the log.
 //
@@ -39,7 +39,7 @@ const (
 // past it are left for another call, and the reply says how many were drawn.
 const documentPagesBytes = 10 << 20
 
-// Approximate is what a pane says about its pages. The figures are DOC-01's, measured
+// Approximate is what a pane says about its pages. The figures were measured
 // against Word's and PowerPoint's own drawing.
 const Approximate = "This preview is approximate: it isn't Word's or PowerPoint's own drawing. In omni's tests it scored 0.82 for likeness to Word's and 0.91 to PowerPoint's, and it leaves out watermarks. Open the file to see it exactly."
 
@@ -104,7 +104,7 @@ type DocumentPage struct {
 	// Warnings say what the engine couldn't draw on it.
 	Warnings []string `json:"warnings,omitempty"`
 	// Marks are the places on a PDF's page the model was told about, to draw over
-	// the image where they sit: text labelled hidden now, and DOC-18's mismatches.
+	// the image where they sit: text labelled hidden now, and mismatches (see DocumentMark).
 	// An Office page has none.
 	Marks []DocumentMark `json:"marks,omitempty"`
 	PNG   []byte         `json:"png"`

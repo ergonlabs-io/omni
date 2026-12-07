@@ -15,11 +15,11 @@ import (
 	"github.com/ergonlabs-io/omni/internal/docs/pdfium"
 )
 
-// TestMeasureLayoutOnREADoc scores reading order on READoc's ground truth as
-// DOC-13 did: one minus the normalised edit distance between the Markdown
+// TestMeasureLayoutOnREADoc scores reading order on READoc's ground truth:
+// one minus the normalised edit distance between the Markdown
 // truth and a file's text, both stripped of Markdown and spaces collapsed,
 // for the engine's own order and for omni's layout, the first 40 pages of
-// each file. OMNI_READOC is a folder with pdf/ and gt/ (DOC-13's sample),
+// each file. OMNI_READOC is a folder with pdf/ and gt/ (a sample of READoc),
 // OMNI_LAYOUT_OUT where the texts and scores go. It skips unless both are
 // set: the corpus is pinned by hash and kept outside the repository.
 func TestMeasureLayoutOnREADoc(t *testing.T) {
@@ -166,7 +166,7 @@ var (
 	mdSpace = regexp.MustCompile(`[\s\p{Z}]+`)
 )
 
-// stripMD is DOC-13's strip_md: code fences, images, link targets, tags and
+// stripMD takes code fences, images, link targets, tags and
 // Markdown's marks out, spaces collapsed.
 func stripMD(s string) string {
 	s = mdFence.ReplaceAllString(s, " ")

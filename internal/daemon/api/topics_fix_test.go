@@ -55,7 +55,7 @@ func turnChanged(t *testing.T, s NativeSession, turn event.TurnID, paths ...stri
 	}
 }
 
-// Finding 3: a remote subscriber whose relay send hangs holds one delivery and
+// A remote subscriber whose relay send hangs holds one delivery and
 // nobody else's: a local subscriber's notice goes meanwhile.
 func TestUnreachableRemoteSubscriberDoesNotStallOthers(t *testing.T) {
 	h, producer, local, remote, rules := remoteFamilyRules(t)
@@ -88,7 +88,7 @@ func TestUnreachableRemoteSubscriberDoesNotStallOthers(t *testing.T) {
 	waitTopicMessages(t, local, 1)
 }
 
-// Finding 2: an entry from a sender that no longer exists is dropped, not
+// An entry from a sender that no longer exists is dropped, not
 // retried forever ahead of the subscription's later mail; and a transport error
 // that happens to say "refused" is retried, not dropped.
 func TestNotifyFromDeletedSenderDoesNotWedgeQueue(t *testing.T) {
@@ -132,7 +132,7 @@ func TestNotifyFromDeletedSenderDoesNotWedgeQueue(t *testing.T) {
 	}
 }
 
-// Finding 8: Queued is about the address alone. A refused addressed subscriber is
+// Queued is about the address alone. A refused addressed subscriber is
 // an error even when another subscriber's notice was queued.
 func TestAddressedRefusedSubscriberIsNotReportedQueued(t *testing.T) {
 	h, n, producer, first := artifactFamily(t)
@@ -164,7 +164,7 @@ func TestAddressedRefusedSubscriberIsNotReportedQueued(t *testing.T) {
 	waitTopicMessages(t, first, 1)
 }
 
-// Finding 5: a held peer subscribe retried after a newer one (another message ID,
+// A held peer subscribe retried after a newer one (another message ID,
 // an older signed send time) changes nothing, before or after a cancel.
 func TestLateRemoteSubscribeCannotUndoNewerOne(t *testing.T) {
 	h, producer, _, _, rules := remoteFamilyRules(t)
@@ -190,7 +190,7 @@ func TestLateRemoteSubscribeCannotUndoNewerOne(t *testing.T) {
 	}
 }
 
-// Finding 6 and item 9: a device that reads only body version 2 never sees paths
+// A device that reads only body version 2 never sees paths
 // or cancel, and the sender is told the paths were dropped.
 func TestSubscribeToV2PeerReportsPathsDropped(t *testing.T) {
 	_, _, local, remote, _ := remoteFamilyRules(t)

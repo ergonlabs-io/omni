@@ -89,6 +89,6 @@ func TestOnlyClaudeHasIdleHooks(t *testing.T) {
 		t.Fatal("claude has none")
 	}
 	if Lookup("codex").Idle != nil {
-		t.Fatal("codex nudging is unproven (SP-07) and must stay off")
+		t.Fatal("codex nudging is unproven and must stay off")
 	}
 }

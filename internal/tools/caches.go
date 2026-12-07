@@ -12,8 +12,8 @@ import (
 	"github.com/ergonlabs-io/omni/internal/project"
 )
 
-// Reading a toolchain or a dependency doesn't taint: the user ruled on 2026-11-04
-// that their caches count as the project's, for reading and searching only. An edit
+// Reading a toolchain or a dependency doesn't taint: their caches count as the
+// project's, for reading and searching only. An edit
 // there still taints, and so does anything a link inside a cache leads to elsewhere,
 // as every answer here is about where a path leads.
 

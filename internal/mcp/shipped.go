@@ -104,7 +104,7 @@ func connectShipped(ctx context.Context, s Server, offer offer) (*client, error)
 
 // ServerTools starts a server if it isn't running and returns the tools it offers,
 // for a client that serves them on to an agent of its own, as a wrapped session's
-// browser does (BR-33). Starting it goes through what any start does, and the tools
+// browser does. Starting it goes through what any start does, and the tools
 // are the ones a call can reach: the same list Run checks a call against.
 func (m *Servers) ServerTools(ctx context.Context, call tools.Call, name string, env tools.Env) ([]tools.ToolSpec, error) {
 	m.load()

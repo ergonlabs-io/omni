@@ -1,17 +1,14 @@
 // Package launcher runs a coding agent's child process inside a
 // pseudo-terminal (PTY) and transparently proxies the user's real terminal
-// to it, so that `omni claude` is indistinguishable from bare `claude`
-// (project goal G4; see internal-docs/01-vision.md and
-// internal-docs/05-constraints.md §4).
+// to it, so that `omni claude` is indistinguishable from bare `claude`.
 //
 // # Two data paths
 //
-// The launcher owns exactly one of the two data paths described in
-// internal-docs/02-architecture.md: the terminal path (PTY). It is a pure
-// byte passthrough and never interprets the bytes flowing through it -- the
-// PTY carries ANSI escape sequences from a redrawing full-screen UI, not
-// structured data (internal-docs/05-constraints.md §8). The network path
-// (the child's HTTPS calls) is a separate package's job.
+// The launcher owns exactly one of omni's two data paths: the terminal path
+// (PTY). It is a pure byte passthrough and never interprets the bytes flowing
+// through it -- the PTY carries ANSI escape sequences from a redrawing
+// full-screen UI, not structured data. The network path (the child's HTTPS
+// calls) is a separate package's job.
 //
 // # stdout discipline
 //
@@ -20,9 +17,9 @@
 // reach it. Any diagnostics Run wants to report (raw-mode failures, signal
 // forwarding, shutdown timing) go to Spec.Diagnostics, which is nil
 // (discarded) unless the caller explicitly wires it to stderr behind a
-// verbose flag. `omni claude 2>/dev/null` must be a byte-clean session
-// (internal-docs/09-cli-design.md §3), and this package never writes to
-// Spec.Stdout except by copying the child's own bytes.
+// verbose flag. `omni claude 2>/dev/null` must be a byte-clean session, and
+// this package never writes to Spec.Stdout except by copying the child's own
+// bytes.
 //
 // # Non-interactive stdin
 //
@@ -39,8 +36,8 @@
 // # Platform support
 //
 // The real implementation is unix-only ([creack/pty] plus
-// golang.org/x/term). Windows ConPTY support is out of scope for v1
-// (internal-docs/05-constraints.md §4); on unsupported platforms Run returns
+// golang.org/x/term). Windows ConPTY support is out of scope for v1; on
+// unsupported platforms Run returns
 // a clear error instead of failing to compile or behaving unpredictably.
 //
 // [creack/pty]: https://github.com/creack/pty
@@ -53,8 +50,7 @@ import (
 )
 
 // ShutdownGrace is how long Run waits, after sending SIGTERM to the child in
-// response to context cancellation, before escalating to SIGKILL. See the
-// "context cancellation" requirement in internal-docs/05-constraints.md §4.
+// response to context cancellation, before escalating to SIGKILL.
 const ShutdownGrace = 5 * time.Second
 
 // DrainGrace is how long Run waits, after the child has exited, for the
@@ -74,8 +70,7 @@ type Spec struct {
 	// Path is the resolved executable to run (see profile.Profile.Resolve).
 	Path string
 	// Args are passed through to the child verbatim. omni never parses agent
-	// arguments itself (internal-docs/09-cli-design.md §1) and neither does
-	// Run.
+	// arguments itself and neither does Run.
 	Args []string
 	// Env is the full environment for the child process. It replaces,
 	// rather than extends, the omni process's own environment -- callers
@@ -100,8 +95,8 @@ type Spec struct {
 	Stdout io.Writer
 	// Diagnostics receives Run's own verbose/debug output -- never the
 	// child's. Nil discards it. Callers should wire this to stderr, and
-	// only when a verbose flag is set (internal-docs/09-cli-design.md §3);
-	// Run must never be pointed at stdout here.
+	// only when a verbose flag is set; Run must never be pointed at stdout
+	// here.
 	Diagnostics io.Writer
 
 	// Input, if set, is called with every chunk read from Stdin before it goes to the
@@ -119,8 +114,7 @@ type Result struct {
 	// ExitCode is the child's process exit code, or 128+signal if the child
 	// was terminated by a signal -- the same convention a POSIX shell uses.
 	// Callers should use this as omni's own exit code, so that scripts
-	// wrapping `omni claude` see exactly what bare `claude` would give them
-	// (internal-docs/09-cli-design.md §4).
+	// wrapping `omni claude` see exactly what bare `claude` would give them.
 	ExitCode int
 }
 

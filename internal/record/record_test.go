@@ -320,8 +320,7 @@ func TestResponseBodyWrittenVerbatim(t *testing.T) {
 
 // TestCorpusHasNoCredentials is the most important test in this package: it
 // asserts that credential material never survives into a recorded session,
-// across every file type the recorder writes. See
-// internal-docs/07-testing.md "Redaction is a test".
+// across every file type the recorder writes.
 func TestCorpusHasNoCredentials(t *testing.T) {
 	const (
 		apiKey      = "sk-ant-api03-THIS_IS_A_FAKE_TEST_KEY_1234567890"
@@ -542,7 +541,7 @@ func TestRecorderFailureDoesNotPanicOrBlock(t *testing.T) {
 		t.Fatalf("Close should not surface disk errors to the caller: %v", err)
 	}
 	// No panic, no hang (t would time out), no error returned. That's the
-	// contract: recorder failures are fail-open (internal-docs/05 §5).
+	// contract: recorder failures are fail-open.
 }
 
 func TestSetAgentVersion(t *testing.T) {

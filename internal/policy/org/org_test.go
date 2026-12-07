@@ -362,7 +362,7 @@ func TestInstall(t *testing.T) {
 	wantPolicy(t, Load(f.src), ViaRelay, 5)
 }
 
-// M1: the daemon's own user can put an older signed policy back in the cache, or
+// The daemon's own user can put an older signed policy back in the cache, or
 // delete it to leave an older MDM one. Neither is taken.
 func TestARolledBackPolicyIsRefused(t *testing.T) {
 	t.Run("older bytes in the cache", func(t *testing.T) {
@@ -417,7 +417,7 @@ func TestARolledBackPolicyIsRefused(t *testing.T) {
 	})
 }
 
-// M2: one key signs every group's policy, so a delivered one is taken only by the
+// One key signs every group's policy, so a delivered one is taken only by the
 // devices it names.
 func TestADeliveredPolicyIsForItsAudience(t *testing.T) {
 	withAudience := func(aud string) []byte {

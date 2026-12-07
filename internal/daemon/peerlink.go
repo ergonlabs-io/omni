@@ -270,7 +270,7 @@ func StartPeerLink(opts PeerLinkOptions) (*PeerLink, error) {
 		Identity: opts.Key, Device: opts.Device, Past: past, Keys: keys,
 		Peers: opts.Peers, State: replay, Now: opts.now,
 		// The bundle says which session-message bodies this build reads, so a peer
-		// sends what it can take (C4-01).
+		// sends what it can take.
 		MessageVersions: inbox.RemoteVersions,
 		// peerproto logs a refusal with its reason, and a reason can quote what the
 		// sender wrote inside, such as its device name. receive logs ids and sizes.

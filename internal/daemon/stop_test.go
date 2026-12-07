@@ -9,7 +9,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/loop"
 )
 
-// A person's stop (BR-14) needs nothing from the model: the bottom session here is
+// A person's stop needs nothing from the model: the bottom session here is
 // waiting on a model that never answers, and the stop ends every turn in the tree
 // without one more request to it. The session stays, to be talked to again.
 func TestAStopNeedsNothingFromTheModel(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// A message stream is L-15's workload: work requests mixed with chat, follow-ups,
+// A message stream is a workload: work requests mixed with chat, follow-ups,
 // cancellations and CI-style messages, each at a fixed offset from the start of a
 // run. It measures whether a native session hands work to child sessions while
 // messages keep arriving, and what that does to how long work takes and what it

@@ -21,7 +21,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/documentengine"
 )
 
-// DOC-35 stage 1. The workbook operations and the docx/pptx page renders run on the
+// The workbook operations and the docx/pptx page renders run on the
 // raw packages; these compare them, through the whole Go pipeline, with the same
 // requests on the agents-only engine kept in testdata/engine_agents.mjs.
 //
@@ -62,15 +62,15 @@ func agentsEngine(o docs.Options) docs.Options {
 	})
 }
 
-// TestWorkbookMatchesTheAgentsEngine runs workbook requests through the engine as it is
-// and through the prototype, and compares what each says: the replies, the errors,
+// TestWorkbookMatchesTheAgentsEngine runs workbook requests through the agents-only engine
+// and through the production one, and compares what each says: the replies, the errors,
 // and what each saved, read back by agents as it is.
 func TestWorkbookMatchesTheAgentsEngine(t *testing.T) {
 	if testing.Short() {
 		t.Skip("installs and runs the document engine")
 	}
 	r := newRig(t)
-	spike := realClient(t, r)
+	ported := realClient(t, r)
 	b := installEngine(t, filepath.Join(r.omniHome, "servers"))
 	cur := docs.New(agentsEngine(docs.Options{Engine: b, Home: r.home, OmniHome: r.omniHome, Folders: func() []event.Folder { return []event.Folder{{Path: r.project, Access: event.AccessRW}} }}))
 	t.Cleanup(func() { cur.Close() })
@@ -202,14 +202,14 @@ func TestWorkbookMatchesTheAgentsEngine(t *testing.T) {
 			data := c.doc.zip(t)
 			req := c.req
 			req.Input = r.write(t, "case."+c.ext, data)
-			a, b := run(cur, req), run(spike, req)
+			a, b := run(cur, req), run(ported, req)
 			ja, _ := json.Marshal(a)
 			jb, _ := json.Marshal(b)
 			t.Logf("agents %s, production %s", a.took.Round(time.Millisecond), b.took.Round(time.Millisecond))
 			if strings.HasSuffix(c.name, "2500 cells") {
-				// The engine as it is stops at the end of the page that passes 2000 (a page
+				// The agents engine stops at the end of the page that passes 2000 (a page
 				// ends at 16,000 serialized characters, so the count moves with the text);
-				// the prototype stops at 2000. Both say they stopped, and agree to there.
+				// production stops at 2000. Both say they stopped, and agree to there.
 				// A recalculate cut at the cap said nothing in agents; production says "cells".
 				agentsSays := "cells"
 				if strings.HasPrefix(c.name, "recalculate") {
@@ -228,7 +228,7 @@ func TestWorkbookMatchesTheAgentsEngine(t *testing.T) {
 			}
 			if !bytes.Equal(ja, jb) {
 				differ++
-				t.Errorf("replies differ\n engine:    %.300s ... %s\n prototype: %.300s ... %s", ja, ja[max(0, len(ja)-200):], jb, jb[max(0, len(jb)-200):])
+				t.Errorf("replies differ\n agents:     %.300s ... %s\n production: %.300s ... %s", ja, ja[max(0, len(ja)-200):], jb, jb[max(0, len(jb)-200):])
 			}
 			if a.saved != nil || b.saved != nil {
 				ca, cb := contents(cur, "a.xlsx", a.saved), contents(cur, "b.xlsx", b.saved)
@@ -239,7 +239,7 @@ func TestWorkbookMatchesTheAgentsEngine(t *testing.T) {
 				}
 				if ca != cb {
 					differ++
-					t.Errorf("what was saved differs\n engine:    %.500s\n prototype: %.500s", ca, cb)
+					t.Errorf("what was saved differs\n agents:     %.500s\n production: %.500s", ca, cb)
 				}
 			}
 			if !t.Failed() {
@@ -260,14 +260,14 @@ func mustMarshal(t *testing.T, v any) []byte {
 }
 
 // TestRenderMatchesTheAgentsEngine renders Word documents and decks through the
-// engine as it is and through the prototype on the raw packages, and compares
+// agents-only engine and through the production one on the raw packages, and compares
 // page counts, sizes, warnings and the pixels.
 func TestRenderMatchesTheAgentsEngine(t *testing.T) {
 	if testing.Short() {
 		t.Skip("installs and runs the document engine")
 	}
 	r := newRig(t)
-	spike := realClient(t, r)
+	ported := realClient(t, r)
 	b := installEngine(t, filepath.Join(r.omniHome, "servers"))
 	cur := docs.New(agentsEngine(docs.Options{Engine: b, Home: r.home, OmniHome: r.omniHome, Folders: func() []event.Folder { return []event.Folder{{Path: r.project, Access: event.AccessRW}} }}))
 	t.Cleanup(func() { cur.Close() })
@@ -327,10 +327,10 @@ func TestRenderMatchesTheAgentsEngine(t *testing.T) {
 			a, errA := cur.Do(ctx, req)
 			ta := time.Since(start)
 			start = time.Now()
-			p, errP := spike.Do(ctx, req)
+			p, errP := ported.Do(ctx, req)
 			tp := time.Since(start)
 			if (errA == nil) != (errP == nil) || (errA != nil && errA.Error() != errP.Error()) {
-				t.Fatalf("engine: %v; prototype: %v", errA, errP)
+				t.Fatalf("agents: %v; production: %v", errA, errP)
 			}
 			if errA != nil {
 				t.Logf("both refuse: %v", errA)
@@ -339,12 +339,12 @@ func TestRenderMatchesTheAgentsEngine(t *testing.T) {
 			defer os.RemoveAll(a.Dir)
 			defer os.RemoveAll(p.Dir)
 			if a.PageCount != p.PageCount || len(a.Pages) != len(p.Pages) {
-				t.Fatalf("pages: engine %d of %d, prototype %d of %d", len(a.Pages), a.PageCount, len(p.Pages), p.PageCount)
+				t.Fatalf("pages: agents %d of %d, production %d of %d", len(a.Pages), a.PageCount, len(p.Pages), p.PageCount)
 			}
 			for i := range a.Pages {
 				x, y := a.Pages[i], p.Pages[i]
 				if x.Page != y.Page || x.Width != y.Width || x.Height != y.Height || fmt.Sprint(x.Warnings) != fmt.Sprint(y.Warnings) {
-					t.Errorf("page %d: engine %dx%d %v, prototype %dx%d %v", x.Page, x.Width, x.Height, x.Warnings, y.Width, y.Height, y.Warnings)
+					t.Errorf("page %d: agents %dx%d %v, production %dx%d %v", x.Page, x.Width, x.Height, x.Warnings, y.Width, y.Height, y.Warnings)
 					continue
 				}
 				ia, ib := load(a.Dir, x.File), load(p.Dir, y.File)

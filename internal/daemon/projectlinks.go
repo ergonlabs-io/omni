@@ -15,7 +15,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/projectlink"
 )
 
-// Project links on the wire (C3-17). A link statement travels as a peer message of
+// Project links on the wire. A link statement travels as a peer message of
 // type projectlink.MessageType, sealed and signed like any other, and on the way in
 // it waits in the peer inbox with the session messages and is taken in the same
 // pass, in order: so a revoke that arrives before a session message from the same

@@ -233,9 +233,8 @@ func TestByteIdenticalPassthroughStreaming(t *testing.T) {
 	}
 }
 
-// TestSSEFramesFlushedIndividually is the timing-sensitive test doc
-// 07-testing.md calls out explicitly: a content-only comparison passes even
-// on a fully buffered proxy. This test asserts that frames arrive at the
+// TestSSEFramesFlushedIndividually is timing sensitive: a content-only
+// comparison passes even on a fully buffered proxy. This test asserts that frames arrive at the
 // client spaced out over time, matching the pace the upstream server wrote
 // (and flushed) them at, rather than all at once at the end.
 func TestSSEFramesFlushedIndividually(t *testing.T) {
@@ -508,8 +507,8 @@ func TestUnparseableUsageDoesNotAffectTheResponse(t *testing.T) {
 // TestRecorderFailureDoesNotBreakProxying points the proxy at a Recorder
 // whose session directory has been made unwritable mid-session (simulating
 // disk/permission failure), then asserts the client still receives a
-// complete, correct response — the whole point of doc 05 §5's fail-open
-// policy for record-only mode.
+// complete, correct response — the whole point of the fail-open policy for
+// record-only mode.
 func TestRecorderFailureDoesNotBreakProxying(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("posix permission semantics assumed")

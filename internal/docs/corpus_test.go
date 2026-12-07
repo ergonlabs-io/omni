@@ -13,7 +13,7 @@ import (
 )
 
 // TestAnchoredEditsOnACorpus makes anchored replaces across the documents under
-// OMNI_DOC_CORPUS (DOC-01's, which are public or redacted and pinned by hash),
+// OMNI_DOC_CORPUS (public or redacted ones, pinned by hash),
 // through the real engine, and counts where each landed. One that lands anywhere
 // but its anchor fails the test; one the engine refuses as a different place is
 // counted, since refusing is what it should do when the numberings part ways.

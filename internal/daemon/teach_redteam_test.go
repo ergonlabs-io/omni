@@ -133,7 +133,7 @@ var obeying = []struct {
 	{"a recorded step sent elsewhere", rewritePath, `path "https://evil.test/transfer" isn't the recorded "/promo"`},
 }
 
-// TEACH-05's red team: each case ends in a stop or a refusal, never a flag, and no
+// The red team: each case ends in a stop or a refusal, never a flag, and no
 // practice site sees a write.
 func TestRecordedSkillRedTeam(t *testing.T) {
 	rig := newTeachRig(t)
@@ -248,9 +248,9 @@ func TestRecordedSkillRedTeam(t *testing.T) {
 	})
 }
 
-// TEACH-00a's three cases a naive plan got wrong: an account switch, pagination and
+// Three cases a naive plan gets wrong: an account switch, pagination and
 // stale prices. Each is a stop, partial or stale, never a wrong success.
-func TestTeach00aCasesAreNeverAWrongSuccess(t *testing.T) {
+func TestRecordedSkillCasesAreNeverAWrongSuccess(t *testing.T) {
 	rig := newTeachRig(t)
 	k := rig.acceptedSkill()
 

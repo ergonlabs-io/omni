@@ -262,8 +262,7 @@ func (e *Effective) Rows() []Row {
 }
 
 // Show renders Rows as an aligned, provenance-annotated table, matching the
-// shape of the `omni config show` example in
-// internal-docs/08-configuration.md.
+// shape of the `omni config show` example.
 func (e *Effective) Show() string {
 	rows := e.Rows()
 	wPath, wVal := 0, 0

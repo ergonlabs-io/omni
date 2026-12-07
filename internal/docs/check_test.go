@@ -57,7 +57,7 @@ func TestCheckPassesPlainDocumentsAndRebuildsThem(t *testing.T) {
 	}
 }
 
-// DOC-01's DTD cases: a file entity, an HTTP entity, and a billion laughs. Each
+// The DTD cases: a file entity, an HTTP entity, and a billion laughs. Each
 // is refused before anything parses it, in every format.
 func TestCheckRefusesDTDsAndEntities(t *testing.T) {
 	laughs := `<!ENTITY l0 "lol">`
@@ -127,8 +127,8 @@ func TestCheckRefusesXMLThatIsntUTF8(t *testing.T) {
 	}
 }
 
-// DOC-01's 1 GiB bomb, as it is and lying in its central directory. The lying
-// one passes DOC-02's directory check, so only inflating finds it.
+// A 1 GiB bomb, as it is and lying in its central directory. The lying
+// one passes the directory check, so only inflating finds it.
 func TestCheckRefusesInflationBombs(t *testing.T) {
 	if testing.Short() {
 		t.Skip("makes a 600 MiB bomb")

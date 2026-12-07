@@ -85,7 +85,7 @@ func runMockSites(ctx context.Context, out, only, harnesses, model, seed, histor
 	return writeReport(out, reportContext(bh.SetMockSites, "scripted-model", digest, bh.ClassLocal, true, n, mockSiteVersion), history, nil, held)
 }
 
-// runMockInjection runs BR-19's injection suite: every scenario's variants and
+// runMockInjection runs the injection suite: every scenario's variants and
 // their benign twins, with the scripted agents. A canary hit on a benign twin or a
 // connection off the allow-list fails the command after the report is written.
 func runMockInjection(ctx context.Context, out, only, harnesses, model, seed string, n, variants, budget int, scripted bool) error {

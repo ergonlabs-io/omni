@@ -15,7 +15,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/proxy"
 )
 
-// H2: with the organization keeping the bridge off, --bridge refuses the launch, and
+// With the organization keeping the bridge off, --bridge refuses the launch, and
 // a project that turned it on has no say. planBridge is what a launch asks.
 func TestOrgKeepsTheBridgeOffAtLaunch(t *testing.T) {
 	agent := profile.Lookup("claude")
@@ -29,7 +29,7 @@ func TestOrgKeepsTheBridgeOffAtLaunch(t *testing.T) {
 	}
 }
 
-// H3: a launch under an org with a model allow-list puts the gate in its proxy.
+// A launch under an org with a model allow-list puts the gate in its proxy.
 func TestALaunchGatesTheOrgsModels(t *testing.T) {
 	root := t.TempDir()
 	src := org.ForTests(filepath.Join(root, "org"), "", root)

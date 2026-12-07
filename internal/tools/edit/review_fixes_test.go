@@ -140,7 +140,7 @@ func TestPatchBareLaterHunkMatchesAfterThePreviousOne(t *testing.T) {
 	b.wantContent("x.go", "func a() {\n\treturn 1\n}\n\nfunc b() {\n\treturn 2\n}\n\nfunc c() {\n\treturn 3\n}\n")
 }
 
-// F12: a read logs the hash of the file it saw, so after a restart an edit to a file
+// A read logs the hash of the file it saw, so after a restart an edit to a file
 // read before it goes ahead, and one to a file changed since is still refused.
 func TestAReadBeforeARestartStillCounts(t *testing.T) {
 	b := newBench(t)

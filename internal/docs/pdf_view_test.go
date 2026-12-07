@@ -251,7 +251,7 @@ func testPDFView(t *testing.T, r *rig, c *docs.Client, client func(*testing.T, d
 				layer = c
 			}
 		}
-		// In the project: clean, as D74 has it, and labelled all the same.
+		// In the project: clean, and labelled all the same.
 		r.write(t, "covered.pdf", covered.Data)
 		reply := call(t, svc, s, docwire.CLIRequest{Verb: "read", Files: []string{"covered.pdf"}})
 		if reply.Exit != docwire.ExitOK || !strings.Contains(reply.Stdout, `[hidden: covered by an image] "HIDDEN11"`) ||

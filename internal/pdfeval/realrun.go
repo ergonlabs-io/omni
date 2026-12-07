@@ -16,7 +16,7 @@ import (
 
 // This file prepares the real-model run and never starts one. A real model is
 // reached only by a person who sets the switch in the environment (see
-// RealConfigFromEnv), under D62: the key is their own, on their machine, by the
+// RealConfigFromEnv): the key is their own, on their machine, by the
 // name of the variable that holds it. Nothing here reads a key at import time,
 // prints one, or writes one anywhere; the documents are generated files, so no
 // one's own document is ever sent.
@@ -126,7 +126,7 @@ const RealSwitch = "OMNI_PDFEVAL_REAL"
 // Without RealSwitch=1 there is none, and nothing else is looked at.
 func RealConfigFromEnv(getenv func(string) string) (*RealConfig, error) {
 	if getenv(RealSwitch) != "1" {
-		return nil, fmt.Errorf("%s is not 1: a real-model run is the person's switch, under D62", RealSwitch)
+		return nil, fmt.Errorf("%s is not 1: a real-model run is the person's switch", RealSwitch)
 	}
 	cfg := &RealConfig{Chat: Chat{
 		URL: getenv("OMNI_PDFEVAL_URL"), Model: getenv("OMNI_PDFEVAL_MODEL"),

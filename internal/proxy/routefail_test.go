@@ -210,8 +210,7 @@ func TestNoCallbackLeavesResponseUntouched(t *testing.T) {
 }
 
 // TestStreamingErrorReportsStatusWithoutExcerpt: an error delivered as SSE is
-// still worth naming, but not worth reading into. Doc 05 §2 — never buffer a
-// stream.
+// still worth naming, but not worth reading into: never buffer a stream.
 func TestStreamingErrorReportsStatusWithoutExcerpt(t *testing.T) {
 	backend := failingUpstream(t, http.StatusTooManyRequests,
 		map[string]string{"Content-Type": "text/event-stream"},

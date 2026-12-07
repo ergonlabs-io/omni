@@ -22,7 +22,7 @@ import (
 // for, in the sending daemon's words, and the message itself.
 //
 // Nothing in a Remote is trusted for who sent it. The device is the receiver's pin,
-// named by the receiver's person (D33): the body's From is only the session on that
+// named by the receiver's person: the body's From is only the session on that
 // device, and the address it makes always starts with the receiver's own name for
 // the device. Whether the message gets in at all is the receiver's policy, checked in
 // its daemon before any session's log holds a word of it.
@@ -36,11 +36,11 @@ const AuthorityPeer = "peer"
 
 // remoteVersion is the body's own version, inside the envelope's protocol version,
 // and the newest this build writes. Version 2 added force_fresh, artifact and
-// artifacts to the envelope's metadata (C4-01). Version 3 added subscribe paths and
-// cancel, and subscription receipts (C4-02). Version 4 added person escalations.
+// artifacts to the envelope's metadata. Version 3 added subscribe paths and
+// cancel, and subscription receipts. Version 4 added person escalations.
 // Version 5 adds the channel a subscribe or notify is scoped to, and a refused
-// subscription receipt (C4-04). Version 6 adds the project link a message goes
-// through (C3-17), in place of either side's project name.
+// subscription receipt. Version 6 adds the project link a message goes
+// through, in place of either side's project name.
 // Every build reads the versions it knows strictly and refuses fields from a newer
 // one, so a body for a peer goes at the highest version both read (RemoteVersionFor)
 // and never has fields that

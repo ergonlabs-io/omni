@@ -26,8 +26,7 @@ import (
 // JavaScript that calls any of the session's MCP servers, and omni's documents, in
 // place of many calls of the mcp tool. The script runs in a process of its own (package
 // scriptrun): omni's pinned Node, under its permission model and omni's sandbox, with
-// no network, no files of the person's, no secret and no pipe. It replaced the
-// browser-only browser_script spike. See research_notes/2026-11-12-mcp-script.md.
+// no network, no files of the person's, no secret and no pipe.
 //
 // Each server is an object in the script. Omni's own have names that start with _,
 // which no configured server can have (see entriesOf): _browser is omni's browser,
@@ -80,7 +79,7 @@ var scriptOps = map[string]string{
 	"type":     typeTool,
 }
 
-// stepOps are the steps a recorded skill's interpreter takes (TEACH-01), by tool:
+// stepOps are the steps a recorded skill's interpreter takes, by tool:
 // mcp_script's, and the practice browser's own, whose answers never reach a model.
 var stepOps = map[string]string{
 	"navigate": navigateTool,
@@ -234,7 +233,7 @@ var typesInScript = regexp.MustCompile(`(?i)\btype\s*\(|browser_type`)
 
 // LogInput is the script's input as the log holds it, when a session has a browser:
 // addresses scrubbed, and the code withheld if it types, because a script's literals
-// can't be told from a secret it types (BR-44).
+// can't be told from a secret it types.
 func (t *mcpScript) LogInput(raw json.RawMessage) json.RawMessage {
 	if !json.Valid(raw) {
 		return event.ScrubJSON(raw)

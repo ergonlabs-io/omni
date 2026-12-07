@@ -13,7 +13,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/policy"
 )
 
-// Outcome is how a step ended, in three values (§3.6 item 5).
+// Outcome is how a step ended, in three values.
 type Outcome string
 
 const (

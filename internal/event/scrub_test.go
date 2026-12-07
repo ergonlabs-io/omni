@@ -46,7 +46,7 @@ func TestScrubJSONFindsEscapedAddresses(t *testing.T) {
 	}
 }
 
-// BR-43: JSON may spell "/" as "\/", so there may be no literal "://" in the bytes.
+// JSON may spell "/" as "\/", so there may be no literal "://" in the bytes.
 func TestScrubJSONDecodesBeforeLooking(t *testing.T) {
 	raw := json.RawMessage(`{"url":"https:\/\/a.example\/reset?token=SECRET#frag-SECRET","note":"see https:\/\/b.example\/?k=SECRET"}`)
 	got := string(ScrubJSON(raw))
@@ -55,7 +55,7 @@ func TestScrubJSONDecodesBeforeLooking(t *testing.T) {
 	}
 }
 
-// BR-43: what is under an address key is an address in any spelling.
+// What is under an address key is an address in any spelling.
 func TestScrubJSONScrubsAddressKeysWhateverTheScheme(t *testing.T) {
 	for in, want := range map[string]string{
 		"bank.example/?token=SECRET":          "bank.example/?…",
@@ -79,7 +79,7 @@ func TestScrubJSONScrubsAddressKeysWhateverTheScheme(t *testing.T) {
 	}
 }
 
-// M1: "://" later in a value doesn't make it a web address.
+// "://" later in a value doesn't make it a web address.
 func TestScrubAddressWithASchemeSeparatorLaterOn(t *testing.T) {
 	for _, in := range []string{
 		"bank.example/reset?token=SECRET&next=https://x.example/",
@@ -102,7 +102,7 @@ func TestScrubJSONLeavesWhatIsNotAnAddress(t *testing.T) {
 	}
 }
 
-// M2: field names are read as the mcp tool's decoder reads them, without case, and
+// Field names are read as the mcp tool's decoder reads them, without case, and
 // arguments may come as a JSON string.
 func TestWithholdTypedCallReadsNamesWithoutCase(t *testing.T) {
 	for _, in := range []string{
@@ -139,20 +139,20 @@ func TestWithholdTypedCallIsIdempotent(t *testing.T) {
 // are: a scheme-less address has no "://" to find, and JSON spells "/" as "\/".
 func TestScrubJSONScrubsJSONHeldInAString(t *testing.T) {
 	for name, url := range map[string]string{
-		"scheme-less":     `bank.example/r?token=BR43SECRET`,
-		"escaped slashes": `https:\\/\\/bank.example\\/r?token=BR43SECRET`,
+		"scheme-less":     `bank.example/r?token=QUERYSECRET`,
+		"escaped slashes": `https:\\/\\/bank.example\\/r?token=QUERYSECRET`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			inner := `{"server":"omni.browser","tool":"browser_navigate","arguments":{"url":"` + url + `"}}`
 			outer, _ := json.Marshal(map[string]string{"arguments": inner})
 			got := string(ScrubJSON(outer))
-			if strings.Contains(got, "BR43SECRET") || !strings.Contains(got, "browser_navigate") {
+			if strings.Contains(got, "QUERYSECRET") || !strings.Contains(got, "browser_navigate") {
 				t.Errorf("%s", got)
 			}
 		})
 	}
 	// Text that only looks like JSON is scrubbed as text.
-	if got := string(ScrubJSON(json.RawMessage(`{"note":"{not json https://a.example/?t=BR43SECRET"}`))); strings.Contains(got, "BR43SECRET") {
+	if got := string(ScrubJSON(json.RawMessage(`{"note":"{not json https://a.example/?t=QUERYSECRET"}`))); strings.Contains(got, "QUERYSECRET") {
 		t.Errorf("%s", got)
 	}
 }

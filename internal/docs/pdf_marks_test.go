@@ -34,7 +34,7 @@ func TestAMarkIsPlacedOnTheDrawnImage(t *testing.T) {
 	}
 }
 
-// The text DOC-17 labels hidden is marked where it sits, with its label; a control's
+// The text labelled hidden is marked where it sits, with its label; a control's
 // page has no marks.
 func TestHiddenTextIsMarkedOnItsPage(t *testing.T) {
 	if testing.Short() {

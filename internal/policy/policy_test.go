@@ -470,7 +470,7 @@ func taintedBy(q Query, by ...event.TaintKind) Query {
 	return q
 }
 
-// Page taint relaxes nothing outside the browser (D48): whoever allows bash and edit,
+// Page taint relaxes nothing outside the browser: whoever allows bash and edit,
 // for a page's taint by name or for anything, both still wait for a person, as the
 // floor's own rule.
 func TestPageTaintLeavesBashAndEditAtAsk(t *testing.T) {

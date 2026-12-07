@@ -18,7 +18,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 )
 
-// Safe launch exists (C2-08), so the gate is open: what keeps the bridge off is that
+// Safe launch exists, so the gate is open: what keeps the bridge off is that
 // a person has to ask, and that a launch is refused unless it is safe.
 func TestTheGateIsOpenForSafeLaunch(t *testing.T) {
 	if err := Gate(); err != nil {
@@ -278,7 +278,7 @@ func TestScheduleToolsArentOnTheBridge(t *testing.T) {
 	}
 }
 
-// BR-11. A wrapped agent keeps its own browser (D53): nothing the bridge carries, or
+// A wrapped agent keeps its own browser: nothing the bridge carries, or
 // could be asked for, is a browser or computer-use tool.
 func TestTheBridgeCarriesNoBrowser(t *testing.T) {
 	for _, name := range Tools() {

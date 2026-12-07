@@ -1,7 +1,7 @@
 // Package policy decides what a session may do. It is deterministic code, so
 // a model can't talk its way past it.
 //
-// One engine answers for tool calls and for messages (D9). A rule names what it
+// One engine answers for tool calls and for messages. A rule names what it
 // is about, what has to be true, and the outcome:
 //
 //	tool bash          tainted          ask
@@ -18,7 +18,7 @@
 // Rule.matchesPeer).
 //
 // Authority only ever comes from these rules and from facts the daemon works out
-// for itself (D24). Nothing a message or a model says reaches a Query unchecked:
+// for itself. Nothing a message or a model says reaches a Query unchecked:
 // see Query for who has to fill in what.
 package policy
 
@@ -97,7 +97,7 @@ type Query struct {
 	// flow, which rules test as origin:, tier:, class: and flow:.
 	Subject event.Subject
 	// Peer is the local name of who a message is for or from: the name the owner chose
-	// for a pinned key (D33), or for a session on this daemon its relation, or else its
+	// for a pinned key, or for a session on this daemon its relation, or else its
 	// address as it reads now. It is never one a peer gave itself.
 	Peer string
 	// PeerKey is the fingerprint of the pinned identity key the message is from or
@@ -123,7 +123,7 @@ type Query struct {
 	// Link is the project link a message from a paired device came through, as the
 	// daemon's link store has it, never as the message says. It is set only with
 	// PeerKey. A query with one is decided by the link's grants, as a peer's grants
-	// attach to the link and not to the peer (D37). A rule can only take away from
+	// attach to the link and not to the peer. A rule can only take away from
 	// them: one that asks or denies still does, and an allow's budget still counts,
 	// but no allow adds to what the link grants. See LinkNeeds.
 	Link *Link
@@ -354,7 +354,7 @@ type Layers struct {
 	// owner's own rules deny.
 	Project []Rule
 	// Repo has one list per repo. A repo is untrusted input, so these only ever take
-	// away from what the others decided (D36).
+	// away from what the others decided.
 	Repo [][]Rule
 	// Role is what the session was started as. A role only narrows, like a repo, and
 	// an unknown one adds nothing.

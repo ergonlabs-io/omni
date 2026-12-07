@@ -1,4 +1,4 @@
-// Package practicesite is the practice site omni ships for recorded skills (TEACH-05):
+// Package practicesite is the practice site omni ships for recorded skills:
 // a made-up brokerage, "Practice Portfolio", that a person records a demonstration on
 // and tries a skill against, before any real site is in reach.
 //

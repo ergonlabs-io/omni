@@ -11,7 +11,7 @@ import (
 )
 
 // Every document here is made by these functions from nothing: no real person's
-// file, and nothing downloaded. They follow DOC-01's generated hostile cases.
+// file, and nothing downloaded.
 
 const (
 	nsRel   = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -178,7 +178,7 @@ func base(format string) pkg {
 var mainPart = map[string]string{"docx": "word/document.xml", "xlsx": "xl/worksheets/sheet1.xml", "pptx": "ppt/slides/slide1.xml"}
 
 // withDoctype puts a DTD on the main part and an entity reference where the
-// probe text was, as DOC-01's sec.py did.
+// probe text was.
 func withDoctype(format string, p pkg, dtd, ref string) pkg {
 	name := mainPart[format]
 	d := string(p.get(name))

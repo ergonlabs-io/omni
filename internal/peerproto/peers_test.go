@@ -512,7 +512,7 @@ func TestHistoryEvents(t *testing.T) {
 	}
 }
 
-// C3-18 M2: refused key changes never push out what was decided. Each refused
+// Refused key changes never push out what was decided. Each refused
 // pairing is recorded, and the history keeps its pairing, its rotation and its revoke.
 func TestRefusedKeyChangesDontPushOutHistory(t *testing.T) {
 	s := openStore(t, t.TempDir())

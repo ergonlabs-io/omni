@@ -10,7 +10,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/relay"
 )
 
-// The daemon's allow-list at each relay (D34, C3-15). Each relay queues envelopes
+// The daemon's allow-list at each relay. Each relay queues envelopes
 // for this device only from the devices its signed list names, so a stranger's key
 // can't fill this device's queue. The list is every paired device whose pin is live:
 // not revoked, not replaced by a newer key and not run out. It is published as soon

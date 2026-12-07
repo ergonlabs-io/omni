@@ -52,7 +52,7 @@ type StreamGroup struct {
 	Cost *float64 `json:"cost_usd,omitempty"`
 }
 
-// StreamReport is L-15's part of a report.
+// StreamReport is the message stream's part of a report.
 type StreamReport struct {
 	Scale  float64       `json:"scale"`
 	Groups []StreamGroup `json:"groups"`
@@ -177,7 +177,7 @@ func streamCost(cost *float64, ctx ReportContext) string {
 }
 
 func (s *StreamReport) markdown(b *strings.Builder, ctx ReportContext) {
-	b.WriteString("\n## Delegation under a message stream (L-15)\n\n")
+	b.WriteString("\n## Delegation under a message stream\n\n")
 	fmt.Fprintf(b, "Stream clock scale: %g (1 is real time; work times and task times are at this scale). ", s.Scale)
 	b.WriteString("Work is a script that only waits, so this measures scheduling, not the quality of any work. ")
 	b.WriteString("A request counts as delegated when its work ran in a child of the main session, and as in main when it ran in the main session itself. ")
@@ -208,7 +208,7 @@ func (s *StreamReport) markdown(b *strings.Builder, ctx ReportContext) {
 		"Percentiles pool every done request of an arm and load, and requests in one run aren't independent: read the per-run rows before trusting a p95.",
 		"With N runs per arm, a delegation rate of k of N runs has a wide interval; at N=5, 0 of 5 against 4 of 5 is the smallest split that says much.",
 		"The delegate arm's prompt is one wording, in AGENTS.md. Another wording, or the same one in the system prompt, could do better or worse.",
-		"A peer's message reaches the model when the main session's turn ends (D12), so CI messages wait behind a busy turn in both arms.",
+		"A peer's message reaches the model when the main session's turn ends, so CI messages wait behind a busy turn in both arms.",
 	}
 	if ctx.Scripted {
 		notes = append([]string{"The model was a script that delegates whenever the prompt says to and never otherwise. These numbers prove the path and say nothing about any model."}, notes...)

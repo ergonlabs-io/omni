@@ -3,8 +3,7 @@
 //
 // Tier 1 only: no TLS MITM and no CONNECT tunneling — those are later
 // phases. A faithful, byte-identical, non-buffering passthrough is the
-// baseline; see internal-docs/05-constraints.md §§1-3 for why that is harder
-// than it sounds.
+// baseline, and harder than it sounds.
 //
 // On top of that baseline, [RoutingMiddleware] implements model rewriting
 // and per-model backend selection. Routing is opt-in, and
@@ -35,8 +34,8 @@ import (
 )
 
 // OmniErrorHeader is set on any response omni itself originates, as opposed
-// to one forwarded verbatim from upstream. Doc 05 §5: "Whatever we return
-// should be distinguishable from an upstream error." A caller (or the
+// to one forwarded verbatim from upstream, so that it is distinguishable from
+// an upstream error. A caller (or the
 // agent's own retry logic) can key off this header rather than guessing from
 // status code alone.
 const OmniErrorHeader = "X-Omni-Error"
@@ -58,9 +57,8 @@ type Config struct {
 
 	// ListenAddr overrides the default "127.0.0.1:0" (loopback, ephemeral
 	// port). Any address whose host is not a loopback address is rejected by
-	// New — internal-docs/05 §7: "No listening on non-loopback interfaces,
-	// ever." A proxy holding live Anthropic credentials must not be
-	// reachable off-host.
+	// New: omni never listens on non-loopback interfaces. A proxy holding live
+	// Anthropic credentials must not be reachable off-host.
 	ListenAddr string
 
 	// ExtraMiddleware is applied inside the recorder, ahead of the terminal
@@ -142,7 +140,7 @@ func New(cfg Config) (*Server, error) {
 		}),
 		// ReadHeaderTimeout guards against a slow-headers attack; it does not
 		// affect body streaming (request or response), which can legitimately
-		// run for minutes during a long tool loop — internal-docs/05 §2/§5.
+		// run for minutes during a long tool loop.
 		ReadHeaderTimeout: 30 * time.Second,
 		// No ReadTimeout/WriteTimeout: both would cap the *entire*
 		// request/response lifetime in net/http, which would silently kill a
@@ -159,7 +157,7 @@ func New(cfg Config) (*Server, error) {
 // upstream.
 func (s *Server) newReverseProxy(upstream *url.URL) *httputil.ReverseProxy {
 	transport := &http.Transport{
-		// The Anthropic API is served over h2 (internal-docs/05 §3).
+		// The Anthropic API is served over h2.
 		// net/http's Transport bundles its own HTTP/2 support (the same code
 		// as golang.org/x/net/http2, vendored in) and negotiates it
 		// automatically over TLS via ALPN — but only when it's confident
@@ -185,8 +183,8 @@ func (s *Server) newReverseProxy(upstream *url.URL) *httputil.ReverseProxy {
 			// SetURL alone (no SetXForwarded) rewrites scheme/host/path to
 			// upstream and fixes the outbound Host header, without adding or
 			// altering any header the client didn't send. That is the whole
-			// byte-identical-passthrough contract for headers — see doc 05
-			// §1: any injected field can bust a cache_control breakpoint
+			// byte-identical-passthrough contract for headers: any injected
+			// field can bust a cache_control breakpoint
 			// downstream of it, and more generally an unrouted request must
 			// be mutated in no way at all.
 			target := upstream
@@ -201,7 +199,7 @@ func (s *Server) newReverseProxy(upstream *url.URL) *httputil.ReverseProxy {
 		Transport: transport,
 		// Flush after every write, immediately. This is the single most
 		// important line in this file: without it, a buffered io.Copy makes
-		// the agent's TUI look frozen for the whole generation (doc 05 §2).
+		// the agent's TUI look frozen for the whole generation.
 		FlushInterval:  -1,
 		ErrorHandler:   s.errorHandler,
 		ModifyResponse: s.modifyResponse,
@@ -229,8 +227,8 @@ const errorExcerptMax = 512
 // The guards are ordered so the common cases cost nothing. An unrouted
 // request, or a routed one nobody asked to hear about, returns before the
 // status is even considered; any response below 400 returns before the body
-// is touched. That is what keeps this clear of internal-docs/05 §2's "never
-// buffer" — a healthy streaming generation never reaches the read below.
+// is touched. That is what keeps this clear of the "never buffer" rule — a
+// healthy streaming generation never reaches the read below.
 func (s *Server) modifyResponse(resp *http.Response) error {
 	if resp.StatusCode == http.StatusTooManyRequests {
 		s.limited(resp)
@@ -394,7 +392,7 @@ var keyShape = regexp.MustCompile(`\bsk-[A-Za-z0-9_.*-]{8,}`)
 // errorHandler runs when the round trip to upstream itself fails (DNS,
 // connection refused, TLS failure, context canceled, etc — not an upstream
 // HTTP error status, which passes through untouched as a normal response).
-// Per doc 05 §5, this is an error omni originates, so it is marked with
+// This is an error omni originates, so it is marked with
 // OmniErrorHeader and returns 502 rather than anything upstream might have
 // returned for the same request.
 func (s *Server) errorHandler(w http.ResponseWriter, r *http.Request, err error) {
@@ -484,7 +482,7 @@ func (s *Server) Addr() string {
 
 // URL returns the base URL an agent should be pointed at, e.g.
 // "http://127.0.0.1:54321". This is plaintext HTTP by design — Tier 1
-// interception (internal-docs/02-architecture.md) has the agent speak
+// interception has the agent speak
 // plaintext to omni, while omni speaks TLS to the real upstream. No CA, no
 // trust-store surgery.
 func (s *Server) URL() string {

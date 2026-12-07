@@ -1,5 +1,5 @@
 ; Metal, for the local OCR model's server alone, when the person turned on
-; native.local_ocr_gpu (D80's amendment). After the floor, so that this one
+; native.local_ocr_gpu. After the floor, so that this one
 ; service gets through it and no other.
 ;
 ; The GPU's driver and the surfaces it shares memory through.

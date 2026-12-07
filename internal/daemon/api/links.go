@@ -14,7 +14,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/projectlink"
 )
 
-// Project links (C3-17, D37). Two paired devices bind a project on each side with a
+// Project links. Two paired devices bind a project on each side with a
 // link both owners signed, and a paired device's grants in a project (ask, read,
 // wake) are the link's, never the device's. A session in a project with a link is
 // reached from another device only through a link: an address on the sender's side

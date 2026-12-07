@@ -119,7 +119,7 @@ func claudeUserSettings(env map[string]string) string {
 // Claude Code itself treats as its sensitive configuration. Files and directories are
 // apart, as a rule for one is spelled differently from a rule for the other.
 //
-// agent-memory and agent-memory-local are not here (BR-52): in a project they are notes a
+// agent-memory and agent-memory-local are not here: in a project they are notes a
 // subagent reads into its prompt, nothing that runs, and Claude Code's subagents write
 // them with the file tools. The user's agent-memory is kept (claudeUserRiskyDirs), as the
 // user's CLAUDE.md is: both load into every project's sessions. launch.json (commands the
@@ -220,7 +220,7 @@ func claudeOwnPaths(r Reach) claudeOwn {
 		// the session goes. The file tools are held by Claude Code's own rules, on every
 		// system, and the sandbox's glob doesn't reach them: without the Edit rule, a
 		// session that asks about nothing (bypassPermissions) writes
-		// src/.claude/skills/x/SKILL.md (BR-53). The sandbox's is the directory itself, so
+		// src/.claude/skills/x/SKILL.md. The sandbox's is the directory itself, so
 		// it can't be made and filled.
 		edit, write, note := nestedClaudeDeny(dir, r.Dir)
 		o.edit = append(o.edit, edit...)

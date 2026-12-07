@@ -22,7 +22,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/skillstore"
 )
 
-// Recordings is the daemon's recorder for omni skill record (TEACH-03), behind
+// Recordings is the daemon's recorder for omni skill record, behind
 // native.recorded_skills: with it off, every call refuses with skillrun.ErrOff's
 // sentence. A recording's browser reaches only practice sites omni itself started,
 // which Fixtures holds. omni ships one (practicesite): a recording at its practice

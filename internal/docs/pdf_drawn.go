@@ -23,7 +23,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/docs/pdfium"
 )
 
-// The drawn check (DOC-18) compares a page's text layer with the page as a
+// The drawn check compares a page's text layer with the page as a
 // person sees it, as PhantomLint does: the worker renders the page, OCR reads
 // the render, and every word of the layer is looked for where the layer puts
 // it. A word the render doesn't show there is hidden; one where the render
@@ -31,19 +31,18 @@ import (
 // says something other than its glyphs, a lying ToUnicode map, say, which
 // fools every engine, and the cases the rules of pdf_visibility.go miss.
 //
-// It is DOC-13's method: PDFium at 300 DPI, tesseract in sparse-text mode
+// The method is PDFium at 300 DPI, tesseract in sparse-text mode
 // (--psm 11), and words of three or more letters matched fuzzily (a ratio of
-// 75 or more, as rapidfuzz's) so that OCR's l/1 and O/0 don't count. Two
-// things differ from the spike. Words are matched where they sit, not
-// against every word OCR read on the page, so hidden text can't hide behind
-// the same words shown elsewhere; and omni binarises the render itself, at
-// a contrast with what is behind each part of the line, so that white text
-// on black and text under a watermark are read, and OCR's own thresholding
-// never makes faint text a person can't read legible. (The spike's sparse
-// mode missed readable light grey and white-on-black text on a page OCR
-// thresholded itself; DOC-13 suggested a second, inverted pass.)
+// 75 or more, as rapidfuzz's) so that OCR's l/1 and O/0 don't count. Words
+// are matched where they sit, not against every word OCR read on the page, so
+// hidden text can't hide behind the same words shown elsewhere; and omni
+// binarises the render itself, at a contrast with what is behind each part of
+// the line, so that white text on black and text under a watermark are read,
+// and OCR's own thresholding never makes faint text a person can't read
+// legible. (Sparse mode missed readable light grey and white-on-black text on
+// a page OCR thresholded itself.)
 //
-// It is scoped, as D79 says: every line the rules flag, and a sample of the
+// It is scoped: every line the rules flag, and a sample of the
 // others, picked at random so a file can't know which lines are looked at.
 // OCR reads only those lines; the rest of the render is blanked out.
 //

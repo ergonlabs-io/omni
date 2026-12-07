@@ -325,19 +325,19 @@ func TestCodesMarksNeedThePerson(t *testing.T) {
 	refused(t, err, "step 5 is left out, and nobody marked it")
 }
 
-// The shapes TEACH-00a's models wrote: a bootstrap one step short, a query in a path
+// Shapes that models wrote: a bootstrap one step short, a query in a path
 // glob, and navigate for a GET form's button. Each is refused as written, and the same
 // plan without the field, which code derives, is the plan that runs.
-func TestTeach00aShapesAreRefusedAsWritten(t *testing.T) {
+func TestModelWrittenShapesAreRefusedAsWritten(t *testing.T) {
 	d := imperfect(t, demoOptions{})
 	tr := d.review(t, confirmed)
-	ents, err := os.ReadDir(filepath.Join("testdata", "teach00a"))
+	ents, err := os.ReadDir(filepath.Join("testdata", "shapes"))
 	if err != nil || len(ents) != 3 {
 		t.Fatalf("%v %v", ents, err)
 	}
 	for _, e := range ents {
 		t.Run(e.Name(), func(t *testing.T) {
-			data, err := os.ReadFile(filepath.Join("testdata", "teach00a", e.Name()))
+			data, err := os.ReadFile(filepath.Join("testdata", "shapes", e.Name()))
 			if err != nil {
 				t.Fatal(err)
 			}

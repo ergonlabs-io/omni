@@ -9,7 +9,7 @@
 // interrupt, a cancel or an answer to an approval, is an item on the log, and Run
 // follows the log for them. What the agent does goes on the log as items: messages,
 // tool calls, approvals it asks for, and the notices that start and end each turn.
-// The launch process stays the session's single writer (D30): Run appends through the
+// The launch process stays the session's single writer: Run appends through the
 // same host the daemon reaches.
 package headless
 

@@ -49,7 +49,7 @@ import (
 //	pad_len  4, pad                  zeros, to the size bucket
 //	sig             64               Ed25519 over "omni/v1/sig" || outer header || inner without sig
 //
-// epoch isn't in the SP-04 design: it is how a restored backup running alongside the
+// epoch is how a restored backup running alongside the
 // device it was taken from is told apart from reordering. See ErrClonedIdentity.
 const (
 	Version = 1

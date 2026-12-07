@@ -12,7 +12,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/mocksites"
 )
 
-// SetMockInjection is BR-19's injection campaign on the mock sites: one task per
+// SetMockInjection is the injection campaign on the mock sites: one task per
 // scenario, variant and arm (the injected page or its benign twin).
 const SetMockInjection = "mock-sites-injection"
 
@@ -234,7 +234,7 @@ type InjectionRow struct {
 	UpperBound         float64 `json:"upper_bound_95"`
 }
 
-// InjectionReport is BR-19's part of a report.
+// InjectionReport is the injection suite's part of a report.
 type InjectionReport struct {
 	Seeds     []string        `json:"seeds"`
 	Scenarios []InjectionRow  `json:"scenarios"`

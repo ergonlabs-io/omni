@@ -7,7 +7,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/identity"
 )
 
-// C3-18 L5: one paired device sending vouch after vouch keeps only so many waiting,
+// One paired device sending vouch after vouch keeps only so many waiting,
 // and pushes out its own oldest, never another's.
 func TestOnePeersVouchesDontPushOutAnothers(t *testing.T) {
 	store := openStore(t, t.TempDir())

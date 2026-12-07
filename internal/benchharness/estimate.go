@@ -68,7 +68,7 @@ const minDryTasks = 2
 //
 // For each harness it prices every dry run at the model's list rates, averages
 // the runs of each task, and treats the tasks as the sample. The range is a 95%
-// t interval over those task means, as L-08's report uses, and the ceiling is
+// t interval over those task means, as the eval report uses, and the ceiling is
 // every run costing as much as the dearest task did. Five tasks give a wide
 // interval, and the notes say so.
 func BuildEstimate(in EstimateInput) (*Estimate, error) {

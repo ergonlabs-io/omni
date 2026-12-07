@@ -199,7 +199,7 @@ func TestSenderQuotaTripIsReportedAndOthersGetThrough(t *testing.T) {
 	}
 }
 
-// C3-18 M1: a stranger floods a device's queue with junk the device opens, drops
+// A stranger floods a device's queue with junk the device opens, drops
 // and acks. The records that left must not keep a friend's envelope out.
 func TestFloodCantLockTheQueue(t *testing.T) {
 	t.Run("records of acked junk", func(t *testing.T) {
@@ -349,7 +349,7 @@ func TestSigningContextsArePrefixFree(t *testing.T) {
 	}
 }
 
-// C3-18 L4: throwaway keys from one address can't hold every pairing mailbox.
+// Throwaway keys from one address can't hold every pairing mailbox.
 func TestMailboxesAreCappedPerSource(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.MaxMailboxesPerSource = 4

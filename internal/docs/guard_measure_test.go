@@ -15,7 +15,7 @@ import (
 
 // TestMeasureTheGuard times the guard's check of each document, with the real
 // engine, as a turn that changed it would. With OMNI_DOC_CORPUS set it checks
-// every document there (DOC-01's corpus, kept outside the repository) against
+// every document there (a corpus kept outside the repository) against
 // itself; with OMNI_DOC_MEASURE_GUARD=1 it checks documents made here at the
 // corpus's sizes. Otherwise it skips: it is a measurement, not a test.
 func TestMeasureTheGuard(t *testing.T) {

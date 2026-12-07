@@ -395,7 +395,7 @@ func TestRemovedSocketEndsTheDaemon(t *testing.T) {
 	}
 }
 
-// BR-41: an autostarted daemon is never the child of what started it, and has a session
+// An autostarted daemon is never the child of what started it, and has a session
 // of its own. A launch autostarts one, and its writer takes nothing from a process in
 // its own tree as the daemon's, as the agent is in that tree. This binary stands in for
 // omni, and serve --detached runs Detached as omni's does.
@@ -458,7 +458,7 @@ func ownerHolder(path string) int {
 	return int(lk.Pid)
 }
 
-// BR-41: a daemon that has run, and served a client, still holds its owner lock. An
+// A daemon that has run, and served a client, still holds its owner lock. An
 // fcntl lock goes with any close of the file in the process, so this would catch
 // something in the daemon opening it again.
 func TestTheDaemonKeepsItsOwnerLock(t *testing.T) {
@@ -481,7 +481,7 @@ func TestTheDaemonKeepsItsOwnerLock(t *testing.T) {
 	}
 }
 
-// BR-41: with another file at its owner path, whatever locks that would be named to a
+// With another file at its owner path, whatever locks that would be named to a
 // writer as the daemon, so the daemon ends, as it does when its socket goes.
 func TestReplacingTheOwnerFileEndsTheDaemon(t *testing.T) {
 	home := testHome(t)

@@ -1,11 +1,11 @@
-// Package nudge is idle delivery for wrapped agents (D23). A wrapped agent only
+// Package nudge is idle delivery for wrapped agents. A wrapped agent only
 // sees a message when it next polls its inbox, so an idle one never does. This tells
 // the owner a message is waiting, and, if the person opted in, types a short prompt
 // into the agent's terminal.
 //
 // Typing into a terminal is the dangerous part. A prompt ending in Enter that lands on
 // an open permission dialog approves the tool, and one that lands on a half-typed
-// draft is sent merged with it (SP-07). So a nudge goes only when three independent
+// draft is sent merged with it. So a nudge goes only when three independent
 // signals agree that the agent is idle and the person is away, and every missing or
 // stale signal means no nudge. A skipped nudge costs a delay, and the message waits
 // in the inbox either way.
@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-// The timings SP-07 settled on.
+// How long each signal must hold.
 const (
 	// RequestQuiet is how long no model request may have been in flight.
 	RequestQuiet = 2 * time.Second

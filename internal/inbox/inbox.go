@@ -61,7 +61,7 @@ const (
 	AuthorityParent = "parent" // the sender is the recipient's parent
 	AuthorityChild  = "child"  // the sender is the recipient's child
 	// AuthoritySession is any other session on this daemon. Being related is all that
-	// gives a sender a right to anything, so this one has none (D24).
+	// gives a sender a right to anything, so this one has none.
 	AuthoritySession = "session"
 	// AuthorityTask is a background process of the recipient's own: its output, and
 	// so no one's word on anything.
@@ -559,8 +559,8 @@ func Sanitize(e Envelope) Envelope {
 
 // Requests says whether a message of this type asks its recipient to do something
 // for the sender: answer it, review something, or say when a topic changes. A rule
-// that lets one in from another device is a grant to do that, and the daemon says so
-// (D24). Anything else a peer sends is information, whatever its words ask for.
+// that lets one in from another device is a grant to do that, and the daemon says so.
+// Anything else a peer sends is information, whatever its words ask for.
 func Requests(t Type) bool { return t == Ask || t == ReviewRequest || t == Subscribe }
 
 // label is a value that goes outside the fence, which has to stay one line.
@@ -623,7 +623,7 @@ func RenderFor(m Message, fence, replyTool string) string {
 	}
 	if m.Authority == AuthorityParent {
 		// The implicit grant, which is as far as it goes. A parent gave its child the
-		// work, so it can change the work, and it has no more to give than that (D24).
+		// work, so it can change the work, and it has no more to give than that.
 		head.WriteString(" Your parent gave you your task and may change it, so weigh this as part of that task, within the permissions you already have.")
 	}
 	if Type(m.Type) == Ask {
@@ -697,7 +697,7 @@ func AuthorityFence(fence string) string { return fence + "-authority" }
 // renderPeer is a message from a session on another device. The daemon's statement
 // of what policy allows comes first, inside a fence of its own, and the message after
 // it, quoted, so that the only words that speak for the owner are ones no peer can
-// write: anything in the message that says the same is inside the other fence (D24).
+// write: anything in the message that says the same is inside the other fence.
 func renderPeer(m Message, fence, replyTool string) string {
 	authority := AuthorityFence(fence)
 	device, _, _ := strings.Cut(m.From, "/")

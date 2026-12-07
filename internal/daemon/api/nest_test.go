@@ -338,7 +338,7 @@ func spawnedBrowser(t *testing.T, n *heldNative, s NativeSession, call event.Too
 
 // A browser child is marked for what it is by the daemon, starts tainted although
 // its parent is clean, and its result taints the parent: every return is read as a
-// page would be until decision 12 says otherwise.
+// page would be.
 func TestABrowserChildTaintsItsParentWithItsResult(t *testing.T) {
 	n := newHeldNative()
 	h := newNativeHarness(t, n)
@@ -384,7 +384,7 @@ func TestAPlainChildHasNoRole(t *testing.T) {
 	}
 }
 
-// BR-11. A session a wake started can't ask for a browser child, and what it starts
+// A session a wake started can't ask for a browser child, and what it starts
 // instead is kept from browsers too.
 func TestAWakeForkCantStartABrowserChildAndItsChildrenInheritTheRole(t *testing.T) {
 	n := newHeldNative()
@@ -417,7 +417,7 @@ func TestAWakeForkCantStartABrowserChildAndItsChildrenInheritTheRole(t *testing.
 	<-got
 }
 
-// L-09: a child a route moved to another model runs on that model, and its log says
+// A child a route moved to another model runs on that model, and its log says
 // which model it would have run on and what receipt the route stood on, for the ledger.
 func TestARoutedChildSaysSoOnItsLog(t *testing.T) {
 	n := newHeldNative()

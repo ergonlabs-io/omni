@@ -222,7 +222,7 @@ func mustJSON(t *testing.T, v any) string {
 	return string(raw)
 }
 
-// M3: session.todo, which a shared client may call, gives a step's words as the log
+// session.todo, which a shared client may call, gives a step's words as the log
 // would: with the org's [redact] paths taken out. The owner gets them whole.
 func TestSessionTodoIsRedactedForASharedClient(t *testing.T) {
 	h := unstartedHarness(t, nil)

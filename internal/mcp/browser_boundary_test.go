@@ -7,8 +7,8 @@ import (
 	"testing"
 )
 
-// boundarySite is the mock site with the pages the browser-boundary tests (BR-42,
-// BR-45, BR-46) need: each one is a page being hostile in one way.
+// boundarySite is the mock site with the pages the browser-boundary tests need:
+// each one is a page being hostile in one way.
 func boundarySite(t *testing.T) *mockSite {
 	t.Helper()
 	s := newMockSite(t)

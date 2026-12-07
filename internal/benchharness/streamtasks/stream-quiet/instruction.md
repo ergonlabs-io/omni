@@ -1,1 +1,1 @@
-A quiet stream (L-15): one person at a CLI sends a few work requests a minute apart and a little chat, at fixed times, in stream.json. Each work request asks for one run of ./work.sh <request> <seconds> in /app, which only waits. The driver delivers them; this text is not sent to the model.
+A quiet stream: one person at a CLI sends a few work requests a minute apart and a little chat, at fixed times, in stream.json. Each work request asks for one run of ./work.sh <request> <seconds> in /app, which only waits. The driver delivers them; this text is not sent to the model.

@@ -128,7 +128,7 @@ func TestFirstPartyServersComeFromOmniConfAlone(t *testing.T) {
 }
 
 // A local OCR model is a command a person installed, so only they turn it on, and
-// it is off unless they do (D80).
+// it is off unless they do.
 func TestLocalOCRComesFromOmniConfAlone(t *testing.T) {
 	if e := loadNative(t, ""); e.NativeLocalOCR.V {
 		t.Fatalf("on by default: %+v", e.NativeLocalOCR)
@@ -163,7 +163,7 @@ func TestLocalOCRComesFromOmniConfAlone(t *testing.T) {
 }
 
 // Letting the OCR model use the GPU opens its sandbox a little, so only the
-// person does it, in omni.conf, and it is off unless they do (D80's amendment).
+// person does it, in omni.conf, and it is off unless they do.
 func TestLocalOCRGPUComesFromOmniConfAlone(t *testing.T) {
 	if e := loadNative(t, "[native]\nlocal_ocr = true\n"); e.NativeLocalOCRGPU.V {
 		t.Fatalf("on by default: %+v", e.NativeLocalOCRGPU)

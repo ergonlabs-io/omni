@@ -18,7 +18,7 @@ import (
 const HashEnv = "FAKE_CODEX_HASH"
 
 // codexHooks is what hooks/list says about the PreToolUse hooks in -c, the way
-// Codex 0.163.0 was seen to (SP-03, SP-08): with features.hooks off, in the user's
+// Codex 0.163.0 was seen to: with features.hooks off, in the user's
 // config.toml or on the command line, the list is empty, the last -c wins, and a hook
 // is trusted only when hooks.state holds its hash. The user's own hooks are listed too.
 func codexHooks(args []string) []any {
@@ -105,7 +105,7 @@ type hookGroup struct {
 	} `toml:"hooks"`
 }
 
-// fakeHash is SP-03's hash: sha256 of the identity as compact, key-sorted JSON.
+// fakeHash is a hook's hash as Codex computes it: sha256 of the identity as compact, key-sorted JSON.
 func fakeHash(matcher string, hook struct {
 	Type    string `toml:"type"`
 	Command string `toml:"command"`

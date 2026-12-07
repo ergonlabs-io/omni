@@ -122,7 +122,7 @@ func TestMemoryLayerOrder(t *testing.T) {
 	}
 }
 
-// A repo can only narrow (D36): it can turn memory off, and make writes ask, and can
+// A repo can only narrow: it can turn memory off, and make writes ask, and can
 // never turn a write on or lower anything.
 func TestARepoCanOnlyNarrowMemory(t *testing.T) {
 	off := [][]Rule{mustParse("repo", "tool * memory:* deny")}

@@ -22,8 +22,8 @@ import (
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
-// TeleOCR reads a page in two steps, as its own client does and as DOC-27
-// measured it. One prompt for a whole page loses most of it: the model starts
+// TeleOCR reads a page in two steps, as its own client does and as it was
+// measured. One prompt for a whole page loses most of it: the model starts
 // writing layout part way through.
 //
 //  1. The page, resized to 1036×1036, is asked for its layout: one block a
@@ -356,7 +356,7 @@ type OCRProbe struct {
 	// MaxMemory caps the model's memory. Zero means DefaultOCRMemory.
 	MaxMemory int64
 	// GPU lets the model use the GPU, when the person turned on
-	// native.local_ocr_gpu (D80's amendment). Off, it runs on the CPU.
+	// native.local_ocr_gpu. Off, it runs on the CPU.
 	GPU bool
 	// Reserve sets the model's memory aside from the daemon's document budget
 	// (Stage.ReserveMemory) for as long as it is loaded. Nil sets none.

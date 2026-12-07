@@ -14,7 +14,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/inbox"
 )
 
-// fixRemote is a paired-device fake for the C4-01 review fixes. version is the
+// fixRemote is a paired-device fake for the saved-answer tests. version is the
 // body version the peer's bundle publishes (0: none, so v1), sendErr fails sends,
 // and onSend runs inside Send.
 type fixRemote struct {
@@ -107,7 +107,7 @@ func lastEnvelope(t *testing.T, s NativeSession) inbox.Envelope {
 	return env
 }
 
-// Finding 1: a peer that sends version 1 bodies is a build before C4-01. It can't
+// A peer that sends version 1 bodies is an older build. It can't
 // read a receipt or send force_fresh, so its asks are always answered live.
 func TestRemoteV1AskIsAnsweredLive(t *testing.T) {
 	h, parent, _, r := remoteFamily(t)
@@ -134,7 +134,7 @@ func TestRemoteV1AskIsAnsweredLive(t *testing.T) {
 	}
 }
 
-// Finding 1: a share to a peer whose bundle publishes no version 2 goes as version
+// A share to a peer whose bundle publishes no version 2 goes as version
 // 1, without the content that peer would refuse; one that does gets the content.
 func TestShareToOlderPeerGoesWithoutArtifactContent(t *testing.T) {
 	h, parent, child, r := remoteFamily(t)
@@ -163,7 +163,7 @@ func TestShareToOlderPeerGoesWithoutArtifactContent(t *testing.T) {
 	}
 }
 
-// Finding 2: a saved answer the outbound checks would refuse goes live, silently:
+// A saved answer the outbound checks would refuse goes live, silently:
 // the asker hears nothing of an artifact, and a remote ask isn't retried forever.
 func TestRefusedSavedAnswerGoesLive(t *testing.T) {
 	long := strings.Repeat("contract clause. ", 120)
@@ -210,7 +210,7 @@ func TestRefusedSavedAnswerGoesLive(t *testing.T) {
 	})
 }
 
-// Finding 3: answers are kept apart for local sessions and for each paired
+// Answers are kept apart for local sessions and for each paired
 // device, and the receipt says who the answer was written for.
 func TestSavedAnswersStayWithTheirAudience(t *testing.T) {
 	h, parent, child, r := remoteFamily(t)
@@ -251,7 +251,7 @@ func TestSavedAnswersStayWithTheirAudience(t *testing.T) {
 	}
 }
 
-// Finding 4: a saved answer to another device is sent with mailMu released.
+// A saved answer to another device is sent with mailMu released.
 func TestRemoteServeSendsWithoutMailLock(t *testing.T) {
 	h, parent, _, r := remoteFamily(t)
 	seedRemote(t, h, parent, "broad", "Remote contract.")
@@ -270,7 +270,7 @@ func TestRemoteServeSendsWithoutMailLock(t *testing.T) {
 	}
 }
 
-// Finding 6: an answer to an ask that arrived before a notify is kept, but isn't
+// An answer to an ask that arrived before a notify is kept, but isn't
 // served as fresh.
 func TestAnswerToAskBeforeNotifyIsNotServedFresh(t *testing.T) {
 	_, _, parent, child := artifactFamily(t)
@@ -292,7 +292,7 @@ func TestAnswerToAskBeforeNotifyIsNotServedFresh(t *testing.T) {
 	}
 }
 
-// Finding 7: an answer that didn't go isn't kept.
+// An answer that didn't go isn't kept.
 func TestUnsentAnswerIsNotKept(t *testing.T) {
 	h, parent, _, r := remoteFamily(t)
 	if err := askFrom(t, h.srv, parent.Meta.ID, "broad", "q1", 2); err != nil {
@@ -307,7 +307,7 @@ func TestUnsentAnswerIsNotKept(t *testing.T) {
 	}
 }
 
-// Finding 8: a retry of an ask served from an artifact is that delivery again,
+// A retry of an ask served from an artifact is that delivery again,
 // even after a notify made the artifact stale: the ask never reaches the session.
 func TestServedAskRetryAfterNotifyIsNotDelivered(t *testing.T) {
 	t.Run("local", func(t *testing.T) {
@@ -350,7 +350,7 @@ func TestServedAskRetryAfterNotifyIsNotDelivered(t *testing.T) {
 	})
 }
 
-// Finding 9: what a peer says of an artifact's taint is never taken as given, and
+// What a peer says of an artifact's taint is never taken as given, and
 // a peer's answer is kept only as the answer to an ask on its topic.
 func TestRemoteAnswerTaintAndTopicAreNotThePeers(t *testing.T) {
 	h, parent, _, _ := remoteFamily(t)
@@ -393,7 +393,7 @@ func TestRemoteAnswerTaintAndTopicAreNotThePeers(t *testing.T) {
 	}
 }
 
-// Second review, finding 1: more notifies on topics with nothing saved than the
+// More notifies on topics with nothing saved than the
 // delivery records hold can't push out a served ask's receipt, so a retry after the
 // artifact went stale still delivers nothing.
 func TestNotifyFloodDoesNotRedeliverServedAsk(t *testing.T) {
@@ -445,7 +445,7 @@ func TestNotifyFloodDoesNotRedeliverServedAsk(t *testing.T) {
 // pruneEveryForTest is past artifacts' prune interval, so a flood is pruned.
 const pruneEveryForTest = 128
 
-// Second review, finding 3: a retry of an ask served already is sent only if the
+// A retry of an ask served already is sent only if the
 // producer's current answer policy still allows it.
 func TestServedRetryRechecksAnswerPolicy(t *testing.T) {
 	h, parent, _, r, rules := remoteFamilyRules(t)

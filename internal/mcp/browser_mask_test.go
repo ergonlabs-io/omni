@@ -30,7 +30,7 @@ func noShot(t *testing.T, l *live, path string) string {
 	return out
 }
 
-// BR-46: a page with a password, card or code field gets no screenshot: in the open,
+// A page with a password, card or code field gets no screenshot: in the open,
 // in a closed shadow root, in a frame of its own origin, in a frame of another site
 // (another process), and whatever the page does to hide it or confuse omni's own
 // marks. The refusal says why and never what the field holds.
@@ -42,7 +42,7 @@ func TestScreenshotsAreRefusedOnPagesWithSecretFields(t *testing.T) {
 	}
 }
 
-// BR-46: a plain page still gets its screenshot, as a JPEG.
+// A plain page still gets its screenshot, as a JPEG.
 func TestAPlainPageStillGetsAScreenshot(t *testing.T) {
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
@@ -64,7 +64,7 @@ func TestAPlainPageStillGetsAScreenshot(t *testing.T) {
 	}
 }
 
-// BR-46: once text was typed on an origin, by the agent or by the person, that
+// Once text was typed on an origin, by the agent or by the person, that
 // origin's pages get no screenshot for the rest of the session, whatever they show.
 func TestScreenshotsAreRefusedOnceTextWasTypedOnTheOrigin(t *testing.T) {
 	site := boundarySite(t)
@@ -94,7 +94,7 @@ func TestScreenshotsAreRefusedOnceTextWasTypedOnTheOrigin(t *testing.T) {
 	}
 }
 
-// BR-46: text typed anywhere is refused where it shows up on another site, and a hold
+// Text typed anywhere is refused where it shows up on another site, and a hold
 // with no field change and no key still counts for every page that was open.
 func TestScreenshotsAreRefusedWhereTypedTextShowsUp(t *testing.T) {
 	site := boundarySite(t)
@@ -136,7 +136,7 @@ func TestScreenshotsAreRefusedWhereTypedTextShowsUp(t *testing.T) {
 	}
 }
 
-// BR-42 (L2, N8): a page that changes its address without a new document doesn't make
+// A page that changes its address without a new document doesn't make
 // reads fail, and one that loads a new document still does.
 func TestOnlyANewDocumentMakesAReadFail(t *testing.T) {
 	site := boundarySite(t)

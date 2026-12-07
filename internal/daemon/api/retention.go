@@ -22,7 +22,7 @@ import (
 
 const (
 	// DefaultRetention is how long a session is kept after it last changed, when
-	// nothing says otherwise: config.DefaultRetentionDays (D77).
+	// nothing says otherwise: config.DefaultRetentionDays.
 	DefaultRetention = 90 * 24 * time.Hour
 	// sessionSweepEvery is how often the daemon deletes old sessions on its own.
 	sessionSweepEvery = time.Hour

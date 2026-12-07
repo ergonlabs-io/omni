@@ -25,7 +25,7 @@ const (
 	StopText        = "stopped by a person"
 )
 
-// sessionStop is a person's stop (BR-14), which needs nothing from the model: no model
+// sessionStop is a person's stop, which needs nothing from the model: no model
 // call is made, and nothing a model or a page says can hold it up or answer it. It
 // interrupts the session's turn and the turn of every session below it, as an
 // interrupt does, which ends a step in flight and answers no to a question waiting.

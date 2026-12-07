@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// D77: the first run says what omni deletes on its own, and only the first.
+// The first run says what omni deletes on its own, and only the first.
 func TestFirstRunSaysOnceWhatIsDeletedAndWhen(t *testing.T) {
 	home := t.TempDir()
 	var out bytes.Buffer

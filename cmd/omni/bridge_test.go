@@ -380,7 +380,7 @@ func TestCodexGetsTheBridgeFromTheCommandLine(t *testing.T) {
 	cwd := t.TempDir()
 	turnOnForProject(t, home, cwd)
 	r := launchFake(t, os.Args[0], home, cwd, dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "codex", "exec", "hello")
-	// The permission profile comes first, then D25's three, then the gate's four: see
+	// The permission profile comes first, then the three safe-launch flags, then the gate's four: see
 	// TestCodexWithTheBridgeIsGated.
 	profile, args := codexProfile(t, r.args())
 	if len(args) < 6 || strings.Join(args[:6], " ") != `-c features.unified_exec=false -c features.unified_exec_tty=false -c web_search="disabled"` {
@@ -505,7 +505,7 @@ func buildOmni(t *testing.T) string {
 	return out
 }
 
-// D32. Whatever anyone but the person sets, in any place a person or a repository can
+// Whatever anyone but the person sets, in any place a person or a repository can
 // set something, a real build doesn't add the bridge or issue a ticket. The gate is
 // open now, so what is proved is that only the project's record and --bridge turn it on.
 func TestNothingButAPersonTurnsTheBridgeOn(t *testing.T) {

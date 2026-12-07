@@ -56,7 +56,7 @@ func TestLocalAndPaidModelsMayRunPrivateTasks(t *testing.T) {
 	if _, err := (RunPolicy{Model: "qwen3:4b", Class: ClassLocal, Harnesses: []Harness{Native{}}, N: 1, Tasks: private}).Check(prices, priceDay); err != nil {
 		t.Errorf("local model on a private task: %v", err)
 	}
-	paid := RunPolicy{Model: "claude-sonnet-5-5", Class: ClassPaid, Milestone: "L-11", CapUSD: 500,
+	paid := RunPolicy{Model: "claude-sonnet-5-5", Class: ClassPaid, Milestone: "compare-harnesses", CapUSD: 500,
 		Harnesses: []Harness{Native{}}, N: 1, Tasks: private, MaxCallsPerRun: 10}
 	if _, err := paid.Check(prices, priceDay); err != nil {
 		t.Errorf("paid model on a private task: %v", err)
@@ -77,7 +77,7 @@ func TestRoutineRunsRefuseAModelNotMarkedFree(t *testing.T) {
 
 func TestAPaidRunWithNoCapDoesNotStart(t *testing.T) {
 	prices := ledger.DefaultPrices()
-	p := RunPolicy{Model: "claude-sonnet-5-5", Class: ClassPaid, Milestone: "L-11", Harnesses: []Harness{Native{}}, N: 1, Tasks: tasksOf(VisibilityPublic)}
+	p := RunPolicy{Model: "claude-sonnet-5-5", Class: ClassPaid, Milestone: "compare-harnesses", Harnesses: []Harness{Native{}}, N: 1, Tasks: tasksOf(VisibilityPublic)}
 	_, err := p.Check(prices, priceDay)
 	wantErr(t, err, "no budget cap", "--budget-usd")
 	p.CapUSD = -5
@@ -87,7 +87,7 @@ func TestAPaidRunWithNoCapDoesNotStart(t *testing.T) {
 
 func TestAPaidRunWhoseWorstCaseIsOverTheCapDoesNotStart(t *testing.T) {
 	prices := ledger.DefaultPrices()
-	p := RunPolicy{Model: "claude-sonnet-5-5", Class: ClassPaid, Milestone: "L-11", CapUSD: 1,
+	p := RunPolicy{Model: "claude-sonnet-5-5", Class: ClassPaid, Milestone: "compare-harnesses", CapUSD: 1,
 		Harnesses: []Harness{Native{}, Opencode{}}, N: 5, Tasks: tasksOf(VisibilityPublic, VisibilityPublic)}
 	_, err := p.Check(prices, priceDay)
 	wantErr(t, err, "worst case", "over the $1.00 cap")
@@ -95,7 +95,7 @@ func TestAPaidRunWhoseWorstCaseIsOverTheCapDoesNotStart(t *testing.T) {
 
 func TestWorstCaseCountsRetriesAndSkipsControls(t *testing.T) {
 	prices := ledger.DefaultPrices()
-	p := RunPolicy{Model: "claude-sonnet-5-5", Class: ClassPaid, Milestone: "L-11", CapUSD: 1e6,
+	p := RunPolicy{Model: "claude-sonnet-5-5", Class: ClassPaid, Milestone: "compare-harnesses", CapUSD: 1e6,
 		Harnesses: []Harness{Native{}, Opencode{}, Null{}, Oracle{}}, N: 5, Tasks: tasksOf(VisibilityPublic, VisibilityPublic, VisibilityPublic),
 		MaxCallsPerRun: 100, MaxInput: 100_000, MaxOutput: 10_000}
 	l, err := p.Check(prices, priceDay)
@@ -114,7 +114,7 @@ func TestWorstCaseCountsRetriesAndSkipsControls(t *testing.T) {
 		t.Errorf("worst case %g, want calls x per call = %g", got, want)
 	}
 	out := l.Describe(p)
-	for _, w := range []string{"maximum model calls: 9000", "worst-case spend: $", "cap $1000000.00", `milestone "L-11"`} {
+	for _, w := range []string{"maximum model calls: 9000", "worst-case spend: $", "cap $1000000.00", `milestone "compare-harnesses"`} {
 		if !strings.Contains(out, w) {
 			t.Errorf("summary lacks %q:\n%s", w, out)
 		}
@@ -122,7 +122,7 @@ func TestWorstCaseCountsRetriesAndSkipsControls(t *testing.T) {
 }
 
 func TestAPaidModelWithNoPriceCannotBeBounded(t *testing.T) {
-	p := RunPolicy{Model: "mystery-model", Class: ClassPaid, Milestone: "L-11", CapUSD: 1e9,
+	p := RunPolicy{Model: "mystery-model", Class: ClassPaid, Milestone: "compare-harnesses", CapUSD: 1e9,
 		Harnesses: []Harness{Native{}}, N: 1, Tasks: tasksOf(VisibilityPublic)}
 	_, err := p.Check(ledger.DefaultPrices(), priceDay)
 	wantErr(t, err, "no price", "worst case can't be bounded")

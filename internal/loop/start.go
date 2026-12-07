@@ -43,7 +43,7 @@ func (s *Session) prepare(ctx context.Context, o *opening) error {
 		}
 		// A session keeps its model for life. Once that model has answered, its context
 		// and its cache are that model's, and nothing switches it: not a setting, not a
-		// peer, not a route (L-09). Before then nothing has been built on it, so setting
+		// peer, not a route. Before then nothing has been built on it, so setting
 		// a model still mends a session that couldn't run; and a fork's copy ends with
 		// its forked notice, so a fork may name a model its source didn't.
 		if o.answered {

@@ -1,5 +1,5 @@
 // Package skillrec records a person's demonstration of a browser workflow on the
-// practice browser, and keeps it as a trace a skill can later be made from (TEACH-03).
+// practice browser, and keeps it as a trace a skill can later be made from.
 //
 // The browser's listeners say what the person did and where; the driver works out each
 // target from the page's full accessibility tree as it was. This package turns that

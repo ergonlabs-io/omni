@@ -172,7 +172,7 @@ type Policy struct {
 	// GPU lets a command use the GPU through Metal on a Mac: it may open the GPU's
 	// driver and reach Apple's shader compiler, the one XPC service the floor lets
 	// through. Only for the local OCR model's server, when the person turned on
-	// native.local_ocr_gpu (D80's amendment). A session's own policy never sets it.
+	// native.local_ocr_gpu. A session's own policy never sets it.
 	// Linux's sandbox gives no GPU either way.
 	GPU bool
 	// Project is the folders the session started with, which is what a file has to be

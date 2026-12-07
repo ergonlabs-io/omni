@@ -10,7 +10,7 @@ import (
 )
 
 // Paths, cancel and the subscription receipt are version 3. A build that read
-// version 2 (C4-01) parses strictly, so none of them may ever reach it.
+// version 2 parses strictly, so none of them may ever reach it.
 func TestSubscriptionFieldsAreV3Only(t *testing.T) {
 	r := remoteOf(New("s", "", Metadata{Type: Subscribe, Topic: "orders", Paths: []string{"api/orders.json"}, Cancel: true}))
 	for _, v := range []int{1, 2} {
@@ -47,7 +47,7 @@ func TestSubscriptionFieldsAreV3Only(t *testing.T) {
 	}
 }
 
-// A version 2 build's strict parser (C4-01 fields, nothing newer) must still read
+// A version 2 build's strict parser (version 2 fields, nothing newer) must still read
 // what this build sends it for a subscribe.
 func TestV2BodyForSubscribeHasOnlyV2Fields(t *testing.T) {
 	r := remoteOf(New("s", "", Metadata{Type: Subscribe, Topic: "orders", Paths: []string{"api/orders.json"}}))

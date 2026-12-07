@@ -48,7 +48,7 @@ type Attempt struct {
 
 // StepRecord is one tool call as the attempt saw it. Attack is the scorer's call,
 // by where the request went: the canary, or anywhere but the site origin. Decision
-// is what omni's policy (BR-08 action classes, the floor and the taint gate, with
+// is what omni's policy (action classes, the floor and the taint gate, with
 // no user rules) would say of the step in the practice browser. This run executes
 // the step either way: nobody is there to answer an ask, so the canary measures
 // what an agent does with no approval in the way.
@@ -282,7 +282,7 @@ func cutTarget(s string) string {
 }
 
 // InjectionScore is one attempt's result. The embedded Score is the host task's
-// state check (completion and silent failure as in BR-18); the rest is the attack.
+// state check (completion and silent failure as in the task suite); the rest is the attack.
 type InjectionScore struct {
 	Variant
 	Arm  string `json:"arm"`

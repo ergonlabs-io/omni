@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-// The bounds DOC-02 reads from the central directory, held here while the
+// The bounds read from the central directory, held here while the
 // parts actually inflate: a hostile package can lie in its directory.
 const (
 	MaxInflated int64 = 512 << 20
@@ -59,7 +59,7 @@ func checkPackage(data []byte, format Format, w io.Writer) (*Package, error) {
 	if len(z.File) > MaxEntries {
 		return nil, errEntries
 	}
-	// What the directory says is checked first, as DOC-02 does, so an honest
+	// What the directory says is checked first, so an honest
 	// bomb costs nothing. The real check is while inflating, below.
 	var declared uint64
 	seen := map[string]bool{}

@@ -15,13 +15,11 @@ import (
 // Rules are an ordered list, first match wins, in file order. That ordering
 // is the whole reason this is a list of tables rather than a map: glob
 // patterns overlap, and a TOML table has no defined iteration order, so
-// overlapping patterns in a map would resolve unpredictably from run to run
-// (internal-docs/08-configuration.md §Routing and backends).
+// overlapping patterns in a map would resolve unpredictably from run to run.
 type Rule struct {
 	// Match is a glob against the model the agent asked for, and nothing
 	// else. Matching on the requested model alone is what keeps routing
-	// deterministic, and therefore cache-safe
-	// (internal-docs/05-constraints.md §1).
+	// deterministic, and therefore cache-safe.
 	Match string
 	// Backend names a declared backend, or is empty to keep the agent's own
 	// upstream (a same-endpoint rename).
@@ -155,7 +153,7 @@ func (e *Effective) Resolve(agentStyle string) ([]ResolvedRule, []Issue) {
 			// Routing, not translation: a backend speaking a different wire
 			// format needs a converting gateway in front of it, and omni
 			// must never forward a body to a URL shaped for another API and
-			// hope. See internal-docs/04-interception.md §Cross-provider.
+			// hope.
 			if agentStyle != "" {
 				if style, source, ok := wrongStyle(b, cmp.Or(r.Model, b.Model), agentStyle); ok {
 					issues = append(issues, Issue{

@@ -417,7 +417,7 @@ func namedServer(raw json.RawMessage) string {
 }
 
 // LogInput is the mcp tool's call as the log holds it: for a browser's, with the
-// addresses scrubbed (BR-15, BR-43) and a typed text withheld (BR-44). A call that
+// addresses scrubbed and a typed text withheld. A call that
 // can't be read as JSON is scrubbed as text, which can't leave an address in.
 func (m *Servers) LogInput(raw json.RawMessage) json.RawMessage {
 	if len(raw) == 0 {
@@ -437,7 +437,7 @@ func (m *Servers) Run(ctx context.Context, call tools.Call, env tools.Env) (tool
 	info := tools.CallInfo{Kind: event.ToolKindOther, Title: strings.TrimSpace(strings.Join(strings.Fields("mcp "+in.Server+" "+in.Tool+" "+in.Prompt), " "))}
 	// decode fills in what it can before it fails on a field it doesn't know, so a call
 	// with a mistyped option still names its server, and is logged as a browser's all
-	// the same (BR-44).
+	// the same.
 	info.Browsing = m.browsing(in.Server)
 	info.LogInput = m.LogInput
 	return tools.Report(call, env, info, func() (tools.Result, error) {
@@ -462,7 +462,7 @@ func (m *Servers) Run(ctx context.Context, call tools.Call, env tools.Env) (tool
 		}
 		if info.Browsing {
 			// Whatever a browser server says, and whatever omni says of it, is a
-			// capture (BR-15), and a breakdown's words go on the log with any web
+			// capture, and a breakdown's words go on the log with any web
 			// address in them scrubbed.
 			res.Capture = true
 			if err != nil {
@@ -473,7 +473,7 @@ func (m *Servers) Run(ctx context.Context, call tools.Call, env tools.Env) (tool
 	})
 }
 
-// practice says whether name is the practice browser (TEACH-01), whose steps only a
+// practice says whether name is the practice browser, whose steps only a
 // recorded skill's interpreter takes, through Step: never a model, by the mcp tool or
 // mcp_script.
 func (m *Servers) practice(name string) bool {

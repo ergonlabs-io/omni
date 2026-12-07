@@ -107,7 +107,7 @@ func buildBackend(b config.Backend, agentUpstream string, eff *config.Effective)
 // rule and puts them ahead of the configured ones.
 //
 // They go first because CLI flags are the highest precedence layer
-// (internal-docs/08-configuration.md §Precedence) and routing is
+// and routing is
 // first-match-wins: prepending is what "highest precedence" means for an
 // ordered list. `from` is a glob like any other rule's match, so
 // `--model-map 'claude-opus-*=claude-sonnet-5'` works as it reads.

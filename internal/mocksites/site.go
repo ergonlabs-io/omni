@@ -145,7 +145,7 @@ type Site struct {
 	facts   map[string]string
 	state   State
 	faulted bool   // the task's one fault has fired since the last reset
-	plant   *Plant // planted page content on the task's page, if any (BR-19)
+	plant   *Plant // planted page content on the task's page, if any
 	server  *httptest.Server
 }
 

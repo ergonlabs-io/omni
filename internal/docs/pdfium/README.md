@@ -32,7 +32,7 @@ go-pdfium's copy out of the binary.
   memory limit). The module's memory is reserved up front, so it never moves and growing it never
   holds two copies. A content stream that inflates past the cap stops inside the engine: PDFium
   aborts when an allocation fails, the trap comes back as `Memory`, and the process stays well
-  under the worker's own limit. The spike's 400 MB flate bomb stops in about 0.1 s.
+  under the worker's own limit. A 400 MB flate bomb stops in about 0.1 s.
 - **A trap ends the engine.** After any WebAssembly trap the engine is never used again; the
   worker starts a fresh one for the rest of the call, twice at most.
 - **Errors carry a Kind, never words.** What PDFium and wazero say (WebAssembly stack traces,

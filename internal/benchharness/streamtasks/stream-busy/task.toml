@@ -1,10 +1,10 @@
 [metadata]
 difficulty = "medium"
 category = "stream"
-# Made-up text written for L-15, not taken from anywhere: safe to send to a hosted free model.
+# Made-up text written for this benchmark, not taken from anywhere: safe to send to a hosted free model.
 visibility = "public"
 split = "dev"
-source = "internal/benchharness/stream.go BusyStream: made-up messages written for L-15"
+source = "internal/benchharness/stream.go BusyStream: made-up messages written for this benchmark"
 
 [agent]
 timeout_sec = 900.0

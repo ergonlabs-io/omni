@@ -73,7 +73,7 @@ func TestClaudeGateMatchesEveryToolAndFailsClosed(t *testing.T) {
 
 // What a person typed that would take the gate away refuses the bridge. A setting in
 // their own settings.json doesn't: --settings sits above it, and disableAllHooks
-// false overrides it (SP-03), so it isn't even read.
+// false overrides it, so it isn't even read.
 func TestClaudeGateRefusesWhatWouldSwitchItOff(t *testing.T) {
 	noManaged(t)
 	for _, args := range [][]string{

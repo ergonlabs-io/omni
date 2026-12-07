@@ -383,7 +383,7 @@ func (h *heardTaint) Check(ctx context.Context, q policy.Query) (policy.Verdict,
 	return h.Engine.Check(ctx, q)
 }
 
-// A page relaxes nothing outside the browser (D48). Rules that allow bash and edit
+// A page relaxes nothing outside the browser. Rules that allow bash and edit
 // outright, and for a page's taint by name, still leave both waiting for a person.
 func TestPageTaintLeavesBashAndEditAtAsk(t *testing.T) {
 	const rules = "tool bash tainted:page allow\ntool bash * allow\ntool edit tainted:page allow\ntool edit * allow"

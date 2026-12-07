@@ -104,8 +104,8 @@ func parseForm(body string) (map[string]string, error) {
 	return out, nil
 }
 
-// A person takes the browser over, signs in to a practice site, and hands it back
-// (BR-12). Nothing they typed reaches the agent afterwards: not a read of the page
+// A person takes the browser over, signs in to a practice site, and hands it back.
+// Nothing they typed reaches the agent afterwards: not a read of the page
 // that greets them by name, not a field they filled where omni couldn't see, not a
 // session's log. The sign-in is then listed by site, with no cookie's name or value,
 // and taken away for that site alone.

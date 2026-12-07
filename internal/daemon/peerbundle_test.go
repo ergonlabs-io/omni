@@ -39,7 +39,7 @@ func noteTo(t *testing.T, l *PeerLink, name, body string) {
 	}
 }
 
-// C3-18 L3: a bundle is valid 14 days, and pairing gives only the first. Each device
+// A bundle is valid 14 days, and pairing gives only the first. Each device
 // makes a new envelope key every week and sends its peers the bundle, so a pair with
 // a year's grant goes on talking past day 14 without pairing again.
 func TestBundlesAreRefreshedSoMessagesOutlastTheFirst(t *testing.T) {

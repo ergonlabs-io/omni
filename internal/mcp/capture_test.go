@@ -16,7 +16,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
-// These are BR-15's, on the fake browser server: a value planted in a page's text, its
+// Captures, on the fake browser server: a value planted in a page's text, its
 // links, its address and an error reaches the model, and nothing omni keeps but the
 // session's captures. No browser, site or model is involved.
 

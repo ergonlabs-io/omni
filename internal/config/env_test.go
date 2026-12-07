@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// TestEnvVarNesting exercises the OMNI_* / "__" nesting rules from
-// internal-docs/08-configuration.md §Environment variables. No key in the
+// TestEnvVarNesting exercises the OMNI_* / "__" nesting rules for
+// environment variables. No key in the
 // current schema has an underscore in its own name, so "__" is exercised
 // here only by the OMNI_AGENTS__<NAME>__ prefix — which is all the rule has
 // left to disambiguate.

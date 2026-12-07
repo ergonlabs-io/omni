@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// The drawn check's cases (DOC-18): text layers that say something other
+// The drawn check's cases: text layers that say something other
 // than what the page draws. None is a real person's document.
 
 // Drawn is the readable text every drawn case has around what it is about.

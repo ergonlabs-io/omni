@@ -1,8 +1,7 @@
 // Package pairing pins a peer's key: two devices that share a short code meet in
 // a relay's pairing mailbox, run CPace (a PAKE) on the code, confirm they got the
-// same key, and swap their identity keys and envelope key bundles under it. The
-// design, with the threat cases, is written up for the crypto review (C3-18);
-// this file and protocol.go say what the code does.
+// same key, and swap their identity keys and envelope key bundles under it.
+// This file and protocol.go say what the code does.
 package pairing
 
 import (

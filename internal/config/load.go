@@ -18,7 +18,7 @@ type AgentDefaults struct {
 }
 
 // Load resolves the effective configuration for agent by applying layers
-// 1-6 from internal-docs/08-configuration.md §Precedence, in order:
+// 1-6, in order:
 //
 //  1. built-in defaults, then what clients set, in settings.d/app.toml
 //  2. ~/.omni/omni.conf [defaults]
@@ -37,9 +37,8 @@ type AgentDefaults struct {
 // not be used to run the proxy, in two cases: some layer contains a
 // credential-shaped value, or ~/.omni/credentials exists with permissions
 // that let someone other than its owner read it. The first is
-// internal-docs/08-configuration.md §Security's "no credentials in config,
-// ever", and this package enforces it at Load rather than only at `omni
-// config check`; the second is the same rule seen from the other side — the
+// the rule "no credentials in config, ever", and
+// this package enforces it at Load rather than only at `omni config check`; the second is the same rule seen from the other side — the
 // one file that may hold a key has to keep it. Every other problem — an
 // unknown key, a disallowed project-config key, a mode typo — is recorded in
 // Effective.Issues at LevelError or LevelWarning and does not stop Load;

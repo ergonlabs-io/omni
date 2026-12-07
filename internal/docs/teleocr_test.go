@@ -450,7 +450,7 @@ func TestTeleOCRReservesItsMemoryFirst(t *testing.T) {
 }
 
 // Past its memory cap the server is killed, and says so: the pages it didn't
-// read go on as DOC-20 sends them.
+// read go on to the session's model.
 func TestTeleOCRPastItsMemoryIsKilled(t *testing.T) {
 	p := ocrHome(t, "hog")
 	p.MaxMemory = 150 << 20
@@ -505,7 +505,7 @@ func TestDetectOCRNeedsFilesAndServer(t *testing.T) {
 	}
 }
 
-// TeleOCR's pins are the ones DOC-27 measured with.
+// TeleOCR's pins are the ones its figures were measured with.
 func TestTeleOCRIsPinned(t *testing.T) {
 	m := docs.TeleOCR
 	if m.Licence != "Apache-2.0" || m.Size() != 1_326_410_912 || len(m.Revision) != 40 {

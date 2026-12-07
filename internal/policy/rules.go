@@ -81,7 +81,7 @@ func (r *Rule) matches(q Query, facts []fact) bool {
 }
 
 // matchesPeer says whether a peer rule is about who q's message is from or for.
-// Sessions on this device and paired devices are kept apart (C3-18 M3), because a
+// Sessions on this device and paired devices are kept apart, because a
 // pattern written for one would otherwise reach the other: peer * chat allow, meant
 // for local sessions, would let every paired device in.
 //

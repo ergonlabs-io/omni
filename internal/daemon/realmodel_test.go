@@ -18,7 +18,7 @@ import (
 // `omni key add`, runs on a real model though nothing was overridden. The real-model
 // level (enablement.RealModel) applies to it as it does to a run
 // native.allow_real_credentials let start: it is offered no browser while real_model is
-// refused, and the pane, which asks the same question, agrees (BR-22 F1).
+// refused, and the pane, which asks the same question, agrees.
 // TestAllowRealCredentialsDoesntLiftTheBrowser covers the override.
 func TestAnAddedKeyIsARealModelTheBrowserDoesntOffer(t *testing.T) {
 	if err := enablement.Check(enablement.RealModel); err == nil {

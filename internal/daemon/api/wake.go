@@ -20,7 +20,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
-// Waking (C3-11). A peer's ask or review request to a native session with nothing
+// Waking. A peer's ask or review request to a native session with nothing
 // running it either wakes a fork of that session to answer, or waits on the
 // session's log as any message would, with an approval beside it that lets the
 // owner wake a fork for it once. Only a peer's explicit wake grant, within its daily

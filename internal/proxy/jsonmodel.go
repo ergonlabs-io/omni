@@ -19,7 +19,7 @@ var errNoModel = errors.New("no top-level model field")
 // alternative — unmarshal to a map, mutate, re-marshal — would reorder keys
 // and renormalize every number and escape sequence in a body that routinely
 // runs to 100KB+ of system prompt, tool schemas, and cache_control markers.
-// internal-docs/05-constraints.md §1 is emphatic that omni must not perturb
+// omni must not perturb
 // bytes it has no reason to touch; splicing one string value is the smallest
 // edit that does the job, and everything outside [start,end) survives
 // verbatim.

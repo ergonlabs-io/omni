@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// BR-42: a step on a page that isn't http(s) or about:blank is refused. The page
+// A step on a page that isn't http(s) or about:blank is refused. The page
 // sends itself to a blob: address, which Chrome allows and which isn't a web page.
 // (A file: tab can't be reached without a person at Chrome's address bar, and the
 // check is on the scheme, so this stands for it.)

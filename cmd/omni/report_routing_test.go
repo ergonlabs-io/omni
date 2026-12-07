@@ -14,7 +14,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
-// L-09: a child a route sent to a cheaper model shows in the report with what it cost,
+// A child a route sent to a cheaper model shows in the report with what it cost,
 // what its usage would have cost on its parent's model, and the difference.
 func TestReportShowsWhatARouteSaved(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "sessions")

@@ -24,7 +24,7 @@ var webAddress = regexp.MustCompile(`(?i)\b(?:https?|wss?)://[^\s"'<>\\` + "`" +
 //
 // Tokens, codes and search terms travel in queries, and a page's address is in
 // everything omni writes about browsing, so what omni keeps (the log, what a client
-// is sent, an error) holds addresses only this way (BR-15).
+// is sent, an error) holds addresses only this way.
 func ScrubURL(u string) string {
 	scheme, rest, ok := strings.Cut(u, "://")
 	if !ok {
@@ -61,7 +61,7 @@ func ScrubURLs(text string) string {
 
 // addressKeys are the names a browser call gives an address under. A string under one
 // is an address whatever its spelling, so it is scrubbed as one even with no scheme
-// ("bank.example/?token=x") or a scheme that isn't web's (BR-43).
+// ("bank.example/?token=x") or a scheme that isn't web's.
 var addressKeys = map[string]bool{"url": true, "href": true}
 
 // schemeSlashes is a scheme followed by "//" at the start of a string: the only place
@@ -108,8 +108,8 @@ func hostPort(rest string) bool {
 // ScrubJSON is ScrubURLs on every string in a JSON value, keys included, so an
 // address that JSON escaped is found whole, and ScrubAddress on a string under an
 // address key. It always decodes first: JSON may spell "/" as "\/", which a search
-// of the raw bytes for "://" doesn't find, and the driver reads as the same address
-// (BR-43). What isn't JSON is scrubbed as text and kept as a JSON string. Input that
+// of the raw bytes for "://" doesn't find, and the driver reads as the same address.
+// What isn't JSON is scrubbed as text and kept as a JSON string. Input that
 // has nothing to scrub is returned as it came, not written again.
 func ScrubJSON(raw json.RawMessage) json.RawMessage {
 	if len(raw) == 0 {
@@ -240,7 +240,7 @@ func withholdKeys(raw json.RawMessage) (json.RawMessage, bool) {
 	return out, true
 }
 
-// WithholdTypedArguments takes the text out of a browser_type call's arguments (BR-44).
+// WithholdTypedArguments takes the text out of a browser_type call's arguments.
 // A person who types a password into a page, or a model that does for them, must not
 // find it in a log that clients read. Arguments are an object that may hold "text" in
 // any case, or a JSON string that holds one: anything else can't be told apart from a

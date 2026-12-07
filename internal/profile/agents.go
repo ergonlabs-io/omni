@@ -2,10 +2,10 @@ package profile
 
 // Built-in agent profiles.
 //
-// Several fields here are marked [ASSUMED] in internal-docs/03-agent-profiles.md
-// and must be confirmed against real captured traffic in Phase 0. Where a value
-// is unconfirmed it is left conservative (Tier 2 unsupported, passthrough
-// style) so omni fails loudly rather than silently mis-handling traffic.
+// Several fields here are assumptions that still need confirming against real
+// captured traffic. Where a value is unconfirmed it is left conservative (Tier 2
+// unsupported, passthrough style) so omni fails loudly rather than silently
+// mis-handling traffic.
 
 func init() {
 	register(&Profile{

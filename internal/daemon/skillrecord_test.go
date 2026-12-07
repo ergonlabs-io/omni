@@ -13,7 +13,7 @@ import (
 )
 
 // Removing a project purges its recordings and its skills' identity keys, and leaves
-// another project's (decision 4).
+// another project's.
 func TestRemovingAProjectPurgesItsRecordings(t *testing.T) {
 	s, home := newProjects(t)
 	p, err := s.CreateProject("c/1", "shop", []event.Folder{rw(folder(t))})

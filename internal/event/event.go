@@ -130,16 +130,16 @@ const ModelFromProject ModelSource = "project"
 // may only ever take things away.
 type SessionRole string
 
-// RoleBrowser is a child that reads and drives pages (BR-10). Policy denies it
+// RoleBrowser is a child that reads and drives pages. Policy denies it
 // commands and edits, and its work comes back to its parent as tainted.
 const RoleBrowser SessionRole = "browser"
 
 // RoleWake is a fork started by a wake: a session a peer's message, or anything else
-// a person didn't write, started on a fork of an owner's session (D31). It has no
-// browser (BR-11), and nor do its children, which inherit the role. The remote-mail admission path sets this at the start.
+// a person didn't write, started on a fork of an owner's session. It has no
+// browser, and nor do its children, which inherit the role. The remote-mail admission path sets this at the start.
 const RoleWake SessionRole = "wake"
 
-// RoleSkillrun is the host of a recorded skill's run or trial (TEACH-01): no model and
+// RoleSkillrun is the host of a recorded skill's run or trial: no model and
 // no backend, tainted by pages from its first step, with the practice browser and
 // omni's documents as its only tools. Its steps are a Go interpreter's, each one taken
 // as the same step of mcp_script would be, and its questions go on its log for a

@@ -24,7 +24,7 @@ import (
 
 // TeleOCR runs in a llama-server the person installed, started when a page
 // needs reading and stopped after a minute with nothing to read. It runs as
-// DOC-27 measured it: one request at a time, a 4096-token context and no prompt
+// it was measured: one request at a time, a 4096-token context and no prompt
 // cache, which otherwise took its memory from under 2 GB to 12.7 GB.
 //
 // The server runs in a sandbox of its own, built as a session's are but bare:
@@ -33,12 +33,12 @@ import (
 // talks to it on. It has no network and reaches nothing of any session's: the
 // page comes to it in the request. Its process group's memory is watched, and
 // past the cap it is killed, and the pages it didn't read go to the session's
-// model as DOC-20 sends them.
+// model as images.
 //
 // Sandboxed, it has no GPU unless the person turned on native.local_ocr_gpu:
 // macOS's sandbox opens no Metal device, so it runs on half the cores. With it,
-// its sandbox lets it reach the GPU's driver and Apple's shader compiler (D80's
-// amendment), and the model and its picture reader go on the GPU.
+// its sandbox lets it reach the GPU's driver and Apple's shader compiler,
+// and the model and its picture reader go on the GPU.
 
 const (
 	// ocrIdle is how long the server stays loaded with nothing to read.
@@ -49,8 +49,9 @@ const (
 	// laptop's CPU.
 	ocrPageTimeout = 6 * time.Minute
 	// DefaultOCRMemory is the most memory the server's processes may hold, on
-	// the CPU or the GPU, including compressed pages on macOS. This is also
-	// the amount reserved against a wider budget.
+	// the CPU or the GPU, including compressed pages on macOS. It measured 2.64 GB
+	// peak on CPU and 1.93 GB on Metal, against a budget of about 2.5 GB. It is the
+	// one number to reserve against a wider budget.
 	DefaultOCRMemory int64 = 2816 << 20
 	// ocrSample is how often the server's memory is looked at.
 	ocrSample = 200 * time.Millisecond
@@ -60,7 +61,7 @@ const (
 
 // OCRDown says the local OCR model couldn't read a page and won't read any
 // more until something changes: it couldn't load, or was killed. Pages it
-// didn't read go as DOC-20 sends them.
+// didn't read go to the session's model as images.
 type OCRDown struct{ Reason string }
 
 func (e *OCRDown) Error() string { return e.Reason }

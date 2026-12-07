@@ -206,8 +206,8 @@ func routableRequest(r *http.Request) bool {
 //
 // Ordering matters: this sits *inside* RecordingMiddleware, so the session
 // on disk holds the request as the agent wrote it, not as omni rewrote it.
-// That is the ordering internal-docs/02-architecture.md specifies ("record
-// first out, last in") and it is the more useful of the two — the recording
+// That is the "record first out, last in" ordering, and it is the more useful
+// of the two — the recording
 // answers "what did the agent ask for", and the route diagnostic answers
 // "what did omni do about it".
 func RoutingMiddleware(rt *Router) RawMiddleware {

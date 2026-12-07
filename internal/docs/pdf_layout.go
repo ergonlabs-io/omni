@@ -226,7 +226,7 @@ func fragments(chars []pdfium.Char, tagged bool) []frag {
 			continue
 		}
 		// A character drawn with no size still goes in the text, where it
-		// is: hiding it is what DOC-17's labels are for, not layout's.
+		// is: hiding it is what visibility's labels are for, not layout's.
 		if !hasBox && cur != nil {
 			cur.chars = append(cur.chars, pending...)
 			cur.chars = append(cur.chars, k)

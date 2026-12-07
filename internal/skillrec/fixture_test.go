@@ -23,7 +23,7 @@ const (
 	ownBalance     = "12,345.67"
 )
 
-// broker is TEACH-00a's mock broker, as its imperfect trace went through it: a promo
+// broker is a mock broker, as an imperfect trace goes through it: a promo
 // page, the account list, an account with Holdings and Activity tabs, and holdings with
 // an As of form, a summary, a table that comes late, and a field that saves itself.
 type broker struct {

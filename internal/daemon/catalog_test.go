@@ -330,7 +330,7 @@ func TestRefreshingWhatIsntThereIsRefused(t *testing.T) {
 	}
 }
 
-// C5-17: a gateway's models are listed on their own, saved in its file, and dropped
+// A gateway's models are listed on their own, saved in its file, and dropped
 // when it moves.
 func TestAGatewayRefreshesWithNoTestCall(t *testing.T) {
 	gw := newLister(t, "gw-1", "gw-2", "bad name!")

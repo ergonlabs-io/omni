@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// BR-45: a window the page opens doesn't take the agent's tab.
+// A window the page opens doesn't take the agent's tab.
 func TestAPopupDoesNotBecomeTheAgentsPage(t *testing.T) {
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
@@ -34,7 +34,7 @@ func TestAPopupDoesNotBecomeTheAgentsPage(t *testing.T) {
 	}
 }
 
-// BR-45: when the agent's tab closes and the only other tab is one a page opened, the
+// When the agent's tab closes and the only other tab is one a page opened, the
 // agent doesn't get it. The pane's close runs the same choice as a tab closing itself.
 func TestAClosedTabDoesNotHandOverAPopup(t *testing.T) {
 	site := boundarySite(t)
@@ -79,7 +79,7 @@ func TestAClosedTabDoesNotHandOverAPopup(t *testing.T) {
 	}
 }
 
-// BR-45 (N9): when the agent's tab closes and another of its own takes over, it is
+// When the agent's tab closes and another of its own takes over, it is
 // told, and its refs from the closed tab are gone.
 func TestTheAgentIsToldWhenItsTabClosesAndAnotherTakesOver(t *testing.T) {
 	site := boundarySite(t)
@@ -115,7 +115,7 @@ func TestTheAgentIsToldWhenItsTabClosesAndAnotherTakesOver(t *testing.T) {
 	}
 }
 
-// BR-45 (L3): popup blocking is on, so a page can't open a window without a click.
+// Popup blocking is on, so a page can't open a window without a click.
 func TestAPopupWithoutAClickIsBlocked(t *testing.T) {
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)

@@ -6,7 +6,6 @@ import (
 )
 
 // The passthrough rule is the one thing that must never change.
-// See internal-docs/09-cli-design.md §1.
 func TestPassthroughRule(t *testing.T) {
 	tests := []struct {
 		name      string

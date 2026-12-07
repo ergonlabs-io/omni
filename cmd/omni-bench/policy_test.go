@@ -28,9 +28,9 @@ func TestRunRefusesBeforeDoingAnything(t *testing.T) {
 			[]string{"needs a loopback model URL"}},
 		{"a paid model on a routine run", []string{"--model-url", "https://models.invalid"},
 			[]string{"not marked free", "--milestone"}},
-		{"a paid run with no cap", []string{"--model-url", "https://models.invalid", "--milestone", "L-11"},
+		{"a paid run with no cap", []string{"--model-url", "https://models.invalid", "--milestone", "compare-harnesses"},
 			[]string{"no budget cap"}},
-		{"a paid run over its cap", []string{"--model-url", "https://models.invalid", "--milestone", "L-11", "--budget-usd", "1"},
+		{"a paid run over its cap", []string{"--model-url", "https://models.invalid", "--milestone", "compare-harnesses", "--budget-usd", "1"},
 			[]string{"over the $1.00 cap"}},
 		{"a held-out run with nothing held out", []string{"--set", "repo", "--held-out"}, []string{"nothing to run"}},
 	}

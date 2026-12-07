@@ -136,7 +136,7 @@ func TestRealEngine(t *testing.T) {
 		pngs(t, res, 1)
 	})
 
-	// DOC-01 measured about 550 MB on a 12-page render; this is the same length.
+	// About 550 MB was measured on a 12-page render; this is the same length.
 	t.Run("docx, 12 pages", func(t *testing.T) {
 		p := base("docx")
 		var body strings.Builder

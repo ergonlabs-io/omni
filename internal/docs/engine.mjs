@@ -153,7 +153,7 @@ async function openBO(fmt, bytes) {
   return bo.openPptx(bytes);
 }
 
-// ---- DOC-35: workbooks on @betteroffice/xlsx, page renders on @betteroffice/docx and /pptx ----
+// ---- workbooks on @betteroffice/xlsx, page renders on @betteroffice/docx and /pptx ----
 // ---- what we own: A1 ranges and the write limits agents enforced ----
 const colNumber = (s) => [...s.toUpperCase()].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1;
 function colName(i) { let s = ''; for (let n = i + 1; n; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + (n - 1) % 26) + s; return s; }
@@ -547,7 +547,7 @@ async function renderPptx(req, bytes) {
 
 async function betteroffice(req, bytes) {
   const fmt = req.format;
-  // Workbooks and page renders run on the raw packages (DOC-35); the rest is agents.
+  // Workbooks and page renders run on the raw packages; the rest is agents.
   if (fmt === 'xlsx') return xlsx(req, bytes);
   if (req.op === 'render' && fmt === 'docx') return renderDocx(req, bytes);
   if (req.op === 'render' && fmt === 'pptx') return renderPptx(req, bytes);

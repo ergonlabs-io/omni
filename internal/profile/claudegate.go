@@ -32,10 +32,10 @@ func claudeManagedPaths() []string {
 
 // claudeGate injects an http PreToolUse hook that matches every tool, with
 // --settings, which writes no file and sits above the person's and the project's
-// settings (SP-03). onFailure block makes an endpoint that is down, or a timeout,
+// settings. onFailure block makes an endpoint that is down, or a timeout,
 // block the tool rather than let it run, and disableAllHooks false keeps a person's
 // own setting from switching the gate off. allowedHttpHookUrls lets the gate through
-// a list a person or a project keeps: lists merge, so it widens theirs (SP-08).
+// a list a person or a project keeps: lists merge, so it widens theirs.
 //
 // What it can't override, it refuses: managed settings that turn hooks off or keep
 // the gate's URL out, --bare, which skips hooks, and a --settings of the person's own,

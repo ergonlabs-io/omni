@@ -619,7 +619,7 @@ func (fr *FileReplay) startAfresh(fp [32]byte) error {
 // clearQuarantine lifts the quarantine on the key whose IdentityHash is fp, if it has
 // one, because this device's person paired it again at now: they have settled which
 // device holds the key. The receiver starts the key's sequence stream afresh, as a
-// new pairing does (SP-04), and takes nothing it sent before now. dir is the peers
+// new pairing does, and takes nothing it sent before now. dir is the peers
 // directory; pairing calls this through PinnedPeers.
 func clearQuarantine(dir identity.PrivateDir, fp [32]byte, now time.Time) (bool, error) {
 	data, err := dir.ReadFile(clonedName(fp), 128)

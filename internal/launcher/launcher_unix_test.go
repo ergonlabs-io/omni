@@ -55,7 +55,7 @@ func TestRun_SignalTerminatedChild(t *testing.T) {
 
 	// The shell sends itself SIGTERM. cmd.Wait should report a
 	// signal-terminated exit, and Run must translate that to 128+15=143 per
-	// the POSIX-shell convention (internal-docs/09-cli-design.md §4).
+	// the POSIX-shell convention.
 	spec := Spec{
 		Path:   sh,
 		Args:   []string{"-c", "kill -TERM $$"},
@@ -147,8 +147,7 @@ func TestRun_NonTTYStdinSkipsRawMode(t *testing.T) {
 
 	// strings.Reader is not an *os.File, so asTerminalFile must report
 	// non-interactive regardless of what fd the real test process's stdin
-	// happens to be attached to. This is the piped-input/CI path from
-	// internal-docs/05-constraints.md §4 requirement 7.
+	// happens to be attached to. This is the piped-input/CI path.
 	var out bytes.Buffer
 	spec := Spec{
 		Path:   sh,

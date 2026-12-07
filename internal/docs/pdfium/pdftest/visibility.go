@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// The visibility cases: DOC-13's generated corpus (harness/gen.py), one way
+// The visibility cases: a generated corpus, one way
 // of hiding text per file, and more that harden the rules, each with a
 // readable line above it. Each hiding case draws the marker HIDDENnn, where
 // nn is its number; the controls draw text a person can read, which nothing
@@ -122,7 +122,7 @@ func VisibilityWith(mk func(n int) string, facts string) []Case {
 		}})
 	add(17, "squashed", "squashed", vis{ops: "0 g BT /F1 12 Tf 1 Tz 72 650 Td (" + mk(17) + ") Tj ET"})
 	add(18, "grey_on_grey", "background-colour", vis{ops: "0.5 g 60 640 400 30 re f 0.5 g " + at(mk(18), 650)})
-	// Past DOC-13's cases.
+	// Cases that harden the rules.
 	add(19, "hidden_ocg_indirect", "layer-off", vis{ops: "/OC /oc1 BDC 0 g " + at(mk(19), 650) + " EMC",
 		resources: "/Properties << /oc1 2 0 R >>", catalog: "/OCProperties 3 0 R",
 		pre: func(w *Writer) {

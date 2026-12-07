@@ -22,7 +22,7 @@ import (
 // every call checks again before it runs.
 //
 // A remote client never has a terminal here, so it never gets an approval token,
-// and a yes to a tainted session's approval can't come from one (D47).
+// and a yes to a tainted session's approval can't come from one.
 
 const (
 	// grantRemoteConnect lets a client reach a paired device's daemon through this
@@ -99,7 +99,7 @@ func (w wsFrames) Close() error { return w.ws.Close() }
 // RemoteClient is who a remote connection is from, by this device's word: never
 // anything the other device said of itself.
 type RemoteClient struct {
-	// Peer is this device's name for the paired device (D33).
+	// Peer is this device's name for the paired device.
 	Peer string
 	// Key is the fingerprint of its pinned identity key.
 	Key string

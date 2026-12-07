@@ -24,7 +24,7 @@ import (
 // the wrapped agent's own sandbox is told to deny. Nothing in omni enforces that, so
 // the socket takes nothing that reads or writes the session from a connection until
 // it has proved to be the daemon's, with a secret kept where the run directory isn't
-// (BR-22 F2). These tests cover what anything else that reaches it gets.
+// These tests cover what anything else that reaches it gets.
 
 // The flags that make this test binary a helper process, which the kernel then names
 // as a peer other than the test.
@@ -257,7 +257,7 @@ func yesTo(id event.ApprovalID) event.Item {
 	return event.Item{ID: event.ItemID("dec_" + id), Version: event.Version, Body: event.ApprovalDecision{ApprovalID: id, Decision: event.AllowOnce, By: "the person"}}
 }
 
-// BR-22 F2, the probe flipped: a yes over the writer socket from something that isn't
+// A yes over the writer socket from something that isn't
 // the daemon is refused whatever guard it names, in a tainted session or a clean one,
 // and so is a no: only the daemon answers there.
 func TestTheWriterSocketRefusesAYesThatIsntFromTheDaemon(t *testing.T) {
@@ -561,7 +561,7 @@ func TestARelayCantPassTheDaemonsProofOn(t *testing.T) {
 	}
 }
 
-// BR-41 re-review: Claude Code with its sandbox off can read the secret. A process
+// Claude Code with its sandbox off can read the secret. A process
 // the agent started, that read it, holds the daemon's lock (as one can when no daemon
 // runs) and proves itself with its own PID, still can't say yes to a person-only
 // question: it is in the agent's process tree.
@@ -584,7 +584,7 @@ func TestAChildOfTheAgentWithTheSecretIsntTheDaemon(t *testing.T) {
 	}
 }
 
-// BR-41: the daemon is whoever the kernel says holds the owner lock. A process that
+// The daemon is whoever the kernel says holds the owner lock. A process that
 // only writes its PID into the file, as anything that can write the run directory can,
 // isn't it, while the lock is another's.
 func TestWritingThePIDIntoTheOwnerFileIsntHoldingIt(t *testing.T) {
@@ -606,7 +606,7 @@ func TestWritingThePIDIntoTheOwnerFileIsntHoldingIt(t *testing.T) {
 	}
 }
 
-// BR-41: being unverified says nothing of being alive. When what answers on the socket
+// Being unverified says nothing of being alive. When what answers on the socket
 // isn't the process holding the lease, here a relay put in its place, the writer
 // counts as not answering, and in time is shown as stuck.
 func TestAnUnverifiedWritersSocketMustBeTheHoldersToCountAsAlive(t *testing.T) {
@@ -638,7 +638,7 @@ func waitUntilTrue(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// BR-41: a read lock on the owner file needs only reading the run directory, so it
+// A read lock on the owner file needs only reading the run directory, so it
 // counts for nobody, and a write lock names its holder.
 func TestOnlyAWriteLockOnTheOwnerFileCounts(t *testing.T) {
 	lock := filepath.Join(t.TempDir(), "daemon.owner")
@@ -653,7 +653,7 @@ func TestOnlyAWriteLockOnTheOwnerFileCounts(t *testing.T) {
 	}
 }
 
-// BR-41: the owner lock's holder must also be the process serving the daemon's socket,
+// The owner lock's holder must also be the process serving the daemon's socket,
 // so a file swapped in for the owner's, which ends the real daemon, doesn't make
 // whatever locks it the daemon while something else answers there.
 func TestTheOwnerMustServeTheDaemonsSocket(t *testing.T) {
@@ -673,7 +673,7 @@ func TestTheOwnerMustServeTheDaemonsSocket(t *testing.T) {
 	}
 }
 
-// BR-41 N1: the launch pins the daemon it saw. Another process, even one that holds the
+// The launch pins the daemon it saw. Another process, even one that holds the
 // owner lock now (as one can for a moment, with the real file moved aside and put back
 // before the daemon looks), isn't the daemon while the pinned one runs; once that one
 // has gone, the next that holds the lock is, and is pinned in its place.

@@ -11,7 +11,7 @@ import (
 )
 
 // The features the guard counts before and after a turn: the things a person
-// would notice if they went (DOC-01's list), each by a name a person can find.
+// would notice if they went, each by a name a person can find.
 const (
 	FeatureSheets       = "sheets"
 	FeatureSlides       = "slides"

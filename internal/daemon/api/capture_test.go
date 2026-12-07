@@ -16,7 +16,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
-// These are BR-15's, in the daemon: a value planted in what a browser showed a session
+// Captures, in the daemon: a value planted in what a browser showed a session
 // goes to the local owner who asks for it, and nowhere else: not to a paired phone,
 // a peer or anything else without the capture grant, and not into the daemon's own
 // log. After the capture retention it is gone from the captures and from the stored

@@ -563,7 +563,7 @@ func TestAMessageThePolicyDoesntAllowIsRefused(t *testing.T) {
 		"another key":     "peer key:SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA * allow\n",
 		"a deny by key":   "peer key:FRONTEND * deny\npeer frontend-box * allow\n",
 		"a sender's name": "peer frontend * allow\n",
-		// Written for local sessions, it doesn't reach a paired device (C3-18 M3).
+		// Written for local sessions, it doesn't reach a paired device.
 		"a wildcard for local sessions": "peer * * allow\n",
 		"a pattern on the name":         "peer frontend-* chat allow\n",
 	} {

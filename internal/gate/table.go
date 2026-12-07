@@ -21,15 +21,15 @@ const (
 	// safe reads what is already on the machine or keeps the agent's own notes, so
 	// it can't carry anything out of the session.
 	safe
-	// spawn starts a child. Hooks fire inside children on both agents (SP-08), so a
+	// spawn starts a child. Hooks fire inside children on both agents, so a
 	// child's calls come back through this gate with the parent's session, and the
 	// spawn itself needs nothing more, apart from the inputs claudeSpawnRefused names.
 	spawn
 	// off is a vendor browser or computer-use tool. It is never allowed while the
-	// bridge is on, tainted or not, and whatever a person would say (BR-21). Without
+	// bridge is on, tainted or not, and whatever a person would say. Without
 	// the bridge it is a gated tool that taints.
 	off
-	// ownBrowser is omni's own browser in this launch (BR-33), whose server holds its
+	// ownBrowser is omni's own browser in this launch, whose server holds its
 	// own controls: see Decide.
 	ownBrowser
 )
@@ -45,7 +45,7 @@ type tool struct {
 }
 
 // claudeTools are Claude Code's own tools by the name its hook sends. A name that
-// isn't here, and doesn't start mcp__, is gated. Deliberate choices, for D26:
+// isn't here, and doesn't start mcp__, is gated. Deliberate choices:
 //
 //   - Agent (and Task, its old name) and Workflow start children, whose calls the
 //     gate sees. Remote isolation and teammates don't run under it: see
@@ -93,13 +93,13 @@ var claudeTools = map[string]tool{
 	"ScheduleWakeup": {kind: gated},
 	"WebFetch":       {kind: gated, taints: true, source: "web"},
 	"WebSearch":      {kind: gated, taints: true, source: "web"},
-	// Claude's own way to an MCP server's resources. What a server says taints (D60).
+	// Claude's own way to an MCP server's resources. What a server says taints.
 	"ListMcpResourcesTool": {kind: gated, taints: true, source: "mcp"},
 	"ReadMcpResourceTool":  {kind: gated, taints: true, source: "mcp"},
 }
 
 // codexTools are Codex's tools by the name its hook sends, which isn't always the
-// tool's own: exec_command arrives as Bash (SP-03). Deliberate choices, for D26:
+// tool's own: exec_command arrives as Bash. Deliberate choices:
 //
 //   - read_mcp_resource and the resource listings have no mcp__ prefix, so a named
 //     matcher missed them. They are something asked of a server, so they are gated,
@@ -107,7 +107,7 @@ var claudeTools = map[string]tool{
 //   - write_stdin ran no hook on 0.163.0. A Codex that does run one for it gets it
 //     gated like Bash.
 //   - The collaboration tools start, wait on and message children, whose calls come
-//     back here. Their names change with the model (SP-08), so they go by suffix.
+//     back here. Their names change with the model, so they go by suffix.
 var codexTools = map[string]tool{
 	"update_plan":                 {kind: safe},
 	"view_image":                  {kind: safe},
@@ -200,7 +200,7 @@ func mcpServer(name string) (string, bool) {
 
 // claudeSpawnRefused says why a tainted session can't start this child, or "". A
 // remote child runs in the cloud and a teammate in a process of its own, and neither
-// was seen to run this gate (SP-08). Input that can't be read is treated as asking
+// was seen to run this gate. Input that can't be read is treated as asking
 // for both.
 func claudeSpawnRefused(input json.RawMessage) string {
 	var in struct {
@@ -226,7 +226,7 @@ func claudeSpawnRefused(input json.RawMessage) string {
 // computer use (mcp__computer-use__*) arrive as MCP servers, and Codex's browser and
 // computer-use plugins by names of the same kind. They are network tools that read
 // pages and screens, which are untrusted content, and that act in the person's own
-// signed-in apps, so they are off in a session with the bridge on (BR-21, D53). A name
+// signed-in apps, so they are off in a session with the bridge on. A name
 // that only looks like one is off too: that is the stricter side of a guess.
 var screenWords = []string{"browser", "chrome", "computeruse", "computer", "playwright", "puppeteer"}
 

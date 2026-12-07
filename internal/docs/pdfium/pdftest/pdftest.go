@@ -1,6 +1,6 @@
 // Package pdftest writes small PDFs byte by byte for tests, so that every trick
-// in one is exactly what it says. The hostile ones are the parser traps of the
-// engine spike: an incremental update, a broken cross-reference table, a
+// in one is exactly what it says. The hostile ones are parser traps:
+// an incremental update, a broken cross-reference table, a
 // decompression bomb, nested forms, a page tree that contains itself, a page
 // tree of 200,000 kids, JavaScript with an attachment, and an invisible text
 // layer. No real person's document is involved.
@@ -145,7 +145,7 @@ func BrokenXref() []byte {
 }
 
 // FlateBomb is a content stream that inflates to mib MiB of spaces before
-// the text "AFTER BOMB". The spike's is 400.
+// the text "AFTER BOMB".
 func FlateBomb(mib int) []byte {
 	var b bytes.Buffer
 	z, _ := zlib.NewWriterLevel(&b, zlib.BestCompression)
@@ -204,7 +204,7 @@ func ManyKids(n int) []byte {
 	return w.Build(w.Add(fmt.Sprintf("<< /Type /Catalog /Pages %d 0 R >>", pages)), false, "")
 }
 
-// Script is the spike's JavaScript trap made fuller: an OpenAction script,
+// Script is a JavaScript trap: an OpenAction script,
 // a named document script, an attachment, a link to a URI, a launch action
 // and an XFA packet. Nothing in it should ever run or be extracted.
 func Script() []byte {

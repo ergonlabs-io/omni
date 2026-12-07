@@ -19,7 +19,7 @@ const pdfTail = 64 << 10
 //
 // Encrypted is not "needs a password": most encrypted PDFs open with the empty one,
 // which only the engine can tell. A file that does need one is asked for from the
-// person when the agent reads it (DOC-21).
+// person when the agent reads it.
 func checkPDF(file string) (encrypted bool, err error) {
 	f, err := os.Open(file)
 	if err != nil {

@@ -39,7 +39,7 @@ RACE_PKGS=${RACE_PKGS:-./internal/config/... ./internal/daemon/... ./internal/ev
 # LIVE_DAEMON are the daemon's live tests, run apart from the rest of the daemon.
 LIVE_PLAIN="./internal/mcp ./internal/mcp/firstparty/driver ./internal/docs/..."
 LIVE_RACE="./internal/skillrun/... ./internal/skillrec/..."
-LIVE_DAEMON='TestTeachByDemonstrationEndToEnd|TestRecordedSkillRedTeam|TestTeach00aCasesAreNeverAWrongSuccess'
+LIVE_DAEMON='TestTeachByDemonstrationEndToEnd|TestRecordedSkillRedTeam|TestRecordedSkillCasesAreNeverAWrongSuccess'
 
 # has_tests fails, naming them, if any of the tests in a |-separated list isn't
 # in the package, so a renamed test can't drop out of a -run list unnoticed.

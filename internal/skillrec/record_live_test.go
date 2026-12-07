@@ -24,7 +24,7 @@ func dump(t *testing.T, tr *Trace) string {
 	return string(b)
 }
 
-// TEACH-00a's imperfect trace, re-enacted on the practice broker: a promo start, a tab
+// An imperfect trace, re-enacted on the practice broker: a promo start, a tab
 // and then back, a mistyped date corrected, a late table, scrolls, and a field that
 // saves itself. The trace has undone_by and superseded_by on the right steps, paths as
 // templates with no query, targets with ancestors, unique-match counts and the driver's

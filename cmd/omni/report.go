@@ -94,7 +94,7 @@ type reportDocument struct {
 	Sessions      []reportSession `json:"sessions"`
 	Warnings      []reportWarning `json:"warnings"`
 	// Routed totals what routes saved over the sessions that ran on another model by
-	// one (L-09). Absent when none did.
+	// one. Absent when none did.
 	Routed *reportRouted `json:"routed,omitempty"`
 }
 

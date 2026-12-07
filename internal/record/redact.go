@@ -14,9 +14,9 @@ import (
 // was used (x-api-key vs Authorization: Bearer) without leaking the secret.
 const redactedValue = "[REDACTED]"
 
-// IsCredentialHeader reports whether name carries a credential, per
-// internal-docs/05-constraints.md §6: "Redact Authorization, x-api-key, and
-// *-api-key in the recorder by default." Cookies are credentials by another
+// IsCredentialHeader reports whether name carries a credential:
+// Authorization, x-api-key and *-api-key are redacted in the recorder by
+// default. Cookies are credentials by another
 // name, and chatgpt-account-id identifies the account a ChatGPT login belongs
 // to, which no recording or third-party backend has any use for.
 //

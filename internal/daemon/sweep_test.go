@@ -14,7 +14,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
-// These are D77's: the daemon deletes sessions nothing has touched for
+// The session sweep: the daemon deletes sessions nothing has touched for
 // sessions.retention_days on its own, 90 by default, by sessions.gc's rules. The
 // clock is the daemon's own, moved on; nothing waits for days to pass.
 

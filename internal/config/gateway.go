@@ -54,7 +54,7 @@ type Gateway struct {
 	APIKeyHelper []string          `toml:"api_key_helper,omitempty"`
 	Headers      map[string]string `toml:"headers,omitempty"`
 	Model        string            `toml:"model,omitempty"`
-	// These two are lists of names, and not `models`, which C1-75 makes a table of a
+	// These two are lists of names, and not `models`, which is a table of a
 	// backend's per-model API styles.
 	Models []string `toml:"typed_models,omitempty"`  // typed by a person
 	Listed []string `toml:"listed_models,omitempty"` // what the gateway last listed

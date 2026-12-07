@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-// Signed sender allow-lists (D34). A device publishes, to each relay it uses, the
+// Signed sender allow-lists. A device publishes, to each relay it uses, the
 // devices it accepts envelopes from, and the relay queues an envelope for it only
 // from a device the list names. A stranger's key can then neither fill a device's
 // queue while it is away nor leave the delivery records that once locked it out.

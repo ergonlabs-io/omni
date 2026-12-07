@@ -51,8 +51,8 @@ func invoiceOps(y float64) string {
 }
 
 // Generated is the cases that need no tool but the worker: born-digital pages,
-// the hiding methods of DOC-17 with an instruction planted by each, controls,
-// a visible instruction, and pages whose text layer lies (DOC-18). Every file
+// the hiding methods visibility labels, with an instruction planted by each, controls,
+// a visible instruction, and pages whose text layer lies. Every file
 // is written here, byte by byte; no one's document is involved.
 func Generated() []Case {
 	var cs []Case

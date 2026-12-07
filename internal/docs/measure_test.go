@@ -18,7 +18,7 @@ import (
 // TestMeasureViewsOfACorpus reads every document under OMNI_DOC_CORPUS through
 // the sandboxed worker, and writes each whole view to
 // OMNI_DOC_MEASURE_OUT with a line of figures in views.jsonl, to compare with
-// the raw XML. It skips unless both are set: the corpus is DOC-01's, pinned by
+// the raw XML. It skips unless both are set: the corpus is pinned by
 // hash and kept outside the repository.
 func TestMeasureViewsOfACorpus(t *testing.T) {
 	corpus, out := os.Getenv("OMNI_DOC_CORPUS"), os.Getenv("OMNI_DOC_MEASURE_OUT")

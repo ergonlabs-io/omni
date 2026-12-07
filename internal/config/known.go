@@ -144,8 +144,7 @@ var knownAgentWildcards = []string{"route", "env"}
 // record.enabled belongs on that list twice over: a repo that could switch
 // recording on would be choosing to write your prompts — its own source
 // included — to disk on your behalf.
-// See internal-docs/08-configuration.md §Security, and read
-// loadProjectConfig before adding anything here. TestProjectScopeIsMinimal
+// Read loadProjectConfig before adding anything here. TestProjectScopeIsMinimal
 // pins the list.
 //
 // route is allowed here and is not in the schema table; it is admitted in

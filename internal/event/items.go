@@ -137,7 +137,7 @@ const (
 	// TierFiles is a step on the session's own files through omni's document worker,
 	// such as a script's _doc.read. Its origin is always FilesOrigin.
 	TierFiles ActionTier = "files"
-	// TierPractice is a step in the practice browser (TEACH-01): practice sites on this
+	// TierPractice is a step in the practice browser: practice sites on this
 	// computer that omni started, with a fresh profile, behind an interceptor that
 	// stops anything but a GET before it is sent.
 	TierPractice ActionTier = "practice"
@@ -453,7 +453,7 @@ type Consequence struct {
 	PersonOnly bool `json:"personOnly,omitempty"`
 	// Values are the exact values the step uses, cut to fit. A typed text is left out
 	// of them, as is an address's query and fragment: the log is kept and sent to
-	// clients that hold no capture grant, and a typed text may be a secret (BR-47).
+	// clients that hold no capture grant, and a typed text may be a secret.
 	Values []ConsequenceValue `json:"values,omitempty"`
 	// Detail is where the exact values are kept, as a capture: a JSON list of
 	// ConsequenceValue with the typed texts and the whole addresses. Only a client
@@ -596,7 +596,7 @@ type PeerMessage struct {
 	Schedule *ScheduleFiring `json:"schedule,omitempty"`
 	// Grant is the daemon's word on what its owner's policy lets the recipient do for
 	// a session on another device that asked for something: set only when a rule
-	// allowed a request. A peer's message with none is information (D24).
+	// allowed a request. A peer's message with none is information.
 	Grant *MessageGrant `json:"grant,omitempty"`
 }
 
@@ -973,7 +973,7 @@ type Notice struct {
 	// person. It never holds one.
 	DocumentAsk *DocumentAsk `json:"documentAsk,omitempty"`
 	// Route is set on a child's NoticeRouted: the model it would have run on, the one a
-	// route sent it to, and the receipt that route stood on (L-09).
+	// route sent it to, and the receipt that route stood on.
 	Route *Route `json:"route,omitempty"`
 	// Tainted says Text holds words a peer chose (a question's topic or first
 	// words), so a client shows them as quoted data, not as omni's.

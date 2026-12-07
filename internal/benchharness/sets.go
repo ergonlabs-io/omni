@@ -23,7 +23,7 @@ const (
 	SetRepo = "repo"
 	// SetRepoHeldOut is the repo tasks marked held-out, measured and never tuned on.
 	SetRepoHeldOut = "repo-held-out"
-	// SetStream is L-15's message streams (streamtasks), run by the omni-stream-* harnesses.
+	// SetStream is the message streams (streamtasks), run by the omni-stream-* harnesses.
 	SetStream = "stream"
 )
 

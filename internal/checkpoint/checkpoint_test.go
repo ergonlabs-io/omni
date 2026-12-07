@@ -673,7 +673,7 @@ func TestARepositoryMadeInATurnKeepsItsGit(t *testing.T) {
 	}
 }
 
-// A worktree's .git is a file, and C1-50's rules about it stay the sandbox's. It isn't
+// A worktree's .git is a file, and the rules about it stay the sandbox's. It isn't
 // the store's business, and no revert of a child's checkout comes near it.
 func TestAWorktreesGitFileStaysOut(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {

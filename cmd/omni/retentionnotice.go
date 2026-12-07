@@ -14,7 +14,7 @@ import (
 )
 
 // retentionTold is the file in the omni home that says a person has been told that
-// omni deletes old sessions on its own (D77), so they are told once.
+// omni deletes old sessions on its own, so they are told once.
 const retentionTold = "retention-told"
 
 // tellRetentionOnTerminal is tellRetention for a person at a terminal. Output a

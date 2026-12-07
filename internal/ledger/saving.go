@@ -3,7 +3,7 @@ package ledger
 import "slices"
 
 // Saving is what a routed child's model calls cost, against what the same calls would
-// have cost on the model a route moved it from (L-09). Like every cost here it is list
+// have cost on the model a route moved it from. Like every cost here it is list
 // price, worked out on read.
 //
 // It holds the tokens fixed: the child's own usage, priced twice. Another model would

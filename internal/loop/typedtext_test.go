@@ -19,10 +19,10 @@ func (browserLike) LogInput(in json.RawMessage) json.RawMessage {
 	return event.ScrubJSON(event.WithholdTypedCall(in))
 }
 
-// BR-44, BR-43: the log is append-only, so a browser call's typed text and an
+// The log is append-only, so a browser call's typed text and an
 // address's query must not be on it even in the entry written before the call runs.
 func TestATypedTextAndAQueryAreNotOnTheLogEvenBeforeTheCallRuns(t *testing.T) {
-	const input = `{"server":"omni.browser","tool":"browser_type","arguments":{"ref":"e1","text":"hunter2","url":"https:\/\/a.example\/r?token=BR22SECRET"}}`
+	const input = `{"server":"omni.browser","tool":"browser_type","arguments":{"ref":"e1","text":"hunter2","url":"https:\/\/a.example\/r?token=QUERYSECRET"}}`
 	b := newBench(t, reply(call("c1", "mcp", input)), reply(text("ok")))
 	var duringRun string
 	tool := browserLike{fakeTool{name: "mcp", effect: tools.Mutating, run: func(_ context.Context, c tools.Call, env tools.Env) (tools.Result, error) {
@@ -49,7 +49,7 @@ func TestATypedTextAndAQueryAreNotOnTheLogEvenBeforeTheCallRuns(t *testing.T) {
 		if !strings.Contains(log, `"ref":"e1"`) {
 			t.Errorf("%s: the call isn't on the log: %s", name, log)
 		}
-		for _, secret := range []string{"hunter2", "BR22SECRET"} {
+		for _, secret := range []string{"hunter2", "QUERYSECRET"} {
 			if strings.Contains(log, secret) {
 				i := strings.Index(log, secret)
 				t.Errorf("%s: %s is on the log: %s", name, secret, log[max(0, i-300):min(len(log), i+100)])
@@ -74,7 +74,7 @@ func callEntries(entries []event.Entry) string {
 }
 
 // A whole call of a response that was cut off is answered as failed, and its input is
-// logged as any browser call's is (BR-44).
+// logged as any browser call's is.
 func TestACutOffCallsTypedTextIsNotOnTheLog(t *testing.T) {
 	const input = `{"server":"omni.browser","tool":"browser_type","arguments":{"ref":"e1","text":"hunter2"}}`
 	var cut strings.Builder
@@ -110,7 +110,7 @@ type withholdAll struct{ fakeTool }
 
 func (withholdAll) LogInput(json.RawMessage) json.RawMessage { return json.RawMessage(`"[kept out]"`) }
 
-// BR-44: a person's own rule can ask before the mcp or mcp_script tool itself, and the
+// A person's own rule can ask before the mcp or mcp_script tool itself, and the
 // question goes to every approver, so it holds the call as the log does.
 func TestAQuestionAboutABrowserCallHoldsNoTypedText(t *testing.T) {
 	for name, input := range map[string]string{

@@ -9,7 +9,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
-// M4 and H3: the organization's policy, as the daemon reads it, is asked at the call.
+// The organization's policy, as the daemon reads it, is asked at the call.
 // A network grant it forbids is refused, while taking the network away still works;
 // a model it doesn't allow is refused at session.create and session.fork.
 func TestOrgPolicyIsAskedAtTheCall(t *testing.T) {

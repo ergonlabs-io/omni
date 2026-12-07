@@ -8,7 +8,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
-// BR-14: a prompt says what will happen, as fields any client can lay out.
+// A prompt says what will happen, as fields any client can lay out.
 func TestAConsequenceIsCarriedAsFields(t *testing.T) {
 	for _, tc := range []struct {
 		class  event.ActionClass

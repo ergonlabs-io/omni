@@ -2,9 +2,6 @@
 // ~/.omni tree, omni.conf (TOML), per-agent overrides, project-local
 // config, and environment variables, merged into one effective,
 // provenance-annotated configuration per agent.
-//
-// See internal-docs/08-configuration.md for the full specification this
-// package implements.
 package config
 
 import (
@@ -46,7 +43,7 @@ func GlobalConfigPath(home string) string {
 
 // ProjectConfigName is the filename of the per-project, repo-local config.
 // It is read from the current working directory only — never from parent
-// directories. See internal-docs/08-configuration.md §Precedence.
+// directories.
 const ProjectConfigName = ".omni.conf"
 
 // UserPolicyPath returns the path to the owner's policy file.

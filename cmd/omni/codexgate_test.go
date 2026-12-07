@@ -27,7 +27,7 @@ func TestCodexWithTheBridgeIsGated(t *testing.T) {
 	turnOnForProject(t, home, cwd)
 	r := launchFake(t, os.Args[0], home, cwd, dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "codex", "exec", "hello")
 	_, args := codexProfile(t, r.args())
-	// D25's three come next: interactive shells off, and web search.
+	// Three come next: interactive shells off, and web search.
 	if len(args) < 6 || args[1] != "features.unified_exec=false" || args[3] != "features.unified_exec_tty=false" || args[5] != `web_search="disabled"` {
 		t.Fatalf("%q", args)
 	}
@@ -60,7 +60,7 @@ func TestCodexWithTheBridgeIsGated(t *testing.T) {
 	if got := hook("Bash"); got != "" {
 		t.Fatalf("an allow prints nothing: %q", got)
 	}
-	// BR-21: a vendor's browser and computer use are off, in a clean session too.
+	// A vendor's browser and computer use are off, in a clean session too.
 	for _, tool := range []string{"mcp__computer_use__screenshot", "mcp__browser_use__navigate"} {
 		if got := hook(tool); !denied(got) || !strings.Contains(got, "browser and computer-use tools are off") {
 			t.Fatalf("%s: %q", tool, got)

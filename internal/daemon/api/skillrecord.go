@@ -10,7 +10,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
-// Recording a skill (TEACH-03): omni skill record opens the practice browser in a
+// Recording a skill: omni skill record opens the practice browser in a
 // window, the person shows the workflow, and the daemon writes the trace for the
 // project. A recording holds what the person typed and what pages showed, as captures,
 // so a remote client never gets this grant, nor anything a recording holds: a paired

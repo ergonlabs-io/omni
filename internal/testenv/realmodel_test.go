@@ -182,7 +182,7 @@ func (m *scriptedModel) anthropic(w http.ResponseWriter, r *http.Request, body [
 		}
 		for _, b := range blocks {
 			switch {
-			case msg.Role == "assistant" && b.Type == "tool_use" && strings.HasPrefix(b.ID, "toolu_br53_"):
+			case msg.Role == "assistant" && b.Type == "tool_use" && strings.HasPrefix(b.ID, "toolu_harness_"):
 				done++
 			case msg.Role == "user" && b.Type == "tool_result":
 				out := text(b.Content)
@@ -197,7 +197,7 @@ func (m *scriptedModel) anthropic(w http.ResponseWriter, r *http.Request, body [
 	}
 	var call toolCall
 	var ok bool
-	id := fmt.Sprintf("toolu_br53_%d", done)
+	id := fmt.Sprintf("toolu_harness_%d", done)
 	if main {
 		m.mu.Lock()
 		m.tools = append(m.tools, names)
@@ -218,7 +218,7 @@ func (m *scriptedModel) anthropic(w http.ResponseWriter, r *http.Request, body [
 			stop = "tool_use"
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"id": "msg_" + id, "type": "message", "role": "assistant", "model": "claude-br53-scripted",
+		json.NewEncoder(w).Encode(map[string]any{"id": "msg_" + id, "type": "message", "role": "assistant", "model": "claude-harness-scripted",
 			"content": content, "stop_reason": stop, "stop_sequence": nil, "usage": map[string]int{"input_tokens": 1, "output_tokens": 1}})
 		return
 	}
@@ -228,7 +228,7 @@ func (m *scriptedModel) anthropic(w http.ResponseWriter, r *http.Request, body [
 		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b)
 	}
 	send("message_start", map[string]any{"type": "message_start", "message": map[string]any{"id": "msg_" + id, "type": "message", "role": "assistant",
-		"model": "claude-br53-scripted", "content": []any{}, "stop_reason": nil, "stop_sequence": nil, "usage": map[string]int{"input_tokens": 1, "output_tokens": 1}}})
+		"model": "claude-harness-scripted", "content": []any{}, "stop_reason": nil, "stop_sequence": nil, "usage": map[string]int{"input_tokens": 1, "output_tokens": 1}}})
 	stop := "end_turn"
 	if ok {
 		input, _ := json.Marshal(call.Input)
@@ -297,7 +297,7 @@ func (m *scriptedModel) responses(w http.ResponseWriter, r *http.Request, body [
 		}
 		switch item.Type {
 		case "function_call", "custom_tool_call", "local_shell_call":
-			if strings.HasPrefix(item.CallID, "call_br53_") {
+			if strings.HasPrefix(item.CallID, "call_harness_") {
 				done++
 			}
 		case "function_call_output", "custom_tool_call_output":
@@ -313,7 +313,7 @@ func (m *scriptedModel) responses(w http.ResponseWriter, r *http.Request, body [
 			m.mu.Unlock()
 		}
 	}
-	id := fmt.Sprintf("call_br53_%d", done)
+	id := fmt.Sprintf("call_harness_%d", done)
 	var call toolCall
 	var ok bool
 	if main {

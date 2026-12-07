@@ -304,7 +304,7 @@ func TestAPaneIsRefusedWhatItsSessionIs(t *testing.T) {
 	}
 }
 
-// BR-11. A view with no browser is refused one every way a session reaches it, even
+// A view with no browser is refused one every way a session reaches it, even
 // while the project's browser is running for another session, and the other view is
 // unharmed.
 func TestAViewWithNoBrowserIsRefusedEveryWay(t *testing.T) {
@@ -343,7 +343,7 @@ func TestAViewWithNoBrowserIsRefusedEveryWay(t *testing.T) {
 
 // A browser a local model's session left running in the project is no way past the
 // real-model level: a session on a hosted model is refused it on lease as it is on
-// launch, and the browser stays the other session's (BR-22 review of BR-40).
+// launch, and the browser stays the other session's.
 func TestAHostedModelCantLeaseARunningBrowser(t *testing.T) {
 	r := newBrowserRig(t, time.Hour)
 	held := r.must(t, "prj_a", "ses_local")

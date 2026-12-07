@@ -40,7 +40,7 @@ type client struct {
 	failed error
 	gone   chan struct{}
 
-	// steps tells a pane watching a browser what its steps are doing (BR-31). Nil
+	// steps tells a pane watching a browser what its steps are doing. Nil
 	// for anything but one of omni's browsers.
 	steps func(firstparty.Step)
 

@@ -8,15 +8,15 @@ import (
 )
 
 // A rendered page of a PDF carries marks: the places on it that a person is told
-// about, so the desktop's pane can draw them where they sit (DOC-22). Today they are
-// the text DOC-17 labelled hidden, with the label the model reads, and what DOC-18's
+// about, so the desktop's pane can draw them where they sit. Today they are
+// the text labelled hidden, with the label the model reads, and what the
 // drawn check found: text the page as drawn doesn't show is hidden, with its code,
 // and text it shows differently is a mismatch.
 const (
 	// MarkHidden is text a person can't see, or may not be able to, that the model
 	// is told about. Codes say why.
 	MarkHidden = "hidden"
-	// MarkMismatch is text and picture that disagree (DOC-18).
+	// MarkMismatch is text and picture that disagree.
 	MarkMismatch = "mismatch"
 )
 

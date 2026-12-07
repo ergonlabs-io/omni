@@ -18,7 +18,7 @@ import (
 // headlessRun is a session a client started, which this process runs for the daemon:
 // the same proxy, recording and log as `omni claude` in a terminal, with the agent in
 // its own headless mode and the log in place of the terminal. This process is the
-// session's single writer, as a terminal launch is (D30).
+// session's single writer, as a terminal launch is.
 type headlessRun struct {
 	agent   headless.Kind
 	session event.SessionID

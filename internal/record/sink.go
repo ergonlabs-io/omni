@@ -11,8 +11,8 @@ import (
 )
 
 // usageTotals holds the session-wide token counts for the session summary.
-// cache_read_input_tokens is the field internal-docs/05-constraints.md §1
-// calls "our canary that omni is not silently costing the user money."
+// cache_read_input_tokens is our canary that omni is not silently costing the
+// user money.
 type usageTotals struct {
 	InputTokens              int64
 	OutputTokens             int64
@@ -38,8 +38,8 @@ type sinkResult struct {
 // handed to a buffered channel and, if the background goroutine is falling
 // behind, dropped (with a single rate-limited warning) rather than applying
 // backpressure to the caller. This is the concrete shape of "record in
-// parallel with passthrough, never in front of it" (internal-docs/05 §2) and
-// of the fail-open failure policy for record-only mode (internal-docs/05 §5).
+// parallel with passthrough, never in front of it" and of the fail-open
+// failure policy for record-only mode.
 type asyncSink struct {
 	ch   chan []byte
 	done chan struct{}

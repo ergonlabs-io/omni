@@ -221,7 +221,7 @@ func TestShowSaysTheOverrideIsOn(t *testing.T) {
 }
 
 // A local OCR model reads pages only once the person turns native.local_ocr on in
-// omni.conf (D80); a repo can't, and a config that can't be read says no.
+// omni.conf; a repo can't, and a config that can't be read says no.
 func TestLocalOCRIsOffUnlessOmniConfTurnsItOn(t *testing.T) {
 	if modelsIn(t, "").LocalOCR() {
 		t.Fatal("on by default")
@@ -246,7 +246,7 @@ func TestLocalOCRIsOffUnlessOmniConfTurnsItOn(t *testing.T) {
 // A keyless backend on this computer that, by its config, passes what it gets on is a
 // hosted model for the browser, though nothing holds it: a gateway, which is a router
 // by definition, and a backend that sets headers of its own, which may carry a
-// credential (BR-22 review of BR-40).
+// credential.
 func TestALoopbackBackendThatForwardsIsHosted(t *testing.T) {
 	const url = "http://127.0.0.1:1"
 	t.Run("headers", func(t *testing.T) {

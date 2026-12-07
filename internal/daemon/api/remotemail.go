@@ -520,7 +520,7 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 		return RemoteDelivered{}, err
 	}
 	// A request to a native session with nothing running it wakes a fork to answer, if
-	// the peer may wake it now (C3-11). Then nothing goes on the owner's log until the
+	// the peer may wake it now. Then nothing goes on the owner's log until the
 	// owner is told how it went.
 	var queued *wakeQueued
 	if wakes(meta, m.Envelope) && !s.runningNow(id) {

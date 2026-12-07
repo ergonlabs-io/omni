@@ -12,21 +12,19 @@ import (
 )
 
 // RawHandler serves an HTTP request against the raw byte/header tier: it
-// never decodes the Messages API body. It is the extension point later
-// phases build on — see internal-docs/02-architecture.md "Middleware chain".
+// never decodes the Messages API body. It is the extension point for more
+// middleware.
 type RawHandler func(w http.ResponseWriter, r *http.Request)
 
 // RawMiddleware wraps a RawHandler with behavior that only needs bytes and
-// headers, never a decoded body — logging, metering, recording. Phase 0
-// wires exactly one built-in: [RecordingMiddleware]. The decoded tier
-// (routing, adaptation) is a later phase; there is no schema package yet to
-// build it against, so this package intentionally stops at raw.
+// headers, never a decoded body — logging, metering, recording. The one
+// built-in is [RecordingMiddleware]. There is no schema package to build a
+// decoded tier against, so this package intentionally stops at raw.
 type RawMiddleware func(next RawHandler) RawHandler
 
 // Chain composes middleware around a terminal handler. mw[0] is outermost:
 // it sees the request first and, on the way back, is the last to see the
-// response — exactly the "record must be first out, last in" ordering from
-// internal-docs/02-architecture.md.
+// response — exactly the "record must be first out, last in" ordering.
 func Chain(final RawHandler, mw ...RawMiddleware) RawHandler {
 	h := final
 	for i := len(mw) - 1; i >= 0; i-- {
@@ -80,7 +78,7 @@ func RecordingMiddleware(rec *record.Recorder) RawMiddleware {
 // byte written to the client is also (asynchronously, non-blockingly) teed
 // to the session recorder. It forwards Write/Flush to the real
 // ResponseWriter first, then tees — the recorder never sits in front of the
-// client on the response path (internal-docs/05 §2).
+// client on the response path.
 type recordingResponseWriter struct {
 	http.ResponseWriter
 	ex *record.Exchange
@@ -170,6 +168,6 @@ func (w noSniffWriter) WriteHeader(status int) {
 func (w noSniffWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func warnf(format string, args ...any) {
-	// stderr only — see internal-docs/09-cli-design.md §3.
+	// stderr only.
 	fmt.Fprintf(os.Stderr, "omni: "+format+"\n", args...)
 }

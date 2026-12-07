@@ -21,7 +21,7 @@ const (
 	// gate.CommandDeadline, ahead of it, because a timeout lets the tool run.
 	codexHookTimeout = 3600
 	// codexHookKey is where Codex keeps the trust of the first handler of the first
-	// PreToolUse group set with -c (SP-03).
+	// PreToolUse group set with -c.
 	codexHookKey = "/<session-flags>/config.toml:pre_tool_use:0:0"
 	// codexPreflightTimeout bounds the hooks/list check.
 	codexPreflightTimeout = 30 * time.Second
@@ -29,7 +29,7 @@ const (
 
 // codexGate injects a PreToolUse command hook that matches every tool, with one -c,
 // and trusts it in the same -c through hooks.state, which writes no file and needs no
-// --dangerously-bypass-hook-trust (SP-03). features.hooks=true keeps a person's own
+// --dangerously-bypass-hook-trust. features.hooks=true keeps a person's own
 // setting from switching hooks off. The command is `omni gate <url>`, which turns
 // anything but the gate's allow into a deny before the hook's timeout.
 //
@@ -78,7 +78,7 @@ func tomlString(s string) string {
 }
 
 // codexHookHash is the trust hash Codex 0.163.0 gives this hook: sha256 of the hook's
-// identity as compact JSON with sorted keys (SP-03). Codex has changed how it hashes
+// identity as compact JSON with sorted keys. Codex has changed how it hashes
 // since, so the preflight takes the hash Codex reports when this one is off.
 func codexHookHash(command string) string {
 	type handler struct {
@@ -142,8 +142,8 @@ func codexUserConfig(args []string) []string {
 
 // codexPreflight asks Codex, through `codex app-server`'s hooks/list with the
 // launch's own config, whether the hook will run: it has to be listed, enabled and
-// trusted. A missing hook is a refusal, as that is how hooks switched off show
-// (SP-08). If the hook is listed with a hash other than the one omni seeded, it is
+// trusted. A missing hook is a refusal, as that is how hooks switched off
+// show. If the hook is listed with a hash other than the one omni seeded, it is
 // seeded again with Codex's, once: the hash covers the command, which is omni's own.
 func codexPreflight(ctx context.Context, run PreflightRun, hook codexHook, user []string) ([]string, []string, error) {
 	for attempt := 0; ; attempt++ {

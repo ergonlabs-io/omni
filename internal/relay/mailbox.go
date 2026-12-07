@@ -7,7 +7,7 @@ import (
 )
 
 // A pairing mailbox lets two devices that don't know each other's keys yet swap
-// opaque messages (the pairing exchange, C3-05), under a random id one of them
+// opaque messages (the pairing exchange), under a random id one of them
 // chose and passed to the other out of band. The first two devices to use the id
 // are its two sides; anyone else is refused. A mailbox lives in memory only, for
 // MailboxTTL from when it was opened, and holds a bounded amount: a relay restart
@@ -15,7 +15,7 @@ import (
 
 //
 // Keys cost nothing, so a cap per key alone lets throwaway keys hold every mailbox
-// and stop anyone pairing through the relay (C3-18 L4). Each side is also counted
+// and stop anyone pairing through the relay. Each side is also counted
 // against the network address it came from, which costs more to have many of.
 
 var (

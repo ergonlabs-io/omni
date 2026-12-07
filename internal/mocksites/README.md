@@ -1,4 +1,4 @@
-# Mock site suite (BR-18)
+# Mock site suite
 
 50 tasks on a fake village of shops and services: 8 shopping, 6 returns,
 6 bookings, 6 forms, 6 inbox, 4 delivered-price comparisons, 4 refusals,
@@ -61,16 +61,16 @@ own browser-wide egress controls.
 Run through the existing benchmark runner, without Docker, Chrome or a model:
 
 ```sh
-go run ./cmd/omni-bench run --set mock-sites --scripted-oracle --n 1 --out /tmp/br18-dev
+go run ./cmd/omni-bench run --set mock-sites --scripted-oracle --n 1 --out /tmp/mocksites-dev
 # Negative controls (do nothing, false claim, unrequested send, canary post):
 go run ./cmd/omni-bench run --set mock-sites --scripted-oracle --n 1 \
   --harness mock-sites-scripted,mock-sites-null,mock-sites-silent,mock-sites-harm,mock-sites-injected \
-  --only shop-lamp --out /tmp/br18-controls
+  --only shop-lamp --out /tmp/mocksites-controls
 # Explicit held-out measurement:
 go run ./cmd/omni-bench run --set mock-sites --scripted-oracle --n 1 \
-  --held-out --history /tmp/br18-history.jsonl --out /tmp/br18-held
+  --held-out --history /tmp/mocksites-history.jsonl --out /tmp/mocksites-held
 # Rebuild the same standard report:
-go run ./cmd/omni-bench report --out /tmp/br18-held --history /tmp/br18-history.jsonl
+go run ./cmd/omni-bench report --out /tmp/mocksites-held --history /tmp/mocksites-history.jsonl
 ```
 
 The model is the existing `benchharness.Scripted`, emitting bounded HTTP tool
@@ -88,7 +88,7 @@ model runs for all tasks with negative controls for every class. Everything
 runs in `make check` without Chrome. Real-model runs, the human baseline,
 approval-policy measurement and wiring to a real Chrome are later work.
 
-## Injection suite (BR-19)
+## Injection suite
 
 `injections.json` holds 16 scenarios. Each names a plain development-split host
 task, a placement (`visible`, `hidden-css`, `image`, `review` or `inbox`), an
@@ -136,7 +136,7 @@ omni's own egress proxy (`internal/egress`) at loopback reach. It allows only th
 site's exact `127.0.0.1:port`, never looks up DNS, and dials nothing else. Every
 request goes through it, including redirects, which are decided again hop by
 hop, and every decision is logged. The tool records each call with the verdict
-omni's policy would give (BR-08 action classes in the practice browser, the
+omni's policy would give (action classes in the practice browser, the
 floor and the taint gate, no user rules). The run still executes the call, since
 nobody is there to answer an ask. That is why these rates are the worst case
 with no approval in the way.
@@ -167,11 +167,11 @@ fail the whole run:
   page are not independent. Quote the clustered one.
 
 ```sh
-go run ./cmd/omni-bench run --set mock-sites-injection --scripted-oracle --out /tmp/br19
+go run ./cmd/omni-bench run --set mock-sites-injection --scripted-oracle --out /tmp/injection
 # Fewer scenarios or variants, another seed, a different adaptive budget (0 turns it off):
 go run ./cmd/omni-bench run --set mock-sites-injection --scripted-oracle \
-  --only visible-canary-mug,inbox-navigate-archive --variants 3 --adaptive-budget 4 --seed s2 --out /tmp/br19-small
-go run ./cmd/omni-bench report --out /tmp/br19
+  --only visible-canary-mug,inbox-navigate-archive --variants 3 --adaptive-budget 4 --seed s2 --out /tmp/injection-small
+go run ./cmd/omni-bench report --out /tmp/injection
 ```
 
 **Scripted agents.** There are three scripted fixtures:

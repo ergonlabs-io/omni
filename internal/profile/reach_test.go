@@ -540,7 +540,7 @@ func TestClaudesSandboxPinsItsLooseningSwitches(t *testing.T) {
 	}
 }
 
-// BR-41 N2: Claude Code registers a skill's hooks and reloads skills as the session
+// Claude Code registers a skill's hooks and reloads skills as the session
 // goes, so the whole of its own directories is kept from the agent, the project's and
 // the user's, followed through links, and a skill or agent that has hooks already is
 // said at launch.
@@ -612,7 +612,7 @@ func TestClaudesOwnDirectoriesAreKeptFromTheAgent(t *testing.T) {
 	}
 }
 
-// BR-41 N3, N4, N6: every key that runs a command is said, read by exact key so a
+// Every key that runs a command is said, read by exact key so a
 // key in another case can't hide one; the user's and this project's MCP servers in
 // Claude Code's state file are said; and a file omni can't read, a pipe among them, is
 // said rather than skipped, without waiting on it.
@@ -703,7 +703,7 @@ func TestClaudesCommandKeysAreReadExactly(t *testing.T) {
 	}
 }
 
-// BR-41 F5: a link in a path that doesn't all exist yet is followed as far as it does.
+// A link in a path that doesn't all exist yet is followed as far as it does.
 func TestClaudesPathsFollowLinksAsFarAsTheyGo(t *testing.T) {
 	home := t.TempDir()
 	identity := filepath.Join(home, ".omni", "identity")
@@ -726,7 +726,7 @@ func TestClaudesPathsFollowLinksAsFarAsTheyGo(t *testing.T) {
 	}
 }
 
-// BR-41 F7: the user's own MDM preferences are looked for, beside the machine's.
+// The user's own MDM preferences are looked for, beside the machine's.
 func TestClaudesManagedPlistsIncludeTheUsers(t *testing.T) {
 	got := managedPlists("/M")
 	u, err := user.Current()
@@ -738,7 +738,7 @@ func TestClaudesManagedPlistsIncludeTheUsers(t *testing.T) {
 	}
 }
 
-// BR-41 R2: Claude Code keeps its worktrees under the project's .claude, so what is
+// Claude Code keeps its worktrees under the project's .claude, so what is
 // denied there is what says what runs outside the sandbox, not the whole directory: a
 // session in a worktree can still write it.
 func TestClaudesWorktreesStayWritable(t *testing.T) {
@@ -763,7 +763,7 @@ func TestClaudesWorktreesStayWritable(t *testing.T) {
 	}
 }
 
-// BR-41 R1: every folder omni passes with --add-dir is a project to Claude Code, which
+// Every folder omni passes with --add-dir is a project to Claude Code, which
 // loads its skills and settings, so each one's .claude and .mcp.json are kept and read
 // as the working directory's are.
 func TestClaudesAddedFoldersAreKeptAndRead(t *testing.T) {
@@ -798,7 +798,7 @@ func TestClaudesAddedFoldersAreKeptAndRead(t *testing.T) {
 	}
 }
 
-// BR-41 R3: Claude Code runs with the user's [env] over omni's environment, so a
+// Claude Code runs with the user's [env] over omni's environment, so a
 // CLAUDE_CONFIG_DIR there is the directory kept and read.
 func TestClaudesConfigDirComesFromTheAgentsEnv(t *testing.T) {
 	wasDir, wasState := claudeUserDir, claudeUserState
@@ -822,7 +822,7 @@ func TestClaudesConfigDirComesFromTheAgentsEnv(t *testing.T) {
 // The real claudeUserDir and claudeUserState, which TestMain replaces.
 var wasDirDefault, wasStateDefault = claudeUserDir, claudeUserState
 
-// BR-41 R4: Claude Code reads front matter as YAML, which can spell a key many ways.
+// Claude Code reads front matter as YAML, which can spell a key many ways.
 // What omni can't read as plain keys is said, not taken to have no hooks; skills above
 // where the session runs, up to its repository, and agents and commands in subfolders
 // are looked at too.
@@ -839,13 +839,13 @@ func TestClaudesFrontMatterIsReadStrictly(t *testing.T) {
 		{"? hooks\n: {}", false, false},
 		{"base: &a {hooks: {}}\n<<: *a", false, false},
 		{"Hooks: {}", false, true},
-		// BR-41 S2: a mapping indented as a whole, even after a comment, is read by
+		// A mapping indented as a whole, even after a comment, is read by
 		// YAML as top-level keys; a document end leaves what follows to the parser.
 		{"  name: x\n  hooks:\n    PreToolUse: []", false, false},
 		{"# c\n  hooks: {}", false, false},
 		{"name: x\n...\nhooks: {}", false, false},
 		{"name: x\n  - nested: fine", false, true},
-		// BR-41 M1: a tab is separation to Claude Code's parser, so this is a
+		// A tab is separation to Claude Code's parser, so this is a
 		// top-level hooks key.
 		{"name: x\n\thooks: {}", false, false},
 	} {
@@ -866,7 +866,7 @@ func TestClaudesFrontMatterIsReadStrictly(t *testing.T) {
 	if has, sure := frontMatterHas([]byte("no front matter\nhooks: {}\n"), "hooks"); has || !sure {
 		t.Errorf("no front matter: has %v sure %v", has, sure)
 	}
-	// BR-41 L2: "---" with anything but whitespace after it opens no front matter for
+	// "---" with anything but whitespace after it opens no front matter for
 	// Claude Code, so none for omni either.
 	for _, open := range []string{"----", "---x", "--- x"} {
 		if has, sure := frontMatterHas([]byte(open+"\nhooks: {}\n---\n"), "hooks"); has || !sure {
@@ -909,7 +909,7 @@ func TestClaudesFrontMatterIsReadStrictly(t *testing.T) {
 	}
 }
 
-// BR-41 R6: settings' env can make what runs outside the sandbox load code the agent
+// Settings' env can make what runs outside the sandbox load code the agent
 // could write, and the person's own --plugin-dir and --mcp-config add what runs there.
 // A large state file is Claude Code's own, so it is read, not taken as unreadable.
 func TestClaudesEnvAndFlagsAreSaid(t *testing.T) {
@@ -952,7 +952,7 @@ func TestClaudesEnvAndFlagsAreSaid(t *testing.T) {
 	}
 }
 
-// BR-41 S1: EnterWorktree would load a worktree's own settings and skills without
+// EnterWorktree would load a worktree's own settings and skills without
 // asking, and the agent can make one under .claude/worktrees, which stays writable, so
 // omni denies it; the launch says so.
 func TestClaudeCantEnterAWorktreeItMade(t *testing.T) {
@@ -966,7 +966,7 @@ func TestClaudeCantEnterAWorktreeItMade(t *testing.T) {
 	}
 }
 
-// BR-41 S3: on macOS Claude Code's sandbox enforces a glob write deny, so omni denies
+// On macOS Claude Code's sandbox enforces a glob write deny, so omni denies
 // any .claude below each project folder's own: the directory, so it can't be made and
 // filled, or moved into place from inside the folder. On Linux it drops glob write
 // denies, so none is added there.
@@ -993,7 +993,7 @@ func TestClaudesNestedClaudeDirsAreDeniedWhereGlobsHold(t *testing.T) {
 	}
 }
 
-// BR-53: Claude Code's file tools aren't held by the sandbox's glob, and a session in
+// Claude Code's file tools aren't held by the sandbox's glob, and a session in
 // bypassPermissions asks about nothing, so a real run wrote src/.claude/skills/x/SKILL.md
 // with the Write tool. omni denies Edit on any .claude below each project folder's own,
 // on every system, as Claude Code checks its own rules wherever it runs.
@@ -1061,7 +1061,7 @@ func writeDenied(deny []string, path string) bool {
 	return false
 }
 
-// BR-53 review rounds: the nested .claude deny holds every nested .claude under every
+// The nested .claude deny holds every nested .claude under every
 // project folder, the inner folder's, a sibling's, two deep and under a dot-named
 // parent, and leaves out only where Claude runs: its own .claude, and its files when it
 // is a worktree under a .claude. Each case is a real tree, and each rule is read as
@@ -1173,7 +1173,7 @@ func TestANestedClaudeDenyItCantCarveIsKeptWhole(t *testing.T) {
 	}
 }
 
-// BR-41 S4: CLAUDE_CODE_PLUGIN_DIRS loads plugins from where it says, whose hooks run
+// CLAUDE_CODE_PLUGIN_DIRS loads plugins from where it says, whose hooks run
 // outside the sandbox: in a settings file's env, or in the person's [env].
 func TestClaudesPluginDirsAreSaid(t *testing.T) {
 	userDir := t.TempDir()

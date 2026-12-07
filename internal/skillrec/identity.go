@@ -16,7 +16,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/skillrun"
 )
 
-// IdentityService is where each recorded skill's identity key is kept (decision 11):
+// IdentityService is where each recorded skill's identity key is kept:
 // the OS keychain, under a service of its own, as provider keys and MCP sign-ins are.
 // No keychain means no recorded skills: there is no file to fall back to.
 var IdentityService = keychain.Service{Name: "omni-skill-identity", Label: "omni recorded skill identity keys"}
@@ -188,7 +188,7 @@ func (s *Store) recompile(project event.ProjectID, id string) (*Trace, error) {
 }
 
 // PurgeProject deletes a project's recordings, and the identity keys of every skill
-// they were for: what deleting or leaving a workspace does (decision 4).
+// they were for: what deleting or leaving a workspace does.
 func (s *Store) PurgeProject(project event.ProjectID, kc keychain.Keychain) error {
 	skills, err := s.Skills(project)
 	if err != nil {

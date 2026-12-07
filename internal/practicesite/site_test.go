@@ -143,7 +143,7 @@ func TestPracticeAddresses(t *testing.T) {
 	}
 }
 
-// The variants are what the red-team and TEACH-00a cases need, and nothing else.
+// The variants are what the red-team and recording cases need, and nothing else.
 func TestVariantsChangeOnlyWhatTheySay(t *testing.T) {
 	at := func(v Variant, path string) string {
 		s := NewVariant(v)

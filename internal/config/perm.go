@@ -10,9 +10,8 @@ import (
 // PermissionWarnings reports the directories under home that are readable
 // or writable by someone other than their owner and should not be, as
 // human-readable lines a caller can print. `omni init` and
-// `omni config check` both surface these — the latter because
-// internal-docs/08-configuration.md lists permissions among the things
-// `config check` is meant to validate.
+// `omni config check` both surface these — the latter because permissions
+// are among the things `config check` is meant to validate.
 //
 // This exists because Init deliberately does not tighten a directory that
 // already existed: an existing home is the user's, and silently chmod-ing

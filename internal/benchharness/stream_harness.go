@@ -15,7 +15,7 @@ import (
 // the daemon at it, and it sends all but the CI peer's calls on to the relay.
 const streamRouterAddr = "127.0.0.1:18090"
 
-// StreamNative is omni's native loop driven by a message stream (L-15): the same
+// StreamNative is omni's native loop driven by a message stream: the same
 // daemon, sandbox and protocol as Native, with the task's stream.json delivered over
 // time instead of one instruction. Arm is today or delegate. Scale runs the stream's
 // clock faster for a scripted run; a real run uses 1.

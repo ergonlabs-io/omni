@@ -505,7 +505,7 @@ func valueOr(v *Value) Value {
 	return *v
 }
 
-// guardSameValue compares values as DOC-01 did: numbers within a relative 1e-9,
+// guardSameValue compares values: numbers within a relative 1e-9,
 // booleans and dates by their numbers, and empty text the same as empty.
 func guardSameValue(a, b Value) bool {
 	na, aNum := asNumber(a)

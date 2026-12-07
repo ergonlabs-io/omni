@@ -12,7 +12,7 @@ import (
 	"unicode"
 )
 
-// An edit names its place by a view's anchor (DOC-05), and the worker turns that
+// An edit names its place by a view's anchor, and the worker turns that
 // into something the engine can find for itself, with the text the worker read
 // there. The engine finds its own place, compares the text, and refuses the edit
 // when the two differ (ANCHOR_MISMATCH), so an edit can't land on a neighbour when
@@ -25,7 +25,7 @@ import (
 // counting only those outside text boxes, and a paragraph in a text box, a
 // header, a footnote or a comment can't be edited by anchor.
 //
-// Where else the two part, and what is done (DOC-12; each has a test in
+// Where else the two part, and what is done (each has a test in
 // anchor_causes_test.go):
 //   - A table cell, and a block content control, is a story of its own. A cell
 //     that only continues the one above (vMerge) isn't one, and the cells after

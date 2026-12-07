@@ -10,7 +10,7 @@ import (
 )
 
 // The browser server doesn't exist yet, so these are the queries it would make, on
-// mock origins. The tool name is what D49 makes it: a call through mcp.
+// mock origins. The tool name is a call through mcp.
 const browserTool = "mcp:browser/act"
 
 func step(class event.ActionClass, tier event.ActionTier, flow event.ActionFlow) Query {

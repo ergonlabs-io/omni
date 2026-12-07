@@ -1,5 +1,5 @@
 #!/bin/sh
-# BR-53 part 4: the real-agent harness (internal/testenv/realagent_test.go) in the
+# The real-agent harness (internal/testenv/realagent_test.go) in the
 # Linux container that make test-linux uses, which has to be built already. It needs
 # Linux arm64 builds of Claude Code and Codex in AGENTS, a folder this doesn't fill:
 #

@@ -250,7 +250,7 @@ func TestLoadUserReadsOnlyServers(t *testing.T) {
 	}
 }
 
-// C1-10 held back the daemon's secrets. A secret written into a file is one too.
+// The daemon's secrets are held back. A secret written into a file is one too.
 func TestConfiguredCredentialsMakeAServerUnusable(t *testing.T) {
 	for _, entry := range []string{
 		`{"url":"https://example.com","headers":{"Authorization":"Bearer abc"}}`,

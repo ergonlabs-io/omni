@@ -403,7 +403,7 @@ func TestAcceptVouchRefusesABundleTheSubjectDidntSign(t *testing.T) {
 	}
 }
 
-// C3-18 L2: a vouch for a device already paired, and still trusted, adds nothing, and
+// A vouch for a device already paired, and still trusted, adds nothing, and
 // accepting it must not rewrite the pin: a vouch naming another device id would leave
 // the device's envelopes refused, and one with no bundle would leave nothing to seal to.
 func TestAVouchForADevicePairedAlreadyChangesNothing(t *testing.T) {

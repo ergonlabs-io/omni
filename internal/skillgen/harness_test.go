@@ -141,7 +141,7 @@ type demoOptions struct {
 	accountName string
 }
 
-// imperfect is TEACH-00a's imperfect demonstration, recorded through the real
+// imperfect is an imperfect demonstration, recorded through the real
 // recorder: it starts at a promo page reached from an email, opens Accounts, chooses
 // the account, opens Holdings, wanders to Activity and back, types a wrong date and
 // shows it, types the right one and shows it again, then marks the total and a cell of
@@ -231,7 +231,7 @@ func imperfect(t *testing.T, o demoOptions) *demo {
 	return &demo{home: home, store: s, id: rec.ID()}
 }
 
-// review records the person's confirmations, the way TEACH-02's review will.
+// review records the person's confirmations, the way a person's review will.
 func (d *demo) review(t *testing.T, rv skillrec.Review) *skillrec.Trace {
 	t.Helper()
 	tr, err := d.store.SetReview(project, d.id, rv)

@@ -22,7 +22,7 @@ import (
 // Service answers `omni doc` for one session's commands: it is the session's
 // tools.Documents. Every path is the session's to reach, by its sandbox's own
 // checks, every document is opened by the sandboxed worker, and what a document
-// shows the model taints the session by where the file came from (D74), marked
+// shows the model taints the session by where the file came from, marked
 // before the reply leaves.
 type Service struct {
 	Client *Client
@@ -229,7 +229,7 @@ var (
 // record.
 var quarantine = []string{"com.apple.quarantine", "user.xdg.origin.url", "user.xdg.referrer.url"}
 
-// markOrigin taints the session for a document from outside (D74), before
+// markOrigin taints the session for a document from outside, before
 // anything of it is shown: a file outside the project, one a browser or a mail
 // client saved, and one the session changed after it had fetched something. A
 // file the person keeps in the project, and one the session made, are clean. A

@@ -15,7 +15,7 @@ func solicited(q Query) Query {
 }
 
 // Through a project link, what a paired device may do is the link's grants, and
-// nothing a rule on the device says can add to them (D37). A rule that denies still
+// nothing a rule on the device says can add to them. A rule that denies still
 // does.
 func TestALinkedMessageGoesByTheLinksGrants(t *testing.T) {
 	broad := "peer priya-mac * allow\npeer key:" + keyA + " * allow\npeer device:* * allow\npeer priya-mac wake allow\n"

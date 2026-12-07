@@ -64,7 +64,7 @@ type Native struct {
 	Sending func(event.SessionMeta) docs.Sending
 	// OCR finds the local OCR model `omni doc look` reads pages with, asked for
 	// each run so that one a person installs is used from a session's next. It
-	// finds none unless native.local_ocr is on (D80), and with it on but none
+	// finds none unless native.local_ocr is on, and with it on but none
 	// ready, says why. Nil means none.
 	OCR func() (docs.LocalOCR, string)
 	// Tesseract finds the tesseract a person installed, that the document
@@ -97,7 +97,7 @@ type Native struct {
 	// Limits and nothing else.
 	Settings func(project event.ProjectID, model string) SessionSettings
 	// Routes is the routes file (routing.Path), read at each spawn so a route a person
-	// adds or removes applies from the next child. Empty routes nothing (L-09).
+	// adds or removes applies from the next child. Empty routes nothing.
 	Routes string
 	// Prices is the price table a route's receipt must have been made with. Nil is
 	// the ledger's own.
@@ -796,7 +796,7 @@ func (n *Native) route(seg routing.Segment, from string) (routing.Decision, bool
 
 // followProject gives a session whose model a setting chooses (its project's, or the
 // daemon's default when it has none of its own) the one the setting names now, until
-// the session's model has answered it: from then on it is pinned (L-09), and a new
+// the session's model has answered it: from then on it is pinned, and a new
 // model is for new sessions.
 func (n *Native) followProject(s api.NativeSession) (api.NativeSession, error) {
 	return n.followProjectWith(n.fields(), s)

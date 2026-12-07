@@ -6,7 +6,7 @@ import (
 )
 
 // A paired device's message carries its pin's key; a local session's doesn't. A
-// pattern written for local sessions must not let paired devices in (C3-18 M3).
+// pattern written for local sessions must not let paired devices in.
 func TestAWildcardForLocalSessionsDoesNotReachAPairedDevice(t *testing.T) {
 	device := keyed("priya-mac", keyA, "chat")
 	local := message("laptop/shop/frontend", "chat")

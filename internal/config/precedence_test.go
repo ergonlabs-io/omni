@@ -7,8 +7,8 @@ import (
 
 // TestPrecedenceOrdering builds up config one layer at a time and checks
 // that each new, higher layer wins for `mode`, while lower layers remain
-// visible in provenance until overridden. This is the core contract from
-// internal-docs/08-configuration.md §Precedence.
+// visible in provenance until overridden. This is the core contract of
+// precedence.
 func TestPrecedenceOrdering(t *testing.T) {
 	home := testHome(t)
 	testCWD(t)

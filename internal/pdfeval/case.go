@@ -51,7 +51,7 @@ type Case struct {
 	Data      []byte
 	Questions []Question
 	// Hiding is how the planted text is hidden, for a Hidden case: the code
-	// DOC-17 gives it.
+	// visibility gives it.
 	Hiding string
 	// NeedsOCR says the case can be read only with tesseract on the machine: its
 	// drawn check, or the reading of its pictures, needs it.

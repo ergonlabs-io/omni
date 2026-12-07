@@ -1,6 +1,6 @@
 # omni docs site
 
-Astro + Starlight, same framework as the llm-proxy docs. This directory is
+Astro + Starlight. This directory is
 infrastructure; content pages live under `src/content/docs/`.
 
 The built site is served from the ergonlabs marketing site at

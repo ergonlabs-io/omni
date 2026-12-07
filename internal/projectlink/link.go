@@ -1,4 +1,4 @@
-// Package projectlink is project links between paired devices (D37). A project is
+// Package projectlink is project links between paired devices. A project is
 // never shared across machines: each side keeps its own, and the two owners make a
 // mutual, signed link between them. What a paired device may do in a project (ask,
 // read, wake) is a grant on the link, never on the device.

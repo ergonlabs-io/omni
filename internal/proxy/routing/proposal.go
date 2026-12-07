@@ -18,9 +18,9 @@ const (
 	// SegmentFork is a child that starts from its parent's context and cache.
 	SegmentFork Segment = "fork"
 	// SegmentWake is a session woken by a peer: it forks and replays the whole
-	// context, so a cheaper model would rebuild the cache and often cost more (D8, D31).
+	// context, so a cheaper model would rebuild the cache and often cost more.
 	SegmentWake Segment = "wake"
-	// SegmentCompaction stays on the session's model while the cache is warm (D21).
+	// SegmentCompaction stays on the session's model while the cache is warm.
 	SegmentCompaction Segment = "compaction"
 	// SegmentMain is a session's own thread, whose model is pinned for its life.
 	SegmentMain Segment = "main"
@@ -59,7 +59,7 @@ type Policy struct {
 	// PriceVersion is the price table now in use. A receipt priced against another
 	// can't say what routing saves today. Empty doesn't compare.
 	PriceVersion string
-	// MinPairs is how many paired runs a receipt needs: L-08's own minimum.
+	// MinPairs is how many paired runs a receipt needs: replay-as-eval's own minimum.
 	MinPairs int
 }
 

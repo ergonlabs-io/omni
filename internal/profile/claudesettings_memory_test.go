@@ -12,7 +12,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
-// BR-52 S8: subagents write a project's agent-memory and agent-memory-local with the file
+// Subagents write a project's agent-memory and agent-memory-local with the file
 // tools, and they are notes read into a prompt, so those are not denied. The user's own
 // agent-memory and CLAUDE.md are, as every project's sessions load them, and launch.json is
 // (commands the preview flow runs outside the sandbox): a known cost. Every name that is
@@ -66,7 +66,7 @@ func TestClaudesDeniedNamesAreSpelledOut(t *testing.T) {
 	}
 }
 
-// BR-52 S7: the shape Claude Code's sandbox gives a Linux command, which is bubblewrap
+// The shape Claude Code's sandbox gives a Linux command, which is bubblewrap
 // with the root read-only, each ancestor of a deny path pinned, the folder bound
 // writable over the pins, and each deny path bound read-only (an existing one over
 // itself, one that isn't there as an empty file) last. .claude itself is not denied, only

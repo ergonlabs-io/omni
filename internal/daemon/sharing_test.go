@@ -114,7 +114,7 @@ closed:
 	if err := owner.Call(ctx, "project.config.set", set, nil); err != nil {
 		t.Fatal(err)
 	}
-	// C3-19 added session.manage, deliberately: a pin's grants are a ceiling over
+	// session.manage is here deliberately: a pin's grants are a ceiling over
 	// what sharing gives the device, and control needs it. Anything more is a change
 	// to review.
 	if !slices.Equal(api.RemoteGrantable, []string{"approval.decide", "session.observe", "session.prompt", "session.manage"}) {

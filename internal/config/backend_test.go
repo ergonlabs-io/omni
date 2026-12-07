@@ -225,9 +225,8 @@ backend = "openrouterr"
 	}
 }
 
-// TestAPIStyleMismatchRejected is the routing-not-translation rule from
-// internal-docs/04-interception.md: omni must never forward an Anthropic
-// body to an OpenAI-shaped URL and hope.
+// TestAPIStyleMismatchRejected is the routing-not-translation rule: omni must
+// never forward an Anthropic body to an OpenAI-shaped URL and hope.
 func TestAPIStyleMismatchRejected(t *testing.T) {
 	e := loadWithGlobal(t, `
 [backends.local]

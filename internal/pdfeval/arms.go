@@ -27,8 +27,8 @@ const (
 	// ArmDoc: omni's plain PDF read: PDFium's text, in its own order, no layout,
 	// no labels, no drawn check, no scanned-page handling.
 	ArmDoc Arm = "doc"
-	// ArmFull: omni doc read with DOC-17's labels, DOC-18's drawn check,
-	// DOC-19's layout, and DOC-20's omni doc look for pages with no text to trust.
+	// ArmFull: omni doc read with visibility labels, the drawn check,
+	// layout, and omni doc look for pages with no text to trust.
 	ArmFull Arm = "full"
 )
 

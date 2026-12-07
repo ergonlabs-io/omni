@@ -1,6 +1,6 @@
 # The browser driver bundle
 
-The browser server (BR-06) runs on Node and the `playwright-core` library. Both
+The browser server runs on Node and the `playwright-core` library. Both
 come from this folder's pins, never from npm at run time. This file is for whoever
 changes a pin, including in a hurry for a security fix.
 
@@ -154,7 +154,7 @@ the same way.
   provenance, so the pinned signature, hashes and cooldown carry the weight.
 - A process of the same user outside any sandbox can change the bundle between a
   launch's check and Node opening a file. That's the limit package firstparty states.
-- `system_chrome` is a judgment, not a measurement. BR-04 tested only major 156.
+- `system_chrome` is a judgment, not a measurement. Only major 156 has been tested.
   Chrome ships a major about every four weeks, and Playwright follows. The range
   allows one major behind the tested one and two ahead, to cover automatic updates
   between releases of omni. Outside it, the browser server should use the fallback.

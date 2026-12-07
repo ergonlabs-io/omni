@@ -62,7 +62,7 @@ type WriterInfo struct {
 	// check a secret, so the secret itself is never on this socket.
 	BridgeKey string `json:"bridgeKey,omitempty"`
 	// BrowserKey is the same for omni's browser, and empty unless the person turned it
-	// on as they launched this session (BR-33). It is this process's word, as BridgeKey
+	// on as they launched this session. It is this process's word, as BridgeKey
 	// is: nothing in the session's log or record can set it.
 	BrowserKey string `json:"browserKey,omitempty"`
 }

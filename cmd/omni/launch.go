@@ -38,7 +38,7 @@ import (
 // launch starts the proxy, then runs the agent in a PTY with its API traffic
 // redirected through it. Everything that can fail is validated by the caller
 // before we get here — failing after the child has started is much worse than
-// failing in 5ms (internal-docs/09-cli-design.md §9).
+// failing in 5ms.
 //
 // h is nil for a terminal. A session a client started has one, and runs the agent in
 // its headless mode instead of a PTY, on the same proxy and log.
@@ -57,7 +57,7 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 
 	// Routing is resolved before the proxy binds, so a bad backend or a
 	// missing credential fails in milliseconds rather than after the child
-	// is on screen (internal-docs/09-cli-design.md §9).
+	// is on screen.
 	router, err := resolveRouter(eff, p)
 	if err != nil {
 		errorf("%v", err)
@@ -109,9 +109,9 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	// traffic at all. With it off the session is a log holding nothing of the
 	// traffic.
 	//
-	// Failing to record must never become the user's outage
-	// (internal-docs/05-constraints.md §5), so a recorder that cannot be
-	// created downgrades to no recording rather than aborting the session.
+	// Failing to record must never become the user's outage, so a recorder
+	// that cannot be created downgrades to no recording rather than aborting
+	// the session.
 	var rec *record.Recorder
 	var reach *bridgeLaunch
 	defer func() { reach.close() }()
@@ -210,7 +210,7 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		}()
 	}
 
-	// A terminal session tells its owner when a message waits for it (D23), and
+	// A terminal session tells its owner when a message waits for it, and
 	// reminds the agent as well if a person opted in.
 	var idle *idleDelivery
 	if h == nil {
@@ -606,7 +606,6 @@ func printCredentialSources(out io.Writer, eff *config.Effective, rules []config
 }
 
 // dryRun prints what would happen without launching anything.
-// See internal-docs/09-cli-design.md §6.
 func dryRun(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath string, routing codexRouting) int {
 	out := os.Stdout // requested output, not a diagnostic
 	fmt.Fprintf(out, "would launch: %s\n", binPath)

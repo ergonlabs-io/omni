@@ -291,7 +291,7 @@ func who(peer Peer) string {
 	return "session " + peer.Name
 }
 
-// authorize puts a message to the same engine as a tool call (D9). An urgent one
+// authorize puts a message to the same engine as a tool call. An urgent one
 // asks for something more than being sent, so that gets a say of its own.
 func authorize(ctx context.Context, call tools.Call, in MessageInput, peer Peer, env tools.Env) error {
 	subject := event.Subject{Type: policy.SubjectMessage, Tool: "message", Command: string(call.Input)}

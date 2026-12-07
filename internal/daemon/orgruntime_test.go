@@ -55,7 +55,7 @@ func orgMkdirs(t *testing.T, dirs ...string) {
 	}
 }
 
-// H1: the org's writable allow-list and read_only rules bind the folders a session is
+// The org's writable allow-list and read_only rules bind the folders a session is
 // planned with, whatever the project's settings say.
 func TestOrgBindsTheFoldersASessionGets(t *testing.T) {
 	s, p, dir := projectWith(t, "", "")
@@ -103,7 +103,7 @@ func TestOrgBindsTheFoldersASessionGets(t *testing.T) {
 	}
 }
 
-// H1: a grant can't write where the org doesn't allow, however the path is spelled.
+// A grant can't write where the org doesn't allow, however the path is spelled.
 func TestOrgBindsAFolderGrant(t *testing.T) {
 	s, p, dir := projectWith(t, "", "")
 	root := folder(t)
@@ -126,7 +126,7 @@ func TestOrgBindsAFolderGrant(t *testing.T) {
 	}
 }
 
-// H1 and M4: what each command reaches is held to the org's policy as it is when the
+// What each command reaches is held to the org's policy as it is when the
 // command starts, whatever the session's record and its grants say.
 func TestOrgBindsWhatACommandReaches(t *testing.T) {
 	root := folder(t)
@@ -155,7 +155,7 @@ func TestOrgBindsWhatACommandReaches(t *testing.T) {
 	}
 }
 
-// M4: with the network off, and with a writable allow-list, no one can say yes to a
+// With the network off, and with a writable allow-list, no one can say yes to a
 // command that asks to widen its sandbox past them.
 func TestOrgDeniesEscalations(t *testing.T) {
 	bash := func(esc event.Escalation) policy.Query {
@@ -189,7 +189,7 @@ func TestOrgDeniesEscalations(t *testing.T) {
 	}
 }
 
-// H2: the org's bridge setting is the answer, and with the bridge kept off nothing
+// The org's bridge setting is the answer, and with the bridge kept off nothing
 // turns it on.
 func TestOrgKeepsTheBridgeOff(t *testing.T) {
 	s, p, dir := projectWith(t, "", "bridge = true\n")
@@ -210,7 +210,7 @@ func TestOrgKeepsTheBridgeOff(t *testing.T) {
 	}
 }
 
-// H3 and M3: the model API a session is given goes by the org's allow-lists, for the
+// The model API a session is given goes by the org's allow-lists, for the
 // model and the host its requests go to, and the org's no to real credentials holds
 // for a key a person added to omni.
 func TestOrgBindsTheModelASessionGets(t *testing.T) {
@@ -261,7 +261,7 @@ func TestOrgBindsTheModelASessionGets(t *testing.T) {
 	}
 }
 
-// M4: Models answers session.grantNetwork for the org.
+// Models answers session.grantNetwork for the org.
 func TestModelsSayWhetherTheNetworkIsAllowed(t *testing.T) {
 	m := modelsIn(t, "")
 	m.org = orgFiles(t, "org = \"acme\"\nversion = 1\n[set]\n\"sandbox.network\" = false\n")
@@ -274,7 +274,7 @@ func TestModelsSayWhetherTheNetworkIsAllowed(t *testing.T) {
 	}
 }
 
-// H1: a child's worktree is held to the org's policy as it is now, even for a folder
+// A child's worktree is held to the org's policy as it is now, even for a folder
 // its parent was given before the policy said otherwise.
 func TestOrgBindsAChildsWorktree(t *testing.T) {
 	repo, other := gitRepo(t), folder(t)

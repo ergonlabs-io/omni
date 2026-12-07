@@ -106,7 +106,7 @@ export type WatchHandlers = {
   onResync?: () => void
 }
 
-// A browser pane's handlers (BR-31). A frame is a capture: draw it, keep nothing.
+// A browser pane's handlers. A frame is a capture: draw it, keep nothing.
 export type BrowserHandlers = {
   onState?: (state: BrowserState) => void
   onFrame?: (frame: BrowserFrameParams) => void

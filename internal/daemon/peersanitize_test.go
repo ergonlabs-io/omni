@@ -15,7 +15,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/loop"
 )
 
-// Inbound sanitization (C3-09): what a session on another device wrote is kept and
+// Inbound sanitization: what a session on another device wrote is kept and
 // shown as quoted data, with nothing hidden in it, within this daemon's size limit,
 // and with the daemon's own statement of what policy allows beside it.
 

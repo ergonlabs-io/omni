@@ -12,7 +12,7 @@ import (
 
 // Hook is the Codex hook command: it passes the call on stdin to the gate at url and
 // writes the answer for Codex to stdout. Codex lets a tool run on anything but a deny
-// it can read, including a hook that times out or fails (SP-03), so this turns every
+// it can read, including a hook that times out or fails, so this turns every
 // outcome that isn't the gate's own allow into a deny, and does so by deadline, ahead
 // of the hook's timeout.
 //

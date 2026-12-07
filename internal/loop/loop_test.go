@@ -1598,7 +1598,7 @@ func TestPrepareOnlyFreezesOnce(t *testing.T) {
 	}
 }
 
-// L-09: once a session's model has answered, nothing can move the session to another
+// Once a session's model has answered, nothing can move the session to another
 // one: not a setting, not a route. The attempt is refused before anything is written
 // or sent, and the session is still there, on its model, for the next run.
 func TestTheMainThreadNeverSwitchesModel(t *testing.T) {

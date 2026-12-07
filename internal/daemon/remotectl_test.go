@@ -666,8 +666,8 @@ func TestAPauseCutsOffRemoteControl(t *testing.T) {
 	}
 }
 
-// D47 holds over the relay: a remote client has no terminal on this device, so it
-// gets no approval token, and its yes to a tainted session's approval is refused.
+// The terminal rule holds over the relay: a remote client has no terminal
+// on this device, so it gets no approval token, and its yes to a tainted session's approval is refused.
 // Its no still counts.
 func TestARemoteYesToATaintedSessionNeedsATerminalHere(t *testing.T) {
 	p := newControlPair(t, "", func(body string) replaybackend.Exchange {

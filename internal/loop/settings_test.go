@@ -140,7 +140,7 @@ func TestSubagentModelIsForAChildNothingNames(t *testing.T) {
 	}
 }
 
-// L-09: a route moves only a fresh child that would have run on the session's own
+// A route moves only a fresh child that would have run on the session's own
 // model. A fork, a browser child, and a model a person or the call chose stay as they
 // were, and the route isn't even asked about them.
 func TestARouteMovesOnlyAFreshChild(t *testing.T) {

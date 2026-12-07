@@ -19,7 +19,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
-// The two arms of L-15. They differ only in the workspace's AGENTS.md: the product's
+// The two arms of a stream run. They differ only in the workspace's AGENTS.md: the product's
 // system prompt, tools and policy are the same in both.
 const (
 	// ArmToday is omni as it ships.

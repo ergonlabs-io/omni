@@ -72,7 +72,7 @@ func TestPlainToolOutput(t *testing.T) {
 	}
 }
 
-// F14: a file read reaches the model as it is, not escaped inside a JSON string.
+// A file read reaches the model as it is, not escaped inside a JSON string.
 func TestReadResultsAreNotEscaped(t *testing.T) {
 	var file strings.Builder
 	for i := 1; i <= 50; i++ {
@@ -157,7 +157,7 @@ func toolResultText(t *testing.T, family string, body []byte) string {
 	return text
 }
 
-// F15: what the model can't use stays in the log.
+// What the model can't use stays in the log.
 func TestUnusedFieldsStayInTheLog(t *testing.T) {
 	c := newConversation(t, provider.FamilyOpenAI)
 	c.user("u", "go")

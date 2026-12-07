@@ -28,7 +28,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/replaybackend"
 )
 
-// Project links (C3-17) between two daemons paired through a relay, the whole way:
+// Project links between two daemons paired through a relay, the whole way:
 // the person's peer.link* calls, signed statements through the relay and the peer
 // inbox, and sessions' messages through the link, checked on both sides.
 
@@ -504,7 +504,7 @@ func TestALinkedProjectIsReachedOnlyThroughALink(t *testing.T) {
 // being one person's: a rule for all of the person's own devices doesn't reach a
 // linked project, and the link does.
 func TestOnePersonsDevicesLinkTheSameWay(t *testing.T) {
-	p := newLinkPair(t, "vignesh-laptop", "vignesh-phone", "peer device:* * allow\n", "peer device:* * allow\n")
+	p := newLinkPair(t, "alex-laptop", "alex-phone", "peer device:* * allow\n", "peer device:* * allow\n")
 	backProject, err := p.back.project(t, p.backPrj)
 	if err != nil {
 		t.Fatal(err)
@@ -513,14 +513,14 @@ func TestOnePersonsDevicesLinkTheSameWay(t *testing.T) {
 	p.craft(t, inbox.Remote{From: inbox.RemoteSession{Session: "x"}, To: inbox.RemoteSession{Project: backProject.Name, Session: "backend"},
 		Envelope: inbox.New("own-device", "hello", inbox.Metadata{Type: inbox.Chat})})
 	p.waitRefused(t, api.RemoteNoLink, 1)
-	if _, call := p.send(t, p.front, p.frontDir, "vignesh-phone/orders-api/backend", "chat"); call.Status != event.ToolCompleted {
+	if _, call := p.send(t, p.front, p.frontDir, "alex-phone/orders-api/backend", "chat"); call.Status != event.ToolCompleted {
 		t.Fatalf("%s %s", call.Status, call.RawOutput)
 	}
 	got := p.back.waitFor(t, p.backend, peerMessageOfType("chat"))
-	if m := peerMessagesOn(got); len(m) != 1 || !strings.HasPrefix(m[0].From, "vignesh-laptop/storefront/") {
+	if m := peerMessagesOn(got); len(m) != 1 || !strings.HasPrefix(m[0].From, "alex-laptop/storefront/") {
 		t.Fatalf("%+v", m)
 	}
-	if l := p.back.links(t); len(l) != 1 || l[0].ID != id || l[0].Peer != "vignesh-laptop" {
+	if l := p.back.links(t); len(l) != 1 || l[0].ID != id || l[0].Peer != "alex-laptop" {
 		t.Fatalf("%+v", l)
 	}
 }

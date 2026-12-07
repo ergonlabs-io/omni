@@ -252,7 +252,7 @@ func (r *rig) bind(p *Plan, id string) *Plan {
 	return p
 }
 
-// portfolioPlan is the hand-written plan TEACH-00a's P1 was: every contract on.
+// portfolioPlan is a hand-written plan with every contract on.
 func portfolioPlan() *Plan {
 	return &Plan{
 		IRSchema: 1, Name: "read-portfolio",

@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// D77: old sessions go after 90 days unless a person says otherwise.
+// Old sessions go after 90 days unless a person says otherwise.
 func TestRetentionDefaultsToNinetyDays(t *testing.T) {
 	e := budgetFile(t, "")
 	if e.SessionsRetentionDays.V != 90 || e.SessionsRetentionDays.Source != builtinSource {
@@ -44,7 +44,7 @@ func TestRetentionTakesZeroAndRefusesLess(t *testing.T) {
 	}
 }
 
-// A browser's captures go after a week unless a person says otherwise (D46).
+// A browser's captures go after a week unless a person says otherwise.
 func TestCaptureRetentionDefaultsToAWeek(t *testing.T) {
 	e := budgetFile(t, "")
 	if e.SessionsCaptureRetentionDays.V != 7 || e.SessionsCaptureRetentionDays.Source != builtinSource {

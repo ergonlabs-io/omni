@@ -27,7 +27,7 @@ import (
 // These are mcp_script's _browser, on the fake browser's fixture pages: the daemon's
 // side of every step is the real one, and the runner is real Node in omni's sandbox.
 // There is no Chrome and no network. Node is the one on PATH, standing in for the
-// pinned runtime, which these skip without. They began as the browser_script spike's.
+// pinned runtime, which these skip without.
 
 // scriptNode is a Node to run the runner on, and what it needs to read to start.
 func scriptNode(t *testing.T) (string, []string) {

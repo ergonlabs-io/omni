@@ -14,7 +14,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/docs/docwire"
 )
 
-// D74: omni doc read taints the session by where the document came from, before
+// omni doc read taints the session by where the document came from, before
 // any of its text is shown. A download or an email attachment, a file the session
 // fetched itself and a file outside the project taint; a file the person keeps in
 // the project and one the session made don't. None of these needs the engine:

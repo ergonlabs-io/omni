@@ -176,7 +176,7 @@ func TestCodexDoesntReplaceAPersonsInstructions(t *testing.T) {
 	}
 }
 
-// BR-33. The bridge and omni's browser go in together, in one set of flags: each
+// The bridge and omni's browser go in together, in one set of flags: each
 // flag once, as a flag given twice may keep only its last value, and the person's
 // own --append-system-prompt still wins.
 func TestClaudeAddsTwoServersInOneSetOfFlags(t *testing.T) {

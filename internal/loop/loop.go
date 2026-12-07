@@ -294,7 +294,7 @@ type Config struct {
 	// model. Empty means the session's own.
 	SubagentModel string
 	// Route says where a segment of this session's work that would run on from goes
-	// instead (L-09), and why any route for it was refused. It is asked only for a fresh
+	// instead, and why any route for it was refused. It is asked only for a fresh
 	// child that would run on the session's own model: never for the session itself,
 	// a fork, a wake or a compaction. Nil routes nothing.
 	Route func(seg routing.Segment, from string) (routing.Decision, bool, []error)

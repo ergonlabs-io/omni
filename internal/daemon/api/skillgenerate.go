@@ -9,7 +9,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
-// Generating a skill from a recording (TEACH-04): omni skill generate asks what the
+// Generating a skill from a recording: omni skill generate asks what the
 // person confirms of what code proposed (mistakes, where to start, how typed values
 // are filled, the account, the masked pictures), then has the daemon make the pending
 // version. Both are a person's, with the token only a client at a terminal of its own

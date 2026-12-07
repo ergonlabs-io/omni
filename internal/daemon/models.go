@@ -374,7 +374,7 @@ func (m Models) Provider(meta event.SessionMeta) (provider.Provider, Reach, erro
 // Sending says where pictures of a document's pages would go from a session on
 // meta's model, and whether they may: only a model on a real provider credential
 // reads them, as one only a hold lifts. A model that needs none, on a loopback
-// backend, is a stand-in, and nothing is sent to it (D40, D62, D78).
+// backend, is a stand-in, and nothing is sent to it.
 func (m Models) Sending(meta event.SessionMeta) docs.Sending {
 	if meta.Model == "" {
 		return docs.Sending{Hold: "this session has no model"}
@@ -482,13 +482,13 @@ func (m Models) FirstParty() []string {
 }
 
 // LocalOCR says whether a person turned on native.local_ocr, letting omni doc look
-// use an OCR model installed on this machine (D80). A config that can't be read says no.
+// use an OCR model installed on this machine. A config that can't be read says no.
 func (m Models) LocalOCR() bool {
 	eff, err := m.load()
 	return err == nil && eff.NativeLocalOCR.V
 }
 
-// RecordedSkills says whether a person turned on native.recorded_skills (TEACH-01). A
+// RecordedSkills says whether a person turned on native.recorded_skills. A
 // config that can't be read says no.
 func (m Models) RecordedSkills() bool {
 	eff, err := m.load()
@@ -503,7 +503,7 @@ func (m Models) MCPScript() bool {
 }
 
 // LocalOCRGPU says whether a person let the local OCR model use the GPU
-// (native.local_ocr_gpu, D80's amendment). A config that can't be read says no.
+// (native.local_ocr_gpu). A config that can't be read says no.
 func (m Models) LocalOCRGPU() bool {
 	eff, err := m.load()
 	return err == nil && eff.NativeLocalOCRGPU.V

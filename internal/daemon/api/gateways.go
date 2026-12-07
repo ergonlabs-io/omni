@@ -97,8 +97,7 @@ type Destination struct {
 type GatewaySaveParams struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
-	// APIStyle is the gateway's default. Models will be able to override it: see D63
-	// and C1-75, which adds to this and changes nothing here.
+	// APIStyle is the gateway's default.
 	APIStyle string `json:"apiStyle"`
 	// AuthScheme is how an Anthropic-style gateway wants its key: "x-api-key", the
 	// default, or "bearer".

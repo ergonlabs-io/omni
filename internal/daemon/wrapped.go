@@ -21,7 +21,7 @@ type WrappedPlan struct {
 	// Bridge says a person has turned the bridge on for this project. It has no say
 	// without the gate.
 	Bridge bool
-	// Nudge says a person has turned nudging on for this project (D23).
+	// Nudge says a person has turned nudging on for this project.
 	Nudge bool
 	// BridgeOff says the organization's policy keeps the bridge off, or that there is
 	// no policy this enrolled device can trust: then nothing turns it on, --bridge

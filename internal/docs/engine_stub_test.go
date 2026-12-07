@@ -12,8 +12,8 @@ import (
 )
 
 // These tests run engine.mjs under Node against a stand-in for
-// @betteroffice/agents that cuts text and pages the way the real package does
-// (DOC-35): DOCX list text at 120 characters and read at 4,000, PPTX shape text
+// @betteroffice/agents that cuts text and pages the way the real package does:
+// DOCX list text at 120 characters and read at 4,000, PPTX shape text
 // at 160 and ten shapes a slide, XLSX cells at 400, XLSX outline pages of a few
 // sheets, and a PPTX find_replace that reports applied when nothing matched. They
 // need Node, not the built engine, and skip without it.

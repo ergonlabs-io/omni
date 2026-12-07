@@ -36,7 +36,7 @@ func TestADeviceNameIsPersonDevice(t *testing.T) {
 			t.Errorf("%q passed", name)
 		}
 	}
-	for _, name := range []string{"priya-mac", "vignesh-laptop", "a-b-c", "ops2-box1"} {
+	for _, name := range []string{"priya-mac", "alex-laptop", "a-b-c", "ops2-box1"} {
 		if err := CheckDeviceName(name); err != nil {
 			t.Errorf("%q: %v", name, err)
 		}

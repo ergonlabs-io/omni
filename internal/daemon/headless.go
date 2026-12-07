@@ -30,9 +30,9 @@ const HeadlessReady = "omni-headless: ready"
 // call or waits on a person.
 const headlessWait = 30 * time.Second
 
-// Headless starts Claude Code and Codex sessions for clients (D67). The daemon starts
+// Headless starts Claude Code and Codex sessions for clients. The daemon starts
 // a launch process for each, the same `omni` a terminal runs, and that process is
-// the session's single writer, as D30 has it: it runs the proxy, records, serves the
+// the session's single writer: it runs the proxy, records, serves the
 // writer socket, and runs the agent in its own headless mode, taking what a client
 // sends from the log. The daemon only starts it and waits for it to be ready. It
 // never runs a login: an agent that isn't linked and signed in isn't started, and the
@@ -158,7 +158,7 @@ func (h *Headless) Close() { h.wg.Wait() }
 
 // launchable says why an agent can't be started for a client, if it can't. Each
 // reason says what a person does about it, in their own terminal, because omni runs
-// no logins (C0-34).
+// no logins.
 func launchable(a api.AgentStatus) error {
 	label := a.Label
 	if label == "" {

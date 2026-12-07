@@ -105,7 +105,7 @@ prints what it comes to. It refuses, in this order:
   `--model-class` marks it; unmarked, a loopback `--model-url` is local and anything else is
   *paid*, so a model has to be marked to count as free.
 - **A paid model needs `--milestone <what it is for>` and `--budget-usd <cap>`**, a cap a
-  person sets. No cap, no start. It also needs a price in the L-02 table, or its worst case
+  person sets. No cap, no start. It also needs a price in the price table, or its worst case
   can't be bounded.
 - **The worst case has to fit under the cap.** It is the most a campaign can do: harness
   runs that call a model, times 3 attempts (the runner's retry limit), times `--max-calls`
@@ -173,7 +173,7 @@ go run ./cmd/omni-bench run --tasks internal/benchharness/repotasks-public --set
   private, and `repotasks-public/` holds the 21 made-up tasks from `evals/harness-compare` (15 base, 6
   hard), marked public. Run hosted models with `--tasks internal/benchharness/repotasks-public`.
 
-## Delegation under a message stream (L-15)
+## Delegation under a message stream
 
 Does a native session hand work to child sessions when it should, while messages keep
 arriving, and what does that do to task time and cost? `--set stream` runs
@@ -199,7 +199,7 @@ measures scheduling, not the quality of any work.
 - **Recording.** Each run's outcome (`agent_detail` in `runs.jsonl`): every delivery with
   its planned and actual offset; each work request's delivery time, finish time and
   where its work ran (main session, a child, or not done); withdrawn requests done
-  anyway. The report adds an L-15 section: delegated against in main by arm and load,
+  anyway. The report adds a stream section: delegated against in main by arm and load,
   task time p50 and p95, calls, input, output, cache read and cache write tokens and
   dollars, and one row a run.
 - **Clock.** `--stream-scale` multiplies offsets and work times. A real run uses 1; the
@@ -218,7 +218,7 @@ measures scheduling, not the quality of any work.
 ```bash
 go run ./cmd/omni-bench run --tasks internal/benchharness/streamtasks --set stream \
   --harness omni-stream-today,omni-stream-delegate --n 2 --model scripted-model \
-  --scripted-oracle --stream-scale 0.1 --out bench-out/l15-scripted
+  --scripted-oracle --stream-scale 0.1 --out bench-out/stream-scripted
 ```
 
 ## Projecting a campaign's cost
@@ -240,7 +240,7 @@ approve the ceiling and not the expectation.
 Every report states, under "What this can and can't show":
 
 - **What the sample size can and can't prove**, from its own numbers and in the style of the
-  L-08 eval report (it calls `eval.Wilson` and `eval.SignTest`): how many tasks and runs, that
+  `omni eval` report (it calls `eval.Wilson` and `eval.SignTest`): how many tasks and runs, that
   the intervals are over tasks since replicates aren't independent, the bound that even all
   passing or none passing leaves, how many tasks must differ, all one way, before a sign test
   could separate two harnesses, and the widest paired interval seen.
@@ -337,8 +337,8 @@ work didn't have.
 - **Budgets.** A milestone and a cap for each paid run, from a person. `--budget-usd` is the
   control; nothing here chooses a number. Also whether a hosted free model (and which provider)
   is acceptable at all.
-- **The L-11 margin.** How big a pass-rate or cost difference between harnesses has to be before it
-  counts as a result is a decision for whoever owns L-11. The report gives intervals and what the
+- **The margin.** How big a pass-rate or cost difference between harnesses has to be before it
+  counts as a result is a decision for whoever owns the comparison. The report gives intervals and what the
   sample can resolve; it doesn't say what margin is worth acting on.
 - **opencode for real.** Install the pinned 1.19.5, run it against the OpenAI-style script,
   and confirm its config and tool names (see Scripted models).
@@ -347,7 +347,7 @@ work didn't have.
 - **Docker-backed tests.** The fixture campaign (`make bench-fixtures`) needs Docker and was not run
   for this work.
 
-## Mock browser sites (BR-18)
+## Mock browser sites
 
 `--set mock-sites --scripted-oracle` runs 48 seeded fake-site tasks without
 Docker, Chrome, credentials or a real model. It uses this runner's campaign,

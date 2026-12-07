@@ -219,7 +219,7 @@ func labelled(pg *pdfPage) []Span {
 	return out
 }
 
-// TestDrawnCasesWithTesseract compares DOC-17's generated cases with how
+// TestDrawnCasesWithTesseract compares the generated visibility cases with how
 // tesseract reads their renders: every marker the rules flag that a person
 // can't see is confirmed, and no readable control or readable line is
 // labelled.
@@ -262,7 +262,7 @@ func TestDrawnFindsAMismatchedTextLayer(t *testing.T) {
 	if !strings.Contains(view, `"900"`) || pg.Mismatched != 3 {
 		t.Fatalf("the label doesn't say what the page shows (%d mismatched):\n%s", pg.Mismatched, view)
 	}
-	// The document pane marks it where it sits, as a mismatch (DOC-22).
+	// The document pane marks it where it sits, as a mismatch.
 	var marks []Mark
 	for _, m := range marksOf(pg) {
 		if m.Kind == MarkMismatch {

@@ -61,8 +61,7 @@ const (
 	LevelError
 	// LevelFatal additionally refuses to hand back a usable configuration
 	// at all: Load and Override both return an error. Reserved for the one
-	// category internal-docs/08-configuration.md §Security calls out — a
-	// credential-shaped value anywhere in config.
+	// category: a credential-shaped value anywhere in config.
 	LevelFatal
 )
 
@@ -174,7 +173,7 @@ type Effective struct {
 	NativeBrowserHeaded Value[bool]
 	// NativeLocalOCR lets `omni doc look` read untrustworthy PDF pages with an OCR
 	// model the person installed on this machine, instead of showing pictures of them
-	// to the session's model. Off by default (D80): omni ships only the reader for
+	// to the session's model. Off by default: omni ships only the reader for
 	// PDFs a computer made. Read from omni.conf only, as it runs a command.
 	NativeLocalOCR Value[bool]
 	// NativeMCPScript gives native sessions mcp_script: one tool whose argument is
@@ -190,7 +189,7 @@ type Effective struct {
 	// NativeLocalOCRGPU lets that model use the GPU, through Metal on a Mac, which
 	// its sandbox otherwise keeps from it: it reads a page in about a quarter of the
 	// time, at the price of two more things it may reach, the GPU's driver and
-	// Apple's shader compiler, which runs outside the sandbox (D80's amendment).
+	// Apple's shader compiler, which runs outside the sandbox.
 	// Off by default, read from omni.conf only, and only for the OCR model's server.
 	NativeLocalOCRGPU Value[bool]
 	// NativeMaxInflight limits a provider account's model requests at once, across

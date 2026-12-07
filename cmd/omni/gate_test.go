@@ -101,7 +101,7 @@ func TestClaudeWithTheBridgeIsGated(t *testing.T) {
 	if got := hookCall(t, url, "Bash", `{"command":"ls"}`); got != "{}" {
 		t.Fatalf("a clean session's command: %s", got)
 	}
-	// BR-21: a vendor's browser and computer use are off, clean or not, and the refusal
+	// A vendor's browser and computer use are off, clean or not, and the refusal
 	// doesn't taint the session.
 	for _, tool := range []string{"mcp__claude-in-chrome__navigate", "mcp__computer-use__screenshot"} {
 		if got := hookCall(t, url, tool, `{}`); !denied(got) || !strings.Contains(got, "browser and computer-use tools are off") {

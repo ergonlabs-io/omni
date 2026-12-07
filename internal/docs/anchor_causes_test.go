@@ -13,7 +13,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/docs/docwire"
 )
 
-// DOC-12: each way the view's paragraph numbering and the engine's can part.
+// Each way the view's paragraph numbering and the engine's can part.
 // Every case is a synthetic body; every paragraph that carries a token like
 // Tk07 is edited by its anchor, against the real engine in the real sandbox. An
 // edit must either land at exactly that anchor and nowhere else, or be refused

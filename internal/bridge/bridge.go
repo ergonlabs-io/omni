@@ -22,7 +22,7 @@
 // or a sandbox stops that.
 //
 // The bridge is off until a person turns it on for a session or a project, and a launch
-// with it on is checked before anything starts (D25, D32): see [Gate].
+// with it on is checked before anything starts: see [Gate].
 package bridge
 
 import "errors"

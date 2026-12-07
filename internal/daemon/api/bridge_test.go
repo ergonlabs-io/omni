@@ -670,7 +670,7 @@ func TestTheGateHoldsEverywhere(t *testing.T) {
 	}
 }
 
-// A server asks the bridge's own gate, which safe launch opened (C2-08).
+// A server asks the bridge's own gate, which safe launch opened.
 func TestAServerAsksTheBridgesGate(t *testing.T) {
 	h := newHarness(t)
 	if err := h.srv.bridgeGate(); err != nil {

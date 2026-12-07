@@ -28,7 +28,7 @@ import (
 // friends are no longer turned into signals by the *outer* tty at all; they
 // pass through as raw bytes over the PTY and it is the child's own PTY slave
 // (in whatever line-discipline mode the child chooses) that turns them into
-// signals for the child. See internal-docs/05-constraints.md §4.
+// signals for the child.
 var forwardedSignals = []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT}
 
 // Run launches spec.Path inside a PTY and proxies the caller's terminal to
@@ -275,8 +275,7 @@ func exitResult(err error) (Result, error) {
 // caller), and a recover in every goroutine Run spawns (so a panic in a
 // background copy goroutine -- which unwinds independently of Run's own
 // defer stack -- still restores the terminal before that goroutine dies).
-// See internal-docs/05-constraints.md §4: leaving raw mode on is "the worst
-// failure mode we can ship."
+// Leaving raw mode on is the worst failure mode we can ship.
 type termGuard struct {
 	mu    sync.Mutex
 	once  sync.Once

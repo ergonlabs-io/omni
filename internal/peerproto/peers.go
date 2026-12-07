@@ -21,7 +21,7 @@ import (
 // Peer is a device this one has pinned: its id and identity key, the name this
 // device knows it by, and how long it is trusted.
 type Peer struct {
-	// Name is this device's own name for the peer (D33), never one the peer chose.
+	// Name is this device's own name for the peer, never one the peer chose.
 	// Pins made without one (tests, the protocol before pairing) have none.
 	Name     string
 	Device   identity.DeviceID // what the peer calls itself, as its envelopes say
@@ -740,7 +740,7 @@ func (p *PinnedPeers) List() ([]Peer, error) {
 
 // LiveIdentities are the identity keys of every pin live at now, named or not: the
 // keys whose new envelopes this device takes. The daemon publishes them to its
-// relays as its allow-list (C3-15).
+// relays as its allow-list.
 func (p *PinnedPeers) LiveIdentities(now time.Time) ([]ed25519.PublicKey, error) {
 	var out []ed25519.PublicKey
 	err := p.read(func() {

@@ -16,7 +16,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 )
 
-// BR-33. A person launches Claude Code or Codex with --browser, and the agent gets
+// A person launches Claude Code or Codex with --browser, and the agent gets
 // omni's browser as an MCP server, the way it gets the bridge, behind the same safe
 // launch. These run the fake agents; no real agent, browser, site or login is
 // involved.

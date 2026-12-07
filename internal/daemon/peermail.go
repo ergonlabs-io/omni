@@ -235,7 +235,7 @@ func (s peerSending) Peer(name string) (string, bool, error) {
 
 // MessageVersion is the session-message body version to send the paired device
 // called name: the highest its pinned bundle says it reads, and 1 for a bundle that
-// says nothing, as every build before C4-01 publishes.
+// says nothing, as older builds publish.
 func (s peerSending) MessageVersion(name string) (int, error) {
 	ps, ok := s.link.opts.Peers.(pairStore)
 	if !ok {

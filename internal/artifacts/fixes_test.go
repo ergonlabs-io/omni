@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Finding 6: an answer to a question asked before the invalidation is kept, and
+// An answer to a question asked before the invalidation is kept, and
 // the artifact stays stale; one asked after it makes it fresh.
 func TestAnswerAskedBeforeInvalidationStaysStale(t *testing.T) {
 	s := NewProjectStore(t.TempDir())
@@ -42,7 +42,7 @@ func TestAnswerAskedBeforeInvalidationStaysStale(t *testing.T) {
 	}
 }
 
-// Finding 5: a notify goes by the topic's index, so it reads no other artifact,
+// A notify goes by the topic's index, so it reads no other artifact,
 // and a bad file is skipped and named rather than failing the notify.
 func TestInvalidateTopicUsesIndexAndSkipsBadFiles(t *testing.T) {
 	home := t.TempDir()
@@ -106,7 +106,7 @@ func TestInvalidateTopicUsesIndexAndSkipsBadFiles(t *testing.T) {
 	}
 }
 
-// Finding 5: delivery records are apart from artifacts, expire, and are bounded.
+// Delivery records are apart from artifacts, expire, and are bounded.
 func TestDeliveriesAreBoundedAndExpire(t *testing.T) {
 	home := t.TempDir()
 	s := NewProjectStore(home)
@@ -155,7 +155,7 @@ func TestDeliveriesAreBoundedAndExpire(t *testing.T) {
 	}
 }
 
-// Finding 6: a notify before the topic has any artifact still counts against an
+// A notify before the topic has any artifact still counts against an
 // answer to a question asked before it.
 func TestNotifyBeforeFirstAnswerCounts(t *testing.T) {
 	home := t.TempDir()
@@ -187,7 +187,7 @@ func TestNotifyBeforeFirstAnswerCounts(t *testing.T) {
 	}
 }
 
-// Second review, finding 1: a flood of notifies on topics with nothing saved fills
+// A flood of notifies on topics with nothing saved fills
 // only the bucket of invalidation markers. It can't push out a served answer's
 // receipt, and a marker it pushes out still counts, through the bucket's floor.
 func TestNotifyFloodEvictsNoReceiptAndNoInvalidation(t *testing.T) {

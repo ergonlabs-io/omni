@@ -9,8 +9,7 @@ import (
 
 // TestProjectConfigAllowlist is the single most important test in this
 // package: ./.omni.conf is untrusted input (you `cd` into repos you did
-// not write), and internal-docs/08-configuration.md is explicit that it
-// must be restricted to mode and route — and must NOT be able to set
+// not write), so it must be restricted to mode and route — and must NOT be able to set
 // binary, upstream, or redact. `binary` in particular would be arbitrary
 // code execution on cd if this allowlist had a hole in it.
 func TestProjectConfigAllowlist(t *testing.T) {

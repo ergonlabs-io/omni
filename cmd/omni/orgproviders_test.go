@@ -83,7 +83,7 @@ func TestALaunchAroundTheProxyIsRefused(t *testing.T) {
 	}
 }
 
-// M4: Claude Code's own settings files can set env that sends it around the proxy, so
+// Claude Code's own settings files can set env that sends it around the proxy, so
 // under a provider list omni pins it in its own --settings, which come ahead of them.
 // A --settings the person types would replace omni's, so the launch refuses it.
 func TestALaunchPinsClaudeCodeToTheProxy(t *testing.T) {

@@ -107,7 +107,7 @@ func TestOrgRetentionBindsTheSweep(t *testing.T) {
 	}
 }
 
-// H1: a native session on a Vertex backend that sets its own base_url is sent there,
+// A native session on a Vertex backend that sets its own base_url is sent there,
 // so that is what allow.providers judges.
 func TestOrgProvidersGoByAVertexBackendsBaseURL(t *testing.T) {
 	conf := "[native]\nbackend = \"gcp\"\nmodel = \"claude-sonnet-5-5\"\n[backends.gcp]\napi_style = \"anthropic-vertex\"\nvertex_project = \"acme-prod-123\"\napi_key_helper = [\"/opt/bin/token\"]\n"
@@ -134,7 +134,7 @@ func TestOrgProvidersGoByAVertexBackendsBaseURL(t *testing.T) {
 	}
 }
 
-// H2: a mistake in the person's own config that the org refuses (here a model it
+// A mistake in the person's own config that the org refuses (here a model it
 // doesn't allow, which stops every session) doesn't turn the sweep off or loosen the
 // capture window: the org's ceiling is read from its policy alone.
 func TestOrgRetentionHoldsThroughAUsersMistake(t *testing.T) {
@@ -232,7 +232,7 @@ func TestOrgRetentionHoldsAcrossARestart(t *testing.T) {
 	}
 }
 
-// L2: the hourly sweep goes by the org's ceiling though omni.conf says never, and it
+// The hourly sweep goes by the org's ceiling though omni.conf says never, and it
 // takes a wrapped agent's session whole, its recording with it.
 func TestOrgRetentionSweepsAWrappedSession(t *testing.T) {
 	m := modelsIn(t, "[sessions]\nretention_days = 0\n")

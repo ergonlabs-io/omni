@@ -22,7 +22,7 @@ import (
 // instructions is what the server tells an agent on connecting, which goes in without
 // touching anything of the user's. LaunchInstructions says the same with the server's
 // name in it, for the agents whose launch can carry it in their own instructions too,
-// as SP-01 found the server's alone reached them less surely.
+// as the server's alone reached them less surely.
 const instructions = "This session runs under omni, which carries messages to you from other sessions, agents and people. " +
 	"The read_inbox tool returns what was sent to you. Check your inbox at every turn boundary: call read_inbox " +
 	"at the start of each turn, before you work on the user's request, and again just before your final reply. " +

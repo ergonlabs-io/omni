@@ -30,7 +30,7 @@ const devServerCache = 4 * time.Second
 // lsofTimeout bounds one look at what's listening.
 const lsofTimeout = 3 * time.Second
 
-// Panes are the desktop app's browser panes, as the daemon serves them (BR-31). A
+// Panes are the desktop app's browser panes, as the daemon serves them. A
 // pane watches its session's project browser, under the same enablement as that
 // session's runs: one on a hosted model is refused it, as its agent is.
 type Panes struct {

@@ -24,7 +24,7 @@ type IdleLaunch struct {
 	Args []string
 }
 
-// idleEvents are the hooks that say whether the agent is idle (SP-07). The first
+// idleEvents are the hooks that say whether the agent is idle. The first
 // two have no tool to match, and the others match every tool.
 var idleEvents = []string{"UserPromptSubmit", "Stop", "PermissionRequest", "PostToolUse"}
 

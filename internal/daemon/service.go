@@ -27,7 +27,7 @@ type Projects struct {
 	projects        *project.Store
 	sessions        sessionlog.Store
 	// Purge deletes what else a removed project kept: its recordings and its skills'
-	// identity keys (decision 4). Nil keeps nothing else.
+	// identity keys. Nil keeps nothing else.
 	Purge        func(event.ProjectID) error
 	PurgeContext func(context.Context, event.ProjectID) error
 	// live returns the writer of a running session. A running session's log

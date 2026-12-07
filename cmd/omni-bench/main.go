@@ -571,13 +571,13 @@ func reportContext(set, model, digest string, class bh.ModelClass, scripted bool
 		dataset, at = "omni repo tasks", commit
 	}
 	if set == bh.SetStream {
-		dataset, at = "omni message streams (L-15)", commit
+		dataset, at = "omni message streams", commit
 	}
 	if set == bh.SetMockSites {
-		dataset, at = "omni mock sites (BR-18)", digest
+		dataset, at = "omni mock sites", digest
 	}
 	if set == bh.SetMockInjection {
-		dataset, at = "omni mock sites injection (BR-19)", digest
+		dataset, at = "omni mock sites injection", digest
 	}
 	return bh.ReportContext{Set: set, Model: model, ModelDigest: digest, ModelClass: class, Scripted: scripted, Dataset: dataset,
 		Commit: at, HostArch: runtime.GOOS + "/" + runtime.GOARCH, Published: runtime.GOARCH == "amd64" && set != bh.SetMockSites && set != bh.SetMockInjection, N: n, OmniCommit: commit}

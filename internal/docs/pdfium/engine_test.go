@@ -237,7 +237,7 @@ func TestRender(t *testing.T) {
 	}
 }
 
-// TestFlateBomb is the spike's 400 MB bomb: it stops inside the engine, which
+// TestFlateBomb is a 400 MB bomb: it stops inside the engine, which
 // is then never used again, and a new engine reads ordinary files.
 func TestFlateBomb(t *testing.T) {
 	if testing.Short() {

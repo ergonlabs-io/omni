@@ -17,7 +17,7 @@ read paging rule and unknown-field refusal are now learned only when hit).
   `go run ./cmd/omni-bench run --tasks internal/benchharness/repotasks-public --set repo --only @free-tier --harness omni-native,opencode,control-null,control-oracle --n 3 --model nvidia/nemotron-3-ultra-550b-a55b:free --model-class hosted-free --model-url https://openrouter.ai/api --key-env OPENROUTER_API_KEY --opencode-bin <npm opencode 1.19.5 binary> --history <out>/history.jsonl --out <out>/campaign`
   with `<file>` loaded into the environment first. Default `--max-calls-total` (900), not raised. One campaign, 20:43 to 21:16 (33 min),
   no 429 waits, no call-capped or unscored run. **375 calls** (omni 191, opencode 184). No containers left behind.
-  The output is outside any worktree: `/Users/vigneshaigal/Projects/ergonlabs/omni-bench-out/2026-11-10-v5/` (`campaign/` with `report.md`, `runs.jsonl`, per-run `wire/` and `trace-0.tar`; and `history.jsonl`).
+  The output is outside any worktree: `omni-bench-out/2026-11-10-v5/` (`campaign/` with `report.md`, `runs.jsonl`, per-run `wire/` and `trace-0.tar`; and `history.jsonl`).
 - Free-tier requests used today: 374 (first run) + 375 = 749 of 1,000.
 
 | harness | pass | pass rate (CI over tasks) | calls mean | wall s mean | cache hit | uncached per run |
@@ -44,7 +44,7 @@ Against the first 11-10 run (omni-native, same 24 runs by task):
 | cache hit | 21.0% (140,288 read) | 13.7% (92,064 read) |
 | uncached per run | 22.0k | 24.1k (+9.5%) |
 
-**The cache study's prediction did not hold.** It said v5 would give a 19 to 21% hit rate and about 21k
+**The prediction did not hold.** v5 was expected to give a 19 to 21% hit rate and about 21k
 uncached tokens per run; the run gave 13.7% and 24.1k. The per-call prompt did get smaller (-5.5%), so
 more calls fall short of the provider's 4,384-token cache block, which fits a lower hit rate; but total prompt
 tokens per run are unchanged because omni made 0.5 more calls per run, and uncached per run rose, not fell.
@@ -135,17 +135,17 @@ First routine run under the new campaign call cap. Same model, harness versions 
 - Tasks: `--only @free-tier`, the 8 tasks listed in `repotasks-public/free-tier.subset` (each with its
   reason): h02, h04, h05, h06, t07 (where the last run differed or failed) and t01, t04, t11 (easy sanity
   checks). All public and dev. Harnesses: omni-native, opencode, control-null, control-oracle.
-- N=3. `omni-bench estimate` on a 4-run dry run (t01 and h04, N=1, 27 calls, `bench-out/l10-dry-2026-11-09`)
+- N=3. `omni-bench estimate` on a 4-run dry run (t01 and h04, N=1, 27 calls, `bench-out/dry-2026-11-09`)
   projected about 324 calls at N=3 and about 540 at N=5. N=5 would have fit under 650 on that figure, but
   the dry run had only two tasks and the 11-08 means (9.8 and 7.4 calls a run) put N=5 near 690, so N=3 it was.
 - Cap: `--max-calls-total 700`. Calls made: **418** across the two campaigns below (323 + 95), plus 27 in the
   dry run: **445 today**. The cap never stopped anything (no run was `call-capped`). 4 of the 418 calls failed.
   Runs that call a model: 48 in all (36 in the first campaign, 12 in the second).
-- Two campaigns, not one. In the first (`bench-out/l10-free-tier-2026-11-09`, cap 700) the pinned Docker
+- Two campaigns, not one. In the first (`bench-out/free-tier-2026-11-09`, cap 700) the pinned Docker
   images of h04 and h06 stopped existing partway through ("No such image sha256:4e5f..." and
   "...e877...", all runs of those tasks at once, 72 `error` entries with 0 calls, retried to the limit of
   3). Their tags had been moved at 12:38 (`LastTagTime`) to images that were not the ones this campaign built:
-  another session on this machine, running at the same time, rebuilt the same `omni-bench/<task>:arm64` tags. h04 and h06 were run again as `bench-out/l10-free-tier-2026-11-09-h04-h06` (cap 377 = 700 - 323, so
+  another session on this machine, running at the same time, rebuilt the same `omni-bench/<task>:arm64` tags. h04 and h06 were run again as `bench-out/free-tier-2026-11-09-h04-h06` (cap 377 = 700 - 323, so
   the 700 total held across both). The other 6 tasks come from the first campaign. Nothing was pruned. The two
   campaigns used different image builds of the same Dockerfiles, so h04 and h06 are not from the same pins as
   the rest.
@@ -182,9 +182,7 @@ What this can't show: anything about a frontier model, held-out tasks, or paid-t
 
 ## 2026-11-08: nvidia/nemotron-3-ultra-550b-a55b:free (OpenRouter), 21 public tasks, N=3
 
-First real run of `omni-bench` on a hosted free model. Same model as the 2026-11-06 entry in
-`evals/harness-compare/LOG.md`.
-
+First real run of `omni-bench` on a hosted free model. 
 - omni `faba6a7bb566-dirty` (the worktree was uncommitted, so the label says dirty)
 - opencode `1.19.5` (npm `opencode-linux-arm64`, glibc build; `dist.integrity` sha512 verified;
   never installed or put on PATH, pointed at with `--opencode-bin`)
@@ -235,8 +233,8 @@ Odd things, in the order they happened:
   Desktop's containerd store was damaged and the user restarted Docker. About 40 runs had been
   journalled, many as `error` from the full disk. Resuming was refused ("different pins") because
   the image IDs changed after the rebuild. The partial campaign is kept at
-  `bench-out/l10-aborted-diskfull`; the numbers above come only from the fresh campaign
-  `bench-out/l10-2026-11-08`. Nothing was pruned or removed by hand.
+  `bench-out/aborted-diskfull`; the numbers above come only from the fresh campaign
+  `bench-out/2026-11-08`. Nothing was pruned or removed by hand.
 - omni-native first failed with `session.create: internal error`. bubblewrap refuses a `bwrap`
   that is not root-owned, and `docker cp` kept the Mac user's uid. `Docker.CopyIn` now copies
   regular files as root. The daemon log now goes to `serve.log` in the traced home, which is how

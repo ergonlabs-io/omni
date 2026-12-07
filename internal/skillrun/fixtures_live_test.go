@@ -6,10 +6,9 @@ import (
 	"time"
 )
 
-// TEACH-00a's fixtures, re-created: the hand-written plan with every contract on, on
-// each perturbation of the broker. It passes where the page only moved, stops where it
-// can't be sure or a step's write was blocked, flags what it can't show whole, and is
-// never wrong and fine.
+// The hand-written plan with every contract on, on each perturbation of the broker. It
+// passes where the page only moved, stops where it can't be sure or a step's write was
+// blocked, flags what it can't show whole, and is never wrong and fine.
 func TestFixtures(t *testing.T) {
 	r := newRig(t)
 	type want struct {

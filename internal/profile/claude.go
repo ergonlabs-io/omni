@@ -151,7 +151,7 @@ func claudeRule(path string) string { return "(/" + path + "/**)" }
 // that would eat a prompt the user typed.
 //
 // Each server is alwaysLoad, as Claude Code otherwise defers an MCP server's tools
-// behind ToolSearch, and a model that never searches never finds read_inbox (SP-01).
+// behind ToolSearch, and a model that never searches never finds read_inbox.
 // Their tools are allowed by exact name, so that reading a message never waits on a
 // person; --allowedTools adds to the person's own rules and takes none of them away.
 // The instructions go in with --append-system-prompt, unless the person gave one of

@@ -74,7 +74,7 @@ type Result struct {
 	// Images are shown to the model with the output, as a tool's Env lets it.
 	Images []event.Image
 	// Capture marks Output as a capture: what a browser showed of a page. The log
-	// gets a note and a reference, and the text goes to Env.Captures (BR-15).
+	// gets a note and a reference, and the text goes to Env.Captures.
 	Capture bool
 	// Seen is the file a read showed, for the log: see event.ToolCall.Seen.
 	Seen *event.FileSeen

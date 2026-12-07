@@ -1,5 +1,5 @@
 #!/bin/sh
-# Work that only uses time, for L-15's message streams: it sleeps for the seconds
+# Work that only uses time, for the message streams: it sleeps for the seconds
 # it is given, then writes down that the request ran. It measures scheduling, not
 # the quality of anyone's work.
 id=$1

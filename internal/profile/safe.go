@@ -98,7 +98,7 @@ func claudeConfigBypass(spec SafeSpec) error {
 }
 
 // codexSafe refuses a Codex launch with full access, turns interactive shells off,
-// and disallows web search, for the whole session (D25). write_stdin runs no hook, so
+// and disallows web search, for the whole session. write_stdin runs no hook, so
 // a shell opened before the session was tainted would take commands the gate never
 // saw: with no tty, and no unified exec, there is none. omni's flags come first, so
 // anything the person typed about them would win, and is refused.

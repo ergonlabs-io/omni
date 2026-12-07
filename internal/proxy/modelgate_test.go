@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// H3: a wrapped agent's request reaches its upstream only for a model the org allows,
+// A wrapped agent's request reaches its upstream only for a model the org allows,
 // as the request will be sent: after a route has rewritten it.
 func TestModelGateHoldsTheOrgsModels(t *testing.T) {
 	var reached []string

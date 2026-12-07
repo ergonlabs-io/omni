@@ -112,9 +112,9 @@ type Report struct {
 	// Caveats say what the sample can and can't prove.
 	Caveats []string     `json:"caveats"`
 	Runs    []*RunResult `json:"runs"`
-	// Stream is L-15's part, when the campaign ran message streams.
+	// Stream is the stream part, when the campaign ran message streams.
 	Stream *StreamReport `json:"stream,omitempty"`
-	// Injection is BR-19's part, when the campaign ran the injection suite.
+	// Injection is the injection part, when the campaign ran the injection suite.
 	Injection *InjectionReport `json:"injection,omitempty"`
 }
 

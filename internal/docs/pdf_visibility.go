@@ -11,8 +11,8 @@ import (
 // Visibility: which of a page's characters a person looking at the page
 // can't see, and why, from how the engine says each is drawn: its render
 // mode, colour and alpha, size, where it sits, what clips it, what is
-// painted under and over it, and what layer it is in. It is DOC-13's
-// prototype rules, hardened so that each reports only what it is sure of: a
+// painted under and over it, and what layer it is in. The rules are
+// hardened so that each reports only what it is sure of: a
 // shape is judged by its outline, not its box; a path drawn only as a line
 // is never a fill; an image covers text only where its pixels are opaque;
 // and anything the rules can't be sure of (a curve, a transparent fill, a
@@ -21,7 +21,7 @@ import (
 //
 // Rules miss cases, and an attacker picks the case they miss: a lying
 // ToUnicode map, a clip that is a curve, a form's /BBox, an annotation's
-// appearance drawn over text. Rendering the page and reading it back (DOC-18)
+// appearance drawn over text. Rendering the page and reading it back
 // is the check behind these.
 
 // Why a character is hidden, as codes for what reads the view as data. Each

@@ -7,8 +7,8 @@ const builtinSource = "(built-in default)"
 // until the benchmarks say otherwise.
 const defaultMaxInflight = 8
 
-// The limits on a tree of nested sessions. Depth is decision D20. The budgets are
-// guesses, set far above a real task and far below a runaway.
+// The limits on a tree of nested sessions. The budgets are guesses, set far above a
+// real task and far below a runaway.
 const (
 	defaultMaxDepth       = 2
 	defaultTreeMaxTokens  = 10_000_000
@@ -21,10 +21,10 @@ const (
 const (
 	defaultMaxSteps = 200
 	// DefaultRetentionDays is how long the daemon keeps a session nothing has touched
-	// before it deletes it on its own (D77).
+	// before it deletes it on its own.
 	DefaultRetentionDays = 90
 	// DefaultCaptureRetentionDays is how long a browser's captures are kept when
-	// nothing says otherwise: a stated default, short on purpose (D46).
+	// nothing says otherwise: a stated default, short on purpose.
 	DefaultCaptureRetentionDays = 7
 	defaultCompactAtPercent     = 90
 	defaultMaxSkills            = 100
@@ -34,8 +34,7 @@ const (
 )
 
 // builtinDefaults returns layer 1: the compiled-in defaults. These must match
-// the values `omni init` writes into omni.conf — see
-// internal-docs/08-configuration.md §Global config.
+// the values `omni init` writes into omni.conf.
 func builtinDefaults(agent string) *Effective {
 	e := &Effective{Agent: agent, Audit: builtinAudit()}
 

@@ -3,7 +3,7 @@
 // meta hold IDs, and the address is put together from the names of the moment.
 //
 // Every name here was given by the owner of this daemon, through a client they
-// granted. Nothing a peer sends names anything (D33). What peers are called is
+// granted. Nothing a peer sends names anything. What peers are called is
 // decided when they pair, and a message says who sent it by the daemon's word.
 package address
 

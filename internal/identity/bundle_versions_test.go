@@ -141,7 +141,7 @@ func TestBadVersionListsAreRefused(t *testing.T) {
 	}
 }
 
-// C4-01: a bundle can say which session-message bodies its device reads. One that
+// A bundle can say which session-message bodies its device reads. One that
 // says nothing reads only v1, and a protocol-only bundle is unchanged.
 func TestABundleCarriesItsMessageVersionsSigned(t *testing.T) {
 	id, _ := GenerateKey()

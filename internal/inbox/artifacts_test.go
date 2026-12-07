@@ -52,7 +52,7 @@ func TestRemoteArtifactShareNeedsMatchingVersionContent(t *testing.T) {
 	}
 }
 
-// Finding 1: a body for a device before C4-01 is version 1 and has none of the
+// A body for a device that predates artifacts is version 1 and has none of the
 // fields that device refuses; a version 1 share's artifact:// refs are only strings,
 // as they were; and a version 1 body can't carry the new fields.
 func TestRemoteVersionOneIsWhatOlderPeersRead(t *testing.T) {
@@ -92,7 +92,7 @@ func TestRemoteVersionOneIsWhatOlderPeersRead(t *testing.T) {
 	}
 }
 
-// Finding 9: from another device, what an artifact says of its taint is that
+// From another device, what an artifact says of its taint is that
 // device's claim, and is never shown as fact.
 func TestRemoteArtifactTaintIsNotShownAsGiven(t *testing.T) {
 	answer := New("a", "the contract", Metadata{Type: Answer, ReplyTo: "q", Topic: "contract",
@@ -107,7 +107,7 @@ func TestRemoteArtifactTaintIsNotShownAsGiven(t *testing.T) {
 	}
 }
 
-// Second review, finding 2: a body version is range-checked before it is read as
+// A body version is range-checked before it is read as
 // a byte, so 256, 257 and 258 aren't taken for 0, 1 and 2.
 func TestRemoteVersionDoesNotWrap(t *testing.T) {
 	share := `{"messageId":"m","role":"ROLE_AGENT","parts":[{"text":"x"}],"metadata":{"type":"ask","topic":"t","force_fresh":true}}`

@@ -20,7 +20,7 @@ import (
 )
 
 // The service's side of the drawn check (pdf_drawn.go). A PDF from outside
-// (D74) is compared with how it is drawn by default: each page a view shows
+// is compared with how it is drawn by default: each page a view shows
 // is queued, a session's queue is worked through in the background, one
 // worker call at a time, and until a page's comparison is done every view of
 // it says its visibility is unchecked. What a check found is kept by the
@@ -353,14 +353,14 @@ func (s *Service) checkPDF(ctx context.Context, req docwire.CLIRequest, env tool
 // they are drawn with an English OCR model omni has checked.
 func (c *Client) CanCompare() bool { return len(c.opts.OCR) > 0 }
 
-// The OCR engine is tesseract, as DOC-13 chose: Apache-2.0, as its LICENSE
+// The OCR engine is tesseract, Apache-2.0, as its LICENSE
 // file says (tesseract-ocr/tesseract, read from Homebrew's 5.5.0 build), with
 // leptonica under a BSD-2-Clause-style licence and English from
 // tessdata_fast, Apache-2.0, pinned in checkedEnglishModels.
 // omni ships none of it and downloads none of it: it
 // runs the one a person installed with their system's packages (Homebrew,
 // apt, dnf), inside the worker's sandbox, with no network. Bundling a pinned
-// build, native or WebAssembly, is left for later; see DOC-18's notes.
+// build, native or WebAssembly, is left for later.
 
 // tesseractRoots are where a system's packages install programs: the only
 // places omni takes tesseract from, so that nothing a session can write

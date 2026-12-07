@@ -851,8 +851,8 @@ func TestFirstPartyServersAreOutOfReach(t *testing.T) {
 }
 
 // A project's browser profile holds its sign-ins, and on Linux, reading Chrome's
-// cookie file is reading them (BR-04). It is in the omni home, chosen by the daemon
-// (BR-30), so the floor hides it from every command whatever the session holds: a
+// cookie file is reading them. It is in the omni home, chosen by the daemon,
+// so the floor hides it from every command whatever the session holds: a
 // grant of the omni home or of the profile itself, an escalation, or a link to it.
 func TestABrowserProfileIsOutOfReach(t *testing.T) {
 	b := newBox(t)

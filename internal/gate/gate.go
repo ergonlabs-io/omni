@@ -1,5 +1,5 @@
 // Package gate is the taint gate for wrapped agents: the answer to a Claude Code or
-// Codex PreToolUse hook, served by the launch process (D26, D30).
+// Codex PreToolUse hook, served by the launch process.
 //
 // Every tool call comes here, as the hook matches every tool. A table says which
 // tools only read what is on the machine. The rest wait for a person's yes once the
@@ -63,7 +63,7 @@ type Config struct {
 	// is off.
 	Own string
 	// Browser is the MCP server name of omni's browser in this launch, or "" when the
-	// person didn't turn it on (BR-33).
+	// person didn't turn it on.
 	Browser string
 	// Deadline bounds one call, approval and all. Zero means the package's Deadline.
 	Deadline time.Duration
@@ -71,7 +71,7 @@ type Config struct {
 
 // Call is one hook call, as both agents send it. session_id, agent_id and the like
 // aren't read: the gate is this launch's, and a child's calls come with its parent's
-// session (SP-08).
+// session.
 type Call struct {
 	Event string          `json:"hook_event_name"`
 	Tool  string          `json:"tool_name"`
@@ -106,7 +106,7 @@ func (c *Config) Decide(ctx context.Context, call Call) Answer {
 	}
 	if t.kind == off {
 		if c.Own == "" {
-			// Without the bridge, the agent keeps its own browser tools (D53, D73):
+			// Without the bridge, the agent keeps its own browser tools:
 			// they reach the network and read pages, so they are gated and taint.
 			t = tool{kind: gated, taints: true, source: t.source}
 		} else if c.Browser != "" {
