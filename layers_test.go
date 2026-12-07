@@ -88,6 +88,7 @@ var layers = map[string]layer{
 	"internal/schedule":      layerServices,
 	"internal/tools":         layerServices,
 	"internal/procmem":       layerServices, // a process group's memory, for docs and scriptrun
+	"internal/scratch":       layerServices, // the daemon's private temp folders, and sweeping what a stopped one left
 	"internal/scriptrun":     layerServices, // the runner for the script tools, which mcp drives
 
 	"internal/docs":       layerAgents, // stages the document engine from internal/mcp/firstparty
