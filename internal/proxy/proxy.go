@@ -14,6 +14,7 @@
 package proxy
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -70,6 +71,10 @@ type Config struct {
 	// Capacity, if non-nil, is the provider account's limit on requests in flight,
 	// which the proxy keeps softly: see [CapacityMiddleware].
 	Capacity Capacity
+
+	// MaxRequestBytes is the largest request body forwarded; a bigger one gets a 413.
+	// Zero means [DefaultMaxRequestBytes].
+	MaxRequestBytes int64
 }
 
 // Server is omni's loopback interception proxy.
@@ -112,6 +117,7 @@ func New(cfg Config) (*Server, error) {
 	}
 
 	rp := s.newReverseProxy(cfg.Upstream)
+	limit := cmp.Or(cfg.MaxRequestBytes, DefaultMaxRequestBytes)
 
 	terminal := RawHandler(rp.ServeHTTP)
 	// Capacity is innermost, so it knows where a route sent the request.
@@ -127,6 +133,9 @@ func New(cfg Config) (*Server, error) {
 				})
 				w.Header().Set(OmniErrorHeader, "forbidden-caller")
 				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			if !limitBody(w, r, limit) {
 				return
 			}
 			handler(noSniffWriter{w}, r)
