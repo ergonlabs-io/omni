@@ -1,6 +1,7 @@
 package egress
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/base64"
@@ -368,7 +369,9 @@ func (p *Proxy) connect(w http.ResponseWriter, r *http.Request, d Decision) {
 		upstream.Close()
 		return
 	}
-	p.policy.observe(d)
+	if !p.policy.ServerName {
+		p.policy.observe(d)
+	}
 	if _, err := io.WriteString(client, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 		p.untrack(client, upstream)
 		return
@@ -378,7 +381,37 @@ func (p *Proxy) connect(w http.ResponseWriter, r *http.Request, d Decision) {
 		b, _ := buf.Reader.Peek(n)
 		early = append([]byte(nil), b...)
 	}
+	if p.policy.ServerName {
+		var ok bool
+		if early, ok = p.holdTunnel(client, upstream, early, d); !ok {
+			return
+		}
+	}
 	p.pipe(client, upstream, early)
+}
+
+// holdTunnel reads a tunnel's TLS hello, after early, what the client sent with its
+// request, and decides it against the host the tunnel was opened for. With
+// ServerName, the decision is heard here rather than before the tunnel was up. It
+// returns everything read, to go first to the far end, or false once it has refused
+// the tunnel and closed both ends. The far end has been dialed, but nothing has
+// gone to it yet.
+func (p *Proxy) holdTunnel(client, upstream net.Conn, early []byte, d Decision) ([]byte, bool) {
+	_ = client.SetReadDeadline(time.Now().Add(headerTimeout))
+	raw, h, err := readHello(io.MultiReader(bytes.NewReader(early), client))
+	_ = client.SetReadDeadline(time.Time{})
+	if err == nil && h.goesTo(d.Host) {
+		p.policy.observe(d)
+		return raw, true
+	}
+	d.Reason, d.Addr = ReasonServerName, netip.Addr{}
+	p.policy.observe(d)
+	if p.policy.Tell && len(raw) > 0 && raw[0] == recordHandshake {
+		// The client is speaking TLS, so its library can say what this means.
+		_, _ = client.Write(accessDenied)
+	}
+	p.untrack(client, upstream)
+	return nil, false
 }
 
 // pipe copies both ways until both sides are done, then closes both. early is what
@@ -501,6 +534,7 @@ func Explain(d Decision) string {
 		ReasonDNS:          "its name didn't resolve",
 		ReasonScheme:       "this proxy takes CONNECT, and plain http in absolute form",
 		ReasonHost:         "that isn't a host",
+		ReasonServerName:   "a tunnel goes only to the host it was opened for, so it has to open with TLS whose server name is that host, shown, not encrypted",
 	}[d.Reason]
 	if why == "" {
 		why = string(d.Reason)

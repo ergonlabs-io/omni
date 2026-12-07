@@ -84,9 +84,11 @@ func (s *Sandbox) startEgress(e *Egress) error {
 	policy := egress.Policy{
 		Reach:     egress.ReachPublic,
 		Authorize: e.Rules.Authorize(e.Tainted, e.Mark),
-		Tell:      true,
-		Resolve:   e.Resolve,
-		Dial:      e.Dial,
+		// A host that is open is open by name, and a tunnel there goes to that name.
+		ServerName: true,
+		Tell:       true,
+		Resolve:    e.Resolve,
+		Dial:       e.Dial,
 	}
 	unixPath := ""
 	if _, ok := s.backend.(bubblewrap); ok {

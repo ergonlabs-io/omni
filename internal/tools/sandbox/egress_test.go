@@ -5,6 +5,7 @@ package sandbox
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -133,7 +134,12 @@ func (f *fakeNet) lookedUp(host string) bool {
 func egressHelper(op, arg string) error {
 	switch op {
 	case "connect":
-		return viaHTTP(arg)
+		host, _, _ := net.SplitHostPort(arg)
+		return viaHTTP(arg, host)
+	case "connect-as":
+		// A tunnel to one host whose TLS names another, as curl --connect-to does.
+		target, name, _ := strings.Cut(arg, "\n")
+		return viaHTTP(target, name)
 	case "socks":
 		return viaSOCKS(arg)
 	case "plain-http":
@@ -149,7 +155,8 @@ func egressHelper(op, arg string) error {
 		// Connect, say so, wait for the go-ahead, and connect again: a command that
 		// was running when its session became tainted.
 		target, dir, _ := strings.Cut(arg, "\n")
-		if err := viaHTTP(target); err != nil {
+		host, _, _ := net.SplitHostPort(target)
+		if err := viaHTTP(target, host); err != nil {
 			return fmt.Errorf("first: %w", err)
 		}
 		if err := os.WriteFile(filepath.Join(dir, "first"), nil, 0o644); err != nil {
@@ -162,7 +169,7 @@ func egressHelper(op, arg string) error {
 			// sleep: poll interval of a deadline-bounded poll; there is no event to wait on
 			time.Sleep(50 * time.Millisecond)
 		}
-		if err := viaHTTP(target); err != nil {
+		if err := viaHTTP(target, host); err != nil {
 			return fmt.Errorf("second: %w", err)
 		}
 		return nil
@@ -170,8 +177,28 @@ func egressHelper(op, arg string) error {
 	return errors.New("unknown op")
 }
 
-// viaHTTP opens a tunnel through HTTPS_PROXY and reads what the upstream says.
-func viaHTTP(target string) error {
+// clientHello is the first flight of a TLS client going to name. It is only made
+// here, so the proxy sees what a real client sends: the fake upstream speaks no TLS.
+func clientHello(name string) ([]byte, error) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	go func() { _ = tls.Client(a, &tls.Config{ServerName: name}).Handshake() }()
+	_ = b.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var hdr [5]byte
+	if _, err := io.ReadFull(b, hdr[:]); err != nil {
+		return nil, err
+	}
+	body := make([]byte, binary.BigEndian.Uint16(hdr[3:]))
+	if _, err := io.ReadFull(b, body); err != nil {
+		return nil, err
+	}
+	return append(hdr[:], body...), nil
+}
+
+// viaHTTP opens a tunnel through HTTPS_PROXY, starts TLS in it for name, and reads
+// what the upstream says.
+func viaHTTP(target, name string) error {
 	u, err := url.Parse(os.Getenv("HTTPS_PROXY"))
 	if err != nil || u.Host == "" {
 		return fmt.Errorf("no HTTPS_PROXY: %q", os.Getenv("HTTPS_PROXY"))
@@ -192,9 +219,16 @@ func viaHTTP(target string) error {
 		body, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(body)))
 	}
-	line, err := r.ReadString('\n')
+	hello, err := clientHello(name)
 	if err != nil {
 		return err
+	}
+	if _, err := c.Write(hello); err != nil {
+		return err
+	}
+	line, err := r.ReadString('\n')
+	if err != nil {
+		return fmt.Errorf("after the hello: %w", err)
 	}
 	fmt.Print(line)
 	return nil
@@ -256,6 +290,13 @@ func viaSOCKS(target string) error {
 	if reply[1] != 0 {
 		return fmt.Errorf("SOCKS reply %d", reply[1])
 	}
+	first, err := clientHello(host)
+	if err != nil {
+		return err
+	}
+	if _, err := c.Write(first); err != nil {
+		return err
+	}
 	line, err := bufio.NewReader(c).ReadString('\n')
 	if err != nil {
 		return err
@@ -302,6 +343,10 @@ func TestEgressRegistriesOpenOthersAsk(t *testing.T) {
 	// A port is a host of its own.
 	out, code = b.helper(t, tools.EscalateNetwork, "connect", "example.com:80")
 	wantRefused(t, out, code, "another port of a host opened on 443")
+	// A tunnel goes to the host it was opened for, and TLS that names another,
+	// as curl --connect-to sends it, never reaches the far end.
+	out, code = b.helper(t, tools.EscalateNetwork, "connect-as", "registry.npmjs.org:443\nexample.org")
+	wantRefused(t, out, code, "a tunnel to a registry whose TLS names another host")
 	// And plain http goes the same way.
 	out, code = b.helper(t, tools.EscalateNetwork, "plain-http", "pypi.org")
 	wantRefused(t, out, code, "a registry over plain http")

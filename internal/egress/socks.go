@@ -137,14 +137,23 @@ func (p *Proxy) serveSOCKS(c net.Conn) {
 		p.untrack(c)
 		return
 	}
-	p.policy.observe(d)
+	if !p.policy.ServerName {
+		p.policy.observe(d)
+	}
 	// The address bound isn't the command's business, so it is all zeros.
 	if _, err := c.Write([]byte{socksVersion, socksOK, 0, socksIPv4, 0, 0, 0, 0, 0, 0}); err != nil {
 		p.untrack(c, upstream)
 		return
 	}
 	_ = c.SetDeadline(time.Time{})
-	p.pipe(c, upstream, nil)
+	var early []byte
+	if p.policy.ServerName {
+		var ok bool
+		if early, ok = p.holdTunnel(c, upstream, nil, d); !ok {
+			return
+		}
+	}
+	p.pipe(c, upstream, early)
 }
 
 func containsByte(b []byte, x byte) bool {

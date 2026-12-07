@@ -97,6 +97,12 @@ type session struct {
 
 func newSession(t *testing.T, unixPath string) *session {
 	t.Helper()
+	return newSessionWith(t, unixPath, nil)
+}
+
+// newSessionWith is newSession, with change made to its policy before it starts.
+func newSessionWith(t *testing.T, unixPath string, change func(*egress.Policy)) *session {
+	t.Helper()
 	s := &session{w: newWorld(t), rules: egress.NewRules()}
 	s.w.site("registry.npmjs.org", "5.6.7.8", hello("npm"))
 	s.w.site("example.com", "5.6.7.9", hello("example"))
@@ -122,6 +128,9 @@ func newSession(t *testing.T, unixPath string) *session {
 		s.tainted.Store(true)
 		return nil
 	})
+	if change != nil {
+		change(&p)
+	}
 	proxy, err := egress.Listen(p, unixPath)
 	if err != nil {
 		t.Fatal(err)

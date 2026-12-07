@@ -33,7 +33,9 @@
 // that connects to the port gets a 407 without the secret.
 //
 // What it can't see: it decides by host and address, not by what is sent. A host it
-// allows can receive anything. It doesn't look inside TLS.
+// allows can receive anything. With ServerName, a tunnel must name that host in its
+// TLS hello, but the proxy doesn't look inside TLS, so a site that answers there for
+// another's name (domain fronting) still could.
 package egress
 
 import (
@@ -93,6 +95,7 @@ const (
 	ReasonRefused      Reason = "refused"       // a person said no to this host
 	ReasonTaint        Reason = "taint"         // whether the session is tainted couldn't be read
 	ReasonNotPractice  Reason = "not_practice"  // the practice browser, and not a practice site of its run
+	ReasonServerName   Reason = "server_name"   // a tunnel whose TLS hello names another host, none, or hides it
 )
 
 // Decision is one connection, as the proxy decided it.
@@ -130,6 +133,16 @@ type Policy struct {
 	// asked for every connection, so what it reads, such as a session's taint, is
 	// read as of that connection.
 	Authorize func(ctx context.Context, host string, port int) Reason
+	// ServerName holds a tunnel to the host it was decided for. A CONNECT, or a
+	// SOCKS5 connect, names a host, but what the tunnel carries names its own, and a
+	// CDN serves many sites from one address. With it set, a tunnel must open with a
+	// TLS hello whose server name is the host that was decided, and a hello that
+	// names another, names none or hides its name behind an encrypted hello is
+	// refused, as is a tunnel that doesn't open with TLS. Plain http goes through in
+	// absolute form, where the proxy reads the host itself. A browser's proxy leaves
+	// it unset: Chrome sends an encrypted-hello extension (an empty one, as cover)
+	// on every hello, and tunnels a ws:// WebSocket in plain text.
+	ServerName bool
 	// Tell answers a refusal with a 403 that says why, for a command, which can
 	// show it to whoever reads its output. Unset, a refused request gets no answer,
 	// as a page must not read one.

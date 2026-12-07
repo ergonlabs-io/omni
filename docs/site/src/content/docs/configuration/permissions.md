@@ -455,10 +455,23 @@ The proxy reads the session's taint for every connection, so this holds for a co
 that started before the taint, from its next connection. Reaching a package registry
 before then doesn't taint a session.
 
+That covers what a registry serves, too. A package's README, what its install prints, and
+what `npm view` or `pip download` brings back count as the project's own, as everything
+under `node_modules`, `vendor`, `.venv` and the package managers' caches does. So after a
+session reads them, its `bash` and `edit` calls still run without asking. Anyone can
+publish a package, and one can put instructions in front of the model this way. If that
+matters for a project, add packages only from a lockfile you have checked.
+
 Whatever is open, the proxy decides a host's name before it looks it up, so a name
 nothing opens never reaches DNS. An address that is this computer, a private network or
 a cloud's metadata service is refused after the lookup, whatever said yes to the name.
-The proxy doesn't look inside connections: a host that is open can be sent anything.
+A tunnel goes only to the host it was opened for. It has to start with TLS whose server
+name is that host, shown rather than encrypted, so a command can't open a tunnel to a host
+that is open and hand it to another site at the same address, as `curl --connect-to` would
+on a CDN. Plain `http://` goes through as a proxy request, which names its host. Past the
+server name, the proxy doesn't look inside connections: a host that is open can be sent
+anything, and a site that answers there for another site's name (domain fronting) could
+pass it on.
 
 `escalate:full` is the whole machine, and goes around the proxy. A stdio MCP server
 started with network goes through it, and the hosts it's refused are asked about when
