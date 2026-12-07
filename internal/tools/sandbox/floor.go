@@ -214,9 +214,10 @@ var lockedInFolder = []lockedName{
 	{".vscode", true},
 }
 
-// noStandIn are locks that get no placeholder, so Linux locks them only once they
-// exist. git add would pick up an empty file and commit it. An empty directory
-// doesn't have that problem, and repoLocks applies the same to repoLocked.
+// noStandIn are locks that get no placeholder, so Linux mounts over them only once
+// they exist, and takes back one a command makes: see sweep. git add would pick up
+// an empty file and commit it. An empty directory doesn't have that problem, and
+// repoLocks applies the same to repoLocked.
 var noStandIn = []string{".cursorrules"}
 
 // lockedName is a locked path, and whether what stands in for it is a directory.
@@ -371,7 +372,7 @@ func gitLocks(gitDirs, children []string, configOpen bool) []lockedName {
 
 // repoLocks returns what repoLocked names in each repository, and the directories
 // hooks run from, for a backend that has to name each one. A file that isn't
-// there is left out, for the reason noStandIn gives.
+// there is left out, for the reason noStandIn gives, and unplaced watches it.
 func repoLocks(gitDirs, hooks []string) []lockedName {
 	var locks []lockedName
 	for _, git := range gitDirs {

@@ -74,6 +74,8 @@ type plan struct {
 	buses     []string // where the session bus and systemd's socket may be
 	home      string
 	cleanup   func()
+	unplaced  []string // locked, missing, and nothing to mount over: see sweep
+	swept     []string // what sweep had to say, once the command ended
 }
 
 // plan builds the plan for a command. It runs every time, because grants and

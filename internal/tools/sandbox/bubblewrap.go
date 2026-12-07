@@ -83,6 +83,8 @@ func (bubblewrap) wrapper() bool { return true }
 func (b bubblewrap) wrap(s *Sandbox, p *plan, argv []string, dir string) ([]string, []*os.File, error) {
 	args, held, err := bubblewrapArgs(p, dir, s.placeholder)
 	p.cleanup = func() {
+		// Before the places go, which can't be what a command made.
+		p.swept = sweep(p.unplaced)
 		for _, path := range held {
 			s.release(path)
 		}
@@ -200,8 +202,9 @@ func planMounts(p *plan, rw []string, hold holdFunc) (mounts []mount, held []str
 		}
 		missing := !exists(path)
 		dir, known := kinds[path]
-		// git would read an empty commondir, so those aren't invented. An empty
-		// config is one it takes for what it is.
+		// git would read an empty commondir, so those aren't invented, and sweep
+		// takes back one a command makes. An empty config is one git takes for
+		// what it is.
 		gitFile := strings.Contains(path, "/.git/") && !dir && filepath.Base(path) != "config"
 		// A mask goes over a hidden path, and a place under it would be for nothing.
 		if missing && (!known || gitFile || slices.Contains(noStandIn, filepath.Base(path)) || p.isHidden(path)) {
@@ -365,6 +368,7 @@ func bubblewrapArgs(p *plan, dir string, hold holdFunc) ([]string, []string, err
 	if err != nil {
 		return nil, held, err
 	}
+	p.unplaced = unplaced(p, rw)
 	for _, m := range mounts {
 		args = append(args, m.flag, m.path, m.path)
 	}
@@ -419,6 +423,79 @@ func bubblewrapArgs(p *plan, dir string, hold holdFunc) ([]string, []string, err
 		args = append(args, "--ro-bind", p.proxySock, bridgeSock)
 	}
 	return append(append(args, busMasks(p)...), "--chdir", dir), held, nil
+}
+
+// unplaced lists the locked paths a command could make that aren't there and get
+// no placeholder, so have nothing to mount over: commondir, gitdir and
+// config.worktree in a git directory, which git would read if empty, and the hook
+// managers' files and noStandIn, which git add would commit. sweep takes back any
+// of these a command makes. macOS denies them by name.
+func unplaced(p *plan, rw []string) []string {
+	var paths []string
+	add := func(path string) {
+		if withinAny(rw, path) && !exists(path) && !p.isHidden(path) {
+			paths = appendBoth(paths, path)
+		}
+	}
+	locked, childLocked := gitLocked, gitChildLocked
+	if p.gitWrite {
+		locked, childLocked = withoutConfig(gitLocked), withoutConfig(gitChildLocked)
+	}
+	for _, git := range p.gitDirs {
+		for _, name := range repoLocked[1:] {
+			add(filepath.Join(filepath.Dir(git), name))
+		}
+		if info, err := os.Lstat(git); err != nil || !info.IsDir() {
+			continue
+		}
+		for _, name := range locked {
+			// hooks is a directory, which can stand in, and config can be empty.
+			if name != "hooks" && name != "config" {
+				add(filepath.Join(git, name))
+			}
+		}
+	}
+	for _, kid := range p.gitKids {
+		for _, name := range childLocked {
+			if name != "hooks" {
+				add(filepath.Join(kid, name))
+			}
+		}
+	}
+	for _, l := range p.lockNames {
+		if slices.Contains(noStandIn, filepath.Base(l.name)) {
+			add(l.name)
+		}
+	}
+	return paths
+}
+
+// sweep removes what a command made at paths, which were missing when it started,
+// and says so, in words for the session. It runs once the command has ended, and
+// with it everything in its namespace. Until then what it made is there for any git
+// run outside the sandbox, and a daemon that dies first removes nothing.
+func sweep(paths []string) []string {
+	var removed, notes []string
+	for _, path := range paths {
+		info, err := os.Lstat(path)
+		if err != nil {
+			continue
+		}
+		if info.IsDir() {
+			err = os.RemoveAll(path)
+		} else {
+			err = os.Remove(path)
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			notes = append(notes, fmt.Sprintf("the command made %s, which git or a hook manager would obey later, outside the sandbox, and removing it failed: %v. Tell the person, who should remove it before running git there", path, err))
+			continue
+		}
+		removed = append(removed, path)
+	}
+	if len(removed) > 0 {
+		notes = append(notes, fmt.Sprintf("%s was removed and the command failed: git or a hook manager would obey it later, outside the sandbox, as the person. A command can't make it; only the person can, outside omni", strings.Join(removed, ", ")))
+	}
+	return notes
 }
 
 // busMasks covers the session bus, where the Secret Service hands out what the

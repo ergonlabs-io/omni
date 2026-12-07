@@ -48,6 +48,7 @@ type process struct {
 	stream  *os.File
 	cleanup func()
 	notice  func() string
+	refuse  func() bool
 	drained chan struct{}
 	done    chan struct{} // closed when the group is gone and output is read
 	stopped atomic.Bool
@@ -93,6 +94,7 @@ func startProcess(s spawn) (*process, error) {
 		stream:  stream,
 		cleanup: s.Cleanup,
 		notice:  s.Notice,
+		refuse:  s.Refused,
 		drained: make(chan struct{}),
 		done:    make(chan struct{}),
 	}
@@ -132,6 +134,12 @@ func (p *process) noticed() string {
 		return ""
 	}
 	return p.notice()
+}
+
+// refused says the sandbox took back something the command made. Ask only once
+// done has closed, as for noticed.
+func (p *process) refused() bool {
+	return p.refuse != nil && p.refuse()
 }
 
 func (p *process) pump(out io.Writer) {

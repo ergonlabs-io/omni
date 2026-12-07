@@ -6,10 +6,13 @@
 //
 // Known limits. On Linux a lock on a path that doesn't exist, or a read-only rule
 // on one, needs something to mount over, so an empty placeholder sits there for as
-// long as a command runs, and for good if the daemon dies meanwhile; git's
-// commondir and config.worktree can't take one, since git would read it, so they
-// are locked only if present. If a placeholder can't be made a command doesn't
-// run, unless nothing running as the user could make that path either. What stands
+// long as a command runs, and for good if the daemon dies meanwhile. Some can't
+// take one: git would read an empty commondir, gitdir or config.worktree, and git
+// add would commit an empty hook manager's file or .cursorrules. One of those a
+// command makes is removed when it ends, and the call fails, as on macOS. Until
+// then it is there for any git run outside the sandbox, and a daemon that dies
+// first removes nothing; one the person makes there meanwhile goes too. If a
+// placeholder can't be made a command doesn't run, unless nothing running as the user could make that path either. What stands
 // in for .mcp.json and .omni.conf is an empty directory, which git doesn't see and
 // omni reads as no file. So while a command runs, anything else reading one gets a
 // directory, and writing one from outside the sandbox fails.
@@ -443,15 +446,21 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 	if s.External() {
 		out.Reads = []string{string(filepath.Separator)}
 	}
-	if configs != nil {
+	// On Linux, what a command makes of the locks with nothing to mount over is
+	// taken back when it ends: see sweep.
+	if configs != nil || len(p.unplaced) > 0 {
 		var notes []string
 		out.Cleanup = func() {
-			notes = configs.undo()
+			if configs != nil {
+				notes = configs.undo()
+			}
 			if p.cleanup != nil {
 				p.cleanup()
 			}
+			notes = append(notes, p.swept...)
 		}
 		out.Notice = func() string { return strings.Join(notes, "; ") }
+		out.Refused = func() bool { return len(p.swept) > 0 }
 	}
 	return out, nil
 }

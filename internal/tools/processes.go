@@ -225,6 +225,9 @@ func (t *Processes) adopt(tk *task, p *process, out *capture, stdin io.WriteClos
 func (t *Processes) finish(tk *task, outOfTime bool, sink event.Sink) {
 	t.mu.Lock()
 	status := taskStatus(tk.p.exit(), tk.p.stopped.Load() || outOfTime)
+	if status.State == event.TaskCompleted && tk.p.refused() {
+		status.State = event.TaskFailed
+	}
 	if t.lost {
 		status.State = event.TaskLost
 	}

@@ -319,8 +319,9 @@ func (b *box) exec(t *testing.T, esc tools.Escalation, env []string, argv ...str
 	return out, code
 }
 
-// execNotice is exec, and what the sandbox had to say once the command ended.
-func (b *box) execNotice(t *testing.T, esc tools.Escalation, env []string, argv ...string) (_ string, _ int, notice string) {
+// execNotice is exec, and what the sandbox had to say once the command ended. A
+// command the sandbox took something back from fails, as the bash tool has it.
+func (b *box) execNotice(t *testing.T, esc tools.Escalation, env []string, argv ...string) (_ string, code int, notice string) {
 	t.Helper()
 	cmd, err := b.sb.Confine(tools.Command{Argv: argv, Env: env, Dir: b.rw, Escalation: esc})
 	if err != nil {
@@ -333,6 +334,9 @@ func (b *box) execNotice(t *testing.T, esc tools.Escalation, env []string, argv 
 		if cmd.Notice != nil {
 			notice = cmd.Notice()
 		}
+		if cmd.Refused != nil && cmd.Refused() && code == 0 {
+			code = 1
+		}
 	}()
 	c := exec.Command(cmd.Argv[0], cmd.Argv[1:]...)
 	c.Env, c.Dir, c.ExtraFiles = cmd.Env, cmd.Dir, cmd.ExtraFiles
@@ -342,7 +346,6 @@ func (b *box) execNotice(t *testing.T, esc tools.Escalation, env []string, argv 
 	for _, f := range cmd.ExtraFiles {
 		f.Close()
 	}
-	code := 0
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		code = exit.ExitCode()

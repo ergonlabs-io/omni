@@ -215,6 +215,10 @@ type Command struct {
 	// undoing a setting it left, for the session to be told. It is asked after
 	// Cleanup has run, and returns "" for nothing.
 	Notice func() string
+	// Refused, if set, says the sandbox took back something the command made that
+	// no command may make, so the call failed whatever the command's exit code. It
+	// is asked after Cleanup has run.
+	Refused func() bool
 	// Wrapped says Argv[0] stays around as the sandbox's own process, and that the
 	// command goes down with it. It has no use for a signal meant for the command.
 	Wrapped bool

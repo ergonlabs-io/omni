@@ -59,10 +59,8 @@ func TestGitWriteKeepsHooksClosed(t *testing.T) {
 		"mv repo/.git/hooks repo/.git/h",
 		"mv repo/.git repo/g",
 		"mkdir repo/.husky",
-	}
-	if runtime.GOOS != "linux" {
-		// Linux locks these only once they exist, grant or not: see the package comment.
-		scripts = append(scripts, "echo /elsewhere > repo/.git/commondir", "echo 'repos: []' > repo/.pre-commit-config.yaml")
+		"echo /elsewhere > repo/.git/commondir",
+		"echo 'repos: []' > repo/.pre-commit-config.yaml",
 	}
 	for _, script := range scripts {
 		b.mustFail(t, script)
@@ -71,9 +69,8 @@ func TestGitWriteKeepsHooksClosed(t *testing.T) {
 		t.Errorf("hook changed: %q", got)
 	}
 	wantAbsent(t, filepath.Join(repo, ".git", "hooks", "post-checkout"))
-	if runtime.GOOS != "linux" {
-		wantAbsent(t, filepath.Join(repo, ".git", "commondir"))
-	}
+	wantAbsent(t, filepath.Join(repo, ".git", "commondir"))
+	wantAbsent(t, filepath.Join(repo, ".pre-commit-config.yaml"))
 	wantAbsent(t, filepath.Join(repo, ".husky"))
 	for _, path := range []string{
 		hook,
@@ -322,7 +319,8 @@ func TestGitWriteChecksWorktreeConfig(t *testing.T) {
 	}
 }
 
-// Without the grant nothing is checked, since nothing could be written.
+// Without the grant config isn't checked, since nothing could be written. Linux
+// still sweeps what has nothing to mount over, which says nothing here.
 func TestNoGrantNoConfigCheck(t *testing.T) {
 	b := newBox(t)
 	newRepo(t, filepath.Join(b.rw, "repo"))
@@ -330,11 +328,16 @@ func TestNoGrantNoConfigCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if runtime.GOOS != "linux" && cmd.Notice != nil {
+		t.Error("a command without git-write has a config check")
+	}
 	if cmd.Cleanup != nil {
-		defer cmd.Cleanup()
+		cmd.Cleanup()
 	}
 	if cmd.Notice != nil {
-		t.Error("a command without git-write has a config check")
+		if note := cmd.Notice(); note != "" {
+			t.Errorf("a command that did nothing has a notice: %s", note)
+		}
 	}
 }
 
