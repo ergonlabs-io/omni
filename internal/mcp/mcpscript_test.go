@@ -189,7 +189,7 @@ func (d *fakeDocs) Handle(_ context.Context, req docwire.CLIRequest, env tools.E
 	case "edit":
 		return docwire.CLIReply{Stdout: "Saved plan.docx, which now has the hash def456."}
 	case "diff":
-		return docwire.CLIReply{Exit: docwire.ExitFailed, Stdout: "- p2: old\n+ p2: new"}
+		return docwire.CLIReply{Exit: docwire.ExitFound, Stdout: "- p2: old\n+ p2: new"}
 	}
 	return docwire.CLIReply{Exit: docwire.ExitFailed, Error: "not here"}
 }

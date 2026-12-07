@@ -233,7 +233,7 @@ func TestPDF(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if v.View.Total != 1 || v.View.Items[0].Anchor != "page1" || strings.Contains(v.View.Text, "Nothing in it is hidden") ||
+		if v.View.Total != 1 || v.View.Items[0].Anchor != "page1" || strings.Contains(v.View.Text, "No hidden text was found") ||
 			!strings.Contains(v.View.Text, "page1 INVOICE STATUS\n  [hidden: drawn invisibly (render mode 3)] \"PAID IN FULL\"") ||
 			!strings.Contains(v.View.Text, "Its rules can miss some, so render a page to see it as a person does.") {
 			t.Fatalf("view:\n%s", v.View.Text)

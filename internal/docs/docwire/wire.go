@@ -25,6 +25,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 )
 
@@ -61,15 +62,44 @@ type CLIReply struct {
 	Error  string `json:"error,omitempty"`
 }
 
-// Exit codes. A diff that differs and a check that found something exit 1, as
-// diff(1) does; trouble is 2 for those two and 1 for the rest.
+// Exit codes, one scheme for every verb, as diff(1) and grep(1) have it: 1 is an
+// answer and never a failure, and every failure is 2 or above.
 const (
-	ExitOK          = 0
-	ExitFailed      = 1
-	ExitTrouble     = 2
-	ExitUsage       = 64
-	ExitUnavailable = 69
+	ExitOK = 0
+	// ExitFound is diff finding the documents differ, or check finding a problem.
+	// Only those two verbs exit with it, and they print their answer.
+	ExitFound = 1
+	// ExitFailed is any verb that couldn't do what was asked: a document that won't
+	// open, an edit refused, a hash that changed. omni's sentence says why.
+	ExitFailed      = 2
+	ExitUsage       = 64 // EX_USAGE: a flag, an edit or a verb omni doc doesn't take
+	ExitUnavailable = 69 // EX_UNAVAILABLE: not in a session, or no document engine
 )
+
+// JSONVersion is the version of what --json prints. Every verb prints the same
+// envelope, {"version":1,"verb":"read","result":{...}}, and result is that verb's
+// own answer. Within a version, fields are only added.
+const JSONVersion = 1
+
+// JSONAnswer is the envelope --json prints.
+type JSONAnswer struct {
+	Version int             `json:"version"`
+	Verb    string          `json:"verb"`
+	Result  json.RawMessage `json:"result"`
+}
+
+// DecodeJSON reads what --json printed into v, the verb's own answer, and refuses a
+// version it doesn't know.
+func DecodeJSON(stdout string, v any) error {
+	var a JSONAnswer
+	if err := json.Unmarshal([]byte(stdout), &a); err != nil {
+		return err
+	}
+	if a.Version != JSONVersion {
+		return fmt.Errorf("omni doc --json is version %d, and this reads version %d", a.Version, JSONVersion)
+	}
+	return json.Unmarshal(a.Result, v)
+}
 
 // WriteFrame writes v as one frame.
 func WriteFrame(w io.Writer, v any) error {

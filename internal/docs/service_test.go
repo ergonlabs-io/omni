@@ -133,7 +133,7 @@ func view(t *testing.T, svc *docs.Service, s *session, path string) docs.View {
 			t.Fatalf("read %s: %d %s", path, reply.Exit, reply.Error)
 		}
 		var v docs.View
-		if err := json.Unmarshal([]byte(reply.Stdout), &v); err != nil {
+		if err := docwire.DecodeJSON(reply.Stdout, &v); err != nil {
 			t.Fatal(err)
 		}
 		all.Hash, all.Total = v.Hash, v.Total

@@ -64,6 +64,11 @@ func FormatOf(path string) (Format, bool) {
 // Engine chooses what does the work behind the interface. The zero value is
 // BetterOffice, which does everything. DocxCore does Word only: read, edit and
 // save, and no rendering.
+//
+// It is for omni's own tests, which compare the two engines. Nothing a person or a
+// session runs can choose one: `omni doc` has no flag for it and the daemon never
+// sets it, so every document a session touches goes through BetterOffice, and the
+// choice is no part of `omni doc`'s surface.
 type Engine string
 
 const (

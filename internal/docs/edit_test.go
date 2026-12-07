@@ -411,7 +411,7 @@ func TestRecalculateFillsEmptyFormulaValues(t *testing.T) {
 	}
 	path := put(t, r.project, "stripped.xlsx", wb.zip(t))
 	reply := call(t, svc, s, docwire.CLIRequest{Verb: "check", Files: []string{path}})
-	if reply.Exit != docwire.ExitFailed || !strings.Contains(reply.Stdout, "3 formulas have no cached value") {
+	if reply.Exit != docwire.ExitFound || !strings.Contains(reply.Stdout, "3 formulas have no cached value") {
 		t.Fatalf("check before: %d %q %q", reply.Exit, reply.Stdout, reply.Error)
 	}
 	v := view(t, svc, s, path)
@@ -441,7 +441,7 @@ func TestCheckFindsAStaleCachedValue(t *testing.T) {
 	wb = wb.set("xl/worksheets/sheet1.xml", []byte(strings.Replace(string(wb.get("xl/worksheets/sheet1.xml")), "<f>B4*2</f><v>120</v>", "<f>B4*2</f><v>99</v>", 1)))
 	path := put(t, r.project, "stale.xlsx", wb.zip(t))
 	reply := call(t, svc, s, docwire.CLIRequest{Verb: "check", Files: []string{path}})
-	if reply.Exit != docwire.ExitFailed || !strings.Contains(reply.Stdout, "Inputs!B5 =B4*2: the file has 99, the engine calculates 120") {
+	if reply.Exit != docwire.ExitFound || !strings.Contains(reply.Stdout, "Inputs!B5 =B4*2: the file has 99, the engine calculates 120") {
 		t.Fatalf("check: %d %q %q", reply.Exit, reply.Stdout, reply.Error)
 	}
 }

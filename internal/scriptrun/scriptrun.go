@@ -28,6 +28,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -394,6 +395,8 @@ func (r *Runner) Run(ctx context.Context, job Job) (*Outcome, error) {
 		out.err, out.line = "The script's runner stopped without finishing: it may have run out of memory.", 0
 	case stopMemory:
 		out.err, out.line = fmt.Sprintf("The script's runner needed more than %d MiB of memory, so it was stopped. Keep less in variables.", maxRSS>>20), 0
+	case stopTooLong:
+		out.err, out.line = fmt.Sprintf("The script printed or returned more than %d MiB at once, so it was stopped. Print less at a time.", maxLine>>20), 0
 	}
 	return out, nil
 }
@@ -408,6 +411,7 @@ const (
 	stopTimeout
 	stopVanished
 	stopMemory
+	stopTooLong
 )
 
 // clock is a deadline that can be held.
@@ -521,11 +525,16 @@ func run(ctx context.Context, confined tools.Command, job Job, maxRSS int64, mem
 
 	lines := make(chan msg)
 	ended := make(chan struct{})
+	// tooLong is set before ended closes when what ended it was a line over maxLine.
+	var tooLong atomic.Bool
 	go func() {
 		defer close(ended)
 		r := bufio.NewReaderSize(stdout, 64<<10)
 		for {
 			line, err := readLine(r)
+			if errors.Is(err, errLineTooLong) {
+				tooLong.Store(true)
+			}
 			if err != nil {
 				return
 			}
@@ -555,6 +564,10 @@ func run(ctx context.Context, confined tools.Command, job Job, maxRSS int64, mem
 			kill()
 			return stopTimeout, nil
 		case <-ended:
+			if tooLong.Load() {
+				kill()
+				return stopTooLong, nil
+			}
 			return stopVanished, nil
 		case <-tick.C:
 			held, err := memory(pgid)
@@ -625,6 +638,8 @@ func answer(ctx context.Context, job Job, m msg, c *clock, out *Outcome) map[str
 	return reply
 }
 
+var errLineTooLong = errors.New("line too long")
+
 // readLine is one line, refusing one longer than maxLine.
 func readLine(r *bufio.Reader) ([]byte, error) {
 	var line []byte
@@ -635,7 +650,7 @@ func readLine(r *bufio.Reader) ([]byte, error) {
 		}
 		line = append(line, part...)
 		if len(line) > maxLine {
-			return nil, errors.New("line too long")
+			return nil, errLineTooLong
 		}
 		if !more {
 			return line, nil

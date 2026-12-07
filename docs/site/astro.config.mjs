@@ -94,6 +94,7 @@ export default defineConfig({
 						{ label: 'Segment routing', slug: 'reference/routing' },
 						{ label: 'Config schema', slug: 'reference/config-schema' },
 						{ label: 'Client protocol', slug: 'reference/protocol' },
+						{ label: 'omni doc', slug: 'reference/omni-doc' },
 						{ label: 'Troubleshooting', slug: 'reference/troubleshooting' },
 					],
 				},

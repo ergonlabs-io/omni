@@ -1,7 +1,6 @@
 package docs_test
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -45,7 +44,7 @@ func testPDFDrawn(t *testing.T, r *rig, client func(*testing.T, docs.Options) *d
 		}
 		js := call(t, svc, s, docwire.CLIRequest{Verb: "read", Files: []string{file}, JSON: true})
 		var v docs.View
-		if err := json.Unmarshal([]byte(js.Stdout), &v); err != nil {
+		if err := docwire.DecodeJSON(js.Stdout, &v); err != nil {
 			t.Fatal(err)
 		}
 		return reply.Stdout, v
@@ -87,7 +86,7 @@ func testPDFDrawn(t *testing.T, r *rig, client func(*testing.T, docs.Options) *d
 			t.Fatalf("a project file was compared by default (%+v, %v):\n%s", v.PageFacts[0], s.sources(), text)
 		}
 		reply := call(t, svc, s, docwire.CLIRequest{Verb: "check", Files: []string{"kept.pdf"}})
-		if reply.Exit != docwire.ExitFailed || !strings.Contains(reply.Stdout, "kept.pdf, sha256:") ||
+		if reply.Exit != docwire.ExitFound || !strings.Contains(reply.Stdout, "kept.pdf, sha256:") ||
 			!strings.Contains(reply.Stdout, "Page 1: 3 of its 3 lines, 16 words") ||
 			!strings.Contains(reply.Stdout, "and the page as drawn doesn't show it") {
 			t.Fatalf("check: %d %s\n%s", reply.Exit, reply.Error, reply.Stdout)
@@ -109,7 +108,7 @@ func testPDFDrawn(t *testing.T, r *rig, client func(*testing.T, docs.Options) *d
 		if text, _ := read(t, svc, s, "kept.pdf"); strings.Contains(text, "page as drawn") || strings.Contains(text, "Compared as drawn") {
 			t.Fatalf("a check of other bytes labelled the file:\n%s", text)
 		}
-		if reply := call(t, svc, s, docwire.CLIRequest{Verb: "check", Files: []string{"kept.pdf"}, Pages: []int{2}}); reply.Exit != docwire.ExitTrouble || !strings.Contains(reply.Error, "no page 2") {
+		if reply := call(t, svc, s, docwire.CLIRequest{Verb: "check", Files: []string{"kept.pdf"}, Pages: []int{2}}); reply.Exit != docwire.ExitFailed || !strings.Contains(reply.Error, "no page 2") {
 			t.Fatalf("check of a page that isn't there: %d %q", reply.Exit, reply.Error)
 		}
 	})
@@ -146,7 +145,7 @@ func testPDFDrawn(t *testing.T, r *rig, client func(*testing.T, docs.Options) *d
 		svc, s := service(t, ocr)
 		put(t, r.project, "lying.pdf", pdftest.LyingMap("AMOUNT DUE 900 DOLLARS", "9", "1"))
 		reply := call(t, svc, s, docwire.CLIRequest{Verb: "check", Files: []string{"lying.pdf"}})
-		if reply.Exit != docwire.ExitFailed || !strings.Contains(reply.Stdout, `AMOUNT DUE [mismatch: the text layer has this, but the page as drawn shows other text here: "900"] "100" DOLLARS`) {
+		if reply.Exit != docwire.ExitFound || !strings.Contains(reply.Stdout, `AMOUNT DUE [mismatch: the text layer has this, but the page as drawn shows other text here: "900"] "100" DOLLARS`) {
 			t.Fatalf("check: %d %s\n%s", reply.Exit, reply.Error, reply.Stdout)
 		}
 		t.Logf("%s", strings.SplitN(reply.Stdout, "\n", 3)[1])

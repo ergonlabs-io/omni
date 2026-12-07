@@ -659,7 +659,7 @@ func (m *Servers) docStep(ctx context.Context, sub tools.Call, step scriptrun.St
 	switch {
 	case reply.Exit == docwire.ExitOK:
 		return scriptrun.Reply{Text: reply.Stdout, Labels: labels}, nil
-	case reply.Exit == docwire.ExitFailed && reply.Stdout != "" && (step.Op == "diff" || step.Op == "check"):
+	case reply.Exit == docwire.ExitFound && (step.Op == "diff" || step.Op == "check"):
 		// They differ, or the check found something: an answer, as diff(1)'s 1 is.
 		return scriptrun.Reply{Text: reply.Stdout, Labels: labels}, nil
 	}

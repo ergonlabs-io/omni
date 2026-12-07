@@ -20,7 +20,7 @@ func TestDiffShowsWhatChangedItemByItem(t *testing.T) {
 	after := put(t, sr.r.project, "after.docx", richDocx().set("word/document.xml", []byte(doc)).zip(t))
 
 	reply := call(t, sr.svc, sr.s, docwire.CLIRequest{Verb: "diff", Files: []string{before, after}})
-	if reply.Exit != docwire.ExitFailed {
+	if reply.Exit != docwire.ExitFound {
 		t.Fatalf("diff: %d %q %q", reply.Exit, reply.Stdout, reply.Error)
 	}
 	var minus, plus []string

@@ -78,11 +78,14 @@ EDITS
     {"op":"recalculate"}                                         a workbook: calculate every formula
     {"op":"replace","at":"s3.sp5","find":"old","with":"new"}     a deck: text in one shape, or
         "at":"s3" for whichever shape on the slide holds it
-    {"op":"add-slide","after":"s3"}                              a deck; "after":"start" for first
+    {"op":"add-slide","after":"s3","layout":"Title Only"}        a deck; "after":"start" for first.
+        With no layout it takes s3's
     {"op":"delete-slide","at":"s3"}
     {"op":"move-slide","at":"s1","after":"s5"}
 
 Every edit names an anchor from the view, and the find must be there exactly once.
+"after" is a paragraph for insert, and a slide or "start" for add-slide and
+move-slide. A key an edit doesn't take is refused.
 Edits apply in order, and all or none of them are saved. Anchors and slide numbers
 all mean the view's places, before any edit of the call: after deleting s2, s3 is
 still the slide the view showed as s3, and a slide the call adds can't be named.
@@ -109,12 +112,17 @@ FLAGS
     --pages <list>    pages or slides to draw, such as 1,3-5 (render; default: up to 100),
                       or a PDF's pages to read (read; default: from page 1), look at
                       (look; default: up to 100) or compare (check; default: up to 12)
-    --json            print omni's answer as JSON
+    --json            print omni's answer as JSON: {"version":1,"verb":"read","result":{...}},
+                      the same envelope for every verb
+
+After a turn that changed an Office document, omni checks it again: it reopens, its
+formulas calculate, nothing it had is gone. That check reports what it found; it
+puts nothing back. A file a command damaged is recovered from the turn's checkpoint,
+with omni revert.
 
 EXIT STATUS
-    0 done, 1 the document call failed, 64 usage, 69 not in a session or no engine.
-    diff exits 1 when the documents differ and 2 on trouble; check exits 1 when it
-    found a problem and 2 on trouble.
+    0 done; 1 diff found a difference, or check found a problem; 2 the call failed;
+    64 usage; 69 not in a session, or no document engine. The same for every verb.
 `
 
 // docArgs is what `omni doc` was asked, before a session sees it.

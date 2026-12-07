@@ -183,7 +183,7 @@ func TestDocDiffOnATurnThroughCheckpoints(t *testing.T) {
 	env.Secrets = tools.NewSecrets(nil)
 	req.Turn = "current"
 	reply := sr.svc.Handle(context.Background(), req, env)
-	if reply.Exit != 1 || !strings.Contains(reply.Stdout, "- p1 Before") || !strings.Contains(reply.Stdout, "+ p1 After") || strings.Contains(reply.Stdout, "Someone else") {
+	if reply.Exit != docwire.ExitFound || !strings.Contains(reply.Stdout, "- p1 Before") || !strings.Contains(reply.Stdout, "+ p1 After") || strings.Contains(reply.Stdout, "Someone else") {
 		t.Fatalf("turn: %d %s %s", reply.Exit, reply.Stdout, reply.Error)
 	}
 	if len(sr.s.sources()) == 0 {
@@ -191,7 +191,7 @@ func TestDocDiffOnATurnThroughCheckpoints(t *testing.T) {
 	}
 	sr.s.failMarks = true
 	reply = sr.svc.Handle(context.Background(), req, env)
-	if reply.Stdout != "" || reply.Exit != 2 {
+	if reply.Stdout != "" || reply.Exit != docwire.ExitFailed {
 		t.Fatalf("shown after failed taint: %+v", reply)
 	}
 }

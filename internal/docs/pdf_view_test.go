@@ -1,7 +1,6 @@
 package docs_test
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -264,7 +263,7 @@ func testPDFView(t *testing.T, r *rig, c *docs.Client, client func(*testing.T, d
 		}
 		reply = call(t, svc, s, docwire.CLIRequest{Verb: "read", Files: []string{"covered.pdf"}, JSON: true})
 		var v docs.View
-		if err := json.Unmarshal([]byte(reply.Stdout), &v); err != nil {
+		if err := docwire.DecodeJSON(reply.Stdout, &v); err != nil {
 			t.Fatal(err)
 		}
 		var sp docs.Span

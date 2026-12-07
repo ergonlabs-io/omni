@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"compress/zlib"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -160,7 +159,7 @@ func (e *Env) readFull(ctx context.Context, path string) (*Seen, error) {
 			return nil, err
 		}
 		var v docs.View
-		if err := json.Unmarshal([]byte(js), &v); err != nil {
+		if err := docwire.DecodeJSON(js, &v); err != nil {
 			return nil, fmt.Errorf("pdfeval: reading omni doc read's answer: %w", err)
 		}
 		out.WriteString(v.Text)
