@@ -293,8 +293,9 @@ func escapes(v string) bool {
 }
 
 // Budget is a limit an allow comes with: budget=10wakes/day. The engine only reads
-// it, and whatever an allow lets happen has to count it. Nothing does yet, as wakes
-// don't exist, so a person is asked instead.
+// it, and whatever an allow lets happen has to count it. Only a peer's wake rule can
+// carry one, counted in wakes or tokens a day, as that is all the daemon counts
+// (Parse refuses the rest). Anything else that meets an allow with a budget asks.
 type Budget struct {
 	Limit int
 	Unit  string // what is counted

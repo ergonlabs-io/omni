@@ -559,7 +559,6 @@ func TestAMessageThePolicyDoesntAllowIsRefused(t *testing.T) {
 		"another peer":    "peer someone-else * allow\n",
 		"another type":    "peer frontend-box ask allow\n",
 		"an ask":          "peer frontend-box chat ask\n",
-		"with a budget":   "peer frontend-box chat allow budget=10messages/day\n",
 		"another key":     "peer key:SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA * allow\n",
 		"a deny by key":   "peer key:FRONTEND * deny\npeer frontend-box * allow\n",
 		"a sender's name": "peer frontend * allow\n",

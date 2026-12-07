@@ -65,11 +65,10 @@ func TestChannelResultHoldsNoTextAPairedDeviceChose(t *testing.T) {
 	}
 }
 
-// A subscriber the sender's own rules don't let it notify (deny, ask, or allow
-// with a budget) is only counted, never named; and with none it may notify, the
+// A subscriber the sender's own rules don't let it notify (deny or ask) is only counted, never named; and with none it may notify, the
 // answer is the same as for a channel or topic nobody subscribes to.
 func TestChannelResultNamesOnlyWhomTheSenderMayNotify(t *testing.T) {
-	for _, rule := range []string{"peer broad notify:orders deny", "peer broad notify:orders ask", "peer broad notify:orders allow budget=5messages/day"} {
+	for _, rule := range []string{"peer broad notify:orders deny", "peer broad notify:orders ask"} {
 		t.Run(strings.Fields(rule)[3], func(t *testing.T) {
 			h, producer, local, remote, rules := remoteFamilyRules(t)
 			ctx := context.Background()

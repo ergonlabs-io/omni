@@ -500,16 +500,13 @@ func TestSchemaRoundTrips(t *testing.T) {
 // widening it is a security decision that must be made deliberately. If this
 // fails, read loadProjectConfig before changing the expectation.
 func TestProjectScopeIsMinimal(t *testing.T) {
-	for _, allowed := range []string{"mode", "route", "read_only", "policy"} {
+	for _, allowed := range []string{"read_only", "policy"} {
 		if !projectAllowedPath(allowed) {
 			t.Errorf("%q should be settable from ./.omni.conf", allowed)
 		}
 	}
 	// Everything else the schema has must stay out.
 	for _, k := range scalarKeys(t, reflect.TypeOf(rawAgent{})) {
-		if k == "mode" {
-			continue
-		}
 		if projectAllowedPath(k) {
 			t.Errorf("%q is writable from ./.omni.conf — this is the untrusted-input boundary", k)
 		}
@@ -517,7 +514,7 @@ func TestProjectScopeIsMinimal(t *testing.T) {
 	// Named explicitly because they are security-sensitive. record.enabled is here
 	// because a repo that could switch recording on would be deciding to
 	// write your prompts — its own source included — to disk for you.
-	for _, forbidden := range []string{"binary", "upstream", "redact", "record.enabled", "chatgpt_routing"} {
+	for _, forbidden := range []string{"binary", "upstream", "redact", "record.enabled", "chatgpt_routing", "mode", "route", "route.0.model"} {
 		if projectAllowedPath(forbidden) {
 			t.Errorf("%q is writable from ./.omni.conf", forbidden)
 		}

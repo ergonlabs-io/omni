@@ -552,7 +552,7 @@ func (c *conn) taints() bool { return c.scoped() && !c.ownDevice() }
 func (c *call) sharedInput(l *live, id event.ItemID, in Input) (event.Item, error) {
 	item := userMessage(id, in)
 	if c.c.taints() {
-		if err := l.w.SetTaint(c.ctx, event.Taint{Reason: "message from shared client", Source: c.c.identity, By: event.TaintPeer}); err != nil {
+		if err := l.w.SetTaint(c.ctx, event.Taint{Reason: "message from shared client", Source: c.c.identity, By: event.TaintPeer, Via: event.TaintViaMessage}); err != nil {
 			return event.Item{}, err
 		}
 		msg := item.Body.(event.UserMessage)

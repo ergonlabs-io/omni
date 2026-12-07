@@ -147,16 +147,14 @@ var knownAgentWildcards = []string{"route", "env"}
 // Read loadProjectConfig before adding anything here. TestProjectScopeIsMinimal
 // pins the list.
 //
-// route is allowed here and is not in the schema table; it is admitted in
-// its rename form only, which assignProjectRoutes enforces. read_only is not
-// in it either: it can only take access away, and internal/project, which
-// applies it, is what guarantees that. policy is the same, and there
-// internal/policy guarantees it.
+// mode and [[route]] were once on it and aren't: a clone could turn recording off,
+// or quietly rename the models a person routes to a backend of their own, for
+// anyone who runs omni in it. A project's own settings, which a person writes,
+// can still set both. read_only and policy are not in the schema table either:
+// each can only take access away, and internal/project and internal/policy are
+// what guarantee that.
 func projectAllowedPath(path string) bool {
-	if path == "route" || strings.HasPrefix(path, "route.") {
-		return true
-	}
-	return path == "mode" || path == "read_only" || path == "policy"
+	return path == "read_only" || path == "policy"
 }
 
 // knownPath reports whether dotted path p is recognized against exact,

@@ -139,28 +139,6 @@ func TestABridgeSendAPersonRefusesDoesNotGo(t *testing.T) {
 	}
 }
 
-// An allow that comes with a budget is asked about the same way, as nothing counts a
-// budget yet.
-func TestABridgeSendAllowedWithinABudgetIsAsked(t *testing.T) {
-	b, _ := newBridgedWithPerson(t)
-	a := b.agent("wrapper")
-	b.rules.set("peer laptop/shop/orders * allow budget=5messages/day")
-
-	done := a.send(t.Context(), "within budget")
-	c := b.h.client("person")
-	req := b.question(c, a.id)
-	if req.ReasonCode != event.ReasonPersonOnly {
-		t.Fatalf("%+v", req)
-	}
-	rpc[SeqResult](t, c, "approval.decide", DecideParams{SessionID: a.id, ApprovalID: req.ApprovalID, ClientMsgID: "yes", Decision: event.AllowOnce, Token: tokenOf(t, c)})
-	if r := ended(t, done); r.Error != nil || r.Result.IsError {
-		t.Fatalf("%+v", r)
-	}
-	if got := peerMessages(t, b.native); len(got) != 1 {
-		t.Fatalf("%+v", got)
-	}
-}
-
 // The agent's own process can't say yes to its own message: a wrapped agent runs as the
 // person, so it can reach the daemon, and nothing but the token tells the two apart.
 func TestAWrappedAgentCantApproveItsOwnMessage(t *testing.T) {

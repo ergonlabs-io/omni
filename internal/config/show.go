@@ -13,12 +13,32 @@ import (
 
 // Row is one printable line of `omni config show`: a dotted key, its
 // effective value (already formatted as it should appear in the table),
-// and where it came from.
+// and where it came from. Experimental says the key is outside the 1.0
+// promise (see ExperimentalKey).
 type Row struct {
-	Path   string
-	Value  string
-	Source string
+	Path         string
+	Value        string
+	Source       string
+	Experimental bool
 }
+
+// experimentalKeys are the settings of features outside the first release's
+// promise: they may be renamed, moved or dropped in a minor release. Local OCR,
+// recorded skills and mcp_script are experiments; the wake and channel caps are
+// for paired devices and channels, which are hidden at 1.0.
+var experimentalKeys = []string{
+	localOCRKey,
+	localOCRGPUKey,
+	mcpScriptKey,
+	recordedSkillsKey,
+	"budget.wake_day_max_wakes",
+	"budget.wake_day_max_tokens",
+	"budget.channel_day_max_messages",
+	"budget.channel_day_max_tokens",
+}
+
+// ExperimentalKey says a dotted key is experimental.
+func ExperimentalKey(path string) bool { return slices.Contains(experimentalKeys, path) }
 
 // Rows renders every effective value as a Row, in a stable, readable
 // order: the scalar schema in the order fields declares it, then backends,
@@ -26,7 +46,7 @@ type Row struct {
 // routes, no backends, an empty env) are omitted rather than shown empty.
 func (e *Effective) Rows() []Row {
 	var rows []Row
-	add := func(path, val, source string) { rows = append(rows, Row{path, val, source}) }
+	add := func(path, val, source string) { rows = append(rows, Row{path, val, source, ExperimentalKey(path)}) }
 
 	if st := e.org; st.Enrolled {
 		switch {
@@ -276,7 +296,11 @@ func (e *Effective) Show() string {
 	}
 	var b strings.Builder
 	for _, r := range rows {
-		fmt.Fprintf(&b, "%-*s  %-*s  %s\n", wPath, r.Path, wVal, r.Value, r.Source)
+		line := fmt.Sprintf("%-*s  %-*s  %s", wPath, r.Path, wVal, r.Value, r.Source)
+		if r.Experimental {
+			line += "  (experimental)"
+		}
+		b.WriteString(line + "\n")
 	}
 	if len(e.Tightened) > 0 {
 		b.WriteString("\nproject settings kept tighter (these only ever tighten):\n")

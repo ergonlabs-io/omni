@@ -3,6 +3,7 @@ package event
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 )
 
 // Every named string type in this file is an open enum: the constants are the
@@ -916,12 +917,67 @@ type SeqRange struct {
 	To   uint64 `json:"to"`
 }
 
-// Taint marks a session as having taken in untrusted content. Source says where it
-// came in, in the daemon's own words, and By what sort of content it was.
+// Taint marks a session as having taken in untrusted content. Via says which way it
+// came in and By what sort of content it was, each one of a few named values; Source
+// is the detail, in the daemon's own words (which server, which host), for a person.
+// A program reads Via (through Way) and By, and never parses Source.
 type Taint struct {
 	Reason string    `json:"reason"`
 	Source string    `json:"source"`
 	By     TaintKind `json:"by,omitempty"`
+	Via    TaintVia  `json:"via,omitempty"`
+}
+
+// TaintVia is the way outside content came into a session. Like every enum in the
+// log it is open: a reader that doesn't know one treats the mark as it would any.
+type TaintVia string
+
+const (
+	TaintViaNetwork    TaintVia = "network"    // a command ran with the network on
+	TaintViaEgress     TaintVia = "egress"     // a command reached a host a person let it
+	TaintViaMCP        TaintVia = "mcp"        // an MCP server's answer
+	TaintViaBrowser    TaintVia = "browser"    // omni's browser showed a page
+	TaintViaFile       TaintVia = "file"       // a file from outside the project was read
+	TaintViaDocument   TaintVia = "document"   // an Office or PDF document from outside
+	TaintViaAttachment TaintVia = "attachment" // a person attached a file
+	TaintViaParent     TaintVia = "parent"     // the session that started this one is tainted
+	TaintViaMessage    TaintVia = "message"    // another session's or client's words
+	TaintViaSkill      TaintVia = "skill"      // a recorded skill's run
+)
+
+// Way is how the content came in: Via, or for a mark written before Via was, what
+// its Source says. "" is a way nobody can tell.
+func (t Taint) Way() TaintVia {
+	if t.Via != "" {
+		return t.Via
+	}
+	return TaintViaOf(t.Source)
+}
+
+// TaintViaOf reads the way in from a Source as the daemon has written it. It is for
+// marks from before Via, and for the one writer whose caller names only a source.
+func TaintViaOf(source string) TaintVia {
+	switch {
+	case source == "bash:network":
+		return TaintViaNetwork
+	case strings.HasPrefix(source, "bash:egress"):
+		return TaintViaEgress
+	case strings.HasPrefix(source, "mcp:"):
+		return TaintViaMCP
+	case strings.HasPrefix(source, "browser"):
+		return TaintViaBrowser
+	case strings.HasPrefix(source, "file:"):
+		return TaintViaFile
+	case strings.HasPrefix(source, "doc:"):
+		return TaintViaDocument
+	case source == "attachment":
+		return TaintViaAttachment
+	case source == "parent":
+		return TaintViaParent
+	case source == "skillrun":
+		return TaintViaSkill
+	}
+	return ""
 }
 
 // TaintKind is what sort of outside content tainted a session. Only the daemon says,

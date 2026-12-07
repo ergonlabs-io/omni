@@ -552,7 +552,7 @@ func (s *Server) TakeRemote(ctx context.Context, in RemoteInbound) (RemoteDelive
 		SenderTainted: true,
 		Grant:         remoteGrant(m.Envelope.Metadata, verdict),
 	}
-	if err := taintFrom(ctx, l, event.TaintPeer, taintRemoteReason, from); err != nil {
+	if err := taintFrom(ctx, l, event.TaintPeer, event.TaintViaMessage, taintRemoteReason, from); err != nil {
 		return RemoteDelivered{}, err
 	}
 	item := itemIDFor("remote-message\x00" + in.PeerKey + "\x00" + in.Peer + "\x00" + m.From.Address("") + "\x00" + m.Envelope.MessageID)

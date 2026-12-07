@@ -51,7 +51,7 @@ func (s *Projects) ProjectConfig(ref api.ProjectConfigRef) (api.ProjectConfigRes
 		return out, nil
 	}
 	for _, r := range eff.Rows() {
-		out.Entries = append(out.Entries, api.ProjectConfigEntry{Key: r.Path, Value: r.Value, Source: r.Source, Layer: LayerOf(r.Source)})
+		out.Entries = append(out.Entries, api.ProjectConfigEntry{Key: r.Path, Value: r.Value, Source: r.Source, Layer: LayerOf(r.Source), Experimental: r.Experimental})
 	}
 	for _, t := range eff.Tightened {
 		out.Tightened = append(out.Tightened, api.ProjectTightening{Key: t.Path, Wanted: t.Wanted, Kept: t.Kept, By: t.By})

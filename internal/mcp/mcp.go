@@ -592,7 +592,7 @@ func (m *Servers) heard(s *server, env tools.Env) error {
 	if !first {
 		return nil
 	}
-	body := event.Taint{Reason: "an answer from an MCP server", Source: "mcp:" + s.Name, By: event.TaintPeer}
+	body := event.Taint{Reason: "an answer from an MCP server", Source: "mcp:" + s.Name, By: event.TaintPeer, Via: event.TaintViaMCP}
 	if s.browser() {
 		body.Reason, body.By = "a page from omni's browser", event.TaintPage
 	}

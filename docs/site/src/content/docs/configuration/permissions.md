@@ -96,11 +96,13 @@ delivered to the child, which stays idle until its parent or you start it again.
 `peer child stop deny` takes that away from a session. Whatever a rule allows, a
 session can only stop its own children: a stop to any other session is refused.
 
-`budget=10wakes/day` can go after a peer's `allow`, as an amount per `hour`, `day`
-or `week`. Nothing counts budgets yet, so an `allow` with one asks you each time.
+`budget=10wakes/day` or `budget=50000tokens/day` can go after a peer's `wake`
+`allow`, and only there: that is the one thing omni counts (see
+[Waking a session for a peer](#waking-a-session-for-a-peer)). A budget on any other rule is an
+error, as an allow that nothing counts could only ever ask: write `ask` instead.
 
 A Claude Code or Codex session sends through the bridge under the same rules. When
-a rule asks, or allows within a budget, omni asks you in its own approvals, not in
+a rule asks, omni asks you in its own approvals, not in
 the agent's conversation, and the agent's call waits for your answer. The agent runs
 as you, so only a yes from a terminal of your own counts, the way `omni approve` gives
 one. A program the agent runs is refused a yes from the agent's own terminal and
@@ -233,7 +235,7 @@ the project's sessions by its name or around the link, and its sessions reach ot
 devices only through its links. Your `peer` rules can still narrow what a link
 grants, but never widen it: a rule that denies keeps a message out, a rule that asks
 keeps out a message from another device (which can't wait for a person) and queues a
-wake for you, and a `budget=` on an allow still counts. An allow rule adds nothing to
+wake for you, and a `budget=` on a `wake` allow still counts. An allow rule adds nothing to
 the link. A name you give a linked project is never also taken as that device's own
 name for a project it sends from without a link.
 
@@ -270,11 +272,18 @@ would let that device see.
 
 ## Layers
 
+Rules come from four layers, read in this order:
+
 | Layer | Where | Effect |
 |---|---|---|
-| Organization | `rules` in the [organization policy](../organization-policy/) | Beats yours and the project's, in both directions |
-| You | `~/.omni/policy` | Decides, where the organization doesn't |
+| Organization | `rules` in the [organization policy](../organization-policy/) | Beats every other layer, in both directions |
+| Project | `policy` in the [project's settings](../project-settings/) | Decides where the organization doesn't, ahead of yours, but a `deny` of yours still holds |
+| You | `~/.omni/policy` | Decides where neither of those does |
 | Repository | `policy` in [`.omni.conf`](../per-project-config/) | Can only make an answer stricter |
+
+The first of the organization, project and you layers with a matching rule decides,
+and omni's defaults answer if none has one. Then each repository's rules, and the
+rules below, can only make that answer stricter.
 
 So a repository you cloned can stop something you allowed, and it can never allow
 something you didn't:

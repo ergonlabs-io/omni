@@ -511,7 +511,7 @@ func (s *Server) inherit(ctx context.Context, meta event.SessionMeta) error {
 			return fmt.Errorf("api: read session %s's tree: %w", meta.ID, err)
 		}
 		if sum.fold.tainted {
-			return taintFrom(ctx, l, event.TaintPeer, taintInheritedReason, taintInheritedSource)
+			return taintFrom(ctx, l, event.TaintPeer, event.TaintViaParent, taintInheritedReason, taintInheritedSource)
 		}
 		at = sum.meta.Parent
 	}
@@ -809,7 +809,7 @@ func (s *Server) startChild(ctx context.Context, l *live, parent sessionWriter, 
 	// them, and gets this one as well: its task is a tainted model's words, a peer's.
 	// Every way in is logged, so a browser child of a tainted parent has both marks.
 	if parent.view().tainted {
-		if err := taintFrom(ctx, l, event.TaintPeer, taintInheritedReason, taintInheritedSource); err != nil {
+		if err := taintFrom(ctx, l, event.TaintPeer, event.TaintViaParent, taintInheritedReason, taintInheritedSource); err != nil {
 			return err
 		}
 	}
@@ -817,7 +817,7 @@ func (s *Server) startChild(ctx context.Context, l *live, parent sessionWriter, 
 	// from the first word: its result taints its parent whatever it turns out to have
 	// seen. No result is exempt, not even one of fields the parent set in advance.
 	if meta.Role == event.RoleBrowser {
-		if err := taintFrom(ctx, l, event.TaintPage, taintBrowserReason, taintBrowserSource); err != nil {
+		if err := taintFrom(ctx, l, event.TaintPage, event.TaintViaBrowser, taintBrowserReason, taintBrowserSource); err != nil {
 			return err
 		}
 	}
@@ -1130,7 +1130,7 @@ func (s *Server) deliver(meta event.SessionMeta, res event.Result, tainted bool)
 	}
 	defer s.hub.done(l)
 	if tainted {
-		if err := taintFrom(s.runs, l, event.TaintPeer, taintResultReason, string(meta.ID)); err != nil {
+		if err := taintFrom(s.runs, l, event.TaintPeer, event.TaintViaMessage, taintResultReason, string(meta.ID)); err != nil {
 			return err
 		}
 	}

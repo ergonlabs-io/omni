@@ -65,7 +65,7 @@ mode = "record"
 		t.Fatalf("layer3: codex mode = %q, want off (unaffected by [agents.claude])", eCodex.Mode.V)
 	}
 
-	// Layer 4: project config (./.omni.conf), CWD only.
+	// Layer 4: a repo's ./.omni.conf can't set mode, so the layer below still holds.
 	writeTestFile(t, ProjectConfigName, `
 mode = "off"
 `)
@@ -73,11 +73,8 @@ mode = "off"
 	if err != nil {
 		t.Fatalf("layer4: Load: %v", err)
 	}
-	if e.Mode.V != ModeOff {
-		t.Fatalf("layer4: mode = %q, want off (project wins)", e.Mode.V)
-	}
-	if !strings.Contains(e.Mode.Source, ProjectConfigName) {
-		t.Fatalf("layer4: source = %q, want %s", e.Mode.Source, ProjectConfigName)
+	if e.Mode.V != ModeRecord || strings.Contains(e.Mode.Source, ProjectConfigName) {
+		t.Fatalf("layer4: mode = %+v, want the per-agent record (a repo can't turn recording off)", e.Mode)
 	}
 
 	// Layer 5: unscoped env var beats project config.
@@ -167,28 +164,27 @@ mode = "record"
 // cross-layer order — and there is none a reader could predict.
 func TestRuleListReplacedAcrossLayers(t *testing.T) {
 	home := testHome(t)
-	cwd := testCWD(t)
+	testCWD(t)
 	writeTestFile(t, GlobalConfigPath(home), `
 [[agents.claude.route]]
 match = "claude-opus-5"
 model = "claude-sonnet-5"
 `)
-	// The project layer sits above the global one, so its list replaces
+	// The project's settings sit above the global file, so their list replaces
 	// rather than appends: rules are ordered and first-match-wins, and
 	// there is no cross-layer order a reader could predict.
-	writeTestFile(t, ProjectConfigPath(cwd), `
+	e, err := LoadFromWith(home, "claude", AgentDefaults{}, LoadOptions{Project: layer(`
 [[route]]
 match = "claude-haiku-5"
 model = "claude-sonnet-5"
-`)
-	e, err := LoadFrom(home, "claude", AgentDefaults{})
+`)})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
 	if len(e.Routes.V) != 1 {
-		t.Fatalf("got %d rules, want only the project config's: %+v", len(e.Routes.V), e.Routes.V)
+		t.Fatalf("got %d rules, want only the project's: %+v", len(e.Routes.V), e.Routes.V)
 	}
 	if e.Routes.V[0].Match != "claude-haiku-5" {
-		t.Errorf("match = %q, want the project config's rule to win", e.Routes.V[0].Match)
+		t.Errorf("match = %q, want the project's rule to win", e.Routes.V[0].Match)
 	}
 }

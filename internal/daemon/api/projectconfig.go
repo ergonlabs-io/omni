@@ -59,6 +59,8 @@ type (
 		Value  string `json:"value"`
 		Layer  string `json:"layer"`
 		Source string `json:"source"`
+		// Experimental is a key outside the 1.0 promise, which may be renamed or go.
+		Experimental bool `json:"experimental,omitempty"`
 	}
 	// ProjectTightening is a project value a tighter lower layer kept from applying.
 	ProjectTightening struct {

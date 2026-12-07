@@ -11,7 +11,8 @@ func layer(settings string) *ProjectLayer {
 }
 
 // TestSevenLayers stacks every layer for one key and checks each higher one wins,
-// with the project layer between the repo's file and OMNI_*.
+// with the project layer below OMNI_*. A repo's file can't set mode, so it is no
+// step here.
 func TestSevenLayers(t *testing.T) {
 	home := testHome(t)
 	cwd := testCWD(t)
@@ -41,25 +42,24 @@ func TestSevenLayers(t *testing.T) {
 	want("3 per-agent", e, ModeRecord, "omni.conf")
 
 	writeTestFile(t, ProjectConfigPath(cwd), "mode = \"off\"\n")
-	want("4 repo", load("4", nil), ModeOff, ".omni.conf")
+	want("4 repo, ignored", load("4", nil), ModeRecord, "omni.conf")
 
-	// The repo's file and the project's settings disagree: the person's choice wins.
-	e = load("5", layer("mode = \"record\"\n"))
-	want("5 project", e, ModeRecord, "project settings of shop (prj_TEST)")
+	e = load("5", layer("mode = \"off\"\n"))
+	want("5 project", e, ModeOff, "project settings of shop (prj_TEST)")
 
 	t.Setenv("OMNI_MODE", "off")
-	e = load("6", layer("mode = \"record\"\n"))
-	want("6 env", e, ModeOff, "$OMNI_MODE")
+	t.Setenv("OMNI_MODE", "record")
+	e = load("6", layer("mode = \"off\"\n"))
+	want("6 env", e, ModeRecord, "$OMNI_MODE")
 
-	if err := e.Override(map[string]string{"mode": "record"}, OverrideSource); err != nil {
+	if err := e.Override(map[string]string{"mode": "off"}, OverrideSource); err != nil {
 		t.Fatal(err)
 	}
-	want("7 command line", e, ModeRecord, OverrideSource)
+	want("7 command line", e, ModeOff, OverrideSource)
 }
 
-// TestRepoAndProjectDisagree covers the keys both layers can set: a route list and
-// a mode. Project settings replace the repo's list, as any higher layer that declares
-// rules does.
+// TestRepoAndProjectDisagree: a repo's file says mode and routes, which it can't,
+// and the project's settings, which a person wrote, say routes. Only theirs count.
 func TestRepoAndProjectDisagree(t *testing.T) {
 	home := testHome(t)
 	cwd := testCWD(t)
@@ -78,8 +78,8 @@ model = "claude-sonnet-5"
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e.Mode.V != ModeOff || !strings.Contains(e.Mode.Source, ".omni.conf") {
-		t.Errorf("mode = %+v, want the repo's off: the project doesn't set mode", e.Mode)
+	if e.Mode.V != ModeRecord || strings.Contains(e.Mode.Source, ".omni.conf") {
+		t.Errorf("mode = %+v, want the default: a repo can't set mode", e.Mode)
 	}
 	if len(e.Routes.V) != 1 || e.Routes.V[0].Model != "claude-sonnet-5" || !IsProjectSource(e.Routes.V[0].Source) {
 		t.Errorf("routes = %+v, want only the project's rule", e.Routes.V)

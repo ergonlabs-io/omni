@@ -1387,7 +1387,7 @@ func (c *call) sessionSubmit(p SubmitParams) (SubmitResult, error) {
 	item := userMessage(itemIDFor(key), in)
 	msg := item.Body.(event.UserMessage)
 	if c.c.taints() {
-		if err := l.w.SetTaint(c.ctx, event.Taint{Reason: "message from shared client", Source: c.c.identity, By: event.TaintPeer}); err != nil {
+		if err := l.w.SetTaint(c.ctx, event.Taint{Reason: "message from shared client", Source: c.c.identity, By: event.TaintPeer, Via: event.TaintViaMessage}); err != nil {
 			return SubmitResult{}, err
 		}
 		msg.Source = event.SourcePeer

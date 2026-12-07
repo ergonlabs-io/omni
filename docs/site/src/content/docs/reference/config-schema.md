@@ -52,6 +52,15 @@ its own. Recording needs both: `mode` not `off`, and `record.enabled` true.
 recorded traffic. It does **not** sanitize bodies — see
 [Redaction](../../sessions/redaction/).
 
+## Experimental keys
+
+A key marked **Experimental** belongs to a feature outside the 1.0 promise: a
+minor release may rename, move or drop it. `omni config show` ends its line with
+`(experimental)`. They are `native.local_ocr`, `native.local_ocr_gpu`,
+`native.mcp_script`, `native.recorded_skills`, and the caps for paired devices
+and channels: `budget.wake_day_max_wakes`, `budget.wake_day_max_tokens`,
+`budget.channel_day_max_messages` and `budget.channel_day_max_tokens`.
+
 ## `[native]`
 
 Global only. A repo can't set these. See
@@ -64,9 +73,9 @@ Global only. A repo can't set these. See
 | `native.allow_real_credentials` | bool | `false` | Lets native sessions use a key from the daemon's environment, `~/.omni/credentials` or a backend, and logs each run that does. A key you add with `omni key add` doesn't need it. See [Native sessions](../../configuration/configuration-file/#native-sessions) |
 | `native.first_party_servers` | list of strings | none | Servers omni ships to turn on: `omni.browser` is the one so far. Only `omni.conf` can set it. See [Servers omni ships](../../sessions/mcp-servers/#servers-omni-ships) |
 | `native.browser_headed` | bool | `false` | Shows omni's browser in a window, which you can watch and take over, instead of running it with none. Only `omni.conf` can set it. See [The browser](../../sessions/mcp-servers/#the-browser) |
-| `native.local_ocr` | bool | `false` | Lets `omni doc look` read a PDF's scanned or untrustworthy pages with TeleOCR (Apache-2.0, 1.33 GB) on this machine, so the pages don't leave it. `omni ocr fetch` downloads the model after saying what it fetches and asking, and checks each file's hash; it runs in a `llama-server` you install, and `omni ocr status` checks that it loads. Off by default: omni ships only the reader for PDFs a computer made, and without this a session's model reads such pages as pictures, if it takes images. Only `omni.conf` can set it. |
-| `native.local_ocr_gpu` | bool | `false` | Lets the OCR model `native.local_ocr` turns on use the GPU through Metal on a Mac: about 15 s a page instead of about a minute, and less memory. It does this by letting the model's sandbox open the GPU's driver and reach Apple's Metal shader compiler, a system service that runs outside the sandbox; nothing else omni runs gets either. No effect on Linux. Only `omni.conf` can set it. |
-| `native.mcp_script` | bool | `false` | Gives native sessions `mcp_script`, one tool whose argument is JavaScript that calls any of the session's MCP servers in one go: `_browser` for omni's browser, `_doc` for documents, and every other server by its name. Each call in a script is judged exactly as a call of its own: policy, the taint gate, and a question to you mid-script when one is needed, one step at a time. The script runs on omni's pinned Node, staged with the document engine's runtime (`omni setup documents` installs it), in a sandbox with no network, no files and no secrets, and its memory comes out of the budget document workers share. Off by default; applies from a session's next run. Only `omni.conf` can set it. |
+| `native.local_ocr` | bool | `false` | **Experimental.** Lets `omni doc look` read a PDF's scanned or untrustworthy pages with TeleOCR (Apache-2.0, 1.33 GB) on this machine, so the pages don't leave it. `omni ocr fetch` downloads the model after saying what it fetches and asking, and checks each file's hash; it runs in a `llama-server` you install, and `omni ocr status` checks that it loads. Off by default: omni ships only the reader for PDFs a computer made, and without this a session's model reads such pages as pictures, if it takes images. Only `omni.conf` can set it. |
+| `native.local_ocr_gpu` | bool | `false` | **Experimental.** Lets the OCR model `native.local_ocr` turns on use the GPU through Metal on a Mac: about 15 s a page instead of about a minute, and less memory. It does this by letting the model's sandbox open the GPU's driver and reach Apple's Metal shader compiler, a system service that runs outside the sandbox; nothing else omni runs gets either. No effect on Linux. Only `omni.conf` can set it. |
+| `native.mcp_script` | bool | `false` | **Experimental.** Gives native sessions `mcp_script`, one tool whose argument is JavaScript that calls any of the session's MCP servers in one go: `_browser` for omni's browser, `_doc` for documents, and every other server by its name. Each call in a script is judged exactly as a call of its own: policy, the taint gate, and a question to you mid-script when one is needed, one step at a time. The script runs on omni's pinned Node, staged with the document engine's runtime (`omni setup documents` installs it), in a sandbox with no network, no files and no secrets, and its memory comes out of the budget document workers share. Off by default; applies from a session's next run. Only `omni.conf` can set it. |
 | `native.max_inflight` | integer | `8` | How many model requests one provider account takes at once, across every native session. See [Model capacity](../../configuration/configuration-file/#model-capacity) |
 | `native.provider_max_inflight.<name>` | integer | none | The same for one account, named `anthropic`, `openai` or a `[backends]` name |
 | `native.max_depth` | integer | `2` | How many levels of child sessions can be below a session. `0` turns `spawn` off |
@@ -127,8 +136,8 @@ settings, under `omni.conf`, which wins.
 | `budget.day_max_dollars` | number | none | The same in dollars, at list price |
 | `budget.session_max_minutes` | integer | none | Minutes one run of a wrapped agent may go, from when omni started it |
 | `budget.message_max_hops` | positive integer | `32` | Maximum daemon-assigned hop of a peer message; a human-started chain starts at 0 |
-| `budget.channel_day_max_messages` | positive integer | `1000` | Messages admitted per pair of sessions per local calendar day, both directions and all topics together |
-| `budget.channel_day_max_tokens` | positive integer | `1000000` | Channel payload budget per local calendar day; charges one token per encoded UTF-8 byte as a conservative upper bound |
+| `budget.channel_day_max_messages` | positive integer | `1000` | **Experimental.** Messages admitted per pair of sessions per local calendar day, both directions and all topics together |
+| `budget.channel_day_max_tokens` | positive integer | `1000000` | **Experimental.** Channel payload budget per local calendar day; charges one token per encoded UTF-8 byte as a conservative upper bound |
 | `budget.message_max_bytes` | integer, 1 to 65536 | `65536` | Largest message one session may send another, encoded; see [Outbound checks](../../configuration/configuration-file/#outbound-checks) |
 
 See [Peer message limits](../../configuration/configuration-file/#peer-message-limits) for causal tracking, loop detection, retained logs and person-only clearing. Zero or negative values fail closed.
@@ -254,14 +263,12 @@ model = "claude-sonnet-5"
 Glob syntax is `*` (any run, including `/` and `:`) and `?` (one character);
 everything else is literal. A rule must set `backend`, `model`, or both.
 
-In a repo-local `./.omni.conf` these are written `[[route]]`, unwrapped. A
-layer declaring any rules **replaces** the list rather than appending — rules
-are ordered, and there is no predictable order between two files' lists.
+In a project's settings these are written `[[route]]`, unwrapped. A layer
+declaring any rules **replaces** the list rather than appending — rules are
+ordered, and there is no predictable order between two files' lists.
 
-A project `./.omni.conf` may write rules, but only ones that rename a model;
-a rule naming a `backend` is rejected.
-
-It may also set `read_only`, a list of repo paths sessions can't write. See
+A repo-local `./.omni.conf` can't write rules, or set `mode`: it may only set
+`read_only` and `policy`, which take access away. See
 [Per-project config](../../configuration/per-project-config/).
 
 ## `[env]`

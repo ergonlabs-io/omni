@@ -252,7 +252,7 @@ func (h *Host) Start(ctx context.Context, r RunOptions) (*HostRun, error) {
 	// Tainted by pages from birth: every question it asks is about page data, and is
 	// a person's to answer.
 	if err := r.Sink.Emit(event.Item{ID: event.ItemID("taint:skillrun"), Version: event.Version,
-		Body: event.Taint{Reason: "a recorded skill's run reads pages from its first step", Source: "skillrun", By: event.TaintPage}}); err != nil {
+		Body: event.Taint{Reason: "a recorded skill's run reads pages from its first step", Source: "skillrun", By: event.TaintPage, Via: event.TaintViaSkill}}); err != nil {
 		launcher.Close()
 		return nil, err
 	}

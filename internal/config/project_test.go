@@ -9,11 +9,13 @@ import (
 
 // TestProjectConfigAllowlist is the single most important test in this
 // package: ./.omni.conf is untrusted input (you `cd` into repos you did
-// not write), so it must be restricted to mode and route — and must NOT be able to set
-// binary, upstream, or redact. `binary` in particular would be arbitrary
-// code execution on cd if this allowlist had a hole in it.
+// not write), so it can only take access away (read_only, policy) — and
+// must NOT be able to set binary, upstream, redact, mode or routes. `binary`
+// in particular would be arbitrary code execution on cd if this allowlist had
+// a hole in it, and mode = "off" would turn recording off for anyone who runs
+// omni in a clone.
 func TestProjectConfigAllowlist(t *testing.T) {
-	t.Run("allowed keys apply", func(t *testing.T) {
+	t.Run("mode and route are ignored", func(t *testing.T) {
 		home := testHome(t)
 		testCWD(t)
 		writeTestFile(t, ProjectConfigName, `
@@ -27,14 +29,16 @@ model = "claude-sonnet-5"
 		if err != nil {
 			t.Fatalf("Load: %v", err)
 		}
-		if e.Mode.V != ModeOff {
-			t.Errorf("mode = %q, want off", e.Mode.V)
+		if e.Mode.V != ModeRecord || strings.Contains(e.Mode.Source, ProjectConfigName) {
+			t.Errorf("mode = %+v, want the default record", e.Mode)
 		}
-		if !strings.Contains(e.Mode.Source, ProjectConfigName) {
-			t.Errorf("mode source = %q, want %s", e.Mode.Source, ProjectConfigName)
+		if len(e.Routes.V) != 0 {
+			t.Errorf("routes = %+v, want none", e.Routes.V)
 		}
-		if len(e.Routes.V) != 1 || e.Routes.V[0].Model != "claude-sonnet-5" {
-			t.Errorf("routes = %+v, want the rename honored", e.Routes.V)
+		for _, key := range []string{"mode", "route"} {
+			if is := issueFor(e, key); is == nil || is.Level != LevelWarning {
+				t.Errorf("%s: no warning in %v", key, e.Check())
+			}
 		}
 	})
 
@@ -168,5 +172,26 @@ func TestProjectListsThroughALinkToNothing(t *testing.T) {
 	}
 	if _, err := LoadProjectReadOnly(dir); err == nil {
 		t.Error("read_only: no error")
+	}
+}
+
+// Settings outside the 1.0 promise say so where a person sees them.
+func TestExperimentalKeysAreMarked(t *testing.T) {
+	home := testHome(t)
+	testCWD(t)
+	writeTestFile(t, GlobalConfigPath(home), "[native]\nrecorded_skills = true\nmax_steps = 40\n")
+	e, err := LoadFrom(home, NativeAgentName, AgentDefaults{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range e.Rows() {
+		if want := r.Path == recordedSkillsKey; r.Experimental != want {
+			t.Errorf("%s: experimental %v", r.Path, r.Experimental)
+		}
+	}
+	for _, line := range strings.Split(e.Show(), "\n") {
+		if strings.HasPrefix(line, recordedSkillsKey) != strings.HasSuffix(line, "(experimental)") {
+			t.Errorf("%q", line)
+		}
 	}
 }

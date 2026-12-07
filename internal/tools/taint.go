@@ -30,12 +30,12 @@ type Origins interface {
 var (
 	// TaintNetwork is a command that could reach the network. Omni can't tell what a
 	// command fetched, so the grant is the trigger, not the command's text.
-	TaintNetwork = event.Taint{Reason: "a command ran with network access", Source: "bash:network", By: event.TaintPeer}
+	TaintNetwork = event.Taint{Reason: "a command ran with network access", Source: "bash:network", By: event.TaintPeer, Via: event.TaintViaNetwork}
 )
 
 // TaintOutside is a file from outside the project, by the tool that showed it.
 func TaintOutside(tool string) event.Taint {
-	return event.Taint{Reason: "a file from outside the project", Source: "file:" + tool, By: event.TaintPeer}
+	return event.Taint{Reason: "a file from outside the project", Source: "file:" + tool, By: event.TaintPeer, Via: event.TaintViaFile}
 }
 
 // MarkTaint puts a taint mark on the log before what brought it in reaches the model.

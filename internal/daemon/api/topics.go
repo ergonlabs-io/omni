@@ -1051,7 +1051,7 @@ func (t *topicService) takeReceipt(in RemoteInbound, m inbox.Remote) error {
 		return err
 	}
 	defer t.s.hub.done(l)
-	if err := taintFrom(t.s.runs, l, event.TaintPeer, taintRemoteReason, m.From.Address(in.Peer)); err != nil {
+	if err := taintFrom(t.s.runs, l, event.TaintPeer, event.TaintViaMessage, taintRemoteReason, m.From.Address(in.Peer)); err != nil {
 		return err
 	}
 	// A peer's claims are data. Clean and redact everything before the sending

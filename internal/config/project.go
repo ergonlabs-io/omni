@@ -10,13 +10,10 @@ import (
 // repo-local config layer. This is the SECURITY-CRITICAL boundary in this
 // package: a repo you `cd` into and did not write is untrusted input, and
 // must not be able to change omni's binary, upstream, redaction, recording,
-// traffic scope, or proxy bind address. Only mode, route, read_only and policy
-// are honored; every other key found in the file is dropped and reported as a
-// LevelWarning Issue (not an error — a stray key here is a mistake, not a
-// reason to fail the launch).
-//
-// [[route]] is honored here only in its rename form. A rule naming a
-// backend is rejected outright — see assignProjectRoutes.
+// traffic scope, proxy bind address, mode or routes. Only read_only and policy
+// are honored, and each can only take access away; every other key found in the
+// file is dropped and reported as a LevelWarning Issue (not an error — a stray
+// key here is a mistake, not a reason to fail the launch).
 //
 // Unlike loadGlobal/loadAgentFile, this does not decode into a typed
 // struct first and then check keys — it walks the untyped document and
@@ -43,7 +40,7 @@ func loadProjectConfig(path string) (rawAgent, *fileLoad, error) {
 			fl.issues = append(fl.issues, Issue{
 				Path: p,
 				Message: fmt.Sprintf(
-					"%q is not permitted in project config (./.omni.conf may only set mode, route, read_only and policy) — ignored",
+					"%q is not permitted in project config (./.omni.conf may only set read_only and policy) — ignored",
 					p,
 				),
 				Source: fl.src(p),
@@ -64,18 +61,6 @@ func loadProjectConfig(path string) (rawAgent, *fileLoad, error) {
 // this file into a typed struct.
 func assignProjectLeaf(dst *rawAgent, path string, v interface{}, source string) *Issue {
 	switch path {
-	case "mode":
-		s, ok := v.(string)
-		if !ok {
-			iss := typeIssue(path, "string", v, source)
-			return &iss
-		}
-		dst.Mode = &s
-		return nil
-
-	case "route":
-		return assignProjectRoutes(dst, path, v, source)
-
 	case "read_only", "policy":
 		// Nothing to merge: LoadProjectReadOnly and LoadProjectPolicy read these for
 		// the session that needs them. This only reports a bad value to `omni config
@@ -174,47 +159,6 @@ func stringList(v interface{}) ([]string, bool) {
 		out = append(out, s)
 	}
 	return out, true
-}
-
-// assignProjectRoutes accepts a project config's [[route]] list, but only
-// the rules that rename a model within the agent's own provider.
-//
-// A rule carrying `backend` is refused. Renaming a model is a local
-// preference a repository can reasonably express; choosing which third
-// party receives your prompts, and bills you for them, is not — and the
-// backend it named would be one the *user* declared globally, which makes
-// the escalation quiet rather than obvious. See loadProjectConfig.
-func assignProjectRoutes(dst *rawAgent, path string, v interface{}, source string) *Issue {
-	elems, ok := routeElements(v)
-	if !ok {
-		iss := typeIssue(path, "array of tables", v, source)
-		return &iss
-	}
-	for _, el := range elems {
-		if b, present := el["backend"]; present {
-			return &Issue{
-				Path: path,
-				Message: fmt.Sprintf(
-					"project config may not route to a backend (%v) — ./.omni.conf can rename a "+
-						"model but not change its destination; move this to ~/.omni/omni.conf if you meant it",
-					b,
-				),
-				Source: source,
-				Level:  LevelError,
-			}
-		}
-	}
-	for _, el := range elems {
-		var r rawRoute
-		if m, ok := el["match"].(string); ok {
-			r.Match = &m
-		}
-		if m, ok := el["model"].(string); ok {
-			r.Model = &m
-		}
-		dst.Route = append(dst.Route, r)
-	}
-	return nil
 }
 
 // routeElements normalizes the shapes BurntSushi/toml can hand back for an

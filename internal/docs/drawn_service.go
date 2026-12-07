@@ -35,7 +35,7 @@ import (
 // TaintDrawnText is the mark a document leaves when the page as drawn
 // doesn't show its text, or shows other text: whoever made the file wrote
 // text for a model that a person doesn't see.
-var TaintDrawnText = event.Taint{Reason: "a document whose text layer differs from its pages as drawn", Source: "doc:drawn-text", By: event.TaintPeer}
+var TaintDrawnText = event.Taint{Reason: "a document whose text layer differs from its pages as drawn", Source: "doc:drawn-text", By: event.TaintPeer, Via: event.TaintViaDocument}
 
 // maxDrawnFiles bounds the files whose checks a session keeps.
 const maxDrawnFiles = 64

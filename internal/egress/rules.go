@@ -11,6 +11,14 @@ import (
 // module proxy and crates.io. Reaching one doesn't taint the session. Each is an
 // exact name, not a suffix. A name a service also uses that isn't here, such as
 // sum.golang.org, asks like any other host.
+//
+// Neither a person nor an organization can add to it, on purpose: a host here is
+// open before any taint, so a longer list would change what an untainted session can
+// reach without anyone being asked, and what the taint gate means. A host anyone
+// needs beyond these is approved in the session, which taints it. The variables a
+// command inherits are the other such list, and there a person can add names
+// ([sandbox.env] inherit) and an organization can narrow them, as a name carries no
+// one else's content in.
 var Registries = []string{
 	"registry.npmjs.org",     // npm
 	"pypi.org",               // PyPI's index

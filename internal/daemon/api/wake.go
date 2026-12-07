@@ -258,7 +258,7 @@ func (s *Server) wakeFork(ctx context.Context, owner *live, target event.Session
 			return fail(err)
 		}
 	}
-	if err := taintFrom(ctx, fork, event.TaintPeer, taintRemoteReason, wake.From); err != nil {
+	if err := taintFrom(ctx, fork, event.TaintPeer, event.TaintViaMessage, taintRemoteReason, wake.From); err != nil {
 		return fail(err)
 	}
 	for _, item := range []event.Item{

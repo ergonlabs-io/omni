@@ -194,27 +194,6 @@ func TestAnAnswerCantReachAQuestionItWasNotFor(t *testing.T) {
 	}
 }
 
-// Nothing counts budgets yet, so one can't quietly mean no limit.
-func TestABudgetNobodyCountsComesToAskingAPerson(t *testing.T) {
-	mail := &fakeMail{}
-	b := newBench(t, reply(call("c1", "message", `{"to":"parent","text":"hi"}`)), reply(text("done")))
-	b.gate = true
-	s := b.session()
-	s.cfg.Mail = mail
-	s.cfg.Policy = policyOf(t, "peer parent * allow budget=5messages/day")
-	stop := b.start(s)
-	b.say("go")
-	req := b.waitForRequest()
-	if len(mail.sent) != 0 {
-		t.Fatal("it went unasked")
-	}
-	b.decide(req.ApprovalID, event.RejectOnce)
-	b.waitTurns(1)
-	if err := stop(); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestARuleCanRefuseAnEscalationButNotGrantOne(t *testing.T) {
 	t.Run("refused", func(t *testing.T) {
 		b := newBench(t, reply(call("c1", "bash", escalation)), reply(text("done")))

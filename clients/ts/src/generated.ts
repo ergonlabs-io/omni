@@ -1952,6 +1952,7 @@ output?: (string | null)
 param?: (string | null)
 }
 export interface ProjectConfigEntry {
+experimental?: (boolean | null)
 key: string
 layer: string
 source: string
@@ -2496,6 +2497,7 @@ export interface Taint {
 by?: (string | null)
 reason: string
 source: string
+via?: (string | null)
 }
 export interface TaskRef {
 taskId: string

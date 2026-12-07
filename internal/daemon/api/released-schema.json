@@ -8731,6 +8731,16 @@
     },
     "ProjectConfigEntry": {
       "properties": {
+        "experimental": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "key": {
           "type": "string"
         },
@@ -13161,6 +13171,16 @@
         },
         "source": {
           "type": "string"
+        },
+        "via": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

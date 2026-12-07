@@ -172,7 +172,7 @@ func TestAnMCPAllowIsForOneOrigin(t *testing.T) {
 func TestBudgetsAddUp(t *testing.T) {
 	e := New(Layers{
 		User: rules(t, "peer * wake allow budget=10wakes/day"),
-		Repo: [][]Rule{rules(t, "peer * wake allow budget=2wakes/hour")},
+		Repo: [][]Rule{rules(t, "peer * wake allow budget=20000tokens/day")},
 	})
 	got := check(t, e, message("sam", "wake"))
 	if got.Decision != Allow || len(got.Budgets) != 2 {
@@ -275,6 +275,10 @@ func TestParseRefuses(t *testing.T) {
 		{"peer * wake allow budget=10/day", "budget"},
 		{"peer * wake allow budget=10wakes/fortnight", "budget"},
 		{"peer * wake allow budget=10wakes", "budget"},
+		{"peer * chat allow budget=10messages/day", "only on a peer's wake rule"},
+		{"peer * * allow budget=10wakes/day", "only on a peer's wake rule"},
+		{"peer * wake allow budget=10messages/day", "wakes or tokens a day"},
+		{"peer * wake allow budget=2wakes/hour", "wakes or tokens a day"},
 		{"tool bash " + strings.Repeat("x", maxRuleBytes) + " deny", "bytes at most"},
 	} {
 		_, err := Parse("file", "# a comment\n\n"+c.rule)

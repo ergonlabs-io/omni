@@ -252,6 +252,9 @@ func parseRule(text string) (Rule, error) {
 		if err != nil {
 			return Rule{}, fmt.Errorf("%q: %w", text, err)
 		}
+		if err := r.checkBudget(budget); err != nil {
+			return Rule{}, fmt.Errorf("%q: %w", text, err)
+		}
 		r.budget = &budget
 	}
 	return r, nil
@@ -300,6 +303,23 @@ func (r *Rule) memoryScoped() bool {
 
 // toolPrefixMCP starts the name of something asked of an MCP server.
 const toolPrefixMCP = "mcp:"
+
+// budgetUnits are what a budget can count: only a wake's are counted, and only by
+// the day (see the daemon's wake limits).
+var budgetUnits = []string{"wakes", "tokens"}
+
+// checkBudget refuses a budget nothing would count. An allow with one would only
+// ever ask, which a person reading the rule wouldn't expect: ask says that plainly.
+func (r *Rule) checkBudget(b Budget) error {
+	wake := len(r.conditions) > 0 && !slices.ContainsFunc(r.conditions, func(c condition) bool { return c.key != "wake" })
+	if !wake {
+		return errors.New("a budget is counted only on a peer's wake rule; for anything else write ask instead of allow")
+	}
+	if !slices.Contains(budgetUnits, b.Unit) || b.Per != "day" {
+		return fmt.Errorf("a wake budget counts wakes or tokens a day, like budget=10wakes/day or budget=50000tokens/day")
+	}
+	return nil
+}
 
 // parseBudget reads 10wakes/day.
 func parseBudget(s string) (Budget, error) {

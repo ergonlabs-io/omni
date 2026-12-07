@@ -1000,7 +1000,7 @@ func TestWhatNeedsAPerson(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer h.srv.hub.done(l)
-	if err := taintFrom(context.Background(), l, event.TaintPeer, "test", "test"); err != nil {
+	if err := taintFrom(context.Background(), l, event.TaintPeer, event.TaintViaMessage, "test", "test"); err != nil {
 		t.Fatal(err)
 	}
 	// A tainted session's firing would stop at its first command with nobody there, so

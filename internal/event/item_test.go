@@ -108,7 +108,7 @@ func allBodies() []Body {
 			Cost:    &Cost{Amount: 0.04, Currency: "USD", Basis: "list"},
 		},
 		Compaction{Summarises: SeqRange{From: 1, To: 9}, Summary: "short", PrefixEpoch: 1, Keep: []uint64{3}, Model: "m", TokensBefore: 90, TokensAfter: 9, Requested: true},
-		Taint{Reason: "peer", Source: "itm_1", By: TaintPeer},
+		Taint{Reason: "peer", Source: "itm_1", By: TaintPeer, Via: TaintViaMessage},
 		Notice{Level: "warn", Code: "drift", Text: "drift detected", Breaker: &Breaker{
 			Cap: "session_max_tokens", Unit: "tokens", Limit: 100, Value: &limit, NewLimit: &limit, Allow: &limit, By: "someone",
 		}, DocumentAsk: &DocumentAsk{Path: "/p/locked.pdf", Hash: "sha256:ab", Wrong: true},

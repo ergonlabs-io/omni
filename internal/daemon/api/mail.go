@@ -347,7 +347,7 @@ func (s *Server) quiet(ctx context.Context, meta event.SessionMeta, target event
 // matters here, so a message from anywhere comes in the same way.
 func receive(ctx context.Context, l *live, id event.ItemID, m event.PeerMessage) error {
 	if m.SenderTainted {
-		if err := taintFrom(ctx, l, event.TaintPeer, taintMessageReason, m.From); err != nil {
+		if err := taintFrom(ctx, l, event.TaintPeer, event.TaintViaMessage, taintMessageReason, m.From); err != nil {
 			return err
 		}
 	}

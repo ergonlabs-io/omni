@@ -53,7 +53,7 @@ const maxOCRText = 20_000
 
 // TaintPageImages is the mark pictures of a document's pages leave: what a
 // picture says is no more checked than an attached image's.
-var TaintPageImages = event.Taint{Reason: "pictures of a document's pages, shown to the model", Source: "doc:page-images", By: event.TaintFile}
+var TaintPageImages = event.Taint{Reason: "pictures of a document's pages, shown to the model", Source: "doc:page-images", By: event.TaintFile, Via: event.TaintViaDocument}
 
 // Sending is where pictures of pages would go for a session.
 type Sending struct {

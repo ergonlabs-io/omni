@@ -2,7 +2,7 @@
 title: Per-project config
 summary: What ./.omni.conf may set, why the allowlist is short, and why omni
   never reads config from parent directories.
-last_updated: 2026-11-07
+last_updated: 2026-12-07
 related:
   - ../configuration/configuration-file/
   - ../configuration/environment-variables/
@@ -16,16 +16,12 @@ its root:
 
 ```toml
 # ./.omni.conf — checked into the repo
-mode = "off"
-
-[[route]]
-match = "claude-opus-*"
-model = "claude-sonnet-5"
+read_only = ["migrations"]
+policy = ["tool bash escalate:* deny"]
 ```
 
-This is layer 4 of [seven](../configuration-file/#precedence): it overrides
-your global and per-agent files, and is overridden by
-[project settings](../project-settings/), `OMNI_*` variables and CLI flags.
+This is layer 4 of [seven](../configuration-file/#precedence), and everything it
+may set can only take access away.
 
 Project settings are the place for what you want for every session in a project:
 they are yours rather than the repository's, so they may set far more than this
@@ -35,14 +31,17 @@ denies.
 
 ## The allowlist
 
-A project file may set exactly four things:
+A project file may set exactly two things:
 
 | Key | Effect |
 |---|---|
-| `mode` | `off` or `record` for work in this repo. |
-| `route` | Routing rules — but only ones that rename a model. |
 | `read_only` | Paths in this repo that sessions may read but not write. |
 | `policy` | [Permission rules](../permissions/) that can only narrow what you allow. |
+
+`mode` and `[[route]]` are not on it. A clone that could set `mode = "off"` would
+turn recording off for anyone who ran omni in it, and one that renamed a model
+would move your traffic off a route you set up to your own backend. Set either in
+your [project settings](../project-settings/) instead.
 
 `read_only` can only take access away. Each entry is a path relative to the
 folder holding the file, and an entry that leads out of that folder, through
@@ -95,7 +94,7 @@ name, with the file and line that set it:
 
 ```
 omni: binary: "binary" is not permitted in project config
-  (./.omni.conf may only set mode, route, read_only and policy) — ignored
+  (./.omni.conf may only set read_only and policy) — ignored
   (./.omni.conf:4)
 ```
 
@@ -118,6 +117,10 @@ cloning a repository dangerous:
 - **`record.enabled`** — a repo could switch recording on and have your
   prompts, and its own source, written to `~/.omni/sessions` without you
   asking. Deciding to capture your work is your call, not the repository's.
+- **`mode`** — the other way round: a repo could switch recording off, and
+  you'd lose the record of what was done in it.
+- **`route`** — a repo could rename the model you asked for, quietly moving
+  your prompts off a backend you chose.
 
 The implementation matches the argument. The project layer does not decode
 into a struct and then check the result; it walks the raw document and only

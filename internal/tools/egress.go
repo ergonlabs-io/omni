@@ -17,12 +17,12 @@ const maxEgressAsks = 4
 // TaintEgress marks a session whose commands a person has let reach a host: what
 // comes back from it is outside content. A registry reached before taint doesn't
 // mark it.
-var TaintEgress = event.Taint{Reason: "a person let the session's commands reach a host", Source: "bash:egress", By: event.TaintPeer}
+var TaintEgress = event.Taint{Reason: "a person let the session's commands reach a host", Source: "bash:egress", By: event.TaintPeer, Via: event.TaintViaEgress}
 
 // TaintTainting marks a session whose command connected to one of the hosts open
 // before taint that anyone can publish to, such as github.com: see egress.Tainting.
 func TaintTainting(host string) event.Taint {
-	return event.Taint{Reason: "a command connected to " + host + ", where anyone can publish", Source: "bash:egress:" + host, By: event.TaintPeer}
+	return event.Taint{Reason: "a command connected to " + host + ", where anyone can publish", Source: "bash:egress:" + host, By: event.TaintPeer, Via: event.TaintViaEgress}
 }
 
 // askEgress puts the hosts the sandbox's proxy refused, for want of a person's

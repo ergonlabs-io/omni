@@ -344,17 +344,14 @@ backend = "openrouter"
 		}
 	}
 	is := issueFor(e, "route")
-	if is == nil || is.Level != LevelError {
-		t.Fatalf("want an error, got %v", e.Check())
-	}
-	if !strings.Contains(is.Message, "may not route to a backend") {
-		t.Errorf("message = %q", is.Message)
+	if is == nil || is.Level != LevelWarning || !strings.Contains(is.Message, "not permitted in project config") {
+		t.Fatalf("want a warning, got %v", e.Check())
 	}
 }
 
-// A project config may still do the harmless thing: rename a model within
-// the same upstream.
-func TestProjectConfigMayStillRename(t *testing.T) {
+// A repo's file can't rename a model either: the person may route that name to a
+// backend of their own, and a rename would move their traffic off it unasked.
+func TestProjectConfigCannotRename(t *testing.T) {
 	home := testHome(t)
 	cwd := testCWD(t)
 	writeTestFile(t, filepath.Join(home, "omni.conf"), "[defaults]\nmode = \"record\"\n")
@@ -367,8 +364,11 @@ model = "claude-sonnet-5"
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
 	}
-	if len(e.Routes.V) != 1 || e.Routes.V[0].Model != "claude-sonnet-5" {
-		t.Errorf("rename not honored: %+v", e.Routes.V)
+	if len(e.Routes.V) != 0 {
+		t.Errorf("a repo's rename was honored: %+v", e.Routes.V)
+	}
+	if is := issueFor(e, "route"); is == nil || is.Level != LevelWarning {
+		t.Errorf("want a warning, got %v", e.Check())
 	}
 	assertNoErrors(t, e)
 }

@@ -354,8 +354,11 @@ func fetchedBy(log sandbox.LogReader) func(context.Context, time.Time) (bool, er
 
 // fetching is a taint mark for content a session fetched over the network.
 func fetching(t event.Taint) bool {
-	return t.By == event.TaintPage || t.Source == tools.TaintNetwork.Source ||
-		strings.HasPrefix(t.Source, "bash:egress") || strings.HasPrefix(t.Source, "mcp:") || strings.HasPrefix(t.Source, "browser")
+	switch t.Way() {
+	case event.TaintViaNetwork, event.TaintViaEgress, event.TaintViaMCP, event.TaintViaBrowser:
+		return true
+	}
+	return t.By == event.TaintPage
 }
 
 // egressRules are a session's rules for its commands' hosts, made on first use.

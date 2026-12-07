@@ -220,8 +220,8 @@ func (s *Service) place(cwd, p string, env tools.Env) (string, error) {
 
 // Taint marks for documents, one per way a document comes in from outside.
 var (
-	TaintDownloaded = event.Taint{Reason: "a document that was downloaded or came by email", Source: "doc:downloaded", By: event.TaintPeer}
-	TaintFetched    = event.Taint{Reason: "a document the session fetched itself", Source: "doc:fetched", By: event.TaintPeer}
+	TaintDownloaded = event.Taint{Reason: "a document that was downloaded or came by email", Source: "doc:downloaded", By: event.TaintPeer, Via: event.TaintViaDocument}
+	TaintFetched    = event.Taint{Reason: "a document the session fetched itself", Source: "doc:fetched", By: event.TaintPeer, Via: event.TaintViaDocument}
 )
 
 // quarantine are the extended attributes a browser or a mail client sets on a

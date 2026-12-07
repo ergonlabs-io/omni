@@ -458,9 +458,10 @@ func (h *Host) Notify(ctx context.Context, id event.ItemID, n event.Notice) erro
 }
 
 // Mark taints the session, as the daemon's own marks do: the item's ID comes from
-// the reason and source, so asking again for the same ones logs nothing more.
+// the reason and source, so asking again for the same ones logs nothing more. The way
+// in is read from the source, as its callers name only that.
 func (h *Host) Mark(ctx context.Context, reason, source string) error {
-	item := event.Item{ID: itemIDFor("taint\x00" + reason + "\x00" + source), Body: event.Taint{Reason: reason, Source: source}}
+	item := event.Item{ID: itemIDFor("taint\x00" + reason + "\x00" + source), Body: event.Taint{Reason: reason, Source: source, Via: event.TaintViaOf(source)}}
 	_, err := h.w.once(ctx, item, guardNone)
 	return err
 }
