@@ -19,7 +19,7 @@ LDFLAGS := -s -w \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(DATE)
 
-.PHONY: check-test-sleeps bench-fixtures all build test test-realagent test-live test-search test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs test-linux-gate gate vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux test-mcp-real browser-driver document-engine dist-bundles check-bundles relay relay-image relay-chart-check
+.PHONY: check-test-sleeps bench-fixtures all build test test-realagent test-live test-search test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs test-linux-gate gate vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux test-mcp-real notices browser-driver document-engine dist-bundles check-bundles relay relay-image relay-chart-check
 
 # The default ten minutes per package isn't enough on a machine that's busy, and a
 # gate lost to it costs a full rerun. It's a flag rather than GOFLAGS because the
@@ -236,23 +236,30 @@ install: build
 
 # Release artifacts. install.sh downloads exactly these names, so the two
 # must change together: omni_<version>_<os>_<arch>.tar.gz containing `omni` and
-# THIRD_PARTY_NOTICES.md (the binary embeds Apache-2.0 derived code, whose notice
+# THIRD_PARTY_NOTICES.md (the notices of what is compiled into the binary, which
 # must travel with it), plus a checksums.txt the installer verifies against.
 PLATFORMS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64
 
+# The notices a release archive carries: THIRD_PARTY_NOTICES.md, then Go's licence
+# and those of every module compiled into omni on any release platform. It fails
+# when a module has no licence text. Offline once the module cache is filled.
+notices:
+	@mkdir -p dist
+	go run ./scripts/notices -platforms "$(PLATFORMS)" -base THIRD_PARTY_NOTICES.md \
+		-out dist/THIRD_PARTY_NOTICES.md $(PKG)
+
 dist:
 	rm -rf dist
-	@mkdir -p dist
+	@$(MAKE) --no-print-directory notices
 	@for p in $(PLATFORMS); do \
 		os=$${p%/*}; arch=$${p#*/}; \
 		echo "  $$os/$$arch"; \
 		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch \
 			go build -ldflags "$(LDFLAGS)" -o dist/$(BIN) $(PKG) || exit 1; \
-		cp THIRD_PARTY_NOTICES.md dist/THIRD_PARTY_NOTICES.md || exit 1; \
 		tar -czf dist/$(BIN)_$(DIST_VERSION)_$${os}_$${arch}.tar.gz -C dist $(BIN) THIRD_PARTY_NOTICES.md || exit 1; \
-		rm -f dist/THIRD_PARTY_NOTICES.md; \
 		rm -f dist/$(BIN); \
 	done
+	@rm -f dist/THIRD_PARTY_NOTICES.md
 	@cd dist && { sha256sum *.tar.gz 2>/dev/null || shasum -a 256 *.tar.gz; } > checksums.txt
 	@echo "dist ok -> dist/ (version $(DIST_VERSION))"
 

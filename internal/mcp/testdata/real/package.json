@@ -1,6 +1,7 @@
 {
   "name": "omni-real-mcp-servers",
   "private": true,
+  "license": "MIT",
   "version": "0.0.0",
   "dependencies": {
     "@modelcontextprotocol/conformance": "0.1.16",

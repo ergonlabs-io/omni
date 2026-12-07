@@ -18,11 +18,13 @@ ARG DATE=unknown
 RUN CGO_ENABLED=0 go build -trimpath \
       -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" \
       -o /out/omni-relay ./cmd/omni-relay \
- && mkdir -p /out/data && chmod 0700 /out/data
+ && mkdir -p /out/data && chmod 0700 /out/data \
+ && go run ./scripts/notices -out /out/THIRD_PARTY_NOTICES.md ./cmd/omni-relay
 
 # static-debian12:nonroot has CA roots and a nonroot user (65532), and no shell.
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/omni-relay /omni-relay
+COPY --from=build /out/THIRD_PARTY_NOTICES.md /src/LICENSE /
 # The relay refuses a data directory anyone but its user can read.
 COPY --from=build --chown=65532:65532 /out/data /var/lib/omni-relay
 USER 65532:65532

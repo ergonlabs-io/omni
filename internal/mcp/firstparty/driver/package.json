@@ -1,6 +1,7 @@
 {
   "name": "omni-browser-driver",
   "private": true,
+  "license": "MIT",
   "dependencies": {
     "playwright-core": "1.64.1"
   }

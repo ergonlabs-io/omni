@@ -50,4 +50,7 @@ go-pdfium's copy out of the binary.
 1. Update go-pdfium in `go.mod` to a release at least seven days old.
 2. Copy its module: `gzip -9 -n -c "$(go list -m -f '{{.Dir}}' github.com/klippa-app/go-pdfium)/internal/pdfium_wasm/pdfium.wasm" > pdfium.wasm.gz`
 3. Write both SHA-256s and sizes, the version and the build's patch commit into `pin.json`.
-4. `go test ./internal/docs/...`, which checks the pin against the archive and against go-pdfium.
+4. Review the PDFium section of [THIRD_PARTY_NOTICES.md](../../../THIRD_PARTY_NOTICES.md) for
+   the libraries the new module has, and put the new module's SHA-256 in it. `make notices`
+   fails until the hash there matches the pin.
+5. `go test ./internal/docs/...`, which checks the pin against the archive and against go-pdfium.

@@ -1,6 +1,7 @@
 {
   "name": "omni-document-engine",
   "private": true,
+  "license": "MIT",
   "dependencies": {
     "@betteroffice/agents": "0.3.0",
     "@betteroffice/docx": "0.5.1",

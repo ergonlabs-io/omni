@@ -116,6 +116,7 @@ var layers = map[string]layer{
 	"cmd/omni-bench":      layerCommands,
 	"cmd/omni-relay":      layerCommands,
 	"scripts/checksleeps": layerCommands, // a dev tool that reads Go syntax and imports nothing of omni
+	"scripts/notices":     layerCommands, // a release tool that writes the third-party notices
 	"":                    layerCommands, // the module root, which holds only this test
 }
 
