@@ -251,3 +251,32 @@ func rawEdits(edits ...string) []json.RawMessage {
 	}
 	return out
 }
+
+// An edit saved to --out never writes over a file already there unless asked to,
+// on the direct path as on the previewed one.
+func TestAnEditToAnExistingOutNeedsReplace(t *testing.T) {
+	sr := newServiceRig(t)
+	put(t, sr.r.project, "report.docx", []byte("not opened: the check comes first"))
+	kept := put(t, sr.r.project, "kept.docx", []byte("the person's other document"))
+	edit := docwire.CLIRequest{Verb: "edit", Files: []string{"report.docx"}, Hash: "sha256:" + strings.Repeat("0", 64),
+		Edits: rawEdits(`{"op":"replace","at":"p1","find":"a","with":"b"}`), Out: "kept.docx"}
+	reply := call(t, sr.svc, sr.s, edit)
+	if reply.Exit != docwire.ExitUsage || !strings.Contains(reply.Error, "--replace") {
+		t.Fatalf("an edit to an existing --out got %d %q", reply.Exit, reply.Error)
+	}
+	if _, err := sr.svc.PreviewEdit(context.Background(), edit, sr.s.env()); err == nil || !strings.Contains(err.Error(), "--replace") {
+		t.Fatalf("a previewed edit to an existing --out got %v", err)
+	}
+	if got, _ := os.ReadFile(kept); string(got) != "the person's other document" {
+		t.Fatalf("kept.docx holds %q", got)
+	}
+	// With --replace, or to a new file, it goes on to the engine, which isn't here.
+	for _, req := range []docwire.CLIRequest{
+		func() docwire.CLIRequest { r := edit; r.Replace = true; return r }(),
+		func() docwire.CLIRequest { r := edit; r.Out = "new.docx"; return r }(),
+	} {
+		if reply := call(t, sr.svc, sr.s, req); reply.Exit != docwire.ExitUnavailable {
+			t.Fatalf("%+v got %d %q", req, reply.Exit, reply.Error)
+		}
+	}
+}

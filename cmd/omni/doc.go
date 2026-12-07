@@ -14,8 +14,8 @@ const docHelp = `omni doc — read and edit Word, Excel and PowerPoint files, an
 USAGE
     omni doc read <file> [--offset <n>] [--json]
     omni doc read <file.pdf> [--pages <list>] [--offset <n>] [--json]
-    omni doc edit <file> --hash <hash> --edit '<json>'... [--out <file>] [--json]
-    omni doc edit <file> --hash <hash> --edits <file|-> [--out <file>] [--json]
+    omni doc edit <file> --hash <hash> --edit '<json>'... [--out <file> [--replace]] [--json]
+    omni doc edit <file> --hash <hash> --edits <file|-> [--out <file> [--replace]] [--json]
     omni doc render <file> [--pages <list>] [--out <dir>] [--json]
     omni doc look <file.pdf> [--pages <list>]
     omni doc diff <before> <after> [--json]
@@ -92,7 +92,10 @@ replace or comment in a paragraph or shape whose text an earlier edit changed, o
 any edit of, or after, a slide the call deleted. Make those in separate calls.
 Inserts or slides added after the same place keep the order given. A workbook is saved with
 every formula calculated. The file is saved over the original only if it still has
-the hash, checked again as it is saved; otherwise read it again.
+the hash, checked again as it is saved; otherwise read it again. --out never saves
+over a file already there unless --replace is given, and then only if that file
+hasn't changed since the edit was asked for. A document that is a link stays one:
+the file it leads to is saved.
 
 FLAGS
     --turn <id|current> compare checkpoint snapshots of a turn (diff)
@@ -103,6 +106,7 @@ FLAGS
     --edits <file>    a JSON list of edits, or - for stdin (edit)
     --out <path>      save to this file instead (edit), or draw into this directory
                       (render; default: a directory in the session's scratch)
+    --replace         let --out save over a file already there (edit)
     --pages <list>    pages or slides to draw, such as 1,3-5 (render; default: up to 100),
                       or a PDF's pages to read (read; default: from page 1), look at
                       (look; default: up to 100) or compare (check; default: up to 12)

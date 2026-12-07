@@ -71,10 +71,16 @@ func TestDocArgs(t *testing.T) {
 		{"open", "a.docx"},                   // no such verb
 		{"read", "a.docx", "--json=yes"},     // a value
 		{"edit", "r.docx", "--hash", "h", "--edits", "a", "--edits", "b"},
+		{"edit", "r.docx", "--hash", "h", "--edit", "{}", "--replace=yes"}, // a value
+		{"render", "a.pptx", "--replace"},                                  // render draws its own files
 	} {
 		if _, err := parseDocArgs(bad); err == nil {
 			t.Errorf("%q was taken", bad)
 		}
+	}
+	a, err = parseDocArgs([]string{"edit", "r.docx", "--hash", "h", "--edit", "{}", "--out", "o.docx", "--replace"})
+	if err != nil || !a.Req.Replace || a.Req.Out != "o.docx" {
+		t.Fatalf("%v %+v", err, a.Req)
 	}
 	a, _ = parseDocArgs([]string{"edit", "r.docx", "--hash", "h", "--edit", "[1,2"})
 	if err := loadEdits(a, strings.NewReader("")); err == nil {

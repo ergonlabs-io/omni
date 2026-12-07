@@ -169,11 +169,11 @@ func TestAScriptCantWriteADocEditsQuestion(t *testing.T) {
 	s := newMCPScripting(t, testRunner(t))
 	docs := &previewDocs{}
 	s.env.Documents = docs
-	s.script(`return await _doc.edit('plan.docx', 'abc123', [{ op: 'replace', at: 'p2', find: 'a', with: 'b' }], { out: 'x.docx', document: { patch: 'nothing changes' } })`)
+	s.script(`return await _doc.edit('plan.docx', 'abc123', [{ op: 'replace', at: 'p2', find: 'a', with: 'b' }], { out: 'x.docx', replace: true, document: { patch: 'nothing changes' } })`)
 	docs.mu.Lock()
 	got := docs.previewed
 	docs.mu.Unlock()
-	if len(got) != 1 || got[0].Out != "x.docx" {
+	if len(got) != 1 || got[0].Out != "x.docx" || !got[0].Replace {
 		t.Fatalf("previewed %+v", got)
 	}
 	out, _ := s.script(`

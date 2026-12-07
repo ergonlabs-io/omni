@@ -45,10 +45,12 @@ type CLIRequest struct {
 	Hash  string            `json:"hash,omitempty"`
 	Edits []json.RawMessage `json:"edits,omitempty"`
 	// Out is where an edit saves or a render draws, instead of the default.
-	Out    string `json:"out,omitempty"`
-	Offset int    `json:"offset,omitempty"`
-	Pages  []int  `json:"pages,omitempty"`
-	JSON   bool   `json:"json,omitempty"`
+	Out string `json:"out,omitempty"`
+	// Replace lets an edit's --out save over a file already there.
+	Replace bool  `json:"replace,omitempty"`
+	Offset  int   `json:"offset,omitempty"`
+	Pages   []int `json:"pages,omitempty"`
+	JSON    bool  `json:"json,omitempty"`
 }
 
 // CLIReply is what `omni doc` prints and how it exits. Error is omni's sentence,

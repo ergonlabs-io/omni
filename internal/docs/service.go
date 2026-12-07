@@ -492,19 +492,20 @@ func slideNumber(at string, start bool) (int, error) {
 }
 
 // edit applies a request's edits to a document. The result is saved over the
-// file, or to --out, and only if the file still has the hash the edits name,
-// checked again at the moment the result goes in its place.
+// file only if it still has the hash the edits name, or to --out only if that is
+// still as it was when the edit was asked for: no file, or with --replace the file
+// that was there. Both are checked again at the moment the result goes in its place.
 func (s *Service) edit(ctx context.Context, req docwire.CLIRequest, env tools.Env) (string, error) {
 	j, err := s.applyEdit(ctx, req, env)
 	if err != nil {
 		return "", err
 	}
 	defer j.res.RemoveOutput()
-	want := ""
-	if j.target == j.file {
-		want = j.hash
+	want := j.hash
+	if j.target != j.file {
+		want = j.outWant
 	}
-	if err := install(j.res.Saved, j.target, want, ""); err != nil {
+	if err := install(j.res.Saved, j.target, want, "", j.check); err != nil {
 		return "", err
 	}
 	return j.reply()
@@ -515,9 +516,14 @@ func (s *Service) edit(ctx context.Context, req docwire.CLIRequest, env tools.En
 type editJob struct {
 	file, target string
 	hash         string
+	// outWant is what --out must still be when the result goes in: absent, or with
+	// --replace the hash of the file that was there when the edit was asked for.
+	outWant      string
 	edits        []Edit
 	recalc, json bool
 	res          *Result
+	// check is the session's write check, asked again as the result goes in.
+	check func(string) error
 }
 
 // applyEdit checks an edit request and has the worker make it. Nothing in the
@@ -536,13 +542,31 @@ func (s *Service) applyEdit(ctx context.Context, req docwire.CLIRequest, env too
 	if err != nil {
 		return nil, err
 	}
-	target := file
+	target, outWant := file, ""
+	if req.Replace && req.Out == "" {
+		return nil, usage("--replace goes with --out: an edit is saved over its own document only if it still has --hash")
+	}
 	if req.Out != "" {
 		if target, err = s.place(req.Cwd, req.Out, env); err != nil {
 			return nil, err
 		}
 		if f, ok := FormatOf(target); !ok || f != format {
 			return nil, usage("--out must be a %s file, as %s is", format, filepath.Base(file))
+		}
+	}
+	if target != file {
+		_, err := os.Lstat(target)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			outWant = absent
+		case err != nil:
+			return nil, errorf(Failed, "%s couldn't be read, so nothing was changed.", req.Out)
+		case !req.Replace:
+			return nil, usage("%s is already there. Name a new file with --out, or add --replace to save over it", req.Out)
+		default:
+			if outWant, err = hashFile(target); err != nil {
+				return nil, errorf(Failed, "%s couldn't be read, so nothing was changed.", req.Out)
+			}
 		}
 	}
 	if err := env.Sandbox.CheckWrite(target); err != nil {
@@ -560,7 +584,7 @@ func (s *Service) applyEdit(ctx context.Context, req docwire.CLIRequest, env too
 		res.RemoveOutput()
 		return nil, errorf(Failed, "The document engine saved nothing, so nothing was changed.")
 	}
-	return &editJob{file: file, target: target, hash: req.Hash, edits: edits, recalc: recalc, json: req.JSON, res: res}, nil
+	return &editJob{file: file, target: target, hash: req.Hash, edits: edits, recalc: recalc, json: req.JSON, res: res, outWant: outWant, check: env.Sandbox.CheckWrite}, nil
 }
 
 // reply is what an installed edit says.
@@ -594,55 +618,6 @@ func (j *editJob) reply() (string, error) {
 
 // absent is the hash install wants of a target that must not exist yet.
 const absent = "absent"
-
-// install puts a saved document in its place by a rename within the target's
-// directory, so nothing ever sees half a file. want is the hash the target must
-// still have, checked now: empty for none, absent for no file at all. savedHash, if
-// given, is the hash the saved document must have, checked on the bytes installed.
-func install(saved, target, want, savedHash string) error {
-	data, err := os.ReadFile(saved)
-	if err != nil {
-		return errorf(Failed, "The document worker's result couldn't be read, so nothing was changed.")
-	}
-	if savedHash != "" && HashOf(data) != savedHash {
-		return errorf(Failed, "The edit's result changed after it was shown, so nothing was changed.")
-	}
-	mode := os.FileMode(0o644)
-	if info, err := os.Stat(target); err == nil {
-		mode = info.Mode().Perm()
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".omni-*")
-	if err != nil {
-		return errorf(Failed, "%s couldn't be written, so nothing was changed.", filepath.Base(target))
-	}
-	defer os.Remove(tmp.Name())
-	_, werr := tmp.Write(data)
-	if err := tmp.Close(); werr == nil {
-		werr = err
-	}
-	if werr == nil {
-		werr = os.Chmod(tmp.Name(), mode)
-	}
-	if werr != nil {
-		return errorf(Failed, "%s couldn't be written, so nothing was changed.", filepath.Base(target))
-	}
-	switch want {
-	case "":
-	case absent:
-		if _, err := os.Lstat(target); !errors.Is(err, fs.ErrNotExist) {
-			return errorf(Stale, "%s was made since this edit was shown, so nothing was changed. Make the edit again.", filepath.Base(target))
-		}
-	default:
-		cur, err := hashFile(target)
-		if err != nil || !sameHash(want, cur) {
-			return staleError(target)
-		}
-	}
-	if err := os.Rename(tmp.Name(), target); err != nil {
-		return errorf(Failed, "%s couldn't be written, so nothing was changed.", filepath.Base(target))
-	}
-	return nil
-}
 
 func hashFile(path string) (string, error) {
 	data, err := os.ReadFile(path)
@@ -697,16 +672,12 @@ func (s *Service) render(ctx context.Context, req docwire.CLIRequest, env tools.
 	} else {
 		fmt.Fprintf(&b, "%s (%s): %d of %d pages, drawn as PNG. A preview is approximate: it isn't Office's own drawing.\n", filepath.Base(file), res.Hash, len(res.Pages), res.PageCount)
 	}
-	for _, p := range res.Pages {
-		data, err := os.ReadFile(filepath.Join(res.Dir, outDir, p.File))
-		if err != nil {
-			return "", errorf(Failed, "A drawn page couldn't be read back.")
-		}
-		dest := filepath.Join(dir, p.File)
-		if err := os.WriteFile(dest, data, 0o644); err != nil {
-			return "", errorf(Failed, "%s couldn't be written.", dest)
-		}
-		fmt.Fprintf(&b, "  page %d: %s (%dx%d)", p.Page, dest, p.Width, p.Height)
+	written, err := writePages(dir, filepath.Join(res.Dir, outDir), res.Pages, env.Sandbox.CheckWrite)
+	if err != nil {
+		return "", err
+	}
+	for i, p := range res.Pages {
+		fmt.Fprintf(&b, "  page %d: %s (%dx%d)", p.Page, written[i], p.Width, p.Height)
 		if len(p.Warnings) > 0 {
 			fmt.Fprintf(&b, ", not drawn: %s", oneLine(strings.Join(p.Warnings, "; "), 200))
 		}

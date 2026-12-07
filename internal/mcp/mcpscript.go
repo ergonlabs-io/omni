@@ -165,7 +165,7 @@ const mcpScriptDescription = "Run JavaScript that calls this session's MCP serve
 	"_browser is omni's browser, and its answers are text: await _browser.navigate(url), _browser.read({full, urls, ref}), _browser.find(text, {role}), " +
 	"_browser.click(ref), _browser.type(ref, text, {submit}). A ref (e3) holds only for the page as this script last read it: " +
 	"to follow a link, read with urls: true and navigate to its URL. " +
-	"_doc is omni's documents, as omni doc does them: await _doc.read(path, {offset, pages}), _doc.edit(path, hash, edits, {out}), _doc.diff(a, b), _doc.check(path). " +
+	"_doc is omni's documents, as omni doc does them: await _doc.read(path, {offset, pages}), _doc.edit(path, hash, edits, {out, replace}), _doc.diff(a, b), _doc.check(path). " +
 	"Every call is checked, and asked about if need be, as a call of its own; a refused call throws a StepRefusal you can catch. " +
 	"console.log output and the return value come back, cut at 16,000 bytes: return what you found, not whole pages. " +
 	"Each run starts afresh: nothing carries over. No require, process, fetch or files."
@@ -179,7 +179,7 @@ var mcpScriptSchema = json.RawMessage(`{"type":"object","properties":{` +
 // pictures have nowhere to go in a script, as a browser's screenshot hasn't.
 var docObject = scriptrun.Object{Name: docObjectName, Methods: map[string]scriptrun.Method{
 	"read":  {Params: []string{"path"}, Opts: []string{"offset", "pages"}},
-	"edit":  {Params: []string{"path", "hash", "edits"}, Opts: []string{"out"}},
+	"edit":  {Params: []string{"path", "hash", "edits"}, Opts: []string{"out", "replace"}},
 	"diff":  {Params: []string{"a", "b"}},
 	"check": {Params: []string{"path"}},
 }}
@@ -574,21 +574,22 @@ func resultText(res tools.Result) (string, bool) {
 // for a document from outside before anything of it is shown.
 func (m *Servers) docStep(ctx context.Context, sub tools.Call, step scriptrun.Step, docs documents, env tools.Env) (scriptrun.Reply, error) {
 	var a struct {
-		Path   string            `json:"path"`
-		A      string            `json:"a"`
-		B      string            `json:"b"`
-		Hash   string            `json:"hash"`
-		Edits  []json.RawMessage `json:"edits"`
-		Out    string            `json:"out"`
-		Offset int               `json:"offset"`
-		Pages  []int             `json:"pages"`
+		Path    string            `json:"path"`
+		A       string            `json:"a"`
+		B       string            `json:"b"`
+		Hash    string            `json:"hash"`
+		Edits   []json.RawMessage `json:"edits"`
+		Out     string            `json:"out"`
+		Replace bool              `json:"replace"`
+		Offset  int               `json:"offset"`
+		Pages   []int             `json:"pages"`
 	}
 	dec := json.NewDecoder(strings.NewReader(string(step.Args)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&a); err != nil {
 		return scriptrun.Reply{Refusal: fmt.Sprintf("_doc.%s got arguments it doesn't take: %v", cut(step.Op, 20), err)}, nil
 	}
-	req := docwire.CLIRequest{Verb: step.Op, Cwd: env.Workspace, Hash: a.Hash, Edits: a.Edits, Out: a.Out, Offset: a.Offset, Pages: a.Pages}
+	req := docwire.CLIRequest{Verb: step.Op, Cwd: env.Workspace, Hash: a.Hash, Edits: a.Edits, Out: a.Out, Replace: a.Replace, Offset: a.Offset, Pages: a.Pages}
 	argv := []string{"omni", "doc", step.Op}
 	switch step.Op {
 	case "read", "check":
@@ -604,6 +605,9 @@ func (m *Servers) docStep(ctx context.Context, sub tools.Call, step scriptrun.St
 		}
 		if a.Out != "" {
 			argv = append(argv, "--out", a.Out)
+		}
+		if a.Replace {
+			argv = append(argv, "--replace")
 		}
 	case "diff":
 		req.Files = []string{a.A, a.B}

@@ -43,7 +43,7 @@ func ParseArgs(args []string) (*Args, error) {
 	a.Req.Verb = verb
 	takes := map[string][]string{
 		"read":   {"--offset", "--pages", "--json"},
-		"edit":   {"--hash", "--edit", "--edits", "--out", "--json"},
+		"edit":   {"--hash", "--edit", "--edits", "--out", "--replace", "--json"},
 		"render": {"--pages", "--out", "--json"},
 		"look":   {"--pages"},
 		"diff":   {"--json", "--turn"},
@@ -72,11 +72,12 @@ func ParseArgs(args []string) (*Args, error) {
 		if !known {
 			return nil, fmt.Errorf("omni doc %s doesn't take %s", verb, name)
 		}
-		if name == "--json" {
+		if name == "--json" || name == "--replace" {
 			if inline {
-				return nil, fmt.Errorf("--json takes no value")
+				return nil, fmt.Errorf("%s takes no value", name)
 			}
-			a.Req.JSON = true
+			a.Req.JSON = a.Req.JSON || name == "--json"
+			a.Req.Replace = a.Req.Replace || name == "--replace"
 			continue
 		}
 		if !inline {

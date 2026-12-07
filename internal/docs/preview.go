@@ -156,7 +156,7 @@ func (p *editPreview) Commit() (string, error) {
 	}
 	p.done = true
 	defer p.j.res.RemoveOutput()
-	if err := install(p.j.res.Saved, p.j.target, p.want, p.doc.After); err != nil {
+	if err := install(p.j.res.Saved, p.j.target, p.want, p.doc.After, p.j.check); err != nil {
 		return "", err
 	}
 	return p.j.reply()
