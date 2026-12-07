@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -168,15 +169,17 @@ func runSubcommand(inv *Invocation) int {
 	case "init":
 		code := runInit()
 		if code == exitOK {
+			// install.sh ends here, so this is where an upgrade takes effect.
+			if home, err := config.Home(); err == nil {
+				settleDaemon(context.Background(), home)
+			}
 			autostartDaemon(inv)
 		}
 		return code
 	case "config":
-		code := runConfig(inv)
-		if code == exitOK {
-			autostartDaemon(inv)
-		}
-		return code
+		return runConfig(inv)
+	case "daemon":
+		return runDaemon(inv)
 	case "serve":
 		return runServe(inv)
 	case "report":

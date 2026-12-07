@@ -48,6 +48,7 @@ SUBCOMMANDS
     config       show, check, and locate configuration
     run          run an agent (unambiguous form)
     serve        run the omni daemon, or install it as a service
+    daemon       restart, stop or uninstall the daemon
     report       model costs and prompt cache misses
     eval         fork a recorded session, re-run variants of it, and compare
     route        run fresh child sessions on another model, on an eval's receipt

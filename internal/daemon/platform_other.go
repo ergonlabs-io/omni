@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -41,3 +42,7 @@ func detach(*exec.Cmd) {}
 
 // Detached does nothing here.
 func Detached() {}
+
+func held(string) bool { return false }
+
+func terminate(int) error { return errors.New("not supported on this platform") }

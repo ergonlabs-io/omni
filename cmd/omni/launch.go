@@ -133,6 +133,9 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	} else {
 		if h == nil {
 			tellRetentionOnTerminal(home)
+			// Before this launch asks the daemon for anything, and before the agent
+			// has the screen. A headless session was started by the daemon itself.
+			settleDaemon(context.Background(), home)
 		}
 		plan := planSession(home)
 		limits = limitRun(p, home, &plan, eff.Env.V, inv.AgentArgs)

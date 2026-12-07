@@ -24,8 +24,10 @@ USAGE
     omni -c native.max_steps=50 serve
                            override a native.*, models.* or budget.* key until it stops
 
-There is one daemon per machine. ` + "`omni init`, `omni config`, `omni claude` and\n`omni codex`" + ` start it in the background when it isn't running. Agents don't need
-it: they run the same without one, and their sessions just can't be seen.
+There is one daemon per machine. ` + "`omni init`, `omni claude`, `omni codex`" + ` and the
+commands that talk to it start it in the background when it isn't running. Agents
+don't need it: they run the same without one, and their sessions just can't be
+seen. ` + "`omni daemon`" + ` restarts, stops and uninstalls it.
 `
 
 func runServe(inv *Invocation) int {
@@ -82,7 +84,7 @@ func runServe(inv *Invocation) int {
 	case errors.Is(err, daemon.ErrRunning):
 		errorf("%v\n", err)
 		fmt.Fprintf(os.Stderr, "  there is one daemon per machine, and it already serves %s\n", home)
-		fmt.Fprintf(os.Stderr, "  to replace it, stop that process and run this again\n")
+		fmt.Fprintf(os.Stderr, "  to replace it, run: omni daemon stop\n")
 		return exitUnavailable
 	default:
 		errorf("%v", err)

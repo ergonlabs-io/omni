@@ -176,3 +176,22 @@ func Detached() { _, _ = syscall.Setsid() }
 func detach(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 }
+
+// held reports whether some process has home's single-instance lock.
+func held(home string) bool {
+	f, err := os.OpenFile(PathsFor(home).Lock, os.O_RDWR, lockPerm)
+	if err != nil {
+		return false
+	}
+	// Closing releases it, if it was free to take.
+	defer f.Close()
+	return errors.Is(syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB), syscall.EWOULDBLOCK)
+}
+
+// terminate asks a process to exit. One that already has is done.
+func terminate(pid int) error {
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return err
+	}
+	return nil
+}

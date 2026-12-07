@@ -37,6 +37,10 @@ func TestMain(m *testing.M) {
 	}
 	if path := os.Getenv(beOmniEnv); path != "" {
 		followLeash(path)
+		// A build's version, for a test of an upgrade.
+		if v := os.Getenv(versionEnv); v != "" {
+			version = v
+		}
 		openGateIfAsked()
 		crashIfAsked()
 		shortBreakerIfAsked()
@@ -162,7 +166,7 @@ func TestServeLifecycle(t *testing.T) {
 }
 
 func TestCommandsAutostartTheDaemon(t *testing.T) {
-	for _, args := range [][]string{{"init"}, {"config", "check"}, {"config", "path"}} {
+	for _, args := range [][]string{{"init"}, {"sessions"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			home := serveHome(t)
 			env := []string{config.HomeEnvVar + "=" + home}
@@ -216,7 +220,7 @@ func TestConcurrentAutostartsLeaveOneDaemon(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {
-			if _, stderr, err := omni(t, env, "config", "path"); err != nil {
+			if _, stderr, err := omni(t, env, "init"); err != nil {
 				t.Errorf("%v: %q", err, stderr)
 			}
 		})
@@ -356,11 +360,11 @@ func TestBrokenDaemonDoesNotFailACommand(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stdout, stderr, err := omni(t, env, "config", "path")
-	if err != nil || stdout != home+"\n" || stderr != "" {
-		t.Errorf("stdout %q, stderr %q, err %v", stdout, stderr, err)
+	_, stderr, err := omni(t, env, "init")
+	if err != nil || strings.Contains(stderr, "daemon") {
+		t.Errorf("stderr %q, err %v", stderr, err)
 	}
-	if _, stderr, _ := omni(t, env, "-v", "config", "path"); !strings.Contains(stderr, "omni: warning: daemon not started") {
+	if _, stderr, _ := omni(t, env, "-v", "init"); !strings.Contains(stderr, "omni: warning: daemon not started") {
 		t.Errorf("--verbose stderr %q", stderr)
 	}
 }

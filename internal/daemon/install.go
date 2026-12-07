@@ -48,15 +48,11 @@ func Install(goos, userHome, home, exe string) (Service, error) {
 		if err := prepareDir(p.Dir); err != nil {
 			return Service{}, fmt.Errorf("daemon: %w", err)
 		}
-		svc.Path = filepath.Join(userHome, "Library", "LaunchAgents", launchdLabel+".plist")
+		svc.Path = servicePath(goos, userHome)
 		svc.Activate = "launchctl bootstrap gui/$(id -u) " + svc.Path
 		body = launchdPlist(exe, home, p.Log)
 	case "linux":
-		dir := os.Getenv("XDG_CONFIG_HOME")
-		if dir == "" {
-			dir = filepath.Join(userHome, ".config")
-		}
-		svc.Path = filepath.Join(dir, "systemd", "user", systemdUnit)
+		svc.Path = servicePath(goos, userHome)
 		svc.Activate = "systemctl --user daemon-reload && systemctl --user enable --now " + systemdUnit
 		body = systemdService(exe, home)
 	default:

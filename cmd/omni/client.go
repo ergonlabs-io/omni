@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -108,12 +107,22 @@ func connect(ctx context.Context) (*daemonConn, error) {
 		socket: daemon.PathsFor(home).Socket,
 		hello: api.HelloParams{
 			Protocol: api.ProtocolVersion,
-			Client:   api.ClientInfo{Name: clientName, Version: version, ID: rand.Text()},
+			Client:   clientInfo(),
 		},
 	}
-	wait, cancel := context.WithTimeout(ctx, connectWait)
-	defer cancel()
-	if _, err := d.client(wait); err != nil {
+	dial := func() error {
+		wait, cancel := context.WithTimeout(ctx, connectWait)
+		defer cancel()
+		_, err := d.client(wait)
+		return err
+	}
+	err = dial()
+	// A daemon left from before an upgrade answers, in this protocol or another.
+	if otherBuild(err, d.local.Daemon.Version) && settleDaemon(ctx, home) {
+		d.close()
+		err = dial()
+	}
+	if err != nil {
 		var refused *api.Error
 		if errors.As(err, &refused) || ctx.Err() != nil {
 			return nil, err
@@ -121,6 +130,15 @@ func connect(ctx context.Context) (*daemonConn, error) {
 		return nil, unreachable(home, err)
 	}
 	return d, nil
+}
+
+// otherBuild reports whether a handshake shows a daemon that isn't this omni's build.
+func otherBuild(err error, daemonVersion string) bool {
+	var refused *api.Error
+	if errors.As(err, &refused) {
+		return refused.Data.Code == api.CodeVersionMismatch
+	}
+	return err == nil && daemonVersion != version
 }
 
 func unreachable(home string, err error) error {

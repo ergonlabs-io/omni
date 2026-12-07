@@ -56,6 +56,14 @@ func Dial(ctx context.Context, socket string, hello HelloParams) (*Client, Hello
 	return c, result, nil
 }
 
+// Connect opens a connection that hasn't said hello, which can call daemon.version
+// and then daemon.hello. It is for finding out what a daemon is before knowing
+// which protocol it speaks.
+func Connect(ctx context.Context, socket string) (*Client, error) { return connect(ctx, socket) }
+
+// ServerPID is the process the kernel gave as serving the socket, or 0.
+func (c *Client) ServerPID() int { return c.server }
+
 // connect opens a WebSocket on a Unix socket. A process that is stopped still has
 // its connections accepted by the kernel and just never answers, so ctx's deadline
 // has to reach the handshake.

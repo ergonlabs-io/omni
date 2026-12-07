@@ -2,7 +2,7 @@
 title: CLI reference
 summary: omni's flags, subcommands, argument-passthrough rule, and exit
   codes, verified against the argument parser.
-last_updated: 2026-11-13
+last_updated: 2026-12-06
 related:
   - ../getting-started/installation/
   - ../configuration/configuration-file/
@@ -71,8 +71,11 @@ which of the two is stopping it.
 | `config show [--agent X]` | Effective configuration, annotated with the layer that set each value. |
 | `config check [--agent X]` | Validate configuration and exit. Binds nothing, launches nothing. |
 | `run <agent>` | Run an agent — the unambiguous form of `omni <agent>`. |
-| `serve` | Run the omni daemon in the foreground, until `SIGTERM` or ctrl-C. There is one per machine; `init` and `config` start it in the background if it isn't running. Agents don't need it. |
+| `serve` | Run the omni daemon in the foreground, until `SIGTERM` or ctrl-C. There is one per machine; `init` and the commands that talk to it start it in the background if it isn't running. Agents don't need it. |
 | `serve --install` | Write a launchd agent (macOS) or systemd user unit (Linux), and print the command that loads it. |
+| `daemon [status]` | Say which version of the daemon is running, and any service installed for it. |
+| `daemon restart`, `daemon stop` | Restart or stop the daemon. Refused while it would cut something off, unless `--force`. See [Upgrade](../../getting-started/installation/#upgrade). |
+| `daemon uninstall` | Stop the daemon, remove its service, and say what is left to delete. See [Uninstall](../../getting-started/installation/#uninstall). |
 | `ca` | Manage the Tier 2 certificate authority. Not yet implemented. |
 | `sessions` | List the daemon's sessions with their addresses. `sessions rename <session> <name>` renames one, and its old name and address keep working. `sessions compact <session>` has a native session replace what it has so far with a summary, at its next step if it's busy, and waits for that. `sessions delete <session> --yes` removes it and the sessions below it for good, and its address answers "gone" from then on. A session whose writer has stopped answering shows its PID under STUCK, and `sessions kill-writer <session>` ends that process after asking (`--yes` skips the question). The agent in that terminal dies with it. `sessions request <session> <exchange>` prints a recorded request exactly as it was sent, to stdout. WATCHING shows who follows a session through sharing now (`client:NAME`, `device:NAME`), and `sessions --device NAME` lists a paired device's sessions that it shares with this one. `sessions gc --yes` removes the sessions nothing has written to for longer than `sessions.retention_days` (90 days by default), with old checkpoints and stored content nothing refers to, and browser captures older than `sessions.capture_retention_days`; without `--yes` it lists them. The daemon does the same on its own at start and every hour, unless `sessions.retention_days` is 0; then gc needs `--older-than`. `sessions scrub <session> --yes` reads a secret from stdin and removes it from everything omni keeps of the session: each log entry that holds it keeps its place and a hash and loses its content, recorded bodies and task output that hold it go, and so do the session's checkpoints. See [Recorded sessions](../../sessions/recorded-sessions/). |
 | `sessions` | List the daemon's sessions with their addresses. `sessions rename <session> <name>` renames one, and its old name and address keep working. `sessions delete <session> --yes` removes it and the sessions below it for good, and its address answers "gone" from then on. |
