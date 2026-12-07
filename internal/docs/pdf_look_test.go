@@ -187,7 +187,7 @@ func testPDFLook(t *testing.T, r *rig, c *docs.Client) {
 		}
 		reply := g.svc.Handle(context.Background(), look(), g.env)
 		if reply.Exit != docwire.ExitUnavailable || !strings.Contains(reply.Error, "Pages 2, 4 and 5 of scan.pdf have no text omni can trust, and omni won't send pictures of them to this session's model, because this session's model, loop-model, runs without real provider credentials.") ||
-			!strings.Contains(reply.Error, "native.local_ocr") {
+			strings.Contains(reply.Error, "native.local_ocr") {
 			t.Fatalf("reply %+v", reply)
 		}
 		if len(g.log.asked) != 0 || len(g.env.Shown.Images()) != 0 {
@@ -252,7 +252,7 @@ func testPDFLook(t *testing.T, r *rig, c *docs.Client) {
 
 	t.Run("TeleOCR reads the pages here in its sandbox, labelled as a model's reading, and the file's origin still taints", func(t *testing.T) {
 		g := setup(t, event.AllowOnce)
-		// As if a browser saved it: what is read from it is outside content (D74).
+		// As if a browser saved it: what is read from it is outside content.
 		g.svc.Xattr = func(string, string) (bool, error) { return true, nil }
 		ocr, why := docs.DetectOCR(ocrHome(t, "ok"))
 		if ocr == nil {

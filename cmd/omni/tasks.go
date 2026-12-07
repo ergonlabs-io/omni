@@ -130,7 +130,7 @@ func runTasks(inv *Invocation) int {
 		return exitOK
 	}
 	if len(lines) == 0 {
-		fmt.Fprintln(os.Stderr, "no tasks")
+		fmt.Fprintln(os.Stderr, "no tasks: they are the background commands and child sessions a native session starts")
 		return exitOK
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)

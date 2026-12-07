@@ -1,6 +1,6 @@
-// Command omni runs coding agents through an interception proxy.
-//
-// See internal-docs/ for design. Phase 0 scope: recording only.
+// Command omni runs coding agents: wrapped Claude Code and Codex sessions, and
+// native sessions of its own, hosted by a local daemon. This is the daemon and
+// the command line that is a client of it.
 package main
 
 import (
@@ -13,7 +13,7 @@ import (
 )
 
 // Build metadata, injected via -ldflags -X. A version string without a commit
-// is useless for bug reports. See internal-docs/09-cli-design.md §7.
+// is useless for bug reports.
 var (
 	version = "dev"
 	commit  = "none"
@@ -27,7 +27,7 @@ func main() {
 		os.Exit(gosearch.Run(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	// The document worker is this program too, run by the daemon under the sandbox
-	// with its job on stdin (DOC-04).
+	// with its job on stdin.
 	if len(os.Args) > 1 && os.Args[1] == docs.Arg {
 		os.Exit(docs.Worker(os.Stdin, os.Stdout))
 	}
@@ -67,7 +67,7 @@ func run(argv []string) int {
 //
 // Every omni-originated failure carries the "omni: " prefix; the child's output
 // never does. That prefix is what disambiguates our exit codes from the
-// child's. See internal-docs/09-cli-design.md §4.
+// child's.
 func errorf(format string, a ...any) {
 	fmt.Fprintf(os.Stderr, "omni: "+format+"\n", a...)
 }

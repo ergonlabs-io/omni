@@ -2,12 +2,14 @@ package main
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/profile"
 )
 
-// helpText renders `omni --help`, following internal-docs/09-cli-design.md §5.
+// helpText renders `omni --help`.
 //
 // Examples come before flags because people scan for the example matching their
 // intent. The AGENTS section shows detection status because "is my agent
@@ -17,7 +19,7 @@ import (
 func helpText() string {
 	var b strings.Builder
 
-	b.WriteString(`omni — run coding agents through an interception proxy
+	b.WriteString(`omni — run coding agents on your machine, with their model traffic and actions in view
 
 USAGE
     omni [flags] <agent> [agent-args...]
@@ -44,46 +46,56 @@ AGENTS
 
 	b.WriteString(`
 SUBCOMMANDS
-    init         create or repair ~/.omni
-    config       show, check, and locate configuration
+  Sessions
     run          run an agent (unambiguous form)
-    serve        run the omni daemon, or install it as a service
-    daemon       restart, stop or uninstall the daemon
-    report       model costs and prompt cache misses
-    eval         fork a recorded session, re-run variants of it, and compare
-    route        run fresh child sessions on another model, on an eval's receipt
     sessions     list the daemon's sessions
-    attach       follow a session read-only, or a background task and talk to it
     chat         talk to a session, one line at a time
-    revert       undo what a native session did to your files
-    todo         show a session's todo list
-    mcp          credentials for MCP servers
-    approve      list what sessions are waiting on, and answer it
-    unlock       give a session the password of a PDF it can't open
-    stop         stop what a session is doing, without asking its model
-    breaker      see and clear the circuit breakers that stopped a session
-    activity     what a session's browser steps did, in plain words
-    browser      sign in to a site in a project's browser, and see its sign-ins
-    doc          read and edit Office files, from a session's commands
-    ocr          the OCR model that reads scanned PDF pages on this machine
-    setup        install the document engine or the browser driver
-    acp          serve editors over ACP v1 on stdin and stdout
+    attach       follow a session read-only, or a background task and talk to it
     ask          put a question to a session, and print its answer
+    stop         stop what a session is doing, without asking its model
+    revert       undo what a native session did to your files
+    tasks        list background commands and child sessions, with cost
+    todo         show a session's todo list
+    schedule     run a prompt later, once or again and again
+
+  Waiting on you, and what happened
+    approve      list what sessions are waiting on, and answer it
     inbox        list the messages sessions haven't read yet
     escalations  list or dismiss notifications for you
-    tasks        list background commands and child sessions, with cost
-    schedule     run a prompt later, once or again and again
-    memory       the notes a project's sessions keep; accept what a session proposed
+    activity     what a session's browser steps did, in plain words
+    breaker      see and clear the circuit breakers that stopped a session
+    unlock       give a session the password of a PDF it can't open
+    report       model costs and prompt cache misses
+
+  Setup and settings
+    init         create or repair ~/.omni
+    setup        install the document engine or the browser driver
     status       say whether a session would run, and what omni keeps
-    agents       show Claude Code and Codex, and link them to omni
+    key          add your own API key for native sessions, and a spend cap
     models       list models, and set the default
     gateway      connect omni to an inference gateway
-    key          add your own API key for native sessions, and a spend cap
+    agents       show Claude Code and Codex, and link them to omni
+    config       show, check, and locate configuration
     project      settings for every session in a project: omni project config
-    device       show this device's name, or set it once; rotate its key
-    whoami       show this device's name and its key's fingerprint
-    peers        pair with other devices by a short code; revoke, renew, vouch
+    mcp          credentials for MCP servers
+    memory       the notes a project's sessions keep; accept what a session proposed
+    serve        run the omni daemon, or install it as a service
+    daemon       restart, stop or uninstall the daemon
 
+  Tools
+    browser      sign in to a site in a project's browser, and see its sign-ins
+    doc          read and edit Office files, from a session's commands
+    acp          serve editors over ACP v1 on stdin and stdout
+`)
+
+	if experimentalOn() {
+		b.WriteString("\n  Experimental, not part of this release\n")
+		for _, name := range slices.Sorted(maps.Keys(experimentalCommands)) {
+			fmt.Fprintf(&b, "    %-12s %s\n", name, experimentalCommands[name])
+		}
+	}
+
+	b.WriteString(`
   Reserved, not yet implemented — these exit with an error:
     ca           manage the Tier 2 certificate authority
     completions  generate shell completions

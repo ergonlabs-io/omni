@@ -14,11 +14,8 @@ import (
 
 // runAgent resolves and launches an agent.
 //
-// Phase 0 wiring is pending: config loading, proxy startup, and the PTY
-// launcher land as those packages complete. What is implemented here is the
-// validation that must happen BEFORE the child launches — failing after the
-// agent has started is much worse than failing in 5ms
-// (internal-docs/09-cli-design.md §9).
+// The validation here must happen BEFORE the child launches: failing after the
+// agent has started is much worse than failing in 5ms.
 func runAgent(inv *Invocation) int {
 	p := profile.Lookup(inv.Agent)
 	if p == nil {
@@ -32,7 +29,7 @@ func runAgent(inv *Invocation) int {
 	}
 
 	// --all-traffic must fail loudly where Tier 2 is unsupported rather than
-	// silently leaving traffic unintercepted (internal-docs/03).
+	// silently leaving traffic unintercepted.
 	if inv.Has("--all-traffic") && !p.SupportsTier2() {
 		errorf("agent %q does not support --all-traffic\n", p.Name)
 		fmt.Fprintf(os.Stderr,
@@ -158,6 +155,9 @@ func runSubcommand(inv *Invocation) int {
 		errorf("-c applies to `omni <agent>`, `omni serve` and `omni config`, not to %s\n", inv.Subcommand)
 		fmt.Fprintf(os.Stderr, "  a running daemon keeps the settings it started with\n")
 		return exitUsage
+	}
+	if _, ok := experimentalCommands[inv.Subcommand]; ok && !experimentalOn() {
+		return refuseExperimental(inv.Subcommand)
 	}
 	switch inv.Subcommand {
 	case "help":

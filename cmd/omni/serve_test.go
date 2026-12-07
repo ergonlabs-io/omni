@@ -46,6 +46,8 @@ func TestMain(m *testing.M) {
 		shortBreakerIfAsked()
 		os.Exit(run(os.Args[1:]))
 	}
+	// The tests of the experimental commands run them, as do the omnis they start.
+	os.Setenv(experimentalEnv, "1")
 	os.Exit(runSuite(m))
 }
 

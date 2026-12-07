@@ -23,21 +23,21 @@ import (
 )
 
 // `omni doc look` is how a session reads the pages of a PDF whose text can't be
-// trusted, as DOC-16 marks them: a scan with no text layer, a scanner's OCR
+// trusted: a scan with no text layer, a scanner's OCR
 // layer, fonts that don't say which characters they draw. Pages with text omni
 // can trust are never looked at: the PDF's own text is the source of truth for
-// characters (D79).
+// characters.
 //
-// A local OCR model the person turned on (native.local_ocr, D80) and fetched
+// A local OCR model the person turned on (native.local_ocr) and fetched
 // reads the pages on this machine, in a sandbox with no network, and its text
 // is labelled as a model's reading. If it can't run, or stops, the pages it
 // didn't read go on as below. With none, the worker draws the pages and they go to the session's
-// model as images with the command's result, under D79's rules: only as many as
+// model as images with the command's result, under these rules: only as many as
 // a turn may show, only once the person has been told how many pages and to
 // which model, and said yes, since the pages leave this machine, and never from
-// a session with no real provider credentials (D40, D62, D78). Images taint the
-// session as an attached image does (D60), whatever the file; the file's own
-// origin taints as any read of it does (D74).
+// a session with no real provider credentials. Images taint the
+// session as an attached image does, whatever the file; the file's own
+// origin taints as any read of it does.
 
 // DefaultPagesPerTurn is how many page images one turn may show the model. Each
 // is a page that left the machine, and costs about as much as a page of text
@@ -157,8 +157,8 @@ func (s *Service) look(ctx context.Context, req docwire.CLIRequest, env tools.En
 	return s.send(ctx, env, file, res.Hash, want, facts)
 }
 
-// sendInstead sends the pages a local OCR model was to read, as DOC-20 does
-// with none, saying first why it didn't.
+// sendInstead sends the pages a local OCR model was to read, as with no
+// model, saying first why it didn't.
 func (s *Service) sendInstead(ctx context.Context, env tools.Env, file, hash string, want []int, facts map[int]PageFacts, note string) (string, error) {
 	out, err := s.send(ctx, env, file, hash, want, facts)
 	if err != nil {
@@ -217,7 +217,7 @@ func (s *Service) readLocally(ctx context.Context, env tools.Env, file, hash str
 			// next page would wait as long again.
 			return "", err
 		case errors.As(err, &down):
-			// The model can't read any more: what it didn't goes as DOC-20 sends it.
+			// The model can't read any more: what it didn't goes to the session's model.
 			left := append(take[i:len(take):len(take)], rest...)
 			note := fmt.Sprintf("%s, the OCR model on this machine, couldn't read %s: %s.", model, pageWords(left), down.Reason)
 			if i == 0 {
@@ -257,14 +257,6 @@ func (s *Service) readLocally(ctx context.Context, env tools.Env, file, hash str
 	return b.String(), nil
 }
 
-// turnOn is how the person could have pages read here, if local OCR is off.
-func (s *Service) turnOn() string {
-	if s.OCR != nil || s.OCRProblem != "" {
-		return ""
-	}
-	return ", or turn on native.local_ocr in omni.conf and fetch an OCR model with omni ocr fetch, to have pages read on this machine"
-}
-
 // send shows the model pictures of the pages, once the person has said it may.
 func (s *Service) send(ctx context.Context, env tools.Env, file, hash string, want []int, facts map[int]PageFacts) (string, error) {
 	name := filepath.Base(file)
@@ -275,7 +267,7 @@ func (s *Service) send(ctx context.Context, env tools.Env, file, hash string, wa
 	what := fmt.Sprintf("%s of %s", pageWords(want), name)
 	switch {
 	case sending.Hold != "":
-		return "", errorf(Unavailable, "%s %s no text omni can trust, and omni won't send pictures of them to this session's model, because %s. A page sent to a model leaves this machine, so omni sends one only on real provider credentials a person gave it. The person can add a key for this project with omni key add%s. Until then, say that these pages couldn't be read.", capital(what), hasHave(want), sending.Hold, s.turnOn())
+		return "", errorf(Unavailable, "%s %s no text omni can trust, and omni won't send pictures of them to this session's model, because %s. A page sent to a model leaves this machine, so omni sends one only on real provider credentials a person gave it. The person can add a key for this project with omni key add. Until then, say that these pages couldn't be read.", capital(what), hasHave(want), sending.Hold)
 	case env.Images == nil:
 		return "", errorf(Unavailable, "%s %s no text omni can trust, and this session's model can't be shown pictures, so omni can't show it them. Say that these pages couldn't be read.", capital(what), hasHave(want))
 	case env.Shown == nil:

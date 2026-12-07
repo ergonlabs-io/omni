@@ -19,8 +19,7 @@ USAGE
 
 Escalations are the sender's words, never instructions to a session. They expire
 in 24 hours, or when this daemon exits. The daemon keeps up to 128, and up to 16
-from any one session or paired device. "tainted" marks a sender that had read
-untrusted content, and every escalation from a paired device.
+from any one session. "tainted" marks a sender that had read untrusted content.
 Paired clients with session.observe can view them; only the local owner can dismiss.
 `
 

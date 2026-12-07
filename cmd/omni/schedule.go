@@ -175,7 +175,7 @@ func scheduleList(args []string) int {
 		fmt.Fprintln(os.Stdout, scheduleRow(sch))
 	}
 	if len(got.Schedules) == 0 {
-		fmt.Fprintln(os.Stderr, "no schedules")
+		fmt.Fprintln(os.Stderr, "no schedules: add one with omni schedule create (see omni schedule --help)")
 	}
 	// Plainly, every time: nobody should rely on one over a closed laptop or a restart.
 	fmt.Fprintln(os.Stderr, got.Note)

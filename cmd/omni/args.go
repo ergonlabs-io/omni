@@ -9,7 +9,7 @@ import (
 
 // Argument parsing.
 //
-// The load-bearing rule, from internal-docs/09-cli-design.md §1:
+// The load-bearing rule:
 //
 //	omni [omni-flags] <agent> [agent-args...]
 //	                          ^^^^^^^^^^^^^^ never parsed by omni

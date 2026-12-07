@@ -27,7 +27,7 @@ const deleteWait = 5 * time.Second
 const sessionsHelp = `omni sessions — list the daemon's sessions
 
 USAGE
-    omni sessions [--device <device>] [--json]
+    omni sessions [--json]
     omni sessions rename <session> <name>
     omni sessions compact <session>
     omni sessions delete <session> --yes
@@ -37,8 +37,6 @@ USAGE
     omni sessions request <session> <exchange>
 
 FLAGS
-    --device  list a paired device's sessions instead: those it shares with
-              this one (your devices, or this one by name), through the relay
     --json    one session per line, as the daemon sent it
     --yes     delete it; without this, delete only says what it would remove.
               For kill-writer, skip the question
@@ -46,13 +44,11 @@ FLAGS
 The list comes from the daemon, which is started if it isn't running. A
 recording from before the session log isn't a session and doesn't show.
 
-WATCHING shows who follows a session through sharing now: named clients
-(client:NAME) and paired devices (device:NAME). Your own clients on this device
-aren't listed. A paired device listed with --device sees only what is shared
-with it, and is never told who else is watching. A note on stderr names any
+WATCHING shows the named clients that follow a session through sharing now
+(client:NAME). Your own clients aren't listed. A note on stderr names any
 sharing entry of these sessions that reaches nobody now, and why.
 
-A session's name is unique on this device. After a rename the old name and the
+A session's name is unique on this machine. After a rename the old name and the
 old address still reach it, and neither can go to another session.
 
 compact asks a native session to replace what it has so far with a summary, for
@@ -88,12 +84,9 @@ USAGE
     omni attach <session> [--from <seq> | --tail] [--json]
     omni attach <task> [--tail] [--read-only] [--json]
 
-<session> is an ID, an unambiguous start of one, a name or an address. For a
-session on a paired device, use <device>/<session> or
-<device>/<project>/<session>, where <device> is your name for it; that device
-must allow attach (omni peers allow). attach shows the
-session from its beginning, then follows it until it ends. ctrl-C leaves, and
-the session carries on.
+<session> is an ID, an unambiguous start of one, a name or an address. attach
+shows the session from its beginning, then follows it until it ends. ctrl-C
+leaves, and the session carries on.
 
 FLAGS
     --from <seq>   start at this entry
@@ -108,12 +101,9 @@ USAGE
     omni chat <session> [--from <seq> | --tail] [--attach <file>]... [--json]
     omni chat --new [--model <model>] [--attach <file>]... [--json]
 
-<session> is an ID, an unambiguous start of one, a name or an address. For a
-session on a paired device, use <device>/<session> or
-<device>/<project>/<session>, where <device> is your name for it; that device
-must allow chat (omni peers allow). chat shows what
-attach shows, and sends each line of stdin to the session. Your own message
-comes back in the session like everything else.
+<session> is an ID, an unambiguous start of one, a name or an address. chat
+shows what attach shows, and sends each line of stdin to the session. Your own
+message comes back in the session like everything else.
 
 --new starts a native session in the current directory, which runs in the
 daemon. Its model comes from --model, then the project, then native.model in
@@ -210,6 +200,7 @@ func runSessions(inv *Invocation) int {
 	}
 	if len(sessions) == 0 {
 		fmt.Fprintln(os.Stderr, "no sessions yet")
+		fmt.Fprintln(os.Stderr, "  start one with: omni claude, omni codex, or omni chat --new")
 		return exitOK
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
