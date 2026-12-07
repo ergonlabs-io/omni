@@ -44,6 +44,12 @@ func browserProfile(home string, id event.ProjectID) (string, error) {
 // prepareBrowser is what the daemon chooses for a launch of a browser server: the
 // Chrome or Edge it drives, checked against the driver's pin, its project's profile,
 // and whether it has a window. Other servers get nothing.
+//
+// A browser that keeps no sign-ins (firstparty.Definition.KeepsSignIns), which is
+// omni's below the signed-in level, gets its profile emptied first, so nothing a
+// person or a site left in it, a sign-in included, outlives a launch. A project's
+// browser launches only once the one before it has stopped, so no Chrome has the
+// profile open meanwhile.
 func prepareBrowser(home string, headed func() bool) func(firstparty.Definition, firstparty.Scope) ([]string, error) {
 	return func(def firstparty.Definition, scope firstparty.Scope) ([]string, error) {
 		if def.Tier == "" {
@@ -52,6 +58,11 @@ func prepareBrowser(home string, headed func() bool) func(firstparty.Definition,
 		profile, err := browserProfile(home, scope.Project)
 		if err != nil {
 			return nil, err
+		}
+		if def.KeepsSignIns() != nil {
+			if err := os.RemoveAll(profile); err != nil {
+				return nil, fmt.Errorf("the browser's profile couldn't be emptied, so it won't start: %w", err)
+			}
 		}
 		chrome, err := driver.FindChrome()
 		if err != nil {
@@ -138,8 +149,11 @@ func (b Browsers) Retire(id event.ProjectID, then func() error) error {
 
 // pruneBrowsers deletes every profile whose project is gone, and anything else in
 // the browser folder, such as BR-06's one shared profile. It runs as the daemon
-// starts, before any browser can, so what a removal left behind goes then.
-func pruneBrowsers(home string, projects *project.Store) error {
+// starts, before any browser can, so what a removal left behind goes then. With keep
+// false, which is a browser that keeps no sign-ins, every profile goes: a sign-in an
+// earlier omni kept, or one a browser left as it stopped, isn't left on disk until
+// its project's browser next starts.
+func pruneBrowsers(home string, projects *project.Store, keep bool) error {
 	dir := filepath.Join(home, browserDir)
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -151,7 +165,7 @@ func pruneBrowsers(home string, projects *project.Store) error {
 	var errs []error
 	for _, e := range entries {
 		id := event.ProjectID(e.Name())
-		if projectID.MatchString(string(id)) && e.IsDir() {
+		if keep && projectID.MatchString(string(id)) && e.IsDir() {
 			_, err := projects.Get(id)
 			if err == nil {
 				continue
@@ -165,6 +179,16 @@ func pruneBrowsers(home string, projects *project.Store) error {
 		errs = append(errs, os.RemoveAll(filepath.Join(dir, e.Name())))
 	}
 	return errors.Join(errs...)
+}
+
+// keepsSignIns says the browser in catalog keeps what a person signs in to in it.
+func keepsSignIns(catalog []firstparty.Definition) bool {
+	for _, d := range catalog {
+		if d.Name == browserName {
+			return d.KeepsSignIns() == nil
+		}
+	}
+	return false
 }
 
 // appsReachable says Chrome could start from the daemon's process. It is a variable so

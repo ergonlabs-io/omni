@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -30,6 +31,9 @@ type fakeBrowsers struct {
 	views   int
 	// cookies is what the profile holds, as the server lists it.
 	cookies string
+	// noSignIns is why the browser keeps no sign-ins, or nil for one that keeps them,
+	// as omni's does at the signed-in level.
+	noSignIns error
 }
 
 func (f *fakeBrowsers) View(context.Context, event.SessionMeta) (BrowserView, error) {
@@ -66,6 +70,11 @@ func (v *fakeView) Status() firstparty.ViewStatus {
 	v.f.mu.Lock()
 	defer v.f.mu.Unlock()
 	return firstparty.ViewStatus{Running: v.f.running}
+}
+func (v *fakeView) SignIns() error {
+	v.f.mu.Lock()
+	defer v.f.mu.Unlock()
+	return v.f.noSignIns
 }
 func (v *fakeView) Close() {}
 func (v *fakeView) Do(_ context.Context, args map[string]any) (json.RawMessage, error) {
@@ -382,6 +391,47 @@ func TestAProjectsBrowserIsReachedWithoutASession(t *testing.T) {
 	defer f.mu.Unlock()
 	if f.held {
 		t.Fatal("still held")
+	}
+}
+
+// Below the signed-in level a person can't take the browser over, from the pane or
+// the CLI, and the browser never hears of it. Listing what it holds, and taking a
+// site away, still work, and say the cookies go when the browser next starts.
+func TestATakeoverIsRefusedWhileTheBrowserKeepsNoSignIns(t *testing.T) {
+	h, f, _ := newBrowsing(t)
+	c := h.client("desktop")
+	s := h.session(c, "m1")
+	f.noSignIns = errors.New("omni can't offer the browser on websites you're signed in to yet")
+	rpc[BrowserState](t, c, "browser.open", BrowserOpenParams{SessionID: s.ID})
+	e := refused(t, c, "browser.takeover", BrowserRef{SessionID: s.ID}, CodeBrowserRefused)
+	if !strings.Contains(e.Message, "keeps no sign-ins") || !strings.Contains(e.Message, "signed in to yet") {
+		t.Errorf("refused with %q", e.Message)
+	}
+	for _, args := range f.asked() {
+		if args["op"] == "hold" {
+			t.Fatalf("the browser was asked to hold: %v", args)
+		}
+	}
+	refused(t, c, "browser.input", BrowserInputParams{SessionID: s.ID, Events: []BrowserInput{{Type: "text", Text: "x"}}}, CodeNotTakenOver)
+
+	f.cookies = `{"osKeys":true,"cookies":[{"domain":".shop.example","expires":1900000000}]}`
+	got := rpc[BrowserSignIns](t, c, "browser.signIns", BrowserRef{SessionID: s.ID})
+	if len(got.Sites) != 1 || !got.OSKeyed || !strings.Contains(got.AtRest, "go when the browser next starts") {
+		t.Errorf("sign-ins: %+v", got)
+	}
+	if out := rpc[BrowserSignOutResult](t, c, "browser.signOut", BrowserSignOutParams{SessionID: s.ID, Site: "shop.example"}); out.Removed != 2 {
+		t.Errorf("sign out: %+v", out)
+	}
+
+	// At the signed-in level, the same browser is taken over as before, and its
+	// cookies are kept.
+	f.noSignIns = nil
+	if st := rpc[BrowserState](t, c, "browser.takeover", BrowserRef{SessionID: s.ID}); st.Takeover != TakeoverYou {
+		t.Fatalf("takeover: %+v", st)
+	}
+	got = rpc[BrowserSignIns](t, c, "browser.signIns", BrowserRef{SessionID: s.ID})
+	if strings.Contains(got.AtRest, "next starts") {
+		t.Errorf("sign-ins at the signed-in level: %+v", got)
 	}
 }
 

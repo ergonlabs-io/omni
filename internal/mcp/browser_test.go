@@ -42,12 +42,14 @@ const browserName = "omni.browser"
 // practiceCatalog is omni's catalog with its browser at the mock level, as these tests
 // need it: their sites are mocks on loopback, which the shipped browser's public reach
 // refuses. It is the shipped browser in every other way, held to this computer by its
-// proxy and by --loopback-only.
+// proxy and by --loopback-only. It keeps sign-ins from the mock level, so these tests
+// see the browser as the signed-in level has it, takeover included.
 func practiceCatalog() []firstparty.Definition {
 	defs := firstparty.Catalog()
 	for i := range defs {
 		if defs[i].Name == browserName {
 			defs[i].Level = enablement.Mock
+			defs[i].SignIns = enablement.Mock
 			defs[i].Args = append(slices.Clone(defs[i].Args), "--loopback-only")
 		}
 	}

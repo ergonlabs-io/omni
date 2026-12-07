@@ -11,6 +11,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/enablement"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/project"
@@ -228,6 +229,45 @@ func TestRemovingAProjectRemovesItsProfile(t *testing.T) {
 	}
 }
 
+// Below the signed-in level no sign-in survives a launch of omni's browser: each one
+// starts from an empty profile. A browser that keeps sign-ins starts from the one it
+// had. Whichever it is, it is the code's to say, as enablement has it.
+func TestNoSignInSurvivesALaunchBelowTheSignedInLevel(t *testing.T) {
+	if keepsSignIns(firstparty.Catalog()) != (enablement.Check(enablement.SignedIn) == nil) {
+		t.Fatalf("omni's browser keeps sign-ins %v, and the signed-in level is %v", keepsSignIns(firstparty.Catalog()), enablement.Check(enablement.SignedIn))
+	}
+	home := t.TempDir()
+	defer func(was func() error) { appsReachable = was }(appsReachable)
+	appsReachable = func() error { return nil }
+	prepare := prepareBrowser(home, func() bool { return false })
+	shipped := firstparty.Catalog()[0]
+	if shipped.Name != browserName {
+		t.Fatalf("the catalog's first server is %s", shipped.Name)
+	}
+	kept := shipped
+	kept.SignIns = enablement.Mock // a browser whose sign-ins level is allowed
+	for _, c := range []struct {
+		def  firstparty.Definition
+		kept bool
+	}{
+		{shipped, enablement.Check(enablement.SignedIn) == nil},
+		{kept, true},
+		{firstparty.Definition{Name: browserServer, Tier: event.TierBrowse}, false},
+	} {
+		profile := mockProfile(t, home, "prj_ABC234")
+		// Without Chrome here the launch stops after the profile is chosen, which is
+		// all this looks at.
+		_, _ = prepare(c.def, firstparty.Scope{Project: "prj_ABC234", Session: "ses_1"})
+		cookies := filepath.Join(profile, "Default", "Cookies")
+		if gone(t, cookies) == c.kept {
+			t.Errorf("%s with sign-ins from %s: the cookies were kept %v", c.def.Name, c.def.SignIns, !gone(t, cookies))
+		}
+		if err := os.RemoveAll(profile); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestStartingPrunesProfilesWithNoProject(t *testing.T) {
 	s, home := newProjects(t)
 	p, err := s.CreateProject("c/1", "shop", []event.Folder{rw(folder(t))})
@@ -240,13 +280,20 @@ func TestStartingPrunesProfilesWithNoProject(t *testing.T) {
 	if err := os.MkdirAll(shared, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := pruneBrowsers(home, s.projects); err != nil {
+	if err := pruneBrowsers(home, s.projects, true); err != nil {
 		t.Fatal(err)
 	}
 	if gone(t, kept) || !gone(t, orphan) || !gone(t, shared) {
 		t.Errorf("kept %v, orphan gone %v, shared gone %v", !gone(t, kept), gone(t, orphan), gone(t, shared))
 	}
-	if err := pruneBrowsers(t.TempDir(), s.projects); err != nil {
+	// A browser that keeps no sign-ins keeps no profile from before the daemon started.
+	if err := pruneBrowsers(home, s.projects, false); err != nil {
+		t.Fatal(err)
+	}
+	if !gone(t, kept) {
+		t.Error("a profile outlived the start of a daemon whose browser keeps no sign-ins")
+	}
+	if err := pruneBrowsers(t.TempDir(), s.projects, true); err != nil {
 		t.Errorf("no browser folder: %v", err)
 	}
 }

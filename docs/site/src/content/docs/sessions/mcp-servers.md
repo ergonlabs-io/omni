@@ -385,9 +385,14 @@ it, even while the session is open, and session records go after 90 days: see
 
 What still waits, and why:
 
-- **Your sign-ins.** omni's browser is signed out. A profile signed in to a site waits
-  for omni to show that sign-ins are kept under a key your computer holds, listed and
-  removed site by site, and for the independent security review of omni's browser.
+- **Your sign-ins.** omni's browser is signed out, and the code keeps it so: each time
+  it starts, its profile is emptied, so nothing a site set, a sign-in included,
+  outlives it, and nobody can take it over, so `omni browser signin` and the agent's
+  request to hand it to you are refused. A profile signed in to a site waits for a
+  person to measure that sign-ins are kept under a key your computer holds, listed
+  and removed site by site, and for the independent security review of omni's
+  browser. omni records each of these as a check, with the day it closed and where
+  it was done, and not as a switch.
 - **A hosted model in a native session.** Until the browser review, a native session
   drives the browser only with a model on your computer, or a scripted one. A
   provider's API on a key you added with `omni key add` is a hosted model too, as is
@@ -431,6 +436,8 @@ browser_headed = true                   # show it in a window; off by default
 
 It has seven tools: open a page, read it, find something on it, click, type, take a
 screenshot, and ask you to take over. Nothing else of the browser can be reached.
+Until omni allows websites you're signed in to, a request to take over is refused
+before you're asked, and the browser starts from an empty profile each time.
 
 - **Each step is judged on what it would do.** Before a click or anything else, omni
   works out the site it acts on and what it brings about, such as going to a page,
@@ -441,7 +448,8 @@ screenshot, and ask you to take over. Nothing else of the browser can be reached
   changed while you were deciding, it doesn't happen.
 - **Some things it won't do.** It doesn't type into password, card or code fields, or
   click something you can't see: it asks you to take over instead. Takeover needs
-  `browser_headed`, and while you have the browser, the session sees nothing of it.
+  `browser_headed` and the signed-in level, and while you have the browser, the
+  session sees nothing of it.
 - **What it reads is trimmed.** Password and card values, and text you couldn't see on
   the page, are left out before the model gets it, and a long page is cut short. Treat
   what's left as untrusted all the same: a page can still try to talk the model into
@@ -455,10 +463,11 @@ screenshot, and ask you to take over. Nothing else of the browser can be reached
   It refuses your own computer (`localhost`, `127.0.0.1` and names such as
   `.local` or `.internal`), private networks, cloud metadata addresses, a name that
   resolves to any of those even once, and any port but 80 and 443.
-- **Its cookies are kept under your computer's key.** A real website sets cookies, so
-  the profile's are encrypted with a key in your macOS login Keychain, or your keyring
-  (Secret Service) on Linux. On Linux with no keyring running, the browser doesn't
-  start.
+- **Its cookies are kept under your computer's key, and not for long.** A real
+  website sets cookies, so the profile's are encrypted with a key in your macOS login
+  Keychain, or your keyring (Secret Service) on Linux. On Linux with no keyring
+  running, the browser doesn't start. Until the signed-in level, they go the next
+  time the browser or omni starts.
 - **What the browser shows is kept apart, for a week.** A page's text, a snapshot and
   a screenshot are captures. They are kept beside the session's log in omni's home,
   where commands can't read them, never in the session's folders, and the log holds a

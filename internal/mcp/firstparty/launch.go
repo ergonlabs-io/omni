@@ -219,6 +219,17 @@ func (l *Launcher) refused(d Definition) error {
 	return nil
 }
 
+// SignIns says why a browser keeps no sign-ins, or nil if it keeps what a person
+// signs in to in it: see Definition.KeepsSignIns. A server this view doesn't know, or
+// one that isn't a browser, keeps none.
+func (l *Launcher) SignIns(name string) error {
+	i := slices.IndexFunc(l.opts.Catalog, func(d Definition) bool { return d.Name == name })
+	if i < 0 {
+		return errNoSignIns
+	}
+	return l.opts.Catalog[i].KeepsSignIns()
+}
+
 // Tier is the browser tier a server's tools are steps in, or empty for a server that
 // isn't a browser.
 func (l *Launcher) Tier(name string) event.ActionTier {

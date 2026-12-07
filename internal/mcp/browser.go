@@ -120,6 +120,19 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 		return tools.Result{}, refused("local policy does not allow this step (%s)", verdict.Source)
 	}
 	if plan.Takeover {
+		// A browser that keeps no sign-ins can't be taken over: what the person did in
+		// it, a sign-in included, would be the agent's for the rest of the launch.
+		if s.launcher == nil {
+			report(firstparty.StepFailed)
+			logged(event.StepRefused)
+			return tools.Result{}, refused("this browser can't be taken over, so it did not happen")
+		}
+		if err := s.launcher.SignIns(s.Name); err != nil {
+			report(firstparty.StepFailed)
+			logged(event.StepRefused)
+			return tools.Result{}, refused("the person can't take this browser over, as it keeps no sign-ins, so it did not happen. "+
+				"Don't ask them to sign in here: say what you couldn't do instead. %v", err)
+		}
 		report(firstparty.StepAsking)
 		defer report(firstparty.StepDone)
 		return m.takeover(ctx, call, s, conn, plan, in, env, action, verdict)

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // controls is every control a level names.
@@ -111,7 +112,7 @@ func TestBuildingTheControlsLiftsALevel(t *testing.T) {
 	build := func(l Level) {
 		for _, c := range rules[l].needs {
 			if !c.Exists() {
-				c.in = "built in this test"
+				buildInTest(c)
 			}
 		}
 	}
@@ -172,7 +173,7 @@ func TestSignedInSitesWaitForTheBrowserReview(t *testing.T) {
 	for _, l := range []Level{PublicSites, SignedIn} {
 		for _, c := range rules[l].needs {
 			if c != &browserReview && !c.Exists() {
-				c.in = "built in this test"
+				buildInTest(c)
 			}
 		}
 	}
@@ -183,9 +184,89 @@ func TestSignedInSitesWaitForTheBrowserReview(t *testing.T) {
 	if missing := Missing(SignedIn); len(missing) != 1 || missing[0].What != browserReview.What || !strings.Contains(err.Error(), browserReview.What) {
 		t.Fatalf("missing %+v: %v", missing, err)
 	}
-	browserReview.reviewed = "a day in this test"
+	browserReview.checked = Record{On: "2026-12-07", Where: "a review in this test"}
 	if err := Check(SignedIn); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// buildInTest makes c exist, as the work or the check it waits on would.
+func buildInTest(c *Control) {
+	if c.by != reviewed {
+		c.in = "built in this test"
+	}
+	if c.by != built {
+		c.checked = Record{On: "2026-12-07", Where: "checked in this test"}
+	}
+}
+
+// Signed-in sites wait on two checks a person makes, and each counts only as a record
+// of the day it closed and where it was done: not code alone, a date alone or a word.
+func TestKeyedSignInsAndTheBrowserReviewNeedARecordedCheck(t *testing.T) {
+	if keyedSignIns.by != measured || browserReview.by != reviewed {
+		t.Fatalf("keyed sign-ins are %v and the browser review %v", keyedSignIns.by, browserReview.by)
+	}
+	if keyedSignIns.in == "" {
+		t.Fatal("keyed sign-ins don't say where they are built")
+	}
+	for _, c := range []Control{keyedSignIns, browserReview} {
+		for _, r := range []Record{
+			{},
+			{On: "2026-12-07"},
+			{Where: "measured on a mock site"},
+			{On: "yes", Where: "measured on a mock site"},
+			{On: "2026-12-7", Where: "measured on a mock site"},
+			{On: "2026-12-07", Where: "  "},
+		} {
+			c.checked = r
+			if c.Exists() {
+				t.Errorf("%q exists on %+v", c.What, r)
+			}
+		}
+		c.checked = Record{On: "2026-12-07", Where: "measured on a mock site on macOS"}
+		if !c.Exists() {
+			t.Errorf("%q doesn't exist once recorded", c.What)
+		}
+	}
+	// Code alone doesn't make a review: in isn't read for one.
+	review := browserReview
+	review.in = "internal/enablement"
+	if review.Exists() {
+		t.Error("a review exists on a path to code")
+	}
+	measure := keyedSignIns
+	measure.in = ""
+	measure.checked = Record{On: "2026-12-07", Where: "measured on a mock site"}
+	if measure.Exists() {
+		t.Error("a measurement exists with no code to measure")
+	}
+}
+
+// Every check recorded is a real day, not after today, and says where in a sentence;
+// and only a control that waits on a check has one.
+func TestEveryRecordedCheckSaysWhenAndWhere(t *testing.T) {
+	for _, c := range controls() {
+		if c.by == built {
+			if c.checked != (Record{}) {
+				t.Errorf("%q is code, and records a check", c.What)
+			}
+			continue
+		}
+		if c.checked == (Record{}) {
+			continue
+		}
+		day, err := time.Parse(time.DateOnly, c.checked.On)
+		if err != nil {
+			t.Errorf("%q: %v", c.What, err)
+		} else if day.After(time.Now()) {
+			t.Errorf("%q closed after today, on %s", c.What, c.checked.On)
+		}
+		if w := strings.TrimSpace(c.checked.Where); len(w) < 20 || !strings.HasSuffix(w, ".") {
+			t.Errorf("%q: where it was checked isn't a sentence: %q", c.What, w)
+		}
+		if !c.Exists() {
+			t.Errorf("%q has a record and doesn't exist", c.What)
+		}
 	}
 }
 

@@ -68,6 +68,9 @@ type BrowserView interface {
 	Changed() <-chan struct{}
 	Status() firstparty.ViewStatus
 	Refused() error
+	// SignIns says why the browser keeps no sign-ins, or nil if it keeps what a
+	// person signs in to in it. One that keeps none can't be taken over.
+	SignIns() error
 	Do(ctx context.Context, args map[string]any) (json.RawMessage, error)
 	Frames(ctx context.Context) (io.ReadCloser, error)
 	Close()
@@ -547,11 +550,17 @@ func (c *call) checkAddress(ref BrowserRef, raw string) error {
 }
 
 // browserTakeover gives this connection the browser: the agent's steps are refused,
-// and this connection's input goes through, until it hands back or goes.
+// and this connection's input goes through, until it hands back or goes. A browser
+// that keeps no sign-ins, which is omni's below the signed-in level, can't be taken
+// over: a person who has it can sign in, and the agent would act with what they left.
 func (c *call) browserTakeover(p BrowserRef) (BrowserState, error) {
 	meta, v, err := c.view(p)
 	if err != nil {
 		return BrowserState{}, err
+	}
+	if err := v.SignIns(); err != nil {
+		v.Close()
+		return BrowserState{}, fail(rpcServerError, CodeBrowserRefused, "You can't take this browser over, as it keeps no sign-ins. %s", err.Error())
 	}
 	panes := c.s.panes()
 	panes.mu.Lock()

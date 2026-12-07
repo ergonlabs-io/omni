@@ -303,6 +303,10 @@ func TestAWrappedAgentDrivesOmnisBrowserAndAPersonAnswersThroughOmni(t *testing.
 	if len(replies) != 2 || !strings.Contains(replies[0].Result.Instructions, "untrusted") {
 		t.Fatalf("%+v", replies)
 	}
+	// This browser keeps no sign-ins, and the agent is told so.
+	if !strings.Contains(replies[0].Result.Instructions, "It holds no sign-ins") {
+		t.Errorf("instructions: %s", replies[0].Result.Instructions)
+	}
 	var names []string
 	for _, tool := range replies[1].Result.Tools {
 		names = append(names, tool.Name)
@@ -760,5 +764,18 @@ func TestABrowserQuestionExpiresWithItsPlanAcrossASleep(t *testing.T) {
 	e := refused(t, c, "approval.decide", yes, CodeAlreadyDecided)
 	if !strings.Contains(e.Message, "expired") || strings.Contains(e.Message, "as it stands") {
 		t.Fatalf("a late yes was refused with %q", e.Message)
+	}
+}
+
+// What the agent is told of sign-ins is the browser's real state: none below the
+// signed-in level, and the person's own accounts at it.
+func TestTheBrowserInstructionsFollowItsSignIns(t *testing.T) {
+	none := browserInstructions(errors.New("not yet"))
+	if !strings.Contains(none, "It holds no sign-ins") || !strings.Contains(none, "can't take it over") || strings.Contains(none, "signed in to in it") {
+		t.Errorf("below the signed-in level: %s", none)
+	}
+	kept := browserInstructions(nil)
+	if strings.Contains(kept, "holds no sign-ins") || !strings.Contains(kept, "signed in to in it") {
+		t.Errorf("at the signed-in level: %s", kept)
 	}
 }

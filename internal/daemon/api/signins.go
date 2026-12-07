@@ -15,9 +15,11 @@ import (
 )
 
 // A project's browser keeps what its sites set, sign-ins included, in its profile
-// (D57). A person can see which sites it holds something for, and take one away,
-// without clearing the whole profile (BR-12). Only sites are shown: never a cookie's
-// name or value, which are the sign-in itself (D50).
+// (D57), from the signed-in level up; below it, the profile is emptied each time the
+// browser starts, and what it holds lasts only while it runs. A person can see which
+// sites it holds something for, and take one away, without clearing the whole profile
+// (BR-12). Only sites are shown: never a cookie's name or value, which are the sign-in
+// itself (D50).
 
 // BrowserSignIns is what a project's browser holds, site by site.
 type BrowserSignIns struct {
@@ -92,16 +94,22 @@ func checkSite(raw string) (string, error) {
 	return site, nil
 }
 
-// atRestSentence says how a profile's cookies are kept on disk, on this computer.
-func atRestSentence(osKeyed bool) string {
+// atRestSentence says how a profile's cookies are kept on disk, on this computer, and
+// for how long: kept says they outlive the browser, which they do only from the
+// signed-in level up.
+func atRestSentence(osKeyed, kept bool) string {
 	if !osKeyed {
 		return "This browser is for practice sites on this computer, so its cookies are kept under Chromium's fixed key, " +
 			"which anything that can read the profile can undo. It never holds a real sign-in."
 	}
+	how := "Its cookies are encrypted with a key kept in your keyring (Secret Service)."
 	if runtime.GOOS == "darwin" {
-		return "Its cookies are encrypted with a key kept in your macOS login Keychain."
+		how = "Its cookies are encrypted with a key kept in your macOS login Keychain."
 	}
-	return "Its cookies are encrypted with a key kept in your keyring (Secret Service)."
+	if !kept {
+		how += " omni doesn't keep sign-ins yet, so they go when the browser next starts, and nobody can sign in to it."
+	}
+	return how
 }
 
 // browserSignIns lists the sites a project's browser holds cookies for. It starts the
@@ -112,6 +120,7 @@ func (c *call) browserSignIns(p BrowserRef) (BrowserSignIns, error) {
 		return BrowserSignIns{}, err
 	}
 	defer v.Close()
+	kept := v.SignIns() == nil
 	raw, err := v.Do(c.ctx, map[string]any{"op": "signins"})
 	if err != nil {
 		return BrowserSignIns{}, refusedStep(err)
@@ -142,7 +151,7 @@ func (c *call) browserSignIns(p BrowserRef) (BrowserSignIns, error) {
 			s.Until = until
 		}
 	}
-	out := BrowserSignIns{Sites: []BrowserSite{}, OSKeyed: got.OSKeys, AtRest: atRestSentence(got.OSKeys)}
+	out := BrowserSignIns{Sites: []BrowserSite{}, OSKeyed: got.OSKeys, AtRest: atRestSentence(got.OSKeys, kept)}
 	for _, s := range by {
 		out.Sites = append(out.Sites, *s)
 	}

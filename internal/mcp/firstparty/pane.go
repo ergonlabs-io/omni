@@ -257,7 +257,15 @@ func (r Refusal) Error() string { return string(r) }
 // returns the server's answer: an object, which is the browser's tabs for most. A
 // browser that isn't running is started for "start", "open" and "navigate", and to
 // list or remove its sign-ins, which are in the profile it opens.
+//
+// A takeover ({"op":"hold","on":true}) is refused for a browser that keeps no
+// sign-ins: see SignIns.
 func (v *Viewer) Do(ctx context.Context, args map[string]any) (json.RawMessage, error) {
+	if args["op"] == "hold" && args["on"] != false {
+		if err := v.SignIns(); err != nil {
+			return nil, Refusal(takeoverRefused(err))
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, paneTimeout)
 	defer cancel()
 	p := v.running()
@@ -320,6 +328,16 @@ func (v *Viewer) Do(ctx context.Context, args map[string]any) (json.RawMessage, 
 		return nil, Refusal(no.Refusal)
 	}
 	return out, nil
+}
+
+// SignIns says why this browser keeps no sign-ins, or nil if it keeps what a person
+// signs in to in it. A browser that keeps none can't be taken over: see Do.
+func (v *Viewer) SignIns() error { return v.l.SignIns(v.key.name) }
+
+// takeoverRefused is why a person can't take a browser over that keeps no sign-ins,
+// in a sentence.
+func takeoverRefused(why error) string {
+	return "You can't take this browser over, as it keeps no sign-ins. " + why.Error()
 }
 
 // Frames is the browser's stream of frames and tabs, one JSON object a line, until

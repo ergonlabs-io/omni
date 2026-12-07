@@ -6,7 +6,8 @@
 // no environment and no file, so no setting lifts a level, and that includes the one
 // that lets native sessions use real provider credentials: a person testing a
 // provider mustn't turn the browser on with it. What lifts a level is the code: the
-// task that builds a control says where it is, below, and every level waiting only on
+// task that builds a control says where it is, below, a review or a measurement is
+// recorded there with its day and where it was done, and every level waiting only on
 // that control is allowed from then on.
 package enablement
 
@@ -40,22 +41,74 @@ const (
 // Levels is every level, from the least a server can need.
 var Levels = []Level{Mock, PublicSites, SignedIn, RealModel, RealChrome, ComputerUse}
 
-// Control is one thing a level relies on: code, or an independent review.
+// Control is one thing a level relies on: code, a person's review, or code that a
+// person has measured.
 type Control struct {
 	// What it is, in words a person who isn't a developer can read.
 	What string
+	// by is what makes it exist.
+	by kind
 	// in is the package or file that is the control, from the module's root, or "" while it
 	// doesn't exist. A test checks that it does.
 	in string
-	// reviewed is the day a review closed, or "" while it hasn't.
-	reviewed string
+	// checked is a person's check, for a control that waits on one: what it found and
+	// where, and the day it closed. Empty while it hasn't.
+	checked Record
+}
+
+// kind is what makes a control exist.
+type kind int
+
+const (
+	// built is code: it exists once its entry says where it is.
+	built kind = iota
+	// reviewed is a person's review: it exists once the review is recorded, with the
+	// day it closed and what it covered.
+	reviewed
+	// measured is code that only counts once a person has measured it working: it
+	// exists once its entry says where it is and the measurement is recorded.
+	measured
+)
+
+// Record is a person's check of a control, as the code keeps it: never a bare mark,
+// but the day it closed and where it was done.
+type Record struct {
+	// On is the day the check closed, such as 2026-11-02.
+	On string
+	// Where says where the check was done and what it covered: the computer, system
+	// and site a measurement was made on, or what a review reached and what it didn't.
+	Where string
+}
+
+// done says the record has a day, written as a day is, and says where.
+func (r Record) done() bool {
+	if len(r.On) != len("2006-01-02") || r.On[4] != '-' || r.On[7] != '-' {
+		return false
+	}
+	for i, c := range r.On {
+		if i != 4 && i != 7 && (c < '0' || c > '9') {
+			return false
+		}
+	}
+	return strings.TrimSpace(r.Where) != ""
 }
 
 // Exists reports whether omni has the control.
-func (c Control) Exists() bool { return c.in != "" || c.reviewed != "" }
+func (c Control) Exists() bool {
+	switch c.by {
+	case built:
+		return c.in != ""
+	case reviewed:
+		return c.checked.done()
+	case measured:
+		return c.in != "" && c.checked.done()
+	}
+	return false
+}
 
-// The controls. One that exists says where; one that doesn't is waiting for the work
-// that builds it, which says so here when it lands.
+// The controls. One that exists says where, or records the check it waited on; one
+// that doesn't is waiting for the work that builds it, or the person who checks it,
+// who says so here.
 var (
 	permissionRules = Control{What: "rules that decide what a session may do", in: "internal/policy"}
 	taintTracking   = Control{What: "tracking of which sessions have read something untrusted", in: "internal/daemon/api"}
@@ -74,17 +127,25 @@ var (
 	retention = Control{What: "deleting old session records on a schedule", in: "internal/daemon/api/retention.go"}
 
 	takeover = Control{What: "a way for you to take the browser over and sign in yourself", in: "internal/daemon/api/browser.go"}
-	// keyedSignIns is built (internal/daemon/browser.go's atRest, the driver's --os-keys)
-	// but not yet measured on a real Keychain or keyring, which no test may touch. A
-	// person measures it on a mock site and says where, here, before it counts.
-	keyedSignIns   = Control{What: "sign-ins kept under a key your computer holds, listed and removed site by site"}
+	// keyedSignIns is built (internal/daemon/browser.go's atRest, the driver's --os-keys,
+	// and the browser.signIns and browser.signOut methods) but not yet measured on a real
+	// Keychain or keyring, which no test may touch. A person measures it on a mock site
+	// and records the day and where, in checked, before it counts.
+	keyedSignIns = Control{What: "sign-ins kept under a key your computer holds, listed and removed site by site",
+		by: measured, in: "internal/daemon/browser.go"}
 	personApproval = Control{What: "approvals that only you can give, never a program in the session", in: "internal/daemon/api/approvaltoken.go"}
 	personOnly     = Control{What: "actions only you can take, such as signing in or paying", in: "internal/policy/action.go"}
 
-	sandboxReview = Control{What: "an independent review of the sandbox sessions run in", reviewed: "2026-11-02"}
-	browserReview = Control{What: "an independent security review of omni's browser"}
+	sandboxReview = Control{What: "an independent review of the sandbox sessions run in", by: reviewed, checked: Record{
+		On: "2026-11-02",
+		Where: "A reviewer other than its author tested the sandbox live on macOS, and on Linux with bubblewrap, from a fake home " +
+			"with planted fake secrets. It didn't reach independent probing of system calls, which was accepted when it closed.",
+	}}
+	// browserReview is recorded here, with what it covered, when the person who owns
+	// omni accepts it.
+	browserReview = Control{What: "an independent security review of omni's browser", by: reviewed}
 
-	attachReview = Control{What: "a security review of how omni connects to your own Chrome"}
+	attachReview = Control{What: "a security review of how omni connects to your own Chrome", by: reviewed}
 
 	images       = Control{What: "models that can look at screenshots", in: "internal/provider/images.go"}
 	signedHelper = Control{What: "a signed helper app that holds your computer's permission to control apps"}
@@ -117,8 +178,9 @@ var rules = map[Level]rule{
 		after: []Level{PublicSites},
 		// A site's cookies are real credentials in all but name, so a profile signed in
 		// to one waits for the independent review of omni's browser as well.
-		needs:    []*Control{&takeover, &keyedSignIns, &personApproval, &personOnly, &browserReview},
-		meantime: "Until then omni's browser never has your sign-ins.",
+		needs: []*Control{&takeover, &keyedSignIns, &personApproval, &personOnly, &browserReview},
+		meantime: "Until then omni's browser starts with an empty profile each time, so no sign-in outlasts it, " +
+			"and it can't be taken over for you to sign in.",
 	},
 	RealModel: {
 		name:  "real_model",

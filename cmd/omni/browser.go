@@ -26,6 +26,12 @@ Each works on the browser of the project this folder belongs to, or of the
 session named with --session. A project has one browser, which all its sessions
 share, so a sign-in is the project's.
 
+The browser keeps sign-ins only once omni allows the signed_in level, which
+omni status lists with what it waits for. Until then signin is refused, nobody
+can take the browser over, and the browser starts with an empty profile each
+time, so nothing a site set outlives it. signins and signout still work on what
+it holds while it runs.
+
 signin takes the browser over from the agent, shows it as a window, and opens
 <url> if you give one. Sign in there, in Chrome's own window. While you have the
 browser, the agent waits and gets nothing of the page, and omni keeps nothing you

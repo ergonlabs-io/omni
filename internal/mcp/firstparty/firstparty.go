@@ -37,6 +37,7 @@
 package firstparty
 
 import (
+	"errors"
 	"io/fs"
 	"regexp"
 	"slices"
@@ -90,7 +91,26 @@ type Definition struct {
 	// The mcp tool asks the server to plan a step, judges it as an event.Action, and
 	// only then sends it, carrying the plan. See package mcp's browser.go.
 	Tier event.ActionTier
+	// SignIns is the level from which a browser keeps what a person signs in to: its
+	// profile outlives a launch, and a person can take it over. Below it, or with none,
+	// every launch starts with an empty profile and a takeover is refused (see
+	// KeepsSignIns). It is apart from Level: a browser can run at a level that doesn't
+	// let it keep a sign-in.
+	SignIns enablement.Level
 }
+
+// KeepsSignIns says why a browser keeps no sign-ins, or nil if it keeps what a person
+// signs in to in it. It reads no config: see package enablement. What it says is a
+// sentence for a person or a model.
+func (d Definition) KeepsSignIns() error {
+	if d.Tier == "" || d.SignIns == 0 {
+		return errNoSignIns
+	}
+	return enablement.Check(d.SignIns)
+}
+
+// errNoSignIns is a browser that never keeps a sign-in, at any level.
+var errNoSignIns = errors.New("this browser never keeps a sign-in: each time it starts, its profile is empty, and nobody can take it over to sign in")
 
 var validHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
@@ -109,10 +129,14 @@ var catalog = []Definition{{
 	// proxy's to decide, at public reach: public addresses on ports 80 and 443, and
 	// never this computer, a private network or a cloud's metadata service. It has no
 	// --loopback-only, which would hold it to this computer as the mock level is.
-	Name:   BrowserName,
-	Script: driver.BrowserScript,
-	Level:  enablement.PublicSites,
-	Tier:   event.TierBrowse,
+	//
+	// It keeps a person's sign-ins only from the signed-in level up. Below that, every
+	// launch starts from an empty profile, and nobody can take it over to sign in.
+	Name:    BrowserName,
+	Script:  driver.BrowserScript,
+	Level:   enablement.PublicSites,
+	Tier:    event.TierBrowse,
+	SignIns: enablement.SignedIn,
 }}
 
 // Catalog is every server this build ships to sessions. The practice browser isn't in
