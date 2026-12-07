@@ -1,0 +1,328 @@
+//go:build unix
+
+// Tests of the installer and the release's checks, which no package's tests reach.
+package omni_test
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"crypto/sha256"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const fakeVersion = "9.9.9"
+
+// fakeOmni stands in for the released binary: it notes each command it is run with,
+// and answers the ones install.sh asks.
+const fakeOmni = `#!/bin/sh
+echo "$*" >>"$FAKE_LOG"
+case "$*" in
+	--version) echo "omni 9.9.9" ;;
+	"daemon status") echo "the daemon is running: omni 9.9.9, pid 1, for $HOME/.omni" ;;
+esac
+`
+
+type entry struct{ name, body string }
+
+func writeArchive(t *testing.T, path string, entries ...entry) {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	for _, e := range entries {
+		if err := tw.WriteHeader(&tar.Header{Name: e.name, Mode: 0o755, Size: int64(len(e.body))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(tw, e.body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeChecksums(t *testing.T, dir string) {
+	t.Helper()
+	names, err := filepath.Glob(filepath.Join(dir, "*.tar.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sums strings.Builder
+	for _, name := range names {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&sums, "%x  %s\n", sha256.Sum256(b), filepath.Base(name))
+	}
+	if err := os.WriteFile(filepath.Join(dir, "checksums.txt"), []byte(sums.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fakeRelease is a directory holding a release's omni archives, with the fake binary.
+func fakeRelease(t *testing.T) string {
+	t.Helper()
+	licence, err := os.ReadFile("LICENSE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for _, p := range []string{"darwin_amd64", "darwin_arm64", "linux_amd64", "linux_arm64"} {
+		writeArchive(t, filepath.Join(dir, "omni_"+fakeVersion+"_"+p+".tar.gz"),
+			entry{"omni", fakeOmni},
+			entry{"LICENSE", string(licence)},
+			entry{"THIRD_PARTY_NOTICES.md", "# Notices\n\n## Go modules\n"})
+	}
+	writeChecksums(t, dir)
+	return dir
+}
+
+type installRun struct {
+	home, log string
+}
+
+// install runs install.sh against a fake release, with a home of its own. path, if
+// set, goes in front of PATH; env is added to the little the script is given.
+func install(t *testing.T, release, path string, env []string, args ...string) (installRun, string, error) {
+	t.Helper()
+	r := installRun{home: t.TempDir()}
+	r.log = filepath.Join(r.home, "fake.log")
+	if path != "" {
+		path += string(os.PathListSeparator)
+	}
+	cmd := exec.Command("sh", append([]string{"install.sh", "--version", fakeVersion}, args...)...)
+	cmd.Env = append([]string{
+		"PATH=" + path + os.Getenv("PATH"),
+		"HOME=" + r.home,
+		"TMPDIR=" + t.TempDir(),
+		"FAKE_LOG=" + r.log,
+		"OMNI_DOWNLOAD_BASE=file://" + release,
+	}, env...)
+	out, err := cmd.CombinedOutput()
+	return r, string(out), err
+}
+
+func (r installRun) commands(t *testing.T) []string {
+	t.Helper()
+	b, err := os.ReadFile(r.log)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSpace(string(b)), "\n")
+}
+
+func needCurl(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("curl"); err != nil {
+		t.Skip("no curl, and wget can't read file:// URLs")
+	}
+}
+
+func TestInstallSaysWhatItDid(t *testing.T) {
+	needCurl(t)
+	curl, err := exec.LookPath("curl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A curl that notes what it is asked, to see that a token stays with GitHub.
+	wrapper := t.TempDir()
+	asked := filepath.Join(wrapper, "asked")
+	script := fmt.Sprintf("#!/bin/sh\necho \"$*\" >>'%s'\nexec '%s' \"$@\"\n", asked, curl)
+	if err := os.WriteFile(filepath.Join(wrapper, "curl"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r, out, err := install(t, fakeRelease(t), wrapper, []string{"GITHUB_TOKEN=not-for-this-server"})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if got, err := os.ReadFile(asked); err != nil || !strings.Contains(string(got), "checksums.txt") || strings.Contains(string(got), "not-for-this-server") {
+		t.Errorf("curl was asked: %s (%v)", got, err)
+	}
+	bin := filepath.Join(r.home, ".local", "bin", "omni")
+	for _, want := range []string{
+		"checksum ok", "installed " + bin, "set up omni's home",
+		"the omni daemon is running in the background", "omni daemon stop",
+		"omni status", "omni key add", "omni setup",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the output lacks %q:\n%s", want, out)
+		}
+	}
+	if got, want := r.commands(t), []string{"--version", "init", "daemon status"}; !slices.Equal(got, want) {
+		t.Errorf("omni was run with %q, want %q", got, want)
+	}
+}
+
+func TestInstallRefusesADamagedDownload(t *testing.T) {
+	needCurl(t)
+	release := fakeRelease(t)
+	writeArchive(t, filepath.Join(release, "omni_"+fakeVersion+"_"+runtime.GOOS+"_"+runtime.GOARCH+".tar.gz"), entry{"omni", fakeOmni + "# changed\n"})
+	r, out, err := install(t, release, "", nil)
+	if err == nil || !strings.Contains(out, "checksum mismatch") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(r.home, ".local")); !os.IsNotExist(err) {
+		t.Error("something was installed")
+	}
+}
+
+// asRoot is a directory with an `id` that answers 0, as under sudo.
+func asRoot(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "id"), []byte("#!/bin/sh\necho 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestInstallUnderSudo(t *testing.T) {
+	needCurl(t)
+	release, root, sudo := fakeRelease(t), asRoot(t), []string{"SUDO_USER=someone"}
+
+	r, out, err := install(t, release, root, sudo)
+	if err == nil || !strings.Contains(out, "without sudo") {
+		t.Fatalf("with no --dir: %v\n%s", err, out)
+	}
+	if left, err := os.ReadDir(r.home); err != nil || len(left) != 0 {
+		t.Errorf("the home was written to: %v %v", left, err)
+	}
+
+	bin := t.TempDir()
+	r, out, err = install(t, release, root, sudo, "--dir", bin)
+	if err != nil {
+		t.Fatalf("with --dir: %v\n%s", err, out)
+	}
+	if got := r.commands(t); !slices.Equal(got, []string{"--version"}) {
+		t.Errorf("omni was run with %q, and only --version is safe as root", got)
+	}
+	if !strings.Contains(out, "run `omni init` as someone") {
+		t.Errorf("the output doesn't say to run omni init:\n%s", out)
+	}
+}
+
+// A `curl | sh` that is cut off gives sh a part of the script. No part may do
+// anything: every command the script could run is replaced by one that leaves a mark.
+func TestACutOffInstallerRunsNothing(t *testing.T) {
+	script, err := os.ReadFile("install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stubs := t.TempDir()
+	mark := filepath.Join(stubs, "ran")
+	for _, name := range []string{"id", "uname", "mktemp", "curl", "wget", "tr", "awk", "sed", "head", "tar", "mkdir", "cp", "chmod", "mv", "rm", "basename"} {
+		stub := fmt.Sprintf("#!/bin/sh\necho %s >>'%s'\n", name, mark)
+		if err := os.WriteFile(filepath.Join(stubs, name), []byte(stub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(part []byte) (ran bool) {
+		cmd := exec.Command("/bin/sh")
+		cmd.Stdin = strings.NewReader(string(part))
+		cmd.Env = []string{"PATH=" + stubs, "HOME=" + stubs}
+		_ = cmd.Run() // a cut-off script is usually a syntax error
+		_, err := os.Stat(mark)
+		os.Remove(mark)
+		return err == nil
+	}
+
+	if !run(script) {
+		t.Fatal("the whole script ran no stub, so this test can't see anything run")
+	}
+	whole := len(strings.TrimRight(string(script), "\n"))
+	last := strings.LastIndex(string(script[:whole]), "\n") + 1
+	var cuts []int
+	for i := 0; i < last; i++ { // every line's end, and the middle of every line
+		if script[i] == '\n' {
+			prev := strings.LastIndex(string(script[:i]), "\n") + 1
+			cuts = append(cuts, prev+(i-prev)/2, i+1)
+		}
+	}
+	for i := last; i < whole; i++ { // every byte of the line that runs it
+		cuts = append(cuts, i)
+	}
+	for _, n := range cuts {
+		if run(script[:n]) {
+			t.Fatalf("the first %d bytes ran something; they end:\n%s", n, script[max(0, n-200):n])
+		}
+	}
+}
+
+func verify(release string) (string, error) {
+	out, err := exec.Command("sh", "scripts/release/verify.sh", release, fakeVersion).CombinedOutput()
+	return string(out), err
+}
+
+func TestReleaseVerify(t *testing.T) {
+	if out, err := verify(fakeRelease(t)); err != nil {
+		t.Fatalf("a good release: %v\n%s", err, out)
+	}
+	archive := "omni_" + fakeVersion + "_linux_arm64.tar.gz"
+	licence, err := os.ReadFile("LICENSE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary := entry{"omni", fakeOmni}
+	notices := entry{"THIRD_PARTY_NOTICES.md", "## Go modules\n"}
+	for name, c := range map[string]struct {
+		change func(t *testing.T, dir string)
+		want   string
+	}{
+		"no LICENSE": {func(t *testing.T, dir string) {
+			writeArchive(t, filepath.Join(dir, archive), binary, notices)
+			writeChecksums(t, dir)
+		}, "holds"},
+		"no notices": {func(t *testing.T, dir string) {
+			writeArchive(t, filepath.Join(dir, archive), binary, entry{"LICENSE", string(licence)})
+			writeChecksums(t, dir)
+		}, "holds"},
+		"another licence": {func(t *testing.T, dir string) {
+			writeArchive(t, filepath.Join(dir, archive), binary, entry{"LICENSE", "someone else's"}, notices)
+			writeChecksums(t, dir)
+		}, "isn't this repository's"},
+		"a changed archive": {func(t *testing.T, dir string) {
+			writeArchive(t, filepath.Join(dir, archive), entry{"omni", "other"}, entry{"LICENSE", string(licence)}, notices)
+		}, "checksum doesn't match"},
+		"an unlisted archive": {func(t *testing.T, dir string) {
+			writeArchive(t, filepath.Join(dir, "extra.tar.gz"), binary)
+		}, "doesn't list exactly"},
+		"another version's archive": {func(t *testing.T, dir string) {
+			writeArchive(t, filepath.Join(dir, "omni_1.0.0_linux_arm64.tar.gz"), binary)
+			writeChecksums(t, dir)
+		}, "isn't part of"},
+		"a missing platform": {func(t *testing.T, dir string) {
+			if err := os.Remove(filepath.Join(dir, archive)); err != nil {
+				t.Fatal(err)
+			}
+			writeChecksums(t, dir)
+		}, "install.sh asks for"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := fakeRelease(t)
+			c.change(t, dir)
+			if out, err := verify(dir); err == nil || !strings.Contains(out, c.want) {
+				t.Errorf("want a refusal with %q, got %v:\n%s", c.want, err, out)
+			}
+		})
+	}
+}

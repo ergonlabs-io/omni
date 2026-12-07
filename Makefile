@@ -19,7 +19,7 @@ LDFLAGS := -s -w \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(DATE)
 
-.PHONY: check-test-sleeps bench-fixtures all build test test-realagent test-live test-search test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs test-linux-gate gate vet fmt fmt-check lint check client-check clean install dist docs-dev docs-build run-help bench-scale bench-scale-linux test-mcp-real notices browser-driver document-engine dist-bundles check-bundles relay relay-image relay-chart-check
+.PHONY: check-test-sleeps bench-fixtures all build test test-realagent test-live test-search test-sandbox test-sandbox-linux test-linux test-linux-quick test-linux-pkgs test-linux-gate gate vet fmt fmt-check lint check client-check clean install dist release-verify release-smoke docs-dev docs-build run-help bench-scale bench-scale-linux test-mcp-real notices browser-driver document-engine dist-bundles check-bundles relay relay-image relay-chart-check
 
 # The default ten minutes per package isn't enough on a machine that's busy, and a
 # gate lost to it costs a full rerun. It's a flag rather than GOFLAGS because the
@@ -235,33 +235,49 @@ install: build
 	install -m 0755 bin/$(BIN) $(PREFIX)/bin/$(BIN)
 
 # Release artifacts. install.sh downloads exactly these names, so the two
-# must change together: omni_<version>_<os>_<arch>.tar.gz containing `omni` and
-# THIRD_PARTY_NOTICES.md (the notices of what is compiled into the binary, which
-# must travel with it), plus a checksums.txt the installer verifies against.
+# must change together: omni_<version>_<os>_<arch>.tar.gz containing `omni`,
+# LICENSE (omni's own) and THIRD_PARTY_NOTICES.md (the notices of what is compiled
+# into the binary), which must both travel with it, plus a checksums.txt the
+# installer verifies against.
 PLATFORMS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64
+
+# Where a release's files are put. DIST=dir builds somewhere else and removes
+# nothing there; release-verify refuses archives another version left behind.
+# What goes into an archive is put together in $(DIST)/stage, which isn't published.
+DIST ?= dist
 
 # The notices a release archive carries: THIRD_PARTY_NOTICES.md, then Go's licence
 # and those of every module compiled into omni on any release platform. It fails
 # when a module has no licence text. Offline once the module cache is filled.
 notices:
-	@mkdir -p dist
+	@mkdir -p "$(DIST)/stage"
 	go run ./scripts/notices -platforms "$(PLATFORMS)" -base THIRD_PARTY_NOTICES.md \
-		-out dist/THIRD_PARTY_NOTICES.md $(PKG)
+		-out "$(DIST)/stage/THIRD_PARTY_NOTICES.md" $(PKG)
 
 dist:
-	rm -rf dist
+	@[ "$(DIST)" != dist ] || rm -rf dist
 	@$(MAKE) --no-print-directory notices
+	@cp LICENSE "$(DIST)/stage/LICENSE"
 	@for p in $(PLATFORMS); do \
 		os=$${p%/*}; arch=$${p#*/}; \
 		echo "  $$os/$$arch"; \
 		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch \
-			go build -ldflags "$(LDFLAGS)" -o dist/$(BIN) $(PKG) || exit 1; \
-		tar -czf dist/$(BIN)_$(DIST_VERSION)_$${os}_$${arch}.tar.gz -C dist $(BIN) THIRD_PARTY_NOTICES.md || exit 1; \
-		rm -f dist/$(BIN); \
+			go build -trimpath -ldflags "$(LDFLAGS)" -o "$(DIST)/stage/$(BIN)" $(PKG) || exit 1; \
+		COPYFILE_DISABLE=1 tar -czf "$(DIST)/$(BIN)_$(DIST_VERSION)_$${os}_$${arch}.tar.gz" \
+			-C "$(DIST)/stage" $(BIN) LICENSE THIRD_PARTY_NOTICES.md || exit 1; \
 	done
-	@rm -f dist/THIRD_PARTY_NOTICES.md
-	@cd dist && { sha256sum *.tar.gz 2>/dev/null || shasum -a 256 *.tar.gz; } > checksums.txt
-	@echo "dist ok -> dist/ (version $(DIST_VERSION))"
+	@scripts/release/checksums.sh "$(DIST)"
+	@echo "dist ok -> $(DIST)/ (version $(DIST_VERSION))"
+
+# What a release has to pass before it goes out, on the files in DIST after dist
+# and dist-bundles: release-verify checks the archives, checksums and pinned
+# bundles, release-smoke that install.sh installs them on this machine.
+release-verify:
+	scripts/release/verify.sh "$(DIST)" "$(DIST_VERSION)"
+	@$(MAKE) --no-print-directory check-bundles
+
+release-smoke:
+	scripts/release/smoke.sh "$(DIST)" "$(DIST_VERSION)"
 
 # The browser driver bundle, one per platform, from the pins and lockfile in
 # internal/mcp/firstparty/driver. It needs the network and never runs npm. It fails
@@ -279,7 +295,7 @@ document-engine:
 # platform, beside make dist's tarballs and
 # in its checksums.txt, which is what a release carries: omni setup fetches them by
 # these names, and the desktop app packages its architecture's. Run it after make
-# dist, which empties dist. The builder fails on any byte that isn't what pins.json
+# dist, which empties dist/. The builder fails on any byte that isn't what pins.json
 # pins, and check-bundles checks the copies against the pins again.
 BUNDLES := document-engine browser-driver
 
@@ -287,20 +303,20 @@ dist-bundles:
 	@$(MAKE) --no-print-directory document-engine PLATFORM= PINS=
 	@$(MAKE) --no-print-directory browser-driver PLATFORM= PINS=
 	@for k in $(BUNDLES); do for p in $(PLATFORMS); do \
-		f=$$k-$${p%/*}-$${p#*/}.tar.gz; cp dist/$$k/$$f dist/$$f || exit 1; \
+		f=$$k-$${p%/*}-$${p#*/}.tar.gz; cp dist/$$k/$$f "$(DIST)/$$f" || exit 1; \
 	done; done
 	@# Both builds make the same Node runtime, each checked against the pins.
 	@for p in $(PLATFORMS); do \
-		f=node-runtime-$${p%/*}-$${p#*/}.tar.gz; cp dist/browser-driver/$$f dist/$$f || exit 1; \
+		f=node-runtime-$${p%/*}-$${p#*/}.tar.gz; cp dist/browser-driver/$$f "$(DIST)/$$f" || exit 1; \
 	done
-	@cd dist && { sha256sum *.tar.gz 2>/dev/null || shasum -a 256 *.tar.gz; } > checksums.txt
+	@scripts/release/checksums.sh "$(DIST)"
 	@$(MAKE) --no-print-directory check-bundles
-	@echo "dist-bundles ok -> dist/"
+	@echo "dist-bundles ok -> $(DIST)/"
 
 # Every bundle archive for a release platform in dist is, byte for byte, the one
 # pins.json pins, and checksums.txt agrees.
 check-bundles:
-	go run ./internal/mcp/firstparty/bundles/cmd/checkbundles dist
+	go run ./internal/mcp/firstparty/bundles/cmd/checkbundles "$(DIST)"
 
 # --------------------------------------------------------------- docs site --
 # The Astro + Starlight site at docs/site/. `npm install` is not run by these

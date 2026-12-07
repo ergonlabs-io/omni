@@ -1,11 +1,16 @@
 # Cuts a release from a v* tag.
 #
-# `make dist` is the single source of truth for artifact naming, and
-# install.sh downloads exactly the names it produces. The "verify artifacts"
-# step below re-asserts that contract against the installer's own filename
-# formula, and the final step installs the published release end to end --
-# so a drift between the Makefile and install.sh fails the release instead
-# of shipping a curl|sh that 404s.
+# The order is: pass everything CI runs (Linux and macOS), build, install the built
+# files on both, make a draft release, install from the draft's own files, and only
+# then publish it. A failure before the last step leaves nothing public.
+#
+# `make dist` is the single source of truth for artifact naming, and install.sh
+# downloads exactly the names it produces; scripts/release/verify.sh checks that
+# contract and scripts/release/smoke.sh installs with install.sh.
+#
+# A release carries checksums.txt and no signature or attestation, and the macOS
+# binaries aren't signed. There is no SBOM file: the modules compiled in, and their
+# licences, are in THIRD_PARTY_NOTICES.md, and `go version -m omni` lists them.
 name: release
 
 on:
@@ -13,12 +18,12 @@ on:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
       - "v[0-9]+.[0-9]+.[0-9]+-*"
-  # Build and verify a version without publishing anything. Use this to
-  # exercise the workflow before cutting a real tag.
+  # Does everything up to the draft and publishes nothing. Run it on a release
+  # candidate's version, such as v1.0.0-rc.1, before pushing a real tag.
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to build, e.g. v0.1.0. Verifies only; never publishes."
+        description: "Version to build, e.g. v1.0.0-rc.1. Verifies only; never publishes."
         required: true
         type: string
 
@@ -30,145 +35,131 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  version:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write # create the release and upload its assets
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      bare: ${{ steps.v.outputs.bare }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: true
-
       # The tag is the version. `make dist` would otherwise derive it from
-      # `git describe --tags --always --dirty`, which in a CI checkout can
-      # silently produce a commit hash or a -dirty suffix.
+      # `git describe`, which in a CI checkout can silently produce a commit hash.
       - name: Resolve version
         id: v
+        env:
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
         run: |
-          if [ "${{ github.event_name }}" = push ]; then
-            tag=$GITHUB_REF_NAME
-            publish=true
-          else
-            tag=${{ inputs.version }}
-            publish=false
+          if ! printf '%s\n' "$TAG" | grep -qxE 'v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?'; then
+            echo "::error::version '$TAG' is not vMAJOR.MINOR.PATCH[-suffix]"; exit 1
           fi
-          case "$tag" in
-            v[0-9]*.[0-9]*.[0-9]*) ;;
-            *) echo "::error::version '$tag' is not vMAJOR.MINOR.PATCH[-suffix]"; exit 1 ;;
-          esac
           # A prerelease must not become releases/latest -- that is the URL
           # install.sh resolves when no --version is given.
-          case "$tag" in
+          case "$TAG" in
             *-*) prerelease=true ;;
             *)   prerelease=false ;;
           esac
           {
-            echo "tag=$tag"
-            echo "bare=${tag#v}"
-            echo "publish=$publish"
+            echo "tag=$TAG"
+            echo "bare=${TAG#v}"
             echo "prerelease=$prerelease"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Gate - fmt, vet, test
-        run: make check
+  # Everything CI runs, on the commit being released, with what each runner needs.
+  gate:
+    uses: ./.github/workflows/ci.yml
 
-      - name: Gate - race
-        run: make test-race
+  build:
+    needs: [version, gate]
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      - name: Gate - CLI invariants
-        run: make smoke VERSION=${{ steps.v.outputs.tag }}
-
-      - name: Verify the version is baked into the binary
-        run: |
-          out=$(./bin/omni --version)
-          echo "$out"
-          case "$out" in
-            *"${{ steps.v.outputs.bare }}"*) ;;
-            *) echo "::error::--version does not report ${{ steps.v.outputs.bare }}: $out"; exit 1 ;;
-          esac
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
 
       # DATE comes from the tagged commit rather than `date -u`, so
       # re-running this workflow on the same tag produces the same binaries.
-      - name: Build release artifacts
+      # dist-bundles builds the document engine, the browser driver and their Node
+      # runtime from their pins; omni setup fetches them from the release of its
+      # own version.
+      - name: Build release files
         run: |
-          make dist \
-            VERSION=${{ steps.v.outputs.tag }} \
-            DATE="$(git log -1 --format=%cd --date=format:%Y-%m-%d)"
+          make dist VERSION="$TAG" DATE="$(git log -1 --format=%cd --date=format:%Y-%m-%d)"
+          make dist-bundles
 
-      # The document engine and the browser driver for every platform, built from
-      # their pins. The builder fails on any byte that isn't what pins.json pins,
-      # and make dist-bundles checks the copies in dist again. omni setup fetches
-      # these by name from the release of its own version; the desktop app packages
-      # its architecture's.
-      - name: Build the pinned bundles
-        run: make dist-bundles
+      - name: Verify the release files
+        run: make release-verify VERSION="$TAG"
 
-      # The release's own binary installs them with no network, as the desktop app's
-      # first start does, and refuses one that was changed.
-      - name: The release binary installs the bundles
-        env:
-          OMNI_HOME: ${{ runner.temp }}/bundle-home
-        run: |
-          tar -xzf dist/omni_${{ steps.v.outputs.bare }}_linux_amd64.tar.gz -C "$RUNNER_TEMP" omni
-          "$RUNNER_TEMP/omni" setup documents --archive dist/node-runtime-linux-amd64.tar.gz --archive dist/document-engine-linux-amd64.tar.gz
-          "$RUNNER_TEMP/omni" setup browser --archive dist/browser-driver-linux-amd64.tar.gz
-          "$RUNNER_TEMP/omni" setup status | tee "$RUNNER_TEMP/status.txt"
-          [ "$(grep -c ' is installed' "$RUNNER_TEMP/status.txt")" = 2 ]
-          cp dist/document-engine-linux-amd64.tar.gz "$RUNNER_TEMP/tampered.tar.gz"
-          printf 'x' | dd of="$RUNNER_TEMP/tampered.tar.gz" bs=1 seek=4096 conv=notrunc 2>/dev/null
-          if OMNI_HOME="$RUNNER_TEMP/tampered-home" "$RUNNER_TEMP/omni" setup documents --archive "$RUNNER_TEMP/tampered.tar.gz" 2>"$RUNNER_TEMP/err.txt"; then
-            echo "::error::a tampered archive was installed"; exit 1
-          fi
-          grep -q "isn't the one this build of omni pins" "$RUNNER_TEMP/err.txt"
-
-      # install.sh builds its filename as omni_<bare>_<os>_<arch>.tar.gz and
-      # requires a bare `omni` inside. Assert both here, where a mismatch is
-      # a failed release rather than a broken installer in the wild.
-      - name: Verify artifacts match the installer's contract
-        run: |
-          cd dist
-          rc=0
-          for p in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64; do
-            f="omni_${{ steps.v.outputs.bare }}_${p}.tar.gz"
-            if [ ! -f "$f" ]; then
-              echo "::error::install.sh expects $f; make dist did not produce it"; rc=1; continue
-            fi
-            tar -tzf "$f" | grep -qx omni || {
-              echo "::error::$f does not contain a bare 'omni' binary"; rc=1; }
-          done
-          [ -f checksums.txt ] || { echo "::error::no checksums.txt; install.sh refuses to install without one"; rc=1; }
-          for b in node-runtime document-engine browser-driver; do
-            for p in darwin-amd64 darwin-arm64 linux-amd64 linux-arm64; do
-              [ -f "$b-$p.tar.gz" ] || { echo "::error::omni setup fetches $b-$p.tar.gz; make dist-bundles did not produce it"; rc=1; }
-            done
-          done
-          [ "$rc" = 0 ] || exit 1
-          sha256sum -c checksums.txt
-          ls -l
-
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: omni-${{ steps.v.outputs.bare }}
-          path: dist/
+          name: omni-${{ needs.version.outputs.bare }}
+          path: |
+            dist/*.tar.gz
+            dist/checksums.txt
+          if-no-files-found: error
           retention-days: 7
 
-      - name: Publish release
-        if: steps.v.outputs.publish == 'true'
+  # The files as built, installed on both systems. This is as far as a verify-only
+  # run goes.
+  install-built:
+    needs: [version, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: omni-${{ needs.version.outputs.bare }}
+          path: dist
+
+      - name: Install with install.sh
         env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.v.outputs.tag }}
+          BARE: ${{ needs.version.outputs.bare }}
+        run: TMPDIR="$RUNNER_TEMP" scripts/release/smoke.sh dist "$BARE"
+
+  draft:
+    if: github.event_name == 'push'
+    needs: [version, build, install-built]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.version.outputs.tag }}
+      PRERELEASE: ${{ needs.version.outputs.prerelease }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: omni-${{ needs.version.outputs.bare }}
+          path: dist
+
+      - name: Make a draft release
         run: |
+          # A published release is never replaced, and a draft a failed run left
+          # is for a person to look at and delete.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::$TAG already has a release or a draft. Delete the draft on the releases page, then run this again."
+            exit 1
+          fi
           # Header first, then gh's generated commit list underneath.
           cat > "$RUNNER_TEMP/notes.md" <<EOF
           \`\`\`sh
-          curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/install.sh | sh
+          curl -fsSL https://raw.githubusercontent.com/$GH_REPO/main/install.sh | sh
           \`\`\`
 
-          macOS and Linux, amd64 and arm64. The installer verifies the
-          download against \`checksums.txt\` below and runs \`omni init\`.
+          macOS and Linux, amd64 and arm64. The installer checks the download
+          against \`checksums.txt\` below and runs \`omni init\`. The checksums
+          catch a damaged download; this release carries no signature or
+          attestation.
 
           The macOS binaries are unsigned. \`curl\` does not set the
           quarantine attribute, so a \`curl | sh\` install runs; a tarball
@@ -183,25 +174,82 @@ jobs:
           hashes compiled into omni. On a machine with no network, download
           one here and install it with \`--archive <file>\`.
           EOF
-          prerelease=""
-          if [ "${{ steps.v.outputs.prerelease }}" = true ]; then
-            prerelease=--prerelease
-          fi
+          prerelease=
+          [ "$PRERELEASE" != true ] || prerelease=--prerelease
           gh release create "$TAG" dist/*.tar.gz dist/checksums.txt \
+            --draft \
             --title "omni $TAG" \
             --notes-file "$RUNNER_TEMP/notes.md" \
             --generate-notes \
             --verify-tag \
             $prerelease
 
-      # The end-to-end check: install the release that was just published,
-      # the way a user would.
-      - name: Install the published release with install.sh
-        if: steps.v.outputs.publish == 'true'
+  # What GitHub holds, downloaded back and installed, before anyone else can see it.
+  # A draft's files have no public URL, so install.sh is given the downloaded copy.
+  install-draft:
+    needs: [version, draft]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write # a draft is only visible with write access
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+      BARE: ${{ needs.version.outputs.bare }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Download the draft's files
         env:
-          TAG: ${{ steps.v.outputs.tag }}
-          OMNI_HOME: ${{ runner.temp }}/omni-home
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$TAG" --dir "$RUNNER_TEMP/draft"
+
+      - name: Verify them
+        run: make release-verify VERSION="$TAG" DIST="$RUNNER_TEMP/draft"
+
+      - name: Install with install.sh
+        run: TMPDIR="$RUNNER_TEMP" scripts/release/smoke.sh "$RUNNER_TEMP/draft" "$BARE"
+
+  publish:
+    needs: [version, install-draft]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.version.outputs.tag }}
+      PRERELEASE: ${{ needs.version.outputs.prerelease }}
+    steps:
+      - name: Publish the draft
         run: |
+          latest=--latest
+          [ "$PRERELEASE" != true ] || latest=--latest=false
+          gh release edit "$TAG" --draft=false "$latest"
+
+  # The public URL, the way a user installs. The release is out by now, so a
+  # failure here means fixing or withdrawing it by hand.
+  install-published:
+    needs: [version, publish]
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Install the published release with install.sh
+        run: |
+          export HOME="$RUNNER_TEMP/home" OMNI_HOME="$RUNNER_TEMP/o"
+          mkdir -p "$HOME"
           ok=
           for attempt in 1 2 3 4 5; do
             if sh install.sh --version "$TAG" --dir "$RUNNER_TEMP/bin"; then ok=1; break; fi
@@ -210,14 +258,4 @@ jobs:
           done
           [ -n "$ok" ] || { echo "::error::install.sh could not install $TAG"; exit 1; }
           "$RUNNER_TEMP/bin/omni" --version
-          # The tree `omni init` actually creates -- kept in step with the
-          # ASCII tree in internal/config/init.go. The agents/*.conf this
-          # used to assert stopped existing when the config surface was cut
-          # to a single omni.conf; because the release workflow had never
-          # run, the stale assertion sat here undetected and failed the
-          # first real release after the artifacts were already published.
-          [ -f "$OMNI_HOME/omni.conf" ] \
-            || { echo "::error::omni init did not create omni.conf"; exit 1; }
-          for d in profiles.d sessions; do
-            [ -d "$OMNI_HOME/$d" ] || { echo "::error::omni init did not create $d/"; exit 1; }
-          done
+          "$RUNNER_TEMP/bin/omni" daemon stop --force
