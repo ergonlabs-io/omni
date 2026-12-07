@@ -1,0 +1,185 @@
+package api
+
+import (
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// The capabilities a daemon can name in daemon.hello. Each is a feature that a
+// daemon may or may not serve, by how it was started; a client hides what isn't
+// named. Like every enum here they are open: a client skips one it doesn't know.
+const (
+	CapSessions    = "sessions"
+	CapApprovals   = "approvals"
+	CapTasks       = "tasks"
+	CapRoster      = "roster"
+	CapEscalations = "escalations"
+	CapAttachments = "attachments"
+	CapNative      = "native"
+	CapWrapped     = "wrapped"
+	CapBrowser     = "browser"
+	CapDocuments   = "documents"
+	CapSchedules   = "schedules"
+	CapMemory      = "memory"
+	CapMCPAuth     = "mcpAuth"
+
+	// Experimental: outside the 1.0 promise, and not part of the first launch.
+	CapPeers    = "peers"    // paired devices, the relay and remote control
+	CapSharing  = "sharing"  // named local clients and what is shared with them
+	CapSkills   = "skills"   // recorded skills
+	CapChannels = "channels" // project channels and their subscriptions
+)
+
+// feature is one capability: whether this daemon serves it, and which methods
+// belong to it. A method of a feature the daemon doesn't serve is left out of
+// daemon.methods, though calling it still answers with a sentence saying why.
+type feature struct {
+	name         string
+	experimental bool
+	served       func(Config) bool
+	// namespaces are method name prefixes, each ending in a dot; methods are whole
+	// names.
+	namespaces []string
+	methods    []string
+}
+
+func always(Config) bool { return true }
+
+var features = []feature{
+	{name: CapSessions, served: always},
+	{name: CapApprovals, served: always},
+	{name: CapTasks, served: always},
+	{name: CapRoster, served: always},
+	{name: CapEscalations, served: always},
+	{name: CapAttachments, served: func(c Config) bool { return c.Artifacts != nil }, namespaces: []string{"artifact."}},
+	{name: CapNative, served: func(c Config) bool { return c.Native != nil }},
+	{name: CapWrapped, served: func(c Config) bool { return c.Wrapped != nil }},
+	{name: CapBrowser, served: func(c Config) bool { return c.Browsers != nil }, namespaces: []string{"browser."}},
+	{name: CapDocuments, served: func(c Config) bool {
+		_, ok := c.Native.(DocumentPages)
+		return ok
+	}, namespaces: []string{"document."}},
+	{name: CapSchedules, served: func(c Config) bool { return c.Schedules != nil }, namespaces: []string{"schedule."}},
+	{name: CapMemory, served: func(c Config) bool { return c.Memory != nil }, namespaces: []string{"memory."}},
+	{name: CapMCPAuth, served: func(c Config) bool { return c.MCPAuth != nil }, namespaces: []string{"mcpAuth."}},
+
+	{name: CapPeers, experimental: true, served: func(c Config) bool {
+		return c.Peers != nil || c.Links != nil || c.PeerControl != nil
+	}, namespaces: []string{"peer.", "remote."}},
+	{name: CapSharing, experimental: true, served: func(c Config) bool {
+		return c.SharingClients != nil || c.SharingPeer != nil
+	}, namespaces: []string{"client."}, methods: []string{"session.sharing"}},
+	{name: CapSkills, experimental: true, served: func(c Config) bool {
+		return c.Skills != nil || c.Recordings != nil || c.Generator != nil
+	}, namespaces: []string{"skill."}},
+	{name: CapChannels, experimental: true, served: func(c Config) bool {
+		return c.ProjectArtifacts != nil
+	}, namespaces: []string{"channel.", "subscription."}},
+}
+
+// featureOf is the feature a method belongs to, or nil for one every daemon serves.
+func featureOf(name string) *feature {
+	for i := range features {
+		f := &features[i]
+		if slices.Contains(f.methods, name) {
+			return f
+		}
+		for _, ns := range f.namespaces {
+			if strings.HasPrefix(name, ns) {
+				return f
+			}
+		}
+	}
+	return nil
+}
+
+// experimentalNotifications are the notifications outside the 1.0 promise.
+var experimentalNotifications = map[string]bool{
+	NotifyRemoteClosed: true,
+}
+
+// stability is a method's, for daemon.methods and the schema.
+func stability(name string) string {
+	if f := featureOf(name); f != nil && f.experimental {
+		return StabilityExperimental
+	}
+	return StabilityStable
+}
+
+// capabilities is what this daemon serves, sorted.
+func (s *Server) capabilities() []string {
+	out := []string{}
+	for _, f := range features {
+		if f.served(s.cfg) {
+			out = append(out, f.name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// methodName is the one naming style: a singular namespace, then lowerCamel
+// segments, dotted. A namespace that ends in "s" is plural, and isn't allowed.
+var methodName = regexp.MustCompile(`^[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)+$`)
+
+// badMethodName says what is wrong with a method's name, or "" if nothing is.
+func badMethodName(name string) string {
+	if !methodName.MatchString(name) {
+		return "not dotted lowerCamel segments"
+	}
+	ns, _, _ := strings.Cut(name, ".")
+	if strings.HasSuffix(ns, "s") {
+		return "a plural namespace"
+	}
+	return ""
+}
+
+// daemon.methods reads the method table, so it joins it once the table is made.
+func init() {
+	m := def("daemon.methods", grantObserve, (*call).daemonMethods)
+	methodTable[m.name] = m
+}
+
+// daemonMethods answers daemon.methods.
+func (c *call) daemonMethods(Empty) (MethodsResult, error) {
+	served := map[string]bool{}
+	for _, f := range features {
+		served[f.name] = f.served(c.s.cfg)
+	}
+	out := MethodsResult{Methods: []MethodInfo{}}
+	for _, name := range slices.Sorted(maps.Keys(methodTable)) {
+		if f := featureOf(name); f != nil && !served[f.name] {
+			continue
+		}
+		m := methodTable[name]
+		out.Methods = append(out.Methods, MethodInfo{
+			Name:      name,
+			Stability: stability(name),
+			Allowed:   c.c.mayCall(m),
+		})
+	}
+	return out, nil
+}
+
+// mayCall says this connection's grants let it call m. For a named client or a
+// paired device it is the first check only: a call about a session also needs that
+// session shared with it, which is asked per call.
+func (c *conn) mayCall(m method) bool {
+	if m.grant != "" && !c.may(m.grant) {
+		return false
+	}
+	if !c.scoped() {
+		return true
+	}
+	if c.remote != nil && m.grant != "" && !slices.Contains(c.remote.Grants, m.grant) {
+		return false
+	}
+	switch m.name {
+	case "session.list", "daemon.watch", "daemon.unwatch", "session.unsubscribe", "session.resolve", "daemon.methods",
+		"approval.list", "session.create":
+		return true
+	}
+	return sharedMethod(m.name)
+}

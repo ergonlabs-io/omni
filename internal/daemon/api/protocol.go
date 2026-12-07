@@ -9,6 +9,27 @@
 //
 // The types in this file are the wire form. schema.json is generated from them,
 // and a test keeps it current, so a change to the protocol shows up in a diff.
+//
+// # What version 1 promises
+//
+// From protocol 1 on, within one major version:
+//
+//   - No method, notification or field a client can see is removed or renamed,
+//     and no field a client sends becomes required. released-schema.json
+//     is the schema of the last release, and a test fails on any such change.
+//   - Additions are free: a client skips fields, item kinds and enum values it
+//     doesn't know, and asks daemon.methods for what this daemon serves.
+//   - error.data.code is what a client acts on. error.message is for a person and
+//     may change; the JSON-RPC error.code only tells the protocol's own errors
+//     (-32700 to -32603) from the rest (-32000).
+//   - Method names are a singular namespace and a lowerCamel verb or noun, dotted:
+//     session.grantFolder, project.config.get. A test holds every name to it.
+//   - Methods marked experimental (x-stability in the schema, Stability in
+//     daemon.methods) are outside this promise. They may change or go in a minor
+//     release, and a daemon may not serve them at all.
+//
+// A daemon serves the majors from OldestProtocol to ProtocolVersion, so a client
+// one major behind keeps working while it updates.
 package api
 
 import (
@@ -22,9 +43,26 @@ import (
 	"github.com/ergonlabs-io/omni/internal/project"
 )
 
-// ProtocolVersion is the major version of this protocol. Additions don't change
-// it: unknown fields and item kinds are skipped, and capabilities are strings.
-const ProtocolVersion = 0
+// ProtocolVersion is the newest major version of this protocol this daemon speaks.
+// Additions don't change it: unknown fields and item kinds are skipped, and
+// capabilities are strings.
+const ProtocolVersion = 1
+
+// OldestProtocol is the oldest major version this daemon still serves. Once there
+// is a version 2 it stays at 1 for a release, so a client can update after the
+// daemon does. Version 0 was before the freeze and is not served.
+const OldestProtocol = 1
+
+// ProtocolRange is the majors a daemon serves, both ends included.
+type ProtocolRange struct {
+	Oldest int `json:"oldest"`
+	Newest int `json:"newest"`
+}
+
+// Protocols is the range this daemon serves.
+func Protocols() ProtocolRange {
+	return ProtocolRange{Oldest: OldestProtocol, Newest: ProtocolVersion}
+}
 
 // JSON-RPC 2.0's own error codes, and the one this protocol uses for the rest.
 // What a client should act on is the string in error.data.code.
@@ -78,6 +116,27 @@ const (
 	// CodeSkillBusy is a recorded skill another run, generation or change holds for
 	// now: asking again later can succeed.
 	CodeSkillBusy = "skill_busy"
+	// CodeLogDamaged is a session log that can't be read past some point: a record
+	// is cut short or doesn't decode. The session's earlier entries still read.
+	CodeLogDamaged = "log_damaged"
+	// CodeSessionExists is a session made with an ID that is already taken.
+	CodeSessionExists = "session_exists"
+)
+
+// What ErrorData.ReasonCode can be for session_busy. The code is what a client acts
+// on (wait, or ask the person); the reason only says which kind of busy it is.
+const (
+	// ReasonLeaseHeld is another process holding the session's write lease: a
+	// wrapped agent's launch process, or a stuck one (session.killWriter).
+	ReasonLeaseHeld = "lease_held"
+	// ReasonOpenElsewhere is a session another process has open.
+	ReasonOpenElsewhere = "open_elsewhere"
+)
+
+// What ErrorData.Update can be for version_mismatch: the side that is older.
+const (
+	UpdateClient = "client"
+	UpdateDaemon = "daemon"
 )
 
 // Error is a failed call.
@@ -93,9 +152,11 @@ func (e *Error) Error() string { return fmt.Sprintf("%s: %s", e.Data.Code, e.Mes
 type ErrorData struct {
 	Code         string                  `json:"code"`
 	Decision     *event.ApprovalDecision `json:"decision,omitempty"`  // already_decided: the winner
-	Supported    []int                   `json:"supported,omitempty"` // version_mismatch
+	Supported    []int                   `json:"supported,omitempty"` // version_mismatch: every major served
+	Range        *ProtocolRange          `json:"range,omitempty"`     // version_mismatch
+	Update       string                  `json:"update,omitempty"`    // version_mismatch: "client" or "daemon"
 	RetryAfterMs int64                   `json:"retryAfterMs,omitempty"`
-	ReasonCode   string                  `json:"reasonCode,omitempty"` // attachment_refused
+	ReasonCode   string                  `json:"reasonCode,omitempty"` // attachment_refused, session_busy
 	Loosened     []config.Loosening      `json:"loosened,omitempty"`   // confirmation_required
 }
 
@@ -143,7 +204,10 @@ type ClientInfo struct {
 	ID      string `json:"id,omitempty"`
 }
 
-// HelloParams opens a connection.
+// HelloParams opens a connection. Protocol is required: it is the major version
+// the client speaks, and a daemon that doesn't serve it says which side to update.
+// Capabilities are what the client can take that a daemon must not send unasked.
+// None is defined in version 1, so the daemon reads none, and a client may send any.
 type HelloParams struct {
 	Credential   string     `json:"credential,omitempty"`
 	Protocol     int        `json:"protocol"`
@@ -157,17 +221,40 @@ type DaemonInfo struct {
 	Device  string `json:"device"`
 }
 
-// HelloResult is the handshake's answer. Capabilities never change how a session
-// behaves, only what a client may expect to be told. Grants are what this client
-// may do.
+// HelloResult is the handshake's answer. Protocol is the major this connection
+// speaks, the client's own. Capabilities are the features this daemon serves (the
+// Cap constants); a client hides what isn't there instead of failing with
+// method_not_found, and daemon.methods lists the methods themselves. Capabilities
+// never change how a session behaves. Grants are what this client may do.
 type HelloResult struct {
-	Protocol     int        `json:"protocol"`
-	Daemon       DaemonInfo `json:"daemon"`
-	Capabilities []string   `json:"capabilities"`
-	Grants       []string   `json:"grants"`
+	Protocol     int           `json:"protocol"`
+	Protocols    ProtocolRange `json:"protocols"`
+	Daemon       DaemonInfo    `json:"daemon"`
+	Capabilities []string      `json:"capabilities"`
+	Grants       []string      `json:"grants"`
 }
 
-// VersionResult answers daemon.version, the one call that works before hello.
+// MethodsResult answers daemon.methods: every method this daemon serves now, by
+// name. A method whose feature isn't set up here is left out.
+type MethodsResult struct {
+	Methods []MethodInfo `json:"methods"`
+}
+
+// MethodInfo is one method of daemon.methods. Allowed says this connection's grants
+// let it call the method. Stability is "stable" or "experimental": see the package
+// comment.
+type MethodInfo struct {
+	Name      string `json:"name"`
+	Stability string `json:"stability"`
+	Allowed   bool   `json:"allowed"`
+}
+
+// What MethodInfo.Stability can be.
+const (
+	StabilityStable       = "stable"
+	StabilityExperimental = "experimental"
+)
+
 // What ModelStatus.ReasonCode can be. A client that doesn't know one still has
 // Problem to show.
 const (
@@ -508,9 +595,12 @@ type DataSettings struct {
 	Redact    bool `json:"redact"`    // credential headers are stripped from recordings
 }
 
+// VersionResult answers daemon.version, which works before hello, so a client can
+// see whether it can talk to this daemon at all. Protocol is the newest major.
 type VersionResult struct {
-	Protocol int    `json:"protocol"`
-	Version  string `json:"version"`
+	Protocol  int           `json:"protocol"`
+	Protocols ProtocolRange `json:"protocols"`
+	Version   string        `json:"version"`
 }
 
 // Session is what a client sees of a session.
@@ -635,7 +725,7 @@ type GCParams struct {
 	DryRun bool `json:"dryRun,omitempty"`
 }
 
-// GCResult says what sessions.gc removed. Removed has the top of each tree that
+// GCResult says what session.gc removed. Removed has the top of each tree that
 // went, its children with it. Skipped has the trees old enough to go that had to
 // stay, and why.
 type GCResult struct {
@@ -651,7 +741,7 @@ type GCResult struct {
 	CaptureRequests int `json:"captureRequests"`
 }
 
-// GCSkip is a tree sessions.gc left, and why.
+// GCSkip is a tree session.gc left, and why.
 type GCSkip struct {
 	SessionID event.SessionID `json:"sessionId"`
 	Reason    string          `json:"reason"`

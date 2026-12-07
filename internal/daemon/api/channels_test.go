@@ -175,7 +175,7 @@ func TestChannelTopicsDoNotCross(t *testing.T) {
 	if _, err := producer.Mail.Post(ctx, "#nobody", channelNotify("to-nobody", "nobody", "orders", "x")); err == nil || !strings.Contains(err.Error(), "nobody this session may notify") {
 		t.Fatalf("empty channel: %v", err)
 	}
-	listed := rpc[ListChannelsResult](t, h.client("person"), "channels.list", ListChannelsParams{ProjectID: producer.Meta.ProjectID})
+	listed := rpc[ListChannelsResult](t, h.client("person"), "channel.list", ListChannelsParams{ProjectID: producer.Meta.ProjectID})
 	if len(listed.Channels) != 2 || listed.Channels[0].Name != "mobile" || listed.Channels[1].Name != "web" {
 		t.Fatalf("channels: %+v", listed)
 	}
@@ -229,12 +229,12 @@ func TestChannelMembershipSurvivesRestart(t *testing.T) {
 	}
 	// What a restarted daemon has: a store opened afresh on the same home.
 	h.srv.cfg.ProjectArtifacts = artifacts.NewProjectStore(h.home)
-	listed := rpc[ListChannelsResult](t, h.client("person"), "channels.list", ListChannelsParams{ProjectID: producer.Meta.ProjectID})
+	listed := rpc[ListChannelsResult](t, h.client("person"), "channel.list", ListChannelsParams{ProjectID: producer.Meta.ProjectID})
 	if len(listed.Channels) != 1 || listed.Channels[0].Name != "web" || len(listed.Channels[0].Members) != 1 ||
 		listed.Channels[0].Members[0].Subscriber != string(member.Meta.ID) || !slices.Equal(listed.Channels[0].Members[0].Topics, []string{"orders"}) {
 		t.Fatalf("channels: %+v", listed)
 	}
-	subs := rpc[ListSubscriptionsResult](t, h.client("person"), "subscriptions.list", ListSubscriptionsParams{ProjectID: producer.Meta.ProjectID})
+	subs := rpc[ListSubscriptionsResult](t, h.client("person"), "subscription.list", ListSubscriptionsParams{ProjectID: producer.Meta.ProjectID})
 	if len(subs.Subscriptions) != 1 || subs.Subscriptions[0].Channel != "web" {
 		t.Fatalf("subscriptions: %+v", subs)
 	}

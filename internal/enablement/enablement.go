@@ -123,7 +123,7 @@ var (
 	// the loop (loop.outlived).
 	captures = Control{What: "keeping screenshots and page captures apart from the rest, and deleting them soon", in: "internal/daemon/api/captures.go"}
 	// retention: the daemon deletes sessions nothing has touched for retention_days (90
-	// by default) at start and every hour, by sessions.gc's rules (SweepSessions).
+	// by default) at start and every hour, by session.gc's rules (SweepSessions).
 	retention = Control{What: "deleting old session records on a schedule", in: "internal/daemon/api/retention.go"}
 
 	takeover = Control{What: "a way for you to take the browser over and sign in yourself", in: "internal/daemon/api/browser.go"}

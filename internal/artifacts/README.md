@@ -134,7 +134,7 @@ notice can't be queued is logged and skipped; the turn cursor still advances.
 Persisted turn cursors prevent replay after restart. Cursors are bounded at 1024 per project; evicting the oldest advances a
 time floor, so very old change records are suppressed rather than replayed.
 
-`subscriptions.list` takes `projectId` and is restricted to the local person's
+`subscription.list` takes `projectId` and is restricted to the local person's
 `daemon.configure` grant; a paired observer cannot enumerate other subscribers.
 The sending tool's `subscription` result reports topic, kept paths, dropped paths,
 expiry and cancellation. A notify's `queued` is about the addressed subscriber

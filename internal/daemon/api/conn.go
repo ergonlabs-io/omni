@@ -324,11 +324,15 @@ func encodeFrame(v any) ([]byte, error) {
 
 func (c *conn) toWire(err error) *wireError {
 	e := errorOf(err)
-	if e.Data.Code == CodeInternal {
+	switch e.Data.Code {
+	case CodeInternal:
 		// The detail is for the daemon's log. It can hold paths, and a client
 		// can't act on it.
 		c.s.logf("api: %v", err)
 		e.Message = "internal error"
+	case CodeLogDamaged:
+		// Where the log is damaged is a path, so it goes to the daemon's log too.
+		c.s.logf("api: %v", err)
 	}
 	// A paired device is the owner on another device, and is told why; a named
 	// client gets the code only.
@@ -542,7 +546,14 @@ func errorOf(err error) *Error {
 	}
 	for _, m := range errorCodes {
 		if errors.Is(err, m.err) {
-			return fail(m.rpc, m.code, "%s", m.message(err))
+			e := fail(m.rpc, m.code, "%s", m.message(err))
+			for _, r := range errorReasons {
+				if errors.Is(err, r.err) {
+					e.Data.ReasonCode = r.reason
+					break
+				}
+			}
+			return e
 		}
 	}
 	return fail(rpcInternal, CodeInternal, "%v", err)
@@ -555,6 +566,16 @@ type errorCode struct {
 	message func(error) string
 }
 
+// errorReasons are the errors whose code is shared with others, with the
+// data.reasonCode that says which one it was.
+var errorReasons = []struct {
+	err    error
+	reason string
+}{
+	{sessionlog.ErrLeaseHeld, ReasonLeaseHeld},
+	{sessionlog.ErrLocked, ReasonOpenElsewhere},
+}
+
 func fixed(format string, args ...any) func(error) string {
 	return func(error) string { return fmt.Sprintf(format, args...) }
 }
@@ -565,6 +586,9 @@ var errorCodes = []errorCode{
 	{sessionlog.ErrNotFound, rpcServerError, CodeNotFound, fixed("no such session")},
 	{sessionlog.ErrInvalidID, rpcInvalidParams, CodeInvalidParams, detail},
 	{sessionlog.ErrLeaseHeld, rpcServerError, CodeSessionBusy, fixed("another process is writing this session and isn't answering")},
+	{sessionlog.ErrLocked, rpcServerError, CodeSessionBusy, fixed("another process has this session open")},
+	{sessionlog.ErrCorrupt, rpcServerError, CodeLogDamaged, fixed("this session's log is damaged: it can't be read past some point, and the daemon's own log says where")},
+	{sessionlog.ErrExists, rpcServerError, CodeSessionExists, fixed("a session with that ID already exists")},
 	{sessionlog.ErrStaleEpoch, rpcServerError, CodeStaleEpoch, fixed("this daemon no longer holds the session")},
 	{sessionlog.ErrBeyondHead, rpcInvalidParams, CodeInvalidParams, fixed("cursor is past the end of the log")},
 	{errKeyReused, rpcInvalidParams, CodeClientMsgReuse, detail},

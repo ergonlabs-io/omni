@@ -319,15 +319,15 @@ type Config struct {
 	// SessionFiles is the directory each session's files are under, the store's root.
 	// session.scrub looks there for bodies and output. Empty means it looks only at logs.
 	SessionFiles string
-	// Blobs is the store of content shared between sessions. Nil means sessions.gc and
+	// Blobs is the store of content shared between sessions. Nil means session.gc and
 	// session.scrub leave blobs alone.
 	Blobs *sessionlog.Blobs
-	// Checkpoints removes native sessions' checkpoint stores for sessions.gc and
+	// Checkpoints removes native sessions' checkpoint stores for session.gc and
 	// session.scrub. Nil leaves them alone.
 	Checkpoints CheckpointStores
 	// Retention is sessions.retention_days, asked each time. Nil means
 	// DefaultRetention. Zero means nothing is deleted for its age on its own, and
-	// sessions.gc needs an age.
+	// session.gc needs an age.
 	Retention func() time.Duration
 	// CaptureRetention is sessions.capture_retention_days, asked each time. Nil, or
 	// below zero, means DefaultCaptureRetention. It is never longer than a Retention
@@ -393,7 +393,7 @@ type Server struct {
 	wakesRunning map[string]event.SessionID
 	// wakeMu has one wake's ending written at a time, so a wake's answer goes once.
 	wakeMu sync.Mutex
-	// gcMu has one sessions.gc run at a time, the daemon's own or a person's.
+	// gcMu has one session.gc run at a time, the daemon's own or a person's.
 	gcMu sync.Mutex
 	// wrappedMu is createMu for sessions with an agent, whose start takes longer.
 	wrappedMu sync.Mutex

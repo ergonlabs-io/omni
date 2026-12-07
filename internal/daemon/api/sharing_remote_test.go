@@ -253,7 +253,9 @@ func TestADeviceWithNothingSharedSeesNothing(t *testing.T) {
 
 	d := h.device("phone", "SHA256:phone", RemoteGrantable...)
 	leaks := []string{string(s.ID), string(s.ProjectID), project.Name, "secret-work"}
-	allowedEmpty := map[string]bool{"session.list": true, "daemon.watch": true}
+	// daemon.methods names methods, which every daemon of this build has: nothing of
+	// the person's.
+	allowedEmpty := map[string]bool{"session.list": true, "daemon.watch": true, "daemon.methods": true}
 	for name, m := range methodTable {
 		if m.beforeHello {
 			continue

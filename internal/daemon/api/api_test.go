@@ -366,12 +366,12 @@ func TestHelloReportsVersionAndGrants(t *testing.T) {
 	h := newHarness(t)
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
-	c, hello, err := Dial(ctx, h.socket, HelloParams{Protocol: 0, Client: ClientInfo{Name: "omni-cli", Version: "0.9.0"}, Capabilities: []string{"deltas"}})
+	c, hello, err := Dial(ctx, h.socket, HelloParams{Protocol: ProtocolVersion, Client: ClientInfo{Name: "omni-cli", Version: "0.9.0"}, Capabilities: []string{"deltas"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	if hello.Protocol != 0 || hello.Daemon.Version != "1.2.3" || hello.Daemon.Device != "laptop" || !slices.Equal(hello.Grants, []string{"*"}) {
+	if hello.Protocol != ProtocolVersion || hello.Daemon.Version != "1.2.3" || hello.Daemon.Device != "laptop" || !slices.Equal(hello.Grants, []string{"*"}) {
 		t.Errorf("hello = %+v", hello)
 	}
 	if !slices.Contains(hello.Capabilities, "sessions") {
@@ -381,7 +381,7 @@ func TestHelloReportsVersionAndGrants(t *testing.T) {
 	if v.Protocol != ProtocolVersion || v.Version != "1.2.3" {
 		t.Errorf("version = %+v", v)
 	}
-	refused(t, c, "daemon.hello", HelloParams{Protocol: 0, Client: ClientInfo{Name: "x"}}, CodeInvalidRequest)
+	refused(t, c, "daemon.hello", HelloParams{Protocol: ProtocolVersion, Client: ClientInfo{Name: "x"}}, CodeInvalidRequest)
 }
 
 // With nothing to run sessions, the daemon says so rather than leaving a client to
@@ -391,20 +391,6 @@ func TestStatusWithoutNativeSessions(t *testing.T) {
 	got := rpc[StatusResult](t, h.client("x"), "daemon.status", Empty{})
 	if got.Ready || got.Model.Ready || got.Model.Problem == "" || got.Sandbox.State != SandboxUnavailable || got.Providers == nil {
 		t.Fatalf("%+v", got)
-	}
-}
-
-func TestUnknownVersionGetsAClearError(t *testing.T) {
-	h := newHarness(t)
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
-	defer cancel()
-	_, _, err := Dial(ctx, h.socket, HelloParams{Protocol: 99, Client: ClientInfo{Name: "future"}})
-	var e *Error
-	if !errors.As(err, &e) || e.Data.Code != CodeVersionMismatch {
-		t.Fatalf("got %v", err)
-	}
-	if !strings.Contains(e.Message, "99") || !slices.Equal(e.Data.Supported, []int{0}) {
-		t.Errorf("error = %+v", e)
 	}
 }
 
@@ -491,7 +477,7 @@ func TestAStreamSentAsANotificationIsRefused(t *testing.T) {
 	c := h.client("a")
 	s := h.session(c, "a")
 	ws := raw(t, h, localOrigin)
-	exchange(t, ws, `{"jsonrpc":"2.0","id":1,"method":"daemon.hello","params":{"protocol":0,"client":{"name":"raw"}}}`)
+	exchange(t, ws, `{"jsonrpc":"2.0","id":1,"method":"daemon.hello","params":{"protocol":1,"client":{"name":"raw"}}}`)
 	for i := range maxSubscriptions {
 		frame := `{"jsonrpc":"2.0","method":"daemon.watch"}`
 		if i%2 == 0 {
@@ -693,7 +679,7 @@ func TestMissingRequiredParams(t *testing.T) {
 		{"session.cancel", map[string]any{"sessionId": s.ID}},
 		{"session.resume", map[string]any{"sessionId": s.ID}},
 		{"session.fork", map[string]any{"sessionId": s.ID}},
-		{"task.write_stdin", map[string]any{"taskId": "t", "data": "x"}},
+		{"task.writeStdin", map[string]any{"taskId": "t", "data": "x"}},
 		{"approval.decide", map[string]any{"approvalId": "a", "decision": "allow_once"}},
 		{"project.create", map[string]any{"name": "x", "folders": []any{}}},
 		{"session.grantFolder", map[string]any{"sessionId": s.ID, "path": "/x", "access": "ro"}},
@@ -727,7 +713,7 @@ func TestInternalErrorsKeepTheirDetailToThemselves(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(filepath.Dir(seg), "000004.seg"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	e := refused(t, c, "session.get", SessionRef{SessionID: s.ID}, CodeInternal)
+	e := refused(t, c, "session.get", SessionRef{SessionID: s.ID}, CodeLogDamaged)
 	if strings.Contains(e.Message, h.home) {
 		t.Errorf("message leaks a path: %s", e.Message)
 	}
@@ -970,8 +956,8 @@ func TestReadingAnIdleSessionReportsDamageBelowTheWatermark(t *testing.T) {
 	before := dirState(t, dir)
 
 	zero := uint64(0)
-	refused(t, c, "session.subscribe", SubscribeParams{SessionID: s.ID, From: &zero}, CodeInternal)
-	refused(t, c, "session.get", SessionRef{SessionID: s.ID}, CodeInternal)
+	refused(t, c, "session.subscribe", SubscribeParams{SessionID: s.ID, From: &zero}, CodeLogDamaged)
+	refused(t, c, "session.get", SessionRef{SessionID: s.ID}, CodeLogDamaged)
 	if after := dirState(t, dir); !maps.Equal(before, after) {
 		for path, state := range after {
 			if before[path] != state {
@@ -982,7 +968,7 @@ func TestReadingAnIdleSessionReportsDamageBelowTheWatermark(t *testing.T) {
 	}
 
 	// Another client, in another call, gets the same answer, so nothing was held.
-	refused(t, h.client("d"), "session.subscribe", SubscribeParams{SessionID: s.ID, From: &zero}, CodeInternal)
+	refused(t, h.client("d"), "session.subscribe", SubscribeParams{SessionID: s.ID, From: &zero}, CodeLogDamaged)
 }
 
 func TestASubscriberFollowsAnIdleSessionIntoItsFirstWrite(t *testing.T) {
@@ -1134,7 +1120,7 @@ func TestSnapshotArrivesBeforeEntries(t *testing.T) {
 	s := h.session(c, "a")
 	say(t, c, s.ID, "m1", "x")
 	ws := raw(t, h, localOrigin)
-	exchange(t, ws, `{"jsonrpc":"2.0","id":1,"method":"daemon.hello","params":{"protocol":0,"client":{"name":"raw"}}}`)
+	exchange(t, ws, `{"jsonrpc":"2.0","id":1,"method":"daemon.hello","params":{"protocol":1,"client":{"name":"raw"}}}`)
 	r := exchange(t, ws, fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"session.subscribe","params":{"sessionId":%q,"from":0}}`, s.ID))
 	if string(r.ID) != "2" {
 		t.Fatalf("first frame after subscribe wasn't the reply: %+v", r)
@@ -1346,7 +1332,7 @@ func TestSlowSubscriberGetsAGapAndResumes(t *testing.T) {
 	defer h.srv.hub.done(running)
 
 	stalled := raw(t, h, localOrigin)
-	exchange(t, stalled, `{"jsonrpc":"2.0","id":1,"method":"daemon.hello","params":{"protocol":0,"client":{"name":"stalled"}}}`)
+	exchange(t, stalled, `{"jsonrpc":"2.0","id":1,"method":"daemon.hello","params":{"protocol":1,"client":{"name":"stalled"}}}`)
 	sub := exchange(t, stalled, fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"session.subscribe","params":{"sessionId":%q}}`, s.ID))
 	var result SubscribeResult
 	if err := json.Unmarshal(sub.Result, &result); err != nil {
@@ -1572,7 +1558,7 @@ func TestClientIDSeparatesCopiesOfOneClient(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
 	dial := func(id string) *Client {
-		c, _, err := Dial(ctx, h.socket, HelloParams{Protocol: 0, Client: ClientInfo{Name: "omni-cli", ID: id}})
+		c, _, err := Dial(ctx, h.socket, HelloParams{Protocol: ProtocolVersion, Client: ClientInfo{Name: "omni-cli", ID: id}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2275,15 +2261,15 @@ func TestTasksComeFromTheLog(t *testing.T) {
 	}
 	refused(t, c, "task.get", TaskRef{TaskID: "nope"}, CodeNotFound)
 	refused(t, c, "task.cancel", TaskRef{TaskID: "t1"}, CodeNotFound)
-	refused(t, c, "task.write_stdin", WriteStdinParams{TaskID: "t1", ClientMsgID: "w", Data: "x"}, CodeNotFound)
-	refused(t, c, "task.read_output", ReadOutputParams{TaskID: "t1"}, CodeNotFound)
+	refused(t, c, "task.writeStdin", WriteStdinParams{TaskID: "t1", ClientMsgID: "w", Data: "x"}, CodeNotFound)
+	refused(t, c, "task.readOutput", ReadOutputParams{TaskID: "t1"}, CodeNotFound)
 
 	// Output is what a task printed, so reading it takes the grant that acts on
 	// the task. A client that may only watch is refused before anything is looked up.
 	h.srv.grantsFor = func(ClientInfo) []string { return []string{grantObserve} }
 	watcher := h.client("watcher")
 	rpc[ListTasksResult](t, watcher, "task.list", ListTasksParams{})
-	refused(t, watcher, "task.read_output", ReadOutputParams{TaskID: "t1"}, CodeNotPermitted)
+	refused(t, watcher, "task.readOutput", ReadOutputParams{TaskID: "t1"}, CodeNotPermitted)
 }
 
 // A client's identity is recorded as the By of its decisions, and the daemon's own

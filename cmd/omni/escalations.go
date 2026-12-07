@@ -47,13 +47,13 @@ func runEscalations(inv *Invocation) int {
 	}
 	defer d.close()
 	if dismiss != "" {
-		if err := d.call(ctx, "escalations.dismiss", api.DismissEscalationParams{ID: dismiss}, &api.Empty{}); err != nil {
+		if err := d.call(ctx, "escalation.dismiss", api.DismissEscalationParams{ID: dismiss}, &api.Empty{}); err != nil {
 			return report(err)
 		}
 		return exitOK
 	}
 	var pending api.ListEscalationsResult
-	if err := d.call(ctx, "escalations.list", api.Empty{}, &pending); err != nil {
+	if err := d.call(ctx, "escalation.list", api.Empty{}, &pending); err != nil {
 		return report(err)
 	}
 	if asJSON {

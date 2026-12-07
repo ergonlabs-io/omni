@@ -49,7 +49,7 @@ func TestSessionEscalatesToPersonAcrossRelay(t *testing.T) {
 	if len(got) != 1 || got[0].Text != "Please approve the release" || got[0].Peer != "sender-device" || !strings.HasPrefix(got[0].From, "sender-device/") || !got[0].Urgent || !got[0].Tainted {
 		t.Fatalf("notification: %+v", got)
 	}
-	listed := nativeCall[api.ListEscalationsResult](t, back.c, "escalations.list", api.Empty{})
+	listed := nativeCall[api.ListEscalationsResult](t, back.c, "escalation.list", api.Empty{})
 	if len(listed.Escalations) != 1 || listed.Escalations[0].ID != got[0].ID {
 		t.Fatalf("list: %+v", listed)
 	}
@@ -69,7 +69,7 @@ func TestRemoteEscalationWithoutGrantIsRefusedAndLogged(t *testing.T) {
 	p.send(t, "backend-box/person", "escalate", "please notify the person")
 	waitUntil(t, "escalation refusal", nativeTimeout, func() bool { _, status := p.back.link.Status(); return status.Refused[api.RemotePolicy] == 1 })
 	p.waitLogged(t, `msg="peer message refused" why=policy peer=frontend-box`)
-	if got := nativeCall[api.ListEscalationsResult](t, p.back.c, "escalations.list", api.Empty{}); len(got.Escalations) != 0 {
+	if got := nativeCall[api.ListEscalationsResult](t, p.back.c, "escalation.list", api.Empty{}); len(got.Escalations) != 0 {
 		t.Fatalf("ungranted escalation: %+v", got)
 	}
 	if got := peerMessagesOn(p.back.entries(t, p.backend)); len(got) != 0 {
@@ -99,7 +99,7 @@ func TestOlderRelayPeerGetsNoEscalationAndSenderHearsWhy(t *testing.T) {
 	if result == nil || result.Status != event.ToolFailed || !strings.Contains(string(result.RawOutput), "cannot receive an escalation") || !strings.Contains(string(result.RawOutput), "version 3") {
 		t.Fatalf("sender result: %+v", result)
 	}
-	if got := nativeCall[api.ListEscalationsResult](t, back.c, "escalations.list", api.Empty{}); len(got.Escalations) != 0 {
+	if got := nativeCall[api.ListEscalationsResult](t, back.c, "escalation.list", api.Empty{}); len(got.Escalations) != 0 {
 		t.Fatalf("older peer received escalation: %+v", got)
 	}
 	if _, status := back.link.Status(); status.Delivered != 0 || len(status.Refused) != 0 {

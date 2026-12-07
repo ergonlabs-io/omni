@@ -26,7 +26,7 @@ import (
 // Grants, as a client holds them.
 const (
 	// Dismissing a person’s notifications belongs to the local owner.
-	grantEscalationDismiss = "escalations.dismiss"
+	grantEscalationDismiss = "escalation.dismiss"
 	grantAll               = "*"
 	grantObserve           = "session.observe"
 	grantPrompt            = "session.prompt"
@@ -221,7 +221,7 @@ var methodTable = func() map[string]method {
 		def("session.rename", grantManage, (*call).sessionRename),
 		def("session.delete", grantManage, (*call).sessionDelete),
 		def("session.scrub", grantManage, (*call).sessionScrub),
-		def("sessions.gc", grantManage, (*call).sessionsGC),
+		def("session.gc", grantManage, (*call).sessionsGC),
 		def("session.resolve", grantObserve, (*call).sessionResolve),
 
 		def("artifact.check", grantObserve, (*call).artifactCheck),
@@ -251,10 +251,10 @@ var methodTable = func() map[string]method {
 		def("remote.connect", grantRemoteConnect, (*call).remoteConnect),
 
 		def("inbox.list", grantObserve, (*call).inboxList),
-		def("escalations.list", grantObserve, (*call).escalationsList),
-		def("escalations.dismiss", grantEscalationDismiss, (*call).escalationsDismiss),
-		def("subscriptions.list", grantConfigure, (*call).subscriptionsList),
-		def("channels.list", grantConfigure, (*call).channelsList),
+		def("escalation.list", grantObserve, (*call).escalationsList),
+		def("escalation.dismiss", grantEscalationDismiss, (*call).escalationsDismiss),
+		def("subscription.list", grantConfigure, (*call).subscriptionsList),
+		def("channel.list", grantConfigure, (*call).channelsList),
 
 		def("schedule.create", grantSchedule, (*call).scheduleCreate),
 		def("schedule.list", grantObserve, (*call).scheduleList),
@@ -274,8 +274,8 @@ var methodTable = func() map[string]method {
 		def("task.list", grantObserve, (*call).taskList),
 		def("task.get", grantObserve, (*call).taskGet),
 		def("task.cancel", grantTask, (*call).taskCancel),
-		def("task.write_stdin", grantTask, (*call).taskWriteStdin),
-		def("task.read_output", grantTask, (*call).taskReadOutput),
+		def("task.writeStdin", grantTask, (*call).taskWriteStdin),
+		def("task.readOutput", grantTask, (*call).taskReadOutput),
 
 		def("mcpAuth.list", grantMCPAuth, (*call).mcpAuthList),
 		def("mcpAuth.begin", grantMCPAuth, (*call).mcpAuthBegin),
@@ -322,10 +322,7 @@ func (c *call) daemonHello(p HelloParams) (HelloResult, error) {
 	if c.c.ready {
 		return HelloResult{}, fail(rpcInvalidRequest, CodeInvalidRequest, "this connection has already said hello")
 	}
-	if p.Protocol != ProtocolVersion {
-		err := fail(rpcServerError, CodeVersionMismatch,
-			"this daemon speaks protocol %d, and the client speaks %d; update whichever is older", ProtocolVersion, p.Protocol)
-		err.Data.Supported = []int{ProtocolVersion}
+	if err := c.s.protocolServed(p); err != nil {
 		return HelloResult{}, err
 	}
 	if c.c.sharingOnly && p.Credential == "" {
@@ -390,15 +387,61 @@ func (c *call) daemonHello(p HelloParams) (HelloResult, error) {
 	c.c.ready = true
 	c.c.helloDue.Stop()
 	return HelloResult{
-		Protocol:     ProtocolVersion,
+		Protocol:     p.Protocol,
+		Protocols:    Protocols(),
 		Daemon:       DaemonInfo{Version: c.s.cfg.Version, Device: c.s.device()},
-		Capabilities: []string{"sessions", "approvals", "tasks", "roster", "attachments", "escalations"},
+		Capabilities: c.s.capabilities(),
 		Grants:       c.c.grants,
 	}, nil
 }
 
 func (c *call) daemonVersion(Empty) (VersionResult, error) {
-	return VersionResult{Protocol: ProtocolVersion, Version: c.s.cfg.Version}, nil
+	return VersionResult{Protocol: ProtocolVersion, Protocols: Protocols(), Version: c.s.cfg.Version}, nil
+}
+
+// protocolServed refuses a client whose major this daemon doesn't serve, in words
+// that say which side to update, and with data.update saying it for a program.
+func (s *Server) protocolServed(p HelloParams) *Error {
+	r := Protocols()
+	if p.Protocol >= r.Oldest && p.Protocol <= r.Newest {
+		return nil
+	}
+	who := "omni " + cmp.Or(s.cfg.Version, "(unknown version)")
+	var err *Error
+	if p.Protocol < r.Oldest {
+		err = fail(rpcServerError, CodeVersionMismatch,
+			"%s speaks protocol %d, and this daemon (%s) serves %s: update %s",
+			clientLabel(p.Client), p.Protocol, who, r, clientLabel(p.Client))
+		err.Data.Update = UpdateClient
+	} else {
+		err = fail(rpcServerError, CodeVersionMismatch,
+			"%s speaks protocol %d, newer than this daemon (%s) serves (%s): update omni",
+			clientLabel(p.Client), p.Protocol, who, r)
+		err.Data.Update = UpdateDaemon
+	}
+	for v := r.Oldest; v <= r.Newest; v++ {
+		err.Data.Supported = append(err.Data.Supported, v)
+	}
+	err.Data.Range = &r
+	return err
+}
+
+// clientLabel names a client in a sentence.
+func clientLabel(c ClientInfo) string {
+	if c.Name == "" {
+		return "this client"
+	}
+	if c.Version == "" {
+		return c.Name
+	}
+	return c.Name + " " + c.Version
+}
+
+func (r ProtocolRange) String() string {
+	if r.Oldest == r.Newest {
+		return fmt.Sprintf("protocol %d", r.Newest)
+	}
+	return fmt.Sprintf("protocols %d to %d", r.Oldest, r.Newest)
 }
 
 func (c *call) daemonStatus(Empty) (StatusResult, error) {

@@ -70,7 +70,7 @@ func TestOneChannelNotifyReachesSubscribersOnTwoOtherDevices(t *testing.T) {
 	front.waitFor(t, frontend, func([]event.Entry) bool { return front.modelSaw("expires_at") })
 	mobile.waitFor(t, phone, func([]event.Entry) bool { return mobile.modelSaw("expires_at") })
 
-	listed := nativeCall[api.ListChannelsResult](t, back.c, "channels.list", api.ListChannelsParams{ProjectID: backend.ProjectID})
+	listed := nativeCall[api.ListChannelsResult](t, back.c, "channel.list", api.ListChannelsParams{ProjectID: backend.ProjectID})
 	if len(listed.Channels) != 1 || listed.Channels[0].Name != "web" || len(listed.Channels[0].Members) != 2 {
 		t.Fatalf("channels: %+v", listed)
 	}

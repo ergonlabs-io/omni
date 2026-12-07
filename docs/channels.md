@@ -115,7 +115,7 @@ subscribers and drop their channels on its next write.
 
 ## Listing
 
-`channels.list {projectId}` lists a project's channels, each member and its
+`channel.list {projectId}` lists a project's channels, each member and its
 topics. Membership is kept with the project's subscriptions, so it survives a
-restart. Like `subscriptions.list`, it needs the configure grant: paired clients
+restart. Like `subscription.list`, it needs the configure grant: paired clients
 with only `session.observe` can't enumerate members.

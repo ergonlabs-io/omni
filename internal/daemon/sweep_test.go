@@ -15,7 +15,7 @@ import (
 )
 
 // The session sweep: the daemon deletes sessions nothing has touched for
-// sessions.retention_days on its own, 90 by default, by sessions.gc's rules. The
+// sessions.retention_days on its own, 90 by default, by session.gc's rules. The
 // clock is the daemon's own, moved on; nothing waits for days to pass.
 
 const day = 24 * time.Hour
@@ -70,7 +70,7 @@ func TestTheDaemonDeletesSessionsUntouchedForNinetyDaysByDefault(t *testing.T) {
 			t.Errorf("%s is still there", id)
 		}
 	}
-	// Removed as sessions.gc removes: its address answers "gone", not "never was".
+	// Removed as session.gc removes: its address answers "gone", not "never was".
 	names := NewNames(d.home, d.store)
 	if _, err := names.Resolve(ctx(t), "ses_old"); !errors.Is(err, address.ErrGone) {
 		t.Errorf("its address: %v", err)
@@ -89,10 +89,10 @@ func TestNoRetentionMeansNothingIsDeletedOnItsOwn(t *testing.T) {
 		t.Fatal("removed with retention off")
 	}
 	// A person running gc says how old, as the setting doesn't.
-	if code := refusal(t, d.c, "sessions.gc", api.GCParams{}); code != api.CodeInvalidParams {
+	if code := refusal(t, d.c, "session.gc", api.GCParams{}); code != api.CodeInvalidParams {
 		t.Errorf("gc with no age: %s", code)
 	}
-	got := nativeCall[api.GCResult](t, d.c, "sessions.gc", api.GCParams{OlderThanDays: 30})
+	got := nativeCall[api.GCResult](t, d.c, "session.gc", api.GCParams{OlderThanDays: 30})
 	if !slices.Equal(got.Removed, []event.SessionID{"ses_old"}) {
 		t.Errorf("gc with an age: %+v", got)
 	}

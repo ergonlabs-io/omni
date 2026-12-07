@@ -175,7 +175,7 @@ func TestSharingDiscoveryAndGuessedIDs(t *testing.T) {
 	if sub.SessionState.Session.ID != a.ID {
 		t.Fatal("wrong snapshot")
 	}
-	for _, m := range []string{"project.list", "project.get", "project.config.get", "project.config.history", "daemon.status", "model.list", "daemon.settings", "key.list", "gateway.list", "browser.watch", "inbox.list", "memory.list", "sessions.gc"} {
+	for _, m := range []string{"project.list", "project.get", "project.config.get", "project.config.history", "daemon.status", "model.list", "daemon.settings", "key.list", "gateway.list", "browser.watch", "inbox.list", "memory.list", "session.gc"} {
 		refused(t, c, m, map[string]any{"projectId": a.ProjectID, "sessionId": a.ID}, CodeNotPermitted)
 	}
 	audit, err := os.ReadFile(filepath.Join(h.home, "sharing-audit.jsonl"))
@@ -211,7 +211,7 @@ func TestSharingLevelsAgainstEveryMethodGrant(t *testing.T) {
 			}
 			raw, _ := json.Marshal(map[string]any{"sessionId": s.ID, "projectId": s.ProjectID})
 			err := conn.sharingAuthorize(m, raw)
-			allowedNames := []string{"session.list", "session.resolve", "session.get", "session.read", "session.subscribe", "session.unsubscribe", "session.todo", "session.checkpoints", "daemon.watch", "daemon.unwatch"}
+			allowedNames := []string{"session.list", "session.resolve", "session.get", "session.read", "session.subscribe", "session.unsubscribe", "session.todo", "session.checkpoints", "daemon.watch", "daemon.unwatch", "daemon.methods"}
 			if level == "chat" || level == "control" {
 				allowedNames = append(allowedNames, "session.submit")
 			}

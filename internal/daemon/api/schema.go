@@ -43,17 +43,26 @@ func Schema() ([]byte, error) {
 		if m.grant != "" {
 			entry["x-grant"] = m.grant
 		}
+		// Only experimental is said: a method the schema doesn't mark is stable.
+		if stability(name) == StabilityExperimental {
+			entry["x-stability"] = StabilityExperimental
+		}
 		methods[name] = entry
 	}
 	notifications := map[string]any{}
 	for _, name := range slices.Sorted(maps.Keys(notificationTypes)) {
-		notifications[name] = map[string]any{"params": b.Of(notificationTypes[name])}
+		entry := map[string]any{"params": b.Of(notificationTypes[name])}
+		if experimentalNotifications[name] {
+			entry["x-stability"] = StabilityExperimental
+		}
+		notifications[name] = entry
 	}
 	errorData := b.Of(reflect.TypeFor[ErrorData]())
 	return json.MarshalIndent(map[string]any{
 		"$schema":            jsonSchemaDialect,
 		"title":              "omni client protocol",
 		"x-protocol-version": ProtocolVersion,
+		"x-oldest-protocol":  OldestProtocol,
 		"x-item-version":     event.Version,
 		"x-error-data":       errorData,
 		"x-methods":          methods,

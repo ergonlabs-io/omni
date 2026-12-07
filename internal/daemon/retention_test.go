@@ -127,7 +127,7 @@ func TestGCRemovesFinishedTreesPastRetention(t *testing.T) {
 		return nil
 	})
 	// Today nothing is past retention, and nothing is reported.
-	got := nativeCall[api.GCResult](t, d.c, "sessions.gc", api.GCParams{})
+	got := nativeCall[api.GCResult](t, d.c, "session.gc", api.GCParams{})
 	if len(got.Removed) != 0 || len(got.Skipped) != 0 || got.Blobs != 0 {
 		t.Fatalf("today: %+v", got)
 	}
@@ -144,7 +144,7 @@ func TestGCRemovesFinishedTreesPastRetention(t *testing.T) {
 	// past that, so the child is new and its parent old.
 	d.clock.Store(time.Now().Add(31 * 24 * time.Hour).UnixMilli())
 
-	dry := nativeCall[api.GCResult](t, d.c, "sessions.gc", api.GCParams{DryRun: true})
+	dry := nativeCall[api.GCResult](t, d.c, "session.gc", api.GCParams{DryRun: true})
 	if !slices.Equal(dry.Removed, []event.SessionID{"ses_old", "ses_held"}) {
 		t.Errorf("dry run would remove %v", dry.Removed)
 	}
@@ -152,7 +152,7 @@ func TestGCRemovesFinishedTreesPastRetention(t *testing.T) {
 		t.Fatal("a dry run removed something")
 	}
 
-	got = nativeCall[api.GCResult](t, d.c, "sessions.gc", api.GCParams{})
+	got = nativeCall[api.GCResult](t, d.c, "session.gc", api.GCParams{})
 	if !slices.Equal(got.Removed, []event.SessionID{"ses_old"}) {
 		t.Errorf("removed %v", got.Removed)
 	}
@@ -187,7 +187,7 @@ func TestGCRemovesFinishedTreesPastRetention(t *testing.T) {
 	_ = oldRef
 
 	// A run with a shorter retention takes what this one kept for being too new.
-	if code := refusal(t, d.c, "sessions.gc", api.GCParams{OlderThanDays: -1}); code != api.CodeInvalidParams {
+	if code := refusal(t, d.c, "session.gc", api.GCParams{OlderThanDays: -1}); code != api.CodeInvalidParams {
 		t.Errorf("negative days: %s", code)
 	}
 }

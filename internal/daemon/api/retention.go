@@ -55,7 +55,7 @@ func (s *Server) retention() (time.Duration, bool) {
 	return r, r > 0
 }
 
-// SweepSessions is sessions.gc as the daemon runs it on its own, at start and every
+// SweepSessions is session.gc as the daemon runs it on its own, at start and every
 // hour: the same rules, the same steps and the same record of what went. A session
 // that runs, that a client follows, or that is in a tree with one that hasn't
 // finished stays. With sessions.retention_days at 0 it does nothing.
@@ -63,7 +63,7 @@ func (s *Server) SweepSessions(ctx context.Context) (GCResult, error) {
 	if _, on := s.retention(); !on {
 		return GCResult{Removed: []event.SessionID{}, Skipped: []GCSkip{}}, nil
 	}
-	c := &call{ctx: ctx, s: s, method: "sessions.gc"}
+	c := &call{ctx: ctx, s: s, method: "session.gc"}
 	return c.sessionsGC(GCParams{})
 }
 

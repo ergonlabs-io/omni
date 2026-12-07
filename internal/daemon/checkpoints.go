@@ -66,7 +66,7 @@ func (n *Native) keepCheckpoints(ctx context.Context, s api.NativeSession, sb to
 
 // sweepCheckpoints removes the stores of sessions that aren't running to prune their
 // own. It goes by when each last changed, so a session used today keeps its store.
-// retention is sessions.retention_days, the same number Prune and sessions.gc use.
+// retention is sessions.retention_days, the same number Prune and session.gc use.
 func sweepCheckpoints(ctx context.Context, root string, retention time.Duration) error {
 	_, err := checkpoint.Sweep(ctx, root, checkpointsDir, time.Now().Add(-retention))
 	return err

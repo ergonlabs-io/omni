@@ -93,6 +93,7 @@ export default defineConfig({
 						{ label: 'Replay as eval', slug: 'reference/eval' },
 						{ label: 'Segment routing', slug: 'reference/routing' },
 						{ label: 'Config schema', slug: 'reference/config-schema' },
+						{ label: 'Client protocol', slug: 'reference/protocol' },
 						{ label: 'Troubleshooting', slug: 'reference/troubleshooting' },
 					],
 				},

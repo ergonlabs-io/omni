@@ -586,7 +586,7 @@ func taskDaemon(t *testing.T, command string) *api.Client {
 
 func readTask(t *testing.T, c *api.Client, offset int64) api.ReadOutputResult {
 	t.Helper()
-	return nativeCall[api.ReadOutputResult](t, c, "task.read_output", api.ReadOutputParams{TaskID: backgroundTask, Offset: offset})
+	return nativeCall[api.ReadOutputResult](t, c, "task.readOutput", api.ReadOutputParams{TaskID: backgroundTask, Offset: offset})
 }
 
 func taskRefused(t *testing.T, err error, code string) {
@@ -601,7 +601,7 @@ func TestClientsCanTalkToATask(t *testing.T) {
 	c := taskDaemon(t, `while read line; do echo "got $line"; done`)
 	write := api.WriteStdinParams{TaskID: backgroundTask, ClientMsgID: "w1", Data: "hello\n"}
 	for range 2 { // the same write twice is a retry
-		if err := c.Call(context.Background(), "task.write_stdin", write, nil); err != nil {
+		if err := c.Call(context.Background(), "task.writeStdin", write, nil); err != nil {
 			t.Fatalf("write_stdin: %v", err)
 		}
 	}
@@ -627,17 +627,17 @@ func TestClientsCanTalkToATask(t *testing.T) {
 	if rest := readTask(t, c, 0); rest.Data != "got hello\n" {
 		t.Fatalf("%+v", rest)
 	}
-	err := c.Call(context.Background(), "task.write_stdin", api.WriteStdinParams{TaskID: backgroundTask, ClientMsgID: "w2", Data: "x"}, nil)
+	err := c.Call(context.Background(), "task.writeStdin", api.WriteStdinParams{TaskID: backgroundTask, ClientMsgID: "w2", Data: "x"}, nil)
 	taskRefused(t, err, api.CodeNotFound)
 	taskRefused(t, c.Call(context.Background(), "task.cancel", api.TaskRef{TaskID: backgroundTask}, nil), api.CodeNotFound)
 }
 
 func TestAClientReusingAWriteKeyIsTold(t *testing.T) {
 	c := taskDaemon(t, "cat")
-	if err := c.Call(context.Background(), "task.write_stdin", api.WriteStdinParams{TaskID: backgroundTask, ClientMsgID: "w", Data: "a\n"}, nil); err != nil {
+	if err := c.Call(context.Background(), "task.writeStdin", api.WriteStdinParams{TaskID: backgroundTask, ClientMsgID: "w", Data: "a\n"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	err := c.Call(context.Background(), "task.write_stdin", api.WriteStdinParams{TaskID: backgroundTask, ClientMsgID: "w", Data: "b\n"}, nil)
+	err := c.Call(context.Background(), "task.writeStdin", api.WriteStdinParams{TaskID: backgroundTask, ClientMsgID: "w", Data: "b\n"}, nil)
 	taskRefused(t, err, api.CodeClientMsgReuse)
 }
 

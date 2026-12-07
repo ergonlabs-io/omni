@@ -27,11 +27,11 @@ func TestGCRemovesCapturesPastTheirRetention(t *testing.T) {
 	}
 
 	d.clock.Store(time.Now().Add(6 * 24 * time.Hour).UnixMilli())
-	if got := nativeCall[api.GCResult](t, d.c, "sessions.gc", api.GCParams{}); got.Captures != 0 || len(got.Removed) != 0 {
+	if got := nativeCall[api.GCResult](t, d.c, "session.gc", api.GCParams{}); got.Captures != 0 || len(got.Removed) != 0 {
 		t.Fatalf("%+v", got)
 	}
 	d.clock.Store(time.Now().Add(8 * 24 * time.Hour).UnixMilli())
-	got := nativeCall[api.GCResult](t, d.c, "sessions.gc", api.GCParams{})
+	got := nativeCall[api.GCResult](t, d.c, "session.gc", api.GCParams{})
 	if got.Captures != 1 || got.CaptureRequests != 1 || len(got.Removed) != 0 {
 		t.Fatalf("%+v", got)
 	}

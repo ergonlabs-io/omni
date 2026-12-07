@@ -100,7 +100,7 @@ type ChannelMember struct {
 }
 
 // Channel members are subscriber identities, so they need the same grant as
-// subscriptions.list.
+// subscription.list.
 func (c *call) channelsList(p ListChannelsParams) (ListChannelsResult, error) {
 	if c.s.cfg.ProjectArtifacts == nil {
 		return ListChannelsResult{}, errors.New("project channels are unavailable")

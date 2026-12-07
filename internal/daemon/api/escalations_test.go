@@ -63,7 +63,7 @@ func TestLocalEscalationIsPersonNotification(t *testing.T) {
 	if got := nextEscalations(t, b).Added; !reflect.DeepEqual(first, got) {
 		t.Fatalf("second watcher: %+v", got)
 	}
-	if got := rpc[ListEscalationsResult](t, a, "escalations.list", Empty{}).Escalations; !reflect.DeepEqual(first, got) {
+	if got := rpc[ListEscalationsResult](t, a, "escalation.list", Empty{}).Escalations; !reflect.DeepEqual(first, got) {
 		t.Fatalf("list: %+v", got)
 	}
 	snapshot := watch(t, h.client("later"))
@@ -74,15 +74,15 @@ func TestLocalEscalationIsPersonNotification(t *testing.T) {
 		t.Fatal("escalation reached a session")
 	}
 	observer := h.client("observer")
-	refused(t, observer, "escalations.dismiss", DismissEscalationParams{ID: first[0].ID}, CodeNotPermitted)
-	if got := rpc[ListEscalationsResult](t, observer, "escalations.list", Empty{}); len(got.Escalations) != 1 {
+	refused(t, observer, "escalation.dismiss", DismissEscalationParams{ID: first[0].ID}, CodeNotPermitted)
+	if got := rpc[ListEscalationsResult](t, observer, "escalation.list", Empty{}); len(got.Escalations) != 1 {
 		t.Fatal("ungranted dismissal changed notifications")
 	}
 	// Retries, including a retry after dismissal, cannot recreate an item.
 	if _, err := child.Mail.Post(context.Background(), "person", env); err != nil {
 		t.Fatal(err)
 	}
-	rpc[Empty](t, a, "escalations.dismiss", DismissEscalationParams{ID: first[0].ID})
+	rpc[Empty](t, a, "escalation.dismiss", DismissEscalationParams{ID: first[0].ID})
 	if got := nextEscalations(t, a); len(got.Added) != 0 || !slices.Equal(got.Removed, []string{first[0].ID}) {
 		t.Fatalf("dismiss did not reach watcher: %+v", got)
 	}
@@ -92,7 +92,7 @@ func TestLocalEscalationIsPersonNotification(t *testing.T) {
 	if _, err := child.Mail.Post(context.Background(), "person", env); err != nil {
 		t.Fatal(err)
 	}
-	if got := rpc[ListEscalationsResult](t, a, "escalations.list", Empty{}).Escalations; len(got) != 0 {
+	if got := rpc[ListEscalationsResult](t, a, "escalation.list", Empty{}).Escalations; len(got) != 0 {
 		t.Fatalf("retry resurrected: %+v", got)
 	}
 }
@@ -221,7 +221,7 @@ func TestEscalationExpiryReachesWatchAndList(t *testing.T) {
 	if got := nextEscalations(t, c); !slices.Equal(got.Removed, []string{item.ID}) {
 		t.Fatalf("watch retained expired item: %+v", got)
 	}
-	if len(rpc[ListEscalationsResult](t, c, "escalations.list", Empty{}).Escalations) != 0 {
+	if len(rpc[ListEscalationsResult](t, c, "escalation.list", Empty{}).Escalations) != 0 {
 		t.Fatal("list retained expired item")
 	}
 }
@@ -263,7 +263,7 @@ func TestInboundEscalationChecksPolicyAndSanitizes(t *testing.T) {
 	if _, err := h.srv.TakeRemote(context.Background(), RemoteInbound{Peer: "allowed", PeerKey: "key-allowed", Body: body}); err != nil {
 		t.Fatal(err)
 	}
-	items := rpc[ListEscalationsResult](t, h.client("owner"), "escalations.list", Empty{}).Escalations
+	items := rpc[ListEscalationsResult](t, h.client("owner"), "escalation.list", Empty{}).Escalations
 	if len(items) != 1 || items[0].Text != "Please choose" || items[0].From != "allowed/sender" {
 		t.Fatalf("items: %+v", items)
 	}
@@ -355,7 +355,7 @@ func TestRemoteClientsGetNoEscalations(t *testing.T) {
 		t.Fatalf("hello: %s", got["error"])
 	}
 	var rpcErr Error
-	if listed := f.request(t, "escalations.list", Empty{}); json.Unmarshal(listed["error"], &rpcErr) != nil || rpcErr.Data.Code != CodeNotPermitted {
+	if listed := f.request(t, "escalation.list", Empty{}); json.Unmarshal(listed["error"], &rpcErr) != nil || rpcErr.Data.Code != CodeNotPermitted {
 		t.Fatalf("list: %s", listed)
 	}
 	watched := f.request(t, "daemon.watch", Empty{})
@@ -364,19 +364,19 @@ func TestRemoteClientsGetNoEscalations(t *testing.T) {
 		t.Fatalf("watch: %s %v", watched, err)
 	}
 	owner := h.client("owner")
-	list := rpc[ListEscalationsResult](t, owner, "escalations.list", Empty{})
+	list := rpc[ListEscalationsResult](t, owner, "escalation.list", Empty{})
 	if len(list.Escalations) != 1 {
 		t.Fatalf("%+v", list)
 	}
-	denied := f.request(t, "escalations.dismiss", DismissEscalationParams{ID: list.Escalations[0].ID})
+	denied := f.request(t, "escalation.dismiss", DismissEscalationParams{ID: list.Escalations[0].ID})
 	if err := json.Unmarshal(denied["error"], &rpcErr); err != nil || rpcErr.Data.Code != CodeNotPermitted {
 		t.Fatalf("dismiss: %s %v", denied, err)
 	}
 	if slices.Contains(RemoteGrantable, grantEscalationDismiss) {
 		t.Fatal("remote device can grant itself dismissal")
 	}
-	rpc[Empty](t, owner, "escalations.dismiss", DismissEscalationParams{ID: list.Escalations[0].ID})
-	if got := rpc[ListEscalationsResult](t, owner, "escalations.list", Empty{}); len(got.Escalations) != 0 {
+	rpc[Empty](t, owner, "escalation.dismiss", DismissEscalationParams{ID: list.Escalations[0].ID})
+	if got := rpc[ListEscalationsResult](t, owner, "escalation.list", Empty{}); len(got.Escalations) != 0 {
 		t.Fatalf("dismiss: %+v", got)
 	}
 }
@@ -394,7 +394,7 @@ func TestEscalationCarriesItsSendersTaint(t *testing.T) {
 		t.Fatal(err)
 	}
 	tainted := map[string]bool{}
-	for _, e := range rpc[ListEscalationsResult](t, c, "escalations.list", Empty{}).Escalations {
+	for _, e := range rpc[ListEscalationsResult](t, c, "escalation.list", Empty{}).Escalations {
 		tainted[e.MessageID] = e.Tainted
 	}
 	if !reflect.DeepEqual(tainted, map[string]bool{"clean": false, "dirty": true}) {
@@ -441,7 +441,7 @@ func TestRemoteSenderPastItsShareIsRefusedNotRetried(t *testing.T) {
 	if _, err := h.srv.TakeRemote(ctx, RemoteInbound{Peer: "quiet", PeerKey: "key-quiet", Body: remoteEscalation(t, "0", false)}); err != nil {
 		t.Fatalf("another device: %v", err)
 	}
-	for _, e := range rpc[ListEscalationsResult](t, h.client("owner"), "escalations.list", Empty{}).Escalations {
+	for _, e := range rpc[ListEscalationsResult](t, h.client("owner"), "escalation.list", Empty{}).Escalations {
 		if !e.Tainted {
 			t.Fatalf("a paired device's escalation is clean: %+v", e)
 		}

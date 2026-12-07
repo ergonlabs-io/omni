@@ -98,7 +98,7 @@ func runGC(args []string) int {
 	}
 	defer d.close()
 	var raw json.RawMessage
-	if err := d.call(ctx, "sessions.gc", api.GCParams{OlderThanDays: days, DryRun: !yes}, &raw); err != nil {
+	if err := d.call(ctx, "session.gc", api.GCParams{OlderThanDays: days, DryRun: !yes}, &raw); err != nil {
 		return report(err)
 	}
 	if asJSON {

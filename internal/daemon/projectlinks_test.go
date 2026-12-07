@@ -833,7 +833,7 @@ func TestNoLinkedMessageNamesAProject(t *testing.T) {
 		t.Fatalf("escalate: %s %s", call.Status, call.RawOutput)
 	}
 	waitUntil(t, "the escalation", nativeTimeout, func() bool {
-		return len(nativeCall[api.ListEscalationsResult](t, p.back.c, "escalations.list", api.Empty{}).Escalations) == 1
+		return len(nativeCall[api.ListEscalationsResult](t, p.back.c, "escalation.list", api.Empty{}).Escalations) == 1
 	})
 
 	secret := []string{p.frontDir, p.backDir, string(p.frontPrj), string(p.backPrj), "zebra-front-secret", "yak-back-secret", p.fd.home, p.bd.home}

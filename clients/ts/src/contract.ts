@@ -19,6 +19,10 @@ export async function runContract(transport: Transport, path: string): Promise<v
   const client = await OmniClient.connect(transport, { client: { name: 'contract', version: '0' } })
   try {
     if (client.hello.protocol !== PROTOCOL_VERSION) fail(`protocol ${client.hello.protocol}`)
+    const served = await client.call('daemon.methods', {})
+    if (!(served.methods ?? []).some((m) => m.name === 'session.create' && m.allowed && m.stability === 'stable')) {
+      fail('daemon.methods left out session.create')
+    }
 
     const status = await client.call('daemon.status', {})
     if (typeof status.ready !== 'boolean' || !status.sandbox.state) fail('daemon.status said nothing')

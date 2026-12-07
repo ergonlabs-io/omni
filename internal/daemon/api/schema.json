@@ -3617,6 +3617,16 @@
             }
           ]
         },
+        "range": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProtocolRange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "reasonCode": {
           "anyOf": [
             {
@@ -3644,6 +3654,16 @@
                 "type": "integer"
               },
               "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "update": {
+          "anyOf": [
+            {
+              "type": "string"
             },
             {
               "type": "null"
@@ -5051,10 +5071,14 @@
         },
         "protocol": {
           "type": "integer"
+        },
+        "protocols": {
+          "$ref": "#/$defs/ProtocolRange"
         }
       },
       "required": [
         "protocol",
+        "protocols",
         "daemon",
         "capabilities",
         "grants"
@@ -7016,6 +7040,46 @@
       },
       "required": [
         "source"
+      ],
+      "type": "object"
+    },
+    "MethodInfo": {
+      "properties": {
+        "allowed": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "stability": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "stability",
+        "allowed"
+      ],
+      "type": "object"
+    },
+    "MethodsResult": {
+      "properties": {
+        "methods": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/MethodInfo"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "methods"
       ],
       "type": "object"
     },
@@ -9140,6 +9204,21 @@
         "wanted",
         "kept",
         "by"
+      ],
+      "type": "object"
+    },
+    "ProtocolRange": {
+      "properties": {
+        "newest": {
+          "type": "integer"
+        },
+        "oldest": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "oldest",
+        "newest"
       ],
       "type": "object"
     },
@@ -14146,12 +14225,16 @@
         "protocol": {
           "type": "integer"
         },
+        "protocols": {
+          "$ref": "#/$defs/ProtocolRange"
+        },
         "version": {
           "type": "string"
         }
       },
       "required": [
         "protocol",
+        "protocols",
         "version"
       ],
       "type": "object"
@@ -14779,14 +14862,15 @@
       },
       "x-grant": "gateway.manage"
     },
-    "channels.list": {
+    "channel.list": {
       "params": {
         "$ref": "#/$defs/ListChannelsParams"
       },
       "result": {
         "$ref": "#/$defs/ListChannelsResult"
       },
-      "x-grant": "daemon.configure"
+      "x-grant": "daemon.configure",
+      "x-stability": "experimental"
     },
     "client.register": {
       "params": {
@@ -14795,7 +14879,8 @@
       "result": {
         "$ref": "#/$defs/RegisterClientResult"
       },
-      "x-grant": "daemon.configure"
+      "x-grant": "daemon.configure",
+      "x-stability": "experimental"
     },
     "client.revoke": {
       "params": {
@@ -14804,7 +14889,8 @@
       "result": {
         "$ref": "#/$defs/Empty"
       },
-      "x-grant": "daemon.configure"
+      "x-grant": "daemon.configure",
+      "x-stability": "experimental"
     },
     "daemon.hello": {
       "params": {
@@ -14813,6 +14899,15 @@
       "result": {
         "$ref": "#/$defs/HelloResult"
       }
+    },
+    "daemon.methods": {
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/MethodsResult"
+      },
+      "x-grant": "session.observe"
     },
     "daemon.setModel": {
       "params": {
@@ -14894,16 +14989,16 @@
       },
       "x-grant": "document.password"
     },
-    "escalations.dismiss": {
+    "escalation.dismiss": {
       "params": {
         "$ref": "#/$defs/DismissEscalationParams"
       },
       "result": {
         "$ref": "#/$defs/Empty"
       },
-      "x-grant": "escalations.dismiss"
+      "x-grant": "escalation.dismiss"
     },
-    "escalations.list": {
+    "escalation.list": {
       "params": {
         "$ref": "#/$defs/Empty"
       },
@@ -15207,7 +15302,8 @@
       "result": {
         "$ref": "#/$defs/PeerLinkResult"
       },
-      "x-grant": "daemon.configure"
+      "x-grant": "daemon.configure",
+      "x-stability": "experimental"
     },
     "peer.linkOffer": {
       "params": {
@@ -15216,7 +15312,8 @@
       "result": {
         "$ref": "#/$defs/PeerLinkResult"
       },
-      "x-grant": "daemon.configure"
+      "x-grant": "daemon.configure",
+      "x-stability": "experimental"
     },
     "peer.linkRevoke": {
       "params": {
@@ -15225,7 +15322,8 @@
       "result": {
         "$ref": "#/$defs/PeerLinkResult"
       },
-      "x-grant": "daemon.configure"
+      "x-grant": "daemon.configure",
+      "x-stability": "experimental"
     },
     "peer.links": {
       "params": {
@@ -15234,7 +15332,8 @@
       "result": {
         "$ref": "#/$defs/PeerLinksResult"
       },
-      "x-grant": "daemon.configure"
+      "x-grant": "daemon.configure",
+      "x-stability": "experimental"
     },
     "peer.vouch": {
       "params": {
@@ -15243,7 +15342,8 @@
       "result": {
         "$ref": "#/$defs/PeerVouchResult"
       },
-      "x-grant": "daemon.configure"
+      "x-grant": "daemon.configure",
+      "x-stability": "experimental"
     },
     "project.clearBrowser": {
       "params": {
@@ -15360,7 +15460,8 @@
       "result": {
         "$ref": "#/$defs/RemoteConnectResult"
       },
-      "x-grant": "remote.connect"
+      "x-grant": "remote.connect",
+      "x-stability": "experimental"
     },
     "schedule.create": {
       "params": {
@@ -15449,6 +15550,15 @@
       },
       "result": {
         "$ref": "#/$defs/ForkResult"
+      },
+      "x-grant": "session.manage"
+    },
+    "session.gc": {
+      "params": {
+        "$ref": "#/$defs/GCParams"
+      },
+      "result": {
+        "$ref": "#/$defs/GCResult"
       },
       "x-grant": "session.manage"
     },
@@ -15585,7 +15695,8 @@
       "result": {
         "$ref": "#/$defs/SeqResult"
       },
-      "x-grant": "daemon.configure"
+      "x-grant": "daemon.configure",
+      "x-stability": "experimental"
     },
     "session.stop": {
       "params": {
@@ -15632,15 +15743,6 @@
       },
       "x-grant": "session.observe"
     },
-    "sessions.gc": {
-      "params": {
-        "$ref": "#/$defs/GCParams"
-      },
-      "result": {
-        "$ref": "#/$defs/GCResult"
-      },
-      "x-grant": "session.manage"
-    },
     "skill.accept": {
       "params": {
         "$ref": "#/$defs/SkillMutation"
@@ -15648,7 +15750,8 @@
       "result": {
         "$ref": "#/$defs/Empty"
       },
-      "x-grant": "skill.record"
+      "x-grant": "skill.record",
+      "x-stability": "experimental"
     },
     "skill.archive": {
       "params": {
@@ -15657,7 +15760,8 @@
       "result": {
         "$ref": "#/$defs/Empty"
       },
-      "x-grant": "skill.record"
+      "x-grant": "skill.record",
+      "x-stability": "experimental"
     },
     "skill.generate": {
       "params": {
@@ -15666,7 +15770,8 @@
       "result": {
         "$ref": "#/$defs/SkillGenerateResult"
       },
-      "x-grant": "skill.record"
+      "x-grant": "skill.record",
+      "x-stability": "experimental"
     },
     "skill.generate.prepare": {
       "params": {
@@ -15675,7 +15780,8 @@
       "result": {
         "$ref": "#/$defs/SkillGeneratePrep"
       },
-      "x-grant": "skill.record"
+      "x-grant": "skill.record",
+      "x-stability": "experimental"
     },
     "skill.list": {
       "params": {
@@ -15684,7 +15790,8 @@
       "result": {
         "$ref": "#/$defs/SkillListResult"
       },
-      "x-grant": "skill.record"
+      "x-grant": "skill.record",
+      "x-stability": "experimental"
     },
     "skill.purge": {
       "params": {
@@ -15693,7 +15800,8 @@
       "result": {
         "$ref": "#/$defs/Empty"
       },
-      "x-grant": "skill.record"
+      "x-grant": "skill.record",
+      "x-stability": "experimental"
     },
     "skill.record.control": {
       "params": {
@@ -15702,7 +15810,8 @@
       "result": {
         "$ref": "#/$defs/SkillRecordStatus"
       },
-      "x-grant": "skill.record"
+      "x-grant": "skill.record",
+      "x-stability": "experimental"
     },
     "skill.record.start": {
       "params": {
@@ -15711,7 +15820,8 @@
       "result": {
         "$ref": "#/$defs/SkillRecordStatus"
       },
-      "x-grant": "skill.record"
+      "x-grant": "skill.record",
+      "x-stability": "experimental"
     },
     "skill.record.stop": {
       "params": {
@@ -15720,7 +15830,8 @@
       "result": {
         "$ref": "#/$defs/SkillRecordSummary"
       },
-      "x-grant": "skill.record"
+      "x-grant": "skill.record",
+      "x-stability": "experimental"
     },
     "skill.reject": {
       "params": {
@@ -15729,7 +15840,8 @@
       "result": {
         "$ref": "#/$defs/Empty"
       },
-      "x-grant": "skill.record"
+      "x-grant": "skill.record",
+      "x-stability": "experimental"
     },
     "skill.result": {
       "params": {
@@ -15738,7 +15850,8 @@
       "result": {
         "$ref": "#/$defs/SkillResult"
       },
-      "x-grant": "skill.record"
+      "x-grant": "skill.record",
+      "x-stability": "experimental"
     },
     "skill.review": {
       "params": {
@@ -15747,7 +15860,8 @@
       "result": {
         "$ref": "#/$defs/View"
       },
-      "x-grant": "skill.record"
+      "x-grant": "skill.record",
+      "x-stability": "experimental"
     },
     "skill.rollback": {
       "params": {
@@ -15756,7 +15870,8 @@
       "result": {
         "$ref": "#/$defs/Empty"
       },
-      "x-grant": "skill.record"
+      "x-grant": "skill.record",
+      "x-stability": "experimental"
     },
     "skill.run": {
       "params": {
@@ -15765,7 +15880,8 @@
       "result": {
         "$ref": "#/$defs/SkillRunResult"
       },
-      "x-grant": "skill.record"
+      "x-grant": "skill.record",
+      "x-stability": "experimental"
     },
     "skill.scrub.prepare": {
       "params": {
@@ -15774,7 +15890,8 @@
       "result": {
         "$ref": "#/$defs/SkillScrubPrep"
       },
-      "x-grant": "skill.record"
+      "x-grant": "skill.record",
+      "x-stability": "experimental"
     },
     "skill.show": {
       "params": {
@@ -15783,7 +15900,8 @@
       "result": {
         "$ref": "#/$defs/View"
       },
-      "x-grant": "skill.record"
+      "x-grant": "skill.record",
+      "x-stability": "experimental"
     },
     "skill.trial.confirm": {
       "params": {
@@ -15792,7 +15910,8 @@
       "result": {
         "$ref": "#/$defs/Empty"
       },
-      "x-grant": "skill.record"
+      "x-grant": "skill.record",
+      "x-stability": "experimental"
     },
     "skill.try": {
       "params": {
@@ -15801,16 +15920,18 @@
       "result": {
         "$ref": "#/$defs/SkillRunResult"
       },
-      "x-grant": "skill.record"
+      "x-grant": "skill.record",
+      "x-stability": "experimental"
     },
-    "subscriptions.list": {
+    "subscription.list": {
       "params": {
         "$ref": "#/$defs/ListSubscriptionsParams"
       },
       "result": {
         "$ref": "#/$defs/ListSubscriptionsResult"
       },
-      "x-grant": "daemon.configure"
+      "x-grant": "daemon.configure",
+      "x-stability": "experimental"
     },
     "task.cancel": {
       "params": {
@@ -15839,7 +15960,7 @@
       },
       "x-grant": "session.observe"
     },
-    "task.read_output": {
+    "task.readOutput": {
       "params": {
         "$ref": "#/$defs/ReadOutputParams"
       },
@@ -15848,7 +15969,7 @@
       },
       "x-grant": "task.manage"
     },
-    "task.write_stdin": {
+    "task.writeStdin": {
       "params": {
         "$ref": "#/$defs/WriteStdinParams"
       },
@@ -15897,7 +16018,8 @@
     "remote.closed": {
       "params": {
         "$ref": "#/$defs/RemoteClosedParams"
-      }
+      },
+      "x-stability": "experimental"
     },
     "session.delta": {
       "params": {
@@ -15920,5 +16042,6 @@
       }
     }
   },
-  "x-protocol-version": 0
+  "x-oldest-protocol": 1,
+  "x-protocol-version": 1
 }

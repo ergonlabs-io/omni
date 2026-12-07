@@ -233,7 +233,7 @@ func TestARestartLosesATaskAndKeepsItsOutput(t *testing.T) {
 
 	next := startServer(t, home, upstream.URL, anthropicOnly)
 	waitTask(t, next.client, event.TaskLost)
-	output := nativeCall[api.ReadOutputResult](t, next.client, "task.read_output", api.ReadOutputParams{TaskID: backgroundTask})
+	output := nativeCall[api.ReadOutputResult](t, next.client, "task.readOutput", api.ReadOutputParams{TaskID: backgroundTask})
 	if output.Data != "before the restart\n" {
 		t.Fatalf("%+v", output)
 	}

@@ -222,7 +222,7 @@ func sendRaw(t *testing.T, h *harness, id event.SessionID, text string) response
 	t.Helper()
 	ws := raw(t, h, localOrigin)
 	defer ws.Close()
-	exchange(t, ws, `{"jsonrpc":"2.0","id":1,"method":"daemon.hello","params":{"protocol":0,"client":{"name":"desktop"}}}`)
+	exchange(t, ws, `{"jsonrpc":"2.0","id":1,"method":"daemon.hello","params":{"protocol":1,"client":{"name":"desktop"}}}`)
 	frame := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"session.submit","params":{"sessionId":%q,"clientMsgId":"big","input":"%s"}}`, id, text)
 	return exchange(t, ws, frame)
 }

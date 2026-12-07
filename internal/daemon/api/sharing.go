@@ -125,7 +125,7 @@ func (c *conn) sharingAuthorize(m method, raw json.RawMessage) error {
 	switch m.name {
 	case "approval.authenticate":
 		return c.noToken() // said in words, as a person at the other device must go to a terminal here
-	case "session.list", "daemon.watch", "daemon.unwatch", "session.unsubscribe", "session.resolve":
+	case "session.list", "daemon.watch", "daemon.unwatch", "session.unsubscribe", "session.resolve", "daemon.methods":
 		// session.resolve answers only for a session this client may see
 		// (sessionResolve), the same way for one it may not as for none.
 		if m.grant != grantObserve {

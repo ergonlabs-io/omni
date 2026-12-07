@@ -27,17 +27,27 @@ const ref = (s) => s.$ref.replace('#/$defs/', '')
 const methods = Object.entries(schema['x-methods'])
   .map(([m, d]) => `  '${m}': { params: ${ref(d.params)}; result: ${ref(d.result)} }`)
   .join('\n')
+// Methods outside the 1.0 promise: they may change or go in a minor release.
+const experimental = Object.entries(schema['x-methods'])
+  .filter(([, d]) => d['x-stability'] === 'experimental')
+  .map(([m]) => `  '${m}',`)
+  .join('\n')
 const notes = Object.entries(schema['x-notifications'])
   .map(([m, d]) => `  '${m}': ${ref(d.params)}`)
   .join('\n')
 
 const out = `${types}
 export const PROTOCOL_VERSION = ${schema['x-protocol-version']}
+export const OLDEST_PROTOCOL = ${schema['x-oldest-protocol']}
 export const ITEM_VERSION = ${schema['x-item-version']}
 
 export interface Methods {
 ${methods}
 }
+
+export const EXPERIMENTAL_METHODS: ReadonlySet<keyof Methods> = new Set<keyof Methods>([
+${experimental}
+])
 
 export interface Notifications {
 ${notes}

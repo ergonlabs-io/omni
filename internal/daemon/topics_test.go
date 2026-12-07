@@ -96,7 +96,7 @@ func TestOrdersContractEditNotifiesSubscriberAndInvalidatesAnswer(t *testing.T) 
 			}
 			frontend := nativeCall[api.SessionResult](t, front.c, "session.create", api.CreateSessionParams{ClientMsgID: "frontend", Path: frontPath, Name: "frontend", Model: "claude-test", Input: &api.Input{Content: []event.Part{{Type: event.PartText, Text: "frontend-topic"}}}}).Session
 			front.waitFor(t, frontend.ID, func(entries []event.Entry) bool { return front.modelSaw(`expires_at`) })
-			listed := nativeCall[api.ListSubscriptionsResult](t, back.c, "subscriptions.list", api.ListSubscriptionsParams{ProjectID: backend.ProjectID})
+			listed := nativeCall[api.ListSubscriptionsResult](t, back.c, "subscription.list", api.ListSubscriptionsParams{ProjectID: backend.ProjectID})
 			if len(listed.Subscriptions) != 1 {
 				t.Fatalf("subscriptions: %+v", listed)
 			}

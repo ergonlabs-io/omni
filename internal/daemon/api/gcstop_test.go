@@ -35,7 +35,7 @@ func TestTheSessionGCStopsWithItsContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	store.stop = cancel
-	c := &call{ctx: ctx, s: h.srv, method: "sessions.gc"}
+	c := &call{ctx: ctx, s: h.srv, method: "session.gc"}
 	if _, err := c.sessionsGC(GCParams{DryRun: true}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("got %v", err)
 	}

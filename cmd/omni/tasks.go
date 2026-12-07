@@ -273,7 +273,7 @@ func attachProcess(ctx context.Context, d *daemonConn, t event.Task, a *followAr
 	if a.from == nil {
 		// Reading one byte back from the end says where the end is.
 		var end api.ReadOutputResult
-		if err := d.call(ctx, "task.read_output", api.ReadOutputParams{TaskID: t.TaskID, Offset: -1, Limit: 1}, &end); err != nil {
+		if err := d.call(ctx, "task.readOutput", api.ReadOutputParams{TaskID: t.TaskID, Offset: -1, Limit: 1}, &end); err != nil {
 			return leave(err)
 		}
 		offset = end.NextOffset
@@ -298,7 +298,7 @@ func attachProcess(ctx context.Context, d *daemonConn, t event.Task, a *followAr
 		default:
 		}
 		var got api.ReadOutputResult
-		if err := d.call(ctx, "task.read_output", api.ReadOutputParams{TaskID: t.TaskID, Offset: offset}, &got); err != nil {
+		if err := d.call(ctx, "task.readOutput", api.ReadOutputParams{TaskID: t.TaskID, Offset: offset}, &got); err != nil {
 			return leave(err)
 		}
 		if got.Data != "" {
@@ -335,7 +335,7 @@ func attachProcess(ctx context.Context, d *daemonConn, t event.Task, a *followAr
 // sendLine gives a command a line. False means stop sending: the daemon refused, and
 // it would refuse the next too, so that is said once.
 func sendLine(ctx context.Context, d *daemonConn, id event.TaskID, line string) bool {
-	err := d.call(ctx, "task.write_stdin", api.WriteStdinParams{TaskID: id, ClientMsgID: rand.Text(), Data: line}, nil)
+	err := d.call(ctx, "task.writeStdin", api.WriteStdinParams{TaskID: id, ClientMsgID: rand.Text(), Data: line}, nil)
 	var refused *api.Error
 	switch {
 	case err == nil:

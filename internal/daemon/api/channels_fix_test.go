@@ -326,7 +326,7 @@ func TestChannelNotifyPendingAcrossARealRestart(t *testing.T) {
 	}
 	h.restart()
 	n.forget(producer.Meta.ID, member.Meta.ID)
-	listed := rpc[ListChannelsResult](t, h.client("person"), "channels.list", ListChannelsParams{ProjectID: producer.Meta.ProjectID})
+	listed := rpc[ListChannelsResult](t, h.client("person"), "channel.list", ListChannelsParams{ProjectID: producer.Meta.ProjectID})
 	if len(listed.Channels) != 1 || listed.Channels[0].Name != "web" {
 		t.Fatalf("channels after restart: %+v", listed)
 	}

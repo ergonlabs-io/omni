@@ -81,7 +81,7 @@ func TestLocalContractSubscriptionChangeNoticeAndStaleAnswer(t *testing.T) {
 	if err != nil || !a.Stale {
 		t.Fatalf("subscriber answer: %+v %v", a, err)
 	}
-	listed := rpc[ListSubscriptionsResult](t, h.client("person"), "subscriptions.list", ListSubscriptionsParams{ProjectID: producer.Meta.ProjectID})
+	listed := rpc[ListSubscriptionsResult](t, h.client("person"), "subscription.list", ListSubscriptionsParams{ProjectID: producer.Meta.ProjectID})
 	if len(listed.Subscriptions) != 1 || listed.Subscriptions[0].Subscriber != string(subscriber.Meta.ID) {
 		t.Fatalf("list: %+v", listed)
 	}
@@ -212,7 +212,7 @@ func TestRemoteTopicSubscriptionVersionOneAndIdentity(t *testing.T) {
 		t.Fatal("peer selected another subscriber")
 	}
 	h.srv.grantsFor = func(ClientInfo) []string { return []string{grantObserve} }
-	refused(t, h.client("paired-person"), "subscriptions.list", ListSubscriptionsParams{ProjectID: producer.Meta.ProjectID}, CodeNotPermitted)
+	refused(t, h.client("paired-person"), "subscription.list", ListSubscriptionsParams{ProjectID: producer.Meta.ProjectID}, CodeNotPermitted)
 }
 
 func TestSubscriptionRejectsUnreadablePathAndCancels(t *testing.T) {

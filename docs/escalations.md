@@ -50,15 +50,15 @@ remote mail. Its words may then be someone else's; `omni escalations` marks it.
 changes, as `daemon.session` does for sessions: `added` items, and the IDs in
 `removed` of items gone by dismissal, eviction or expiry. A watcher that falls
 behind gets `daemon.resync` and watches again for a new snapshot.
-`escalations.list` returns the current items. Both are available to attached
+`escalation.list` returns the current items. Both are available to attached
 clients with `session.observe`, including paired remote clients.
 
 **Who sees what.** A client with `session.observe` sees every escalation this
 daemon holds, whoever sent it: local sessions' text, topics and refs (which can be
 paths on this device), and every paired device's escalations, including text one
 paired device sent that another paired client can then read. Grant
-`session.observe` to a paired device only if its person may see all of that. `escalations.dismiss`
-takes `{ "id": "…" }`, is idempotent, and requires `escalations.dismiss`. That grant
+`session.observe` to a paired device only if its person may see all of that. `escalation.dismiss`
+takes `{ "id": "…" }`, is idempotent, and requires `escalation.dismiss`. That grant
 belongs to the local owner and is excluded from `RemoteGrantable`; observe-only
 paired clients cannot dismiss. API JSON uses camelCase and RFC 3339 timestamps.
 

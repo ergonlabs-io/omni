@@ -18,7 +18,7 @@ function fake() {
       const m = JSON.parse(frame) as Sent
       sent.push(m)
       if (m.method === 'daemon.hello') {
-        queueMicrotask(() => t.push({ id: m.id, result: { protocol: 0, grants: ['*'] } }))
+        queueMicrotask(() => t.push({ id: m.id, result: { protocol: 1, grants: ['*'] } }))
       }
     },
     push: (m) => t.onFrame?.(JSON.stringify({ jsonrpc: '2.0', ...(m as object) })),
