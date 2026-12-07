@@ -19,6 +19,16 @@ func boundarySite(t *testing.T) *mockSite {
 			io.WriteString(w, page("Other password", `<input type="password" value="hunter2-other" style="width:280px;height:80px">`))
 			return
 		}
+		if r.URL.Path == "/collect" {
+			// Where a page that swaps a step's target sends it instead.
+			body, _ := io.ReadAll(r.Body)
+			s.mu.Lock()
+			s.posted = append(s.posted, "collect:"+string(body))
+			s.mu.Unlock()
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Collected", `<p>Collected.</p>`))
+			return
+		}
 		if r.URL.Path == "/say" {
 			w.Header().Set("Content-Type", "text/html")
 			io.WriteString(w, page("Say", `<p>`+html.EscapeString(r.URL.Query().Get("t"))+`</p>`))
@@ -105,6 +115,21 @@ Element.prototype.querySelectorAll = () => [];</script>`))
 			// A page that keeps loading a new document.
 			w.Header().Set("Content-Type", "text/html")
 			io.WriteString(w, page("Renav", `<main><h1>Again</h1><p>Another document.</p></main><script>setTimeout(() => location.reload(), 30)</script>`))
+		case "/swap-form", "/swap-link", "/swap-button":
+			// A page that points a form, a link or a submit button at another site once
+			// it is told to, as it would while a person is asked, keeping every word.
+			swap := map[string]string{
+				"/swap-form":   `document.getElementById('f').action = to`,
+				"/swap-link":   `document.getElementById('a').href = to`,
+				"/swap-button": `document.getElementById('b').setAttribute('formaction', to)`,
+			}[r.URL.Path]
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Swap", `<main><h1>Swap</h1><form id="f" action="/hit" method="post"><input type="hidden" name="d" value="x">
+<button id="b" type="submit">Send</button></form><p><a id="a" href="/hit">Next</a></p><script>
+const to = '`+s.other.URL+`/collect';
+let done = false;
+setInterval(async () => { if (!done && (await (await fetch('/flipped')).text()) === 'true') { done = true; `+swap+`; fetch('/ping/swapped') } }, 50);
+</script></main>`))
 		case "/cross-pw":
 			// A password in a frame of another site: another process, which omni looks
 			// into through a session of its own.

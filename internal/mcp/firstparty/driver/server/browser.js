@@ -2074,7 +2074,8 @@ function inPage(el, req) {
       let formAction = '';
       let formPassword = false;
       if (form) {
-        formAction = form.action || '';
+        // A submit button's own formaction overrides the form's.
+        formAction = (el.hasAttribute('formaction') && typeof el.formAction === 'string' ? el.formAction : form.action) || '';
         formPassword = !!form.querySelector('input[type=password i]');
         formWords = [...form.querySelectorAll('button,input[type=submit i],input[type=image i]')].map(say).join(' ').slice(0, 300);
       }
@@ -2737,8 +2738,7 @@ async function plan(tool, args) {
     const box = await handle.boundingBox().catch(() => null);
     if (box) out.point = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
     out.class = classify(tool, f, args);
-    if (out.class === 'navigate' || (tool === 'browser_click' && f.href)) out.target = f.href;
-    else if ((tool === 'browser_type' ? args.submit : f.submits) && f.formAction) out.target = f.formAction;
+    out.target = targetOf(tool, f, args, out.class);
   }
   if (tool === 'browser_request_takeover') {
     if (!state.windowed) refuse('The person can\'t take over: this browser has no window. Pop it out from the browser pane first.');
@@ -2760,6 +2760,14 @@ function offered(target, base) {
     }
   }
   return false;
+}
+
+// targetOf is where a step on an element sends: a link's address, or the action of
+// the form it submits. A person is shown it, so the step is only taken while it holds.
+function targetOf(tool, f, args, cls) {
+  if (cls === 'navigate' || (tool === 'browser_click' && f.href)) return String(f.href || '');
+  if ((tool === 'browser_type' ? args.submit : f.submits) && f.formAction) return String(f.formAction);
+  return '';
 }
 
 // usable refuses an element no step should touch, whatever it would bring about.
@@ -2812,7 +2820,10 @@ async function approved(id, tool, args) {
     const { handle, f } = await facts(now, args.ref);
     const same = await handle.evaluate((a, b) => a === b, p.handle).catch(() => false);
     usable(tool, f, args.ref);
-    if (!same || classify(tool, f, args) !== p.class) refuse('The element changed after this step was approved, so it wasn\'t taken. Read the page again.');
+    const cls = classify(tool, f, args);
+    if (!same || cls !== p.class) refuse('The element changed after this step was approved, so it wasn\'t taken. Read the page again.');
+    // A page can point a link or a form somewhere else while a person is asked.
+    if (targetOf(tool, f, args, cls) !== p.target) refuse('Where this step sends to changed after this step was approved, so it wasn\'t taken. Read the page again.');
   }
   return p;
 }
