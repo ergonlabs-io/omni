@@ -198,7 +198,7 @@ func TestABashDocEditOfADocumentChangedSinceThePreviewIsRefused(t *testing.T) {
 		t.Fatalf("served %d, committed %d", served, committed)
 	}
 	got := finalCall(t, b.entries(), "c1")
-	if !strings.Contains(string(got.RawOutput), "has changed since this edit was shown") || !strings.Contains(string(got.RawOutput), `"exitCode":1`) {
+	if !strings.Contains(string(got.RawOutput), "has changed since this edit was shown") || !strings.Contains(string(got.RawOutput), `"exitCode":2`) {
 		t.Fatalf("%+v %s", got, got.RawOutput)
 	}
 }
