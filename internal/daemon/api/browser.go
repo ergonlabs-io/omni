@@ -189,6 +189,9 @@ type BrowserState struct {
 	// PopOutRefusal is why popOut can't show a window here, in a sentence, for
 	// example over SSH. Empty when it can.
 	PopOutRefusal string `json:"popOutRefusal,omitempty"`
+	// TakeoverRefusal is why browser.takeover would be refused, in a sentence: a
+	// browser that keeps no sign-ins can't be taken over. Empty when it can.
+	TakeoverRefusal string `json:"takeoverRefusal,omitempty"`
 	// Width and Height are the viewport, which frames and input are in.
 	Width  int          `json:"width"`
 	Height int          `json:"height"`
@@ -558,9 +561,9 @@ func (c *call) browserTakeover(p BrowserRef) (BrowserState, error) {
 	if err != nil {
 		return BrowserState{}, err
 	}
-	if err := v.SignIns(); err != nil {
+	if why := takeoverRefusal(v); why != "" {
 		v.Close()
-		return BrowserState{}, fail(rpcServerError, CodeBrowserRefused, "You can't take this browser over, as it keeps no sign-ins. %s", err.Error())
+		return BrowserState{}, fail(rpcServerError, CodeBrowserRefused, "%s", why)
 	}
 	panes := c.s.panes()
 	panes.mu.Lock()
@@ -889,6 +892,14 @@ func readLine(br *bufio.Reader, limit int) ([]byte, error) {
 	}
 }
 
+// takeoverRefusal is why a person can't take v over, or "" if they can.
+func takeoverRefusal(v BrowserView) string {
+	if err := v.SignIns(); err != nil {
+		return "You can't take this browser over, as it keeps no sign-ins. " + err.Error()
+	}
+	return ""
+}
+
 // browserState is what a pane shows, for the client on c.
 func (s *Server) browserState(ctx context.Context, meta event.SessionMeta, v BrowserView, c *conn, tabs *serverTabs) BrowserState {
 	out := BrowserState{SessionID: meta.ID, Tabs: []BrowserTab{}, Takeover: TakeoverNone, DevServers: []DevServer{}}
@@ -896,6 +907,7 @@ func (s *Server) browserState(ctx context.Context, meta event.SessionMeta, v Bro
 		out.Status, out.Text = BrowserRefused, sentenceOf(err)
 		return out
 	}
+	out.TakeoverRefusal = takeoverRefusal(v)
 	st := v.Status()
 	switch {
 	case st.Starting:

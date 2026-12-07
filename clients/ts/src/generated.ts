@@ -700,6 +700,7 @@ status: string
 step?: (BrowserStep | null)
 tabs: (BrowserTab[] | null)
 takeover: string
+takeoverRefusal?: (string | null)
 text?: (string | null)
 width: number
 }

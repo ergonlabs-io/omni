@@ -402,7 +402,10 @@ func TestATakeoverIsRefusedWhileTheBrowserKeepsNoSignIns(t *testing.T) {
 	c := h.client("desktop")
 	s := h.session(c, "m1")
 	f.noSignIns = errors.New("omni can't offer the browser on websites you're signed in to yet")
-	rpc[BrowserState](t, c, "browser.open", BrowserOpenParams{SessionID: s.ID})
+	st := rpc[BrowserState](t, c, "browser.open", BrowserOpenParams{SessionID: s.ID})
+	if !strings.Contains(st.TakeoverRefusal, "keeps no sign-ins") {
+		t.Errorf("the pane wasn't told: %q", st.TakeoverRefusal)
+	}
 	e := refused(t, c, "browser.takeover", BrowserRef{SessionID: s.ID}, CodeBrowserRefused)
 	if !strings.Contains(e.Message, "keeps no sign-ins") || !strings.Contains(e.Message, "signed in to yet") {
 		t.Errorf("refused with %q", e.Message)

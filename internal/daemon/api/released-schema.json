@@ -1510,6 +1510,16 @@
         "takeover": {
           "type": "string"
         },
+        "takeoverRefusal": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "text": {
           "anyOf": [
             {
