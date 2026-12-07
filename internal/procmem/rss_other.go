@@ -2,5 +2,9 @@
 
 package procmem
 
-// GroupRSS is unknown here, and reads as nothing.
-func GroupRSS(pgid int) int64 { return 0 }
+import "errors"
+
+// GroupRSS reports unknown memory because this platform has no reader.
+func GroupRSS(pgid int) (int64, error) {
+	return 0, errors.New("process group memory is unavailable on this platform")
+}

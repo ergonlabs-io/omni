@@ -15,6 +15,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/documentengine"
+	"github.com/ergonlabs-io/omni/internal/procmem"
 	"github.com/ergonlabs-io/omni/internal/scratch"
 	"github.com/ergonlabs-io/omni/internal/tools"
 	"github.com/ergonlabs-io/omni/internal/tools/sandbox"
@@ -32,7 +33,7 @@ const (
 	// 2.5 s; a call is one document, opened once.
 	DefaultTimeout = 2 * time.Minute
 	// DefaultMaxRSS is how much memory a call's processes can hold together,
-	// counted as groupMemory does. DOC-01's engines peaked at about 550 MB on a 12-page render.
+	// including compressed pages and GPU allocations on macOS.
 	DefaultMaxRSS int64 = 1536 << 20
 	// DefaultHeapMiB is Node's own limit on its JavaScript heap, under MaxRSS so
 	// that Node stops itself first, with an error omni can name.
@@ -374,6 +375,7 @@ func (c *Client) exec(ctx context.Context, cmd tools.Command, body []byte, lim l
 	tick := time.NewTicker(sample)
 	defer tick.Stop()
 	var peak int64
+	failedReads := 0
 	for {
 		select {
 		case err := <-done:
@@ -397,7 +399,16 @@ func (c *Client) exec(ctx context.Context, cmd tools.Command, body []byte, lim l
 			// Not the resident set alone: macOS compresses memory under pressure,
 			// and compressed pages leave the resident set, so a worker could hold
 			// far past its cap and read under it. The footprint keeps them.
-			rss := memoryOf(pgid)
+			rss, err := memoryOf(pgid)
+			if err != nil {
+				failedReads++
+				if failedReads >= procmem.MaxReadFailures {
+					kill()
+					return nil, peak, errorf(Failed, "The document worker's memory could not be measured after %d consecutive attempts, so it was stopped: %v", failedReads, err)
+				}
+				continue
+			}
+			failedReads = 0
 			peak = max(peak, rss)
 			if rss > lim.maxRSS {
 				kill()

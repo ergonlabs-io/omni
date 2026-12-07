@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/procmem"
 	"github.com/ergonlabs-io/omni/internal/tools"
 	"github.com/ergonlabs-io/omni/internal/tools/sandbox"
 )
@@ -48,9 +49,8 @@ const (
 	// laptop's CPU.
 	ocrPageTimeout = 6 * time.Minute
 	// DefaultOCRMemory is the most memory the server's processes may hold, on
-	// the CPU or the GPU, counted as macOS charges it (see groupMemory). DOC-27
-	// measured 2.64 GB peak on CPU and 1.93 GB on Metal, against D80's budget of
-	// about 2.5 GB. It is the one number to reserve against a wider budget.
+	// the CPU or the GPU, including compressed pages on macOS. This is also
+	// the amount reserved against a wider budget.
 	DefaultOCRMemory int64 = 2816 << 20
 	// ocrSample is how often the server's memory is looked at.
 	ocrSample = 200 * time.Millisecond
@@ -361,6 +361,7 @@ func startLlama(cfg llamaConfig, release func()) (*llamaProc, error) {
 		close(exited)
 	}()
 	go func() {
+		failedReads := 0
 		tick := time.NewTicker(ocrSample)
 		defer tick.Stop()
 		for {
@@ -372,7 +373,16 @@ func startLlama(cfg llamaConfig, release func()) (*llamaProc, error) {
 				close(p.done)
 				return
 			case <-tick.C:
-				if held := groupMemory(p.pgid); held > maxMem {
+				held, err := memoryOf(p.pgid)
+				if err != nil {
+					failedReads++
+					if failedReads >= procmem.MaxReadFailures {
+						p.kill(fmt.Sprintf("%s's memory could not be measured after %d consecutive attempts, so it was stopped: %v", cfg.Model.Name, failedReads, err))
+					}
+					continue
+				}
+				failedReads = 0
+				if held > maxMem {
 					p.kill(fmt.Sprintf("%s needed more than %d MiB of memory, the most it may have, so it was stopped", cfg.Model.Name, maxMem>>20))
 				}
 			}

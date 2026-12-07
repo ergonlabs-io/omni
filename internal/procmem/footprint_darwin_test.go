@@ -1,4 +1,4 @@
-package docs
+package procmem
 
 import (
 	"os"
@@ -24,8 +24,8 @@ func TestFootprintCountsWhatAProcessHolds(t *testing.T) {
 	if footprint(-1) != 0 {
 		t.Error("a footprint for no process")
 	}
-	if g := groupMemory(syscall.Getpgrp()); g < after/2 {
-		t.Errorf("group %d, process %d", g, after)
+	if g, err := GroupMemory(syscall.Getpgrp()); err != nil || g < after/2 {
+		t.Errorf("group %d, process %d, error %v", g, after, err)
 	}
 	_ = held[len(held)-1]
 }

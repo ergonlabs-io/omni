@@ -519,7 +519,7 @@ func TestAScriptsMemoryIsReservedAndCapped(t *testing.T) {
 	if most.Load() != scriptrun.DefaultMaxRSS || held.Load() != 0 {
 		t.Errorf("reserved %d at most, and %d is still held", most.Load(), held.Load())
 	}
-	r.RSS = func(int) int64 { return scriptrun.DefaultMaxRSS + 1 }
+	r.Memory = func(int) (int64, error) { return scriptrun.DefaultMaxRSS + 1, nil }
 	out, res := s.script(`console.log('started'); await new Promise(() => {})`, 10000)
 	if !res.IsError || !strings.Contains(out, "needed more than 256 MiB of memory") {
 		t.Errorf("a runner over its cap: %s", out)

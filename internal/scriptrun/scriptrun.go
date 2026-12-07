@@ -85,8 +85,9 @@ type Runner struct {
 	Reserve func(ctx context.Context, n int64) (func(), error)
 	// MaxRSS caps the runner's process group. Zero is DefaultMaxRSS.
 	MaxRSS int64
-	// RSS measures a process group. Nil is procmem.GroupRSS. Tests replace it.
-	RSS func(pgid int) int64
+	// Memory measures a process group, including compressed pages on macOS.
+	// Nil uses procmem.GroupMemory. Tests replace it.
+	Memory func(pgid int) (int64, error)
 }
 
 // NodeRunner runs scripts on node, which should be the pinned Node runtime, under
@@ -377,12 +378,12 @@ func (r *Runner) Run(ctx context.Context, job Job) (*Outcome, error) {
 		}
 		defer release()
 	}
-	rss := r.RSS
-	if rss == nil {
-		rss = procmem.GroupRSS
+	memory := r.Memory
+	if memory == nil {
+		memory = memoryOf
 	}
 	out := &Outcome{}
-	stopped, err := run(ctx, confined, job, maxRSS, rss, out)
+	stopped, err := run(ctx, confined, job, maxRSS, memory, out)
 	if err != nil {
 		return nil, err
 	}
@@ -396,6 +397,9 @@ func (r *Runner) Run(ctx context.Context, job Job) (*Outcome, error) {
 	}
 	return out, nil
 }
+
+// memoryOf keeps the default reader testable without requiring memory pressure.
+var memoryOf = procmem.GroupMemory
 
 type stopReason int
 
@@ -460,7 +464,7 @@ func (c *clock) stop() {
 
 // run starts the runner, gives it the code, answers its steps, and kills it, and
 // everything it started, at the deadline or the memory cap.
-func run(ctx context.Context, confined tools.Command, job Job, maxRSS int64, rss func(int) int64, out *Outcome) (stopReason, error) {
+func run(ctx context.Context, confined tools.Command, job Job, maxRSS int64, memory func(int) (int64, error), out *Outcome) (stopReason, error) {
 	cmd := exec.Command(confined.Argv[0], confined.Argv[1:]...)
 	cmd.Env, cmd.Dir, cmd.ExtraFiles = confined.Env, confined.Dir, confined.ExtraFiles
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -539,6 +543,7 @@ func run(ctx context.Context, confined tools.Command, job Job, maxRSS int64, rss
 
 	clock := newClock(job.Limit)
 	defer clock.stop()
+	failedReads := 0
 	tick := time.NewTicker(sample)
 	defer tick.Stop()
 	for {
@@ -552,7 +557,17 @@ func run(ctx context.Context, confined tools.Command, job Job, maxRSS int64, rss
 		case <-ended:
 			return stopVanished, nil
 		case <-tick.C:
-			if rss(pgid) > maxRSS {
+			held, err := memory(pgid)
+			if err != nil {
+				failedReads++
+				if failedReads >= procmem.MaxReadFailures {
+					kill()
+					return 0, fmt.Errorf("the script's runner memory could not be measured after %d consecutive attempts, so it was stopped: %w", failedReads, err)
+				}
+				continue
+			}
+			failedReads = 0
+			if held > maxRSS {
 				kill()
 				return stopMemory, nil
 			}

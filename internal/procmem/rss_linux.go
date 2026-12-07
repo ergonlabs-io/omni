@@ -8,10 +8,10 @@ import (
 
 // GroupRSS adds up the resident memory of every process in a group, from
 // /proc. A process that goes meanwhile is skipped.
-func GroupRSS(pgid int) int64 {
+func GroupRSS(pgid int) (int64, error) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
-		return 0
+		return 0, err
 	}
 	page := int64(os.Getpagesize())
 	var total int64
@@ -39,5 +39,5 @@ func GroupRSS(pgid int) int64 {
 		rss, _ := strconv.ParseInt(string(f[21]), 10, 64)
 		total += rss * page
 	}
-	return total
+	return total, nil
 }

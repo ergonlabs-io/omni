@@ -2,9 +2,6 @@ package docs
 
 import "github.com/ergonlabs-io/omni/internal/procmem"
 
-// groupRSS adds up the resident memory of every process in a group.
-func groupRSS(pgid int) int64 { return procmem.GroupRSS(pgid) }
-
-// memoryOf is what a call's memory cap reads: groupMemory, never the resident set
-// alone (see where client.go samples it). A test holds it to that.
-var memoryOf = groupMemory
+// memoryOf includes compressed pages so memory pressure cannot hide allocations
+// from either the document worker's cap or the OCR server's cap.
+var memoryOf = procmem.GroupMemory
