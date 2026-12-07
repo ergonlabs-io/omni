@@ -172,6 +172,8 @@ func (r *runner) run(ctx context.Context) error {
 
 	cmd := exec.Command(r.spec.Path, r.spec.Args...)
 	cmd.Env, cmd.Dir = r.spec.Env, r.spec.Dir
+	// A group of its own, so that stopping it stops what it started as well.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -227,11 +229,11 @@ func (r *runner) run(ctx context.Context) error {
 				return
 			case <-time.After(stopGrace):
 			}
-			_ = cmd.Process.Signal(syscall.SIGTERM)
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 			select {
 			case <-exited:
 			case <-time.After(stopGrace):
-				_ = cmd.Process.Kill()
+				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 			}
 		}()
 	}
