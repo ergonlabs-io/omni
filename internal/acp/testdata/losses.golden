@@ -67,6 +67,7 @@ compaction.tokensBefore
 context_prefix (entire kind)
 context_prefix.cacheKey
 context_prefix.family
+context_prefix.images
 context_prefix.model
 context_prefix.params
 context_prefix.projectionVersion

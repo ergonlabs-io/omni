@@ -88,7 +88,7 @@ var layers = map[string]layer{
 	"internal/schedule":      layerServices,
 	"internal/tools":         layerServices,
 	"internal/procmem":       layerServices, // a process group's memory, for docs and scriptrun
-	"internal/scratch":       layerServices, // the daemon's private temp folders, and sweeping what a stopped one left
+	"internal/scratch":       layerCore,     // temp folders a stopped process left, removed by the next
 	"internal/scriptrun":     layerServices, // the runner for the script tools, which mcp drives
 
 	"internal/docs":       layerAgents, // stages the document engine from internal/mcp/firstparty
@@ -110,7 +110,7 @@ var layers = map[string]layer{
 	"internal/benchharness": layerRuntime,
 	"internal/bridge":       layerRuntime,
 	"internal/daemon":       layerRuntime,
-	"internal/pdfeval":      layerRuntime, // DOC-23: reads PDFs through the document service
+	"internal/pdfeval":      layerRuntime, // reads PDFs through the document service
 	"internal/testenv":      layerRuntime, // drives cmd/omni as processes, and imports none of it
 
 	"cmd/omni":            layerCommands,
