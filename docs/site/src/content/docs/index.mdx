@@ -1,25 +1,21 @@
 ---
 title: omni
-description: Run any coding agent CLI through a controlled interception proxy.
+description: Run coding agents on your own machine, and see what they do.
 template: splash
 ---
 
-`omni` launches a coding agent in a PTY with its API traffic redirected
-through a local proxy. That gives one interception point — recording, model
-routing, policy — that works the same across agents which share no code.
+`omni` is a local daemon and a command line for coding agents. It runs Claude
+Code and Codex on your own sign-in, with their model traffic going through a
+proxy on your machine, and native sessions of its own on your API key, with
+their commands in a sandbox. Every session is listed in one place, and the
+steps that need a person wait for one.
 
 ```sh
-omni claude          # launch Claude Code; record all LLM traffic
-omni codex           # same, for Codex
-omni --model-map claude-opus-5=claude-sonnet-5 claude
+omni claude          # Claude Code, through omni
+omni --record codex  # Codex, keeping what crossed the wire
+omni chat --new      # a native session in this directory
+omni approve         # what is waiting on you
 ```
-
-:::caution[Phase 0 — in progress]
-Recording and reconnaissance. The CLI, the configuration system, session
-recording, and the installer are implemented. Routing, the capability
-adapter, and all-traffic interception are designed but not yet wired in;
-every page that describes them says so at the top.
-:::
 
 - **[Getting started](getting-started/introduction/)**: what omni is, how to
   install it, and a [first session](getting-started/quickstart/) end to end.

@@ -2,89 +2,69 @@
 
 # omni
 
-### One interception point for every coding agent you run.
-
-**omni** launches coding-agent CLIs — [Claude Code](https://claude.com/claude-code),
-[Codex](https://openai.com/codex/) — in a pseudo-terminal with their LLM traffic
-redirected through a proxy on your own machine. That gives you a single place to
-record, inspect, and reroute every model call, across agents that share no
-code with each other.
+### Run coding agents on your own machine, and see what they do.
 
 [![CI](https://github.com/ergonlabs-io/omni/actions/workflows/ci.yml/badge.svg)](https://github.com/ergonlabs-io/omni/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Go](https://img.shields.io/github/go-mod/go-version/ergonlabs-io/omni)](go.mod)
-![Status: beta](https://img.shields.io/badge/status-phase%200%2B2%20%C2%B7%20beta-blue.svg)
 ![Platform: macOS and Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey.svg)
 
 </div>
 
+omni is a local daemon and a command line for coding agents. It runs two kinds of
+session:
+
+- **Wrapped sessions.** [Claude Code](https://claude.com/claude-code) or
+  [Codex](https://openai.com/codex/), on your own sign-in, in your terminal as
+  usual, with their model traffic going through a proxy on your machine.
+- **Native sessions.** omni's own agent loop, on your own Anthropic or OpenAI
+  API key or a gateway, running its commands in a sandbox.
+
 ```sh
-omni claude             # launch Claude Code through the proxy
-omni --record claude    # same, and keep a session recording
-omni --dry-run claude   # show what would happen; launch nothing
+omni claude             # Claude Code, through omni
+omni --record claude    # same, and keep what crossed the wire
+omni chat --new         # a native session in this directory
+omni sessions           # what is running, and what ran
 ```
 
-> [!NOTE]
-> **Recording and model routing work today.**
->
-> The CLI, the configuration system, Tier 1 interception, session recording,
-> and model routing are real and in daily use. Beyond the proxy, omni also
-> runs a background daemon (`omni serve`) that hosts wrapped Claude Code and
-> Codex sessions and native agent sessions, and the CLI is a client of it. That
-> part is newer and still changing quickly. The capability adapter and
-> full-traffic MITM are designed but **not wired in**. See the
-> [Roadmap](#roadmap) for where each phase stands.
+## What you get
 
----
+- **One place for every session.** The daemon lists them, and you can follow one
+  from another terminal (`omni attach`), ask it something (`omni ask`), stop it,
+  or schedule a prompt for later.
+- **Sessions that work together.** Sessions on one machine can message each
+  other, ask questions and start child sessions. For a wrapped agent, turn this
+  on with `--bridge` or the project's `bridge` setting.
+- **Approvals that reach a person.** A native session asks before it steps
+  outside its sandbox, and once it has read something untrusted, before it acts
+  on the outside world. `omni approve` lists and answers. A yes to such a
+  session has to come from a terminal of your own.
+- **Undo.** `omni revert` puts back the files a native session changed.
+- **Office documents.** Sessions read and edit Word, Excel and PowerPoint files,
+  and read PDFs, with `omni doc`. After a turn that changes an Office file, omni
+  checks that it still opens and that nothing outside the edit changed.
+- **A browser.** `--browser` lets a wrapped agent drive omni's browser on public
+  websites, signed out, with the steps that matter asked of you. Signing agents
+  in to sites, and the browser in native sessions on hosted models, are not
+  enabled in this build.
+- **Costs and limits.** `omni report` shows spend and prompt cache misses.
+  Spending caps you set, and loop detection, stop a session that runs away.
+- **The wire, if you want it.** Record every request and response byte for byte,
+  or route a model name to another model or provider.
 
-## Why a proxy
-
-Agents pin their model names and validate them client-side, so configuration
-overrides cannot reach the cases worth changing. A proxy can: the agent emits a
-model name it approves of, and the substitution happens on the wire.
-
-The same position that lets you rewrite a request lets you *see* it — which is
-what omni does first, and the reason recording ships before routing.
+## How a wrapped session works
 
 ```
 your terminal ──PTY──▶ claude ──HTTP──▶ omni ──HTTPS──▶ api.anthropic.com
-                          │                │              or a routed backend
-             byte passthrough ─┘           └─ recorded, then forwarded
+                                          │              or a routed backend
+                                          └─ recorded if you asked, then forwarded
 ```
 
-Two data paths that never meet. The terminal path is a pure byte pipe carrying
-ANSI escapes from a redrawing TUI; omni never interprets a byte of it. The
-network path is structured, and is the only place omni does anything at all.
-
-## Why omni
-
-- **🔍 See exactly what your agent sends.** Every request, response, and SSE
-  stream written to disk byte for byte — not prettified, not summarized. What
-  is on disk is what crossed the wire.
-
-- **🪶 Nothing installed. No CA, no root, no system changes.** Tier 1
-  interception is one environment variable, scoped to one child process, gone
-  when the agent exits.
-
-- **🧩 One control plane across agents that share no code.** Claude Code and
-  Codex have nothing in common internally. Through omni they have one config
-  system, one session format, and one place to intervene.
-
-- **🔒 Credentials never reach disk, or a third party.** `Authorization`,
-  `x-api-key`, and anything `*-api-key` have their values replaced with
-  `[REDACTED]` at capture time, on by default — the header name is kept, so a
-  session still shows which auth shape was used. The same predicate decides
-  what is removed before a request is routed to another backend. Config files
-  containing a credential-shaped value are refused outright.
-
-- **👻 Invisible by design.** omni's diagnostics go to stderr; stdout belongs
-  to the child, because any byte omni writes there corrupts a full-screen TUI.
-  Arguments after the agent name pass through untouched, and the child's exit
-  code becomes omni's. `make smoke` guards it in the build.
-
-- **🚦 Model routing, on the wire.** Rewrite `claude-opus-5` to
-  `claude-sonnet-5` for an agent that will not let you — or send everything
-  matching a glob to a different provider, leaving the rest on Anthropic.
+The terminal path is a byte pipe that omni never interprets. The network path is
+one environment variable, scoped to one child process: no CA, no root, no system
+changes. Arguments after the agent name are passed to it untouched, and its exit
+code becomes omni's. Credential headers are replaced with `[REDACTED]` before
+anything is written to disk.
 
 ## Install
 
@@ -94,14 +74,25 @@ curl -fsSL https://raw.githubusercontent.com/ergonlabs-io/omni/main/install.sh |
 
 Downloads the release for your platform, verifies it against the release
 `checksums.txt`, installs to `~/.local/bin`, and runs `omni init` to create the
-`~/.omni` tree. macOS and Linux, amd64 and arm64.
+`~/.omni` tree. macOS and Linux, amd64 and arm64. Releases are not signed; the
+checksums are what you verify them by.
+
+omni itself is one binary. Two features need more, which `omni setup` downloads
+after asking: the document engine and the browser driver, both on a pinned Node
+runtime, each file checked against a hash compiled into omni. On Linux, native
+sessions run their commands under [bubblewrap](https://github.com/containers/bubblewrap)
+(`bwrap`), which your distribution packages.
+
+A desktop app for macOS lives in
+[omni-desktop](https://github.com/ergonlabs-io/omni-desktop). Linux gets the
+command line.
 
 <details>
 <summary>Installer options</summary>
 
 ```sh
 sh install.sh --dir /usr/local/bin      # somewhere else (OMNI_INSTALL_DIR)
-sh install.sh --version v0.1.0          # pin a release (OMNI_VERSION)
+sh install.sh --version v1.0.0          # pin a release (OMNI_VERSION)
 sh install.sh --no-init                 # binary only; run `omni init` later
 ```
 
@@ -122,8 +113,7 @@ release publishes none.
 <details>
 <summary>Build from source</summary>
 
-Needs Go 1.26+. The result is a single static binary with no runtime
-dependencies.
+Needs Go 1.26+.
 
 ```sh
 git clone https://github.com/ergonlabs-io/omni.git
@@ -161,8 +151,8 @@ nothing, binds nothing.
 omni claude
 ```
 
-Claude Code, exactly as it always behaves, with every LLM call passing through
-omni. Add `--record` to keep the traffic:
+Claude Code, as it always behaves, with its model calls passing through omni.
+The daemon starts in the background if it isn't running. Add `--record` to keep the traffic:
 
 ```sh
 omni --record claude
@@ -176,7 +166,22 @@ and the source and secrets they carry — written to disk.
 > `omni claude --help` prints *Claude Code's* help — use `omni --help` for
 > omni's. `omni run <agent>` is the always-unambiguous form.
 
+**4. Or start a native session.**
+
+```sh
+omni key add anthropic   # or openai; asks at the terminal, keeps it in your OS keychain
+omni models              # what it can run on
+omni chat --new          # talk to it, in this directory
+omni approve             # in another terminal, if it is waiting on you
+```
+
+`omni status` says whether a session would run and what omni keeps. `omni setup`
+installs the document engine and the browser driver.
+
 ## Recorded sessions
+
+omni keeps its sessions under `~/.omni/sessions`, and the daemon deletes ones
+nothing has written to for 90 days (`sessions.retention_days`).
 
 Recording is opt-in: `omni --record <agent>`, or `record.enabled = true` in
 config. When it is on, you get one directory per session, named for when it
@@ -348,39 +353,13 @@ One thing is fatal rather than advisory: a credential-shaped value anywhere
 in a config file. The proxy's loopback-only bind is not a config key at all —
 it is simply what omni does.
 
-## Roadmap
+## Experimental
 
-| Phase | | |
-|---|---|---|
-| **0** | Recorder and reconnaissance | **In progress** |
-| 1 | Wire schema, byte-identical round-trip | **Skipped so far** — see below |
-| 2 | Model rewriting and backend routing | **Done**; capability adapter designed |
-| 3 | Middleware chain as an extension point | Partly — routing uses the seam; not yet a public one |
-| 4 | Tier 2 full MITM, opt-in | Designed |
-| 5 | Second provider | Later |
-
-`omni ca` and `omni completions` are reserved names: they parse, and exit with
-*not yet implemented* rather than pretending to work.
-
-Recording comes first because every later phase is written against the corpus
-it produces. Cross-provider translation — making Codex talk to Anthropic — is
-an explicit non-goal.
-
-> [!NOTE]
-> **Phase 2 landed before Phase 1, which the plan advised against.** Phase 1
-> is the byte-identical round-trip harness — the gate that proves omni can
-> take a request apart and put it back together without perturbing a cache
-> breakpoint, and so without silently costing you money.
->
-> What stands in for it today: a request no rule matches is never decoded or
-> re-encoded at all, and rewriting a matched one splices the single `model`
-> string value in place rather than re-serializing the document, so key
-> order, whitespace, escapes, and every `cache_control` marker survive byte
-> for byte. Both are pinned by tests. What is still missing is the
-> round-trip corpus replay that would prove it across real traffic rather
-> than fixtures, and a cache-hit-rate comparison between a recorded baseline
-> and a routed session. Until that exists, treat routing as working but
-> unproven at scale.
+Some of the source is not part of this release: working across machines (device
+pairing, peers and the `omni-relay` server), recorded browser skills, `omni eval`
+and `omni route`, the benchmark tools, and the local OCR model. These commands
+are left out of `omni --help` and run only with `OMNI_EXPERIMENTAL=1`. They may
+change or be removed, and the pairing protocol has had no outside review.
 
 ## Docs
 
@@ -395,7 +374,7 @@ make docs-build    # production build to docs/site/dist/
 ## Development
 
 ```sh
-make check         # gofmt + vet + test  (the pre-commit gate)
+make check         # gofmt, vet, tests, and the sandbox escape tests on a Mac
 make test-race     # race detector
 make smoke         # verify the CLI invariants
 make dist          # cross-compiled release tarballs + checksums
