@@ -16,7 +16,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/policy"
 )
 
-// The desktop app shows a session's browser in a pane beside the chat (BR-31, D64).
+// The desktop app shows a session's browser in a pane beside the chat.
 // The daemon's Chrome is the browser. The app draws the frames this streams, and sends
 // input only while the person has taken over. Everything else is here: the state the
 // pane shows, the rules a typed address passes, and who has taken over.
@@ -165,7 +165,7 @@ const (
 	TakeoverOther BrowserTakeover = "other" // another window or client
 	// TakeoverLeft is a takeover whose window or terminal has gone. The browser stays
 	// the person's until one of their clients hands it back, or takes it over again:
-	// handing back is never a side effect (BR-12).
+	// handing back is never a side effect.
 	TakeoverLeft BrowserTakeover = "left"
 )
 
@@ -273,7 +273,7 @@ func browserMethods() []method {
 // end it. Input goes through only from the connection that took it over. Only a
 // hand-back ends it, from any of the person's clients, or the browser closing: the
 // connection going leaves it held, with nobody's input (c is nil), because a window
-// that crashed or a terminal that was closed didn't say "I'm done" (BR-12).
+// that crashed or a terminal that was closed didn't say "I'm done".
 type takeover struct {
 	c    *conn
 	view BrowserView

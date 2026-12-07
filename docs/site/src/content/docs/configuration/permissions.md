@@ -70,9 +70,9 @@ this daemon goes by its address as it reads now, `device/project/session`, or
 `device/session` if it has no project, and `*` crosses the slashes:
 
 ```
-peer vignesh-mac/shop/backend    *        allow
-peer vignesh-mac/shop/*          ask      ask
-peer *                           urgent   deny
+peer alice-mac/shop/backend  *        allow
+peer alice-mac/shop/*        ask      ask
+peer *                       urgent   deny
 ```
 
 The rule is on the sender's side, so for two sessions to talk both directions need

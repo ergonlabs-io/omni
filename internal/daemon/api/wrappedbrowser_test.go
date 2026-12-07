@@ -24,7 +24,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/peer"
 )
 
-// BR-33. A wrapped agent the person launched with --browser reaches omni's browser
+// A wrapped agent the person launched with --browser reaches omni's browser
 // through the bridge socket, and every control is the browser's own: the step is
 // judged by the session's rules, a question goes to a person through omni with the
 // token, what came back is a capture and taints the session. The fake browser server

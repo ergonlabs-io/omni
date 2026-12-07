@@ -22,7 +22,7 @@ import (
 // A server of omni's own in a browser tier has tools that are steps: each acts on a
 // site, as someone. The approval any other call gets is about a tool's name, and a
 // name says nothing of what clicking a button brings about, so a step is judged on
-// what it is instead, as an event.Action (BR-08):
+// what it is instead, as an event.Action:
 //
 //   - The server plans it first, from facts about the page: where it acts, what it
 //     would bring about, and where anything it sends would go. Planning does nothing
@@ -81,7 +81,7 @@ type browsing struct {
 	typed map[string]event.ActionFlow // the highest flow typed into a page of each origin
 	// words is the last few texts typed into pages of each origin, newest last, so a
 	// person asked about a submit can see what it may send. They are in memory only:
-	// the approval's log entry has their lengths, and the texts are a capture (BR-47).
+	// the approval's log entry has their lengths, and the texts are a capture.
 	words map[string][]string
 }
 
@@ -390,7 +390,7 @@ func typedText(in input) string {
 // An approval is on the log, which every client is sent and the disk keeps, so its
 // Values hold the address without its query or fragment, and a typed text only as
 // its length. The exact values are a capture, which Detail names and only a client
-// with the capture grant can read (BR-47). With nowhere to keep one, a person sees
+// with the capture grant can read. With nowhere to keep one, a person sees
 // no more than the others do.
 func (m *Servers) consequence(conn *connection, tool string, in input, plan stepPlan, action event.Action, env tools.Env) *event.Consequence {
 	c := &event.Consequence{}
@@ -464,7 +464,7 @@ func (m *Servers) logStep(call tools.Call, tool string, action event.Action, out
 // page's words, and a page mustn't be able to word a question about itself, nor call
 // Pay "Cancel" in one. Where it sends is in the consequence, as an origin.
 //
-// Any web address in it is scrubbed (BR-15): the address a step goes to, with what it
+// Any web address in it is scrubbed: the address a step goes to, with what it
 // sends, is among the consequence's values, which a person reads before saying yes.
 func shownStep(tool string, in input) string {
 	args := in.Arguments

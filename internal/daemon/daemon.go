@@ -82,7 +82,7 @@ const (
 	summaryFile = "summaries.json"
 	// oldRosterDir is where older daemons kept a fold of each session. It is removed.
 	oldRosterDir = "roster"
-	// blobsDir is the store of content shared between sessions, as 11 §5 lays out.
+	// blobsDir is the store of content shared between sessions.
 	blobsDir = "blobs"
 	// scheduleFile keeps schedules, which nothing can rebuild, so it goes in the home
 	// with what a person has set up, and on the sandbox's floor with it.
@@ -293,7 +293,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	documents := docs.New(docs.Options{Engine: documentEngine, OmniHome: home, Stage: documentStage})
 	defer documents.Close()
 	projects.Browsers.launcher = shipped
-	// Recorded skills' recordings (TEACH-03): any a stopped daemon left in the middle
+	// Recorded skills' recordings: any a stopped daemon left in the middle
 	// are interrupted, and retention runs, whether or not recording is on now.
 	recordings := newRecordings(home, p.Dir, models, browserDriver, PolicyFiles{Org: org.System(home), User: config.UserPolicyPath(home)}.Base, logger.Printf)
 	defer recordings.Close()
@@ -458,9 +458,9 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	})
 	accepted := make(chan error, 1)
 	serving.Go(func() { accepted <- srv.Serve(ln) })
-	// A browser's captures are kept for days, not until someone runs gc (BR-15).
+	// A browser's captures are kept for days, not until someone runs gc.
 	work.Go(func() { sweepCaptures(workCtx, srv, logger.Printf) })
-	// And old sessions after sessions.retention_days, at start and every hour (D77).
+	// And old sessions after sessions.retention_days, at start and every hour.
 	work.Go(func() { sweepSessionsEvery(srv, workCtx, logger.Printf) })
 	defer stopBackground()
 	// With the gate shut there is no socket to find.

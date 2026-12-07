@@ -14,12 +14,12 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
-// A project's browser keeps what its sites set, sign-ins included, in its profile
-// (D57), from the signed-in level up; below it, the profile is emptied each time the
+// A project's browser keeps what its sites set, sign-ins included, in its profile,
+// from the signed-in level up; below it, the profile is emptied each time the
 // browser starts, and what it holds lasts only while it runs. A person can see which
-// sites it holds something for, and take one away, without clearing the whole profile
-// (BR-12). Only sites are shown: never a cookie's name or value, which are the sign-in
-// itself (D50).
+// sites it holds something for, and take one away, without clearing the whole profile.
+// Only sites are shown: never a cookie's name or value, which are the sign-in
+// itself.
 
 // BrowserSignIns is what a project's browser holds, site by site.
 type BrowserSignIns struct {

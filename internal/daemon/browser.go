@@ -15,7 +15,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/project"
 )
 
-// browserDir holds a browser profile per project (D57), in the omni home, which
+// browserDir holds a browser profile per project, in the omni home, which
 // the sandbox's floor hides from every command at every level.
 const browserDir = "browser"
 
@@ -89,10 +89,10 @@ func prepareBrowser(home string, headed func() bool) func(firstparty.Definition,
 	}
 }
 
-// atRest is how a browser at a level keeps its cookies on disk (BR-12). Practice sites
+// atRest is how a browser at a level keeps its cookies on disk. Practice sites
 // on this computer keep Playwright's defaults: a mock keychain and Chromium's fixed
 // key, which is no protection, for cookies that are a test's. Anything above that may
-// hold a real sign-in (D50), so the OS keys them: the login Keychain on macOS, and a
+// hold a real sign-in, so the OS keys them: the login Keychain on macOS, and a
 // Secret Service keyring on Linux. With no keyring on Linux it doesn't start, rather
 // than fall back to the fixed key.
 func atRest(level enablement.Level) ([]string, error) {
@@ -148,7 +148,7 @@ func (b Browsers) Retire(id event.ProjectID, then func() error) error {
 }
 
 // pruneBrowsers deletes every profile whose project is gone, and anything else in
-// the browser folder, such as BR-06's one shared profile. It runs as the daemon
+// the browser folder, such as an older build's one shared profile. It runs as the daemon
 // starts, before any browser can, so what a removal left behind goes then. With keep
 // false, which is a browser that keeps no sign-ins, every profile goes: a sign-in an
 // earlier omni kept, or one a browser left as it stopped, isn't left on disk until
@@ -196,7 +196,7 @@ func keepsSignIns(catalog []firstparty.Definition) bool {
 var appsReachable = driver.AppsReachable
 
 // hasGUI says a window could be shown to the person: not over SSH, and on Linux only
-// with a display. The browser refuses to pop out without one (BR-32). It is a variable
+// with a display. The browser refuses to pop out without one. It is a variable
 // so tests can say.
 var hasGUI = func() bool {
 	if os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "" {

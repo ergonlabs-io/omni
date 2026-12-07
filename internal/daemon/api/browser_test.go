@@ -145,7 +145,7 @@ func TestInputGoesThroughOnlyFromTheWindowThatTookOver(t *testing.T) {
 	rpc[Empty](t, a, "browser.input", keys)
 
 	// The window that took over going away leaves the browser held: handing back is
-	// said, never a side effect (BR-12). Nobody's input goes through meanwhile.
+	// said, never a side effect. Nobody's input goes through meanwhile.
 	a.Close()
 	waitUntil(t, "the takeover was left", func() bool {
 		return rpc[BrowserState](t, b, "browser.open", BrowserOpenParams{SessionID: s.ID}).Takeover == TakeoverLeft
@@ -324,7 +324,7 @@ func grepTree(t *testing.T, dir, s string) string {
 }
 
 // The person signs in from one client and hands back from another, such as the CLI
-// after signing in at Chrome's own window (BR-12). Taint is what it was: neither the
+// after signing in at Chrome's own window. Taint is what it was: neither the
 // takeover nor the hand-back writes to the session's log.
 func TestATakeoverIsHandedBackFromTheCLIAndLeavesTaintAlone(t *testing.T) {
 	h, f, _ := newBrowsing(t)

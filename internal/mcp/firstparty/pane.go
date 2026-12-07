@@ -15,7 +15,7 @@ import (
 )
 
 // A pane is a person watching a project's browser, as the desktop app's browser pane
-// does (BR-31). It is the daemon's, on that person's behalf: the app never reaches a
+// does. It is the daemon's, on that person's behalf: the app never reaches a
 // server. A pane doesn't take a session's turn with the browser, so it never blocks
 // the agent, and the agent never blocks it. While one is open the browser stays up.
 //

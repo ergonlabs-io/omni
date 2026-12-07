@@ -25,7 +25,7 @@ import (
 )
 
 // A wrapped Claude Code or Codex session can have omni's browser when the person
-// turned it on as they launched it (D73, BR-33). The agent reaches it the way it
+// turned it on as they launched it. The agent reaches it the way it
 // reaches the bridge: a relay it starts as a stdio server passes lines to this
 // daemon's bridge socket, under browserPath, with the launch's secret. Everything
 // else happens here, in the same code a native session's mcp tool runs: the step is
@@ -37,7 +37,7 @@ import (
 // mode or an allowed tool name lets a step be asked about and nothing more. Every ask
 // is a person's to answer (policy.Person), so the answer has to come with the
 // approval token from a terminal of the person's own, whether or not the session is
-// tainted, and a process the agent runs can only say no (C2-13).
+// tainted, and a process the agent runs can only say no.
 const (
 	// browserPath is where a session's browser requests go on the bridge socket.
 	browserPath = "/browser/"

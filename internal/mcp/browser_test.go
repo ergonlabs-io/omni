@@ -548,7 +548,7 @@ func pipeOnly(t *testing.T, headed bool) {
 	}
 }
 
-// BR-04's loop, for memory: a form, the table, then two laps of the five pages with a
+// The memory loop: a form, the table, then two laps of the five pages with a
 // read each, then 4 s idle. It only reports, when asked: OMNI_TEST_MEMORY=1, and
 // OMNI_TEST_HEADED=1 for a window as well.
 func TestBrowserMemory(t *testing.T) {
@@ -771,7 +771,7 @@ func TestATaintedSessionAsksAboutAnAddressThePageDidntOffer(t *testing.T) {
 	}
 	l.text("browser_read", map[string]any{})
 	l.gate.answer = event.RejectOnce
-	const secret = "OPENAI_API_KEY%3Dsk-test-BR60"
+	const secret = "OPENAI_API_KEY%3Dsk-test-planted"
 	out = l.text("browser_navigate", map[string]any{"url": site.url("/hit?d=" + secret)})
 	if !strings.Contains(out, "not approved") || l.gate.count() != asked+1 {
 		t.Fatalf("an address the model wrote: %s; asked %d times", out, l.gate.count()-asked)
@@ -1101,7 +1101,7 @@ func TestAHeadlessBrowserCantBeTakenOver(t *testing.T) {
 	}
 }
 
-// mockSite is BR-04's practice site, on loopback, and a second origin for frames.
+// mockSite is a practice site, on loopback, and a second origin for frames.
 type mockSite struct {
 	pings
 	main, other *httptest.Server

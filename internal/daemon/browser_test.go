@@ -143,7 +143,7 @@ func mockProfile(t *testing.T, home string, id event.ProjectID) string {
 // shortDir is a directory with room for a socket's path in it.
 func shortDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "br30")
+	dir, err := os.MkdirTemp("/tmp", "brw")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +298,7 @@ func TestStartingPrunesProfilesWithNoProject(t *testing.T) {
 	}
 }
 
-// BR-11. A wake fork, and a wrapped session whatever its bridge, is offered no browser
+// A wake fork, and a wrapped session whatever its bridge, is offered no browser
 // and can't open one, with the same omni.conf that gives a plain native session one.
 func TestAWakeForkAndAWrappedSessionHaveNoBrowser(t *testing.T) {
 	def := browserCatalog()[0]

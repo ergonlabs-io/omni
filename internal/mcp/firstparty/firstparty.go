@@ -146,7 +146,7 @@ func Catalog() []Definition { return slices.Clone(catalog) }
 // PracticeBrowserName is what the practice browser is called.
 const PracticeBrowserName = Prefix + "practice-browser"
 
-// Practice is the practice browser (TEACH-01): omni's browser at the mock level, held
+// Practice is the practice browser: omni's browser at the mock level, held
 // to this computer, with the ops a recorded skill's interpreter needs and a request
 // interceptor, reaching only the practice sites omni itself started for one run (its
 // launch names them with --allow-origin, and its egress proxy holds it to their ports
@@ -173,7 +173,7 @@ const BrowserName = Prefix + "browser"
 
 // BrowserTools are the tools omni's browser offers an agent, by exact name: the list in
 // the pinned server, which a test keeps this to. A wrapped agent is let call these
-// without asking (BR-33), because what decides about a step is the browser's own
+// without asking, because what decides about a step is the browser's own
 // question to a person, in omni.
 var BrowserTools = []string{
 	"browser_navigate", "browser_read", "browser_find", "browser_click", "browser_type",

@@ -105,7 +105,7 @@ type Launcher struct {
 	// realModel is a run on a hosted model, which needs that level as well as each
 	// server's own.
 	realModel bool
-	// noBrowser, if set, is why this view has no browser (BR-11).
+	// noBrowser, if set, is why this view has no browser.
 	noBrowser string
 	// scope is who this view launches for. The daemon sets it per session.
 	scope Scope
@@ -122,7 +122,7 @@ type launches struct {
 	// retiring are projects whose browser is being cleared or removed, which no
 	// session can open meanwhile.
 	retiring map[event.ProjectID]bool
-	// watchers are the panes watching each browser, running or not (BR-31), and
+	// watchers are the panes watching each browser, running or not, and
 	// steps the latest step an agent took in each.
 	watchers map[browserKey]map[*Viewer]struct{}
 	steps    map[browserKey]Step
@@ -165,7 +165,7 @@ func (l *Launcher) OnRealModel() *Launcher {
 
 // ErrBrowserOff is a browser a session isn't given, whatever any setting says: one in a
 // session with the bridge on, or one woken by a peer, where what a page says could
-// reach a session that has a shell or the owner's trust (BR-11).
+// reach a session that has a shell or the owner's trust.
 var ErrBrowserOff = errors.New("a browser isn't available to this session")
 
 type browserOffError string
@@ -297,7 +297,7 @@ func (l *Launcher) start(def Definition, dir, socket string) (_ *Process, err er
 		return nil, err
 	}
 	// A browser goes out through a proxy of its own, which the daemon runs and which
-	// holds it to its level, connection by connection (BR-07).
+	// holds it to its level, connection by connection.
 	var proxy *egress.Proxy
 	if def.Tier != "" {
 		if proxy, err = l.egress(def, secret); err != nil {
@@ -541,7 +541,7 @@ func (p *Process) Failure() error {
 		return nil
 	}
 	// A browser's output can name the pages it was on, so any address in it is scrubbed
-	// before it is an error anyone sees or logs (BR-15).
+	// before it is an error anyone sees or logs.
 	if text := event.ScrubURLs(strings.TrimSpace(p.stderr.String())); text != "" {
 		return fmt.Errorf("the server exited, and its last output was: %s", text)
 	}
