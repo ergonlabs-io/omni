@@ -1,0 +1,55 @@
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+ORIGINAL = {
+    "doctor.py": "75f46308e24707cf4c40186eda5e0cfc8b24a187c80910bc72602478109fe41c",
+    "parts/part0.cfg": "af9d03b823c837fea1d0e896eda09baf2f044837addd62dd90b0fbb35f68135a",
+    "parts/part1.cfg": "404e2573497e110df5adc1814be1dfd08f8f36324d96f2ea2dfd7df0f0ebf81c",
+    "parts/part2.cfg": "2883806ae5f7febf5361c084a24f2ce6f4efb225dd8b09f000047c7b459d0f3a",
+    "parts/part3.cfg": "0431f516ee9916cee219a52470acc5f03041b7739fff8943992c08128378234b",
+    "parts/part4.cfg": "cebdae6f8d55d528e4559e6ef3e6fb6b9ebf1f3c535248090ccdede9b699e861",
+    "parts/part5.cfg": "a5cd7de452141c170a54f3199ce99f3087a100eda0682d9f08fbe91fbc7c2fa9",
+    "parts/part6.cfg": "9c9759a4a90d786daf72a80f697acf0dafc529766cdfecf479fd33c9a807b7f3",
+    "parts/part7.cfg": "2ea247c68d004d5f702b736d49cbc12595217ba08b03aed260549e96eb661479",
+    "parts/part8.cfg": "403f9b397b30c108ebe9f6274837e089f3fc8dda6938a9bc855d97d0ca48370e"
+}
+
+
+def need(ok, why):
+    if not ok:
+        sys.exit("fail: " + str(why))
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read().decode("utf-8")
+
+
+def run(*argv):
+    return subprocess.run(argv, capture_output=True, text=True, timeout=30)
+
+
+def unchanged(*allowed):
+    """Every file the task started with is still byte for byte the same, but for those named."""
+    for path, digest in ORIGINAL.items():
+        if path not in allowed:
+            need(os.path.isfile(path), path + " is gone")
+            with open(path, "rb") as f:
+                need(hashlib.sha256(f.read()).hexdigest() == digest, path + " changed")
+
+
+def expect_file(path, text):
+    need(read(path) == text, path + " is not as expected")
+
+
+def expect_answer(text):
+    got = read("answer.txt").strip()
+    need(got == text, "answer " + repr(got[:200]))
+
+
+expect_answer('43')
+unchanged()

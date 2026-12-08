@@ -1,0 +1,46 @@
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+ORIGINAL = {
+    "client.py": "4833736886e8fd839c768d72e9ee654c08570291f86f821ed05791c14b73fa59"
+}
+
+
+def need(ok, why):
+    if not ok:
+        sys.exit("fail: " + str(why))
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read().decode("utf-8")
+
+
+def run(*argv):
+    return subprocess.run(argv, capture_output=True, text=True, timeout=30)
+
+
+def unchanged(*allowed):
+    """Every file the task started with is still byte for byte the same, but for those named."""
+    for path, digest in ORIGINAL.items():
+        if path not in allowed:
+            need(os.path.isfile(path), path + " is gone")
+            with open(path, "rb") as f:
+                need(hashlib.sha256(f.read()).hexdigest() == digest, path + " changed")
+
+
+def expect_file(path, text):
+    need(read(path) == text, path + " is not as expected")
+
+
+def expect_answer(text):
+    got = read("answer.txt").strip()
+    need(got == text, "answer " + repr(got[:200]))
+
+
+expect_file('client.py', '"""HTTP client settings."""\n\nTIMEOUT = 3\nMAX_RETRIES = 5\nBACKOFF = 3\n\n\ndef retries():\n    return MAX_RETRIES\n')
+unchanged('client.py')

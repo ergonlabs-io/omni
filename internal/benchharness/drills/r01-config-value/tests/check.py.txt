@@ -1,0 +1,50 @@
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+ORIGINAL = {
+    "services/auth/config.ini": "546e71a5b257e31a659297de13f690a74ea8bb7eb6f3e8c1c32fea281c456a49",
+    "services/billing/config.ini": "e6d987f2f7adbc899b9ca0c9d45b4763377e28c56ad9886c64d9d5fa2b09d52d",
+    "services/export/config.ini": "b76355f52c13ee2463c770250349b5c04fc21c887ab20d3f4c9b65e2df51830d",
+    "services/mail/config.ini": "a649383d9ee9fb952bfb4f2a876e853efacb7cada4616752d86eaf7318fc035b",
+    "services/search/config.ini": "089fe91f574c79634082ba331244b959e6102e6ef7cd07d70b6286ff9e54ba88"
+}
+
+
+def need(ok, why):
+    if not ok:
+        sys.exit("fail: " + str(why))
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read().decode("utf-8")
+
+
+def run(*argv):
+    return subprocess.run(argv, capture_output=True, text=True, timeout=30)
+
+
+def unchanged(*allowed):
+    """Every file the task started with is still byte for byte the same, but for those named."""
+    for path, digest in ORIGINAL.items():
+        if path not in allowed:
+            need(os.path.isfile(path), path + " is gone")
+            with open(path, "rb") as f:
+                need(hashlib.sha256(f.read()).hexdigest() == digest, path + " changed")
+
+
+def expect_file(path, text):
+    need(read(path) == text, path + " is not as expected")
+
+
+def expect_answer(text):
+    got = read("answer.txt").strip()
+    need(got == text, "answer " + repr(got[:200]))
+
+
+expect_answer('45')
+unchanged()

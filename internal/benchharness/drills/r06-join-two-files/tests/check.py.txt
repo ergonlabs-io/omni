@@ -1,0 +1,47 @@
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+ORIGINAL = {
+    "orders.csv": "23ad32b58a80e9d39eb03fc798a86dc8406ce0b0672bdb03cd303815e02d16f1",
+    "users.csv": "e48da48742efbefd566978b571924ba1ae76141b40da4ac98acf336c6318243f"
+}
+
+
+def need(ok, why):
+    if not ok:
+        sys.exit("fail: " + str(why))
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read().decode("utf-8")
+
+
+def run(*argv):
+    return subprocess.run(argv, capture_output=True, text=True, timeout=30)
+
+
+def unchanged(*allowed):
+    """Every file the task started with is still byte for byte the same, but for those named."""
+    for path, digest in ORIGINAL.items():
+        if path not in allowed:
+            need(os.path.isfile(path), path + " is gone")
+            with open(path, "rb") as f:
+                need(hashlib.sha256(f.read()).hexdigest() == digest, path + " changed")
+
+
+def expect_file(path, text):
+    need(read(path) == text, path + " is not as expected")
+
+
+def expect_answer(text):
+    got = read("answer.txt").strip()
+    need(got == text, "answer " + repr(got[:200]))
+
+
+expect_answer('user27@example.com')
+unchanged()

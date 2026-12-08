@@ -1,0 +1,48 @@
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+ORIGINAL = {
+    "app.py": "748c46f0bd48931ab899f8022c2e6f9068ce4d04f1a02c2ddf353a4690b8501f",
+    "text.py": "3eca2043dcfb852f563bec622d2d16d5d9afd02a973d94d54e5916c9acea50f5",
+    "web.py": "8e60e5167e4288d846cf08fdbc069e51de3d7518f996587229a689203898cd62"
+}
+
+
+def need(ok, why):
+    if not ok:
+        sys.exit("fail: " + str(why))
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read().decode("utf-8")
+
+
+def run(*argv):
+    return subprocess.run(argv, capture_output=True, text=True, timeout=30)
+
+
+def unchanged(*allowed):
+    """Every file the task started with is still byte for byte the same, but for those named."""
+    for path, digest in ORIGINAL.items():
+        if path not in allowed:
+            need(os.path.isfile(path), path + " is gone")
+            with open(path, "rb") as f:
+                need(hashlib.sha256(f.read()).hexdigest() == digest, path + " changed")
+
+
+def expect_file(path, text):
+    need(read(path) == text, path + " is not as expected")
+
+
+def expect_answer(text):
+    got = read("answer.txt").strip()
+    need(got == text, "answer " + repr(got[:200]))
+
+
+need(read('answer.txt').strip().lower().rstrip('.') == 'no', 'answer')
+unchanged()

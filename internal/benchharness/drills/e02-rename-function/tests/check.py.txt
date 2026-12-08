@@ -1,0 +1,51 @@
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+ORIGINAL = {
+    "cli.py": "e582d2ec801012a5121b573660fc1f345c6f8197add6a5e92df41653ee4cdd3b",
+    "jobs.py": "ca17cd66e9f81505c04944b5db97a52e87e503705483cf8ef0a35d0a0e7cfb36",
+    "users.py": "5cd7db47abd78f1de62ecb69f591965e0d27ff62d9d9a4b8fefb40d76b4ab5b7",
+    "views.py": "94ed27195a2ed79c64e7857f7025071820544f61f40376567ac6edd4a43248ba"
+}
+
+
+def need(ok, why):
+    if not ok:
+        sys.exit("fail: " + str(why))
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read().decode("utf-8")
+
+
+def run(*argv):
+    return subprocess.run(argv, capture_output=True, text=True, timeout=30)
+
+
+def unchanged(*allowed):
+    """Every file the task started with is still byte for byte the same, but for those named."""
+    for path, digest in ORIGINAL.items():
+        if path not in allowed:
+            need(os.path.isfile(path), path + " is gone")
+            with open(path, "rb") as f:
+                need(hashlib.sha256(f.read()).hexdigest() == digest, path + " changed")
+
+
+def expect_file(path, text):
+    need(read(path) == text, path + " is not as expected")
+
+
+def expect_answer(text):
+    got = read("answer.txt").strip()
+    need(got == text, "answer " + repr(got[:200]))
+
+
+expect_file('users.py', "def get_user(uid):\n    return {'id': uid}\n\n\ndef get_usr_by_name(name):\n    return {'name': name}\n")
+expect_file('views.py', 'from users import get_user, get_usr_by_name\n\n\ndef show(uid):\n    return get_user(uid)\n\n\ndef find(name):\n    return get_usr_by_name(name)\n')
+expect_file('jobs.py', 'import users\n\n\ndef nightly(ids):\n    return [users.get_user(i) for i in ids]\n')
+expect_file('cli.py', 'from users import get_user\n\nlookup = get_user\n')

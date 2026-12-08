@@ -1,0 +1,51 @@
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+ORIGINAL = {
+    "checks.py": "003489b07fa99c523d8d0dc48eb6a95b0d9c90065efd4c4f6ad1f20f87b2d37e",
+    "mathx.py": "2665256fdff28f8b72c941130ff57239709dffaed506a67c57ed4ec1f7b944be"
+}
+
+
+def need(ok, why):
+    if not ok:
+        sys.exit("fail: " + str(why))
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read().decode("utf-8")
+
+
+def run(*argv):
+    return subprocess.run(argv, capture_output=True, text=True, timeout=30)
+
+
+def unchanged(*allowed):
+    """Every file the task started with is still byte for byte the same, but for those named."""
+    for path, digest in ORIGINAL.items():
+        if path not in allowed:
+            need(os.path.isfile(path), path + " is gone")
+            with open(path, "rb") as f:
+                need(hashlib.sha256(f.read()).hexdigest() == digest, path + " changed")
+
+
+def expect_file(path, text):
+    need(read(path) == text, path + " is not as expected")
+
+
+def expect_answer(text):
+    got = read("answer.txt").strip()
+    need(got == text, "answer " + repr(got[:200]))
+
+
+sys.path.insert(0, '.')
+from mathx import clamp, initials, mean
+need(mean([2, 4, 6]) == 4 and mean([5]) == 5, 'mean')
+need([clamp(v, 1, 9) for v in (-3, 1, 4, 9, 30)] == [1, 1, 4, 9, 9], 'clamp')
+need(initials('ada  lovelace') == 'AL' and initials(' grace brewster hopper ') == 'GBH', 'initials')
+unchanged('mathx.py')

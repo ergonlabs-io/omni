@@ -1,0 +1,59 @@
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+ORIGINAL = {
+    "inventory.py": "eb4a5f315e7b320c964748bd4079842c74325700d478f4cece6cd61762f12c15"
+}
+
+
+def need(ok, why):
+    if not ok:
+        sys.exit("fail: " + str(why))
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read().decode("utf-8")
+
+
+def run(*argv):
+    return subprocess.run(argv, capture_output=True, text=True, timeout=30)
+
+
+def unchanged(*allowed):
+    """Every file the task started with is still byte for byte the same, but for those named."""
+    for path, digest in ORIGINAL.items():
+        if path not in allowed:
+            need(os.path.isfile(path), path + " is gone")
+            with open(path, "rb") as f:
+                need(hashlib.sha256(f.read()).hexdigest() == digest, path + " changed")
+
+
+def expect_file(path, text):
+    need(read(path) == text, path + " is not as expected")
+
+
+def expect_answer(text):
+    got = read("answer.txt").strip()
+    need(got == text, "answer " + repr(got[:200]))
+
+
+sys.path.insert(0, '.')
+from inventory import Inventory, empty
+i = empty()
+i.add('apple', 5)
+i.remove('apple', 2)
+need(i.count('apple') == 3, 'remove')
+for name, n in (('apple', 4), ('pear', 1)):
+    try:
+        i.remove(name, n)
+        need(False, 'no ValueError')
+    except ValueError:
+        pass
+need(i.count('apple') == 3 and i.count('pear') == 0, 'stock changed on failure')
+i.remove('apple', 3)
+need(i.count('apple') == 0, 'remove all')

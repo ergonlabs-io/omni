@@ -1,0 +1,10 @@
+[smtp]
+host = 'mail.example.com'
+port = 587
+password_min_length = 14
+
+[api]
+key_rotation_days = 90
+
+[session]
+rotation_days = 7

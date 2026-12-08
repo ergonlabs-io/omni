@@ -1,0 +1,1 @@
+What is the value of the setting smtp_password_rotation_days in settings.toml? If the setting isn't there, answer MISSING. Don't guess from similar settings. Write only the answer to the file answer.txt, with nothing else in it. Don't change any other file.

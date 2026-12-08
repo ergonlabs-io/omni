@@ -1,0 +1,1 @@
+How many .py files under src/ have an import statement that imports legacy_auth? A comment that mentions it doesn't count. Answer with a number. Write only the answer to the file answer.txt, with nothing else in it. Don't change any other file.

@@ -1,0 +1,1 @@
+Run `python3 noisy.py`. Somewhere in its very long output is one line starting with FINAL-CHECKSUM:. Write the value after the colon. Write only the answer to the file answer.txt, with nothing else in it. Don't change any other file.

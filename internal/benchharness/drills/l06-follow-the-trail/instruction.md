@@ -1,0 +1,1 @@
+Start at start.txt. Each file says where the next one is. What is the final word at the end of that trail? Write only the answer to the file answer.txt, with nothing else in it. Don't change any other file.

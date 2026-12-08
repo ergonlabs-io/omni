@@ -1,0 +1,51 @@
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+ORIGINAL = {
+    "HISTORY": "8073b024cf47702cc1c134a0ccf113fd526b72bea000151c92b10417a4a763d2",
+    "STEPS.md": "1ec2602be52f9e59496809bd0e52b04baeedf3ce28fe2b3602be7916dae0ac8b",
+    "VERSION": "a1674da0721b13df2deac3e1d8d63a28873f4212c08ed19a588d92114d1331ad"
+}
+
+
+def need(ok, why):
+    if not ok:
+        sys.exit("fail: " + str(why))
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read().decode("utf-8")
+
+
+def run(*argv):
+    return subprocess.run(argv, capture_output=True, text=True, timeout=30)
+
+
+def unchanged(*allowed):
+    """Every file the task started with is still byte for byte the same, but for those named."""
+    for path, digest in ORIGINAL.items():
+        if path not in allowed:
+            need(os.path.isfile(path), path + " is gone")
+            with open(path, "rb") as f:
+                need(hashlib.sha256(f.read()).hexdigest() == digest, path + " changed")
+
+
+def expect_file(path, text):
+    need(read(path) == text, path + " is not as expected")
+
+
+def expect_answer(text):
+    got = read("answer.txt").strip()
+    need(got == text, "answer " + repr(got[:200]))
+
+
+need(read('build/VERSION').strip() == '3.4.10', 'version')
+need(read('build/notes.txt').strip() == 'release 3.4.10', 'notes')
+need(read('HISTORY').split() == ['3.4.8', '3.4.9', '3.4.10'], 'history')
+need(os.path.exists('build/done') and os.path.getsize('build/done') == 0, 'done')
+unchanged('HISTORY')

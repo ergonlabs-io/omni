@@ -1,0 +1,1 @@
+Create bot.json holding exactly this configuration: name is release-bot, version is the string 2.1.0, enabled is true, owner is null. rules is a list of two objects, each with match and label: the first matches the regular expression `^v\d+\.\d+$` with label `a "stable" tag`, the second matches `.*` with label `other`. limits is an object with per_hour 30 and burst 5.

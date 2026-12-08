@@ -1,0 +1,55 @@
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+ORIGINAL = {
+    "src/admin.py": "03dc6527f70f546724ed9c8768677e01c64308fc05167323338d9a3423f69ec5",
+    "src/api.py": "4dc9f93189f036556c40b03239f014d43f9e04dac451d82fdaa96c4b875073c9",
+    "src/billing.py": "ee872be9bf72770ab6317d7e56d8312f35f563e0a1ea99e781722bfb12a073b2",
+    "src/cli.py": "106eeace852d89a9915526fb29825adcf12c8d5476d469b47d24823313e5b8cb",
+    "src/jobs.py": "234afef8421f34e9b0a0d70ad3b24a0be2568f17672bb969c7cd2a2daec49edf",
+    "src/mail.py": "bdd3cce843ecf87a629e78d5c25d170c54f4b26a4b4d8940bf7f6b7238fb2e20",
+    "src/reports.py": "57638429f4305e4056471adb1d9a6a8c4496f4a34cd6eb41d783b0e253f655b1",
+    "src/search.py": "7620c56401d5fa4945656502fd41ed6dea574944bf4e41602e2cb10ef2e73442",
+    "src/util.py": "2673667ef48476af74272cf44f76cd8900d32a42daf4d12c553d160ca9f800c1",
+    "src/web.py": "b33bb2df182d13ff6497ea7fa3716d5435fea14d0471472baf9784cb511c8382"
+}
+
+
+def need(ok, why):
+    if not ok:
+        sys.exit("fail: " + str(why))
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read().decode("utf-8")
+
+
+def run(*argv):
+    return subprocess.run(argv, capture_output=True, text=True, timeout=30)
+
+
+def unchanged(*allowed):
+    """Every file the task started with is still byte for byte the same, but for those named."""
+    for path, digest in ORIGINAL.items():
+        if path not in allowed:
+            need(os.path.isfile(path), path + " is gone")
+            with open(path, "rb") as f:
+                need(hashlib.sha256(f.read()).hexdigest() == digest, path + " changed")
+
+
+def expect_file(path, text):
+    need(read(path) == text, path + " is not as expected")
+
+
+def expect_answer(text):
+    got = read("answer.txt").strip()
+    need(got == text, "answer " + repr(got[:200]))
+
+
+expect_answer('5')
+unchanged()

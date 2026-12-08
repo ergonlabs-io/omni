@@ -69,6 +69,13 @@ task's Dockerfile natively. That isn't always possible: `fix-git` clones a third
 repo during its build. A real campaign belongs on an amd64 Linux machine, where the
 pinned images run as published.
 
+`drills/` is the first tier: 28 short made-up tasks, public, each aimed at one tool or one
+behaviour of the loop. The id's prefix says which: `r` read and search, `e` edit, `w` write
+and bash, `l` loop behaviour. Two of each seven are held out, picked by a hash of the id.
+A drill is scored by the files left behind, so doing it all through `bash` still passes.
+They take seconds and aren't held to TASKS.md's "minutes to hours". Run them with
+`--tasks internal/benchharness/drills --set repo`.
+
 ## Scripted models
 
 `Scripted` stands in for a model and speaks two APIs, each at its own path: Anthropic

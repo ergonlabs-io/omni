@@ -1,0 +1,51 @@
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+ORIGINAL = {
+    "build.sh": "d1786cde361b8a692e50e1ff628d6effdd76be736b185d90b16eb59523016c92",
+    "input/names.txt": "ac091cca50fa0a25e47d0517027572f85cdea8575c15c73688227ebe9e38cf2b"
+}
+
+
+def need(ok, why):
+    if not ok:
+        sys.exit("fail: " + str(why))
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read().decode("utf-8")
+
+
+def run(*argv):
+    return subprocess.run(argv, capture_output=True, text=True, timeout=30)
+
+
+def unchanged(*allowed):
+    """Every file the task started with is still byte for byte the same, but for those named."""
+    for path, digest in ORIGINAL.items():
+        if path not in allowed:
+            need(os.path.isfile(path), path + " is gone")
+            with open(path, "rb") as f:
+                need(hashlib.sha256(f.read()).hexdigest() == digest, path + " changed")
+
+
+def expect_file(path, text):
+    need(read(path) == text, path + " is not as expected")
+
+
+def expect_answer(text):
+    got = read("answer.txt").strip()
+    need(got == text, "answer " + repr(got[:200]))
+
+
+import shutil
+shutil.rmtree('out', ignore_errors=True)
+r = run('bash', 'build.sh')
+need(r.returncode == 0, r.stderr)
+need(read('out/result.txt') == 'alice\nbob\ncarol\n', 'result')
+unchanged('build.sh')

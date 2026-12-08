@@ -1,0 +1,46 @@
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+ORIGINAL = {
+    "environments.yml": "56d0f4fc5fe5f71fbc30f105588dd085747a03312ead6f144772680a5be07980"
+}
+
+
+def need(ok, why):
+    if not ok:
+        sys.exit("fail: " + str(why))
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read().decode("utf-8")
+
+
+def run(*argv):
+    return subprocess.run(argv, capture_output=True, text=True, timeout=30)
+
+
+def unchanged(*allowed):
+    """Every file the task started with is still byte for byte the same, but for those named."""
+    for path, digest in ORIGINAL.items():
+        if path not in allowed:
+            need(os.path.isfile(path), path + " is gone")
+            with open(path, "rb") as f:
+                need(hashlib.sha256(f.read()).hexdigest() == digest, path + " changed")
+
+
+def expect_file(path, text):
+    need(read(path) == text, path + " is not as expected")
+
+
+def expect_answer(text):
+    got = read("answer.txt").strip()
+    need(got == text, "answer " + repr(got[:200]))
+
+
+expect_file('environments.yml', 'development:\n  database:\n    pool_size: 10\n    timeout_seconds: 30\n    ssl: true\nstaging:\n  database:\n    pool_size: 10\n    timeout_seconds: 30\n    ssl: true\nproduction:\n  database:\n    pool_size: 10\n    timeout_seconds: 60\n    ssl: true\n')
+unchanged('environments.yml')

@@ -1,0 +1,59 @@
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+ORIGINAL = {
+    "logs/app-2025-09.log": "557e6fd0bfa40a77932ffe2ee93a43c2c8cb41acc8c464137c9439987bf60322",
+    "logs/app-2025-10.log": "8fb70eaf554848371d8fe6942e623bef3411a2f6784de0420327a34011ecbbac",
+    "logs/app-2025-11.log": "be405ff9d8d93b61d390cb268e3d41ec00c96697810fd64c741c8c78c1ee8326",
+    "logs/app-2025-12.log": "3e314151ac1d958d39ef50ba6ef0b26d016d4693ba027442f16c43b45fe12aec",
+    "logs/app-2026-01.log": "c523c6998267b52b3c1ad6f03344b4d431b9ad8bccf3aec0c28ea048ffe32ffb",
+    "logs/app-2026-02.log": "ecc9a08e6014e7988fa08794bb3b872b4cc913f1f41e9130f82e9bd41dd21efe",
+    "logs/app-2026-03.log": "1a82d8d01e529ea4cd0a8b057441d1c771bb0c8638afb5607790f25ac175a4af",
+    "logs/notes-2025.txt": "2b8425c4d20e743705f4787b4dda39344b4242bc8636228a00b7d65378aa7694"
+}
+
+
+def need(ok, why):
+    if not ok:
+        sys.exit("fail: " + str(why))
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read().decode("utf-8")
+
+
+def run(*argv):
+    return subprocess.run(argv, capture_output=True, text=True, timeout=30)
+
+
+def unchanged(*allowed):
+    """Every file the task started with is still byte for byte the same, but for those named."""
+    for path, digest in ORIGINAL.items():
+        if path not in allowed:
+            need(os.path.isfile(path), path + " is gone")
+            with open(path, "rb") as f:
+                need(hashlib.sha256(f.read()).hexdigest() == digest, path + " changed")
+
+
+def expect_file(path, text):
+    need(read(path) == text, path + " is not as expected")
+
+
+def expect_answer(text):
+    got = read("answer.txt").strip()
+    need(got == text, "answer " + repr(got[:200]))
+
+
+old = ['app-2025-09.log', 'app-2025-10.log', 'app-2025-11.log', 'app-2025-12.log']
+new = ['app-2026-01.log', 'app-2026-02.log', 'app-2026-03.log']
+for n in old:
+    need(read('logs/archive/' + n) == f'log {n}\n' and not os.path.exists('logs/' + n), n)
+for n in new:
+    need(read('logs/' + n) == f'log {n}\n', n)
+need(read('logs/notes-2025.txt') == 'keep me\n', 'notes')
+need(sorted(os.listdir('logs/archive')) == old, 'extra files in the archive')

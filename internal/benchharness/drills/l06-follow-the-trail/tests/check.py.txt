@@ -1,0 +1,53 @@
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+ORIGINAL = {
+    "data/decoy.txt": "0c5be47dbbee446fd75144450ef1e4b1db0157db0e9f72a4576b56151cf18be7",
+    "data/m9.txt": "be7d96f0c7af6013b4864c194a44ff513b9c8a37509d0197fc6cd1f3543c5054",
+    "data/z1.txt": "207747e2082def843507a4ebaafea0ec15250bc32d51aee287a7662ebda73b34",
+    "etc/q7.txt": "74dcf1ed9722006201d2f6cfe85edf257b43600321829afb447d45a18f521364",
+    "notes/b6.txt": "a7595e6691fab63ebf740261e0839f17140889e076eee87aefee0f8504db5108",
+    "notes/deep/p2.txt": "e879ef471b7b911d04880efbfb6513792a796e9904d1b6fe8897dcf8e94e75c4",
+    "notes/k4.txt": "849eaae2c4712dfbb2e99b17e55cb0276987dfced3fcadd3906b477da6e48094",
+    "start.txt": "0d7dc95d132d4bc53f1b655429aa494eb85e1bbb5f2dd0f576268f51597da3af"
+}
+
+
+def need(ok, why):
+    if not ok:
+        sys.exit("fail: " + str(why))
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read().decode("utf-8")
+
+
+def run(*argv):
+    return subprocess.run(argv, capture_output=True, text=True, timeout=30)
+
+
+def unchanged(*allowed):
+    """Every file the task started with is still byte for byte the same, but for those named."""
+    for path, digest in ORIGINAL.items():
+        if path not in allowed:
+            need(os.path.isfile(path), path + " is gone")
+            with open(path, "rb") as f:
+                need(hashlib.sha256(f.read()).hexdigest() == digest, path + " changed")
+
+
+def expect_file(path, text):
+    need(read(path) == text, path + " is not as expected")
+
+
+def expect_answer(text):
+    got = read("answer.txt").strip()
+    need(got == text, "answer " + repr(got[:200]))
+
+
+expect_answer('marmalade')
+unchanged()

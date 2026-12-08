@@ -171,15 +171,21 @@ func PublicTasksPath(repo string) string {
 	return filepath.Join(repo, "internal", "benchharness", "repotasks-public")
 }
 
+// DrillTasksPath is the tool drills: short made-up tasks, each aimed at one tool or
+// one behaviour of the agent loop.
+func DrillTasksPath(repo string) string {
+	return filepath.Join(repo, "internal", "benchharness", "drills")
+}
+
 // CheckLocalAllowed refuses a task directory that isn't inside one of this
-// repository's task sets (repotasks, repotasks-public) once symlinks are resolved,
+// repository's task sets (repotasks, repotasks-public, drills) once symlinks are resolved,
 // or that holds a symlink leading anywhere outside it. Local validation runs the
 // task's scripts on this machine with no sandbox, so a task from anywhere else, a
 // downloaded Terminal-Bench task for one, has to be validated in a container.
 func CheckLocalAllowed(repo, taskDir string) error {
 	refuse := func(why string) error {
-		return fmt.Errorf("benchharness: %s: %s. Only tasks in %s or %s run without a container; use `validate` without --no-container for anything else",
-			taskDir, why, filepath.Join("internal", "benchharness", "repotasks"), filepath.Join("internal", "benchharness", "repotasks-public"))
+		return fmt.Errorf("benchharness: %s: %s. Only tasks in %s run without a container; use `validate` without --no-container for anything else",
+			taskDir, why, "the repotasks, repotasks-public and drills sets of "+filepath.Join("internal", "benchharness"))
 	}
 	absDir, err := filepath.Abs(taskDir)
 	if err != nil {
@@ -190,7 +196,7 @@ func CheckLocalAllowed(repo, taskDir string) error {
 		return refuse(err.Error())
 	}
 	allowed := ""
-	for _, root := range []string{RepoTasksPath(repo), PublicTasksPath(repo)} {
+	for _, root := range []string{RepoTasksPath(repo), PublicTasksPath(repo), DrillTasksPath(repo)} {
 		absRoot, err := filepath.Abs(root)
 		if err != nil {
 			return refuse(err.Error())
