@@ -239,9 +239,8 @@ func (e *Effective) Rows() []Row {
 	if e.ProjectPolicy.Source != "" {
 		add("policy", fmt.Sprintf("%d rules", len(e.ProjectPolicy.V)), e.ProjectPolicy.Source)
 	}
-	if e.Bridge.Source != builtinSource {
-		add("bridge", fmt.Sprintf("%v", e.Bridge.V), e.Bridge.Source)
-	}
+	// Always listed: it is on by default, and a row left out reads as off.
+	add("bridge", fmt.Sprintf("%v", e.Bridge.V), e.Bridge.Source)
 	if e.Nudge.Source != builtinSource {
 		add("nudge", fmt.Sprintf("%v", e.Nudge.V), e.Nudge.Source)
 	}
