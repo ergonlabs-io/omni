@@ -1,11 +1,9 @@
 package profile
 
-// Built-in agent profiles.
-//
-// Several fields here are assumptions that still need confirming against real
-// captured traffic. Where a value is unconfirmed it is left conservative (Tier 2
-// unsupported, passthrough style) so omni fails loudly rather than silently
-// mis-handling traffic.
+// Built-in agent profiles. Each comment says what a value rests on; where one
+// couldn't be confirmed it is left conservative (Tier 2 unsupported, passthrough
+// style) so omni fails loudly rather than silently mis-handling traffic. Claude's
+// TrustEnv is not yet confirmed against captured traffic, as Tier 2 isn't wired.
 
 func init() {
 	register(&Profile{

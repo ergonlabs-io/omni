@@ -1,7 +1,12 @@
 // Package profile is the agent registry: how to launch each supported coding
 // agent, and how to steer its HTTP traffic into omni's proxy.
 //
-// Adding an agent should be a struct literal.
+// An agent is a Profile registered in agents.go, which is the template for a new one.
+// Past the struct's plain fields, an agent can have up to six functions of its own:
+// Status (its sign-in), AddServer (MCP servers for one launch), Limit (folders and
+// denied paths, through the agent's own sandbox), Gate (omni's taint gate), Idle (turn
+// reporting) and Safe (what the bridge needs held off). A nil one means the agent goes
+// without that, as each field's doc says.
 package profile
 
 import (
@@ -54,7 +59,7 @@ type Profile struct {
 
 	// BaseURLEnv is the environment variable that redirects this agent's API
 	// calls at omni's proxy (Tier 1 interception). Empty means the agent cannot
-	// be steered by environment alone and requires Shim.
+	// be steered by environment alone.
 	BaseURLEnv string
 	// Upstream is the real endpoint omni forwards to.
 	Upstream string
@@ -65,6 +70,9 @@ type Profile struct {
 	// omni's CA (Tier 2 full MITM). Empty means Tier 2 is unsupported for this
 	// agent — omni must say so rather than silently leaving traffic
 	// unintercepted.
+	//
+	// Tier 2 is not wired yet: the launch (cmd/omni/launch.go) always passes Env an
+	// empty CA path, so this is read only by SupportsTier2 and its tests.
 	TrustEnv []string
 
 	// Login is the command a person runs in their own terminal to sign in. omni
@@ -106,21 +114,6 @@ type Profile struct {
 	// permission checks, or full access. Nil means the agent can't be launched safely
 	// with the bridge.
 	Safe func(SafeSpec) ([]string, error)
-
-	// Shim optionally writes a temporary config file for agents that cannot be
-	// steered by environment alone, returning extra env and a cleanup func.
-	// Nil for env-steerable agents.
-	Shim func(LaunchContext) (env []string, cleanup func(), err error)
-}
-
-// LaunchContext is what a Shim needs to write its config.
-type LaunchContext struct {
-	// ProxyURL is omni's listening address, e.g. "http://127.0.0.1:54312".
-	ProxyURL string
-	// CAPath is the PEM path for Tier 2, or "" when Tier 2 is not active.
-	CAPath string
-	// OmniHome is the resolved $OMNI_HOME (or ~/.omni).
-	OmniHome string
 }
 
 // MCPServer is a server to add to one launch.
