@@ -241,20 +241,7 @@ func readRemoved(sessionDir string) (removedRecord, error) {
 }
 
 func writeRemoved(sessionDir string, rec removedRecord) error {
-	data, err := json.Marshal(rec)
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(sessionDir, ".requests-removed-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	_, err = tmp.Write(data)
-	if err = errors.Join(err, tmp.Sync(), tmp.Close()); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), filepath.Join(sessionDir, requestsRemoved))
+	return writeAtomic(filepath.Join(sessionDir, requestsRemoved), rec, (*os.File).Sync)
 }
 
 // PutRequest stores body in thread's chain and returns a reference to it. The

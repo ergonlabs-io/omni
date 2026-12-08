@@ -438,7 +438,7 @@ func (s *Session) heardFrom(ctx context.Context, call event.ToolCallID, res even
 			return spawnTool{s}.abandon(call)
 		case err != nil:
 			return spawnFailed(err.Error())
-		case res.Status == event.ChildRunning:
+		case res.Status == event.ResultStatus(event.ChildRunning):
 			return s.startedOutput(res)
 		case res.Status != ResultAsked:
 			return spawnOutput(res)
@@ -466,9 +466,9 @@ func (s *Session) heardFrom(ctx context.Context, call event.ToolCallID, res even
 // askedOutput is a child that is waiting on this session, as the model reads it.
 func askedOutput(res event.Result) (tools.Result, error) {
 	out, err := json.Marshal(struct {
-		Session event.SessionID `json:"session"`
-		Status  string          `json:"status"`
-		Summary string          `json:"summary"`
+		Session event.SessionID    `json:"session"`
+		Status  event.ResultStatus `json:"status"`
+		Summary string             `json:"summary"`
 	}{res.SessionID, res.Status, "It has not finished. It is stopped until you reply to the question that follows, and sending that reply waits for this child as this call did."})
 	return tools.Result{Output: out}, err
 }
@@ -481,9 +481,9 @@ func (s *Session) startedOutput(res event.Result) (tools.Result, error) {
 		summary += " You are a child yourself, so once your turn ends it carries on without you, and you won't hear how it ends."
 	}
 	out, err := json.Marshal(struct {
-		Session event.SessionID `json:"session"`
-		Status  string          `json:"status"`
-		Summary string          `json:"summary"`
+		Session event.SessionID    `json:"session"`
+		Status  event.ResultStatus `json:"status"`
+		Summary string             `json:"summary"`
 	}{res.SessionID, res.Status, summary})
 	return tools.Result{Output: out}, err
 }
@@ -523,10 +523,10 @@ func Summary(res event.Result) string {
 // spawnOutput is a result as the model reads it.
 func spawnOutput(res event.Result) (tools.Result, error) {
 	out, err := json.Marshal(struct {
-		Session   event.SessionID `json:"session"`
-		Status    string          `json:"status"`
-		Summary   string          `json:"summary"`
-		Artifacts []string        `json:"artifacts,omitempty"`
+		Session   event.SessionID    `json:"session"`
+		Status    event.ResultStatus `json:"status"`
+		Summary   string             `json:"summary"`
+		Artifacts []string           `json:"artifacts,omitempty"`
 	}{res.SessionID, res.Status, Summary(res), res.Artifacts})
 	return tools.Result{Output: out, IsError: res.Status != event.ResultCompleted}, err
 }

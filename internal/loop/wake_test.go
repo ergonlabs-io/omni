@@ -166,7 +166,7 @@ type backgroundNest struct{ spawnNest }
 
 func (n *backgroundNest) Spawn(_ context.Context, req Spawn) (event.Result, error) {
 	n.got = append(n.got, req)
-	return event.Result{SessionID: "ses_child", Status: event.ChildRunning}, nil
+	return event.Result{SessionID: "ses_child", Status: event.ResultStatus(event.ChildRunning)}, nil
 }
 
 func TestABackgroundSpawnSaysWhatComesNext(t *testing.T) {
@@ -193,7 +193,7 @@ func TestABackgroundSpawnSaysWhatComesNext(t *testing.T) {
 		if err := json.Unmarshal(res.RawOutput, &out); err != nil {
 			t.Fatal(err)
 		}
-		if res.Status != event.ToolCompleted || out.Status != event.ChildRunning {
+		if res.Status != event.ToolCompleted || out.Status != string(event.ChildRunning) {
 			t.Fatalf("%s %s", res.Status, res.RawOutput)
 		}
 		if got := strings.Contains(out.Summary, "You are a child yourself"); got != parent {

@@ -875,7 +875,7 @@ func TestKilledTaskReadsAsFinished(t *testing.T) {
 	if err := table.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	var last string
+	var last event.TaskState
 	for _, it := range sink.snapshot() {
 		if task, ok := it.Body.(event.Task); ok {
 			last = task.State

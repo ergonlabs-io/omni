@@ -469,7 +469,7 @@ func TestTreeBudgetStopsTheTreeAndKeepsItsLogs(t *testing.T) {
 		case strings.Contains(body, "BUDGET-SECOND"):
 			t.Error("a child ran on a spent budget")
 			return text("done")
-		case strings.Contains(body, event.ResultOverBudget):
+		case strings.Contains(body, string(event.ResultOverBudget)):
 			return spawnCall(map[string]any{"task": "BUDGET-SECOND"})
 		case strings.Contains(body, "BUDGET-FIRST") && answered(body):
 			t.Error("a child called its model on a spent budget")

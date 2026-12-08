@@ -10,7 +10,6 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/ergonlabs-io/omni/internal/event"
-	"github.com/ergonlabs-io/omni/internal/policy/org"
 )
 
 // Project settings are a project's own layer of configuration: what a person set once
@@ -20,12 +19,14 @@ import (
 // repo file and below OMNI_* and the command line:
 //
 //  1. built-in defaults
-//  2. ~/.omni/omni.conf [defaults] and the global tables
-//  3. ~/.omni/omni.conf [agents.<agent>]
-//  4. ./.omni.conf
-//  5. project settings
-//  6. OMNI_* environment variables
-//  7. command-line flags and -c
+//  2. gateways, in settings.d/gateways.toml
+//  3. client settings, in settings.d/app.toml
+//  4. ~/.omni/omni.conf [defaults] and the global tables
+//  5. ~/.omni/omni.conf [agents.<agent>]
+//  6. ./.omni.conf
+//  7. project settings
+//  8. OMNI_* environment variables
+//  9. command-line flags and -c
 //
 // They use omni.conf's names, and go through one validator, ParseProjectSettings, which
 // rejects an unknown key and a key that stays global, naming where that key lives.
@@ -54,23 +55,6 @@ func ProjectSource(name, id string) string {
 
 // IsProjectSource reports whether a source is a project's settings.
 func IsProjectSource(source string) bool { return strings.HasPrefix(source, "project settings of ") }
-
-// LoadOptions are what Load takes besides the agent.
-type LoadOptions struct {
-	// Project is the settings of the project the session belongs to, or nil for none.
-	Project *ProjectLayer
-	// Org is where the organization's policy is. Nil is this device's: see org.System.
-	Org *org.Source
-}
-
-// LoadWith is Load with options.
-func LoadWith(agent string, defaults AgentDefaults, opts LoadOptions) (*Effective, error) {
-	home, err := Home()
-	if err != nil {
-		return nil, err
-	}
-	return LoadFromWith(home, agent, defaults, opts)
-}
 
 // Tightening is a project setting that lost to a tighter value in a lower layer. These
 // keys merge so they never loosen, and this is how explain says so.

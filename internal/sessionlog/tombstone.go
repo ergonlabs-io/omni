@@ -453,9 +453,17 @@ func recordTombstones(log string, edits []tombstoneEdit, sync func(*os.File) err
 	return syncDir(log, sync)
 }
 
-// writeAtomic writes v as JSON to path in one step.
-func writeAtomic(path string, v any, sync func(*os.File) error) error {
-	data, err := json.Marshal(v)
+// writeAtomic writes v as JSON to path in one step. An indent adds whitespace and
+// a final newline.
+func writeAtomic(path string, v any, sync func(*os.File) error, indent ...string) error {
+	var data []byte
+	var err error
+	if len(indent) > 0 {
+		data, err = json.MarshalIndent(v, "", indent[0])
+		data = append(data, '\n')
+	} else {
+		data, err = json.Marshal(v)
+	}
 	if err != nil {
 		return err
 	}

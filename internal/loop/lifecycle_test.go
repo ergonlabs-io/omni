@@ -223,7 +223,7 @@ func TestCrashMakesBackgroundTasksLost(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.complete(1)
-	var state string
+	var state event.TaskState
 	for _, e := range b.entries() {
 		if task, ok := e.Item.Body.(event.Task); ok {
 			state = task.State

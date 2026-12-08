@@ -2074,7 +2074,7 @@ func (c *call) taskList(p ListTasksParams) (ListTasksResult, error) {
 	out := ListTasksResult{Tasks: []event.Task{}}
 	err := c.eachSession(p.SessionID, func(meta event.SessionMeta, f *fold) bool {
 		for _, t := range f.tasks {
-			if p.State == t.State || (p.State == "" && !event.TaskFinished(t.State)) {
+			if event.TaskState(p.State) == t.State || (p.State == "" && !event.TaskFinished(t.State)) {
 				t.SessionID = meta.ID
 				out.Tasks = append(out.Tasks, t)
 			}

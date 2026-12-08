@@ -67,7 +67,7 @@ func (s *recordingSink) taskStates(id event.TaskID) []string {
 	var states []string
 	for _, item := range s.snapshot() {
 		if task, ok := item.Body.(event.Task); ok && task.TaskID == id {
-			states = append(states, task.State)
+			states = append(states, string(task.State))
 		}
 	}
 	return states

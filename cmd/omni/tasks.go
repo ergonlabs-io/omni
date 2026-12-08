@@ -139,7 +139,7 @@ func runTasks(inv *Invocation) int {
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "TASK\tKIND\tSTATE\tSESSION\tCOST\tDETAIL")
 	for _, l := range lines {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", cell(string(l.TaskID)), cell(l.TaskKind), cell(l.State),
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", cell(string(l.TaskID)), cell(l.TaskKind), cell(string(l.State)),
 			cell(string(l.SessionID)), cell(taskCost(l)), cell(taskDetail(l)))
 	}
 	w.Flush()
@@ -175,7 +175,7 @@ func collectTasks(ctx context.Context, d *daemonConn, session event.SessionID, s
 			continue
 		}
 		l := taskLine{
-			Task: event.Task{TaskID: event.TaskID(s.ID), TaskKind: "session", State: s.State, SessionID: s.Parent.Session},
+			Task: event.Task{TaskID: event.TaskID(s.ID), TaskKind: "session", State: event.TaskState(s.State), SessionID: s.Parent.Session},
 			Wake: s.Parent.Wake, Name: s.Name,
 		}
 		var got api.TodoResult
@@ -360,7 +360,7 @@ func finishedAs(t event.Task) string {
 	case t.Signal != "":
 		return fmt.Sprintf("%s: signal %s", t.State, t.Signal)
 	}
-	return t.State
+	return string(t.State)
 }
 
 // showOutput prints a piece of output, which was redacted by the daemon before it

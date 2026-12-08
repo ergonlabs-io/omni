@@ -1367,8 +1367,8 @@ func TestDaemonStoppingLosesBackgroundCommands(t *testing.T) {
 	stop := b.start(b.session())
 	b.waitTurns(1)
 	entries := b.entries()
-	task := func(entries []event.Entry) string {
-		state := ""
+	task := func(entries []event.Entry) event.TaskState {
+		var state event.TaskState
 		for _, e := range entries {
 			if t, ok := e.Item.Body.(event.Task); ok {
 				state = t.State
@@ -1396,7 +1396,7 @@ func TestIdleSessionEndsUnlessACommandIsRunning(t *testing.T) {
 	if err := b.session().Run(ctx); err != nil {
 		t.Fatal(err)
 	}
-	state := ""
+	var state event.TaskState
 	for _, e := range b.entries() {
 		if task, ok := e.Item.Body.(event.Task); ok {
 			state = task.State

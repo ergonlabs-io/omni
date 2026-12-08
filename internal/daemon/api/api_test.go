@@ -2232,7 +2232,7 @@ func TestEndedTasksAreNotLive(t *testing.T) {
 	h := newHarness(t)
 	c := h.client("c")
 	id := h.session(c, "m1").ID
-	for _, state := range []string{event.TaskCompleted, event.TaskFailed, event.TaskCancelled, event.TaskKilled, event.TaskLost} {
+	for _, state := range []event.TaskState{event.TaskCompleted, event.TaskFailed, event.TaskCancelled, event.TaskKilled, event.TaskLost} {
 		h.seed(id, event.Task{TaskID: event.TaskID(state), TaskKind: "bash", State: state})
 	}
 	h.seed(id, event.Task{TaskID: "live", TaskKind: "bash", State: event.TaskRunning})

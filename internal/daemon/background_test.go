@@ -130,7 +130,7 @@ func TestABackgroundChildLeavesItsParentFree(t *testing.T) {
 		Session string `json:"session"`
 	}
 	call := toolOutput(entries, "spawn")
-	if err := json.Unmarshal(call.RawOutput, &out); err != nil || out.Status != event.ChildRunning || call.Status != event.ToolCompleted {
+	if err := json.Unmarshal(call.RawOutput, &out); err != nil || out.Status != string(event.ChildRunning) || call.Status != event.ToolCompleted {
 		t.Fatalf("%v %s %s", err, call.RawOutput, call.Status)
 	}
 	if hasResult(entries) {

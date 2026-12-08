@@ -15,6 +15,7 @@ const jsonSchemaDialect = "https://json-schema.org/draft/2020-12/schema"
 // openEnums lists the known values of each open enum. The schema gives them as
 // examples, not as an enum, because a client must accept others.
 var openEnums = map[reflect.Type][]string{
+	reflect.TypeFor[Kind]():           values(slices.Sorted(maps.Keys(bodyTypes))...),
 	reflect.TypeFor[MessageSource]():  values(SourceHuman, SourceParent, SourcePeer, SourceSystem),
 	reflect.TypeFor[InputMode]():      values(ModeSteer, ModeNow),
 	reflect.TypeFor[MessagePhase]():   values(PhaseCommentary, PhaseFinalAnswer),
@@ -23,7 +24,7 @@ var openEnums = map[reflect.Type][]string{
 	reflect.TypeFor[ChangeKind]():     values(ChangeAdd, ChangeDelete, ChangeModify, ChangeMove, ChangeCopy, ChangeBinary),
 	reflect.TypeFor[StepStatus]():     values(StepPending, StepInProgress, StepCompleted),
 	reflect.TypeFor[ApprovalOption](): values(AllowOnce, AllowAlways, RejectOnce, RejectAlways),
-	reflect.TypeFor[ApprovalReason](): values(ReasonSandboxEscalation, ReasonMCPServer, ReasonMCPTool, ReasonMCPSampling, ReasonMCPElicitation, ReasonPolicy, ReasonAction, ReasonPersonOnly, ReasonSessionStopped, ReasonTurnCompleted, ReasonTurnInterrupted, ReasonTurnFailed, ReasonTreeLimit, ReasonPlanExpired, ReasonCutOff),
+	reflect.TypeFor[ApprovalReason](): values(ReasonSandboxEscalation, ReasonMCPServer, ReasonMCPTool, ReasonMCPSampling, ReasonMCPElicitation, ReasonSchedule, ReasonPolicy, ReasonAction, ReasonPersonOnly, ReasonSessionStopped, ReasonTurnCompleted, ReasonTurnInterrupted, ReasonTurnFailed, ReasonTreeLimit, ReasonPlanExpired, ReasonCutOff),
 	reflect.TypeFor[Escalation]():     values(EscalateNetwork, EscalateFull),
 	reflect.TypeFor[ActionClass]():    values(ClassRead, ClassNavigate, ClassType, ClassDownload, ClassSubmit, ClassSignIn, ClassSecurity, ClassDelete, ClassPay, ClassCaptcha, ClassTrade, ClassUnknown),
 	reflect.TypeFor[ActionTier]():     values(TierBrowse, TierAccounts, TierAsMe, TierFiles, TierPractice, TierUnknown),
@@ -35,6 +36,11 @@ var openEnums = map[reflect.Type][]string{
 	reflect.TypeFor[LinkMethod]():     values(LinkHeader, LinkToolResult, LinkNotification, LinkTaskName, LinkPromptMatch),
 	reflect.TypeFor[LinkConfidence](): values(ConfidenceExact, ConfidenceAmbiguous),
 	reflect.TypeFor[FolderAccess]():   values(AccessRW, AccessRO, AccessName),
+	reflect.TypeFor[TaintVia]():       values(TaintViaNetwork, TaintViaEgress, TaintViaMCP, TaintViaBrowser, TaintViaFile, TaintViaDocument, TaintViaAttachment, TaintViaParent, TaintViaMessage, TaintViaSkill),
+	reflect.TypeFor[TaintKind]():      values(TaintPage, TaintPeer, TaintFile),
+	reflect.TypeFor[TaskState]():      values(TaskRunning, TaskCompleted, TaskFailed, TaskCancelled, TaskKilled, TaskLost),
+	reflect.TypeFor[ChildState]():     values(ChildRunning, ChildDetached),
+	reflect.TypeFor[ResultStatus]():   values(ResultCompleted, ResultFailed, ResultInterrupted, ResultCancelled, ResultOverBudget, ResultCutOff, ResultRefused, ResultNoAnswer),
 	reflect.TypeFor[ModelSource]():    values(ModelFromProject),
 }
 
@@ -110,7 +116,11 @@ func (g *schemaGen) item() map[string]any {
 
 func (g *schemaGen) of(t reflect.Type) map[string]any {
 	if known, ok := openEnums[t]; ok {
-		return map[string]any{"type": "string", "examples": known}
+		s := map[string]any{"type": "string", "examples": known}
+		if t == reflect.TypeFor[Kind]() {
+			s["minLength"] = 1
+		}
+		return s
 	}
 	switch t {
 	case reflect.TypeFor[json.RawMessage]():
@@ -119,8 +129,6 @@ func (g *schemaGen) of(t reflect.Type) map[string]any {
 		return map[string]any{"type": "string", "contentEncoding": "base64"}
 	case reflect.TypeFor[Item]():
 		return map[string]any{"$ref": "#/$defs/Item"}
-	case reflect.TypeFor[Kind]():
-		return map[string]any{"type": "string", "minLength": 1, "examples": slices.Sorted(maps.Keys(bodyTypes))}
 	}
 	switch t.Kind() {
 	case reflect.String:

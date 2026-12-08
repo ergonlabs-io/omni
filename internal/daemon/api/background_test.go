@@ -22,7 +22,7 @@ func background(t *testing.T, n *heldNative, s NativeSession, call event.ToolCal
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Status != event.ChildRunning {
+	if res.Status != event.ResultStatus(event.ChildRunning) {
 		t.Fatalf("result = %+v", res)
 	}
 	return started(t, &n.fakeNative)
@@ -66,8 +66,8 @@ func messagesOn(entries []event.Entry) []event.PeerMessage {
 	return out
 }
 
-func linkState(entries []event.Entry, child event.SessionID) string {
-	out := ""
+func linkState(entries []event.Entry, child event.SessionID) event.ChildState {
+	var out event.ChildState
 	for _, e := range entries {
 		if b, ok := e.Item.Body.(event.ChildSession); ok && b.SessionID == child {
 			out = b.State
@@ -196,7 +196,7 @@ func TestAResultInAChildsOwnWordsWakesItsParentOnce(t *testing.T) {
 	say(t, c, s.ID, "m", "go")
 	root := started(t, &n.fakeNative)
 	child := background(t, n, root, "c1", event.WakeOnResult)
-	own := inbox.New("r1", "it is done", inbox.Metadata{Type: inbox.Result, Status: event.ResultCompleted})
+	own := inbox.New("r1", "it is done", inbox.Metadata{Type: inbox.Result, Status: string(event.ResultCompleted)})
 	if _, err := child.Mail.Post(context.Background(), parentAddress, own); err != nil {
 		t.Fatal(err)
 	}
@@ -405,7 +405,7 @@ func TestARestartFinishesPassingAResultOn(t *testing.T) {
 	if resultsOn(entries) != 1 || len(got) != 1 || !strings.Contains(string(got[0].Body), "it came to 42") {
 		t.Fatalf("%d results, %+v", resultsOn(entries), got)
 	}
-	if st := linkState(entries, child.Meta.ID); st != event.ResultCompleted {
+	if st := linkState(entries, child.Meta.ID); st != event.ChildState(event.ResultCompleted) {
 		t.Fatalf("the link reads %q", st)
 	}
 

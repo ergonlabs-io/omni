@@ -84,7 +84,7 @@ func TestBackgroundReturnsAHandleAtOnce(t *testing.T) {
 	if b.Processes.Running() != 1 {
 		t.Fatal("not running")
 	}
-	if got := sink.taskStates(id); len(got) != 1 || got[0] != event.TaskRunning {
+	if got := sink.taskStates(id); len(got) != 1 || got[0] != string(event.TaskRunning) {
 		t.Fatalf("states %v", got)
 	}
 	if sink.lastCall(t).Process == nil {
@@ -374,7 +374,7 @@ func TestKillEndsTheWholeGroupAndSaysHow(t *testing.T) {
 	if err := syscall.Kill(child, 0); !errors.Is(err, syscall.ESRCH) {
 		t.Fatalf("the child is still there: %v", err)
 	}
-	if states := sink.taskStates(id); states[len(states)-1] != event.TaskKilled {
+	if states := sink.taskStates(id); states[len(states)-1] != string(event.TaskKilled) {
 		t.Fatalf("states %v", states)
 	}
 	if b.Processes.EventsWaiting() {
@@ -492,7 +492,7 @@ func TestShutdownTellsNobodyAndAbandonLoses(t *testing.T) {
 	if b.Processes.EventsWaiting() {
 		t.Fatal("told of a kill it asked for")
 	}
-	if states := sink.taskStates(id); states[len(states)-1] != event.TaskKilled {
+	if states := sink.taskStates(id); states[len(states)-1] != string(event.TaskKilled) {
 		t.Fatalf("states %v", states)
 	}
 
@@ -502,7 +502,7 @@ func TestShutdownTellsNobodyAndAbandonLoses(t *testing.T) {
 	if err := b.Processes.Abandon(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if states := sink.taskStates(id); states[len(states)-1] != event.TaskLost {
+	if states := sink.taskStates(id); states[len(states)-1] != string(event.TaskLost) {
 		t.Fatalf("states %v", states)
 	}
 	if events := b.Processes.TakeEvents(); len(events) != 1 || events[0].State != event.TaskLost {

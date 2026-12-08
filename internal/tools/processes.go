@@ -87,7 +87,7 @@ type task struct {
 
 // TaskStatus is where a task has got to.
 type TaskStatus struct {
-	State    string
+	State    event.TaskState
 	ExitCode *int
 	Signal   string
 }

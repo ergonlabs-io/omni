@@ -24,6 +24,10 @@ describe('words', () => {
     expect(stateOf({ state: 'vendor:paused' }).word).toBe('vendor:paused')
   })
 
+  it('explains when a new message ended a request', () => {
+    expect(endedLabel('cut_off')).toBe('a new message cut it off')
+  })
+
   it('never presents agent enforcement as a boundary', () => {
     expect(enforcementLabel('agent')).toBe('folders not enforced')
   })

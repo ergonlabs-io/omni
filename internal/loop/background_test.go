@@ -160,7 +160,7 @@ func TestAModelCanTalkToATask(t *testing.T) {
 	if read := finalCall(t, entries, "c4"); !strings.Contains(string(read.RawOutput), "got hello") {
 		t.Fatalf("%s", read.RawOutput)
 	}
-	if kill := finalCall(t, entries, "c5"); !strings.Contains(string(kill.RawOutput), event.TaskKilled) {
+	if kill := finalCall(t, entries, "c5"); !strings.Contains(string(kill.RawOutput), string(event.TaskKilled)) {
 		t.Fatalf("%s", kill.RawOutput)
 	}
 	if messages := taskMessages(entries); len(messages) != 0 {
@@ -191,7 +191,7 @@ func TestCancellingASessionLeavesNoOrphans(t *testing.T) {
 	if s.procs.Running() != 0 {
 		t.Fatal("still in the table")
 	}
-	var state string
+	var state event.TaskState
 	for _, e := range b.entries() {
 		if task, ok := e.Item.Body.(event.Task); ok {
 			state = task.State
@@ -219,7 +219,7 @@ func TestADaemonStoppingLosesItsTasksAndTheModelHears(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.processGone("leader")
-	var state string
+	var state event.TaskState
 	for _, e := range b.entries() {
 		if task, ok := e.Item.Body.(event.Task); ok {
 			state = task.State

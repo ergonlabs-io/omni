@@ -1243,7 +1243,7 @@ func abandoned(entries []event.Entry) bool {
 // A run that ends settles its own, so these were left by one that died.
 func dangling(entries []event.Entry) bool {
 	calls := map[event.ToolCallID]event.ToolStatus{}
-	tasks := map[event.TaskID]string{}
+	tasks := map[event.TaskID]event.TaskState{}
 	for _, e := range entries {
 		switch b := e.Item.Body.(type) {
 		case event.ToolCall:

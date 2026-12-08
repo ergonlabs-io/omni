@@ -56,7 +56,7 @@ func TestEveryTypeSaysWhatItNeeds(t *testing.T) {
 		{"review of nothing", "", Metadata{Type: ReviewRequest}, false},
 		{"comment", "why", Metadata{Type: ReviewComment, ReplyTo: "msg_1", Refs: []string{"a.go:1"}}, true},
 		{"comment on nothing", "why", Metadata{Type: ReviewComment}, false},
-		{"result", "done", Metadata{Type: Result, Status: event.ResultCompleted}, true},
+		{"result", "done", Metadata{Type: Result, Status: string(event.ResultCompleted)}, true},
 		{"result with no status", "done", Metadata{Type: Result}, false},
 		{"result with a made-up status", "done", Metadata{Type: Result, Status: "great"}, false},
 		{"unknown type", "hi", Metadata{Type: "order"}, false},

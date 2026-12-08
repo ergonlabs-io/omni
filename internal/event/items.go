@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// Every named string type in this file is an open enum: the constants are the
-// values known today, and a reader must tolerate any other.
+// The types below are open enums: the constants are the values known today,
+// and a reader must tolerate any other.
 type (
 	// MessageSource says where a UserMessage came from.
 	MessageSource string
@@ -50,6 +50,12 @@ type (
 	LinkMethod string
 	// LinkConfidence says how far a ThreadLink can be trusted.
 	LinkConfidence string
+	// TaskState is where a background task has got to.
+	TaskState string
+	// ChildState is where a child session has got to.
+	ChildState string
+	// ResultStatus is how a child session ended.
+	ResultStatus string
 )
 
 const (
@@ -638,16 +644,16 @@ type ScheduleCheck struct {
 // Task states. States are open, so a client must treat one it doesn't know as
 // still live. These are the ones omni writes.
 const (
-	TaskRunning   = "running"
-	TaskCompleted = "completed"
-	TaskFailed    = "failed"
-	TaskCancelled = "cancelled"
-	TaskKilled    = "killed" // by a signal, or at the limit of its lifetime
-	TaskLost      = "lost"   // nothing recorded how it ended
+	TaskRunning   TaskState = "running"
+	TaskCompleted TaskState = "completed"
+	TaskFailed    TaskState = "failed"
+	TaskCancelled TaskState = "cancelled"
+	TaskKilled    TaskState = "killed" // by a signal, or at the limit of its lifetime
+	TaskLost      TaskState = "lost"   // nothing recorded how it ended
 )
 
 // TaskFinished reports whether a task state means the task is over.
-func TaskFinished(state string) bool {
+func TaskFinished(state TaskState) bool {
 	switch state {
 	case TaskCompleted, TaskFailed, TaskCancelled, TaskKilled, TaskLost:
 		return true
@@ -660,7 +666,7 @@ func TaskFinished(state string) bool {
 type Task struct {
 	TaskID    TaskID    `json:"taskId"`
 	TaskKind  string    `json:"taskKind"`
-	State     string    `json:"state"`
+	State     TaskState `json:"state"`
 	SessionID SessionID `json:"sessionId,omitempty"`
 	// ExitCode and Signal say how a process ended, once it has.
 	ExitCode *int   `json:"exitCode,omitempty"`
@@ -671,7 +677,7 @@ type Task struct {
 type ChildSession struct {
 	SessionID  SessionID  `json:"sessionId"`
 	ToolCallID ToolCallID `json:"toolCallId"`
-	State      string     `json:"state"`
+	State      ChildState `json:"state"`
 	// Artifacts is what the child's result will carry whatever it does, on the link
 	// that first names it, so that a restart can't lose them.
 	Artifacts []string `json:"artifacts,omitempty"`
@@ -679,8 +685,8 @@ type ChildSession struct {
 
 // The states of a ChildSession. One that has finished has its Result's status.
 const (
-	ChildRunning  = "running"
-	ChildDetached = "detached" // its parent ended first; it goes on by itself
+	ChildRunning  ChildState = "running"
+	ChildDetached ChildState = "detached" // its parent ended first; it goes on by itself
 )
 
 // What of a background child's starts a turn in its parent, as a ParentRef's Wake.
@@ -693,24 +699,24 @@ const (
 // Result is a child session's final result. It is on the child's log and its
 // parent's, where SessionID and ToolCallID say which child and which call.
 type Result struct {
-	Summary    string     `json:"summary"`
-	Artifacts  []string   `json:"artifacts,omitempty"`
-	Status     string     `json:"status"`
-	SessionID  SessionID  `json:"sessionId,omitempty"`
-	ToolCallID ToolCallID `json:"toolCallId,omitempty"`
+	Summary    string       `json:"summary"`
+	Artifacts  []string     `json:"artifacts,omitempty"`
+	Status     ResultStatus `json:"status"`
+	SessionID  SessionID    `json:"sessionId,omitempty"`
+	ToolCallID ToolCallID   `json:"toolCallId,omitempty"`
 }
 
 // The statuses of a Result.
 const (
-	ResultCompleted   = "completed"
-	ResultFailed      = "failed"
-	ResultInterrupted = "interrupted"
-	ResultCancelled   = "cancelled"
-	ResultOverBudget  = "over_budget" // its tree's limits stopped it
+	ResultCompleted   ResultStatus = "completed"
+	ResultFailed      ResultStatus = "failed"
+	ResultInterrupted ResultStatus = "interrupted"
+	ResultCancelled   ResultStatus = "cancelled"
+	ResultOverBudget  ResultStatus = "over_budget" // its tree's limits stopped it
 	// Its turn ended, but not with an answer: the summary says what there is.
-	ResultCutOff   = "cut_off"   // its answer stopped early, at its output limit or for another reason
-	ResultRefused  = "refused"   // the model refused to answer
-	ResultNoAnswer = "no_answer" // its last response was empty, after a tool result
+	ResultCutOff   ResultStatus = "cut_off"   // its answer stopped early, at its output limit or for another reason
+	ResultRefused  ResultStatus = "refused"   // the model refused to answer
+	ResultNoAnswer ResultStatus = "no_answer" // its last response was empty, after a tool result
 )
 
 // ModelCall records one model request. Bodies are stored by reference, never

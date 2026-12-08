@@ -76,7 +76,7 @@ func (b *bridgeSession) Spawn(ctx context.Context, id event.ToolCallID, args jso
 		return bridge.Child{}, err
 	}
 	b.s.endWithLaunch(b.line)
-	return bridge.Child{Session: res.SessionID, Status: res.Status}, nil
+	return bridge.Child{Session: res.SessionID, Status: string(res.Status)}, nil
 }
 
 // Child implements bridge.Session. Only a child of this session's is anyone's to ask
@@ -100,17 +100,17 @@ func (b *bridgeSession) Child(ctx context.Context, session string, wait time.Dur
 		}
 		state := children[i].state
 		if !childLive(state) {
-			return b.result(ctx, id, state)
+			return b.result(ctx, id, string(state))
 		}
 		if wait <= 0 {
-			return bridge.Child{Session: id, Status: state}, nil
+			return bridge.Child{Session: id, Status: string(state)}, nil
 		}
 		select {
 		case <-moved:
 		case <-timer.C:
-			return bridge.Child{Session: id, Status: state}, nil
+			return bridge.Child{Session: id, Status: string(state)}, nil
 		case <-b.line.lost:
-			return bridge.Child{Session: id, Status: state}, nil
+			return bridge.Child{Session: id, Status: string(state)}, nil
 		case <-ctx.Done():
 			return bridge.Child{}, ctx.Err()
 		}

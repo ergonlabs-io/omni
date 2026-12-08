@@ -17,20 +17,22 @@ type AgentDefaults struct {
 	Upstream string
 }
 
-// Load resolves the effective configuration for agent by applying layers
-// 1-6, in order:
+// Load calls LoadWith with zero options to resolve the effective configuration
+// for agent by applying these layers in order:
 //
-//  1. built-in defaults, then what clients set, in settings.d/app.toml
-//  2. ~/.omni/omni.conf [defaults]
-//  3. ~/.omni/omni.conf [agents.<agent>]
-//  4. ./.omni.conf (current working directory only — never an ancestor)
-//  5. project settings, from the project's record (LoadWith only)
-//  6. OMNI_* environment variables
+//  1. built-in defaults
+//  2. gateways, in settings.d/gateways.toml
+//  3. client settings, in settings.d/app.toml
+//  4. ~/.omni/omni.conf [defaults] and the global tables
+//  5. ~/.omni/omni.conf [agents.<agent>]
+//  6. ./.omni.conf (current working directory only — never an ancestor)
+//  7. project settings, from the project's record (LoadWith only)
+//  8. OMNI_* environment variables
 //
 // defaults carries the agent profile's API style and default upstream, so
 // semantic checks can use them without this package knowing about agents.
 //
-// Layer 7 (CLI flags) is not applied here — call (*Effective).Override
+// Layer 9 (CLI flags) is not applied here — call (*Effective).Override
 // with the flags cmd/omni parsed.
 //
 // Load returns a non-nil error, in which case the returned *Effective must
@@ -44,11 +46,24 @@ type AgentDefaults struct {
 // Effective.Issues at LevelError or LevelWarning and does not stop Load;
 // that is what `omni config check` reports.
 func Load(agent string, defaults AgentDefaults) (*Effective, error) {
+	return LoadWith(agent, defaults, LoadOptions{})
+}
+
+// LoadOptions are what LoadWith takes besides the agent and its defaults.
+type LoadOptions struct {
+	// Project is the settings of the project the session belongs to, or nil for none.
+	Project *ProjectLayer
+	// Org is where the organization's policy is. Nil is this device's: see org.System.
+	Org *org.Source
+}
+
+// LoadWith is Load with options.
+func LoadWith(agent string, defaults AgentDefaults, opts LoadOptions) (*Effective, error) {
 	home, err := Home()
 	if err != nil {
 		return nil, err
 	}
-	return LoadFrom(home, agent, defaults)
+	return LoadFromWith(home, agent, defaults, opts)
 }
 
 // LoadFrom is Load with an explicit home directory, mainly for tests (which
@@ -212,7 +227,7 @@ func backendKey(path string) (name, key string, ok bool) {
 	return strings.Cut(rest, ".")
 }
 
-// Override applies layer 6 (CLI flags) on top of an already-loaded
+// Override applies layer 9 (CLI flags) on top of an already-loaded
 // Effective. keys are dotted config paths in the same namespace as the file
 // layers (e.g. "mode", "native.max_steps", "models.gpt-5*.context_window");
 // source labels every value it sets, e.g. OverrideSource.

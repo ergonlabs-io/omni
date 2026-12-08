@@ -127,6 +127,7 @@
                 "mcp_tool",
                 "mcp_sampling",
                 "mcp_elicitation",
+                "schedule",
                 "policy",
                 "action",
                 "person_only",
@@ -208,6 +209,7 @@
                 "mcp_tool",
                 "mcp_sampling",
                 "mcp_elicitation",
+                "schedule",
                 "policy",
                 "action",
                 "person_only",
@@ -490,6 +492,10 @@
           "type": "string"
         },
         "state": {
+          "examples": [
+            "running",
+            "detached"
+          ],
           "type": "string"
         },
         "toolCallId": {
@@ -2463,6 +2469,16 @@
           ]
         },
         "status": {
+          "examples": [
+            "completed",
+            "failed",
+            "interrupted",
+            "cancelled",
+            "over_budget",
+            "cut_off",
+            "refused",
+            "no_answer"
+          ],
           "type": "string"
         },
         "summary": {
@@ -2807,6 +2823,11 @@
         "by": {
           "anyOf": [
             {
+              "examples": [
+                "page",
+                "peer",
+                "file"
+              ],
               "type": "string"
             },
             {
@@ -2823,6 +2844,18 @@
         "via": {
           "anyOf": [
             {
+              "examples": [
+                "network",
+                "egress",
+                "mcp",
+                "browser",
+                "file",
+                "document",
+                "attachment",
+                "parent",
+                "message",
+                "skill"
+              ],
               "type": "string"
             },
             {
@@ -2870,6 +2903,14 @@
           ]
         },
         "state": {
+          "examples": [
+            "running",
+            "completed",
+            "failed",
+            "cancelled",
+            "killed",
+            "lost"
+          ],
           "type": "string"
         },
         "taskId": {

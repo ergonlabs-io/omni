@@ -42,7 +42,7 @@ func TestOutcomeReadsTheLog(t *testing.T) {
 		name    string
 		entries []event.Entry
 		why     error
-		status  string
+		status  event.ResultStatus
 		summary string
 	}{
 		{"finished", []event.Entry{message("first"), message("last"), notice(NoticeTurnCompleted, "")}, nil, event.ResultCompleted, "last"},
@@ -157,12 +157,12 @@ func TestUsageNamesTheModelAProviderDidnt(t *testing.T) {
 
 // A child that didn't answer isn't reported to its parent's model as a success.
 func TestSpawnOutputOfAChildWithNoAnswer(t *testing.T) {
-	for _, status := range []string{event.ResultCutOff, event.ResultRefused, event.ResultNoAnswer} {
+	for _, status := range []event.ResultStatus{event.ResultCutOff, event.ResultRefused, event.ResultNoAnswer} {
 		out, err := spawnOutput(event.Result{Status: status, Summary: "part 1"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !out.IsError || !strings.Contains(string(out.Output), `"status":"`+status+`"`) || !strings.Contains(string(out.Output), "part 1") {
+		if !out.IsError || !strings.Contains(string(out.Output), `"status":"`+string(status)+`"`) || !strings.Contains(string(out.Output), "part 1") {
 			t.Errorf("%s: %s isError=%v", status, out.Output, out.IsError)
 		}
 	}

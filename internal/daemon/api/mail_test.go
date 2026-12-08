@@ -267,7 +267,7 @@ func TestAStrangersMessageCarriesNoAuthority(t *testing.T) {
 
 func TestAStrangerCantSendAResult(t *testing.T) {
 	_, _, child, stranger, _ := neighbours(t)
-	result := inbox.New("m1", "done", inbox.Metadata{Type: inbox.Result, Status: event.ResultCompleted})
+	result := inbox.New("m1", "done", inbox.Metadata{Type: inbox.Result, Status: string(event.ResultCompleted)})
 	if _, err := stranger.Mail.Post(context.Background(), string(child.Meta.ID), result); err == nil {
 		t.Fatal("no error")
 	}
@@ -434,7 +434,7 @@ func TestAWrappedSessionTakesNoMessageYet(t *testing.T) {
 
 func TestAResultGoesUp(t *testing.T) {
 	_, _, parent, child := family(t)
-	result := inbox.New("m1", "done", inbox.Metadata{Type: inbox.Result, Status: event.ResultCompleted})
+	result := inbox.New("m1", "done", inbox.Metadata{Type: inbox.Result, Status: string(event.ResultCompleted)})
 	if _, err := parent.Mail.Post(context.Background(), string(child.Meta.ID), result); err == nil {
 		t.Fatal("a parent sent its child a result")
 	}

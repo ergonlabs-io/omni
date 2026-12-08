@@ -135,8 +135,8 @@ func TestParentThatEndsDetachesItsChild(t *testing.T) {
 	waitUntil(t, "the owner is told", func() bool {
 		return noticeOn(history(t, h, s.ID), noticeDetached) != nil
 	})
-	state := func(entries []event.Entry) string {
-		out := ""
+	state := func(entries []event.Entry) event.ChildState {
+		var out event.ChildState
 		for _, e := range entries {
 			if b, ok := e.Item.Body.(event.ChildSession); ok {
 				out = b.State

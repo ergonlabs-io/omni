@@ -177,7 +177,7 @@ func (f *follower) showTodo() error {
 	steps := slices.Clone(f.todo.Steps)
 	for i, s := range steps {
 		if t, ok := f.tasks[s.TaskID]; ok {
-			steps[i].Text += " (" + string(t.TaskID) + ": " + t.State + ")"
+			steps[i].Text += " (" + string(t.TaskID) + ": " + string(t.State) + ")"
 			steps[i].TaskID = ""
 		}
 	}

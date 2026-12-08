@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -213,13 +212,6 @@ type Lease interface {
 	// Release gives up the lease and retires its epoch, so Append refuses that
 	// epoch from then on. A second Release does nothing.
 	Release() error
-}
-
-// BlobStore holds request and response bodies, which log items refer to.
-type BlobStore interface {
-	PutRequest(thread event.ThreadID, body []byte) (event.BlobRef, error)
-	PutBlob(r io.Reader) (event.BlobRef, error)
-	Get(ref event.BlobRef) (io.ReadCloser, error)
 }
 
 // Writer is the single writer of a session. The launch process serves it over

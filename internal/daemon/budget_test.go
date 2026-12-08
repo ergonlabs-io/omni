@@ -112,7 +112,7 @@ func TestADollarBudgetKeepsAnUnpricedModelFromRunning(t *testing.T) {
 func TestAChildStoppedByABudgetSaysSoToItsParent(t *testing.T) {
 	tr, budget := budgeted(t, func(body string) replaybackend.Exchange {
 		switch {
-		case strings.Contains(body, event.ResultOverBudget):
+		case strings.Contains(body, string(event.ResultOverBudget)):
 			return text("parent done")
 		case strings.Contains(body, "BUDGET-CHILD"):
 			return toolCall("bash", map[string]any{"command": "true"})

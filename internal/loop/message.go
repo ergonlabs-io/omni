@@ -587,7 +587,7 @@ func (s *Session) postTaskEvent(ev tools.TaskEvent) error {
 		name = string(ev.Task) + ":lost" // one way to lose a task, however it comes up
 	}
 	id := inbox.NewID(s.cfg.Meta.ID, event.ToolCallID("task:"+name))
-	body, err := json.Marshal(inbox.New(id, taskEventText(ev), inbox.Metadata{Type: inbox.Notify, Topic: taskEventTopic(ev), Status: ev.State}))
+	body, err := json.Marshal(inbox.New(id, taskEventText(ev), inbox.Metadata{Type: inbox.Notify, Topic: taskEventTopic(ev), Status: string(ev.State)}))
 	if err != nil {
 		return err
 	}
@@ -623,7 +623,7 @@ func taskEventText(ev tools.TaskEvent) string {
 	case ev.ExitCode != nil:
 		text = append(text, fmt.Sprintf("the task is %s, exit code %d, after %d bytes of output", ev.State, *ev.ExitCode, ev.End))
 	default:
-		text = append(text, "the task is "+ev.State)
+		text = append(text, "the task is "+string(ev.State))
 	}
 	return strings.Join(text, "\n")
 }

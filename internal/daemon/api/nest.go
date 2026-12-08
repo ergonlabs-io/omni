@@ -533,7 +533,7 @@ func (n *nest) Spawn(ctx context.Context, req loop.Spawn) (event.Result, error) 
 		return event.Result{}, err
 	}
 	if c.background {
-		return event.Result{SessionID: id, ToolCallID: req.Call, Status: event.ChildRunning}, nil
+		return event.Result{SessionID: id, ToolCallID: req.Call, Status: event.ResultStatus(event.ChildRunning)}, nil
 	}
 	return n.s.await(ctx, id, c)
 }
@@ -1146,11 +1146,11 @@ func (s *Server) reported(meta event.SessionMeta, res event.Result) error {
 		return err
 	}
 	defer s.hub.done(l)
-	return s.setChildState(l.w, meta.Parent.ToolCallID, meta.ID, res.Status)
+	return s.setChildState(l.w, meta.Parent.ToolCallID, meta.ID, event.ChildState(res.Status))
 }
 
 // setChildState moves a child's link along, on whichever process writes its parent.
-func (s *Server) setChildState(w sessionWriter, call event.ToolCallID, child event.SessionID, state string) error {
+func (s *Server) setChildState(w sessionWriter, call event.ToolCallID, child event.SessionID, state event.ChildState) error {
 	body := event.ChildSession{SessionID: child, ToolCallID: call, State: state}
 	_, err := w.once(s.runs, event.Item{ID: linkItem(call), Body: body}, guardUpdate)
 	return err

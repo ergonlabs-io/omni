@@ -21,7 +21,7 @@ func randomLog(r *rand.Rand, n int) []event.Entry {
 		NoticeTurnInterrupted, NoticeTurnFailed, NoticeCompactionRequested, NoticeCompactionSkipped,
 		NoticeCompactionFailed, NoticeSkills, NoticeMemory, NoticeReverted, NoticeOutcomeUnknown}
 	statuses := []event.ToolStatus{event.ToolPending, event.ToolInProgress, event.ToolCompleted, event.ToolFailed, event.ToolCancelled, ""}
-	states := []string{event.TaskRunning, event.TaskCompleted, event.TaskLost}
+	states := []event.TaskState{event.TaskRunning, event.TaskCompleted, event.TaskLost}
 	blocks := []string{environmentItem, instructionsItem, mcpItem, skillsItem, memoryItem, revertItem, "context:other:"}
 	var out []event.Entry
 	closed := map[event.ToolCallID]bool{}

@@ -64,12 +64,12 @@ func CannotRun(code string) bool {
 type childRef struct {
 	id    event.SessionID
 	seq   uint64
-	state string
+	state event.ChildState
 }
 
 // childLive reports whether a child's state says it has yet to be heard from. Any
 // other state is how it ended.
-func childLive(state string) bool {
+func childLive(state event.ChildState) bool {
 	return state == event.ChildRunning || state == event.ChildDetached
 }
 
@@ -352,9 +352,9 @@ type foldFile struct {
 }
 
 type childFile struct {
-	ID    event.SessionID `json:"id"`
-	Seq   uint64          `json:"seq"`
-	State string          `json:"state,omitempty"`
+	ID    event.SessionID  `json:"id"`
+	Seq   uint64           `json:"seq"`
+	State event.ChildState `json:"state,omitempty"`
 }
 
 func (f *fold) file() foldFile {

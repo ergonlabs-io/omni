@@ -96,7 +96,7 @@ func TestAWrappedAgentStartsANativeChildAndReadsItsResult(t *testing.T) {
 	a := b.agentWith("wrapper", event.SessionMeta{Folders: folders, ProjectID: "shop"})
 
 	child, told := a.spawnChild("count the orders")
-	if told.Status != event.ChildRunning {
+	if told.Status != string(event.ChildRunning) {
 		t.Fatalf("%+v", told)
 	}
 	meta := child.Meta
@@ -112,7 +112,7 @@ func TestAWrappedAgentStartsANativeChildAndReadsItsResult(t *testing.T) {
 	if len(task) != 1 || task[0].Source != event.SourceParent || task[0].Content[0].Text != "count the orders" {
 		t.Fatalf("%+v", task)
 	}
-	if got := a.result(meta.ID, 0); got.Status != event.ChildRunning || got.Summary != "" {
+	if got := a.result(meta.ID, 0); got.Status != string(event.ChildRunning) || got.Summary != "" {
 		t.Fatalf("%+v", got)
 	}
 
@@ -126,7 +126,7 @@ func TestAWrappedAgentStartsANativeChildAndReadsItsResult(t *testing.T) {
 	if err := json.Unmarshal([]byte(r.Result.Content[0].Text), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Status != event.ResultCompleted || got.Summary != "there are 12 orders" {
+	if got.Status != string(event.ResultCompleted) || got.Summary != "there are 12 orders" {
 		t.Fatalf("%+v", got)
 	}
 	// It comes to the inbox too, as the child's words.

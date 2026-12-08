@@ -57,6 +57,17 @@ const (
 	KindDocumentCheck    Kind = "document_check"
 )
 
+// Adding a kind takes these steps:
+//   - Add a Kind constant and a bodyTypes entry.
+//   - Add a body struct with ItemKind() and text() methods.
+//   - Add a sample in internal/event/item_test.go and any openEnums rows in schema.go.
+//   - Regenerate internal/event/schema.json and internal/daemon/api/schema.json.
+//   - Update the union or LEFT_OUT in clients/ts/src/items.ts.
+//   - Update internal/acp/testdata/losses.golden.
+//   - Review the per-kind folds in internal/daemon/api/fold.go,
+//     internal/loop/compact.go, internal/loop/project/tail.go,
+//     internal/audit/convert.go and internal/inbox.
+//
 // bodyTypes is the one place kinds are registered. Anything not listed
 // decodes to Unknown.
 var bodyTypes = map[Kind]bodyType{

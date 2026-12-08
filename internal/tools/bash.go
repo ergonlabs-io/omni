@@ -105,14 +105,14 @@ type bashOutput struct {
 
 // taskOutput is what the model gets for a call with task.
 type taskOutput struct {
-	TaskID      event.TaskID `json:"taskId"`
-	State       string       `json:"state,omitempty"`
-	ExitCode    *int         `json:"exitCode,omitempty"`
-	Signal      string       `json:"signal,omitempty"`
-	Output      *string      `json:"output,omitempty"`
-	Offset      int64        `json:"offset,omitempty"`
-	NextOffset  int64        `json:"nextOffset,omitempty"`
-	OutputBytes int64        `json:"outputBytes,omitempty"`
+	TaskID      event.TaskID    `json:"taskId"`
+	State       event.TaskState `json:"state,omitempty"`
+	ExitCode    *int            `json:"exitCode,omitempty"`
+	Signal      string          `json:"signal,omitempty"`
+	Output      *string         `json:"output,omitempty"`
+	Offset      int64           `json:"offset,omitempty"`
+	NextOffset  int64           `json:"nextOffset,omitempty"`
+	OutputBytes int64           `json:"outputBytes,omitempty"`
 }
 
 func (*Bash) Name() string { return "bash" }

@@ -136,7 +136,7 @@ func breaks(was, now schemaDoc) []string {
 			switch {
 			case !ok:
 				add("%s.%s was removed", name, field)
-			case !sameJSON(before.Properties[field], got):
+			case !sameSchema(before.Properties[field], got):
 				add("%s.%s changed from %s to %s", name, field, before.Properties[field], got)
 			}
 		}
@@ -160,9 +160,59 @@ func breaks(was, now schemaDoc) []string {
 	return out
 }
 
-func sameJSON(a, b json.RawMessage) bool {
+func sameSchema(a, b json.RawMessage) bool {
 	var x, y any
-	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && sameSchemaValue(x, y)
+}
+
+// Examples document known values without restricting them, so adding examples
+// keeps the promise. Every other part of a field's schema must stay the same.
+func sameSchemaValue(before, after any) bool {
+	switch before := before.(type) {
+	case map[string]any:
+		now, ok := after.(map[string]any)
+		if !ok {
+			return false
+		}
+		for key, value := range now {
+			if key == "examples" {
+				if _, ok := value.([]any); !ok {
+					return false
+				}
+			} else if _, ok := before[key]; !ok {
+				return false
+			}
+		}
+		for key, value := range before {
+			got, ok := now[key]
+			if !ok {
+				return false
+			}
+			if key == "examples" {
+				for _, example := range value.([]any) {
+					if !slices.ContainsFunc(got.([]any), func(v any) bool { return reflect.DeepEqual(v, example) }) {
+						return false
+					}
+				}
+			} else if !sameSchemaValue(value, got) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		now, ok := after.([]any)
+		if !ok || len(before) != len(now) {
+			return false
+		}
+		for i, value := range before {
+			if !sameSchemaValue(value, now[i]) {
+				return false
+			}
+		}
+		return true
+	default:
+		return reflect.DeepEqual(before, after)
+	}
 }
 
 // The 1.0 promise: within a major, nothing a release offered is removed, and
@@ -228,6 +278,14 @@ func TestTheReleaseCheckCatchesBreaks(t *testing.T) {
 			props := schemaDef(d, "HelloResult")["properties"].(map[string]any)
 			props["protocol"] = map[string]any{"type": "string"}
 		}, "HelloResult.protocol changed"},
+		"example removed": {func(d map[string]any) {
+			props := schemaDef(d, "Task")["properties"].(map[string]any)
+			props["state"].(map[string]any)["examples"] = []any{"running"}
+		}, "Task.state changed"},
+		"enum constraint added": {func(d map[string]any) {
+			props := schemaDef(d, "Task")["properties"].(map[string]any)
+			props["state"].(map[string]any)["enum"] = []any{"running"}
+		}, "Task.state changed"},
 		"stable became experimental": {func(d map[string]any) {
 			d["x-methods"].(map[string]any)["session.list"].(map[string]any)["x-stability"] = StabilityExperimental
 		}, "method session.list became experimental"},
@@ -261,6 +319,18 @@ func TestTheReleaseCheckCatchesBreaks(t *testing.T) {
 	trimmed, _ := json.Marshal(root)
 	if got := breaks(readSchema(t, current), readSchema(t, trimmed)); len(got) > 0 {
 		t.Errorf("dropping experimental methods: %q", got)
+	}
+}
+
+func TestTheReleaseCheckAllowsNewExamples(t *testing.T) {
+	for _, tc := range []struct{ before, after string }{
+		{`{"type":"string"}`, `{"type":"string","examples":["running"]}`},
+		{`{"anyOf":[{"type":"string","examples":["running"]},{"type":"null"}]}`,
+			`{"anyOf":[{"type":"string","examples":["running","detached"]},{"type":"null"}]}`},
+	} {
+		if !sameSchema(json.RawMessage(tc.before), json.RawMessage(tc.after)) {
+			t.Errorf("adding examples changed %s to %s", tc.before, tc.after)
+		}
 	}
 }
 

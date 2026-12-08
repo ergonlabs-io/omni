@@ -251,7 +251,7 @@ func checkEscalation(m Metadata) error {
 }
 
 func validStatus(s string) bool {
-	switch s {
+	switch event.ResultStatus(s) {
 	case event.ResultCompleted, event.ResultFailed, event.ResultInterrupted, event.ResultCancelled, event.ResultOverBudget,
 		event.ResultCutOff, event.ResultRefused, event.ResultNoAnswer:
 		return true

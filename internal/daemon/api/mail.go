@@ -401,7 +401,7 @@ func (s *Server) postResult(child event.SessionID, res event.Result) error {
 	if text == "" {
 		text = "the child session ended with nothing to say"
 	}
-	env := inbox.New(inbox.NewID(child, resultCall), text, inbox.Metadata{Type: inbox.Result, Status: res.Status})
+	env := inbox.New(inbox.NewID(child, resultCall), text, inbox.Metadata{Type: inbox.Result, Status: string(res.Status)})
 	n := nest{s: s, id: child}
 	_, err := n.Post(s.runs, parentAddress, env)
 	return err

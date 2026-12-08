@@ -387,26 +387,7 @@ func parseMeta(name string, data []byte) (event.SessionMeta, error) {
 // Nothing outside the lease may write this file, however small the change: it
 // would put back an epoch the next holder had already moved past.
 func (s *fileStore) writeMeta(dir string, meta any) error {
-	data, err := json.MarshalIndent(meta, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, metaFile+".*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	_, err = tmp.Write(append(data, '\n'))
-	if err == nil {
-		err = s.opts.sync(tmp)
-	}
-	if err := errors.Join(err, tmp.Close()); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp.Name(), filepath.Join(dir, metaFile)); err != nil {
-		return err
-	}
-	return syncDir(dir, s.opts.sync)
+	return writeAtomic(filepath.Join(dir, metaFile), meta, s.opts.sync, "  ")
 }
 
 // lockLease takes the lock on a session's lease file without putting the file back

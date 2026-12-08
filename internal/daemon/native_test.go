@@ -560,7 +560,7 @@ func backgroundCall(command string) replaybackend.Exchange {
 const backgroundTask = event.TaskID("bash-c1")
 
 // waitTask waits for the session's task to reach a state.
-func waitTask(t *testing.T, c *api.Client, state string) {
+func waitTask(t *testing.T, c *api.Client, state event.TaskState) {
 	t.Helper()
 	var res api.TaskResult
 	var err error

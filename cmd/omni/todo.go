@@ -84,7 +84,7 @@ func runTodo(inv *Invocation) int {
 	for _, s := range got.Steps {
 		note := stepUsage(s.Usage)
 		if s.Task != nil {
-			note = strings.TrimPrefix(note+", "+string(s.Task.TaskID)+": "+s.Task.State, ", ")
+			note = strings.TrimPrefix(note+", "+string(s.Task.TaskID)+": "+string(s.Task.State), ", ")
 		}
 		fmt.Fprintln(os.Stdout, stepRow(s.TodoStep, note))
 	}
