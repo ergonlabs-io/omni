@@ -393,6 +393,25 @@ func (w *writer) Read(ctx context.Context, from uint64, limit int) ([]event.Entr
 	return w.log.Read(ctx, from, limit)
 }
 
+type runChecks struct {
+	hasWork, compact, recovery bool
+}
+
+func (w *writer) runChecks(ctx context.Context) (runChecks, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return runChecks{}, err
+	}
+	return runChecks{w.fold.work.HasWork(), w.fold.work.CompactionWanted(), w.fold.work.Needed()}, nil
+}
+
+func (w *writer) compactionWanted() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.fold.work.CompactionWanted()
+}
+
 // clientKey joins two strings, which are a client's name and ID to make its
 // identity, or that identity and a clientMsgId to make a key. The length keeps it
 // unambiguous, so no two pairs can come out the same.

@@ -523,17 +523,22 @@ func Workspace(meta event.SessionMeta) (string, error) {
 // HasWork reports whether a log has something a session should run for: what
 // WouldTurn says, or a request to compact.
 func HasWork(entries []event.Entry) bool {
-	return !ended(entries) && (WouldTurn(entries) || CompactionWanted(entries))
+	var w Work
+	for _, e := range entries {
+		w.Add(e)
+	}
+	return w.HasWork()
 }
 
 // WouldTurn reports whether a run would go on to spend on more than it was started
 // for: input no model has seen, a message waiting to be delivered, a turn that died
 // partway through a task, or a call or task that nothing is left to finish.
 func WouldTurn(entries []event.Entry) bool {
-	if ended(entries) {
-		return false
+	var w Work
+	for _, e := range entries {
+		w.Add(e)
 	}
-	return unseenInput(entries) || abandoned(entries) || dangling(entries) || len(deliverable(entries)) > 0
+	return w.WouldTurn()
 }
 
 // NeedsRecovery reports whether a log stops in the middle of something, which is
@@ -625,6 +630,9 @@ func (r *Recovery) Add(e event.Entry) {
 func (r *Recovery) Needed() bool {
 	return !r.over && (r.inTurn || r.compact || len(r.calls) > 0 || len(r.tasks) > 0)
 }
+
+// CompactionWanted reports whether a request is still unanswered, even if ended.
+func (r *Recovery) CompactionWanted() bool { return r.compact }
 
 // Awaited reports whether the log so far holds something a child sent to start a turn,
 // which the daemon that accepted it didn't get to.

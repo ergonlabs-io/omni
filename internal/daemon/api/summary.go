@@ -382,6 +382,7 @@ func (t *summaries) scan(ctx context.Context, s *summary) error {
 			s.see(l.ID, l.Seq)
 		}
 		if !s.fold.wants(l.Kind) {
+			s.fold.work.Add(event.Entry{Seq: l.Seq, Item: event.Item{ID: l.ID}})
 			return nil
 		}
 		// A call's input and output are most of a long log, and all the fold takes from

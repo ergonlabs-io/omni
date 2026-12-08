@@ -177,8 +177,8 @@ func TestSettlingDecidesFromTheSummary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !sum.fold.recovery.Needed() || !sum.fold.recovery.Awaited() {
-		t.Errorf("summary says recovery needed %v, awaited %v", sum.fold.recovery.Needed(), sum.fold.recovery.Awaited())
+	if !sum.fold.work.Needed() || !sum.fold.work.Awaited() {
+		t.Errorf("summary says recovery needed %v, awaited %v", sum.fold.work.Needed(), sum.fold.work.Awaited())
 	}
 	appendOutside(t, h.store, "ses_a",
 		event.ToolCall{ToolCallID: "c1", Tool: "bash", Status: event.ToolCancelled},
@@ -188,7 +188,7 @@ func TestSettlingDecidesFromTheSummary(t *testing.T) {
 	if sum, err = h.srv.sums.latest(context.Background(), "ses_a"); err != nil {
 		t.Fatal(err)
 	}
-	if sum.fold.recovery.Needed() || sum.fold.recovery.Awaited() {
+	if sum.fold.work.Needed() || sum.fold.work.Awaited() {
 		t.Errorf("an ended session still needs recovery")
 	}
 }

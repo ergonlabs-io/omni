@@ -111,13 +111,13 @@ type fold struct {
 	turnOpen   bool      // the log is inside a turn, whatever is or isn't running it
 	cutShort   bool      // this turn's response stopped before it was finished
 
-	recovery loop.Recovery // whether a daemon starting must clear the session up
-	mail     inbox.Tally   // the messages waiting for the session to read them
+	work loop.Work   // run checks, without conversation content
+	mail inbox.Tally // the messages waiting for the session to read them
 }
 
 // checkpointVersion marks what a saved fold means. Change it whenever fold.apply
 // starts reading a log differently, because a saved fold holds the old reading.
-const checkpointVersion = 11
+const checkpointVersion = 12
 
 // titleLength is how long a title taken from a prompt can be, in characters.
 const titleLength = 80
@@ -141,13 +141,13 @@ func (f *fold) wants(k event.Kind) bool {
 	case event.KindModelCall:
 		return f.waiting
 	}
-	return loop.RecoveryReads(k)
+	return loop.WorkReads(k)
 }
 
 func (f *fold) apply(e event.Entry) {
 	f.lastSeq = e.Seq
 	f.activityMs = max(f.activityMs, e.EmittedAtMs)
-	f.recovery.Add(e)
+	f.work.Add(e)
 	f.mail.Add(e)
 	switch b := e.Item.Body.(type) {
 	case event.UserMessage:
@@ -347,7 +347,7 @@ type foldFile struct {
 	LastTurn   *LastTurn                                   `json:"lastTurn,omitempty"`
 	TurnOpen   bool                                        `json:"turnOpen,omitempty"`
 	CutShort   bool                                        `json:"cutShort,omitempty"`
-	Recovery   loop.RecoveryState                          `json:"recovery"`
+	Work       loop.WorkState                              `json:"work"`
 	Mail       []event.ItemID                              `json:"mail,omitempty"`
 }
 
@@ -369,7 +369,7 @@ func (f *fold) file() foldFile {
 		Spent: f.spent, SpentAt: f.spentAt, Days: f.days,
 		ActivityMs: f.activityMs, Prompt: f.prompt, LastTurn: f.lastTurn,
 		TurnOpen: f.turnOpen, CutShort: f.cutShort,
-		Recovery: f.recovery.State(), Mail: f.mail.Waiting(),
+		Work: f.work.State(), Mail: f.mail.Waiting(),
 	}
 }
 
@@ -381,7 +381,7 @@ func (s foldFile) fold() *fold {
 		spent: s.Spent, spentAt: s.SpentAt, days: s.Days,
 		activityMs: s.ActivityMs, prompt: s.Prompt, lastTurn: s.LastTurn,
 		turnOpen: s.TurnOpen, cutShort: s.CutShort,
-		recovery: s.Recovery.Recovery(), mail: inbox.TallyOf(s.Mail),
+		work: s.Work.Work(), mail: inbox.TallyOf(s.Mail),
 	}
 	for _, c := range s.Children {
 		f.children = append(f.children, childRef{c.ID, c.Seq, c.State})
@@ -406,7 +406,7 @@ func (f *fold) view() *fold {
 	v.children = slices.Clone(f.children)
 	v.grants = slices.Clone(f.grants)
 	v.days = maps.Clone(f.days)
-	v.recovery = f.recovery.Clone()
+	v.work = f.work.Clone()
 	v.mail = f.mail.Clone()
 	return &v
 }

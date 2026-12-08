@@ -854,7 +854,7 @@ func (s *Server) settleSession(id event.SessionID) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	r := &sum.fold.recovery
+	r := &sum.fold.work
 	if !r.Needed() {
 		return r.Awaited(), nil
 	}
@@ -896,8 +896,8 @@ func (s *Server) hasWork(l *live) bool {
 	if w == nil {
 		return false
 	}
-	entries, err := w.Read(s.runs, 0, 0)
-	return err == nil && loop.HasWork(entries)
+	checks, err := w.runChecks(s.runs)
+	return err == nil && checks.hasWork
 }
 
 // runningNow reports whether a run has the session, or is about to have it back. A
@@ -916,8 +916,7 @@ func (s *Server) unanswered(l *live, why error) {
 	if w == nil {
 		return
 	}
-	entries, err := w.Read(s.runs, 0, 0)
-	if err != nil || !loop.CompactionWanted(entries) {
+	if !w.compactionWanted() {
 		return
 	}
 	text := "could not compact: the session stopped first"
@@ -941,8 +940,8 @@ func (s *Server) canCarryOn(l *live) bool {
 	if w == nil {
 		return false
 	}
-	entries, err := w.Read(s.runs, 0, 0)
-	return err == nil && (loop.HasWork(entries) || loop.NeedsRecovery(entries))
+	checks, err := w.runChecks(s.runs)
+	return err == nil && (checks.hasWork || checks.recovery)
 }
 
 // Live returns the writer of a session this daemon has open, or nil.
