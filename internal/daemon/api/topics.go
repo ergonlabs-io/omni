@@ -53,8 +53,9 @@ type HeldSubscription struct {
 	ExpiresAt  string   `json:"expiresAt"`
 }
 
-// Only the local person may enumerate subscriber identities and contract paths.
-// A paired client with session.observe deliberately does not hold this grant.
+// subscriptionsList answers subscription.list. Only the local person may enumerate
+// subscriber identities and contract paths: a paired client with session.observe
+// deliberately does not hold this grant.
 func (c *call) subscriptionsList(p ListSubscriptionsParams) (ListSubscriptionsResult, error) {
 	if c.s.cfg.ProjectArtifacts == nil {
 		return ListSubscriptionsResult{}, errors.New("project subscriptions are unavailable")
@@ -99,8 +100,8 @@ type ChannelMember struct {
 	Topics     []string `json:"topics"`
 }
 
-// Channel members are subscriber identities, so they need the same grant as
-// subscription.list.
+// channelsList answers channel.list. Channel members are subscriber identities, so
+// they need the same grant as subscription.list.
 func (c *call) channelsList(p ListChannelsParams) (ListChannelsResult, error) {
 	if c.s.cfg.ProjectArtifacts == nil {
 		return ListChannelsResult{}, errors.New("project channels are unavailable")
@@ -724,7 +725,7 @@ func (t *topicService) schedule(project string, at time.Time) {
 	}
 }
 
-// touched is called with the session writer locked; it never reads a log or sends.
+// touch is called with the session writer locked; it never reads a log or sends.
 func (t *topicService) touch(id event.SessionID) {
 	t.mu.Lock()
 	if !t.active {

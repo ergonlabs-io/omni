@@ -142,7 +142,7 @@ type recordingLease struct {
 	id      string
 }
 
-// person refuses a recording's call with no person's token.
+// recordPerson refuses a recording's call with no person's token.
 func (c *call) recordPerson(token string) error {
 	if token == "" || !c.holdsToken(token) {
 		return fail(rpcServerError, CodeNotPermitted,

@@ -867,6 +867,12 @@ func (m Models) addedEntry(family string) (apikeys.Entry, bool) {
 const holdFix = "omni keeps real provider credentials from native sessions until their sandbox has had an independent review. " +
 	"Set native.backend in omni.conf to a [backends] entry at a loopback address, such as http://127.0.0.1:11434, with no api_key_env or api_key_helper"
 
+// orgHoldsCredentials says the organization's policy set native.real_credentials off.
+func orgHoldsCredentials(eff *config.Effective) bool {
+	on, set := eff.OrgPolicy().Policy.SetValue("native.real_credentials")
+	return set && !on
+}
+
 // credentialHold says why config would hand a native session a real credential, or
 // nil if it wouldn't. It runs before anything reads one, so it is the same whether
 // the key is in the environment, in ~/.omni/credentials, not there at all, or would
@@ -876,12 +882,6 @@ const holdFix = "omni keeps real provider credentials from native sessions until
 // the backend names one: nothing says that variable isn't a real key, or that what's
 // listening doesn't pass it on. Config ForModel refuses gets past here, and reads no
 // credential.
-// orgHoldsCredentials says the organization's policy set native.real_credentials off.
-func orgHoldsCredentials(eff *config.Effective) bool {
-	on, set := eff.OrgPolicy().Policy.SetValue("native.real_credentials")
-	return set && !on
-}
-
 func credentialHold(eff *config.Effective, model string) error {
 	name := eff.NativeBackend.V
 	if name == "" {

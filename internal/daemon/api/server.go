@@ -210,9 +210,13 @@ type Config struct {
 	// Recordings records skills by demonstration. Nil has none.
 	Recordings Recordings
 	// Generator makes skills from recordings. Nil has none.
-	Generator        Generator
-	Skills           *skillstore.Store
-	SkillRunner      SkillRunner
+	Generator Generator
+	// Skills is the projects' stored skills. Nil has none.
+	Skills *skillstore.Store
+	// SkillRunner runs a stored skill in a session. Nil runs none.
+	SkillRunner SkillRunner
+	// SkillCaptureDays is how many days a skill run's captures are kept. Nil keeps
+	// them for none.
 	SkillCaptureDays func() int
 	// Names says what sessions are called. Nil gives them no address, and nothing
 	// that takes one works.
