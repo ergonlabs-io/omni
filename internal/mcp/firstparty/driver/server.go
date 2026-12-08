@@ -39,9 +39,10 @@ var installs = map[string][]string{
 	"linux":  {"/opt/google/chrome/chrome", "/usr/bin/google-chrome-stable", "/usr/bin/google-chrome", "/opt/microsoft/msedge/msedge", "/usr/bin/microsoft-edge-stable"},
 }
 
-// ErrNoChrome is a computer with no Chrome or Edge the driver may drive. The fallback,
-// a pinned Chrome for Testing, isn't installed by anything yet.
-var ErrNoChrome = errors.New("no Chrome or Edge is installed that the browser driver can drive, and omni can't fetch its own yet")
+// ErrNoChrome is a computer with no Chrome or Edge the driver may drive. omni's own
+// Chrome for Testing (omni setup chrome) is used only where it keeps cookies under an
+// OS key on macOS, so it isn't a fallback here.
+var ErrNoChrome = errors.New("no Chrome or Edge is installed that the browser driver can drive")
 
 // FindChrome is the first installed Chrome or Edge that SystemChrome allows.
 func FindChrome() (Chrome, error) {

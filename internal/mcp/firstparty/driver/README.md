@@ -13,7 +13,7 @@ Everything is in [pins.json](pins.json), compiled into omni:
 | `node` | Version, publish date, a `.tar.gz` URL and SHA-256 per platform | Hashes from Node's `SHASUMS256.txt`. The build checks the date against Node's release index |
 | `npm` | The registry, its signing key set with expiries, and each package's version and publish time | Keys from `registry.npmjs.org/-/npm/v1/keys`. Pinned, never fetched at build time |
 | [package-lock.json](package-lock.json) | The exact tarball and sha512 of each package | Written by `npm install --package-lock-only --ignore-scripts` |
-| `chrome_for_testing` | The fallback browser: version, Playwright revision, URL, SHA-256 and size per platform | Version from the bundled `playwright-core/browsers.json`. Bytes from Google's `chrome-for-testing-public` bucket. Its MD5 headers and the Playwright CDN's agreed |
+| `chrome_for_testing` | omni's own Chrome, which on macOS is the only browser that keeps cookies under an OS key: version, publish date, `security_fix`, Playwright revision, URL, SHA-256 and size per platform | A Stable Chrome for Testing inside `system_chrome`. Bytes from Google's `chrome-for-testing-public` bucket, checked against its MD5 headers. The date is the object's `timeCreated` there |
 | `system_chrome` | The Chrome or Edge major versions the pinned Playwright may drive | See below |
 | `bundle` | Per platform: the manifest hash, which is what the daemon checks, and the archive's hash and size | Written by the build |
 
@@ -115,9 +115,14 @@ as it is copied. A refusal reads like this:
 3. For Node, copy the four `.tar.gz` hashes from `SHASUMS256.txt` for the release.
    Check that file's signature against the Node release keys first
    (`gpg --verify SHASUMS256.txt.asc`).
-4. If `browsers.json` in the new `playwright-core` names a new Chromium, re-pin
-   `chrome_for_testing`. Download each platform's zip from Google's bucket, hash it,
-   and compare its MD5 with the `x-goog-hash` header. Move `system_chrome` to
+4. Re-pin `chrome_for_testing` to a Chrome for Testing Stable inside
+   `system_chrome`. It needn't be the one `browsers.json` names, so a Chrome security
+   release can be taken without a Playwright bump. Download each platform's zip from
+   Google's bucket, hash it, and compare its MD5 with the `x-goog-hash` header. Set
+   `published` to the zip's `timeCreated` in the bucket (the earliest of the
+   platforms). The cooldown applies, with `security_fix` as the way around it. omni
+   warns once the pin is 30 days old and stops keeping sign-ins in it at 90, so re-pin
+   well before that. If `browsers.json` names a new Chromium, move `system_chrome` to
    centre on the new major.
 5. Run `make browser-driver PINS=write`, then `make browser-driver` again. The
    second run must pass without changes.

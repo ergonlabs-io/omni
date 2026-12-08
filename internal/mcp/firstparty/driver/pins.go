@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/nodebundle"
 	"runtime"
+	"time"
 )
 
 //go:embed pins.json
@@ -43,12 +44,19 @@ var (
 // Pins includes the shared Node/npm pins and the browser's separate Chrome policy.
 type Pins struct {
 	nodebundle.Pins
-	// ChromeForTesting is the fallback browser, for when no Chrome or Edge is found.
-	// Its version is the one playwright-core's browsers.json names.
+	// ChromeForTesting is omni's own Chrome. On macOS it is the only browser that
+	// keeps cookies under an OS key, so that a browser an agent drives never holds the
+	// key to the person's own Chrome. Its version is a Stable Chrome for Testing that
+	// system_chrome allows.
 	ChromeForTesting struct {
-		Version  string             `json:"version"`
-		Revision string             `json:"revision"`
-		Archives map[string]Archive `json:"archives"`
+		Version string `json:"version"`
+		// Published is when Google published it. It doesn't update itself, so its age
+		// decides whether omni warns, or stops keeping sign-ins in it (CfTAge).
+		Published time.Time `json:"published"`
+		// SecurityFix names the advisory a re-pin fixes, as node's does.
+		SecurityFix string             `json:"security_fix"`
+		Revision    string             `json:"revision"`
+		Archives    map[string]Archive `json:"archives"`
 	} `json:"chrome_for_testing"`
 	// SystemChrome is the range of Chrome or Edge major versions the pinned
 	// playwright-core is trusted to drive.

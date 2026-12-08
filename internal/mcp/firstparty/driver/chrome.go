@@ -6,13 +6,13 @@ import (
 	"strings"
 )
 
-// ChromeForTesting is the fallback browser's download for this platform, for when no
-// Chrome or Edge is installed. It is far bigger than the driver, so it isn't in the
-// bundle, and most people never need it.
+// ChromeForTesting is the pinned Chrome for Testing's download for this platform. On
+// macOS omni keeps cookies under an OS key only in it (see CfT). It is far bigger
+// than the driver, so it isn't in the bundle: omni setup chrome installs it.
 func ChromeForTesting() (Archive, error) {
 	a, ok := pins.ChromeForTesting.Archives[Platform()]
 	if !ok {
-		return Archive{}, fmt.Errorf("this build of omni has no fallback browser for %s", Platform())
+		return Archive{}, fmt.Errorf("this build of omni has no Chrome for Testing for %s", Platform())
 	}
 	return a, nil
 }
@@ -20,7 +20,7 @@ func ChromeForTesting() (Archive, error) {
 // SystemChrome reports whether a Chrome or Edge of this version, as the browser
 // reports it (156.0.8078.79, say), is one the pinned playwright-core can be trusted
 // to drive. Chrome updates itself, so the one installed drifts from what was tested;
-// outside the range, the fallback is used instead.
+// outside the range, it isn't used.
 func SystemChrome(version string) error {
 	major, err := strconv.Atoi(strings.SplitN(strings.TrimSpace(version), ".", 2)[0])
 	if err != nil {
