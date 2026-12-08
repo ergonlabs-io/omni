@@ -39,14 +39,28 @@ type PreflightRun struct {
 	Dir    string
 }
 
-// GateRefused is a launch the gate can't be put in front of. Its text is said to
-// the person, who can turn the bridge off for the project, or fix what it names.
-type GateRefused struct{ Why string }
+// Refused is a launch something of omni's can't be added to: What says which (the
+// gate, the bridge, the idle hooks), and Why what the person can drop or fix. Its text
+// is said to the person.
+type Refused struct{ What, Why string }
 
-func (e *GateRefused) Error() string { return "omni's taint gate can't be used: " + e.Why }
+func (e *Refused) Error() string { return e.What + ": " + e.Why }
 
+// What a Refused is about, as the person reads it.
+const (
+	refusedGate = "omni's taint gate can't be used"
+	refusedSafe = "the bridge can't be used with this launch"
+	refusedIdle = "omni can't tell when the agent is idle"
+)
+
+// SafeRefused is what callers outside profile match a bridge refusal by. Safe returns
+// no other kind of Refused.
+type SafeRefused = Refused
+
+// refuse is a Gate refusal; the person can turn the bridge off for the project, or fix
+// what it names.
 func refuse(format string, args ...any) error {
-	return &GateRefused{Why: fmt.Sprintf(format, args...)}
+	return &Refused{What: refusedGate, Why: fmt.Sprintf(format, args...)}
 }
 
 // JoinSettings makes one --settings out of every --settings=<json> in args, which

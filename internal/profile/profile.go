@@ -90,19 +90,19 @@ type Profile struct {
 
 	// Gate returns what puts omni's taint gate in front of every tool call this
 	// launch makes, without touching the person's own configuration, or refuses with
-	// a GateRefused. Nil means the agent has no hook to carry it, so it goes without
+	// a Refused. Nil means the agent has no hook to carry it, so it goes without
 	// the bridge.
 	Gate func(GateSpec) (GateLaunch, error)
 
 	// Idle returns the settings that make this agent report when its turns start, end
 	// and wait for a permission, to omni, without touching the person's own
-	// configuration, or refuses with a GateRefused. Nil means the agent has no hooks
+	// configuration, or refuses with a Refused. Nil means the agent has no hooks
 	// omni trusts for this, so it is never nudged and its owner is only notified.
 	Idle func(IdleSpec) (IdleLaunch, error)
 
 	// Safe checks this launch can have the bridge, and returns the flags that hold off
 	// interactive shells and web search for the whole session, or refuses with a
-	// SafeRefused when the person typed, or configured, a way around the gate: skipping
+	// Refused when the person typed, or configured, a way around the gate: skipping
 	// permission checks, or full access. Nil means the agent can't be launched safely
 	// with the bridge.
 	Safe func(SafeSpec) ([]string, error)

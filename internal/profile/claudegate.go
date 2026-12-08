@@ -2,6 +2,7 @@ package profile
 
 import (
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -21,14 +22,8 @@ const claudeHookTimeout = 3600
 // the gate's URL out, --bare, which skips hooks, and a --settings of the person's own,
 // which would replace omni's.
 func claudeGate(spec GateSpec) (GateLaunch, error) {
-	if slices.Contains(spec.Args, "--bare") {
-		return GateLaunch{}, refuse("--bare starts Claude Code without hooks, so the gate wouldn't run")
-	}
-	if slices.ContainsFunc(spec.Args, func(a string) bool { return a == "--settings" || strings.HasPrefix(a, "--settings=") }) {
-		return GateLaunch{}, refuse("your --settings would replace omni's, and the gate is in them. Put what you need in a settings file instead")
-	}
-	if err := claudeManagedAllows(spec.URL); err != nil {
-		return GateLaunch{}, err
+	if why := claudeHooksBlocked(spec.Args, spec.URL, "the gate"); why != "" {
+		return GateLaunch{}, refuse("%s", why)
 	}
 	settings := map[string]any{
 		"disableAllHooks":     false,
@@ -50,12 +45,26 @@ func claudeGate(spec GateSpec) (GateLaunch, error) {
 	return GateLaunch{Args: []string{"--settings=" + string(data)}}, nil
 }
 
-// claudeManagedAllows reads Claude Code's managed settings and says whether they
-// leave room for the gate. An administrator's policy wins over omni, so where it
-// turns hooks off, allows only its own, or has an allowlist the gate's URL isn't on,
-// the bridge is refused rather than the policy overridden. A file that can't be read
+// claudeHooksBlocked says what keeps hooks omni adds with --settings from running, or
+// "" for nothing: --bare, which skips hooks, a --settings of the person's own, which
+// would replace omni's, and managed settings (claudeManagedAllows). hooks names omni's
+// hooks to the person; url is where they call, or "" for command hooks.
+func claudeHooksBlocked(args []string, url, hooks string) string {
+	if slices.Contains(args, "--bare") {
+		return "--bare starts Claude Code without hooks, so " + hooks + " wouldn't run"
+	}
+	if slices.ContainsFunc(args, func(a string) bool { return a == "--settings" || strings.HasPrefix(a, "--settings=") }) {
+		return "your --settings would replace omni's, which hold " + hooks + ". Put what you need in a settings file instead"
+	}
+	return claudeManagedAllows(url)
+}
+
+// claudeManagedAllows reads Claude Code's managed settings and says what in them keeps
+// omni's hooks out, or "" for nothing. An administrator's policy wins over omni, so
+// where it turns hooks off, allows only its own, or has an allowlist url isn't on, the
+// hooks are refused rather than the policy overridden. A file that can't be read
 // refuses too.
-func claudeManagedAllows(url string) error {
+func claudeManagedAllows(url string) string {
 	for _, file := range claudeManagedFiles() {
 		o, there, err := readJSONObject(file, maxSettingsFile)
 		if !there {
@@ -75,16 +84,16 @@ func claudeManagedAllows(url string) error {
 		}
 		switch {
 		case err != nil:
-			return refuse("omni couldn't read Claude Code's managed settings in %s: %v", file, err)
+			return fmt.Sprintf("omni couldn't read Claude Code's managed settings in %s: %v", file, err)
 		case off:
-			return refuse("managed settings in %s turn Claude Code's hooks off", file)
+			return "managed settings in " + file + " turn Claude Code's hooks off"
 		case only:
-			return refuse("managed settings in %s allow only their own hooks", file)
+			return "managed settings in " + file + " allow only their own hooks"
 		case listed && url != "" && !slices.ContainsFunc(allowed, func(p string) bool { return urlMatches(p, url) }):
-			return refuse("managed settings in %s don't allow hooks to call %s", file, "127.0.0.1")
+			return "managed settings in " + file + " don't allow hooks to call 127.0.0.1"
 		}
 	}
-	return nil
+	return ""
 }
 
 // urlMatches is Claude Code's allowedHttpHookUrls pattern: * stands for anything.

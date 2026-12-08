@@ -64,8 +64,8 @@ func TestCodexGateRefusesWhatWouldSwitchItOff(t *testing.T) {
 		{"--disable=hooks"},
 	} {
 		_, err := codexGate(gateSpec(args...))
-		var refused *GateRefused
-		if !errors.As(err, &refused) {
+		var refused *Refused
+		if !errors.As(err, &refused) || refused.What != refusedGate {
 			t.Errorf("%q: %v", args, err)
 		}
 	}
@@ -145,8 +145,8 @@ func TestCodexPreflight(t *testing.T) {
 				t.Fatalf("%v", err)
 			}
 			if err != nil {
-				var refused *GateRefused
-				if !errors.As(err, &refused) {
+				var refused *Refused
+				if !errors.As(err, &refused) || refused.What != refusedGate {
 					t.Fatalf("%T %v", err, err)
 				}
 				return
@@ -177,8 +177,8 @@ func TestCodexPreflightWithNoCodexRefuses(t *testing.T) {
 	run := PreflightRun{Binary: filepath.Join(t.TempDir(), "codex"), Dir: t.TempDir()}
 	command := "x gate y"
 	_, _, err := codexPreflight(context.Background(), run, codexHook{command: command, hash: codexHookHash(command)}, nil)
-	var refused *GateRefused
-	if !errors.As(err, &refused) {
+	var refused *Refused
+	if !errors.As(err, &refused) || refused.What != refusedGate {
 		t.Fatalf("%v", err)
 	}
 }

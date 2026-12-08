@@ -62,8 +62,8 @@ func TestClaudeIdleRefusesWhatWouldHideTheHooks(t *testing.T) {
 		s := spec
 		s.Args = args
 		_, err := claudeIdle(s)
-		var r *IdleRefused
-		if !errors.As(err, &r) {
+		var r *Refused
+		if !errors.As(err, &r) || r.What != refusedIdle {
 			t.Fatalf("%s: err = %v", name, err)
 		}
 	}
@@ -78,8 +78,8 @@ func TestClaudeIdleRefusesWhatWouldHideTheHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := claudeIdle(spec)
-	var r *IdleRefused
-	if !errors.As(err, &r) || !strings.Contains(r.Why, "hooks off") || strings.Contains(err.Error(), "taint gate") {
+	var r *Refused
+	if !errors.As(err, &r) || r.What != refusedIdle || !strings.Contains(r.Why, "hooks off") || strings.Contains(err.Error(), "taint gate") {
 		t.Fatalf("err = %v", err)
 	}
 }

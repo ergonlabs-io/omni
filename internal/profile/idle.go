@@ -2,9 +2,6 @@ package profile
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
-	"slices"
 	"strings"
 )
 
@@ -44,18 +41,8 @@ func claudeIdle(spec IdleSpec) (IdleLaunch, error) {
 	if spec.Self == "" || !strings.HasPrefix(spec.URL, "http://127.0.0.1:") {
 		return IdleLaunch{}, idleRefused("omni can't tell where to send the agent's hook events")
 	}
-	if slices.Contains(spec.Args, "--bare") {
-		return IdleLaunch{}, idleRefused("--bare starts Claude Code without hooks, so omni couldn't tell when it is idle")
-	}
-	if slices.ContainsFunc(spec.Args, func(a string) bool { return a == "--settings" || strings.HasPrefix(a, "--settings=") }) {
-		return IdleLaunch{}, idleRefused("your --settings would replace omni's, and the idle hooks are in them. Put what you need in a settings file instead")
-	}
-	if err := claudeManagedAllows(""); err != nil {
-		var g *GateRefused
-		if errors.As(err, &g) {
-			return IdleLaunch{}, idleRefused("%s", g.Why)
-		}
-		return IdleLaunch{}, err
+	if why := claudeHooksBlocked(spec.Args, "", "the idle hooks"); why != "" {
+		return IdleLaunch{}, idleRefused(why)
 	}
 	command := shellQuote(spec.Self) + " idle-hook " + shellQuote(spec.URL)
 	hooks := map[string]any{}
@@ -73,12 +60,6 @@ func claudeIdle(spec IdleSpec) (IdleLaunch, error) {
 	return IdleLaunch{Args: []string{"--settings=" + string(data)}}, nil
 }
 
-// IdleRefused is a launch the idle hooks can't be added to. Its text is said to the
-// person, who still gets a notice for every waiting message.
-type IdleRefused struct{ Why string }
-
-func (e *IdleRefused) Error() string { return "omni can't tell when the agent is idle: " + e.Why }
-
-func idleRefused(format string, args ...any) error {
-	return &IdleRefused{Why: fmt.Sprintf(format, args...)}
-}
+// idleRefused is a launch the idle hooks can't be added to. The person still gets a
+// notice for every waiting message.
+func idleRefused(why string) error { return &Refused{What: refusedIdle, Why: why} }

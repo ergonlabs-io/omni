@@ -32,8 +32,8 @@ func TestClaudeSafeRefusesWhatSkipsPermissionChecks(t *testing.T) {
 		{"hi", "--dangerously-skip-permissions"},
 	} {
 		_, err := claudeSafe(SafeSpec{Args: args, Env: fakeClaudeHome(t, ""), Dir: t.TempDir()})
-		var refused *SafeRefused
-		if !errors.As(err, &refused) {
+		var refused *Refused
+		if !errors.As(err, &refused) || refused.What != refusedSafe {
 			t.Errorf("%q: not refused: %v", args, err)
 		}
 	}
@@ -156,8 +156,8 @@ func TestClaudeSafeReadsSettingsByExactKey(t *testing.T) {
 		"last wins": `{"permissions":{"defaultMode":"default"},"permissions":{"defaultMode":"bypassPermissions"}}`,
 	} {
 		_, err := claudeSafe(SafeSpec{Env: fakeClaudeHome(t, body), Dir: t.TempDir()})
-		var refused *SafeRefused
-		if !errors.As(err, &refused) || !strings.Contains(err.Error(), "bypassPermissions") {
+		var refused *Refused
+		if !errors.As(err, &refused) || refused.What != refusedSafe || !strings.Contains(err.Error(), "bypassPermissions") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -175,8 +175,8 @@ func TestClaudeSafeDoesntWaitOnAPipe(t *testing.T) {
 		_, err := claudeSafe(SafeSpec{Env: fakeClaudeHome(t, ""), Dir: project})
 		return err
 	})
-	var refused *SafeRefused
-	if !errors.As(err, &refused) {
+	var refused *Refused
+	if !errors.As(err, &refused) || refused.What != refusedSafe {
 		t.Fatalf("a pipe in a settings file's place: %v", err)
 	}
 }

@@ -83,8 +83,8 @@ func TestClaudeGateRefusesWhatWouldSwitchItOff(t *testing.T) {
 		{`--settings={"disableAllHooks":true}`},
 	} {
 		_, err := claudeGate(gateSpec(args...))
-		var refused *GateRefused
-		if !errors.As(err, &refused) {
+		var refused *Refused
+		if !errors.As(err, &refused) || refused.What != refusedGate {
 			t.Errorf("%q: %v", args, err)
 		}
 	}

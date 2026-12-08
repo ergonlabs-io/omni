@@ -17,13 +17,9 @@ type SafeSpec struct {
 	Dir string
 }
 
-// SafeRefused is a launch that can't have the bridge safely. Its text is said to the
-// person, who can drop what it names or turn the bridge off.
-type SafeRefused struct{ Why string }
-
-func (e *SafeRefused) Error() string { return "the bridge can't be used with this launch: " + e.Why }
-
-func refuseSafe(why string) error { return &SafeRefused{Why: why} }
+// refuseSafe is a launch that can't have the bridge safely. The person can drop what it
+// names or turn the bridge off.
+func refuseSafe(why string) error { return &Refused{What: refusedSafe, Why: why} }
 
 // claudeSafe refuses a Claude Code launch that skips its permission checks, and keeps
 // web search out of the session. Claude Code's Bash tool has no way to write to a
