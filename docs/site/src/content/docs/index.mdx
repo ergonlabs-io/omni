@@ -2,31 +2,49 @@
 title: omni
 description: Run coding agents on your own machine, and see what they do.
 template: splash
+last_updated: 2026-12-07
 ---
 
-`omni` is a local daemon and a command line for coding agents. It runs Claude
-Code and Codex on your own sign-in, with their model traffic going through a
-proxy on your machine, and native sessions of its own on your API key, with
-their commands in a sandbox. Every session is listed in one place, and the
-steps that need a person wait for one.
+`omni` is a local daemon and a command line for coding agents, with a desktop
+app for macOS. Install it on macOS or Linux with one command:
 
 ```sh
-omni claude          # Claude Code, through omni
-omni --record codex  # Codex, keeping what crossed the wire
-omni chat --new      # a native session in this directory
-omni approve         # what is waiting on you
+curl -fsSL https://raw.githubusercontent.com/ergonlabs-io/omni/main/install.sh | sh
 ```
 
+```sh
+omni claude                              # Claude Code, through omni
+omni codex                               # Codex, through omni
+omni key add anthropic                   # your API key, for omni's own sessions
+omni chat --new --model claude-sonnet-5  # a native session in this directory
+omni approve                             # what is waiting on you
+```
+
+- **Claude Code and Codex** run on your own sign-in, with the
+  [bridge and the taint gate](agents/wrapped-protection/) on by default.
+- **[Native sessions](sessions/native-sessions/)** are omni's own agent, on your
+  API key, with commands in a sandbox. Start them from the command line or the
+  [desktop app](sessions/desktop-app/).
+- **[Sessions work together](sessions/messaging/)**: messages, questions and
+  child sessions on one machine, with approvals that reach you.
+- **[A browser](sessions/browser/)** agents can drive on real websites.
+- **[Office documents](sessions/documents/)**: read and edit Word, Excel and
+  PowerPoint files safely.
+
+## Read next
+
 - **[Getting started](getting-started/introduction/)**: what omni is, how to
-  install it, and a [first session](getting-started/quickstart/) end to end.
+  [install it](getting-started/installation/), and a
+  [first session](getting-started/quickstart/) end to end.
 - **[Configuration](configuration/configuration-file/)**: the `~/.omni` tree,
-  the TOML format, and the six precedence layers.
-- **[Interception](interception/how-it-works/)**: the two data paths, what the
-  proxy may do to your traffic, and where the CA would fit.
-- **[Agents](agents/claude-code/)**: what is supported for Claude Code and
-  Codex, and what a profile has to declare.
-- **[Sessions](sessions/recorded-sessions/)**: the recorded format, the token
-  totals worth watching, and what redaction does and does not cover.
+  the TOML format, and which setting wins.
+- **[Interception](interception/how-it-works/)**: the two data paths, and what
+  the proxy may do to your traffic.
+- **[Agents](agents/claude-code/)**: [Claude Code](agents/claude-code/) and
+  [Codex](agents/codex/) through omni.
+- **[Recorded sessions](sessions/recorded-sessions/)**: the recorded format, the
+  token totals worth watching, and what
+  [redaction](sessions/redaction/) does and does not cover.
 - **[Reference](reference/cli/)**: flags, subcommands, exit codes, the full
   [config schema](reference/config-schema/), and
   [troubleshooting](reference/troubleshooting/).

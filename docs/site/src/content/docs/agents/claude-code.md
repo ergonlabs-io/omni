@@ -2,7 +2,7 @@
 title: Claude Code
 summary: How omni launches Claude Code, what it intercepts, and which
   features are available for it.
-last_updated: 2026-11-22
+last_updated: 2026-12-07
 related:
   - ../agents/codex/
   - ../interception/how-it-works/
@@ -11,8 +11,8 @@ related:
 
 # Claude Code
 
-Claude Code is the reference agent: it is the one whose wire format omni can
-decode, and the one where every feature is available first.
+omni runs the Claude Code you already have, on your own sign-in.
+`omni agents` shows whether it is installed and signed in.
 
 ```sh
 omni claude
@@ -29,11 +29,27 @@ omni claude-code       # alias
 | Steering variable | `ANTHROPIC_BASE_URL` |
 | Upstream | `https://api.anthropic.com` |
 | Wire format | Anthropic Messages API |
-| Model rewriting | supported (the only agent where it is) |
-| All-traffic trust | `NODE_EXTRA_CA_CERTS` — Claude Code is a Node program |
+| Model rewriting | supported ([model routing](../../interception/model-routing/)) |
+| All-traffic trust | `NODE_EXTRA_CA_CERTS`, for the planned [all-traffic mode](../../interception/all-traffic/) |
 
 `omni --help` reports whether the binary was found and where, so "is it
 installed" and "which one will run" are answerable without a second command.
+
+## Bridge, gate and browser
+
+Every session gets omni's **bridge** by default, so it can message your other
+sessions, and omni's **taint gate** in front of every tool: once the session has
+read something untrusted, what would act on it waits for your yes
+(`omni approve`). `--no-bridge` turns both off for one session.
+
+While the bridge is on, web search is off, and omni won't start Claude Code with
+permission checks skipped (`--dangerously-skip-permissions` or
+`bypassPermissions`). See
+[what protects a wrapped session](../wrapped-protection/).
+
+`omni --browser claude` also lets it use [omni's browser](../../sessions/browser/),
+signed out. It needs `"omni.browser"` in `native.first_party_servers`, the driver
+from `omni setup browser`, and recording off.
 
 ## Sandbox
 
@@ -186,8 +202,8 @@ only a person should answer then can't be kept from the agent.
 
 By default, requests to `https://api.anthropic.com` — every message
 exchange, including streaming responses, captured as they cross the wire.
-Anything else Claude Code talks to is untouched until
-[all-traffic mode](../../interception/all-traffic/) lands.
+The proxy doesn't touch anything else Claude Code talks to;
+[all-traffic mode](../../interception/all-traffic/) is not built yet.
 
 Streaming is preserved exactly: each SSE event is flushed as it arrives, and
 the response is recorded to a `.sse` file alongside the request that produced
@@ -236,4 +252,4 @@ ANTHROPIC_LOG = "debug"
 omni's own steering variables always win over `[env]`. Pointing
 `ANTHROPIC_BASE_URL` somewhere else from config would mean omni had launched
 an agent it cannot see, which is never what you want; if you want omni out of
-the way, use `--mode off` or run `claude` directly.
+the way, run `claude` directly.

@@ -2,7 +2,7 @@
 title: Model routing
 summary: How [[route]] rules and backends work, why routing must be
   deterministic, and where the credential boundary sits.
-last_updated: 2026-08-31
+last_updated: 2026-12-07
 related:
   - ../interception/how-it-works/
   - ../configuration/configuration-file/
@@ -14,6 +14,11 @@ related:
 Routing rewrites the model name on the wire, and can send the request to a
 different provider entirely: the agent asks for one model, omni forwards a
 request for another, somewhere else.
+
+Routing applies to Claude Code and Codex sessions, whose traffic goes through
+omni's proxy. A [native session](../../sessions/native-sessions/) names its model
+directly. For Codex, first [get its model calls through
+omni](../../agents/codex/).
 
 ```toml
 # ~/.omni/omni.conf
@@ -170,19 +175,11 @@ counter for a decision to drift on.
 
 ### Loud when it cannot apply
 
-Model rewriting requires decoding the request body, which means omni must
-model the provider's wire format. Today that means the Anthropic Messages
-API and nothing else.
-
-Configuring `[[route]]` rules for an agent whose wire format omni cannot
-decode is an error that names the limitation, at config-check time and again
-before launch:
-
-```
-omni: cannot apply --model-map for agent "codex"
-  model rewriting is Anthropic-only in this version.
-  codex traffic passes through unchanged.
-```
+Rewriting a model means reading it from the request body. omni does that for the
+Anthropic and OpenAI wire formats, which name the model in the same top-level
+field, and changes that value only. A backend must speak the agent's own format,
+and a rule that points Codex at an Anthropic backend, or Claude Code at an OpenAI
+one, is refused at config-check time and again before launch.
 
 Silently ignoring the rules would be the worst outcome: you would believe you
 were routing, and you would not be. The same applies to a missing credential
@@ -260,6 +257,3 @@ produces a worse answer with no indication that anything happened.
 There is no config for this yet, deliberately: a policy key for an adapter
 that does not exist would only promise behaviour omni cannot deliver. The
 keys arrive with the adapter.
-
-Unlike routing, the adapter is designed and configurable but not yet
-implemented.

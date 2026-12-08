@@ -1,8 +1,8 @@
 ---
 title: Configuration file
-summary: The ~/.omni tree, omni.conf's TOML keys, the seven precedence layers,
-  and how to find out which layer set a value.
-last_updated: 2026-11-07
+summary: The ~/.omni tree, omni.conf's TOML keys, which settings win, and how to
+  find out which layer set a value.
+last_updated: 2026-12-07
 related:
   - ../getting-started/installation/
   - ../reference/cli/
@@ -11,7 +11,7 @@ related:
 # Configuration
 
 omni reads TOML. `omni init` writes a fully commented `~/.omni/omni.conf`,
-which is the fastest way to see every key with its default.
+which is the fastest way to see most keys with their defaults.
 
 ```sh
 omni config path            # print the home directory
@@ -27,12 +27,16 @@ replace.
 | | Layer | Scope |
 |---|---|---|
 | 1 | Built-in defaults | compiled in |
-| 2 | `~/.omni/omni.conf` `[defaults]` | global |
-| 3 | `~/.omni/omni.conf` `[agents.X]` | per-agent |
-| 4 | `./.omni.conf` | the repo's file |
-| 5 | [Project settings](../project-settings/) | yours, for every session in the project |
-| 6 | `OMNI_*` environment variables | per-invocation |
-| 7 | CLI flags | highest |
+| 2 | `~/.omni/settings.d/` | what omni saves from the app, [`omni gateway`](../gateways/), `omni models set` and `omni key cap` |
+| 3 | `~/.omni/omni.conf` `[defaults]` and other global tables | global |
+| 4 | `~/.omni/omni.conf` `[agents.X]` | per-agent |
+| 5 | `./.omni.conf` | the repo's file |
+| 6 | [Project settings](../project-settings/) | yours, for every session in the project |
+| 7 | `OMNI_*` environment variables | per-invocation |
+| 8 | CLI flags and `-c` | highest |
+
+An [organization policy](../organization-policy/), if your machine has one, is applied
+after all of these, and none of them can loosen it.
 
 `omni init` writes a single `omni.conf` holding everything, with per-agent
 settings in `[agents.<name>]` tables. That is the only place a per-agent
@@ -43,13 +47,12 @@ across layers. A layer that declares any rules replaces the list, because
 rules are ordered and first-match-wins, and there is no order between two
 files' lists a reader could predict.
 
-Layer 4 is read from the working directory **only**. omni does not walk up
-parent directories: ancestor-walking config is a footgun on a tool that
-rewrites which model serves your requests, and you should be able to tell
-what omni will do by looking at one directory. It may also set only four
-keys — see [Per-project config](../per-project-config/).
+Layer 5 is read from the working directory **only**. omni does not walk up
+parent directories: you should be able to tell what omni will do by looking at
+one directory. It may set only two keys, `read_only` and `policy` — see
+[Per-project config](../per-project-config/).
 
-Layer 5 is the settings of the project a session belongs to, which omni keeps with
+Layer 6 is the settings of the project a session belongs to, which omni keeps with
 the project's record and you change with `omni project config`. They beat the repo's
 file, as they're your own choice and not something checked in, and use this file's
 names. A few keys only ever tighten whatever layer is higher (`read_only`, a denied
@@ -79,9 +82,9 @@ source code and secrets they carry — to disk. Making one imply the other
 would mean either disabling routing for everyone or recording for everyone,
 so recording opts in on its own (`omni --record <agent>` for a single run).
 
-The proxy binds loopback on an ephemeral port and is not configurable. omni
-holds live credentials while it runs, so a non-loopback bind is refused
-outright rather than made a setting.
+The proxy binds loopback only, on a free port unless you pin one for an agent with
+`listen_port`. omni holds live credentials while it runs, so a non-loopback bind is
+refused outright rather than made a setting.
 
 ## Backends
 
@@ -313,8 +316,9 @@ added with `omni key add` wins over both, for the projects it covers.
 With `native.backend`, every native session calls that backend, whatever the model
 is called. Any model whose name doesn't pick an API needs it.
 
-The `[native]` keys are global only: where a session's prompts go is not a repo's to
-decide.
+A repo can't set the `[native]` keys: where a session's prompts go is not a repo's to
+decide. [Project settings](../project-settings/), which are yours, can set some of
+them.
 
 The daemon reads these on every run, so a change needs no restart. A session that
 can't run is still created, and says why in its log with a `session_cannot_run`
@@ -371,8 +375,9 @@ Some variables can't be given to a command by any setting. Naming one is an erro
 A value shaped like a key is refused as it is anywhere in config. Anything a command
 can see, the model can read, so don't use `set` for something you want kept from it.
 
-`omni config show` lists these keys with where each came from. They're global: a repo
-can't set them, and neither can an `OMNI_*` variable. The daemon reads them on every
+`omni config show` lists these keys with where each came from. A repo can't set them,
+and neither can an `OMNI_*` variable; [project settings](../project-settings/) can. The
+daemon reads them on every
 run, so a change applies from a session's next run. `omni serve -c` takes them too,
 with commas between a list's items: `-c sandbox.env.inherit=JAVA_HOME,GOPATH`, or
 `-c sandbox.env.set.NAME=value`.
@@ -442,8 +447,9 @@ usable a server that isn't, and naming a server nobody has configured does nothi
 it applies wherever that name comes from, and a server under a different name is a
 different server.
 
-`omni config show` lists these keys with where each came from. They're global: a repo
-can't set them, and neither can an `OMNI_*` variable. If `omni.conf` can't be read, a
+`omni config show` lists these keys with where each came from. A repo can't set them,
+and neither can an `OMNI_*` variable; [project settings](../project-settings/) can only
+narrow them. If `omni.conf` can't be read, a
 session has no servers, rather than every one you turned off. The daemon reads these
 when a run first needs its servers, so a change applies from a session's next run.
 `omni serve -c` takes them too, with commas between a list's items:
@@ -534,7 +540,8 @@ later with `omni key cap 10`, or take it away with `omni key cap none`. If `omni
 sets `budget.day_max_dollars`, that wins, and omni says to change it there. Prices are
 list prices, so give the key a spending limit in your provider's console as well.
 
-`[budget]` is global: a repo has no say in what your account spends. `OMNI_*` can't reach it.
+A repo has no say in what your account spends, and `OMNI_*` can't reach `[budget]`.
+[Project settings](../project-settings/) can set the spending caps for one project.
 `-c` takes every key, on `omni serve` and on a wrapped agent, as in
 `omni -c budget.day_max_dollars=10 serve` or `omni -c budget.session_max_minutes=30 claude`.
 
@@ -645,6 +652,9 @@ neither can be longer than its cap, and `retention_days = 0` gets the cap.
 
 ## Relays
 
+Relays, and pairing with other devices, are **experimental** and not part of the 1.0
+release. The pairing commands need `OMNI_EXPERIMENTAL=1`.
+
 `[relay]` lists the relays the daemon keeps a connection to, so your other devices
 can reach this one through them. There are none by default, and with none the
 daemon connects to nothing:
@@ -690,47 +700,35 @@ match = "claude-opus-*"
 model = "claude-sonnet-5"
 ```
 
-A repo-local `./.omni.conf` writes the same settings flat, without the
-`agents.claude` prefix — `mode` at the top level and rules as
-`[[route]]` — though only a short allowlist of keys is honored there:
+An agent table can also add environment variables for the agent. They never override
+omni's own steering variables (`ANTHROPIC_BASE_URL` and friends):
 
 ```toml
-mode = "record"
-
-[[route]]
-match   = "claude-haiku-4-5*"
-backend = "openrouter"
-
-[env]
-# Extra env for the child. Never overrides omni's own steering variables
-# (ANTHROPIC_BASE_URL and friends) — those always win.
-# ANTHROPIC_LOG = "debug"
+[agents.claude.env]
+ANTHROPIC_LOG = "debug"
 ```
 
-That is an example of a file you might write. The `omni.conf` that `omni
-init` generates has the same shape with every key commented out.
+A repo's `./.omni.conf` can't set any of this. [Project settings](../project-settings/)
+can set `mode` and `[[route]]` for a project.
 
-Model rewriting is sticky for a session rather than per-request, for
-prompt-cache reasons: a model that changes mid-session throws away the cached
-prefix and costs more than the routing saves. See
-[Model routing](../../interception/model-routing/) — including how much of it
-is implemented today.
+Rules look only at the model the agent asked for, which keeps routing the same from
+one request to the next and so keeps the prompt cache. See
+[Model routing](../../interception/model-routing/).
 
-:::note[The generated file overrides nothing]
-The `claude.conf` you get from `omni init` is comments only, so `omni claude`
-inherits every value from `omni.conf` until you uncomment something. That is
-deliberate: `omni init` will not rewrite this file once it exists, so a
-default shipped here would be one you keep forever. `omni --dry-run claude`
-shows what is in effect and which layer set it.
+:::note[The generated tables override nothing]
+The `[agents.claude]` table that `omni init` writes is comments only, so `omni claude`
+inherits every value from `[defaults]` until you uncomment something.
+`omni --dry-run claude` shows what is in effect and which layer set it.
 :::
 
 ## Environment variables
 
-Every key is settable as `OMNI_<PATH>`, with `__` for nesting:
+The `[defaults]` and per-agent keys can be set as `OMNI_<PATH>`, with `__` for
+nesting. Other tables, such as `[native]` and `[budget]`, can't:
 
 ```sh
 OMNI_HOME=/tmp/omni-test
-OMNI_MODE=route
+OMNI_MODE=off
 OMNI_REDACT=false
 OMNI_AGENTS__CLAUDE__MODE=record
 ```
@@ -760,12 +758,11 @@ agent has started is much worse than failing in five milliseconds.
 Two problems are fatal — omni refuses to load at all, rather than warning:
 any value anywhere in config that looks like an API key or bearer token, and
 a `~/.omni/credentials` file whose permissions let anyone but you read it.
-Every key, its default, and whether it is applied yet is listed in the
+Every key and its default is listed in the
 [config schema](../../reference/config-schema/).
 
 When something is surprising, `omni config show` annotates each effective
-value with the layer that set it. With seven layers, "why is omni doing
-that?" is the question, and provenance is the whole answer.
+value with the layer that set it, which answers "why is omni doing that?".
 
 ## Peer message limits
 
@@ -781,6 +778,7 @@ message_max_hops = 32
 channel_day_max_messages = 1000
 channel_day_max_tokens = 1000000
 message_max_bytes = 65536
+# Experimental, for paired devices:
 wake_day_max_wakes = 10      # a paired device's wakes of your sessions, a day
 wake_day_max_tokens = 100000 # what those wakes may spend, a day
 ```

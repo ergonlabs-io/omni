@@ -1,7 +1,7 @@
 ---
 title: Config schema
-summary: Every configuration key — type, default, where it may be set, its
-  environment variable, and whether it is applied yet.
+summary: Every configuration key — type, default, where it may be set, and its
+  environment variable.
 last_updated: 2026-12-07
 related:
   - ../configuration/configuration-file/
@@ -18,8 +18,11 @@ The **Scope** column says where a key may be set:
 
 - **global** — `~/.omni/omni.conf` under `[defaults]`
 - **agent** — `[agents.<name>]` in `omni.conf`
-- **project** — `./.omni.conf` (a deliberately short allowlist; see
-  [Per-project config](../../configuration/per-project-config/))
+- **project** — your [project settings](../../configuration/project-settings/)
+
+A repo's `./.omni.conf` may set only `read_only` and `policy`, both lists of strings
+that can only take access away. See
+[Per-project config](../../configuration/per-project-config/).
 
 ## Top level
 
@@ -30,8 +33,12 @@ The **Scope** column says where a key may be set:
 | `redact` | bool | `true` | global, agent | `OMNI_REDACT` |
 | `binary` | string | agent's own | agent | `OMNI_AGENTS__<NAME>__BINARY` |
 | `upstream` | string | agent's own | agent | `OMNI_AGENTS__<NAME>__UPSTREAM` |
+| `listen_port` | integer, 1024 to 65535 | any free port | agent | `OMNI_AGENTS__<NAME>__LISTEN_PORT` |
+| `chatgpt_routing` | bool | `false` | agent (`codex` only) | `OMNI_AGENTS__CODEX__CHATGPT_ROUTING` |
 
-That is every key. A setting exists only if omni does something with it.
+`listen_port` pins the proxy's loopback port, for an agent you point at a fixed URL.
+`chatgpt_routing` sends the model calls of a Codex signed in with ChatGPT through omni.
+The other tables are below.
 
 `mode`:
 
@@ -74,7 +81,8 @@ and channels: `budget.wake_day_max_wakes`, `budget.wake_day_max_tokens`,
 
 ## `[native]`
 
-Global only. A repo can't set these. See
+A repo can't set these, and neither can an `OMNI_*` variable.
+[Project settings](../../configuration/project-settings/) can set some of them. See
 [Configuration file](../../configuration/configuration-file/#native-sessions).
 
 | Key | Type | Default | Notes |
@@ -87,6 +95,10 @@ Global only. A repo can't set these. See
 | `native.local_ocr` | bool | `false` | **Experimental.** Lets `omni doc look` read a PDF's scanned or untrustworthy pages with TeleOCR (Apache-2.0, 1.33 GB) on this machine, so the pages don't leave it. `omni ocr fetch` downloads the model after saying what it fetches and asking, and checks each file's hash; it runs in a `llama-server` you install, and `omni ocr status` checks that it loads. Off by default: omni ships only the reader for PDFs a computer made, and without this a session's model reads such pages as pictures, if it takes images. Only `omni.conf` can set it. |
 | `native.local_ocr_gpu` | bool | `false` | **Experimental.** Lets the OCR model `native.local_ocr` turns on use the GPU through Metal on a Mac: about 15 s a page instead of about a minute, and less memory. It does this by letting the model's sandbox open the GPU's driver and reach Apple's Metal shader compiler, a system service that runs outside the sandbox; nothing else omni runs gets either. No effect on Linux. Only `omni.conf` can set it. |
 | `native.mcp_script` | bool | `false` | **Experimental.** Gives native sessions `mcp_script`, one tool whose argument is JavaScript that calls any of the session's MCP servers in one go: `_browser` for omni's browser, `_doc` for documents, and every other server by its name. Each call in a script is judged exactly as a call of its own: policy, the taint gate, and a question to you mid-script when one is needed, one step at a time. The script runs on omni's pinned Node, staged with the document engine's runtime (`omni setup documents` installs it), in a sandbox with no network, no files and no secrets, and its memory comes out of the budget document workers share. Off by default; applies from a session's next run. Only `omni.conf` can set it. |
+| `native.recorded_skills` | bool | `false` | **Experimental.** Turns on recorded browser skills and the `omni skill` commands, which also need `OMNI_EXPERIMENTAL=1`. Only `omni.conf` can set it |
+| `native.subagent_model` | string | the parent's model | The model of a child session that names none |
+| `native.max_steps` | integer | `200` | Model calls in one turn |
+| `native.compact_at_percent` | integer, 1 to 100 | `90` | How full a model's context window can get before a session has to compact |
 | `native.max_inflight` | integer | `8` | How many model requests one provider account takes at once, across every native session. See [Model capacity](../../configuration/configuration-file/#model-capacity) |
 | `native.provider_max_inflight.<name>` | integer | none | The same for one account, named `anthropic`, `openai` or a `[backends]` name |
 | `native.max_depth` | integer | `2` | How many levels of child sessions can be below a session. `0` turns `spawn` off |
@@ -96,12 +108,25 @@ Global only. A repo can't set these. See
 | `native.max_skills` | integer | `100` | How many of a project's skills a session is told about. See [Skills](../../sessions/skills/#limits) |
 | `native.max_skill_bytes` | integer | `8192` | How many bytes the list of skills can take. It goes with every request |
 
+## `[models.<glob>]`
+
+What native sessions need to know about a model. The name is a glob against the
+model's name. Set it in `omni.conf`, with `omni serve -c`, or in
+[project settings](../../configuration/project-settings/).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `context_window` | integer | `200000` | Tokens of context the model takes |
+| `max_output_tokens` | integer | `16000`; no limit for OpenAI models | The largest response |
+| `reasoning_effort` | string | the model's own | `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`, as far as the model's API takes it |
+| `images` | bool | by the model's name | Whether it takes images |
+
 ## `[sandbox.env]`
 
 What reaches a command a native session runs. See
 [Command environment](../../configuration/configuration-file/#command-environment).
-Set in `omni.conf` or with `omni serve -c`, and never from a repo or an `OMNI_*`
-variable.
+Set in `omni.conf`, with `omni serve -c`, or in project settings, and never from a repo
+or an `OMNI_*` variable.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
@@ -121,7 +146,8 @@ variable.
 
 Limits on an MCP server in native sessions, by the server's name. See
 [MCP server limits](../../configuration/configuration-file/#mcp-server-limits). Set in
-`omni.conf` or with `omni serve -c`, and never from a repo or an `OMNI_*` variable.
+`omni.conf`, with `omni serve -c`, or in project settings (which can only narrow), and
+never from a repo or an `OMNI_*` variable.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
@@ -134,7 +160,8 @@ Limits on an MCP server in native sessions, by the server's name. See
 
 What sessions may spend, native and wrapped. See
 [Budgets and circuit breakers](../../configuration/configuration-file/#budgets-and-circuit-breakers).
-These are global settings in `~/.omni/omni.conf`: a repo can't set them, and neither can `OMNI_*`.
+Set them in `~/.omni/omni.conf`: a repo can't set them, and neither can `OMNI_*`.
+Project settings can set the first five.
 Model-spending caps are unset by default; peer-delivery caps have the defaults below.
 `omni key cap` and the app's settings can set `budget.day_max_dollars` in omni's own
 settings, under `omni.conf`, which wins.
@@ -149,6 +176,8 @@ settings, under `omni.conf`, which wins.
 | `budget.message_max_hops` | positive integer | `32` | Maximum daemon-assigned hop of a peer message; a human-started chain starts at 0 |
 | `budget.channel_day_max_messages` | positive integer | `1000` | **Experimental.** Messages admitted per pair of sessions per local calendar day, both directions and all topics together |
 | `budget.channel_day_max_tokens` | positive integer | `1000000` | **Experimental.** Channel payload budget per local calendar day; charges one token per encoded UTF-8 byte as a conservative upper bound |
+| `budget.wake_day_max_wakes` | positive integer | `10` | **Experimental.** How often a paired device can wake your sessions, a day |
+| `budget.wake_day_max_tokens` | positive integer | `100000` | **Experimental.** What those wakes may spend, a day |
 | `budget.message_max_bytes` | integer, 1 to 65536 | `65536` | Largest message one session may send another, encoded; see [Outbound checks](../../configuration/configuration-file/#outbound-checks) |
 
 See [Peer message limits](../../configuration/configuration-file/#peer-message-limits) for causal tracking, loop detection, retained logs and person-only clearing. Zero or negative values fail closed.
@@ -182,7 +211,8 @@ repo's `.omni.conf` can't turn it on, off, or point it elsewhere, and `-c` and
 
 ## `[relay]`
 
-The relays the daemon connects to. See
+**Experimental**, like pairing with other devices: not part of the 1.0 release. The
+relays the daemon connects to. See
 [Relays](../../configuration/configuration-file/#relays). Global only. The daemon
 reads it when it starts.
 
@@ -205,6 +235,10 @@ Global only. A backend is a destination a routing rule can target.
 | `vertex_location` | string | `global` | `global`, `us`, `eu`, or a region such as `us-east5`. |
 | `model` | string | — | What to ask this backend for, absent a rule's own. |
 | `headers` | table | — | Extra headers on every request to this backend. |
+| `max_attempts` | integer | `5` | Tries at one model call. Native sessions only. |
+| `retry_budget` | duration | `5m` | All the waiting between those tries. Native sessions only. |
+| `stream_idle_timeout` | duration | `10m` | How long the server can stay silent. Native sessions only. |
+| `api_key_helper` | list of strings | — | A program and its arguments that print a short-lived key, instead of `api_key_env`. Native sessions only; `omni.conf` only. See [A command that prints a key](../../configuration/credentials/#a-command-that-prints-a-key). |
 | `ca_file` | path | — | A PEM bundle of CA certificates, trusted for this backend alone, on top of the system's. Native sessions only. |
 | `client_cert_file` | path | — | A PEM client certificate, for a backend that wants mutual TLS. Native sessions only. |
 | `client_key_file` | path | — | Its PEM private key: no passphrase, mode `600`, and inside `~/.omni`. |
@@ -252,7 +286,8 @@ strips the agent's own before forwarding.
 
 ## `[[route]]`
 
-An ordered list of rules, first match wins, belonging to an agent. Not
+An ordered list of rules, first match wins, belonging to an agent
+(`[[agents.<name>.route]]`) or a project. Not
 settable from the environment.
 
 | Key | Type | Notes |
@@ -287,7 +322,7 @@ A repo-local `./.omni.conf` can't write rules, or set `mode`: it may only set
 A table of user-chosen keys, so it cannot be set from the environment.
 
 ```toml
-[env]
+[agents.claude.env]
 # extra environment for the child process
 ANTHROPIC_LOG = "debug"
 ```
@@ -295,31 +330,14 @@ ANTHROPIC_LOG = "debug"
 `env` belongs to an agent, not to `[defaults]`. It may not be set per
 project, and never overrides omni's own steering variables.
 
-## What is applied today
-
-Every key in this schema is read by code that acts on it — that is the point
-of the schema being this short.
-
-| Key | Status |
-|---|---|
-| `mode` | Applied. `off` disables recording and routing. |
-| `record.enabled` | Applied. Off by default; also requires `mode` ≠ `off`. |
-| `redact` | Applied. |
-| `binary`, `upstream` | Applied. |
-| `route`, `backends.*` | Applied. |
-| `env` | Applied. |
-
 ## Validation
 
-One category is fatal: omni refuses to load a configuration containing it,
-rather than warning and continuing.
+Two problems are fatal: omni refuses to load, rather than warning and continuing.
 
 - **A credential-shaped value, anywhere.** Any value matching an API-key or
   bearer-token shape is rejected wherever it appears — config files are not a
   place for secrets, and one written there tends to end up in a repository.
-
-The proxy's loopback-only bind is not a config concern at all — omni picks
-the address and `internal/proxy` enforces it.
+- **A `~/.omni/credentials` file that others can read.** Fix it with `chmod 600`.
 
 Everything else — an unknown key (a warning in a file for a newer
 [`schema`](#schema)), an invalid enum, a disallowed project key,

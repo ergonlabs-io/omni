@@ -1,13 +1,18 @@
 ---
 title: Relay on Kubernetes
 summary: Deploy omni-relay with Helm, persistent storage and a TLS certificate you manage.
-last_updated: 2026-11-15
+last_updated: 2026-12-07
 related:
   - ../configuration/self-hosted-relay/
   - ../configuration/configuration-file/
 ---
 
 # Relay on Kubernetes
+
+:::caution[Experimental]
+This isn't part of the 1.0 release. It may change or be removed, and its commands run
+only with `OMNI_EXPERIMENTAL=1` set.
+:::
 
 The chart in `deploy/helm/omni-relay` runs one relay with persistent storage. See
 [Self-hosted relay](../self-hosted-relay/) for what it keeps, its limits, and how to

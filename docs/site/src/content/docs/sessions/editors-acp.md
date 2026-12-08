@@ -1,11 +1,12 @@
 ---
 title: Editors with ACP
 summary: Drive native omni sessions from Zed and other ACP editors.
-last_updated: 2026-11-05
+last_updated: 2026-12-07
 ---
 
-Install `omni` on your PATH and run `omni init` once. Configure a model for native
-sessions as usual. In Zed settings, add:
+Install `omni` on your PATH and run `omni init` once. Set up
+[native sessions](../native-sessions/): add a key with `omni key add` and set a
+default model with `omni models set <model>`. In Zed settings, add:
 
 ```json
 {
@@ -34,7 +35,7 @@ Editor-provided MCP servers are refused; configure trusted servers in omni.
 
 Only committed messages are streamed, so text appears when it reaches the log.
 File patches appear as tool content: the log does not contain complete old/new
-file text for ACP diff panels. ACP does not display peers, the session tree,
+file text for ACP diff panels. ACP does not display messages between sessions, the session tree,
 taint metadata, grants, model request records, ledger or cost lines. Use
 `omni attach --json <session>` for the complete record. ACP v2 is not advertised.
 

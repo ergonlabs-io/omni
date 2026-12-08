@@ -3,7 +3,7 @@ title: Project settings
 summary: Settings you set once for a project and omni applies to every session in
   it, native and wrapped, in all its folders. Where they sit among the layers, what
   they may hold, and what they can never loosen.
-last_updated: 2026-11-16
+last_updated: 2026-12-07
 related:
   - ../configuration/configuration-file/
   - ../configuration/per-project-config/
@@ -34,17 +34,20 @@ they may say much more than a repo's file.
 
 ## Where they sit
 
-Project settings are layer 5 of [seven](../configuration-file/#precedence):
+From lowest to highest (see [precedence](../configuration-file/#precedence)):
 
 | | Layer | |
 |---|---|---|
 | 1 | Built-in defaults | |
-| 2 | `~/.omni/omni.conf` | global |
-| 3 | `~/.omni/omni.conf` `[agents.X]` | per agent |
-| 4 | `./.omni.conf` | the repo's file |
-| 5 | **Project settings** | yours, for the project |
-| 6 | `OMNI_*` | this shell |
-| 7 | Command-line flags and `-c` | this command |
+| 2 | `~/.omni/settings.d/` | saved by the app and omni's commands |
+| 3 | `~/.omni/omni.conf` | global |
+| 4 | `~/.omni/omni.conf` `[agents.X]` | per agent |
+| 5 | `./.omni.conf` | the repo's file |
+| 6 | **Project settings** | yours, for the project |
+| 7 | `OMNI_*` | this shell |
+| 8 | Command-line flags and `-c` | this command |
+
+An [organization policy](../organization-policy/) is applied over all of them.
 
 So where your project settings and a repo's file disagree, yours win: the choice
 you made for the project beats a file someone checked in. `OMNI_*` and the command
@@ -93,11 +96,12 @@ These are refused for a project, with where they live instead:
 - **Backends.** They're declared in `omni.conf`'s `[backends]`. A project picks one
   with `native.backend` or a route.
 - **What only `omni.conf` may turn on:** `native.allow_real_credentials`,
-  `native.first_party_servers`, `native.browser_headed`, `native.local_ocr`, `native.local_ocr_gpu`, `native.mcp_script`, `sandbox.external`.
+  `native.first_party_servers`, `native.browser_headed`, `native.local_ocr`, `native.local_ocr_gpu`, `native.mcp_script`, `native.recorded_skills`, `sandbox.external`.
 - **What a provider account shares between projects:** `native.max_inflight` and
   `native.provider_max_inflight`.
 - **Peer delivery limits:** `budget.message_max_hops`,
-  `budget.channel_day_max_messages`, `budget.channel_day_max_tokens` and
+  `budget.channel_day_max_messages`, `budget.channel_day_max_tokens`,
+  `budget.wake_day_max_wakes`, `budget.wake_day_max_tokens` and
   `budget.message_max_bytes`. Messages go between sessions in different projects.
 - **The daemon's own settings, audit export (`[audit]`), retention
   (`[sessions]`) and relays (`[relay]`).**
@@ -234,6 +238,9 @@ sharing = [
   { audience = "peer:work-laptop", level = "chat" },
 ]
 ```
+
+Sharing with paired devices (`my-devices` and `peer:`) is **experimental** and not
+part of the 1.0 release. The `omni peers` commands need `OMNI_EXPERIMENTAL=1`.
 
 `client:<name>` names an enrolled local client. `my-devices` is the person's own
 paired devices: each paired device marked as theirs with `omni peers mine NAME`.

@@ -2,7 +2,7 @@
 title: Custom profiles
 summary: How to adjust a built-in agent today, and what adding a brand-new
   agent requires.
-last_updated: 2026-08-31
+last_updated: 2026-12-07
 related:
   - ../agents/claude-code/
   - ../configuration/configuration-file/
@@ -39,13 +39,11 @@ effective config value with its source.
 
 ## Adding a new agent
 
-:::note[Phase 0]
-Registering a new agent from a config file is designed and not implemented;
-today it takes a code change.
-:::
+Claude Code and Codex are the agents omni knows. A config file can't register
+another one; that takes a code change.
 
-In the source, a profile is a struct literal — adding one is meant to be that
-small:
+In the source, a profile is a struct literal. These are the fields about
+interception, from Claude Code's:
 
 ```go
 register(&Profile{
@@ -65,7 +63,7 @@ The fields that matter when you fill one in:
 | Field | Meaning |
 |---|---|
 | `BaseURLEnv` | The variable that redirects the agent at omni. Empty means the agent cannot be steered by environment alone and needs a config shim. |
-| `APIStyle` | `anthropic`, `openai`, or `passthrough`. Only `anthropic` can be rewritten; `passthrough` means "record the bytes, never decode them". |
+| `APIStyle` | `anthropic`, `openai`, or `passthrough`. `anthropic` and `openai` can be rewritten; `passthrough` means "record the bytes, never decode them". |
 | `TrustEnv` | Variables that make the runtime trust omni's CA. Empty means the planned all-traffic mode can't cover this agent. |
 
 ## Fill it in conservatively
@@ -79,7 +77,7 @@ not the value that makes it try:
   A mode that needs it then refuses the agent instead of appearing to work
   while intercepting nothing.
 
-The built-in Codex profile is written this way on purpose. An agent that
+The built-in Codex profile leaves `TrustEnv` empty for this reason. An agent that
 half-works loudly is far better than one that half-works silently — you are
 running omni to find out what your agent is doing, and a profile that guesses
 wrong tells you a confident lie.
@@ -87,8 +85,7 @@ wrong tells you a confident lie.
 ## Reserved names
 
 These always resolve as subcommands and can never be agent names:
-
-Every omni subcommand's name, including the ones `omni --help` doesn't list, such
+every omni subcommand's name, including the ones `omni --help` doesn't list, such
 as `ca` and `completions`, which are kept for later.
 
 If a name is ambiguous, `omni run <name>` always means "run the agent".

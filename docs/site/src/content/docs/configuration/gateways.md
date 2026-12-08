@@ -2,7 +2,7 @@
 title: Inference gateways
 summary: Send omni's own sessions to a company gateway or API from the app or with
   omni gateway, with no config editing, and where your prompts then go.
-last_updated: 2026-11-03
+last_updated: 2026-12-07
 related:
   - ../configuration/credentials/
   - ../reference/cli/
@@ -65,7 +65,7 @@ was refused, the API style is wrong, it has no models, or something else, in pla
 
 While omni is holding real credentials, a gateway that takes a key stays saved and isn't
 called, and the test says that's why. See
-[API keys and credentials](../configuration/credentials/). A server on your own machine
+[API keys and credentials](../credentials/). A server on your own machine
 that takes no key works now.
 
 ## If your company runs its own certificates
@@ -101,7 +101,7 @@ omni gateway test acme
   certificate, then `omni gateway change acme --url ... --no-key`.
 
 In `omni.conf`, a backend names its files with `ca_file`, `client_cert_file` and
-`client_key_file`: see the [config schema](../reference/config-schema/). The key file
+`client_key_file`: see the [config schema](../../reference/config-schema/). The key file
 has to be in `~/.omni` and readable by you alone, and edits to any of the three are
 picked up without a restart. These are for omni's own sessions: an agent routed to such
 a backend through `[[route]]` uses the system's certificates and presents none.
@@ -112,7 +112,7 @@ omni has no native sign-in for these, so reach them through a gateway that trans
 
 ## Who can change this
 
-Only you, on your own machine. A repository can't name or change a gateway, a paired phone
-can't reach any of this, and a key can't follow a gateway to another server: changing the
+Only you, on your own machine. A repository can't name or change a gateway, a paired device
+(an experimental feature) can't reach any of this, and a key can't follow a gateway to another server: changing the
 address drops the key. A gateway's key is the one you gave it: a variable of that name in the
 environment is ignored, so use a backend in `omni.conf` for a key from the environment.

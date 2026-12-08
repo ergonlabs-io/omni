@@ -3,13 +3,18 @@ title: Self-hosted relay
 summary: Run omni-relay, the server your devices send each other sealed messages
   through; what it can and can't see, its settings and limits, and running it in a
   container.
-last_updated: 2026-11-15
+last_updated: 2026-12-07
 related:
   - ../configuration/configuration-file/
   - ../reference/cli/
 ---
 
 # Self-hosted relay
+
+:::caution[Experimental]
+This isn't part of the 1.0 release. It may change or be removed, and its commands run
+only with `OMNI_EXPERIMENTAL=1` set.
+:::
 
 Your devices can send each other messages even when neither can reach the other,
 such as a laptop behind home Wi-Fi and a desktop at work. They do it through a

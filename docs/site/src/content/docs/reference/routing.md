@@ -1,7 +1,7 @@
 ---
 title: Segment routing
 summary: Run a session's fresh child sessions on a cheaper model, only on an eval receipt, and see what it saved.
-last_updated: 2026-11-13
+last_updated: 2026-12-07
 related:
   - ../eval/
   - ../report/
@@ -9,6 +9,11 @@ related:
 ---
 
 # omni eval route
+
+:::caution[Experimental]
+This isn't part of the 1.0 release. It may change or be removed, and its commands run
+only with `OMNI_EXPERIMENTAL=1` set.
+:::
 
 ```sh
 omni eval fork <child-session> --at 0 --variant model=claude-haiku-5-5 --baseline --json > haiku.json

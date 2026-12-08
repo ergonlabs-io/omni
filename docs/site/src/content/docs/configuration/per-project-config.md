@@ -20,8 +20,9 @@ read_only = ["migrations"]
 policy = ["tool bash escalate:* deny"]
 ```
 
-This is layer 4 of [seven](../configuration-file/#precedence), and everything it
-may set can only take access away.
+Everything it may set can only take access away. See
+[precedence](../configuration-file/#precedence) for where it sits among the other
+settings.
 
 Project settings are the place for what you want for every session in a project:
 they are yours rather than the repository's, so they may set far more than this
@@ -153,16 +154,7 @@ line, so a surprising setting resolves in one command.
 
 ## A project may rename, but not reroute
 
-A `[[route]]` rule here may set `model`, but never `backend`:
-
-```
-omni: route: project config may not route to a backend ("openrouter")
-  — ./.omni.conf can rename a model but not change its destination;
-  move this to ~/.omni/omni.conf if you meant it (./.omni.conf:3)
-```
-
-Renaming a model within the agent's own provider is a local preference a
-repository can reasonably express. Choosing which third party receives your
-prompts, and bills you for them, is not — and the backend it named would be
-one *you* declared globally, which makes the escalation quiet rather than
-obvious. A project file cannot declare a `[backends.*]` table either.
+A repo's file can do neither: a `[[route]]` rule here is ignored with a warning,
+whether it renames a model or names a backend. A project file cannot declare a
+`[backends.*]` table either. To route one project's sessions, use your
+[project settings](../project-settings/).

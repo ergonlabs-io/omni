@@ -2,7 +2,7 @@
 title: MCP servers
 summary: How native sessions use the servers in a project's .mcp.json, what has to
   be approved, and what a server can and can't reach.
-last_updated: 2026-11-01
+last_updated: 2026-12-07
 related:
   - ../configuration/configuration-file/
   - ../configuration/credentials/
@@ -218,7 +218,7 @@ names later.
 
 Provider credentials can't be bound. A provider's URL, a provider's sign-in page or a
 provider's key is refused, so this is no way around
-[the rule](../configuration/configuration-file/#native-sessions-run-on-a-key-you-add)
+[the rule](../../configuration/configuration-file/#native-sessions-run-on-a-key-you-add)
 that native sessions call a provider only with a key you added. The check knows the
 common shapes of keys, and the keys this machine holds, including those you added
 with `omni key add`.
@@ -357,50 +357,8 @@ are reserved, so an entry in a file with one of those names can't be used, wheth
 or not the real server is turned on.
 
 Turning a server on isn't always enough. Browser and computer-use servers come in
-levels, from practice sites on your own computer up to real websites, your sign-ins, a
-hosted model driving the browser, your own Chrome and your other apps. Each level
-waits until omni has the safeguards it needs, such as limits on which addresses the
-browser can reach, or an independent security review. Until then a server at that
-level isn't offered, and a session on a hosted model is offered none at all. No
-setting changes this, `native.allow_real_credentials` included: the safeguards come
-with updates to omni. `omni status` lists each level, and what it's waiting for.
-
-Where each level stands:
-
-| Level | Today | Waiting for |
-|---|---|---|
-| Practice sites on this computer | Allowed | Nothing |
-| Real websites | Allowed | Nothing. Its safeguards are all in place: see below |
-| Websites you're signed in to | Refused | Sign-ins kept under a key your computer holds, and the independent security review of omni's browser, as a site's cookies are as good as a password |
-| A hosted model driving the browser in a native session | Refused | The independent security review of omni's browser |
-| Your own Chrome, and your other apps | Refused | All of the above, and reviews and safeguards of their own |
-
-Real websites rest on seven safeguards, and omni has all of them: your rules, taint
-tracking, the gate that asks you before a tainted session acts, rules that judge each
-browser step by what it could do, limits on which addresses the browser can reach,
-captures kept apart and removed on time, and old session records removed on a
-schedule. A page's capture goes after a week with every stored request that carried
-it, even while the session is open, and session records go after 90 days: see
-[Retention](../../configuration/configuration-file/#retention).
-
-What still waits, and why:
-
-- **Your sign-ins.** omni's browser is signed out, and the code keeps it so: each time
-  it starts, its profile is emptied, so nothing a site set, a sign-in included,
-  outlives it, and nobody can take it over, so `omni browser signin` and the agent's
-  request to hand it to you are refused. A profile signed in to a site waits for a
-  person to measure that sign-ins are kept under a key your computer holds, listed
-  and removed site by site, and for the independent security review of omni's
-  browser. omni records each of these as a check, with the day it closed and where
-  it was done, and not as a switch.
-- **A hosted model in a native session.** Until the browser review, a native session
-  drives the browser only with a model on your computer, or a scripted one. A
-  provider's API on a key you added with `omni key add` is a hosted model too, as is
-  one `native.allow_real_credentials` lets through, any gateway, and a backend that
-  sets headers. omni takes any other backend on your computer that needs no key for
-  a local model, but can't tell where it sends what it gets: a local proxy may pass
-  it on to a hosted model. Claude Code and
-  Codex can use the browser on your own plan with `--browser`.
+levels, and each level waits until omni has the safeguards it needs. No setting changes
+that: see [The browser's levels](../browser/#levels).
 
 Each start is its own launch:
 
@@ -421,131 +379,13 @@ read the daemon's memory.
 
 ### The browser
 
-`omni.browser` gives a native session a browser of its own. It reaches real websites,
-signed out: public addresses on ports 80 and 443, as its proxy decides each connection.
-It never reaches your own computer, a private network or a cloud's metadata address.
-In a native session it works only with a model on your computer. Claude Code and Codex can use
-it on your own plan: see [below](#the-browser-in-claude-code-and-codex). It drives the Chrome or Edge you have installed, in
-a profile of omni's under `~/.omni/browser`, so it has none of your own sign-ins.
-
-```toml
-[native]
-first_party_servers = ["omni.browser"]
-browser_headed = true                   # show it in a window; off by default
-```
-
-It has seven tools: open a page, read it, find something on it, click, type, take a
-screenshot, and ask you to take over. Nothing else of the browser can be reached.
-Until omni allows websites you're signed in to, a request to take over is refused
-before you're asked, and the browser starts from an empty profile each time.
-
-- **Each step is judged on what it would do.** Before a click or anything else, omni
-  works out the site it acts on and what it brings about, such as going to a page,
-  typing, submitting a form or signing in, and your rules and omni's floor decide on
-  that. Signing in, deleting and paying need you, from your own terminal. A step that
-  omni can't classify is refused.
-- **A step runs only on the page it was approved for.** If the page or the button
-  changed while you were deciding, it doesn't happen.
-- **Some things it won't do.** It doesn't type into password, card or code fields, or
-  click something you can't see: it asks you to take over instead. Takeover needs
-  `browser_headed` and the signed-in level, and while you have the browser, the
-  session sees nothing of it. Handing it back is yours to say, from your own terminal;
-  the desktop app can only say you won't. The agent's reason is shown on one line,
-  cut short, with any web address shortened.
-- **The browser pane is yours.** Taking the browser over, typing into it, steering it
-  and reading what it showed are refused to a command a session runs, and to anything
-  on a session's terminal.
-- **What it reads is trimmed.** Password and card values, and text you couldn't see on
-  the page, are left out before the model gets it, and a long page is cut short. Treat
-  what's left as untrusted all the same: a page can still try to talk the model into
-  something.
-- **Every connection goes through omni.** The browser reaches the network only
-  through a proxy the daemon runs for it, which answers that browser alone. The proxy
-  decides each connection on its own: a redirect, a page's own requests and a service
-  worker's are checked the same as the page you opened. It looks names up itself and
-  connects to the address it checked, so a name can't switch to another address in
-  between. Anything it can't place is refused, and a refused request gets no answer.
-  It refuses your own computer (`localhost`, `127.0.0.1` and names such as
-  `.local` or `.internal`), private networks, cloud metadata addresses, a name that
-  resolves to any of those even once, and any port but 80 and 443.
-- **Its cookies are kept under your computer's key, and not for long.** A real
-  website sets cookies, so the profile's are encrypted with a key your computer
-  holds. On macOS, omni runs its own Chrome for Testing for real sites, installed by
-  `omni setup chrome` (about 200 MB from Google's storage, after it asks), so the
-  key is the login Keychain item "Chromium Safe Storage", never your Chrome's
-  "Chrome Safe Storage": a browser an agent drives never holds the key to your own
-  Chrome's cookies. If that item is already there and omni didn't make it, as a
-  Chromium you run would, the browser doesn't start rather than share it. Chrome for
-  Testing doesn't update itself: omni warns once it is 30 days old and stops keeping
-  sign-ins in it at 90, until a newer omni pins a newer one. A project browser an
-  older omni kept under your Chrome's key doesn't start: clear the project's
-  browser and sign in again. Practice sites still use your own Chrome, with a mock
-  keychain. On Linux the key is in your keyring (Secret Service), and if no keyring
-  answers on the session bus, the browser doesn't start. Until the signed-in level,
-  they go the next time the browser or omni starts. Only cookies are encrypted: what
-  sites keep in localStorage, IndexedDB and Cache Storage, where many keep their
-  sign-in, is not. `omni browser signins` lists both by site, and `omni browser
-  signout` removes both, for the site and every name under it. Chrome's password
-  manager and autofill are off, so the browser keeps no passwords, addresses or
-  cards of its own.
-- **What the browser shows is kept apart, for a week.** A page's text, a snapshot and
-  a screenshot are captures. They are kept beside the session's log in omni's home,
-  where commands can't read them, never in the session's folders, and the log holds a
-  note in their place. After `sessions.capture_retention_days` (7 by default) they go,
-  and so do the session's stored requests, which carried them to the model, even
-  while the session runs or a client follows it. The session stays: its model is told
-  the page is gone and can read it again, and anything that reads one of those
-  requests later is told it was removed with the page. This is the one exception to
-  omni keeping every request: what a page showed isn't kept for good.
-- **Addresses are kept without their data.** Wherever omni writes down an address the
-  browser went to, the query string and anything after `#` are left out, as tokens and
-  codes travel there. The model's own words keep what it wrote.
-- **Only you see what the browser showed.** A paired phone or any other client that
-  isn't you on this computer gets the steps, never the page: no captures, no
-  screenshots, and every address in the session without its data. A copy of a session
-  doesn't get the browser's captures either.
-- **One session at a time.** Until each project gets a browser of its own, a second
-  session that wants the browser is told it's busy.
+`omni.browser` gives a session a browser of its own. Setting it up, what it may do and
+what it keeps are in [The browser](../browser/).
 
 ### The browser in Claude Code and Codex
 
-You can let a Claude Code or Codex session drive omni's browser too, for one launch:
-
-```sh
-omni --browser claude
-omni --browser codex
-```
-
-The agent keeps its own browser tools, if it has any, and gets omni's as an MCP server
-beside them. It's off unless you type `--browser`: no project setting, config file,
-environment variable, repository file or model can turn it on, and a session a client
-or another session starts never has it. `omni.browser` has to be in
-`native.first_party_servers`, as above.
-
-- **What pages show goes to the agent's provider.** What the browser reads, finds and
-  screenshots comes back to the agent as tool results, so it's sent to Anthropic or
-  OpenAI as part of the conversation, under your own plan, the same as the agent's own
-  browser tools' results are. omni keeps its copy apart and deletes it on time, but it
-  can't take back what the agent has sent.
-- **You answer in omni, never in the agent.** Every control above holds whoever calls
-  the browser. A step that needs you is put to you in omni, with what it would do,
-  where and with what, and only you can say yes, with `omni approve` from a terminal of
-  your own. The agent's own permission prompt never decides a step: its bypass and
-  auto modes, and tools you allow by name, only let the call reach omni, where it
-  waits for you. omni allows the browser's tools in the agent by name for that reason,
-  so you aren't asked twice. A program the agent runs can only say no.
-- **Reading a page taints the session.** After that, omni's gate holds the agent's
-  commands, edits and other tools until you say yes, as with the bridge.
-- **It launches the way the bridge does.** omni refuses `--browser` with permission
-  checks skipped or full access, keeps interactive shells and web search off for the
-  whole session, and puts its gate in front of every tool, or doesn't start. It's
-  refused in a recorded session too, as a recording would keep what pages showed for
-  longer than a week: add `--no-record`. `--dry-run` says whether it would be on, and
-  why not.
-- **With the bridge on as well,** the agent's own browser and computer-use tools are
-  off, as they are for any session with the bridge, and omni's browser is the one it
-  uses. Without the bridge, the agent's own browser tools stay, and once the session
-  is tainted they wait for you like any other tool that reaches the network.
+`omni --browser claude` and `omni --browser codex` give one launch omni's browser: see
+[The browser in Claude Code and Codex](../browser/#in-claude-code-and-codex).
 
 ## Limits
 

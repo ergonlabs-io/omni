@@ -11,6 +11,10 @@ related:
 
 # Recorded sessions
 
+This page is about recording the model traffic of Claude Code and Codex. For
+Codex, [its model calls have to reach omni](../../agents/codex/) first. A
+[native session](../native-sessions/) always keeps its own log.
+
 Recording is **off by default**. Turn it on for one run with `--record`, or
 make it your default in `~/.omni/omni.conf`:
 
@@ -30,15 +34,15 @@ is the part that writes your work to disk, so it is the part you opt into.
 
 With recording off, a running session still has a small directory here, so that
 the daemon can list and reach it. It says which agent is running and in which
-folders, and nothing about what the agent sends or receives. It is removed when
-the agent exits, unless something was added to it from outside, such as a folder
-granted through a client. A session that was killed leaves its directory behind.
+folders, and nothing of its model traffic. It is removed when the agent exits,
+unless something was added to it during the run, such as a message from another
+session, an approval, or a folder granted through a client. A session that was killed leaves its directory behind.
 
 Every recorded session writes one directory under `~/.omni/sessions`, named
 for when it started and which agent ran:
 
 ```
-~/.omni/sessions/2026-08-31T09-14-02-claude/
+~/.omni/sessions/2026-12-07T09-14-02-claude/
 ├── recording.json
 ├── exchanges.jsonl
 ├── usage.jsonl
@@ -82,7 +86,7 @@ one, or a path) and an exchange number, and writes the body to stdout exactly as
 it crossed the wire:
 
 ```bash
-omni session request 2026-08-31T09-14-02-claude 12 | jq .model
+omni session request 2026-12-07T09-14-02-claude 12 | jq .model
 ```
 
 It reads files and doesn't need the daemon. It works the same on a recording
@@ -98,8 +102,8 @@ appended as soon as its headers are known, so a session killed mid-stream
 still leaves an accurate index of everything that completed.
 
 ```json
-{"seq":1,"type":"request","time":"2026-08-31T09:14:02.118Z","method":"POST","url":"/v1/messages","header":{"X-Api-Key":["[REDACTED]"]},"body_ref":"requests/main.delta#1:1a2b3c4d"}
-{"seq":1,"type":"response","time":"2026-08-31T09:14:03.402Z","status":200,"ttfb_ms":1284,"header":{"Content-Type":["text/event-stream"]},"body_file":"001.response.sse"}
+{"seq":1,"type":"request","time":"2026-12-07T09:14:02.118Z","method":"POST","url":"/v1/messages","header":{"X-Api-Key":["[REDACTED]"]},"body_ref":"requests/main.delta#1:1a2b3c4d"}
+{"seq":1,"type":"response","time":"2026-12-07T09:14:03.402Z","status":200,"ttfb_ms":1284,"header":{"Content-Type":["text/event-stream"]},"body_file":"001.response.sse"}
 ```
 
 `body_file` names the sibling file holding a response, and `body_ref` the
@@ -125,10 +129,10 @@ jq -r 'select(.type == "response") | "\(.ttfb_ms)ms \(.seq)"' exchanges.jsonl | 
 {
   "format": 1,
   "agent": "claude",
-  "omni_version": "0.1.0",
+  "omni_version": "1.0.0",
   "redacted": true,
-  "start_time": "2026-08-31T09:14:02.114Z",
-  "end_time": "2026-08-31T09:31:48.007Z",
+  "start_time": "2026-12-07T09:14:02.114Z",
+  "end_time": "2026-12-07T09:31:48.007Z",
   "exchanges": 27,
   "summary": {
     "input_tokens_total": 41233,
@@ -199,13 +203,12 @@ mode = "off"
 still forwards. Per-agent and per-project overrides work the same way — see
 [Configuration file](../../configuration/configuration-file/).
 
-:::note[Phase 0]
-Bodies are always captured while recording, and old sessions are not pruned
-automatically. There are no config keys for either, because there is nothing
-behind them to control. `omni session` lists what the daemon can see, but
-nothing prunes yet: `~/.omni/sessions` is an ordinary directory and `rm -rf` is
-the prune command.
-:::
+## How long sessions are kept
+
+omni deletes a session, recording included, once nothing has touched it for 90
+days. `sessions.retention_days` in `omni.conf` changes that, and 0 turns it off.
+`omni session gc` lists what would go, and `omni session delete <session> --yes`
+removes one now. While recording, bodies are always captured.
 
 ## What a session contains
 

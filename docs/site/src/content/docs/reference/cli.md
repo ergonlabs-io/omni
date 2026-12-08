@@ -45,17 +45,17 @@ name is ambiguous, `omni run <agent>` is the unambiguous form.
 | `--no-record` | | Force recording off for this run. Wins over `--record`. |
 | `--bridge` | | Turn the bridge on for this session where the project turned it off. It is on by default for Claude Code and Codex: the session can message other sessions, and omni's taint gate is in front of every tool it calls. Refused with permission checks skipped or full access. See [Claude Code and Codex: the bridge and the gate](../../configuration/permissions/#claude-code-and-codex-the-bridge-and-the-gate). |
 | `--no-bridge` | | Start this Claude Code or Codex session without the bridge, and so without omni's taint gate. |
-| `--browser` | | Let a Claude Code or Codex session drive omni's browser for this launch, beside its own browser tools. What pages show reaches the agent's provider as tool results, under your own plan. Steps that need you are asked in omni, never in the agent. See [the browser in Claude Code and Codex](../../sessions/mcp-servers/#the-browser-in-claude-code-and-codex). |
+| `--browser` | | Let a Claude Code or Codex session drive omni's browser for this launch, beside its own browser tools. What pages show reaches the agent's provider as tool results, under your own plan. Steps that need you are asked in omni, never in the agent. See [the browser in Claude Code and Codex](../../sessions/browser/#in-claude-code-and-codex). |
 | `--model-map` | `from=to` | One-off model rewrite. Repeatable. |
 | `--dry-run` | | Print what would happen; launch nothing. |
 | `-v`, `--verbose` | | Diagnostics to stderr: the proxy address, each applied route, and any routed request a backend answered with an error. Repeatable. |
+| `-c` | `key=value` | Override one config key for this run, on `omni <agent>`, `serve` and `config`. Repeatable, and beats everything else. |
+| `--nudge` | | When a message is waiting for an idle Claude Code, type a short reminder into its terminal. |
 | `--version` | | Version, commit, and build date. |
 | `-h`, `--help` | | omni's help. |
 
-`--model-map` on an agent whose wire format omni cannot decode is an error
-naming the limitation. Model rewriting is Anthropic-only in this version;
-other agents are forwarded (and recorded, if you asked for it) but not
-rewritten.
+`--model-map` works for agents that speak the Anthropic or OpenAI APIs. On an
+agent whose wire format omni cannot decode it is an error naming the limitation.
 
 Recording is off unless `--record` or `record.enabled` turns it on, and it
 additionally needs a mode that intercepts at all — `--mode off --record`
@@ -64,47 +64,88 @@ which of the two is stopping it.
 
 ## Subcommands
 
-| Subcommand | What it does |
+### Sessions
+
+| Command | What it does |
+|---|---|
+| `run <agent>` | Run an agent — the unambiguous form of `omni <agent>`. |
+| `session` | List the daemon's sessions with their addresses. `session rename <session> <name>` renames one, and its old name and address keep working. `session compact <session>` has a native session replace what it has so far with a summary, at its next step if it's busy, and waits for that. `session delete <session> --yes` removes it and the sessions below it for good, and its address answers "gone" from then on. A session whose writer has stopped answering shows its PID under STUCK, and `session kill-writer <session>` ends that process after asking (`--yes` skips the question). The agent in that terminal dies with it. `session request <session> <exchange>` prints a recorded request exactly as it was sent, to stdout. WATCHING shows who follows a session through sharing now (`client:NAME`, `device:NAME`), and `session --device NAME` lists a paired device's sessions that it shares with this one. `session gc --yes` removes the sessions nothing has written to for longer than `sessions.retention_days` (90 days by default), with old checkpoints and stored content nothing refers to, and browser captures older than `sessions.capture_retention_days`; without `--yes` it lists them. The daemon does the same on its own at start and every hour, unless `sessions.retention_days` is 0; then gc needs `--older-than`. `session scrub <session> --yes` reads a secret from stdin and removes it from everything omni keeps of the session: each log entry that holds it keeps its place and a hash and loses its content, recorded bodies and task output that hold it go, and so do the session's checkpoints. `--json` is a [stable output](#stable-json). `omni sessions` is the old spelling: it still runs, with a warning. See [Recorded sessions](../../sessions/recorded-sessions/). |
+| `chat <session>` | Talk to a session, one line at a time. `chat --new` starts a [native session](../../sessions/native-sessions/) in this folder, with `--model` to pick its model and `--attach <file>` to give it files. |
+| `attach <session>` | Follow a session read-only until it ends. `attach <task>` follows a background command or child session, and sends your lines to it. |
+| `ask <session> "<question>"` | Put a question to a native session on this device, and print its answer and nothing else. `--timeout` says how long to wait, 10 minutes unless you say. Exits 75 if no answer comes in time. The question stays with the session, and `omni attach` shows what it says later. |
+| `stop <session>` | Stop what a session and the sessions it started are doing, without asking its model: a step under way is cut off, a question waiting is answered no, and the project's browser stops loading and forgets every step it was asked to take. The session stays. See [Permissions](../../configuration/permissions/#stopping-and-what-happened). |
+| `revert <session>` | Undo what a native session did to your files: its latest turn, or with `--to <turn>` everything after that turn. Only what the session changed goes back. If something else changed a file the session did too, it stops before changing anything and lists them, and `--force` goes ahead, keeping a copy. `--dry-run` says what would happen, and `--list` shows the checkpoints. Secrets such as `.env`, what `.gitignore` names, `node_modules` and files over 16 MiB aren't kept, so they can't be put back, and it says if one changed. Exits 1 if it stopped at a conflict. |
+| `tasks` | What is running in the background, or ran: the commands and child sessions native sessions started, with what each cost. `omni attach <task>` follows one. For what a model *plans* to do, see `todo`. |
+| `todo <session>` | One native session's checklist of the steps its model planned: where each step has got to, the background task it links to and what the model calls made while it was in progress have cost. It says when a list has work left and hasn't changed in a while. `--json` prints what the daemon sent. |
+| `schedule` | Run a prompt later in a native session: once with `--at` or `--in`, or again and again with `--cron`. `list`, `create`, `pause`, `resume`, `extend` and `delete`. A schedule fires only while the daemon is running on an awake machine, and a daemon restart holds every one, so that it runs nothing until you `resume` it. A recurring schedule ends after 7 days unless `--expires` says otherwise, and pauses itself at a spending limit or after 3 failures in a row. With `--check` it is a watch: a command runs at each time in the session's sandbox, with no model call, and the prompt only goes in when `--wake` says, by default when its exit code or output changes. A tainted session's watch stops. |
+
+### Waiting on you, and what happened
+
+| Command | What it does |
+|---|---|
+| `approve [<id>]` | List what sessions are waiting on, or answer one: yes, once, unless `--reject` or `--always` says otherwise. See [Permissions](../../configuration/permissions/). |
+| `inbox` | List the messages sessions have received and not read yet, and say how many approvals are waiting. Omni vouches for who sent each one and how they stand to the session, and anything after `they say` is the sender's. `--session` narrows it to one session, and `--json` prints what the daemon sent. |
+| `escalation`, `escalation dismiss <id>` | List or dismiss the notifications sessions sent you. `omni escalations` is the old spelling: it still runs, with a warning. |
+| `activity <session>` | What a session's browser steps did, and those of the sessions it started, one line each in plain words. `--json` prints the log's entries. |
+| `breaker` | List the sessions a circuit breaker stopped: the cap, its limit, what was reached, and since when. |
+| `breaker clear <session> --allow <n>` or `--limit <n>` | Let a session a breaker stopped go on, with a one-off allowance on top of its limit or a new limit for the rest of the session, in the cap's unit. `--cap` names another cap than the one it tripped on. It needs a terminal, and the session's log records who cleared it. See [Budgets and circuit breakers](../../configuration/configuration-file/#budgets-and-circuit-breakers). |
+| `unlock <session>` | Give a session the password of a PDF it can't open. It asks at your terminal and never takes one as an argument. See [Documents](../../sessions/documents/#pdfs). |
+| `report [--since <duration> \| --session <id>] [--json] [--reward-hacks]` | Model costs, token counts, cache hit rates and miss causes ranked by extra dollars. Defaults to calls in the last 7 days. `--reward-hacks` adds flags for sessions that may have gamed their task. See [Model cost reports](../report/). |
+
+### Setup and settings
+
+| Command | What it does |
 |---|---|
 | `init` | Create or repair `~/.omni`. Idempotent; never overwrites an existing file. |
+| `setup [status\|documents\|browser]` | Install the document engine or the browser driver. It says what it downloads and asks first (`--yes` skips the question), and `--archive <file>` installs from a file instead. The desktop app does this itself. |
+| `status [--json]` | Say whether a session would run, which browser levels are allowed, and what omni keeps. `--json` is a [stable output](#stable-json). |
+| `key` | Your own API keys for native sessions: `add <provider>`, `enable`, `disable`, `remove`, and `cap <dollars>` for a daily spend cap. `add` asks for the key at a terminal without showing it, never takes it as an argument or from a pipe, and keeps it in your OS keychain. A key covers the projects you enable it for. See [Your own API key](../../configuration/credentials/#your-own-api-key-for-native-sessions). |
+| `models [--json]` | List models. `models set <model>` sets the default for new native sessions, and `models refresh [<provider>]` asks providers what they offer. |
+| `gateway` | Connect omni's own sessions to an inference gateway: `add`, `change`, `key`, `certs`, `test`, `use`, `remove`. The key is asked for or read from stdin, and never an argument. `certs` gives a gateway its own CA bundle or client certificate. See [Inference gateways](../../configuration/gateways/). |
+| `agents [--json]` | Show whether Claude Code and Codex are installed and signed in. `agents link <agent>` and `unlink` say whether omni's clients offer them. omni never signs in for you. |
 | `config path` | Print the home directory. |
 | `config show [--agent X] [-c key=value] [--json]` | Effective configuration, annotated with the layer that set each value. `config` refuses an argument it doesn't know. |
 | `config check [--agent X]` | Validate configuration and exit. Binds nothing, launches nothing. |
-| `help [command]` | omni's help, or one command's. |
-| `run <agent>` | Run an agent — the unambiguous form of `omni <agent>`. |
+| `project config` | Settings for every session in a project, by default the project of the folder you're in, or `--project NAME`: `get [KEY] [--all]` shows each value and the layer that set it, `set KEY VALUE`, `unset KEY`, `edit`, `import FILE`, `export [FILE]` and `history`. A change that loosens what sessions may do asks first unless `--yes`, and is logged. See [Project settings](../../configuration/project-settings/). |
+| `mcp` | Credentials for MCP servers: `login`, `token`, `secret`, `list`, `logout`, `unset`. See [MCP servers](../../sessions/mcp-servers/#credentials). |
+| `memory` | The notes a project's sessions keep for later sessions, shared by every session in the project. `list`, `show`, `edit`, `forget`, `purge`, `accept` and `reject`. A note a session wrote while it held outside content is pending: in no session's context until you accept it, archived after 14 days if nobody does. `list --pending` shows what tainted each one and which session wrote it. Changing a note is yours, from a terminal of your own: a process a session started can't. |
 | `serve` | Run the omni daemon in the foreground, until `SIGTERM` or ctrl-C. There is one per machine; `init` and the commands that talk to it start it in the background if it isn't running. Agents don't need it. |
 | `serve --install` | Write a launchd agent (macOS) or systemd user unit (Linux), and print the command that loads it. |
 | `daemon [status]` | Say which version of the daemon is running, and any service installed for it. |
 | `daemon restart`, `daemon stop` | Restart or stop the daemon. Refused while it would cut something off, unless `--force`. See [Upgrade](../../getting-started/installation/#upgrade). |
 | `daemon uninstall` | Stop the daemon, remove its service, and say what is left to delete. See [Uninstall](../../getting-started/installation/#uninstall). |
-| `session` | List the daemon's sessions with their addresses. `session rename <session> <name>` renames one, and its old name and address keep working. `session compact <session>` has a native session replace what it has so far with a summary, at its next step if it's busy, and waits for that. `session delete <session> --yes` removes it and the sessions below it for good, and its address answers "gone" from then on. A session whose writer has stopped answering shows its PID under STUCK, and `session kill-writer <session>` ends that process after asking (`--yes` skips the question). The agent in that terminal dies with it. `session request <session> <exchange>` prints a recorded request exactly as it was sent, to stdout. WATCHING shows who follows a session through sharing now (`client:NAME`, `device:NAME`), and `session --device NAME` lists a paired device's sessions that it shares with this one. `session gc --yes` removes the sessions nothing has written to for longer than `sessions.retention_days` (90 days by default), with old checkpoints and stored content nothing refers to, and browser captures older than `sessions.capture_retention_days`; without `--yes` it lists them. The daemon does the same on its own at start and every hour, unless `sessions.retention_days` is 0; then gc needs `--older-than`. `session scrub <session> --yes` reads a secret from stdin and removes it from everything omni keeps of the session: each log entry that holds it keeps its place and a hash and loses its content, recorded bodies and task output that hold it go, and so do the session's checkpoints. `--json` is a [stable output](#stable-json). `omni sessions` is the old spelling: it still runs, with a warning. See [Recorded sessions](../../sessions/recorded-sessions/). |
-| `revert <session>` | Undo what a native session did to your files: its latest turn, or with `--to <turn>` everything after that turn. Only what the session changed goes back. If something else changed a file the session did too, it stops before changing anything and lists them, and `--force` goes ahead, keeping a copy. `--dry-run` says what would happen, and `--list` shows the checkpoints. Secrets such as `.env`, what `.gitignore` names, `node_modules` and files over 16 MiB aren't kept, so they can't be put back, and it says if one changed. Exits 1 if it stopped at a conflict. |
+
+### Tools
+
+| Command | What it does |
+|---|---|
+| `browser signin [<url>]` | Take a project's [browser](../../sessions/browser/#signing-in-to-a-site) over and sign in to a site yourself; `browser done` hands it back. Needs the `signed_in` level. |
+| `browser signins` | List the sites the browser keeps cookies or storage for. `browser signout <site>` removes one. |
+| `doc <verb> <file>` | Read, edit, draw, compare and check Office files and PDFs, from inside a native session's commands. See [omni doc](../omni-doc/). |
+| `acp` | Serve editors over ACP on stdin and stdout. See [Editors with ACP](../../sessions/editors-acp/). |
+| `help [command]` | omni's help, or one command's. |
+| `version` | Same as `--version`. |
+
+### Experimental
+
+These aren't part of this release. They are left out of `omni --help`, may change or be
+removed, and run only with `OMNI_EXPERIMENTAL=1` set. The sections below on device keys,
+pairing and remote control are about them.
+
+| Command | What it does |
+|---|---|
 | `eval fork <session> --at <turn> --variant <setting> [--baseline] [--runs 5]` | Fork a recorded native session after one of its turns, run variants of what it was given next at least 5 times each in scratch folders, paired against a re-run of the original, and report success rates and cost deltas with confidence intervals and what the sample size can and cannot show. Refuses to start without a per-session budget cap, and says how many model calls it could make first. See [Replay as eval](../eval/). |
 | `eval route add <report.json> --arm <name>`, `eval route list`, `eval route remove <receipt>` | Run a session's fresh children (no fork, no model named) on a cheaper model, only on an `eval fork --baseline` report from turn 0 that shows the cheaper model did as well for less. A session never changes its own model. Experimental, like `eval`: both need `OMNI_EXPERIMENTAL=1`. See [Segment routing](../routing/). |
-| `report [--since <duration> \| --session <id>] [--json] [--reward-hacks]` | Model costs, token counts, cache hit rates and miss causes ranked by extra dollars. Defaults to calls in the last 7 days. `--reward-hacks` adds flags for sessions that may have gamed their task. See [Model cost reports](../report/). |
-| `tasks` | What is running in the background, or ran: the commands and child sessions native sessions started, with what each cost. `omni attach <task>` follows one. For what a model *plans* to do, see `todo`. |
-| `todo <session>` | One native session's checklist of the steps its model planned: where each step has got to, the background task it links to and what the model calls made while it was in progress have cost. It says when a list has work left and hasn't changed in a while. `--json` prints what the daemon sent. |
-| `mcp` | Credentials for MCP servers: `login`, `token`, `secret`, `list`, `logout`, `unset`. See [MCP servers](../../sessions/mcp-servers/#credentials). |
-| `gateway` | Connect omni's own sessions to an inference gateway: `add`, `change`, `key`, `certs`, `test`, `use`, `remove`. The key is asked for or read from stdin, and never an argument. `certs` gives a gateway its own CA bundle or client certificate. See [Inference gateways](../../configuration/gateways/). |
-| `key` | Your own API keys for native sessions: `add <provider>`, `enable`, `disable`, `remove`, and `cap <dollars>` for a daily spend cap. `add` asks for the key at a terminal without showing it, never takes it as an argument or from a pipe, and keeps it in your OS keychain. A key covers the projects you enable it for. See [Your own API key](../../configuration/credentials/#your-own-api-key-for-native-sessions). |
-| `project config` | Settings for every session in a project, by default the project of the folder you're in, or `--project NAME`: `get [KEY] [--all]` shows each value and the layer that set it, `set KEY VALUE`, `unset KEY`, `edit`, `import FILE`, `export [FILE]` and `history`. A change that loosens what sessions may do asks first unless `--yes`, and is logged. See [Project settings](../../configuration/project-settings/). |
 | `device [<person-device>]` | Show this device's name, or set it, once. It's the first part of every session's address, like `priya-mac/shop-api/backend-orders`. |
 | `whoami [--json]` | Show this device's name and its key's fingerprint. See [Device key](#device-key). |
 | `device rotate-key [--yes]` | Replace this device's key with a new one, after asking. See [Device key](#device-key). |
 | `peers` | The devices this one is paired with: `pair [CODE]`, `show`, `rename`, `revoke`, `renew`, `allow`, `deny`, `mine`, `notmine`, `pause`, `resume`, `vouch`, `vouches`, `accept`, `reject`; `--json` lists them as JSON. See [Pairing](#pairing) and [Remote control](#remote-control). |
-| `escalation`, `escalation dismiss <id>` | List or dismiss the notifications sessions sent you. `omni escalations` is the old spelling: it still runs, with a warning. |
-| `approve [<id>]` | List what sessions are waiting on, or answer one: yes, once, unless `--reject` or `--always` says otherwise. See [Permissions](../../configuration/permissions/). |
-| `stop <session>` | Stop what a session and the sessions it started are doing, without asking its model: a step under way is cut off, a question waiting is answered no, and the project's browser stops loading and forgets every step it was asked to take. The session stays. See [Permissions](../../configuration/permissions/#stopping-and-what-happened). |
-| `breaker` | List the sessions a circuit breaker stopped: the cap, its limit, what was reached, and since when. |
-| `breaker clear <session> --allow <n>` or `--limit <n>` | Let a session a breaker stopped go on, with a one-off allowance on top of its limit or a new limit for the rest of the session, in the cap's unit. `--cap` names another cap than the one it tripped on. It needs a terminal, and the session's log records who cleared it. See [Budgets and circuit breakers](../../configuration/configuration-file/#budgets-and-circuit-breakers). |
-| `activity <session>` | What a session's browser steps did, and those of the sessions it started, one line each in plain words. `--json` prints the log's entries. |
-| `ask <session> "<question>"` | Put a question to a native session on this device, and print its answer and nothing else. `--timeout` says how long to wait, 10 minutes unless you say. Exits 75 if no answer comes in time. The question stays with the session, and `omni attach` shows what it says later. |
-| `inbox` | List the messages sessions have received and not read yet, and say how many approvals are waiting. Omni vouches for who sent each one and how they stand to the session, and anything after `they say` is the sender's. `--session` narrows it to one session, and `--json` prints what the daemon sent. |
-| `schedule` | Run a prompt later in a native session: once with `--at` or `--in`, or again and again with `--cron`. `list`, `create`, `pause`, `resume`, `extend` and `delete`. A schedule fires only while the daemon is running on an awake machine, and a daemon restart holds every one, so that it runs nothing until you `resume` it. A recurring schedule ends after 7 days unless `--expires` says otherwise, and pauses itself at a spending limit or after 3 failures in a row. With `--check` it is a watch: a command runs at each time in the session's sandbox, with no model call, and the prompt only goes in when `--wake` says, by default when its exit code or output changes. A tainted session's watch stops. |
-| `memory` | The notes a project's sessions keep for later sessions, shared by every session in the project. `list`, `show`, `edit`, `forget`, `purge`, `accept` and `reject`. A note a session wrote while it held outside content is pending: in no session's context until you accept it, archived after 14 days if nobody does. `list --pending` shows what tainted each one and which session wrote it. Changing a note is yours, from a terminal of your own: a process a session started can't. |
-| `version` | Same as `--version`. |
+| `skill` | Record a browser task and replay it. |
+| `ocr` | The OCR model that reads scanned PDF pages on this machine. |
 
 ## Device key
+
+*Experimental: see [above](#experimental).*
 
 Each device has an Ed25519 key, which later lets peers know it is the same device.
 The daemon's first start makes it, or the first `omni whoami`, whichever comes first.
@@ -181,6 +222,8 @@ refuse everything from that key until it is paired again.
 
 ### Pairing
 
+*Experimental: needs `OMNI_EXPERIMENTAL=1`.*
+
 Devices trust each other only once they are paired. On one, run `omni peers pair`.
 It shows a code like `7KQ3-M9XD-2RTV` and waits up to ten minutes. On the other,
 run `omni peers pair 7KQ3-M9XD-2RTV`. The two meet through the first relay in
@@ -240,6 +283,8 @@ this device too, belongs to the same person. Nothing changes on PEER until its
 person runs `omni peers vouches` and `omni peers accept ID` there.
 
 ### Remote control
+
+*Experimental: needs `OMNI_EXPERIMENTAL=1`.*
 
 A person on one paired device can watch and drive a session on another, through
 the relay. Nothing is allowed by default: the device that owns the session says,

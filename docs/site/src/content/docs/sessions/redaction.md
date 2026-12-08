@@ -2,7 +2,7 @@
 title: Redaction
 summary: Which headers, query parameters and login exchanges are kept off disk,
   what is deliberately not scrubbed, and how to turn redaction off if you must.
-last_updated: 2026-08-31
+last_updated: 2026-12-07
 related:
   - ../sessions/recorded-sessions/
   - ../configuration/configuration-file/
@@ -101,7 +101,8 @@ would give you false confidence.
 
 If a credential is pasted into a prompt, it is in the recording. Treat
 sessions accordingly, and do not attach one to a bug report without reading
-it first.
+it first. `omni session scrub <session> --yes` reads a secret from stdin and
+removes it from everything omni keeps of that session.
 
 ## Turning it off
 
@@ -117,8 +118,9 @@ API keys to disk in plaintext, so do it in a scratch home and delete it after:
 
 ```sh
 OMNI_HOME=/tmp/omni-debug omni init
-OMNI_HOME=/tmp/omni-debug OMNI_REDACT=false omni claude
+OMNI_HOME=/tmp/omni-debug OMNI_REDACT=false omni --record claude
 # ... reproduce ...
+OMNI_HOME=/tmp/omni-debug omni daemon stop
 rm -rf /tmp/omni-debug
 ```
 

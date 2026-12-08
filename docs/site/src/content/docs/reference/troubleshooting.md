@@ -2,7 +2,7 @@
 title: Troubleshooting
 summary: What omni's errors mean, how to tell an omni failure from an agent
   failure, and the first things to check when something is not intercepted.
-last_updated: 2026-08-31
+last_updated: 2026-12-07
 related:
   - ../reference/cli/
   - ../configuration/configuration-file/
@@ -23,8 +23,8 @@ omni: agent "cluade" not found
 The same rule applies over HTTP: a response omni generated carries
 `X-Omni-Error`, and an error forwarded from the provider does not. And it
 applies to exit codes — when the agent ran, omni exits with the agent's exit
-code; when omni failed instead, it uses a `sysexits.h` code (`64`, `66`,
-`69`, `70`, `78`). See [exit codes](../cli/#exit-codes).
+code; when omni failed instead, it uses a `sysexits.h` code (`64`, `65`,
+`66`, `69`, `70`, `75`, `78`). See [exit codes](../cli/#exit-codes).
 
 ## Common errors
 
@@ -73,23 +73,17 @@ Exit `64`. An agent flag was placed before the agent name. Move it after:
 
 ### `refusing to load` / `refusing to bind`
 
-Exit `78`. One configuration problem is fatal rather than advisory:
+`refusing to load` exits `78`. Two configuration problems are fatal:
 
-- A value somewhere in config looks like an API key or bearer token.
-  Credentials belong in the environment or the agent's own auth, never in a
-  config file.
-
-`refusing to bind` comes from the proxy, not from config: it holds live
-credentials and will not bind anywhere reachable off-host. There is no
-setting involved.
+- A value somewhere in config looks like an API key or bearer token. Keys go
+  in the environment or in `~/.omni/credentials`, never in a config file.
+- `~/.omni/credentials` can be read by others. Run
+  `chmod 600 ~/.omni/credentials`.
 
 `omni config check` reports both without launching anything.
 
-### `cannot apply --model-map`
-
-Exit `64`. Model rewriting requires a wire format omni can decode, which
-today means the Anthropic Messages API. See
-[Model routing](../../interception/model-routing/).
+`refusing to bind` comes from the proxy: it holds live credentials and will
+only listen on this machine. There is no setting to change that.
 
 ### `unknown flag --all-traffic`
 
@@ -99,6 +93,19 @@ else yet. See [All-traffic mode](../../interception/all-traffic/).
 ### `ca isn't part of omni yet`
 
 Exit `64`. `ca` and `completions` are names kept for later.
+
+### `... is experimental and not part of this release`
+
+Exit `64`. The command (pairing and peers, recorded skills, `eval`, `ocr`) is
+outside the 1.0 release. Set `OMNI_EXPERIMENTAL=1` to use it anyway.
+
+## A native session doesn't answer
+
+A native session that can't run says why in its log, with a `session_cannot_run`
+notice, and `omni status` says whether a session would run. The usual cause is no
+API key: add one with `omni key add anthropic` (or `openai`), in the project's
+folder. A key in your environment isn't used. See
+[Native sessions](../../configuration/configuration-file/#native-sessions-run-on-a-key-you-add).
 
 ## The agent retries in a loop and will not say why
 
@@ -132,7 +139,8 @@ own account.
 
 ## Nothing is being recorded
 
-Check, in order:
+Recording is off by default. Turn it on for one run with `omni --record claude`,
+or set `record.enabled = true`. If it still records nothing, check in order:
 
 ```sh
 omni --dry-run claude          # mode, redact, and their sources
@@ -145,9 +153,11 @@ omni -v claude                 # prints the proxy address and session directory
 - Recording is fail-open by design: a recorder that cannot be created prints
   a warning to stderr and the session continues without it. Run with `-v` or
   read stderr rather than assuming silence means success.
-- If the agent is not sending to the base URL omni set — a wrong or
-  unconfirmed steering variable — the proxy sees nothing at all. That is the
-  known open question for [Codex](../../agents/codex/).
+- If the agent doesn't send to the base URL omni set, the proxy sees nothing.
+  Codex doesn't, for its model calls. If it is signed in with ChatGPT, set
+  `chatgpt_routing = true` under `[agents.codex]`. With an API key, set
+  `listen_port` there and point a provider in `~/.codex/config.toml` at it;
+  the comments in `omni.conf` show how.
 
 ## The agent is talking to something omni does not see
 
@@ -182,6 +192,6 @@ omni config show --agent claude
 ```
 
 Every value is printed with the file and line, environment variable, or
-layer that set it. With seven layers, provenance is usually the whole answer
-— most surprises are an `OMNI_*` variable inherited from a shell profile, or
-a `.omni.conf` in the directory you happen to be in.
+layer that set it. Most surprises are an `OMNI_*` variable inherited from a shell
+profile, or [project settings](../../configuration/project-settings/) for the folder
+you're in.

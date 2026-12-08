@@ -13,29 +13,43 @@ related:
 omni is a daemon on your machine and a command line that is its client. It runs
 two kinds of session.
 
-A **wrapped session** is a coding agent CLI (Claude Code, Codex, anything with a
-profile) run in a PTY, with its model API traffic pointed at a proxy omni starts
-on loopback. The agent behaves as it does unwrapped, on its own sign-in.
+A **wrapped session** is Claude Code or Codex run in your terminal, on its own
+sign-in, with its model traffic pointed at a proxy omni starts on loopback.
+([Codex needs one setting](../../agents/codex/) before omni sees its model
+calls.) By default omni also adds its
+[bridge and taint gate](../../agents/wrapped-protection/): the session can
+message your other sessions, and once it has read something untrusted, it waits
+for your yes before acting on it. Interactive shells and web search are off while
+the bridge is on; `--no-bridge` turns it all off for one run.
 
 ```sh
 omni claude
+omni codex
 ```
 
 Everything after the agent name is the agent's. `omni claude --help` prints
 Claude Code's help; `omni --help` prints omni's. This rule does not bend:
 scripts and muscle memory are built on it.
 
-A **native session** is omni's own agent loop, on your own Anthropic or OpenAI
-API key or a gateway, running its commands in a sandbox.
+A **[native session](../../sessions/native-sessions/)** is omni's own agent loop,
+on your own Anthropic or OpenAI API key or a gateway, running its commands in a
+sandbox. Start one from the command line or the
+[desktop app](../../sessions/desktop-app/).
 
 ```sh
 omni key add anthropic
-omni chat --new
+omni chat --new --model claude-sonnet-5
 ```
 
-Around both, omni gives you one list of sessions, messages between them,
-approvals a person answers, spending reports and limits, tools for Word, Excel
-and PowerPoint files, and a browser an agent can drive.
+Around both, omni gives you:
+
+- one list of sessions, with [messages, questions and child
+  sessions](../../sessions/messaging/) between the ones on your machine;
+- approvals that reach a person (`omni approve`);
+- [omni's browser](../../sessions/browser/), for agents to use on real websites;
+- safe reading and editing of [Word, Excel and PowerPoint
+  files](../../sessions/documents/);
+- spending reports (`omni report`) and limits.
 
 ## Why a proxy for wrapped agents
 
@@ -50,9 +64,9 @@ keeps working when those agents change.
 
 ## What omni does not do
 
-- **It does not install a CA into your system trust store.** Full-MITM mode
-  scopes trust with environment variables, to the processes omni launches and
-  nothing else.
+- **It does not install a CA into your system trust store.** It sees a wrapped
+  agent's model traffic through a base-URL setting, and
+  [nothing else the agent sends](../../interception/all-traffic/).
 - **Its proxy does not bind anything but loopback.** It holds live
   credentials; a non-loopback bind is refused rather than warned about.
 - **It does not read config from parent directories.** Project config comes

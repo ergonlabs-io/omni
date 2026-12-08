@@ -3,7 +3,7 @@ title: How interception works
 summary: The two data paths — the PTY and the proxy — how traffic is steered
   into omni without touching your system, and what the proxy is allowed to do
   to it.
-last_updated: 2026-08-31
+last_updated: 2026-12-07
 related:
   - ../interception/model-routing/
   - ../interception/all-traffic/
@@ -14,7 +14,10 @@ related:
 
 `omni claude` runs two things at once: a proxy on loopback, and the agent as
 a child process in a pseudo-terminal, with one environment variable pointing
-its API calls at that proxy.
+its API calls at that proxy. omni also adds flags to the agent's command line
+for its sandbox and, by default, the
+[bridge and taint gate](../../agents/wrapped-protection/). This page is about the
+two data paths.
 
 ```
 your terminal ──PTY──▶ claude ──HTTP──▶ omni ──HTTPS──▶ api.anthropic.com
@@ -29,12 +32,15 @@ structured, and is the only place omni does anything.
 
 ## Steering traffic in
 
-Agents read a base-URL environment variable. omni sets it, for the child
+Claude Code reads a base-URL environment variable. omni sets it, for the child
 process only:
 
 ```sh
 ANTHROPIC_BASE_URL=http://127.0.0.1:54312
 ```
+
+Codex is the exception: its model calls don't follow `OPENAI_BASE_URL`, and need
+[one more setting](../../agents/codex/).
 
 The consequences are worth being explicit about:
 
@@ -45,9 +51,9 @@ The consequences are worth being explicit about:
 - **The agent speaks plaintext HTTP to loopback**, and omni speaks TLS to the
   real upstream. TLS is terminated at your machine's own loopback interface,
   by a process you started.
-- **omni sees only what goes to that base URL.** Telemetry, update checks,
+- **The proxy sees only what goes to that base URL.** Telemetry, update checks,
   and any other endpoint the agent talks to are not intercepted. Seeing those
-  too requires [all-traffic mode](../all-traffic/).
+  too would need [all-traffic mode](../all-traffic/), which doesn't exist yet.
 
 This is called Tier 1, and it is what runs by default.
 
@@ -60,10 +66,10 @@ copies bytes in both directions.
 
 Two consequences follow:
 
-- **`omni claude` is indistinguishable from `claude`.** If it is not, that is
-  a bug.
-- **omni writes nothing to stdout.** Every byte on stdout came from the
-  child. omni's own diagnostics go to stderr, and only with `-v`.
+- **The terminal behaves as it does with `claude` alone.** What differs is what
+  omni adds to the launch, such as the sandbox and the bridge.
+- **omni writes nothing of its own to stdout.** Its warnings and notes go to
+  stderr, some before the agent takes the screen and more with `-v`.
 
 When stdin is not a terminal — piped input, CI — omni still allocates a PTY
 (the agent needs one to behave at all) but skips raw mode and resize
@@ -75,13 +81,16 @@ The proxy is an HTTP server bound to `127.0.0.1` on an ephemeral port,
 started before the agent and shut down after it.
 
 **Loopback only, always.** The proxy carries live API credentials in flight,
-so the bind address is not configurable at all: omni picks `127.0.0.1` on an
-ephemeral port, and a non-loopback address is refused by the proxy itself.
-There is no config key and no flag to override it.
+so it binds `127.0.0.1`, and a non-loopback address is refused by the proxy
+itself. The port is picked per launch; `listen_port` under `[agents.<name>]` can
+pin it, for an agent whose own config has to name it. The address can't be
+changed.
 
 **Byte-identical passthrough.** What upstream sends is what the agent
-receives. Bodies are never rewritten unless a rule you configured says so,
-and never buffered in whole: responses stream through frame by frame, with
+receives. A request is changed only where a routing rule you configured says so,
+or when the session has read untrusted content: then tools that would run at the
+provider, such as web search, are left out of it. Responses are never buffered
+in whole: they stream through frame by frame, with
 each SSE event flushed as it arrives. An agent's streaming UI must look the
 same through omni as without it, which means no accumulate-then-forward
 anywhere on the response path.
@@ -101,27 +110,24 @@ Each request passes through a chain of stages on the way out, and back
 through them in reverse on the way in:
 
 ```
-record ──▶ route ──▶ adapt ──▶ send
+record ──▶ taint check ──▶ route ──▶ limits ──▶ send
 ```
 
 `record` is outermost on purpose: it is the first to see a request and the
-last to see a response, so what it captures is what actually crossed the
-wire, not an intermediate form. The stage only captures when you ask it to —
-recording is opt-in (`--record`, or `record.enabled`); with it off, the stage
-is inert and traffic is forwarded unchanged. See
+last to see a response, so it captures what the agent asked for and what it got
+back. It only captures when you ask it to: recording is opt-in (`--record`, or
+`record.enabled`), and with it off the stage does nothing. See
 [Recorded sessions](../../sessions/recorded-sessions/).
 
-Stages come in two tiers. The **raw tier** works on bytes and headers and
-never decodes a body — recording, metering, logging. The **decoded tier**
-parses the request into a model of the provider's API, which is what routing
-and adaptation need.
+The other stages:
 
-Today only the raw tier exists, with one stage wired into it: the recorder.
-
-:::note[Phase 0]
-Capability adaptation is designed and has its seam in the code, but is not
-implemented. See [Model routing](../model-routing/).
-:::
+- **taint check** leaves provider-run tools out of a tainted session's requests;
+- **route** applies your [routing rules](../model-routing/), changing only the
+  model name and where the request goes;
+- **limits** stops calls over your spending caps or caught in a loop, applies an
+  [organization policy](../../configuration/organization-policy/)'s allowed
+  models and providers, and waits when your account already has as many requests
+  in flight as you allow.
 
 ## When something fails
 

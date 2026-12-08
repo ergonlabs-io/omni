@@ -19,7 +19,7 @@ time: see [Person-only](#person-only).
 
 Rules only apply to native sessions. `omni claude` and `omni codex` keep their
 own permission systems, with omni's taint gate in front of them: see
-[What a wrapped session is and isn't protected by](#what-a-wrapped-session-is-and-isnt-protected-by).
+[What a wrapped session is and isn't protected by](../../agents/wrapped-protection/).
 
 ## Rules
 
@@ -53,11 +53,11 @@ else a server does has names of its own: `mcp:<server>/:resources`,
 
 | Condition | Holds when |
 |---|---|
-| `tainted` | the session has taken in untrusted content: an answer from an MCP server, a file you attached, or anything from a session that had. A session a tainted one started is tainted too. It never clears, and a fork keeps it. Reading a file with `read`, and what a command prints, don't count |
+| `tainted` | the session has taken in untrusted content: see [What taints a session](#what-taints-a-session) |
 | `tainted:page`, `tainted:peer`, `tainted:file` | what tainted it: a page omni's browser showed, another party's words, or a file you attached. See [What tainted a session](#what-tainted-a-session) |
 | `escalate:network`, `escalate:full` | a command or an MCP server asks to leave its sandbox |
 | `server:user`, `server:project` | the MCP server comes from your own settings, or from a file in a repo |
-| `origin:`, `tier:`, `class:`, `flow:` | a browser step's facts. No browser tool ships yet: see [Browser steps](#browser-steps) |
+| `origin:`, `tier:`, `class:`, `flow:` | a browser step's facts: see [Browser steps](#browser-steps) |
 
 **`allow` needs a tool's exact name.** `tool mcp:docs/* * allow` is an error,
 because it would also cover whatever that server adds tomorrow. Allowing an MCP
@@ -111,6 +111,10 @@ process tree, but not from a terminal it makes for itself: see
 the question is withdrawn and the message isn't sent.
 
 ## Messages between devices
+
+*Experimental: pairing, peers and the relay aren't part of this release, and their
+commands need `OMNI_EXPERIMENTAL=1`. This section and the ones about links and peers
+under it are for them.*
 
 An address `device/project/session`, where the device is the name you gave a
 [paired device](../../reference/cli/), reaches a session on that device. The same
@@ -313,9 +317,8 @@ a run starts, so a change applies from a session's next run.
 
 ## Browser steps
 
-No browser tool ships yet. When one does, each step it takes has four facts the
-daemon works out itself, never from what a page or a model says, and rules can test
-them:
+Each step [omni's browser](../../sessions/browser/) takes has four facts the daemon
+works out itself, never from what a page or a model says, and rules can test them:
 
 | Condition | Values |
 |---|---|
@@ -418,8 +421,8 @@ so whichever answers first is the one that counts.
 
 ### Tainted sessions
 
-Once a session has taken in something it can't vouch for, such as an attached file, a
-message from a tainted session or an MCP result, every `bash` call, every `edit`, and
+Once a session has taken in something it can't vouch for (see
+[What taints a session](#what-taints-a-session)), every `bash` call, every `edit`, and
 everything it asks of an MCP server waits for a person's yes. No rule or organization
 policy lifts that, and an answer covers one call. That includes `bash` calls that only
 read, write to a running command's stdin, or look at its output, because omni goes by
@@ -430,6 +433,25 @@ so its calls wait too.
 Commands already running when a session becomes tainted keep running with the access
 they had, except for the network: their next connection follows the tainted rules
 below. A warning on the session names them, and only a person can stop them.
+
+### What taints a session
+
+A native session is tainted by any of these:
+
+- an answer from an MCP server, or a page [omni's browser](../../sessions/browser/) showed
+- a file you attached
+- a file from outside the session's folders, read with `read`, `search` or
+  [`omni doc`](../../reference/omni-doc/#outside-content), or by a command that could
+  read there. Toolchains' and package managers' caches don't count for `read` and
+  `search`
+- a command that runs with network access, or connects to a host where anyone can
+  publish (see [Network for commands](#network-for-commands))
+- a message or result from a tainted session, or being started by one
+
+It never clears, and a fork keeps it. Reading the project's own files doesn't taint a
+session, and nor does what a command with no network and nothing outside the project
+prints. What taints a Claude Code or Codex session is narrower: see
+[What a wrapped session is and isn't protected by](../../agents/wrapped-protection/).
 
 ### Network for commands
 
@@ -615,29 +637,8 @@ What the gate can't stop:
 
 ### What a wrapped session is and isn't protected by
 
-A native session runs inside omni: its commands are in omni's sandbox, its network goes
-through omni's proxy, and omni sees every tool call. A Claude Code or Codex session runs
-the agent's own loop, its own tools and its own sandbox. omni sees each tool call's name
-and input through the gate, before the call runs, and the model's traffic through its
-proxy. It doesn't see what a command does. So a wrapped session is protected less, in
-these ways:
-
-| | Native session | Claude Code or Codex, with the bridge |
-|---|---|---|
-| Taint gate | Always. | On by default. Off with `--no-bridge` or the project's `bridge = false`, and then nothing below applies. |
-| Taints on a web fetch or search, or an MCP answer | Yes. | Yes. |
-| Taints on a file read from outside the project | Yes, by its read tools and by a command that could read there. | By the agent's read tools only. A command that reads a file outside, such as `cat ~/notes.txt`, doesn't taint, and Codex reads files with commands. |
-| Taints on a command's network use | Yes: a command with network, or a host it reaches. | Only when the command asks to leave the agent's sandbox. A command that reaches the network inside it, through Claude Code's proxy or with Codex's network on, doesn't taint: the agent's hook isn't told. |
-| What a tainted session does waits for you | Commands, edits, MCP tools, messages. | The same, by tool name, with the gaps above. |
-| Commands kept from omni's daemon and its keys | omni's sandbox keeps them out. | Only the agent's own sandbox does, where it holds: see the table [below](#how-far-sessions-can-reach-omnis-own-files). |
-| A yes only you can give | A command can't reach the daemon to try. | A command that makes a terminal of its own can get a token and say yes to its own session's approvals: see [Answering](#answering). |
-| omni's browser pane and what the browser showed | A command can't reach the daemon to try. | A command the agent runs, or one still on the agent's terminal, is refused taking the browser over, typing into it, steering it and reading its captures. One that leaves the agent's process tree and its terminal isn't: it looks like the desktop app. |
-| Network | Only through omni's proxy and its hosts. | Whatever the agent's sandbox allows. Claude Code's asks you before a new host; Codex's is on or off. omni's egress rules don't apply. |
-
-So treat the gate on a wrapped session as a check that catches the common ways in,
-web pages, searches, MCP servers and files from elsewhere, and asks before what follows
-them. It isn't a boundary against an agent that is trying to get past it. For that,
-run a native session.
+A Claude Code or Codex session is protected less than a native one. The comparison is on
+its own page: [Wrapped sessions: what protects them](../../agents/wrapped-protection/).
 
 ### File attachments
 

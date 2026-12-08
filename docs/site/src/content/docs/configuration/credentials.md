@@ -3,7 +3,7 @@ title: API keys and credentials
 summary: Adding your own API key for native sessions, where omni keeps it and how
   to remove it; why keys never go in omni.conf; the ~/.omni/credentials file for
   routing backends.
-last_updated: 2026-11-06
+last_updated: 2026-12-07
 related:
   - ../configuration/configuration-file/
   - ../interception/model-routing/
@@ -240,12 +240,11 @@ that has expired (`gcloud auth login`).
 
 ## The credentials file
 
-Create it yourself — `omni init` does not, because an empty secrets file
-teaches nothing:
+`omni init` creates `~/.omni/credentials` with mode `0600` and only comments in it.
+Open it in an editor and add your key:
 
 ```sh
-printf 'OPENROUTER_API_KEY=sk-or-v1-...\n' > ~/.omni/credentials
-chmod 600 ~/.omni/credentials
+OPENROUTER_API_KEY=sk-or-v1-...
 ```
 
 The format is deliberately boring. One `NAME=value` per line, `#` comments,
@@ -299,9 +298,9 @@ is the reason to use the file.
 naming both:
 
 ```
-warning: backends.openrouter.api_key_env: $OPENROUTER_API_KEY is set neither
+omni: backends.openrouter.api_key_env: $OPENROUTER_API_KEY is set neither
   in the environment nor in /Users/you/.omni/credentials; routes to backend
-  "openrouter" will fail (~/.omni/omni.conf:47)
+  "openrouter" will fail (/Users/you/.omni/omni.conf)
 ```
 
 It is a warning there because a backend can be declared and never targeted.

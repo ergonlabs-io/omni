@@ -2,7 +2,7 @@
 title: Quickstart
 summary: A first session end to end — initialize the home directory, run an
   agent through the proxy, and read what was recorded.
-last_updated: 2026-08-31
+last_updated: 2026-12-07
 related:
   - ../getting-started/installation/
   - ../sessions/recorded-sessions/
@@ -21,7 +21,7 @@ omni init
 ```
 
 Creates `~/.omni` with a fully commented `omni.conf` and an empty
-`sessions/`. It is idempotent and never overwrites a file you
+`sessions/`, and starts the omni daemon. It is idempotent and never overwrites a file you
 have edited, so run it again any time you want a missing piece restored.
 
 ```sh
@@ -31,9 +31,9 @@ omni --help           # which agents were found on PATH
 
 ## 2. Look before you launch
 
-`--dry-run` prints the resolved binary, the environment omni would inject,
-and every effective config value with the layer that set it. It launches
-nothing and binds nothing.
+`--dry-run` prints the resolved binary, what omni would add to the launch, and
+the effective config values with the layer that set each. It launches no agent
+and binds no proxy.
 
 ```sh
 omni --dry-run claude
@@ -41,28 +41,33 @@ omni --dry-run claude
 
 ```
 would launch: /Users/me/.local/bin/claude
+sandbox args: [--settings={...}] (before yours; the session's folders are added at launch)
+sandbox: omni turned on Claude Code's sandbox: ...
 with env:
   ANTHROPIC_BASE_URL=http://127.0.0.1:<ephemeral>
 config:
-  mode                   "record"                 ~/.omni/omni.conf:16
-  record.enabled         false                    ~/.omni/omni.conf:23
-  redact                 true                     ~/.omni/omni.conf:28
+  mode                   "record"                 ~/.omni/omni.conf:21
+  record.enabled         false                    ~/.omni/omni.conf:28
+  redact                 true                     ~/.omni/omni.conf:33
+  ...
+bridge: on, on by default; turn it off for one run with --no-bridge; ...
+browser: off — turn omni's browser on for one run with --browser
 recording: off — enable with --record, or record.enabled in config
 ```
 
-:::note[Every value here comes from `omni.conf`]
-`omni init` writes one file, and every key in it that would change your
-agent's behavior is commented out — so a fresh install forwards traffic and
-nothing else, writing nothing to disk until you ask it to. Uncomment a key under `[agents.claude]` to override a
+:::note[Changing a value]
+The keys `omni init` writes under `[agents.<name>]` are commented out, and
+recording is off until you ask for it. Uncomment a key under `[agents.claude]` to override a
 global default for `omni claude` only, and `--dry-run` to confirm what is
 actually in effect, including which line set it. The commented
 `[[agents.claude.route]]` block is
 [model routing](../../interception/model-routing/).
 :::
 
-The `with env` block is the whole of Tier 1 interception: one base-URL
-variable, scoped to this child process. Nothing is installed, nothing is
-changed system-wide.
+The `with env` block is how model traffic reaches omni: one base-URL variable,
+scoped to this child process. The sandbox and bridge lines are flags on the
+agent's command line. Nothing is installed, and your agent's own settings files
+are not changed.
 
 ## 3. Run a session
 
@@ -70,17 +75,25 @@ changed system-wide.
 omni claude
 ```
 
-Claude Code starts exactly as it does unwrapped — same TUI, same keys, same
-resize behavior — because it is running in a PTY that omni proxies byte for
-byte. Everything after the agent name is the agent's:
+Claude Code starts with its usual TUI, keys and resize behavior, because it runs
+in a PTY that omni passes through byte for byte. Before it takes the screen, omni
+prints a few notes about the sandbox it turned on.
+
+Two things differ from running `claude` yourself. The
+[bridge and taint gate](../../agents/wrapped-protection/) are on, so web search is
+off, and once the session has read something untrusted, such as a web page, it
+waits for your yes before acting. Answer from another terminal with
+`omni approve`. `omni --no-bridge claude` starts a session without them.
+
+Everything after the agent name is the agent's:
 
 ```sh
 omni claude --resume            # --resume goes to Claude Code
 omni --record claude            # --record is omni's
 ```
 
-Add `-v` if you want to see omni's own diagnostics (the proxy address, the
-session directory) on stderr. Without it, omni is silent.
+Add `-v` to see more of omni's diagnostics (the proxy address, the session
+directory) on stderr.
 
 ## 4. Record a session and read it
 
@@ -93,19 +106,20 @@ omni --record claude
 
 ```sh
 ls ~/.omni/sessions
-# 2026-08-31T09-14-02-claude
+# 2026-12-07T09-14-02-claude
 
-cd ~/.omni/sessions/2026-08-31T09-14-02-claude
+cd ~/.omni/sessions/2026-12-07T09-14-02-claude
 cat recording.json
 ```
 
 ```json
 {
+  "format": 1,
   "agent": "claude",
-  "omni_version": "0.1.0",
+  "omni_version": "1.0.0",
   "redacted": true,
-  "start_time": "2026-08-31T09:14:02Z",
-  "end_time": "2026-08-31T09:31:48Z",
+  "start_time": "2026-12-07T09:14:02Z",
+  "end_time": "2026-12-07T09:31:48Z",
   "exchanges": 27,
   "summary": {
     "input_tokens_total": 41233,
@@ -143,17 +157,21 @@ agent instead, set `record.enabled = true` under `[agents.claude]` in
 `~/.omni/omni.conf`, and `--no-record` will still turn it off for a single
 run.
 
-To take omni out of the path entirely — no interception, no routing, pure
-forwarding:
+To only forward model traffic, with no routing and no recording:
 
 ```sh
 omni --mode off claude
 ```
 
+The bridge and gate are separate: `--no-bridge` turns those off. To take omni out
+of the path entirely, run `claude` itself.
+
 See [Configuration file](../../configuration/configuration-file/).
 
 ## Where to go next
 
+- [Native sessions](../../sessions/native-sessions/) — omni's own agent, on your
+  API key.
 - [How interception works](../../interception/how-it-works/) — what sits
   between the agent and the API, and what it is allowed to do.
 - [Recorded sessions](../../sessions/recorded-sessions/) — the on-disk

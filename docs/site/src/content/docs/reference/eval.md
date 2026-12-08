@@ -1,7 +1,7 @@
 ---
 title: Replay as eval
 summary: Fork a recorded native session at a turn, re-run variants of it, and compare them with confidence intervals and an honest account of the sample size.
-last_updated: 2026-11-07
+last_updated: 2026-12-07
 related:
   - ../cli/
   - ../report/
@@ -9,6 +9,11 @@ related:
 ---
 
 # omni eval
+
+:::caution[Experimental]
+This isn't part of the 1.0 release. It may change or be removed, and its commands run
+only with `OMNI_EXPERIMENTAL=1` set.
+:::
 
 ```sh
 omni eval fork <session> --at 2 --variant model=claude-haiku-5-5 --baseline

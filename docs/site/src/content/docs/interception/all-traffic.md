@@ -3,7 +3,7 @@ title: All-traffic mode and the CA
 summary: What a planned --all-traffic flag would intercept beyond the LLM API, why trust is
   scoped with environment variables instead of your system store, and why it
   fails loudly on agents that cannot support it.
-last_updated: 2026-08-31
+last_updated: 2026-12-07
 related:
   - ../interception/how-it-works/
   - ../agents/claude-code/
@@ -17,8 +17,8 @@ else. Telemetry, update checks, package downloads, and any other host the
 agent talks to go straight out, because only the base-URL variable was
 redirected.
 
-All-traffic mode (Tier 2) is the opt-in answer: omni becomes a real MITM
-proxy for the child process, with its own certificate authority.
+All-traffic mode (Tier 2) is the planned opt-in answer: omni would become a real
+MITM proxy for the child process, with its own certificate authority.
 
 :::caution[Not yet implemented]
 There is no `--all-traffic` flag and no `ca` command: omni refuses both, and
@@ -37,16 +37,16 @@ constraints it must meet.
 | Failure mode | traffic simply is not intercepted | fails loudly, before launch |
 
 Tier 1 is enough for what most people want omni for: recording what the
-model was asked and what it answered, and eventually changing which model
-answers. Tier 2 exists for the questions Tier 1 cannot answer — what else is
+model was asked and what it answered, and changing which model answers. Tier 2
+is meant for the questions Tier 1 cannot answer — what else is
 this agent talking to, and what is it sending?
 
 ## Trust is scoped, never installed
 
-The CA lives in `~/.omni/ca/`, created with `0700` permissions, and is
-generated lazily on first use rather than at `omni init`.
+The CA would live in `~/.omni/ca/`, created with `0700` permissions, and be
+generated on first use rather than at `omni init`.
 
-It is never added to your system trust store. Trust is granted per runtime,
+It would never be added to your system trust store. Trust is granted per runtime,
 per process, through the environment of the child omni launches:
 
 ```sh
@@ -66,7 +66,7 @@ it does not ask for root.
 
 Per-runtime trust is exactly as available as the runtime makes it:
 
-- **Node** reads `NODE_EXTRA_CA_CERTS`. Reliable — this is how Claude Code is
+- **Node** reads `NODE_EXTRA_CA_CERTS`. Reliable — this is how Claude Code would be
   supported.
 - **Go** binaries generally respect `SSL_CERT_FILE`.
 - **Rust with rustls and bundled roots** ignores every CA environment

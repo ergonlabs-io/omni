@@ -2,7 +2,7 @@
 title: Organization policy
 summary: How an organization sets policy for every device it manages, through MDM or
   its relay, so that no user, project or repository can loosen it.
-last_updated: 2026-11-18
+last_updated: 2026-12-07
 related:
   - ../configuration/permissions/
   - ../configuration/self-hosted-relay/
@@ -33,6 +33,9 @@ an expired policy) runs nothing: launches stop, and native sessions don't start.
 `omni config check` says why.
 
 ## Delivered through the relay
+
+The relay and paired devices are **experimental** and not part of the 1.0 release. A
+policy installed by MDM or an administrator doesn't need them.
 
 Set `org_policy` in the [relay's settings](../self-hosted-relay/#settings) to a file
 holding the signed policy. Enrolled daemons ask for it when they connect and every 15
@@ -145,7 +148,7 @@ What each setting binds:
   `sandbox.env.inherit` also limits the variables the sandbox would otherwise keep,
   such as `PATH` and `LANG`.
 
-Recorded skills run under the organization's rules as well, and `omni doc` reads
+Recorded skills (experimental) run under the organization's rules as well, and `omni doc` reads
 folders under its policy as commands do.
 
 ## Data controls
@@ -285,7 +288,8 @@ says which it left and why.
 
 `[[teams]]` tells `omni report --by team` which spend is whose, and what each team
 may spend in a UTC month. It is for reporting: it never stops, slows or refuses a
-session, and no other layer reads it.
+session, and no other layer reads it. `peers` is about paired devices, which are
+experimental.
 
 | Key | Meaning |
 |---|---|

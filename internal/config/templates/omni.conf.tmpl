@@ -3,7 +3,7 @@
 # This is the only file omni needs: global defaults, the backends traffic can
 # be routed to, and per-agent overrides.
 #
-# A repo-local ./.omni.conf can override `mode`, `route` and `read_only` for one
+# A repo-local ./.omni.conf can set only `read_only` and `policy` for one
 # project, OMNI_* environment variables override [defaults] and [agents.*] keys,
 # and `omni -c key=value` overrides one key for one run. `omni config show`
 # reports which file and line won for every value.
@@ -36,14 +36,15 @@ redact = true
 # --- native sessions -------------------------------------------------------
 #
 # What `omni chat --new` and a client's session.create run on. model is used when
-# the session and its project name none. Native sessions don't use real provider
-# credentials yet, so backend has to be one of the [backends] below, at a loopback
-# address such as 127.0.0.1 and with no api_key_env or api_key_helper. Neither can
-# be set from a repo.
+# the session and its project name none. A Claude or OpenAI model is called with the
+# key you add with `omni key add`, and needs no backend here. backend names one of
+# the [backends] below instead: at a loopback address such as 127.0.0.1 and with no
+# api_key_env or api_key_helper, as omni doesn't yet send native sessions to a
+# backend that takes a key. Neither can be set from a repo.
 #
 # [native]
 # model   = "claude-sonnet-5"
-# backend = "local"
+# backend = "local"    # leave out to use your own provider key
 #
 # How many model requests one provider account takes at once, across every
 # native session, and the same for one account, by family or [backends] name.

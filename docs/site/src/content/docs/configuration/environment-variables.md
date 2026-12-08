@@ -2,7 +2,7 @@
 title: Environment variables
 summary: How OMNI_* variables map onto config keys, the __ nesting rule,
   per-agent scoping, and the two keys the environment cannot set.
-last_updated: 2026-08-31
+last_updated: 2026-12-07
 related:
   - ../configuration/configuration-file/
   - ../reference/config-schema/
@@ -10,10 +10,10 @@ related:
 
 # Environment variables
 
-Every scalar config key can be set from the environment. This is layer 5 of
-[seven](../configuration-file/#precedence) — above every file, below CLI
-flags — which makes it the right tool for one shell, one CI job, or one
-`direnv` block.
+The `[defaults]` and per-agent config keys can be set from the environment. These
+variables beat every file and [project settings](../project-settings/), and lose to
+CLI flags (see [precedence](../configuration-file/#precedence)), which makes them the
+right tool for one shell, one CI job, or one `direnv` block.
 
 ```sh
 OMNI_MODE=off omni claude
@@ -31,11 +31,11 @@ prefix `OMNI_`.
 | `redact` | `OMNI_REDACT` |
 | `binary` (agent-scoped) | `OMNI_AGENTS__CLAUDE__BINARY` |
 | `upstream` (agent-scoped) | `OMNI_AGENTS__CLAUDE__UPSTREAM` |
+| `listen_port` (agent-scoped) | `OMNI_AGENTS__CODEX__LISTEN_PORT` |
+| `chatgpt_routing` (agent-scoped) | `OMNI_AGENTS__CODEX__CHATGPT_ROUTING` |
 
 A double underscore is the separator; a single underscore is part of a key's
-own name. No key in the current schema has an underscore in its own name, so
-in practice `__` separates the `AGENTS` prefix from an agent name and its
-key, and `RECORD` from its sub-key.
+own name, as in `LISTEN_PORT`.
 
 ## Scoping to one agent
 
@@ -43,7 +43,7 @@ Prefix `AGENTS__<NAME>__` to apply a setting to a single agent, exactly as
 `[agents.<name>]` does in `omni.conf`:
 
 ```sh
-OMNI_AGENTS__CLAUDE__MODE=route     # only affects `omni claude`
+OMNI_AGENTS__CLAUDE__MODE=off       # only affects `omni claude`
 OMNI_AGENTS__CODEX__RECORD__ENABLED=false
 ```
 
@@ -53,10 +53,9 @@ not applicable.
 
 ## What the environment cannot set
 
-`route` is an ordered list and `env` is a map of your own keys, not the
-schema's. Neither has a sensible flattening into environment-variable names —
-a list needs indices and model names carry characters a variable name cannot
-hold unambiguously — so omni does not try:
+The environment reaches only the keys above. `[native]`, `[sandbox]`, `[budget]`,
+`[backends]`, `[models]`, `[mcp]` and the other tables can't be set this way. Nor can
+`route`, an ordered list, or `env`, a map of your own keys:
 
 ```sh
 OMNI_ROUTE__CLAUDE_OPUS_5=claude-sonnet-5     # does not work
@@ -81,6 +80,7 @@ Some `OMNI_*` variables aren't settings and warn of nothing: `OMNI_HOME`,
 `OMNI_EXPERIMENTAL`, the installer's (`OMNI_VERSION`, `OMNI_INSTALL_DIR`,
 `OMNI_NO_INIT`, `OMNI_SKIP_CHECKSUM`, `OMNI_DOWNLOAD_BASE`, `OMNI_REPO`), those omni
 sets for a session's commands, and a gateway's key (`OMNI_GATEWAY_<NAME>_KEY`).
+`OMNI_EXPERIMENTAL=1` turns on commands that aren't part of the 1.0 release.
 
 ## OMNI_HOME
 
