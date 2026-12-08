@@ -491,6 +491,45 @@ func TestClaudesManagedSwitchesAreRead(t *testing.T) {
 	}
 }
 
+// Every switch omni pins is in its --settings at its value, and a managed setting that
+// sets it the other way is said.
+func TestClaudesPinnedSwitchesAreSetAndChecked(t *testing.T) {
+	managed := filepath.Join(t.TempDir(), "managed-settings.json")
+	was := claudeManagedSettings
+	claudeManagedSettings = []string{managed}
+	t.Cleanup(func() { claudeManagedSettings = was })
+	l, err := Lookup("claude").Limit(Reach{Deny: []string{"/h/.omni/run"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var given map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(l.Args[0], "--settings=")), &given); err != nil {
+		t.Fatal(err)
+	}
+	for _, sw := range claudePinned {
+		key := strings.Join(sw.path, ".")
+		var at any = given["sandbox"]
+		for _, k := range sw.path {
+			m, _ := at.(map[string]any)
+			at = m[k]
+		}
+		if at != sw.value {
+			t.Errorf("sandbox.%s is %v in omni's settings, want %v", key, at, sw.value)
+		}
+		var weaker any = !sw.value
+		for i := len(sw.path) - 1; i >= 0; i-- {
+			weaker = map[string]any{sw.path[i]: weaker}
+		}
+		data, _ := json.Marshal(map[string]any{"sandbox": weaker})
+		if err := os.WriteFile(managed, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if why := claudeSandboxOff(nil); !strings.Contains(why, "sandbox."+key) {
+			t.Errorf("managed %s: %q", data, why)
+		}
+	}
+}
+
 // A managed drop-in file turning the sandbox off counts as the main one does, and
 // managed preferences omni can't read are named.
 func TestClaudesManagedDropInsAndPreferences(t *testing.T) {

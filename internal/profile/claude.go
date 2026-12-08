@@ -39,7 +39,7 @@ func claudeLimit(r Reach) (Limits, error) {
 	var l Limits
 	var deny, denyRead, denyWrite, allowWrite, kept []string
 	for _, p := range r.Deny {
-		deny = append(deny, "Read"+claudeRule(p), "Edit"+claudeRule(p))
+		deny = append(deny, claudeTreeRule("Read", p), claudeTreeRule("Edit", p))
 		denyRead = append(denyRead, p)
 		denyWrite = append(denyWrite, p)
 	}
@@ -48,7 +48,7 @@ func claudeLimit(r Reach) (Limits, error) {
 			allowWrite = append(allowWrite, f.Path)
 		} else {
 			// Edit covers every tool that writes a file.
-			deny = append(deny, "Edit"+claudeRule(f.Path))
+			deny = append(deny, claudeTreeRule("Edit", f.Path))
 			denyWrite = append(denyWrite, f.Path)
 			if f.Access == event.AccessName {
 				continue
@@ -119,17 +119,20 @@ func claudeLimit(r Reach) (Limits, error) {
 	// The booleans that would loosen it are pinned: --settings come before the user's
 	// and the project's files, so those can't turn them on. Lists merge across every
 	// file instead, so they can't be pinned, and claudeSandboxHoles reads them.
-	filesystem["disabled"] = false
-	settings := map[string]any{"sandbox": map[string]any{
-		"enabled":                      true,
-		"failIfUnavailable":            true,
-		"allowUnsandboxedCommands":     false,
-		"enableWeakerNestedSandbox":    false,
-		"enableWeakerNetworkIsolation": false,
-		"allowNestedUserNamespaces":    false,
-		"filesystem":                   filesystem,
-		"network":                      map[string]any{"allowAllUnixSockets": false},
-	}}
+	sandbox := map[string]any{"filesystem": filesystem}
+	for _, sw := range claudePinned {
+		at := sandbox
+		for _, k := range sw.path[:len(sw.path)-1] {
+			next, ok := at[k].(map[string]any)
+			if !ok {
+				next = map[string]any{}
+				at[k] = next
+			}
+			at = next
+		}
+		at[sw.path[len(sw.path)-1]] = sw.value
+	}
+	settings := map[string]any{"sandbox": sandbox}
 	// EnterWorktree loads a worktree's own settings and skills, and enters one under
 	// .claude/worktrees without asking. The agent can make one there and write it a
 	// hook (.claude/worktrees stays writable for the worktrees Claude Code makes), so
@@ -144,9 +147,30 @@ func claudeLimit(r Reach) (Limits, error) {
 	return l, nil
 }
 
-// claudeRule is a permission rule's path for everything under an absolute path, which
-// Claude spells with a leading //.
-func claudeRule(path string) string { return "(/" + path + "/**)" }
+// claudePinned are the sandbox switches omni pins in its --settings, under "sandbox",
+// at the value it pins them to. claudeSandboxOff says when managed settings, which come
+// first, set one the other way, so a switch pinned here is checked there too.
+var claudePinned = []struct {
+	path  []string
+	value bool
+}{
+	{[]string{"enabled"}, true},
+	{[]string{"failIfUnavailable"}, true},
+	{[]string{"allowUnsandboxedCommands"}, false},
+	{[]string{"enableWeakerNestedSandbox"}, false},
+	{[]string{"enableWeakerNetworkIsolation"}, false},
+	{[]string{"allowNestedUserNamespaces"}, false},
+	{[]string{"filesystem", "disabled"}, false},
+	{[]string{"network", "allowAllUnixSockets"}, false},
+}
+
+// Claude Code's permission rules for a path: tool(//abs), as Claude spells an absolute
+// path with a leading //. claudeFileRule is the path itself, which may end in a glob;
+// claudeTreeRule everything under it; claudeNestedRule every .claude two or more levels
+// below it (see nestedClaudeDeny).
+func claudeFileRule(tool, path string) string   { return tool + "(/" + path + ")" }
+func claudeTreeRule(tool, path string) string   { return claudeFileRule(tool, path+"/**") }
+func claudeNestedRule(tool, path string) string { return claudeFileRule(tool, path+"/*/**/.claude/**") }
 
 // claudeAddServer adds servers with a config file of their own, kept with the launch,
 // so ~/.claude.json and the repository's .mcp.json stay as they are. The = keeps each

@@ -133,6 +133,10 @@ func claudeSettingsFiles(r Reach) []string {
 // user's CLAUDE.md is: both load into every project's sessions. launch.json (commands the
 // preview flow runs outside the sandbox) stays too. Those are a known cost: the person
 // makes or edits them themselves.
+//
+// internal/tools/sandbox's lockedInFolder and unlockedInFolder (floor.go) are the same
+// idea for omni's native sessions, which lock .claude whole but .claude/worktrees: a
+// new directory of Claude Code's that runs code belongs in both.
 var (
 	claudeRiskyFiles = []string{"settings.json", "settings.local.json", "scheduled_tasks.json", "launch.json", "loop.md"}
 	claudeRiskyDirs  = []string{"skills", "agents", "commands", "hooks", "plugins", "rules", "output-styles", "workflows", "routines"}
@@ -180,7 +184,8 @@ type claudeOwn struct{ write, edit, notes []string }
 //
 //   - in each project folder (claudeProjectDirs): what claudeRisky names under .claude,
 //     and .mcp.json. Not the whole of .claude: Claude Code keeps its worktrees under
-//     .claude/worktrees, and a session in one has to write there;
+//     .claude/worktrees, and a session in one has to write there (as
+//     internal/tools/sandbox's unlockedInFolder leaves it open for native sessions);
 //   - the user's directory, whole for commands, which have no business there, and for
 //     the file tools what claudeRisky names, so Claude Code can still keep its plans
 //     and notes there; and the user's state file, which has MCP servers.
@@ -188,39 +193,32 @@ type claudeOwn struct{ write, edit, notes []string }
 // Each is there with its links followed too, as a sandbox checks the path it resolves.
 func claudeOwnPaths(r Reach) claudeOwn {
 	var o claudeOwn
-	both := func(path string) []string {
-		out := []string{path}
-		if real := resolvePrefix(path); real != path {
-			out = append(out, real)
-		}
-		return out
-	}
 	risky := func(dir string, files, dirs []string, write bool) {
 		for _, f := range files {
-			for _, p := range both(filepath.Join(dir, f)) {
+			for _, p := range bothPaths(filepath.Join(dir, f)) {
 				if write {
 					o.write = append(o.write, p)
 				}
-				o.edit = append(o.edit, "Edit(/"+p+")")
+				o.edit = append(o.edit, claudeFileRule("Edit", p))
 			}
 		}
 		for _, d := range dirs {
-			for _, p := range both(filepath.Join(dir, d)) {
+			for _, p := range bothPaths(filepath.Join(dir, d)) {
 				if write {
 					o.write = append(o.write, p)
 				}
-				o.edit = append(o.edit, "Edit"+claudeRule(p))
+				o.edit = append(o.edit, claudeTreeRule("Edit", p))
 			}
 		}
 	}
 	if user := claudeUserDir(r.Env); user != "" {
-		o.write = append(o.write, both(user)...)
+		o.write = append(o.write, bothPaths(user)...)
 		risky(user, slices.Concat(claudeRiskyFiles, claudeUserRiskyFiles), slices.Concat(claudeRiskyDirs, claudeUserRiskyDirs), false)
 	}
 	if state := claudeUserState(r.Env); state != "" {
-		for _, p := range both(state) {
+		for _, p := range bothPaths(state) {
 			o.write = append(o.write, p)
-			o.edit = append(o.edit, "Edit(/"+p+")")
+			o.edit = append(o.edit, claudeFileRule("Edit", p))
 		}
 	}
 	for _, dir := range claudeProjectDirs(r) {
@@ -239,9 +237,9 @@ func claudeOwnPaths(r Reach) claudeOwn {
 			o.notes = append(o.notes, note)
 		}
 		risky(filepath.Join(dir, ".claude"), claudeRiskyFiles, claudeRiskyDirs, true)
-		for _, p := range both(filepath.Join(dir, ".mcp.json")) {
+		for _, p := range bothPaths(filepath.Join(dir, ".mcp.json")) {
 			o.write = append(o.write, p)
-			o.edit = append(o.edit, "Edit(/"+p+")")
+			o.edit = append(o.edit, claudeFileRule("Edit", p))
 		}
 	}
 	return o
@@ -267,7 +265,7 @@ const maxCarveEntries = 256
 // after all, which keeps the deny and costs cwd's own .claude, and note says so.
 func nestedClaudeDeny(dir, cwd string) (edit, write []string, note string) {
 	full := func(p string) {
-		edit = append(edit, "Edit(/"+p+"/*/**/.claude/**)")
+		edit = append(edit, claudeNestedRule("Edit", p))
 		write = append(write, filepath.Join(p, "*", "**", ".claude"))
 	}
 	rel, holds := heldBelow(dir, cwd)
@@ -309,11 +307,11 @@ func carveNested(p string, names []string) (edit, write []string, ok bool) {
 			path := filepath.Join(cur, e.Name())
 			if inside || (depth >= 2 && e.Name() == ".claude") {
 				// The entry is a nested .claude, or under one: all of it.
-				edit = append(edit, "Edit(/"+path+")", "Edit(/"+path+"/**)")
+				edit = append(edit, claudeFileRule("Edit", path), claudeTreeRule("Edit", path))
 				write = append(write, path)
 				continue
 			}
-			edit = append(edit, "Edit(/"+path+"/**/.claude/**)")
+			edit = append(edit, claudeFileRule("Edit", path+"/**/.claude/**"))
 			write = append(write, filepath.Join(path, "**", ".claude"))
 		}
 		if depth >= 2 && next == ".claude" {
@@ -341,7 +339,9 @@ func heldBelow(dir, cwd string) (string, bool) {
 	return "", false
 }
 
-// bothPaths is path as given and with links followed, once each.
+// bothPaths is path as given and with links followed as far as it exists
+// (resolvePrefix), once each. internal/tools/sandbox's appendBoth differs: it follows a
+// dangling link too.
 func bothPaths(path string) []string {
 	out := []string{path}
 	if real := resolvePrefix(path); real != path {
@@ -553,11 +553,9 @@ func claudeSandboxHoles(r Reach) string {
 	dirs := claudeProjectDirs(r)
 	files := claudeSettingsFiles(r)
 	// The denied paths in both spellings, as a link a rule goes through resolves to one.
-	deny := slices.Clone(r.Deny)
+	var deny []string
 	for _, d := range r.Deny {
-		if real := resolvePrefix(d); real != d {
-			deny = append(deny, real)
-		}
+		deny = append(deny, bothPaths(d)...)
 	}
 	var holes []string
 	for i, a := range r.Args {
@@ -621,7 +619,7 @@ func claudeSandboxHoles(r Reach) string {
 		}
 		projects := o.obj("projects")
 		for _, d := range withAncestors(dirs) {
-			for _, spelling := range bothSpellings(d) {
+			for _, spelling := range bothPaths(d) {
 				p := projects.obj(spelling)
 				if p.set("mcpServers") {
 					holes = append(holes, fmt.Sprintf("%s's MCP servers for %s run outside it", state, spelling))
@@ -652,13 +650,6 @@ func claudeSandboxHoles(r Reach) string {
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
-}
-
-func bothSpellings(dir string) []string {
-	if real := resolvePrefix(dir); real != dir {
-		return []string{dir, real}
-	}
-	return []string{dir}
 }
 
 // withAncestors is dirs and the folders above each, up to the repository it is in (the
@@ -858,12 +849,11 @@ func claudePathsOf(p, base, dir string) []string {
 			out = append(out, filepath.Join(dir, p))
 		}
 	}
+	var all []string
 	for _, c := range out {
-		if real := resolvePrefix(c); real != c {
-			out = append(out, real)
-		}
+		all = append(all, bothPaths(c)...)
 	}
-	return out
+	return all
 }
 
 // claudeSandboxOff says what will keep the sandbox omni turns on from applying, or ""
@@ -883,23 +873,13 @@ func claudeSandboxOff(args []string) string {
 		if !there {
 			continue
 		}
-		sb := o.obj("sandbox")
-		for _, sw := range []struct {
-			key    string
-			v      *bool
-			weaker bool
-		}{
-			{"enabled", sb.boolean("enabled"), false},
-			{"failIfUnavailable", sb.boolean("failIfUnavailable"), false},
-			{"allowUnsandboxedCommands", sb.boolean("allowUnsandboxedCommands"), true},
-			{"enableWeakerNestedSandbox", sb.boolean("enableWeakerNestedSandbox"), true},
-			{"enableWeakerNetworkIsolation", sb.boolean("enableWeakerNetworkIsolation"), true},
-			{"allowNestedUserNamespaces", sb.boolean("allowNestedUserNamespaces"), true},
-			{"filesystem.disabled", sb.obj("filesystem").boolean("disabled"), true},
-			{"network.allowAllUnixSockets", sb.obj("network").boolean("allowAllUnixSockets"), true},
-		} {
-			if sw.v != nil && *sw.v == sw.weaker {
-				return fmt.Sprintf("managed settings at %s set sandbox.%s to %v", path, sw.key, *sw.v)
+		for _, sw := range claudePinned {
+			at := o.obj("sandbox")
+			for _, k := range sw.path[:len(sw.path)-1] {
+				at = at.obj(k)
+			}
+			if v := at.boolean(sw.path[len(sw.path)-1]); v != nil && *v != sw.value {
+				return fmt.Sprintf("managed settings at %s set sandbox.%s to %v", path, strings.Join(sw.path, "."), *v)
 			}
 		}
 	}

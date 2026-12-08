@@ -30,7 +30,7 @@ func TestClaudesDeniedNamesAreSpelledOut(t *testing.T) {
 		if commands && !slices.Contains(got.Sandbox.Filesystem.DenyWrite, path) {
 			t.Errorf("%s isn't denied to commands: %q", path, got.Sandbox.Filesystem.DenyWrite)
 		}
-		file, dirRule := "Edit(/"+path+")", "Edit"+claudeRule(path)
+		file, dirRule := "Edit(/"+path+")", "Edit(/"+path+"/**)"
 		if !slices.Contains(got.Permissions.Deny, file) && !slices.Contains(got.Permissions.Deny, dirRule) {
 			t.Errorf("%s isn't denied to the file tools: %q", path, got.Permissions.Deny)
 		}

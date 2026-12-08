@@ -201,6 +201,10 @@ var lockedInHomeOn = map[string][]lockedName{
 // .mcp.json and .omni.conf are files, but only a directory can stand in for them:
 // git add would commit an empty file, and creating either is too good to leave
 // open as noStandIn does.
+//
+// internal/profile's claudeRiskyFiles and claudeRiskyDirs (claudesettings.go) are
+// what a wrapped Claude Code is kept from in .claude: not all of it, as it keeps its
+// plans there. A new directory of Claude Code's that runs code belongs in both.
 var lockedInFolder = []lockedName{
 	{".agents", true},
 	{".aws", true},
@@ -228,7 +232,8 @@ type lockedName struct {
 
 // unlockedInFolder are holes in lockedInFolder: places a session's work may
 // really live. Claude Code keeps worktrees here, and a session in one has to be
-// able to write to it.
+// able to write to it. internal/profile's claudeOwnPaths leaves it open for wrapped
+// Claude Code the same way.
 var unlockedInFolder = []string{".claude/worktrees"}
 
 // gitLocked lists what makes git run a program or read its settings from

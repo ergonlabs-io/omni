@@ -71,12 +71,15 @@ type codexWorkspaceWrite struct {
 // codexLayer is what omni reads from one config file or one typed -c. Later layers
 // win, key by key.
 type codexLayer struct {
-	SandboxMode        *string             `toml:"sandbox_mode"`
-	DefaultPermissions *string             `toml:"default_permissions"`
-	Workspace          codexWorkspaceWrite `toml:"sandbox_workspace_write"`
-	Projects           map[string]struct {
-		TrustLevel string `toml:"trust_level"`
-	} `toml:"projects"`
+	SandboxMode        *string                 `toml:"sandbox_mode"`
+	DefaultPermissions *string                 `toml:"default_permissions"`
+	Workspace          codexWorkspaceWrite     `toml:"sandbox_workspace_write"`
+	Projects           map[string]codexProject `toml:"projects"`
+}
+
+// codexProject is one of config.toml's [projects."<path>"] tables.
+type codexProject struct {
+	TrustLevel string `toml:"trust_level"`
 }
 
 func (l *codexLayer) over(top codexLayer) {
@@ -101,9 +104,7 @@ func (l *codexLayer) over(top codexLayer) {
 	}
 	for k, v := range top.Projects {
 		if l.Projects == nil {
-			l.Projects = map[string]struct {
-				TrustLevel string `toml:"trust_level"`
-			}{}
+			l.Projects = map[string]codexProject{}
 		}
 		l.Projects[k] = v
 	}
