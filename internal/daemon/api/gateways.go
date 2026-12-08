@@ -209,7 +209,7 @@ func (c *call) gateways() (Gateways, error) {
 	if g, ok := c.s.cfg.Settings.(Gateways); ok {
 		return g, nil
 	}
-	return nil, fail(rpcServerError, CodeInternal, "this daemon doesn't keep gateways")
+	return nil, notServed("this daemon doesn't keep gateways")
 }
 
 func (c *call) gatewayList(Empty) (GatewayListResult, error) {

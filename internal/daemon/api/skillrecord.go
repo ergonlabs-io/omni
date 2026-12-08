@@ -20,9 +20,6 @@ import (
 // grantRecord is recording a skill by demonstration, and controlling it.
 const grantRecord = "skill.record"
 
-// CodeRecordingOff is recorded skills turned off, in the daemon's own sentence.
-const CodeRecordingOff = "recorded_skills_off"
-
 // Recordings is the daemon's recorder. It is an interface because the daemon imports
 // this package.
 type Recordings interface {
@@ -101,7 +98,7 @@ func skillRecordMethods() []method {
 
 func (c *call) recordings() (Recordings, error) {
 	if c.s.cfg.Recordings == nil {
-		return nil, fail(rpcServerError, CodeRecordingOff, "recorded skills aren't available in this daemon")
+		return nil, unavailable(CapSkills)
 	}
 	return c.s.cfg.Recordings, nil
 }

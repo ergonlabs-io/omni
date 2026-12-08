@@ -382,9 +382,6 @@ func (s *Server) endTakeovers() {
 // With no session, it's the project's: a record of no session, in the project, with
 // its folders, which is what the project's rules are made from.
 func (c *call) browserSession(ref BrowserRef) (event.SessionMeta, error) {
-	if c.s.cfg.Browsers == nil {
-		return event.SessionMeta{}, fail(rpcServerError, CodeBrowserRefused, "This daemon has no browser.")
-	}
 	if ref.SessionID == "" {
 		if ref.ProjectID == "" {
 			return event.SessionMeta{}, invalidParams("sessionId or projectId is required")

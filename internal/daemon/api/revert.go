@@ -18,7 +18,7 @@ const revertNamed = 40
 func (c *call) reverter(id event.SessionID) (Reverter, event.SessionMeta, error) {
 	r, ok := c.s.cfg.Native.(Reverter)
 	if !ok {
-		return nil, event.SessionMeta{}, invalidParams("this daemon keeps no checkpoints")
+		return nil, event.SessionMeta{}, notServed("this daemon keeps no checkpoints")
 	}
 	meta, err := c.s.cfg.Sessions.Get(c.ctx, id)
 	if err != nil {

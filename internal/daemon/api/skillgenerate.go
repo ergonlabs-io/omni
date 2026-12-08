@@ -116,7 +116,7 @@ func skillGenerateMethods() []method {
 
 func (c *call) generator() (Generator, error) {
 	if c.s.cfg.Generator == nil {
-		return nil, fail(rpcServerError, CodeRecordingOff, "recorded skills aren't available in this daemon")
+		return nil, unavailable(CapSkills)
 	}
 	return c.s.cfg.Generator, nil
 }

@@ -163,6 +163,11 @@ type keyedNative struct {
 	given []string
 }
 
+// Documents are served by a daemon that draws pages; the real one does both.
+func (k *keyedNative) DocumentPages(context.Context, event.SessionMeta, event.TurnID, string, bool, []int) (DocumentPagesResult, error) {
+	return DocumentPagesResult{}, ErrNoDocumentPreview
+}
+
 const (
 	askedHash = "sha256:" + "ab12"
 	// testPassword is made up for the test: no real credential.

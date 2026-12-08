@@ -32,7 +32,6 @@ const (
 	ReasonPDF         = "pdf_not_supported" // no longer given; kept for clients that know it
 	ReasonBinary      = "binary_not_supported"
 	ReasonAgent       = "agent_not_supported"
-	ReasonUnavailable = "attachments_unavailable"
 )
 
 const (

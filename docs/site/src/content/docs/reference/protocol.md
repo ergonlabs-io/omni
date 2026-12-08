@@ -43,7 +43,9 @@ this daemon serves, whether this client's grants allow it, and whether it is
 
 `error.data.code` is what a client acts on, such as `not_found`,
 `session_busy`, `log_damaged`, `newer_format` (a session a newer omni wrote)
-or `version_mismatch`. `error.message` is written
+or `version_mismatch`. `unavailable` is something this daemon wasn't started
+to do, such as a method of a capability `daemon.hello` didn't list.
+`error.message` is written
 for a person and may change between releases. Some codes carry more in
 `error.data`: `session_busy` has a `reasonCode` (`lease_held` when another
 process is writing the session).

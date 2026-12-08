@@ -136,7 +136,7 @@ type ProjectConfig interface {
 func (c *call) projectConfigs() (ProjectConfig, error) {
 	pc, ok := c.s.cfg.Projects.(ProjectConfig)
 	if !ok {
-		return nil, fail(rpcServerError, CodeInternal, "this daemon keeps no project settings")
+		return nil, notServed("this daemon keeps no project settings")
 	}
 	return pc, nil
 }

@@ -56,7 +56,7 @@ func TestCompactWithoutARunner(t *testing.T) {
 	h := newHarness(t)
 	c := h.client("c")
 	s := h.session(c, "a")
-	refused(t, c, "session.compact", compactParams(s.ID, "x"), CodeCompactionFailed)
+	refused(t, c, "session.compact", compactParams(s.ID, "x"), CodeUnavailable)
 }
 
 func TestCompactRefusesAClosedSession(t *testing.T) {

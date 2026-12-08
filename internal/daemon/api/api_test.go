@@ -649,7 +649,7 @@ func TestSetupWithoutSettingsFails(t *testing.T) {
 		"agent.link": AgentLinkParams{Agent: "a"}, "agent.command": AgentCommandParams{Agent: "a", Path: "/p"},
 		"daemon.setModel": SetModelParams{Model: "m"}, "model.refresh": ModelRefreshParams{},
 	} {
-		refused(t, c, method, params, CodeInternal)
+		refused(t, c, method, params, CodeUnavailable)
 	}
 }
 

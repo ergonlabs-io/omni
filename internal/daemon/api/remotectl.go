@@ -215,7 +215,7 @@ func (c *call) remoteConnect(p RemoteConnectParams) (RemoteConnectResult, error)
 	case p.Device == "":
 		return RemoteConnectResult{}, invalidParams("device is required")
 	case ctl == nil:
-		return RemoteConnectResult{}, fail(rpcServerError, CodeNotFound, "this daemon has no relay connections: list relays in omni.conf's [relay] urls and restart it")
+		return RemoteConnectResult{}, unavailable(CapPeers)
 	}
 	c.c.mu.Lock()
 	busy := len(c.c.subs)+len(c.c.watches)+len(c.c.panes)+c.c.waiting > 0

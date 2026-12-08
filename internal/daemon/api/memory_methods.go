@@ -124,13 +124,6 @@ const (
 	MemoryPurge  = "purge"
 )
 
-func (c *call) memoryStore() (*memory.Files, error) {
-	if c.s.cfg.Memory == nil {
-		return nil, fail(rpcServerError, CodeInternal, "this daemon keeps no memory")
-	}
-	return c.s.cfg.Memory, nil
-}
-
 // memoryScope finds the project a ref names.
 func (c *call) memoryScope(ref MemoryRef) (event.ProjectID, memory.Scope, error) {
 	if err := checkRef(ProjectConfigRef{ProjectID: ref.ProjectID, Path: ref.Path}); err != nil {
@@ -190,10 +183,7 @@ func memoryFailure(err error) error {
 }
 
 func (c *call) memoryList(p ListMemoryParams) (ListMemoryResult, error) {
-	st, err := c.memoryStore()
-	if err != nil {
-		return ListMemoryResult{}, err
-	}
+	st := c.s.cfg.Memory
 	id, scope, err := c.memoryScope(p.MemoryRef)
 	if err != nil {
 		return ListMemoryResult{}, err
@@ -216,10 +206,7 @@ func (c *call) memoryList(p ListMemoryParams) (ListMemoryResult, error) {
 }
 
 func (c *call) memoryGet(p GetMemoryParams) (MemoryResult, error) {
-	st, err := c.memoryStore()
-	if err != nil {
-		return MemoryResult{}, err
-	}
+	st := c.s.cfg.Memory
 	_, scope, err := c.memoryScope(p.MemoryRef)
 	if err != nil {
 		return MemoryResult{}, err
@@ -232,10 +219,7 @@ func (c *call) memoryGet(p GetMemoryParams) (MemoryResult, error) {
 }
 
 func (c *call) memoryUpdate(p UpdateMemoryParams) (MemoryResult, error) {
-	st, err := c.memoryStore()
-	if err != nil {
-		return MemoryResult{}, err
-	}
+	st := c.s.cfg.Memory
 	if err := c.memoryPerson(p.Token); err != nil {
 		return MemoryResult{}, err
 	}
@@ -294,10 +278,7 @@ func (c *call) memoryUpdate(p UpdateMemoryParams) (MemoryResult, error) {
 }
 
 func (c *call) memoryForget(p ForgetMemoryParams) (MemoryResult, error) {
-	st, err := c.memoryStore()
-	if err != nil {
-		return MemoryResult{}, err
-	}
+	st := c.s.cfg.Memory
 	if err := c.memoryPerson(p.Token); err != nil {
 		return MemoryResult{}, err
 	}
@@ -313,10 +294,7 @@ func (c *call) memoryForget(p ForgetMemoryParams) (MemoryResult, error) {
 }
 
 func (c *call) memoryDecide(p DecideMemoryParams) (MemoryResult, error) {
-	st, err := c.memoryStore()
-	if err != nil {
-		return MemoryResult{}, err
-	}
+	st := c.s.cfg.Memory
 	switch p.Action {
 	case MemoryAccept, MemoryReject, MemoryPurge:
 	default:
@@ -362,9 +340,6 @@ type memoryWatchers struct {
 }
 
 func (c *call) memoryWatch(p WatchMemoryParams) (Empty, error) {
-	if _, err := c.memoryStore(); err != nil {
-		return Empty{}, err
-	}
 	var id event.ProjectID
 	if p.ProjectID != "" || p.Path != "" {
 		var err error

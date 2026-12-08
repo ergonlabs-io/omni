@@ -36,7 +36,7 @@ func (c *call) peerVouch(p PeerVouchParams) (PeerVouchResult, error) {
 	}
 	peers := c.s.cfg.Peers
 	if peers == nil {
-		return PeerVouchResult{}, fail(rpcServerError, CodeNotFound, "this daemon has no relay connections: list relays in omni.conf's [relay] urls and restart it")
+		return PeerVouchResult{}, unavailable(CapPeers)
 	}
 	ctx, cancel := context.WithTimeout(c.ctx, vouchWait)
 	defer cancel()

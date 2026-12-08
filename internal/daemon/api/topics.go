@@ -57,9 +57,6 @@ type HeldSubscription struct {
 // subscriber identities and contract paths: a paired client with session.observe
 // deliberately does not hold this grant.
 func (c *call) subscriptionsList(p ListSubscriptionsParams) (ListSubscriptionsResult, error) {
-	if c.s.cfg.ProjectArtifacts == nil {
-		return ListSubscriptionsResult{}, errors.New("project subscriptions are unavailable")
-	}
 	if p.ProjectID == "" {
 		return ListSubscriptionsResult{}, invalidParams("projectId is required")
 	}
@@ -103,9 +100,6 @@ type ChannelMember struct {
 // channelsList answers channel.list. Channel members are subscriber identities, so
 // they need the same grant as subscription.list.
 func (c *call) channelsList(p ListChannelsParams) (ListChannelsResult, error) {
-	if c.s.cfg.ProjectArtifacts == nil {
-		return ListChannelsResult{}, errors.New("project channels are unavailable")
-	}
 	if p.ProjectID == "" {
 		return ListChannelsResult{}, invalidParams("projectId is required")
 	}

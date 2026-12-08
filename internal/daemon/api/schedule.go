@@ -1141,9 +1141,6 @@ func (e *scheduler) end(ctx context.Context, sch schedule.Schedule, f *firing, f
 
 func (c *call) schedules() (*scheduler, error) {
 	e := c.s.sched
-	if c.s.cfg.Schedules == nil {
-		return nil, fail(rpcServerError, CodeInternal, "this daemon keeps no schedules")
-	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.broken != nil {

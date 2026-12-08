@@ -185,7 +185,7 @@ func (c *call) documentPasswordAsks(p SessionRef) (DocumentAsksResult, error) {
 func (c *call) passwordSession(id event.SessionID) (DocumentPasswords, event.SessionMeta, error) {
 	keys, ok := c.s.cfg.Native.(DocumentPasswords)
 	if !ok {
-		return nil, event.SessionMeta{}, fail(rpcServerError, CodeNoPreview, "This daemon can't open documents.")
+		return nil, event.SessionMeta{}, unavailable(CapDocuments)
 	}
 	meta, err := c.s.cfg.Sessions.Get(c.ctx, id)
 	if err != nil {
@@ -235,10 +235,7 @@ func (c *call) documentPassword(p DocumentPasswordParams) (Empty, error) {
 
 // documentPages is a read: it takes no lease on the session, and a turn may be running.
 func (c *call) documentPages(p DocumentPagesParams) (DocumentPagesResult, error) {
-	pages, ok := c.s.cfg.Native.(DocumentPages)
-	if !ok {
-		return DocumentPagesResult{}, fail(rpcServerError, CodeNoPreview, "This daemon can't draw document pages.")
-	}
+	pages := c.s.cfg.Native.(DocumentPages) // dispatch checked
 	if p.TurnID == "" {
 		return DocumentPagesResult{}, invalidParams("turnId is required")
 	}
@@ -270,7 +267,7 @@ func (c *call) documentPages(p DocumentPagesParams) (DocumentPagesResult, error)
 	case errors.Is(err, ErrNotInTurn):
 		return DocumentPagesResult{}, fail(rpcServerError, CodeNotInTurn, "That turn didn't change %s.", rel)
 	case errors.Is(err, ErrNoDocumentPreview):
-		return DocumentPagesResult{}, fail(rpcServerError, CodeNoPreview, "This daemon can't draw document pages.")
+		return DocumentPagesResult{}, unavailable(CapDocuments)
 	case errors.As(err, &de):
 		return DocumentPagesResult{}, fail(rpcServerError, CodeNoPreview, "%s", de.Sentence)
 	case err != nil:

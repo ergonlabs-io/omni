@@ -119,7 +119,7 @@ const linkWait = 30 * time.Second
 
 func (c *call) links() (Links, error) {
 	if c.s.cfg.Links == nil {
-		return nil, fail(rpcServerError, CodeNotFound, "this daemon has no relay connections: list relays in omni.conf's [relay] urls and restart it")
+		return nil, unavailable(CapPeers)
 	}
 	return c.s.cfg.Links, nil
 }

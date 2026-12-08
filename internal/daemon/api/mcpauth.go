@@ -99,14 +99,6 @@ type MCPListResult struct {
 	Commands []auth.BoundCommand `json:"commands"`
 }
 
-// mcpAuth returns the daemon's sign-ins, or the error for having none.
-func (c *call) mcpAuth() (MCPAuth, error) {
-	if c.s.cfg.MCPAuth == nil {
-		return nil, fail(rpcServerError, CodeSignInFailed, "this daemon doesn't keep MCP sign-ins")
-	}
-	return c.s.cfg.MCPAuth, nil
-}
-
 // signInErr wraps an error from sign-in. All of these are written to be shown.
 func signInErr(err error) error {
 	if err == nil {
@@ -116,10 +108,7 @@ func signInErr(err error) error {
 }
 
 func (c *call) mcpAuthBegin(p MCPBeginParams) (auth.SignInPrompt, error) {
-	a, err := c.mcpAuth()
-	if err != nil {
-		return auth.SignInPrompt{}, err
-	}
+	a := c.s.cfg.MCPAuth
 	ctx, stop := context.WithTimeout(c.ctx, mcpAuthWait)
 	defer stop()
 	out, err := a.Begin(ctx, auth.BeginRequest{URL: p.URL, ClientID: p.ClientID, Scopes: p.Scopes})
@@ -127,10 +116,7 @@ func (c *call) mcpAuthBegin(p MCPBeginParams) (auth.SignInPrompt, error) {
 }
 
 func (c *call) mcpAuthOpen(p MCPSignInRef) (auth.SignInOpened, error) {
-	a, err := c.mcpAuth()
-	if err != nil {
-		return auth.SignInOpened{}, err
-	}
+	a := c.s.cfg.MCPAuth
 	ctx, stop := context.WithTimeout(c.ctx, mcpAuthWait)
 	defer stop()
 	out, err := a.Open(ctx, p.SignIn)
@@ -138,35 +124,23 @@ func (c *call) mcpAuthOpen(p MCPSignInRef) (auth.SignInOpened, error) {
 }
 
 func (c *call) mcpAuthStatus(p MCPSignInRef) (auth.SignInProgress, error) {
-	a, err := c.mcpAuth()
-	if err != nil {
-		return auth.SignInProgress{}, err
-	}
+	a := c.s.cfg.MCPAuth
 	out, err := a.Status(p.SignIn)
 	return out, signInErr(err)
 }
 
 func (c *call) mcpAuthCancel(p MCPSignInRef) (Empty, error) {
-	a, err := c.mcpAuth()
-	if err != nil {
-		return Empty{}, err
-	}
+	a := c.s.cfg.MCPAuth
 	return Empty{}, signInErr(a.Cancel(p.SignIn))
 }
 
 func (c *call) mcpAuthSetToken(p MCPTokenParams) (Empty, error) {
-	a, err := c.mcpAuth()
-	if err != nil {
-		return Empty{}, err
-	}
+	a := c.s.cfg.MCPAuth
 	return Empty{}, signInErr(a.SetToken(p.URL, p.Token))
 }
 
 func (c *call) mcpAuthList(Empty) (MCPListResult, error) {
-	a, err := c.mcpAuth()
-	if err != nil {
-		return MCPListResult{}, err
-	}
+	a := c.s.cfg.MCPAuth
 	out, err := a.List()
 	if err != nil {
 		return MCPListResult{}, signInErr(err)
@@ -178,7 +152,7 @@ func (c *call) mcpAuthList(Empty) (MCPListResult, error) {
 // mcpCommand finds a stdio server, and what's bound to it already.
 func (c *call) mcpCommand(a MCPAuth, path, server string) (MCPCommand, auth.Command, error) {
 	if c.s.cfg.MCPCommands == nil {
-		return MCPCommand{}, auth.Command{}, fail(rpcServerError, CodeSignInFailed, "this daemon doesn't keep secrets for stdio MCP servers")
+		return MCPCommand{}, auth.Command{}, notServed("this daemon doesn't keep secrets for stdio MCP servers")
 	}
 	found, err := c.s.cfg.MCPCommands.FindCommand(path, server)
 	if err != nil {
@@ -193,19 +167,13 @@ func (c *call) mcpCommand(a MCPAuth, path, server string) (MCPCommand, auth.Comm
 }
 
 func (c *call) mcpAuthFindCommand(p MCPCommandRef) (MCPCommand, error) {
-	a, err := c.mcpAuth()
-	if err != nil {
-		return MCPCommand{}, err
-	}
+	a := c.s.cfg.MCPAuth
 	found, _, err := c.mcpCommand(a, p.Path, p.Server)
 	return found, err
 }
 
 func (c *call) mcpAuthSetEnv(p MCPEnvParams) (auth.BoundCommand, error) {
-	a, err := c.mcpAuth()
-	if err != nil {
-		return auth.BoundCommand{}, err
-	}
+	a := c.s.cfg.MCPAuth
 	found, cmd, err := c.mcpCommand(a, p.Path, p.Server)
 	if err != nil {
 		return auth.BoundCommand{}, err
@@ -218,18 +186,12 @@ func (c *call) mcpAuthSetEnv(p MCPEnvParams) (auth.BoundCommand, error) {
 }
 
 func (c *call) mcpAuthUnsetEnv(p MCPUnsetEnvParams) (Empty, error) {
-	a, err := c.mcpAuth()
-	if err != nil {
-		return Empty{}, err
-	}
+	a := c.s.cfg.MCPAuth
 	return Empty{}, signInErr(a.UnsetEnv(p.ID, p.Name))
 }
 
 func (c *call) mcpAuthSignOut(p MCPServerRef) (auth.SignOutResult, error) {
-	a, err := c.mcpAuth()
-	if err != nil {
-		return auth.SignOutResult{}, err
-	}
+	a := c.s.cfg.MCPAuth
 	ctx, stop := context.WithTimeout(c.ctx, mcpAuthWait)
 	defer stop()
 	out, err := a.SignOut(ctx, p.URL)

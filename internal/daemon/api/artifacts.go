@@ -49,10 +49,6 @@ func artifactRefused(err error) error {
 	return out
 }
 
-func noArtifacts() error {
-	return artifactRefused(&artifacts.Refused{ReasonCode: artifacts.ReasonUnavailable, Problem: "This daemon can't take attachments."})
-}
-
 // artifactTarget says what a file is meant for. A session's own kind and model go
 // before anything a client says about a model.
 func (c *call) artifactTarget(session event.SessionID, model string) (artifacts.Target, error) {
@@ -85,9 +81,6 @@ func (c *call) takesImages(model string) bool {
 
 func (c *call) artifactCheck(p ArtifactCheckParams) (ArtifactCheckResult, error) {
 	store := c.s.cfg.Artifacts
-	if store == nil {
-		return ArtifactCheckResult{}, noArtifacts()
-	}
 	out := ArtifactCheckResult{Limits: store.Limits()}
 	if p.Name == "" {
 		return out, nil
@@ -107,9 +100,6 @@ func (c *call) artifactBegin(p ArtifactBeginParams) (ArtifactBeginResult, error)
 		return ArtifactBeginResult{}, err
 	}
 	store := c.s.cfg.Artifacts
-	if store == nil {
-		return ArtifactBeginResult{}, noArtifacts()
-	}
 	target, err := c.artifactTarget(p.SessionID, p.Model)
 	if err != nil {
 		return ArtifactBeginResult{}, err
@@ -123,18 +113,12 @@ func (c *call) artifactBegin(p ArtifactBeginParams) (ArtifactBeginResult, error)
 
 func (c *call) artifactWrite(p ArtifactWriteParams) (ArtifactWriteResult, error) {
 	store := c.s.cfg.Artifacts
-	if store == nil {
-		return ArtifactWriteResult{}, noArtifacts()
-	}
 	next, err := store.Write(c.c.identity, p.ID, p.Offset, p.Data)
 	return ArtifactWriteResult{Next: next}, err
 }
 
 func (c *call) artifactFinish(p ArtifactFinishParams) (ArtifactFinishResult, error) {
 	store := c.s.cfg.Artifacts
-	if store == nil {
-		return ArtifactFinishResult{}, noArtifacts()
-	}
 	a, err := store.Finish(c.c.identity, p.ID, p.SHA256)
 	if err != nil {
 		return ArtifactFinishResult{}, artifactRefused(err)
@@ -144,9 +128,6 @@ func (c *call) artifactFinish(p ArtifactFinishParams) (ArtifactFinishResult, err
 
 func (c *call) artifactDiscard(p ArtifactRef) (Empty, error) {
 	store := c.s.cfg.Artifacts
-	if store == nil {
-		return Empty{}, noArtifacts()
-	}
 	return Empty{}, store.Discard(c.c.identity, p.ID)
 }
 
@@ -183,7 +164,7 @@ func (c *call) attach(l *live, id event.SessionID, key string, in Input, g guard
 	}
 	store := c.s.cfg.Artifacts
 	if store == nil {
-		return Input{}, noArtifacts()
+		return Input{}, unavailable(CapAttachments)
 	}
 	target, err := c.artifactTarget(id, "")
 	if err != nil {

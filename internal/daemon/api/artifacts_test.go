@@ -414,9 +414,7 @@ func TestWithoutAStoreAFileIsRefused(t *testing.T) {
 	h.restart()
 	c := h.client("a")
 	s := h.session(c, "s")
-	refused(t, c, "artifact.check", ArtifactCheckParams{}, CodeAttachmentRefused)
-	refused(t, c, "artifact.begin", ArtifactBeginParams{ClientMsgID: "k", Name: "a.txt", Size: 1}, CodeAttachmentRefused)
-	refused(t, c, "session.submit", SubmitParams{SessionID: s.ID, ClientMsgID: "m", Input: Input{Content: reference("art_x")}}, CodeAttachmentRefused)
+	refused(t, c, "session.submit", SubmitParams{SessionID: s.ID, ClientMsgID: "m", Input: Input{Content: reference("art_x")}}, CodeUnavailable)
 }
 
 // A daemon restart loses what wasn't sent, and says so as an unknown file.

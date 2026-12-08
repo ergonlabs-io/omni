@@ -755,7 +755,7 @@ func TestDelete(t *testing.T) {
 func TestWithoutAStoreThereAreNoSchedules(t *testing.T) {
 	h := newHarness(t)
 	c := h.client("a")
-	refused(t, c, "schedule.list", ListSchedulesParams{}, CodeInternal)
+	refused(t, c, "schedule.list", ListSchedulesParams{}, CodeUnavailable)
 	if got := h.srv.sched.servers("ses_a"); got != nil {
 		t.Fatalf("%+v", got)
 	}

@@ -111,7 +111,7 @@ func (c *call) keys() (Keys, error) {
 	if k, ok := c.s.cfg.Settings.(Keys); ok {
 		return k, nil
 	}
-	return nil, fail(rpcServerError, CodeInternal, "this daemon doesn't keep provider keys")
+	return nil, notServed("this daemon doesn't keep provider keys")
 }
 
 func (c *call) keyList(Empty) (KeyListResult, error) {

@@ -477,7 +477,7 @@ func (c *call) daemonStatus(Empty) (StatusResult, error) {
 // settings is what answers for this machine's setup, or an error if nothing does.
 func (c *call) settings() (Settings, error) {
 	if c.s.cfg.Settings == nil {
-		return nil, fail(rpcServerError, CodeInternal, "this daemon keeps no settings")
+		return nil, notServed("this daemon keeps no settings")
 	}
 	return c.s.cfg.Settings, nil
 }
@@ -564,7 +564,7 @@ func (c *call) modelRefresh(p ModelRefreshParams) (ModelListResult, error) {
 	}
 	r, ok := s.(ModelRefresher)
 	if !ok {
-		return ModelListResult{}, fail(rpcServerError, CodeInternal, "this daemon doesn't list providers' models")
+		return ModelListResult{}, notServed("this daemon doesn't list providers' models")
 	}
 	// Listing a gateway sends its key, which is gateway.test's to do, so it takes that
 	// grant. Without it, a refresh of every provider leaves gateways as they are.
@@ -876,7 +876,7 @@ func (c *call) sessionCreate(p CreateSessionParams) (SessionResult, error) {
 // started rather than start another.
 func (c *call) createWrapped(key string, p CreateSessionParams) (SessionResult, error) {
 	if c.s.cfg.Wrapped == nil {
-		return SessionResult{}, fail(rpcServerError, CodeNotNative, "this daemon can't start %s", p.Agent)
+		return SessionResult{}, unavailable(CapWrapped)
 	}
 	if p.Model != "" {
 		return SessionResult{}, invalidParams("%s picks its own model, so session.create can't name one with it", p.Agent)
@@ -1478,7 +1478,7 @@ func (c *call) sessionCompact(p CompactParams) (CompactResult, error) {
 		return CompactResult{}, fail(rpcServerError, CodeNotNative, "Claude Code and Codex compact for themselves: omni can't do it for a wrapped session")
 	}
 	if c.s.cfg.Native == nil {
-		return CompactResult{}, fail(rpcServerError, CodeCompactionFailed, "this daemon doesn't run native sessions")
+		return CompactResult{}, unavailable(CapNative)
 	}
 	l, err := c.s.hub.use(c.ctx, p.SessionID)
 	if err != nil {
@@ -1735,7 +1735,7 @@ func (s *Server) checkName(id event.SessionID, name string) error {
 
 func (c *call) names() (Names, error) {
 	if c.s.cfg.Names == nil {
-		return nil, fail(rpcServerError, CodeInternal, "this daemon has no names")
+		return nil, notServed("this daemon has no names")
 	}
 	return c.s.cfg.Names, nil
 }

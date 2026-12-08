@@ -79,7 +79,7 @@ func (c *call) skillAccess(p SkillRef) (*skillstore.Store, event.ProjectID, erro
 		return nil, "", err
 	}
 	if c.s.cfg.Skills == nil {
-		return nil, "", fail(rpcServerError, CodeRecordingOff, "recorded skills aren't available in this daemon")
+		return nil, "", unavailable(CapSkills)
 	}
 	if err := c.s.cfg.Skills.Available(); err != nil {
 		return nil, "", err
@@ -203,7 +203,7 @@ func (c *call) startSkill(p SkillRunParams, trial bool) (SkillRunResult, error) 
 		return SkillRunResult{}, err
 	}
 	if c.s.cfg.SkillRunner == nil {
-		return SkillRunResult{}, errors.New("recorded skill runner is unavailable")
+		return SkillRunResult{}, unavailable(CapSkills)
 	}
 	callID, err := browserCallID()
 	if err != nil {

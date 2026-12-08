@@ -269,6 +269,10 @@ func (c *conn) dispatch(call *call, req request) (any, error) {
 	if err := c.remoteStillMay(req.Method, m.grant); err != nil {
 		return nil, err
 	}
+	// After the checks of who may ask, and before a person is asked to authenticate.
+	if f := featureOf(req.Method); f != nil && !f.served(c.s.cfg) {
+		return nil, notServed(f.missing)
+	}
 	if m.person {
 		if err := c.person(call.ctx, req.Method); err != nil {
 			return nil, err

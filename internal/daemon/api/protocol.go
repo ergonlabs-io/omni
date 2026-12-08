@@ -87,6 +87,9 @@ const (
 	CodeStaleEpoch      = "stale_epoch"
 	CodeBudgetExceeded  = "budget_exceeded"
 	CodeRateLimited     = "rate_limited"
+	// CodeUnavailable is something this daemon wasn't started to do, such as a method
+	// of a feature daemon.hello didn't list. The message says what is missing.
+	CodeUnavailable = "unavailable"
 
 	CodeNotInitialized = "not_initialized"
 	CodeInvalidParams  = "invalid_params"

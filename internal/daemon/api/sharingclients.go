@@ -157,7 +157,7 @@ type RegisterClientResult struct {
 func (c *call) clientRegister(p RegisterClientParams) (RegisterClientResult, error) {
 	s := c.s.cfg.SharingClients
 	if s == nil {
-		return RegisterClientResult{}, invalidParams("named clients are unavailable")
+		return RegisterClientResult{}, unavailable(CapSharing)
 	}
 	if p.Name == "" || strings.TrimSpace(p.Name) != p.Name || len(p.Name) > 128 || strings.ContainsAny(p.Name, "\x00\r\n:") || reservedClientName(p.Name) || p.Name == "my-devices" {
 		return RegisterClientResult{}, invalidParams("invalid client name")
@@ -193,7 +193,7 @@ func (c *call) clientRegister(p RegisterClientParams) (RegisterClientResult, err
 func (c *call) clientRevoke(p RegisterClientParams) (Empty, error) {
 	s := c.s.cfg.SharingClients
 	if s == nil {
-		return Empty{}, invalidParams("named clients are unavailable")
+		return Empty{}, unavailable(CapSharing)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
