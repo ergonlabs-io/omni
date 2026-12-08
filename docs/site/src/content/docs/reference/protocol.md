@@ -50,6 +50,11 @@ for a person and may change between releases. Some codes carry more in
 `error.data`: `session_busy` has a `reasonCode` (`lease_held` when another
 process is writing the session).
 
+Browser steps and `browser.signIns` answer with `chrome_not_installed` when
+they need omni's own Chrome for Testing and it isn't installed. A client can
+offer to run `omni setup chrome` and show `error.message` as the daemon's
+sentence. Other browser refusals use `browser_refused`.
+
 ## What version 1 promises
 
 Within protocol 1:

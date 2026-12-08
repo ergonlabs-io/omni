@@ -16,6 +16,8 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
+	"github.com/ergonlabs-io/omni/internal/project"
 )
 
 // fakeBrowsers is a project browser that records what the pane asked of it, and
@@ -125,6 +127,71 @@ func newBrowsing(t *testing.T) (*harness, *fakeBrowsers, *ruleList) {
 	h.tune = func(s *Server) { s.cfg.Browsers, s.cfg.Policy = f, rules.engine }
 	h.start()
 	return h, f, rules
+}
+
+func TestBrowserLaunchRefusalsKeepTheirCodeAndSentence(t *testing.T) {
+	_, missing := (driver.CfT{Root: t.TempDir(), Version: "156.0.8078.4", Archive: driver.Archive{Size: 194_831_853}}).Find()
+	if !errors.Is(missing, driver.ErrNoCfT) {
+		t.Fatalf("missing Chrome for Testing: %v", missing)
+	}
+	for _, tc := range []struct {
+		name string
+		err  error
+		code string
+	}{
+		{"missing", missing, CodeChromeNotInstalled},
+		{"wrapped", fmt.Errorf("omni.browser: %w", missing), CodeChromeNotInstalled},
+		{"other", errors.New("The browser couldn't start."), CodeBrowserRefused},
+		{"same words", errors.New(missing.Error()), CodeBrowserRefused},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, f, _ := newBrowsing(t)
+			c := h.client("desktop")
+			s := h.session(c, "m1")
+			f.failStep = tc.err
+			for _, method := range []string{"browser.open", "browser.navigate", "browser.signIns", "browser.signOut"} {
+				e := refused(t, c, method, map[string]any{
+					"sessionId": s.ID, "url": "http://localhost:5173/", "site": "example.com",
+				}, tc.code)
+				if e.Message != tc.err.Error() {
+					t.Errorf("%s: sentence %q, want %q", method, e.Message, tc.err.Error())
+				}
+			}
+		})
+	}
+}
+
+func TestBrowserHandlersRecognizeWrappedMissingChrome(t *testing.T) {
+	projects := &fakeProjects{store: project.NewStore(t.TempDir())}
+	p, err := projects.CreateProject("browser", "browser", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := fmt.Errorf("omni.browser: %w: run omni setup chrome", driver.ErrNoCfT)
+	for _, tc := range []struct {
+		err  error
+		code string
+	}{
+		{missing, CodeChromeNotInstalled},
+		{errors.New(missing.Error()), CodeBrowserRefused},
+		{firstparty.Refusal("That step isn't allowed."), CodeBrowserRefused},
+	} {
+		f := &fakeBrowsers{failStep: tc.err}
+		c := &call{ctx: context.Background(), s: &Server{cfg: Config{Projects: projects, Browsers: f}}}
+		for _, method := range []string{"browser.open", "browser.signIns"} {
+			var err error
+			switch method {
+			case "browser.open":
+				_, err = c.browserOpen(BrowserOpenParams{ProjectID: p.ID})
+			case "browser.signIns":
+				_, err = c.browserSignIns(BrowserRef{ProjectID: p.ID})
+			}
+			var got *Error
+			if !errors.As(err, &got) || got.Data.Code != tc.code || got.Message != tc.err.Error() {
+				t.Errorf("%s: got %v, want %s with the same sentence", method, err, tc.code)
+			}
+		}
+	}
 }
 
 func TestAPhoneCantSeeOrTouchTheBrowser(t *testing.T) {

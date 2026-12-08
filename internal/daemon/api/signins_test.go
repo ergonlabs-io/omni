@@ -145,5 +145,5 @@ func TestSignInsSayWhenTheBrowserIsUnderAnotherKey(t *testing.T) {
 		t.Errorf("item: %q", got.KeychainItem)
 	}
 	f.failStep = driver.ErrNoCfT
-	refused(t, c, "browser.signIns", BrowserRef{SessionID: s.ID}, CodeBrowserRefused)
+	refused(t, c, "browser.signIns", BrowserRef{SessionID: s.ID}, CodeChromeNotInstalled)
 }

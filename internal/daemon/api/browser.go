@@ -13,6 +13,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
 	"github.com/ergonlabs-io/omni/internal/policy"
 )
 
@@ -37,6 +38,10 @@ const (
 	// CodeBrowserRefused is a step in the pane that omni won't take. The message is the
 	// daemon's own sentence, written to be shown.
 	CodeBrowserRefused = "browser_refused"
+	// CodeChromeNotInstalled is a browser that needs omni's own Chrome for Testing,
+	// which isn't installed. omni setup chrome installs it. The message is the
+	// daemon's own sentence, written to be shown.
+	CodeChromeNotInstalled = "chrome_not_installed"
 	// CodeNotTakenOver is input from a client that hasn't taken the browser over.
 	CodeNotTakenOver = "not_taken_over"
 )
@@ -423,6 +428,8 @@ func (c *call) view(ref BrowserRef) (event.SessionMeta, BrowserView, error) {
 func refusedStep(err error) error {
 	var no firstparty.Refusal
 	switch {
+	case errors.Is(err, driver.ErrNoCfT):
+		return fail(rpcServerError, CodeChromeNotInstalled, "%s", err.Error())
 	case errors.As(err, &no):
 		return fail(rpcServerError, CodeBrowserRefused, "%s", string(no))
 	case errors.Is(err, firstparty.ErrBrowserBusy):
