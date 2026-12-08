@@ -262,6 +262,7 @@ func TestABusThatHangsIsNoKeyring(t *testing.T) {
 	go func() {
 		if c, err := ln.Accept(); err == nil {
 			defer c.Close()
+			// sleep: a server that never answers, so the caller's deadline is what ends it
 			time.Sleep(5 * time.Second)
 		}
 	}()
@@ -322,6 +323,7 @@ func TestARealBusWithNoSecretServiceIsNoKeyring(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("dbus-daemon didn't listen")
 		}
+		// sleep: polls until dbus-daemon listens; it has no ready signal
 		time.Sleep(20 * time.Millisecond)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

@@ -38,6 +38,7 @@ func TestMain(m *testing.M) {
 			os.Exit(3)
 		}
 		// Keep the allocation alive without answering, so the monitor must stop us.
+		// sleep: the helper holds its memory until the monitor kills it
 		time.Sleep(time.Hour)
 		runtime.KeepAlive(keep)
 		os.Exit(0)
