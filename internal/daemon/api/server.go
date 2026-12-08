@@ -375,9 +375,9 @@ type Server struct {
 	// paired-device clients have separate authenticated, scoped grants.
 	grantsFor func(ClientInfo) []string
 
-	// peers, peerOf, self, tokenKey and now are what a tainted session's approvals
+	// procs, peerOf, self, tokenKey and now are what a tainted session's approvals
 	// are checked with: see approvaltoken.go.
-	peers    peers
+	procs    processTable
 	peerOf   func(net.Conn) int
 	self     int
 	tokenKey []byte
@@ -477,7 +477,7 @@ func New(cfg Config) *Server {
 		conns:         map[*conn]struct{}{},
 		memoryWatch:   map[*conn]event.ProjectID{},
 		bridgeGate:    bridge.Gate,
-		peers:         kernelPeers{},
+		procs:         kernelProcs{},
 		peerOf:        peer.Of,
 		self:          os.Getpid(),
 		tokenKey:      newTokenKey(),

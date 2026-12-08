@@ -16,7 +16,7 @@ import (
 // that holds one pending note a tainted session wrote and one active note.
 type memoryPerson struct {
 	h       *harness
-	f       *fakePeers
+	f       *fakeProcs
 	store   *memory.Files
 	project event.ProjectID
 	c       *Client

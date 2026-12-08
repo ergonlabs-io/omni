@@ -30,7 +30,7 @@ const (
 
 type paneCase struct {
 	*harness
-	peers    *fakePeers
+	procs    *fakeProcs
 	browsers *fakeBrowsers
 	id       event.SessionID // a session with a browser and a capture
 	capture  event.Capture
@@ -38,18 +38,18 @@ type paneCase struct {
 
 func newPaneCase(t *testing.T) *paneCase {
 	t.Helper()
-	f := newFakePeers()
+	f := newFakeProcs()
 	b := &fakeBrowsers{}
 	h := unstartedHarness(t, nil)
 	sessions := filepath.Join(h.home, "sessions")
 	h.tune = func(s *Server) {
-		s.peers, s.peerOf, s.self = f, f.connected, theDaemon
+		s.procs, s.peerOf, s.self = f, f.connected, theDaemon
 		s.now = f.now
 		s.cfg.Browsers = b
 		s.cfg.SessionFiles = sessions
 	}
 	h.start()
-	pc := &paneCase{harness: h, peers: f, browsers: b}
+	pc := &paneCase{harness: h, procs: f, browsers: b}
 
 	// A wrapped session, held by this process, launched from the person's terminal.
 	h.wrap("wrapped")
@@ -115,11 +115,11 @@ func TestAProcessASessionStartedCantTakeTheBrowserOrReadCaptures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			pc := newPaneCase(t)
 			// The person has the browser taken over in the pane, as for a sign-in.
-			pane := pc.clientAs(pc.peers, desktopApp, "desktop")
+			pane := pc.clientAs(pc.procs, desktopApp, "desktop")
 			rpc[BrowserState](t, pane, "browser.takeover", BrowserRef{SessionID: pc.id})
 			before := len(pc.browsers.asked())
 
-			c := pc.clientAs(pc.peers, tc.pid, "agent")
+			c := pc.clientAs(pc.procs, tc.pid, "agent")
 			for _, call := range pc.paneCalls() {
 				e := refused(t, c, call.method, call.params, CodeNotPermitted)
 				if !strings.Contains(e.Message, tc.want) {
@@ -147,8 +147,8 @@ func TestAProcessASessionStartedCantTakeTheBrowserOrReadCaptures(t *testing.T) {
 // types, the CLI sees it and hands back, and captures are read.
 func TestThePersonsPaneAndCLIStillHaveTheBrowser(t *testing.T) {
 	pc := newPaneCase(t)
-	pane := pc.clientAs(pc.peers, desktopApp, "desktop")
-	cli := pc.clientAs(pc.peers, theirClient, "cli")
+	pane := pc.clientAs(pc.procs, desktopApp, "desktop")
+	cli := pc.clientAs(pc.procs, theirClient, "cli")
 
 	rpc[BrowserState](t, pane, "browser.navigate", BrowserURLParams{SessionID: pc.id, URL: "http://localhost:5173/"})
 	if st := rpc[BrowserState](t, pane, "browser.takeover", BrowserRef{SessionID: pc.id}); st.Takeover != TakeoverYou {
@@ -180,7 +180,7 @@ func TestThePersonsPaneAndCLIStillHaveTheBrowser(t *testing.T) {
 // A process the daemon can't place, or one that has gone, doesn't count as a person.
 func TestAClientTheDaemonCantPlaceCantTakeTheBrowser(t *testing.T) {
 	pc := newPaneCase(t)
-	c := pc.clientAs(pc.peers, 999, "unknown")
+	c := pc.clientAs(pc.procs, 999, "unknown")
 	refused(t, c, "browser.takeover", BrowserRef{SessionID: pc.id}, CodeNotPermitted)
 	refused(t, c, "session.readCapture", ReadCaptureParams{SessionID: pc.id, SHA256: pc.capture.SHA256}, CodeNotPermitted)
 }
@@ -195,8 +195,8 @@ func TestAnAgentThatLeavesItsTreeAndTerminalStillReachesThePane(t *testing.T) {
 		{PID: 302, PPID: 1, PGID: 302, TPGID: -1},
 	} {
 		pc := newPaneCase(t)
-		pc.peers.put(p, p.PID)
-		c := pc.clientAs(pc.peers, p.PID, "escaped")
+		pc.procs.put(p, p.PID)
+		c := pc.clientAs(pc.procs, p.PID, "escaped")
 		if st := rpc[BrowserState](t, c, "browser.takeover", BrowserRef{SessionID: pc.id}); st.Takeover != TakeoverYou {
 			t.Fatalf("pid %d: if this changed, the permissions docs need to say so: %+v", p.PID, st)
 		}

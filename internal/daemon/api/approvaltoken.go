@@ -35,18 +35,18 @@ import (
 // one, so this only bounds a token that got out.
 const approvalTokenLife = 10 * time.Minute
 
-// peers is what the daemon asks about the processes around it.
-type peers interface {
+// processTable is what the daemon asks about the processes around it.
+type processTable interface {
 	Get(pid int) (peer.Process, error)
 	Snapshot() (map[int]peer.Process, error)
 	Session(pid int) (int, error)
 }
 
-type kernelPeers struct{}
+type kernelProcs struct{}
 
-func (kernelPeers) Get(pid int) (peer.Process, error)       { return peer.Get(pid) }
-func (kernelPeers) Snapshot() (map[int]peer.Process, error) { return peer.Snapshot() }
-func (kernelPeers) Session(pid int) (int, error)            { return peer.Session(pid) }
+func (kernelProcs) Get(pid int) (peer.Process, error)       { return peer.Get(pid) }
+func (kernelProcs) Snapshot() (map[int]peer.Process, error) { return peer.Snapshot() }
+func (kernelProcs) Session(pid int) (int, error)            { return peer.Session(pid) }
 
 // connPeer is the process that opened a connection, as it was then.
 type connPeer struct {
@@ -61,7 +61,7 @@ type connPeerKey struct{}
 func (s *Server) connContext(ctx context.Context, nc net.Conn) context.Context {
 	var who connPeer
 	if pid := s.peerOf(nc); pid > 0 {
-		if p, err := s.peers.Get(pid); err == nil {
+		if p, err := s.procs.Get(pid); err == nil {
 			who = connPeer{pid, p.Start}
 		}
 	}
@@ -86,7 +86,7 @@ func (c *call) terminal() (terminal, error) {
 	if who.pid <= 0 {
 		return notAtATerminal("the daemon can't tell which process this client is")
 	}
-	table, err := s.peers.Snapshot()
+	table, err := s.procs.Snapshot()
 	if err != nil {
 		return notAtATerminal("the daemon can't read the process table: %v", err)
 	}
@@ -102,7 +102,7 @@ func (c *call) terminal() (terminal, error) {
 	if why := s.sessionsReach(c.ctx, table, me); why != "" {
 		return notAtATerminal("%s", why)
 	}
-	sid, err := s.peers.Session(me.PID)
+	sid, err := s.procs.Session(me.PID)
 	if err != nil {
 		return notAtATerminal("the daemon can't read this client's session: %v", err)
 	}

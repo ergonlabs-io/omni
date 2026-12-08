@@ -48,7 +48,7 @@ func TestMain(m *testing.M) {
 // and the bridge socket.
 type wrappedBrowsing struct {
 	h        *harness
-	f        *fakePeers
+	f        *fakeProcs
 	socket   string
 	rules    *ruleList
 	launcher *firstparty.Launcher
@@ -132,9 +132,9 @@ func newWrappedBrowsingWith(t *testing.T, fake ...string) *wrappedBrowsing {
 }
 
 // nativeTerminalHarnessTuned is nativeTerminalHarness with more of the server set.
-func nativeTerminalHarnessTuned(t *testing.T, tune func(*Server)) (*harness, *fakePeers) {
+func nativeTerminalHarnessTuned(t *testing.T, tune func(*Server)) (*harness, *fakeProcs) {
 	t.Helper()
-	f := &fakePeers{connecting: theirClient, sessions: map[int]int{theirClient: theirShell}, table: map[int]peer.Process{
+	f := &fakeProcs{connecting: theirClient, sessions: map[int]int{theirClient: theirShell}, table: map[int]peer.Process{
 		1:           {PID: 1},
 		theDaemon:   {PID: theDaemon, PPID: 1, PGID: theDaemon, TPGID: -1, Start: "d"},
 		theirShell:  {PID: theirShell, PPID: 1, PGID: theirShell, TPGID: theirClient, TTY: theirTTY, Start: "s"},
@@ -142,7 +142,7 @@ func nativeTerminalHarnessTuned(t *testing.T, tune func(*Server)) (*harness, *fa
 	}}
 	h := unstartedHarness(t, nil)
 	h.tune = func(s *Server) {
-		s.peers, s.peerOf, s.self = f, f.connected, theDaemon
+		s.procs, s.peerOf, s.self = f, f.connected, theDaemon
 		s.now = f.now
 		tune(s)
 	}

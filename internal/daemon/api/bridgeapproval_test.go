@@ -18,16 +18,16 @@ import (
 
 // newBridgedWithPerson is newBridged with a person at a terminal of their own, whose
 // client can have the approval token, and the fake process table that says so.
-func newBridgedWithPerson(t *testing.T) (*bridged, *fakePeers) {
+func newBridgedWithPerson(t *testing.T) (*bridged, *fakeProcs) {
 	t.Helper()
-	f := &fakePeers{connecting: theirClient, sessions: map[int]int{theirClient: theirShell}, table: map[int]peer.Process{
+	f := &fakeProcs{connecting: theirClient, sessions: map[int]int{theirClient: theirShell}, table: map[int]peer.Process{
 		1:           {PID: 1},
 		theDaemon:   {PID: theDaemon, PPID: 1, PGID: theDaemon, TPGID: -1, Start: "d"},
 		theirShell:  {PID: theirShell, PPID: 1, PGID: theirShell, TPGID: theirClient, TTY: theirTTY, Start: "s"},
 		theirClient: {PID: theirClient, PPID: theirShell, PGID: theirClient, TPGID: theirClient, TTY: theirTTY, Start: "c"},
 	}}
 	b := newBridged(t, func(s *Server) {
-		s.peers, s.peerOf, s.self = f, f.connected, theDaemon
+		s.procs, s.peerOf, s.self = f, f.connected, theDaemon
 		s.now = f.now
 	})
 	return b, f

@@ -19,9 +19,9 @@ import (
 	"github.com/ergonlabs-io/omni/internal/peer"
 )
 
-// fakePeers is a process table. A process that isn't in it doesn't exist, and the
+// fakeProcs is a process table. A process that isn't in it doesn't exist, and the
 // next connection is from whoever connecting names.
-type fakePeers struct {
+type fakeProcs struct {
 	mu         sync.Mutex
 	table      map[int]peer.Process
 	sessions   map[int]int
@@ -40,28 +40,28 @@ const (
 	theDaemon   = 9000
 )
 
-func terminalHarness(t *testing.T) (*harness, *fakePeers) {
+func terminalHarness(t *testing.T) (*harness, *fakeProcs) {
 	t.Helper()
 	return nativeTerminalHarness(t, nil)
 }
 
 // nativeTerminalHarness has the fakes in before the server starts, and again after
 // any restart.
-func nativeTerminalHarness(t *testing.T, native Native) (*harness, *fakePeers) {
+func nativeTerminalHarness(t *testing.T, native Native) (*harness, *fakeProcs) {
 	t.Helper()
-	f := newFakePeers()
+	f := newFakeProcs()
 	h := unstartedHarness(t, native)
 	h.tune = func(s *Server) {
-		s.peers, s.peerOf, s.self = f, f.connected, theDaemon
+		s.procs, s.peerOf, s.self = f, f.connected, theDaemon
 		s.now = f.now
 	}
 	h.start()
 	return h, f
 }
 
-// newFakePeers is the person's shell and client, and the daemon.
-func newFakePeers() *fakePeers {
-	return &fakePeers{connecting: theirClient, sessions: map[int]int{theirClient: theirShell}, table: map[int]peer.Process{
+// newFakeProcs is the person's shell and client, and the daemon.
+func newFakeProcs() *fakeProcs {
+	return &fakeProcs{connecting: theirClient, sessions: map[int]int{theirClient: theirShell}, table: map[int]peer.Process{
 		1:           {PID: 1},
 		theDaemon:   {PID: theDaemon, PPID: 1, PGID: theDaemon, TPGID: -1, Start: "d"},
 		theirShell:  {PID: theirShell, PPID: 1, PGID: theirShell, TPGID: theirClient, TTY: theirTTY, Start: "s"},
@@ -69,37 +69,37 @@ func newFakePeers() *fakePeers {
 	}}
 }
 
-func (f *fakePeers) now() time.Time {
+func (f *fakeProcs) now() time.Time {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return time.Now().Add(f.ahead)
 }
 
-func (f *fakePeers) advance(d time.Duration) {
+func (f *fakeProcs) advance(d time.Duration) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ahead = d
 }
 
-func (f *fakePeers) breakTable(err error) {
+func (f *fakeProcs) breakTable(err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.broken = err
 }
 
-func (f *fakePeers) connectAs(pid int) {
+func (f *fakeProcs) connectAs(pid int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.connecting = pid
 }
 
-func (f *fakePeers) connected(net.Conn) int {
+func (f *fakeProcs) connected(net.Conn) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.connecting
 }
 
-func (f *fakePeers) Get(pid int) (peer.Process, error) {
+func (f *fakeProcs) Get(pid int) (peer.Process, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	p, ok := f.table[pid]
@@ -109,7 +109,7 @@ func (f *fakePeers) Get(pid int) (peer.Process, error) {
 	return p, nil
 }
 
-func (f *fakePeers) Snapshot() (map[int]peer.Process, error) {
+func (f *fakeProcs) Snapshot() (map[int]peer.Process, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.broken != nil {
@@ -122,7 +122,7 @@ func (f *fakePeers) Snapshot() (map[int]peer.Process, error) {
 	return table, nil
 }
 
-func (f *fakePeers) Session(pid int) (int, error) {
+func (f *fakeProcs) Session(pid int) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	sid, ok := f.sessions[pid]
@@ -133,7 +133,7 @@ func (f *fakePeers) Session(pid int) (int, error) {
 }
 
 // put adds or replaces a process.
-func (f *fakePeers) put(p peer.Process, session int) {
+func (f *fakeProcs) put(p peer.Process, session int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if p.Start == "" {
@@ -144,7 +144,7 @@ func (f *fakePeers) put(p peer.Process, session int) {
 }
 
 // client connects as pid.
-func (h *harness) clientAs(f *fakePeers, pid int, name string) *Client {
+func (h *harness) clientAs(f *fakeProcs, pid int, name string) *Client {
 	h.t.Helper()
 	f.connectAs(pid)
 	return h.client(name)
@@ -347,41 +347,41 @@ func TestOnlyAClientAtATerminalOfItsOwnGetsAToken(t *testing.T) {
 	holder := os.Getpid() // the harness's wrapped sessions are held by this process
 	tests := []struct {
 		name string
-		set  func(*fakePeers)
+		set  func(*fakeProcs)
 		pid  int
 		want string
 	}{
-		{"no terminal", func(f *fakePeers) {
+		{"no terminal", func(f *fakeProcs) {
 			f.put(peer.Process{PID: 300, PPID: theirShell, PGID: 300}, 300)
 		}, 300, "no terminal"},
-		{"in the background of a person's terminal", func(f *fakePeers) {
+		{"in the background of a person's terminal", func(f *fakeProcs) {
 			f.put(peer.Process{PID: 300, PPID: theirShell, PGID: 300, TPGID: theirShell, TTY: theirTTY}, theirShell)
 		}, 300, "foreground"},
-		{"unknown to the kernel", func(*fakePeers) {}, 300, "can't tell"},
-		{"started by a launch, on the terminal it made", func(f *fakePeers) {
+		{"unknown to the kernel", func(*fakeProcs) {}, 300, "can't tell"},
+		{"started by a launch, on the terminal it made", func(f *fakeProcs) {
 			f.put(peer.Process{PID: holder, PPID: theirShell, PGID: holder, TPGID: holder, TTY: theirTTY}, theirShell)
 			f.put(peer.Process{PID: 200, PPID: holder, PGID: 200, TPGID: 200, TTY: sessionTTY}, 200)
 			f.put(peer.Process{PID: 300, PPID: 200, PGID: 200, TPGID: 200, TTY: sessionTTY}, 200)
 		}, 300, "started by a session"},
-		{"under a launch, on a terminal it made for itself", func(f *fakePeers) {
+		{"under a launch, on a terminal it made for itself", func(f *fakeProcs) {
 			f.put(peer.Process{PID: holder, PPID: theirShell, PGID: holder, TPGID: holder, TTY: theirTTY}, theirShell)
 			f.put(peer.Process{PID: 200, PPID: holder, PGID: 200, TPGID: 200, TTY: sessionTTY}, 200)
 			f.put(peer.Process{PID: 300, PPID: 200, PGID: 300, TPGID: 300, TTY: 77}, 300)
 		}, 300, "started by a session"},
-		{"left the launch, and stayed on its terminal", func(f *fakePeers) {
+		{"left the launch, and stayed on its terminal", func(f *fakeProcs) {
 			f.put(peer.Process{PID: holder, PPID: theirShell, PGID: holder, TPGID: holder, TTY: theirTTY}, theirShell)
 			f.put(peer.Process{PID: 200, PPID: holder, PGID: 200, TPGID: 200, TTY: sessionTTY}, 200)
 			f.put(peer.Process{PID: 300, PPID: 1, PGID: 200, TPGID: 200, TTY: sessionTTY}, 200)
 		}, 300, "a session is running"},
-		{"started by the daemon", func(f *fakePeers) {
+		{"started by the daemon", func(f *fakeProcs) {
 			f.put(peer.Process{PID: 300, PPID: theDaemon, PGID: 300, TPGID: 300, TTY: 77}, 300)
 		}, 300, "started by a session"},
-		{"far under the daemon", func(f *fakePeers) {
+		{"far under the daemon", func(f *fakeProcs) {
 			f.put(peer.Process{PID: 200, PPID: theDaemon, PGID: 200}, 200)
 			f.put(peer.Process{PID: 300, PPID: 200, PGID: 300, TPGID: 300, TTY: 77}, 300)
 		}, 300, "started by a session"},
-		{"process table unreadable", func(f *fakePeers) { f.breakTable(errors.New("no")) }, theirClient, "process table"},
-		{"session unreadable", func(f *fakePeers) {
+		{"process table unreadable", func(f *fakeProcs) { f.breakTable(errors.New("no")) }, theirClient, "process table"},
+		{"session unreadable", func(f *fakeProcs) {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			delete(f.sessions, theirClient)

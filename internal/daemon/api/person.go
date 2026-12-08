@@ -52,7 +52,7 @@ func (s *Server) notAPerson(ctx context.Context, who connPeer) string {
 	if who.pid <= 0 {
 		return "the daemon can't tell which process this client is"
 	}
-	table, err := s.peers.Snapshot()
+	table, err := s.procs.Snapshot()
 	if err != nil {
 		return "the daemon can't read the process table: " + err.Error()
 	}
