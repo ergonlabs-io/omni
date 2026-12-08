@@ -49,12 +49,7 @@ func terminalHarness(t *testing.T) (*harness, *fakePeers) {
 // any restart.
 func nativeTerminalHarness(t *testing.T, native Native) (*harness, *fakePeers) {
 	t.Helper()
-	f := &fakePeers{connecting: theirClient, sessions: map[int]int{theirClient: theirShell}, table: map[int]peer.Process{
-		1:           {PID: 1},
-		theDaemon:   {PID: theDaemon, PPID: 1, PGID: theDaemon, TPGID: -1, Start: "d"},
-		theirShell:  {PID: theirShell, PPID: 1, PGID: theirShell, TPGID: theirClient, TTY: theirTTY, Start: "s"},
-		theirClient: {PID: theirClient, PPID: theirShell, PGID: theirClient, TPGID: theirClient, TTY: theirTTY, Start: "c"},
-	}}
+	f := newFakePeers()
 	h := unstartedHarness(t, native)
 	h.tune = func(s *Server) {
 		s.peers, s.peerOf, s.self = f, f.connected, theDaemon
@@ -62,6 +57,16 @@ func nativeTerminalHarness(t *testing.T, native Native) (*harness, *fakePeers) {
 	}
 	h.start()
 	return h, f
+}
+
+// newFakePeers is the person's shell and client, and the daemon.
+func newFakePeers() *fakePeers {
+	return &fakePeers{connecting: theirClient, sessions: map[int]int{theirClient: theirShell}, table: map[int]peer.Process{
+		1:           {PID: 1},
+		theDaemon:   {PID: theDaemon, PPID: 1, PGID: theDaemon, TPGID: -1, Start: "d"},
+		theirShell:  {PID: theirShell, PPID: 1, PGID: theirShell, TPGID: theirClient, TTY: theirTTY, Start: "s"},
+		theirClient: {PID: theirClient, PPID: theirShell, PGID: theirClient, TPGID: theirClient, TTY: theirTTY, Start: "c"},
+	}}
 }
 
 func (f *fakePeers) now() time.Time {

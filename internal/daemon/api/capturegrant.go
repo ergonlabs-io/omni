@@ -15,8 +15,9 @@ import (
 // log words them, never what was on the page.
 const grantCapture = "capture.read"
 
-// seesCaptures says whether this client gets captures and whole web addresses.
-func (c *conn) seesCaptures() bool { return c.may(grantCapture) }
+// seesCaptures says whether this client gets captures and whole web addresses: only a
+// person's own (person.go), never a process a session started.
+func (c *conn) seesCaptures() bool { return c.may(grantCapture) && c.notAPerson(c.ctx) == "" }
 
 // shown is an entry as this client may have it.
 func (c *conn) shown(e event.Entry) event.Entry {

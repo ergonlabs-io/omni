@@ -99,9 +99,24 @@ func (c *call) terminal() (terminal, error) {
 	case !me.Foreground():
 		return notAtATerminal("this client isn't in the foreground of its terminal")
 	}
-	holders, err := s.launches(c.ctx)
+	if why := s.sessionsReach(c.ctx, table, me); why != "" {
+		return notAtATerminal("%s", why)
+	}
+	sid, err := s.peers.Session(me.PID)
 	if err != nil {
-		return notAtATerminal("the daemon can't read which sessions are running: %v", err)
+		return notAtATerminal("the daemon can't read this client's session: %v", err)
+	}
+	return terminal{me.TTY, sid}, nil
+}
+
+// sessionsReach says how a session reaches process me, or "" if none does: a session,
+// or this daemon, started it, or a session runs on its terminal. A process can leave
+// the launch's tree and stay on its terminal, so the terminals count as well as the
+// tree. A process with no terminal is judged by the tree alone.
+func (s *Server) sessionsReach(ctx context.Context, table map[int]peer.Process, me peer.Process) string {
+	holders, err := s.launches(ctx)
+	if err != nil {
+		return fmt.Sprintf("the daemon can't read which sessions are running: %v", err)
 	}
 	inside := make(map[int]bool, len(holders)+1)
 	inside[s.self] = true
@@ -109,20 +124,17 @@ func (c *call) terminal() (terminal, error) {
 		inside[pid] = true
 	}
 	if descends(table, me.PID, inside) {
-		return notAtATerminal("this client was started by a session")
+		return "this client was started by a session"
 	}
-	// A process can leave the launch's tree and stay on its terminal, so the
-	// terminals count as well as the tree.
+	if me.TTY == 0 {
+		return ""
+	}
 	for _, p := range table {
 		if p.TTY == me.TTY && descends(table, p.PID, holders) {
-			return notAtATerminal("a session is running on this client's terminal")
+			return "a session is running on this client's terminal"
 		}
 	}
-	sid, err := s.peers.Session(me.PID)
-	if err != nil {
-		return notAtATerminal("the daemon can't read this client's session: %v", err)
-	}
-	return terminal{me.TTY, sid}, nil
+	return ""
 }
 
 // descends reports whether anything above pid is in roots.

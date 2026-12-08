@@ -135,7 +135,7 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 		}
 		report(firstparty.StepAsking)
 		defer report(firstparty.StepDone)
-		return m.takeover(ctx, call, s, conn, plan, in, env, action, verdict)
+		return m.takeover(ctx, call, s, conn, plan, in, env, action)
 	}
 	if verdict.Decision.Asks() {
 		report(firstparty.StepAsking)
@@ -459,6 +459,20 @@ func (m *Servers) logStep(call tools.Call, tool string, action event.Action, out
 	}})
 }
 
+// maxShownReason bounds the model's reason for a takeover, in runes, as a person is
+// shown it.
+const maxShownReason = 280
+
+// shownReason is the model's reason for a takeover as a person is shown it: one line,
+// any web address scrubbed, and cut to maxShownReason.
+func shownReason(reason string) string {
+	r := []rune(event.ScrubURLs(strings.Join(strings.Fields(reason), " ")))
+	if len(r) > maxShownReason {
+		return string(r[:maxShownReason-1]) + "…"
+	}
+	return string(r)
+}
+
 // shownStep is the exact call a step makes, for a client to show as a value. The
 // element's name and the address a link or a form goes to are left out: they are the
 // page's words, and a page mustn't be able to word a question about itself, nor call
@@ -477,8 +491,12 @@ func shownStep(tool string, in input) string {
 // takeover hands the browser to a person and waits for it back. The server stops
 // every step meanwhile, reads and pictures included, so nothing of what the person
 // does there is captured. The model's reason is shown as a value, under omni's own
-// words. Policy can refuse a takeover, but nothing answers for the person.
-func (m *Servers) takeover(ctx context.Context, call tools.Call, s *server, conn *connection, plan stepPlan, in input, env tools.Env, action event.Action, verdict policy.Verdict) (tools.Result, error) {
+// words, on one line, cut short, with any web address scrubbed: it can carry what a
+// page said, and a page mustn't word the question that hands it a person. The
+// model's justification isn't passed on, as for any other step. Policy can refuse a
+// takeover, but nothing answers for the person: the question is a person's only, in
+// a clean session too, so no process a session runs can say it was handed back.
+func (m *Servers) takeover(ctx context.Context, call tools.Call, s *server, conn *connection, plan stepPlan, in input, env tools.Env, action event.Action) (tools.Result, error) {
 	if env.Gate == nil {
 		return tools.Result{}, refused("this session has nobody to take over the browser, so it did not happen")
 	}
@@ -506,15 +524,11 @@ func (m *Servers) takeover(ctx context.Context, call tools.Call, s *server, conn
 	req := event.ApprovalRequest{
 		ApprovalID: event.ApprovalID("apr-" + call.ID + "-takeover"),
 		ToolCallID: call.ID,
-		Subject:    event.Subject{Type: "tool", Tool: "mcp", Command: args.Reason},
+		Subject:    event.Subject{Type: "tool", Tool: "mcp", Command: shownReason(args.Reason)},
 		Title: fmt.Sprintf("The agent asks you to take over the browser, which is on %s, for the reason below, in its own words. "+
 			"Do what is needed in the browser window, then answer Allow to hand the browser back, or Reject if you won't.", action.Origin),
-		ReasonCode:    event.ReasonMCPTool,
-		Justification: in.Justification,
-		Options:       []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
-	}
-	if verdict.Decision == policy.Person {
-		req.ReasonCode = event.ReasonPersonOnly
+		ReasonCode: event.ReasonPersonOnly,
+		Options:    []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
 	}
 	decision, err := ask(ctx, event.ItemID(call.ID+"-takeover"), req, env)
 	after, backErr := back()

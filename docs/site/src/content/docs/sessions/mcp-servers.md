@@ -449,7 +449,12 @@ before you're asked, and the browser starts from an empty profile each time.
 - **Some things it won't do.** It doesn't type into password, card or code fields, or
   click something you can't see: it asks you to take over instead. Takeover needs
   `browser_headed` and the signed-in level, and while you have the browser, the
-  session sees nothing of it.
+  session sees nothing of it. Handing it back is yours to say, from your own terminal;
+  the desktop app can only say you won't. The agent's reason is shown on one line,
+  cut short, with any web address shortened.
+- **The browser pane is yours.** Taking the browser over, typing into it, steering it
+  and reading what it showed are refused to a command a session runs, and to anything
+  on a session's terminal.
 - **What it reads is trimmed.** Password and card values, and text you couldn't see on
   the page, are left out before the model gets it, and a long page is cut short. Treat
   what's left as untrusted all the same: a page can still try to talk the model into

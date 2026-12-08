@@ -108,6 +108,8 @@ type method struct {
 	// reply is out (call.after). Sent as a notification, it would get neither, so
 	// dispatch refuses it.
 	stream bool
+	// person says only a person's client may call it (person.go).
+	person bool
 	params reflect.Type
 	result reflect.Type
 	call   func(*call, json.RawMessage) (any, error)
@@ -204,7 +206,7 @@ var methodTable = func() map[string]method {
 		def("session.fork", grantManage, (*call).sessionFork),
 		streams(def("session.subscribe", grantObserve, (*call).sessionSubscribe)),
 		def("session.read", grantObserve, (*call).sessionRead),
-		def("session.readCapture", grantCapture, (*call).sessionReadCapture),
+		needsPerson(def("session.readCapture", grantCapture, (*call).sessionReadCapture)),
 		def("session.unsubscribe", grantObserve, (*call).sessionUnsubscribe),
 		def("session.submit", grantPrompt, (*call).sessionSubmit),
 		def("session.interrupt", grantPrompt, (*call).sessionInterrupt),

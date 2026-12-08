@@ -78,6 +78,8 @@ type conn struct {
 	ready       bool
 
 	peer connPeer // who opened this connection, which never changes
+	// personCheck is whether that process counts as a person (person.go).
+	personCheck personCheck
 	// remote, for a connection from a paired device over the relay, is that device
 	// by this one's word. It never changes. Nil is a local client.
 	remote *RemoteClient
@@ -264,6 +266,11 @@ func (c *conn) dispatch(call *call, req request) (any, error) {
 	}
 	if err := c.remoteStillMay(req.Method, m.grant); err != nil {
 		return nil, err
+	}
+	if m.person {
+		if err := c.person(call.ctx, req.Method); err != nil {
+			return nil, err
+		}
 	}
 	return m.call(call, req.Params)
 }
