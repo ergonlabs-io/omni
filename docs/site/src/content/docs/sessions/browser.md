@@ -129,7 +129,10 @@ Which steps ask you, and the rules you can write about them, are in
   that. Signing in, deleting and paying need you, from your own terminal. A step that
   omni can't classify is refused.
 - **A step runs only on the page it was approved for.** If the page or the button
-  changed while you were deciding, it doesn't happen.
+  changed while you were deciding, or where a link or form sends changed, it doesn't
+  happen. For typing that ends with Enter, where the form sends is looked at again
+  after the typing, just before Enter. What omni can't see is a page's own script
+  that changes where it sends at the moment of the click or the submit itself.
 - **Some things it won't do.** It doesn't type into password, card or code fields, or
   click something you can't see: it asks you to take over instead. Takeover needs
   `browser_headed` and the signed-in level, and while you have the browser, the

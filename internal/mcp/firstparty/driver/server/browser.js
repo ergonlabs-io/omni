@@ -2079,14 +2079,36 @@ function inPage(el, req) {
       const say = (e) => [e.innerText, e.getAttribute('aria-label'), e.getAttribute('title'), e.getAttribute('value'), e.getAttribute('name'), e.id].filter(Boolean).join(' ');
       const editable = (tag === 'INPUT' && !['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'image', 'hidden', 'range', 'color'].includes(type)) ||
         tag === 'TEXTAREA' || el.isContentEditable || ['textbox', 'searchbox', 'combobox'].includes(role);
+      // A form's own properties can be its fields: a field named action makes
+      // form.action that field, and one named getAttribute or querySelector hides
+      // those too. So a form is read through Element's own methods, and addresses as
+      // the attributes they are, resolved as the browser would resolve them.
+      const E = win.Element.prototype;
+      const attr = (e, name) => (E.hasAttribute.call(e, name) ? String(E.getAttribute.call(e, name)) : null);
+      const address = (v, link) => {
+        // An empty action sends to the document itself; an empty href to its base.
+        if (!link && (v === null || v.trim() === '')) return doc.URL;
+        try {
+          return new URL(String(v || '').trim(), doc.baseURI).href;
+        } catch {
+          return v;
+        }
+      };
+      const submitter = (e) => (e.tagName === 'BUTTON' && e.type === 'submit') ||
+        (e.tagName === 'INPUT' && ['submit', 'image'].includes(String(attr(e, 'type') || '').toLowerCase()));
       let formWords = '';
       let formAction = '';
       let formPassword = false;
       if (form) {
-        // A submit button's own formaction overrides the form's.
-        formAction = (el.hasAttribute('formaction') && typeof el.formAction === 'string' ? el.formAction : form.action) || '';
-        formPassword = !!form.querySelector('input[type=password i]');
-        formWords = [...form.querySelectorAll('button,input[type=submit i],input[type=image i]')].map(say).join(' ').slice(0, 300);
+        // A submit button's own formaction overrides the form's. Enter in a field
+        // submits with the form's default button, the first of its submit buttons,
+        // so that button's formaction is the one that holds then.
+        const fields = Object.getOwnPropertyDescriptor(win.HTMLFormElement.prototype, 'elements').get.call(form);
+        const by = submitter(el) ? el : [...fields].find(submitter) || null;
+        const own = by && attr(by, 'formaction');
+        formAction = address(own !== null && own !== undefined ? own : attr(form, 'action'));
+        formPassword = !!E.querySelector.call(form, 'input[type=password i]');
+        formWords = [...E.querySelectorAll.call(form, 'button,input[type=submit i],input[type=image i]')].map(say).join(' ').slice(0, 300);
       }
       return {
         tag, type, role, editable, hidden,
@@ -2094,8 +2116,8 @@ function inPage(el, req) {
         disabled: !!el.disabled,
         checkable: (tag === 'INPUT' && (type === 'checkbox' || type === 'radio')) || tag === 'OPTION' || tag === 'SELECT' || tag === 'SUMMARY' || el.hasAttribute('aria-expanded'),
         submits: (tag === 'BUTTON' && (type === '' || type === 'submit') && !!form) || (tag === 'INPUT' && (type === 'submit' || type === 'image')),
-        href: link && !/^\s*javascript:/i.test(link.getAttribute('href') || '') ? link.href : '',
-        script: !!(link && /^\s*javascript:/i.test(link.getAttribute('href') || '')),
+        href: link && !/^\s*javascript:/i.test(attr(link, 'href') || '') ? address(attr(link, 'href'), true) : '',
+        script: !!(link && /^\s*javascript:/i.test(attr(link, 'href') || '')),
         words: say(el).slice(0, 300),
         form: !!form, formAction, formPassword, formWords,
         captcha: /captcha|recaptcha|hcaptcha|turnstile|arkoselabs/i.test(location.href) || !!el.closest('[class*=captcha i],[id*=captcha i]'),
@@ -2810,6 +2832,10 @@ function offered(target, base) {
 
 // targetOf is where a step on an element sends: a link's address, or the action of
 // the form it submits. A person is shown it, so the step is only taken while it holds.
+// It is checked when an approved step runs, and for a type that submits again between
+// typing and Enter. What it can't see: a page's own handler that changes the address,
+// cancels the submit and sends elsewhere, or navigates by script at the moment of the
+// click or the submit itself. That happens after the last look, inside the step.
 function targetOf(tool, f, args, cls) {
   if (cls === 'navigate' || (tool === 'browser_click' && f.href)) return String(f.href || '');
   if ((tool === 'browser_type' ? args.submit : f.submits) && f.formAction) return String(f.formAction);
@@ -2957,9 +2983,26 @@ async function act(tool, args, p) {
       noteTyped(pg, args.submit === true);
       try {
         await loc.fill(args.text, { timeout: ACTION_TIMEOUT });
-        if (args.submit) await loc.press('Enter', { timeout: ACTION_TIMEOUT });
       } catch (e) {
         return text(`It wasn't typed: ${clickError(e)}`, true);
+      }
+      if (args.submit) {
+        // Typing sets off the page's own handlers, which can point the form somewhere
+        // else, so where Enter sends is looked at again just before it is pressed.
+        let now = null;
+        try {
+          now = targetOf(tool, (await facts(pg, args.ref)).f, args, p.class);
+        } catch {
+          // The field is gone or can't be read: Enter isn't pressed.
+        }
+        if (now !== p.target) {
+          return text('The text was typed, but where pressing Enter sends to changed as it was typed, so Enter wasn\'t pressed. Read the page again.', true);
+        }
+        try {
+          await loc.press('Enter', { timeout: ACTION_TIMEOUT });
+        } catch (e) {
+          return text(`The text was typed, but Enter wasn't pressed: ${clickError(e)}`, true);
+        }
       }
       if (args.submit) await settle(state.page || pg);
       return text(await where(pg, before));

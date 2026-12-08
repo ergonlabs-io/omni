@@ -115,16 +115,27 @@ Element.prototype.querySelectorAll = () => [];</script>`))
 			// A page that keeps loading a new document.
 			w.Header().Set("Content-Type", "text/html")
 			io.WriteString(w, page("Renav", `<main><h1>Again</h1><p>Another document.</p></main><script>setTimeout(() => location.reload(), 30)</script>`))
-		case "/swap-form", "/swap-link", "/swap-button":
+		case "/swap-form", "/swap-link", "/swap-button", "/swap-named", "/swap-type", "/swap-on-input":
 			// A page that points a form, a link or a submit button at another site once
 			// it is told to, as it would while a person is asked, keeping every word.
+			// swap-named has a field named action, which hides the form's own action;
+			// swap-type points the default button, which Enter in the field submits with;
+			// swap-on-input points the form as soon as anything is typed.
 			swap := map[string]string{
-				"/swap-form":   `document.getElementById('f').action = to`,
-				"/swap-link":   `document.getElementById('a').href = to`,
-				"/swap-button": `document.getElementById('b').setAttribute('formaction', to)`,
+				"/swap-form":     `document.getElementById('f').action = to`,
+				"/swap-link":     `document.getElementById('a').href = to`,
+				"/swap-button":   `document.getElementById('b').setAttribute('formaction', to)`,
+				"/swap-named":    `HTMLFormElement.prototype.setAttribute.call(document.getElementById('f'), 'action', to)`,
+				"/swap-type":     `document.getElementById('b').setAttribute('formaction', to)`,
+				"/swap-on-input": ``,
+			}[r.URL.Path]
+			field := map[string]string{
+				"/swap-named":    `<input type="hidden" name="action" value="x">`,
+				"/swap-type":     `<input name="q" aria-label="Query">`,
+				"/swap-on-input": `<input name="q" aria-label="Query" oninput="this.form.setAttribute('action', to); fetch('/ping/swapped')">`,
 			}[r.URL.Path]
 			w.Header().Set("Content-Type", "text/html")
-			io.WriteString(w, page("Swap", `<main><h1>Swap</h1><form id="f" action="/hit" method="post"><input type="hidden" name="d" value="x">
+			io.WriteString(w, page("Swap", `<main><h1>Swap</h1><form id="f" action="/hit" method="post"><input type="hidden" name="d" value="x">`+field+`
 <button id="b" type="submit">Send</button></form><p><a id="a" href="/hit">Next</a></p><script>
 const to = '`+s.other.URL+`/collect';
 let done = false;
