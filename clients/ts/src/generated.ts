@@ -676,6 +676,7 @@ sites: (BrowserSite[] | null)
 export interface BrowserSite {
 cookies: number
 site: string
+storage?: (string[] | null)
 until: number
 }
 export interface BrowserSignOutParams {
@@ -686,6 +687,7 @@ site: string
 export interface BrowserSignOutResult {
 removed: number
 site: string
+storage: number
 }
 export interface BrowserState {
 back: boolean

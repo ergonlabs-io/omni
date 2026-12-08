@@ -1404,11 +1404,15 @@
         },
         "site": {
           "type": "string"
+        },
+        "storage": {
+          "type": "integer"
         }
       },
       "required": [
         "site",
-        "removed"
+        "removed",
+        "storage"
       ],
       "type": "object"
     },
@@ -1419,6 +1423,19 @@
         },
         "site": {
           "type": "string"
+        },
+        "storage": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "until": {
           "type": "integer"
