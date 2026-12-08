@@ -112,6 +112,10 @@ func xmlText(s string) string {
 	return b.String()
 }
 
+// systemdService is the user unit. KillMode=process stops only the daemon, where
+// systemd's default kills everything in the unit's cgroup. A headless session is
+// started in a session of its own to outlive the daemon, which launchd lets it do.
+// The daemon ends its other children itself as it stops.
 func systemdService(exe, home string) string {
 	return fmt.Sprintf(`[Unit]
 Description=omni daemon
@@ -122,6 +126,7 @@ Environment=%s
 WorkingDirectory=%s
 Restart=on-failure
 RestartSec=%d
+KillMode=process
 
 [Install]
 WantedBy=default.target

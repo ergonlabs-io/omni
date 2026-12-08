@@ -109,6 +109,15 @@ func TestInstallSystemd(t *testing.T) {
 	}
 }
 
+// A headless session outlives a daemon restart, as it does under launchd.
+func TestInstallSystemdLeavesHeadlessSessionsRunning(t *testing.T) {
+	_, service, ok := strings.Cut(systemdService("/bin/omni", "/h"), "[Service]\n")
+	service, _, _ = strings.Cut(service, "[Install]")
+	if !ok || !strings.Contains(service, "\nKillMode=process\n") {
+		t.Errorf("the service section doesn't set KillMode=process:\n%s", service)
+	}
+}
+
 func TestInstallSystemdHonoursXDGConfigHome(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
