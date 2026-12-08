@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/config"
@@ -140,7 +141,19 @@ func applySettings(eff *config.Effective, settings map[string]string) error {
 	return nil
 }
 
+// subcommandFlags are the global flags that mean something before a subcommand. -c
+// has its own check. The rest are for launching an agent, and ignoring one would run
+// the command as though it hadn't been asked: --dry-run init would still write.
+var subcommandFlags = []string{"-c", "--verbose", "-v"}
+
 func runSubcommand(inv *Invocation) int {
+	for _, f := range inv.Flags {
+		if !slices.Contains(subcommandFlags, f.Name) {
+			errorf("%s applies to `omni <agent>`, not to %s", f.Name, inv.Subcommand)
+			hint("a command's own flags go after it: omni %s --help", inv.Subcommand)
+			return exitUsage
+		}
+	}
 	if len(inv.All("-c")) > 0 && inv.Subcommand != "config" && inv.Subcommand != "serve" {
 		errorf("-c applies to `omni <agent>`, `omni serve` and `omni config`, not to %s", inv.Subcommand)
 		hint("a running daemon keeps the settings it started with")

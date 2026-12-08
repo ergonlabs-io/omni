@@ -1,8 +1,14 @@
 package main
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/ergonlabs-io/omni/internal/config"
 )
 
 // The passthrough rule is the one thing that must never change.
@@ -180,5 +186,27 @@ func TestConfigFlagTakesAValue(t *testing.T) {
 	}
 	if inv.Agent != "claude" || len(inv.AgentArgs) != 2 {
 		t.Fatalf("the agent's own -c was taken: %+v", inv)
+	}
+}
+
+// A launch flag before a subcommand was ignored, so --dry-run init made the home
+// and started a daemon.
+func TestALaunchFlagBeforeASubcommandIsRefused(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "home")
+	env := []string{config.HomeEnvVar + "=" + home}
+	for _, args := range [][]string{
+		{"--dry-run", "init"},
+		{"--mode", "record", "init"},
+		{"--model-map=a=b", "init"},
+		{"--record", "init"},
+		{"--bridge", "daemon", "status"},
+	} {
+		out, stderr, err := omni(t, env, args...)
+		if code := exitCode(t, err); code != exitUsage || out != "" || !strings.Contains(stderr, "applies to `omni <agent>`") {
+			t.Errorf("%v: exit %d, stdout %q: %s", args, code, out, stderr)
+		}
+	}
+	if _, err := os.Lstat(home); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a refused command made the home: %v", err)
 	}
 }
