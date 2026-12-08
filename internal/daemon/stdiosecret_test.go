@@ -21,6 +21,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/docs"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/auth"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
 )
 
 // secretServerFlag turns this test binary into a stdio MCP server that does all it can
@@ -50,6 +51,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == docs.Arg {
 		os.Exit(docs.Worker(os.Stdin, os.Stdout))
 	}
+	// No test may ask the real Keychain, nor find a Chrome for Testing outside its home.
+	keychainItemExists = func(string) (bool, error) { return false, errors.New("a test asked the real Keychain") }
+	findCfT = func(string) (driver.Chrome, error) { return driver.Chrome{}, driver.ErrNoCfT }
 	code := m.Run()
 	// The browser driver the teach-by-demonstration tests staged, if they ran.
 	if teachBundleRoot != "" {

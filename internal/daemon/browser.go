@@ -48,11 +48,16 @@ func browserProfile(home string, id event.ProjectID) (string, error) {
 // Chrome or Edge it drives, checked against the driver's pin, its project's profile,
 // and whether it has a window. Other servers get nothing.
 //
+// How the browser keeps cookies (atRest) is decided first, as it decides the browser:
+// on macOS, one that keeps them under an OS key is only ever omni's own Chrome for
+// Testing, whose Keychain item isn't the person's Chrome's (see browserkey.go).
+//
 // A browser that keeps no sign-ins (firstparty.Definition.KeepsSignIns), which is
 // omni's below the signed-in level, gets its profile emptied first, so nothing a
-// person or a site left in it, a sign-in included, outlives a launch. A project's
-// browser launches only once the one before it has stopped, so no Chrome has the
-// profile open meanwhile.
+// person or a site left in it, a sign-in included, outlives a launch. So does one
+// whose Chrome for Testing is too old to keep sign-ins in. A project's browser
+// launches only once the one before it has stopped, so no Chrome has the profile open
+// meanwhile.
 func prepareBrowser(home string, headed func() bool) func(firstparty.Definition, firstparty.Scope) ([]string, error) {
 	return func(def firstparty.Definition, scope firstparty.Scope) ([]string, error) {
 		if def.Tier == "" {
@@ -62,14 +67,33 @@ func prepareBrowser(home string, headed func() bool) func(firstparty.Definition,
 		if err != nil {
 			return nil, err
 		}
-		if def.KeepsSignIns() != nil {
+		keys, err := atRest(def.Level)
+		if err != nil {
+			return nil, err
+		}
+		own := ownKey(keys)
+		if def.KeepsSignIns() != nil || (own && cftStopped()) {
 			if err := os.RemoveAll(profile); err != nil {
 				return nil, fmt.Errorf("the browser's profile couldn't be emptied, so it won't start: %w", err)
 			}
 		}
-		chrome, err := driver.FindChrome()
-		if err != nil {
-			return nil, err
+		var chrome driver.Chrome
+		if own {
+			if chrome, err = findCfT(filepath.Join(home, shippedServers)); err != nil {
+				return nil, err
+			}
+			if err := keyProfile(home, profile, chrome.Version); err != nil {
+				return nil, err
+			}
+		} else {
+			if chrome, err = driver.FindChrome(); err != nil {
+				return nil, err
+			}
+			if goos == "darwin" {
+				if err := markMock(profile); err != nil {
+					return nil, err
+				}
+			}
 		}
 		// A Chrome that can't register as an app aborts, and macOS shows the person a
 		// crash for it: refuse first, in a sentence.
@@ -84,10 +108,6 @@ func prepareBrowser(home string, headed func() bool) func(firstparty.Definition,
 		if !hasGUI() {
 			args = append(args, "--no-gui")
 		}
-		keys, err := atRest(def.Level)
-		if err != nil {
-			return nil, err
-		}
 		return append(args, keys...), nil
 	}
 }
@@ -96,8 +116,9 @@ func prepareBrowser(home string, headed func() bool) func(firstparty.Definition,
 // on this computer keep Playwright's defaults: a mock keychain and Chromium's fixed
 // key, which is no protection, for cookies that are a test's. Anything above that may
 // hold a real sign-in, so the OS keys them: the login Keychain on macOS, and a
-// Secret Service keyring on Linux. With no keyring on Linux it doesn't start, rather
-// than fall back to the fixed key.
+// Secret Service keyring on Linux. On macOS that is the item omni's own Chrome for
+// Testing makes, never the person's Chrome's. With no keyring on Linux it doesn't
+// start, rather than fall back to the fixed key.
 func atRest(level enablement.Level) ([]string, error) {
 	if level <= enablement.Mock {
 		return nil, nil

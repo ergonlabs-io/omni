@@ -276,6 +276,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 			packaged = bundles.Beside(exe)
 		}
 		bundles.Settle(bundles.ForThisBuild(filepath.Join(home, shippedServers)), packaged, time.Now(), logger.Printf)
+		retireChromeForTesting(filepath.Join(home, shippedServers), logger.Printf)
 	}()
 	defer func() { <-settled }()
 	shipped := firstparty.New(firstparty.Options{Dir: p.Servers, Root: filepath.Join(home, shippedServers), Catalog: firstparty.Catalog(), Enabled: models.FirstParty, Driver: browserDriver, DocumentEngine: documentEngine,
@@ -305,7 +306,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	recordings := newRecordings(home, p.Dir, models, browserDriver, PolicyFiles{Org: org.System(home), User: config.UserPolicyPath(home)}.Base, logger.Printf)
 	defer recordings.Close()
 	projects.PurgeContext = recordings.PurgeContext
-	if err := pruneBrowsers(home, projects.projects, keepsSignIns(firstparty.Catalog())); err != nil {
+	if err := pruneBrowsers(home, projects.projects, keepsSignIns(firstparty.Catalog()) && !cftStopped()); err != nil {
 		logger.Printf("removing the browser profiles of removed projects: %v", err)
 	}
 	sessions := sessionlog.NewStoreWarningTo(root, logger.Printf)
