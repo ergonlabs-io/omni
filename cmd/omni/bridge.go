@@ -39,6 +39,8 @@ type bridgeLaunch struct {
 	// them taints the session.
 	dir     string
 	folders []string
+	// env is the user's [env] the agent is launched with.
+	env map[string]string
 	// failed is why the ticket couldn't be made, which refuses the launch.
 	failed error
 }
@@ -173,7 +175,7 @@ func planBridge(home string, agent *profile.Profile, plan *daemon.WrappedPlan, i
 	for _, f := range plan.Folders() {
 		folders = append(folders, f.Path)
 	}
-	return &bridgeLaunch{home: home, agent: agent, bridge: source, browser: browser, safe: safe, dir: cwd, folders: folders}, nil
+	return &bridgeLaunch{home: home, agent: agent, bridge: source, browser: browser, safe: safe, dir: cwd, folders: folders, env: eff.Env.V}, nil
 }
 
 // browserRefused says why this launch can't have omni's browser, before anything
@@ -292,7 +294,7 @@ func (b *bridgeLaunch) args(agentArgs []string) ([]string, error) {
 	if b.bridge != "" {
 		servers = append(servers, profile.MCPServer{
 			Name: b.ticket.Server, Command: self, Args: []string{"bridge", b.ticket.Path}, Dir: b.ticket.Dir,
-			Tools: bridge.Tools(), Instructions: bridge.LaunchInstructions(b.ticket.Server), Launch: agentArgs,
+			Tools: bridge.Tools(), Instructions: bridge.LaunchInstructions(b.ticket.Server), Launch: agentArgs, Env: b.env,
 			// A message the rules ask about waits on a person's answer.
 			CallTimeout: gate.Deadline,
 		})
@@ -301,7 +303,7 @@ func (b *bridgeLaunch) args(agentArgs []string) ([]string, error) {
 		name := browserServer(b.ticket)
 		servers = append(servers, profile.MCPServer{
 			Name: name, Command: self, Args: []string{"bridge", "--browser", b.ticket.Path}, Dir: b.ticket.Dir,
-			Tools: firstparty.BrowserTools, Instructions: browserInstructions(name), Launch: agentArgs,
+			Tools: firstparty.BrowserTools, Instructions: browserInstructions(name), Launch: agentArgs, Env: b.env,
 			CallTimeout: gate.Deadline,
 		})
 	}

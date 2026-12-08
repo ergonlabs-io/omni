@@ -149,7 +149,7 @@ func codexAddServer(servers ...MCPServer) ([]string, error) {
 	}
 	if len(said) > 0 && len(servers) > 0 && !codexSetsInstructions(servers[0].Launch) {
 		text := strings.Join(said, "\n\n")
-		if mine := codexOwnInstructions(); mine != "" {
+		if mine := codexOwnInstructions(servers[0].Env); mine != "" {
 			text = mine + "\n\n" + text
 		}
 		quoted, err := json.Marshal(text)
@@ -161,23 +161,11 @@ func codexAddServer(servers ...MCPServer) ([]string, error) {
 	return out, nil
 }
 
-// codexHome is where Codex keeps its config. A variable so that a test can point it
-// at a fake.
-var codexHome = func() string {
-	if h := os.Getenv("CODEX_HOME"); h != "" {
-		return h
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".codex")
-}
-
-// codexOwnInstructions is the developer_instructions in the person's config file, or
-// nothing if it has none or can't be read: the launch then gives omni's alone.
-func codexOwnInstructions() string {
-	dir := codexHome()
+// codexOwnInstructions is the developer_instructions in the person's config file, under
+// the CODEX_HOME Codex will run with (CodexHome), or nothing if it has none or can't be
+// read: the launch then gives omni's alone.
+func codexOwnInstructions(env map[string]string) string {
+	dir := CodexHome(env)
 	if dir == "" {
 		return ""
 	}

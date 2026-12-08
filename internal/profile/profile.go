@@ -137,6 +137,9 @@ type MCPServer struct {
 	// Instructions is told to the agent as instructions of its own, as a server's
 	// alone reach some models less surely.
 	Instructions string
+	// Env is the user's [env] config the agent is launched with, which can say where
+	// the agent keeps its own config (CODEX_HOME).
+	Env map[string]string
 	// Launch is what the person typed after the agent's name, so that a launch adds to
 	// their flags and never takes the place of one.
 	Launch []string

@@ -133,9 +133,7 @@ func TestCodexIsToldAboutItsInboxAndApprovesItByName(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("model = \"x\"\ndeveloper_instructions = \"Mine.\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	was := codexHome
-	codexHome = func() string { return home }
-	t.Cleanup(func() { codexHome = was })
+	t.Setenv("CODEX_HOME", home)
 
 	args, err := Lookup("codex").AddServer(MCPServer{
 		Name: "omni-ab", Command: "/bin/omni", Args: []string{"bridge", "/t"}, Tools: bridgeTools, Instructions: `Read "your" inbox.`,
@@ -161,9 +159,7 @@ func TestCodexIsToldAboutItsInboxAndApprovesItByName(t *testing.T) {
 // What a person typed after omni's flags wins, and what is in their config isn't
 // lost when they typed nothing of the kind.
 func TestCodexDoesntReplaceAPersonsInstructions(t *testing.T) {
-	was := codexHome
-	codexHome = func() string { return t.TempDir() }
-	t.Cleanup(func() { codexHome = was })
+	t.Setenv("CODEX_HOME", t.TempDir())
 	args, err := Lookup("codex").AddServer(MCPServer{
 		Name: "omni-ab", Command: "/bin/omni", Instructions: "Read your inbox.",
 		Launch: []string{"-c", `developer_instructions="Theirs."`},
@@ -234,5 +230,27 @@ func TestCodexWaitsOnABrowserStepAsLongAsAPersonCan(t *testing.T) {
 	}
 	if strings.Contains(joined, "mcp_servers.omni-ab.tool_timeout_sec") {
 		t.Errorf("a server that names no timeout got another's: %q", args)
+	}
+}
+
+// A CODEX_HOME in the user's [env] is the config Codex runs with, so the instructions
+// omni keeps are read from there, not from omni's own environment.
+func TestCodexReadsInstructionsFromTheAgentsCodexHome(t *testing.T) {
+	theirs, omnis := t.TempDir(), t.TempDir()
+	for dir, text := range map[string]string{theirs: "Theirs.", omnis: "Omni's environment."} {
+		if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("developer_instructions = \""+text+"\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("CODEX_HOME", omnis)
+	args, err := Lookup("codex").AddServer(MCPServer{
+		Name: "omni-ab", Command: "/bin/omni", Instructions: "inbox", Env: map[string]string{"CODEX_HOME": theirs},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, "\n")
+	if !strings.Contains(joined, `developer_instructions="Theirs.\n\ninbox"`) || strings.Contains(joined, "Omni's") {
+		t.Errorf("%q", args)
 	}
 }
