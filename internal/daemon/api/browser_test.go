@@ -33,6 +33,8 @@ type fakeBrowsers struct {
 	cookies string
 	// signedOut is the server's answer to a sign-out, when not the usual one.
 	signedOut string
+	// failStep fails every step, as a launch that is refused does.
+	failStep error
 	// noSignIns is why the browser keeps no sign-ins, or nil for one that keeps them,
 	// as omni's does at the signed-in level.
 	noSignIns error
@@ -84,6 +86,9 @@ func (v *fakeView) Do(_ context.Context, args map[string]any) (json.RawMessage, 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.did = append(f.did, args)
+	if f.failStep != nil {
+		return nil, f.failStep
+	}
 	switch args["op"] {
 	case "hold":
 		f.held = args["on"] == true

@@ -61,16 +61,16 @@ func cftStopped() bool {
 var (
 	// errOtherKey is a profile keyed by another Keychain item: the person's Chrome's or
 	// Edge's, from before omni used its own.
-	errOtherKey = errors.New("This project's browser kept its sign-ins under your own Chrome's Keychain key. " +
+	errOtherKey error = driver.KeyRefusal("This project's browser kept its sign-ins under your own Chrome's Keychain key. " +
 		"omni now uses a key of its own, which can't read them. Clear the project's browser and sign in again")
 	// errMockKey is a profile made for practice sites, under Chromium's fixed key.
-	errMockKey = errors.New("This project's browser was made for practice sites, under Chromium's fixed key, so it can't keep " +
+	errMockKey error = driver.KeyRefusal("This project's browser was made for practice sites, under Chromium's fixed key, so it can't keep " +
 		"real sign-ins. Clear the project's browser and start it again")
 	// errSharedItem is a Keychain item omni would key with that something else made.
-	errSharedItem = fmt.Errorf("Your login Keychain already has an item named %q, and omni didn't make it: a Chromium you run, "+
+	errSharedItem error = driver.KeyRefusal(fmt.Sprintf("Your login Keychain already has an item named %q, and omni didn't make it: a Chromium you run, "+
 		"or a test tool, did. omni's Chrome for Testing would key its cookies with it, sharing that key, so the browser won't "+
 		"start for real websites. If nothing you use needs that item, delete it in Keychain Access and start the browser again",
-		driver.KeychainItem)
+		driver.KeychainItem))
 )
 
 // keyProfile checks, before Chrome for Testing starts on it, that profile's cookies

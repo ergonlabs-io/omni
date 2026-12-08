@@ -284,7 +284,9 @@ func browserSignIns(ctx context.Context, d browserCaller, ref api.BrowserRef, as
 // printSignIns lists sites, which are the daemon's own grouping of cookie domains and
 // of the origins that keep storage.
 func printSignIns(out io.Writer, got api.BrowserSignIns, loc *time.Location) {
-	if len(got.Sites) == 0 {
+	if got.OtherKey {
+		// Nothing was listed, so don't say it keeps nothing: AtRest says why.
+	} else if len(got.Sites) == 0 {
 		fmt.Fprintln(out, "The browser keeps nothing for any site.")
 	} else {
 		w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)

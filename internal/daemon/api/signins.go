@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/netip"
 	"net/url"
@@ -35,6 +36,29 @@ type BrowserSignIns struct {
 	OSKeyed bool `json:"osKeyed"`
 	// AtRest is how they are kept on disk, in a sentence to show.
 	AtRest string `json:"atRest"`
+	// KeychainItem is the macOS login Keychain item omni's own Chrome for Testing keys
+	// the cookies with. It is empty on other systems, and for a browser whose cookies
+	// aren't under that item, such as one for practice sites.
+	KeychainItem string `json:"keychainItem,omitempty"`
+	// BrowserAge is how old omni's Chrome for Testing is. It is there only where that
+	// is the project's browser: on macOS, for one that keys its cookies with the OS.
+	BrowserAge *BrowserAge `json:"browserAge,omitempty"`
+	// OtherKey says the browser won't start because its cookies are, or would be, under
+	// a key that isn't omni's own: the profile's record names another one or none, or
+	// the Keychain item is one omni didn't make. Sites is then empty, as nothing was
+	// opened to list, and AtRest says why and what to do.
+	OtherKey bool `json:"otherKey,omitempty"`
+}
+
+// BrowserAge is how long ago the pinned Chrome for Testing was published. It doesn't
+// update itself: a newer omni carries a newer one.
+type BrowserAge struct {
+	Days int `json:"days"`
+	// Warn says it is old enough to tell the person.
+	Warn bool `json:"warn"`
+	// Stop says it is too old to keep sign-ins in, so they go when the browser next
+	// starts.
+	Stop bool `json:"stop"`
 }
 
 // BrowserSite is one site the browser holds cookies or storage for: a registrable
@@ -137,6 +161,16 @@ func atRestSentence(osKeyed, kept bool, fixedKey, age int) string {
 	return how
 }
 
+// ownBrowser is what a sign-ins answer says of omni's own Chrome for Testing, which is
+// the browser on a Mac (goos) wherever cookies are under an OS key: its Keychain item,
+// and its age in days.
+func ownBrowser(goos string, keyed bool, days int) (string, *BrowserAge) {
+	if goos != "darwin" || !keyed {
+		return "", nil
+	}
+	return driver.KeychainItem, &BrowserAge{Days: days, Warn: days >= driver.CfTWarnDays, Stop: days >= driver.CfTStopDays}
+}
+
 // browserSignIns lists the sites a project's browser holds cookies or storage for. It
 // starts the browser if it isn't running, as the cookies are in the profile it opens.
 func (c *call) browserSignIns(p BrowserRef) (BrowserSignIns, error) {
@@ -146,7 +180,15 @@ func (c *call) browserSignIns(p BrowserRef) (BrowserSignIns, error) {
 	}
 	defer v.Close()
 	kept := v.SignIns() == nil
+	age := driver.CfTAge(time.Now())
 	raw, err := v.Do(c.ctx, map[string]any{"op": "signins"})
+	var other driver.KeyRefusal
+	if errors.As(err, &other) {
+		// An answer, not a refusal, so a client can offer to clear the browser.
+		out := BrowserSignIns{Sites: []BrowserSite{}, AtRest: other.Error(), OtherKey: true}
+		out.KeychainItem, out.BrowserAge = ownBrowser(runtime.GOOS, true, age)
+		return out, nil
+	}
 	if err != nil {
 		return BrowserSignIns{}, refusedStep(err)
 	}
@@ -204,7 +246,8 @@ func (c *call) browserSignIns(p BrowserRef) (BrowserSignIns, error) {
 		}
 	}
 	osKeyed := got.OSKeys && got.FixedKey == 0
-	out := BrowserSignIns{Sites: []BrowserSite{}, OSKeyed: osKeyed, AtRest: atRestSentence(osKeyed, kept, got.FixedKey, driver.CfTAge(time.Now()))}
+	out := BrowserSignIns{Sites: []BrowserSite{}, OSKeyed: osKeyed, AtRest: atRestSentence(osKeyed, kept, got.FixedKey, age)}
+	out.KeychainItem, out.BrowserAge = ownBrowser(runtime.GOOS, osKeyed, age)
 	for _, s := range by {
 		slices.Sort(s.Storage)
 		out.Sites = append(out.Sites, *s)

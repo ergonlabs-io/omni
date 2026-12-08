@@ -5,6 +5,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
 )
 
 // A site that keeps its sign-in in storage is listed, on a name under it as well as its
@@ -95,4 +97,53 @@ func TestTheAtRestSentenceNamesTheKeyAndTheAge(t *testing.T) {
 		"so omni no longer keeps sign-ins in it: they go when the browser next starts. A newer omni carries security fixes.") {
 		t.Errorf("too old: %q", got)
 	}
+}
+
+// On a Mac a keyed browser's answer names the Keychain item and says how old omni's
+// Chrome for Testing is; a practice browser, and Linux, say neither.
+func TestSignInsNameTheOwnBrowserOnlyWhereItIsUsed(t *testing.T) {
+	for _, c := range []struct {
+		days       int
+		warn, stop bool
+	}{{0, false, false}, {29, false, false}, {30, true, false}, {89, true, false}, {90, true, true}} {
+		item, age := ownBrowser("darwin", true, c.days)
+		if item != "Chromium Safe Storage" || age == nil || *age != (BrowserAge{Days: c.days, Warn: c.warn, Stop: c.stop}) {
+			t.Errorf("%d days: %q %+v", c.days, item, age)
+		}
+	}
+	if item, age := ownBrowser("darwin", false, 100); item != "" || age != nil {
+		t.Errorf("practice: %q %+v", item, age)
+	}
+	if item, age := ownBrowser("linux", true, 100); item != "" || age != nil {
+		t.Errorf("linux: %q %+v", item, age)
+	}
+
+	h, f, _ := newBrowsing(t)
+	c := h.client("desktop")
+	s := h.session(c, "m1")
+	f.cookies = `{"osKeys":true,"fixedKey":0,"cookies":[]}`
+	got := rpc[BrowserSignIns](t, c, "browser.signIns", BrowserRef{SessionID: s.ID})
+	mac := runtime.GOOS == "darwin"
+	if (got.KeychainItem != "") != mac || (got.BrowserAge != nil) != mac || got.OtherKey {
+		t.Errorf("keyed: %+v", got)
+	}
+}
+
+// A browser that won't start because of whose key its cookies are under answers with
+// that said, rather than failing. Any other launch refusal still fails.
+func TestSignInsSayWhenTheBrowserIsUnderAnotherKey(t *testing.T) {
+	h, f, _ := newBrowsing(t)
+	c := h.client("desktop")
+	s := h.session(c, "m1")
+	// The launcher puts the server's name in front, which isn't shown.
+	f.failStep = fmt.Errorf("omni.browser: %w", driver.KeyRefusal("Under another key. Clear the project's browser."))
+	got := rpc[BrowserSignIns](t, c, "browser.signIns", BrowserRef{SessionID: s.ID})
+	if !got.OtherKey || got.OSKeyed || got.Sites == nil || len(got.Sites) != 0 || got.AtRest != "Under another key. Clear the project's browser." {
+		t.Fatalf("sign-ins: %+v", got)
+	}
+	if (got.KeychainItem != "") != (runtime.GOOS == "darwin") {
+		t.Errorf("item: %q", got.KeychainItem)
+	}
+	f.failStep = driver.ErrNoCfT
+	refused(t, c, "browser.signIns", BrowserRef{SessionID: s.ID}, CodeBrowserRefused)
 }

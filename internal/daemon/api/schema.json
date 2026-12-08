@@ -1110,6 +1110,25 @@
       ],
       "type": "object"
     },
+    "BrowserAge": {
+      "properties": {
+        "days": {
+          "type": "integer"
+        },
+        "stop": {
+          "type": "boolean"
+        },
+        "warn": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "days",
+        "warn",
+        "stop"
+      ],
+      "type": "object"
+    },
     "BrowserFrameParams": {
       "properties": {
         "data": {
@@ -1344,8 +1363,38 @@
         "atRest": {
           "type": "string"
         },
+        "browserAge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BrowserAge"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "keychainItem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "osKeyed": {
           "type": "boolean"
+        },
+        "otherKey": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "sites": {
           "anyOf": [

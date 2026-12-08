@@ -156,6 +156,11 @@ func TestSignInsAreSitesNeverCookies(t *testing.T) {
 	if !strings.HasPrefix(out.String(), "The browser keeps nothing") {
 		t.Fatal(out.String())
 	}
+	out.Reset()
+	printSignIns(&out, api.BrowserSignIns{Sites: []api.BrowserSite{}, AtRest: "Why it won't start.", OtherKey: true}, time.UTC)
+	if out.String() != "Why it won't start.\n" {
+		t.Fatalf("another key: %q", out.String())
+	}
 }
 
 // signOutAnswer is a daemon that answers a sign-out with result.

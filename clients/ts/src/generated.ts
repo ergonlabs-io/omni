@@ -30,6 +30,7 @@ Author?: Author
 BoundCommand?: BoundCommand
 BoundServer?: BoundServer
 Breaker?: Breaker
+BrowserAge?: BrowserAge
 BrowserFrameParams?: BrowserFrameParams
 BrowserInput?: BrowserInput
 BrowserInputParams?: BrowserInputParams
@@ -631,6 +632,11 @@ new_limit?: (number | null)
 unit: string
 value?: (number | null)
 }
+export interface BrowserAge {
+days: number
+stop: boolean
+warn: boolean
+}
 export interface BrowserFrameParams {
 data: string
 height: number
@@ -670,7 +676,10 @@ width: number
 }
 export interface BrowserSignIns {
 atRest: string
+browserAge?: (BrowserAge | null)
+keychainItem?: (string | null)
 osKeyed: boolean
+otherKey?: (boolean | null)
 sites: (BrowserSite[] | null)
 }
 export interface BrowserSite {

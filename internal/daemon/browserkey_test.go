@@ -150,6 +150,10 @@ func TestAProfileUnderAnotherKeyRefusesToStart(t *testing.T) {
 			!strings.Contains(err.Error(), "Clear the project's browser") {
 			t.Errorf("%s: %v", name, err)
 		}
+		// Only a refusal about the key is one: a newer Chrome's profile isn't.
+		if isKeyRefusal(err) != (c.want != nil) {
+			t.Errorf("%s: a key refusal %v", name, isKeyRefusal(err))
+		}
 	}
 	// The same profile, emptied as one that keeps no sign-ins is, starts.
 	home := t.TempDir()
@@ -159,6 +163,11 @@ func TestAProfileUnderAnotherKeyRefusesToStart(t *testing.T) {
 	if _, err := prepareBrowser(home, func() bool { return false })(notKept, firstparty.Scope{Project: "prj_ABC234"}); err != nil {
 		t.Errorf("an emptied profile: %v", err)
 	}
+}
+
+func isKeyRefusal(err error) bool {
+	var r driver.KeyRefusal
+	return errors.As(err, &r)
 }
 
 // Q1: an item omni would key with, which something else made, is refused; one omni
@@ -171,6 +180,9 @@ func TestAKeychainItemOmniDidntMakeIsRefused(t *testing.T) {
 	_, err := prepare(keptAt(enablement.PublicSites), firstparty.Scope{Project: "prj_ABC234"})
 	if !errors.Is(err, errSharedItem) || !strings.Contains(err.Error(), `"Chromium Safe Storage"`) || !strings.Contains(err.Error(), "Keychain Access") {
 		t.Fatalf("shared: %v", err)
+	}
+	if !isKeyRefusal(err) {
+		t.Error("a shared item isn't called another key")
 	}
 	// A profile's marker says omni made it.
 	writeKey(filepath.Join(home, "browser", "prj_MINE01"), profileKey{Store: "keychain", Item: driver.KeychainItem})

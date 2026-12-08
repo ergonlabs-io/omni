@@ -57,6 +57,12 @@ var ErrNoCfT = errors.New("omni keeps sign-ins on macOS with its own Chrome for 
 // ErrCfTChanged is an installed Chrome for Testing that isn't what omni installed.
 var ErrCfTChanged = errors.New("omni's Chrome for Testing isn't what omni setup chrome installed")
 
+// KeyRefusal is a refusal to start a browser because its cookies are, or would be,
+// under a key that isn't omni's own, in a sentence to show.
+type KeyRefusal string
+
+func (r KeyRefusal) Error() string { return string(r) }
+
 // CfT is the pinned Chrome for Testing, installed or not, under Root, the shipped
 // servers' directory.
 type CfT struct {
