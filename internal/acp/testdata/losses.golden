@@ -195,6 +195,7 @@ taint (entire kind)
 taint.by
 taint.reason
 taint.source
+taint.via
 task (entire kind)
 task.exitCode
 task.sessionId
