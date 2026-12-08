@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -337,5 +338,30 @@ func TestAWakeForkAndAWrappedSessionHaveNoBrowser(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// On Linux a browser for real websites starts only when a Secret Service answers, and
+// the refusal says why none did. Practice sites keep Playwright's defaults.
+func TestABrowserForRealSitesNeedsAKeyringThatAnswers(t *testing.T) {
+	was := keyring
+	t.Cleanup(func() { keyring = was })
+	keyring = func() error { return errors.New("no Secret Service answers on the session bus") }
+	if args, err := atRest(enablement.Mock); err != nil || args != nil {
+		t.Fatalf("practice: %v %v", args, err)
+	}
+	args, err := atRest(enablement.PublicSites)
+	if runtime.GOOS != "linux" {
+		if err != nil || !slices.Equal(args, []string{"--os-keys"}) {
+			t.Fatalf("%s: %v %v", runtime.GOOS, args, err)
+		}
+		return
+	}
+	if !errors.Is(err, errNoKeyring) || !strings.Contains(err.Error(), "no Secret Service answers") {
+		t.Fatalf("no keyring: %v %v", args, err)
+	}
+	keyring = func() error { return nil }
+	if args, err := atRest(enablement.PublicSites); err != nil || !slices.Equal(args, []string{"--os-keys"}) {
+		t.Fatalf("a keyring: %v %v", args, err)
 	}
 }

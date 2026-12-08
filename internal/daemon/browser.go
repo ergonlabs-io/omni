@@ -1,18 +1,21 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/enablement"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
 	"github.com/ergonlabs-io/omni/internal/project"
+	"github.com/ergonlabs-io/omni/internal/sessionbus"
 )
 
 // browserDir holds a browser profile per project, in the omni home, which
@@ -99,8 +102,10 @@ func atRest(level enablement.Level) ([]string, error) {
 	if level <= enablement.Mock {
 		return nil, nil
 	}
-	if runtime.GOOS == "linux" && !hasKeyring() {
-		return nil, errNoKeyring
+	if runtime.GOOS == "linux" {
+		if err := keyring(); err != nil {
+			return nil, fmt.Errorf("%w (%v)", errNoKeyring, err)
+		}
 	}
 	return []string{"--os-keys"}, nil
 }
@@ -109,10 +114,19 @@ func atRest(level enablement.Level) ([]string, error) {
 var errNoKeyring = errors.New("omni keeps browser sign-ins only under a key your computer holds, and this Linux session " +
 	"has no keyring (Secret Service) running, so the browser won't start for real websites")
 
-// hasKeyring says a Secret Service could answer: there is a session bus to ask it on.
-// Chrome asks it itself, and a launch with --os-keys refuses a fixed-key fallback. It
-// is a variable so tests can say.
-var hasKeyring = func() bool { return os.Getenv("DBUS_SESSION_BUS_ADDRESS") != "" }
+// keyring says why no Secret Service answers on the session bus, or nil when one
+// does: it is asked to open a session, as Chrome's libsecret does. A bus alone isn't a
+// keyring, and Chrome given one with nothing on it may fall back to its fixed key. The
+// driver also refuses a profile whose cookies show that it did. It is a variable so
+// tests can say.
+var keyring = func() error {
+	ctx, cancel := context.WithTimeout(context.Background(), keyringWait)
+	defer cancel()
+	return sessionbus.SecretService(ctx, os.Getenv, os.Getuid())
+}
+
+// keyringWait is how long a keyring has to answer, which includes the bus starting it.
+const keyringWait = 15 * time.Second
 
 // Browsers are the daemon's project browsers, as the protocol's project methods
 // need them: one to clear, or to go with its project.
