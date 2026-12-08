@@ -469,8 +469,18 @@ before you're asked, and the browser starts from an empty profile each time.
   `.local` or `.internal`), private networks, cloud metadata addresses, a name that
   resolves to any of those even once, and any port but 80 and 443.
 - **Its cookies are kept under your computer's key, and not for long.** A real
-  website sets cookies, so the profile's are encrypted with a key in your macOS login
-  Keychain, or your keyring (Secret Service) on Linux. On Linux, if no keyring
+  website sets cookies, so the profile's are encrypted with a key your computer
+  holds. On macOS, omni runs its own Chrome for Testing for real sites, installed by
+  `omni setup chrome` (about 200 MB from Google's storage, after it asks), so the
+  key is the login Keychain item "Chromium Safe Storage", never your Chrome's
+  "Chrome Safe Storage": a browser an agent drives never holds the key to your own
+  Chrome's cookies. If that item is already there and omni didn't make it, as a
+  Chromium you run would, the browser doesn't start rather than share it. Chrome for
+  Testing doesn't update itself: omni warns once it is 30 days old and stops keeping
+  sign-ins in it at 90, until a newer omni pins a newer one. A project browser an
+  older omni kept under your Chrome's key doesn't start: clear the project's
+  browser and sign in again. Practice sites still use your own Chrome, with a mock
+  keychain. On Linux the key is in your keyring (Secret Service), and if no keyring
   answers on the session bus, the browser doesn't start. Until the signed-in level,
   they go the next time the browser or omni starts. Only cookies are encrypted: what
   sites keep in localStorage, IndexedDB and Cache Storage, where many keep their

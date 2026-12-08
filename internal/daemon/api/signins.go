@@ -9,10 +9,12 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"golang.org/x/net/publicsuffix"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
 )
 
 // A project's browser keeps what its sites set, sign-ins included, in its profile,
@@ -105,8 +107,9 @@ func checkSite(raw string) (string, error) {
 
 // atRestSentence says how a profile's cookies are kept on disk, on this computer, and
 // for how long: kept says they outlive the browser, which they do only from the
-// signed-in level up.
-func atRestSentence(osKeyed, kept bool, fixedKey int) string {
+// signed-in level up. On macOS, age is how many days old omni's Chrome for Testing is
+// (driver.CfTAge); elsewhere it is ignored.
+func atRestSentence(osKeyed, kept bool, fixedKey, age int) string {
 	if fixedKey > 0 {
 		return "Some of this browser's cookies are kept under Chromium's fixed key, not your keyring, which anything that can read " +
 			"the profile can undo. It won't start again until you clear the project's browser."
@@ -115,13 +118,21 @@ func atRestSentence(osKeyed, kept bool, fixedKey int) string {
 		return "This browser is for practice sites on this computer, so its cookies are kept under Chromium's fixed key, " +
 			"which anything that can read the profile can undo. It never holds a real sign-in."
 	}
+	mac := runtime.GOOS == "darwin"
 	how := "Its cookies are encrypted with a key kept in your keyring (Secret Service)."
-	if runtime.GOOS == "darwin" {
-		how = "Its cookies are encrypted with a key kept in your macOS login Keychain."
+	if mac {
+		how = fmt.Sprintf("Its cookies are encrypted with a key kept in your macOS login Keychain, under the item %q that omni's own "+
+			"Chrome for Testing made. It isn't your Chrome's key. A Chromium you run yourself would use the same item.", driver.KeychainItem)
 	}
 	how += " What sites keep in storage, such as localStorage, Chrome doesn't encrypt."
-	if !kept {
+	stopped := mac && age >= driver.CfTStopDays
+	if !kept && !stopped {
 		how += " omni doesn't keep sign-ins yet, so they go when the browser next starts, and nobody can sign in to it."
+	}
+	if mac {
+		if old := driver.CfTAgeSentence(age); old != "" {
+			how += " " + old
+		}
 	}
 	return how
 }
@@ -193,7 +204,7 @@ func (c *call) browserSignIns(p BrowserRef) (BrowserSignIns, error) {
 		}
 	}
 	osKeyed := got.OSKeys && got.FixedKey == 0
-	out := BrowserSignIns{Sites: []BrowserSite{}, OSKeyed: osKeyed, AtRest: atRestSentence(osKeyed, kept, got.FixedKey)}
+	out := BrowserSignIns{Sites: []BrowserSite{}, OSKeyed: osKeyed, AtRest: atRestSentence(osKeyed, kept, got.FixedKey, driver.CfTAge(time.Now()))}
 	for _, s := range by {
 		slices.Sort(s.Storage)
 		out.Sites = append(out.Sites, *s)

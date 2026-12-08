@@ -53,8 +53,10 @@ done hands the browser back to the agent.
 
 signins lists the sites the browser keeps cookies or storage for (localStorage,
 IndexedDB, Cache Storage), where sites keep their sign-ins, and how they are kept
-on disk. Cookies are encrypted with a key your computer holds; storage isn't. It
-never shows a cookie or what is stored.
+on disk. Cookies are encrypted with a key your computer holds; storage isn't. On
+macOS that key is the Keychain item "Chromium Safe Storage" of omni's own Chrome
+for Testing (omni setup chrome), never your Chrome's. It never shows a cookie or
+what is stored.
 
 signout removes one site's cookies and storage from the browser, for the site,
 such as example.com, and every name under it, such as login.example.com. Every

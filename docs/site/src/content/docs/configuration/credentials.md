@@ -113,6 +113,16 @@ Routing sends your requests to a backend that is not your agent's provider,
 so omni has to authenticate to that backend itself. It needs a key — and
 there is exactly one place you may put one, which is not `omni.conf`.
 
+## The browser's Keychain item (macOS)
+
+For real websites, omni's browser on macOS is its own Chrome for Testing (`omni setup
+chrome`), which keeps its cookies under the login Keychain item **Chromium Safe
+Storage**, account **Chromium**. It isn't your Chrome's **Chrome Safe Storage**, which
+omni never uses. To remove it, clear every project's browser first, then delete the
+item in Keychain Access: a profile it keyed can't be read without it. A Chromium you
+run yourself uses an item of the same name, so omni won't start its browser if it
+finds one it didn't make.
+
 ## Keys never go in config
 
 A backend names the *variable* holding its key, never the key:

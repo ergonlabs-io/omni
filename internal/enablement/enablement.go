@@ -131,8 +131,13 @@ var (
 	// and the browser.signIns and browser.signOut methods, which cover what sites keep in
 	// storage as well as cookies) but not yet measured on a real Keychain or keyring,
 	// which no test may touch. Only cookies are keyed: storage sits in the profile in the
-	// clear, as the help and the sign-ins list say. A person measures it on a mock site
-	// and records the day and where, in checked, before it counts.
+	// clear, as the help and the sign-ins list say. On macOS the key is omni's own
+	// Chrome for Testing's Keychain item, "Chromium Safe Storage", never the person's
+	// Chrome's "Chrome Safe Storage" (internal/daemon/browserkey.go): a profile records
+	// the item that keyed it, and omni refuses an item it didn't make. A person measures
+	// it on a mock site, with the Chrome for Testing omni setup chrome installs, and
+	// records the day, where, the Chrome for Testing version and the Keychain item, in
+	// checked, before it counts.
 	keyedSignIns = Control{What: "sign-ins kept under a key your computer holds, listed and removed site by site",
 		by: measured, in: "internal/daemon/browser.go"}
 	personApproval = Control{What: "approvals that only you can give, never a program in the session", in: "internal/daemon/api/approvaltoken.go"}

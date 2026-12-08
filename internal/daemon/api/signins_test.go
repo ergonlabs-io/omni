@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -61,5 +62,37 @@ func TestSigningOutFailsWhenStorageIsLeft(t *testing.T) {
 	e := refused(t, c, "browser.signOut", BrowserSignOutParams{SessionID: s.ID, Site: "shop.example"}, CodeBrowserRefused)
 	if !strings.Contains(e.Message, "storage couldn't be removed") || !strings.Contains(e.Message, "Clear the project's browser") {
 		t.Fatalf("refused with %q", e.Message)
+	}
+}
+
+// On a Mac the sentence names the Keychain item omni's own Chrome for Testing made,
+// and says so as that browser ages; Linux keeps its sentence.
+func TestTheAtRestSentenceNamesTheKeyAndTheAge(t *testing.T) {
+	got := atRestSentence(true, true, 0, 1)
+	if runtime.GOOS != "darwin" {
+		if got != "Its cookies are encrypted with a key kept in your keyring (Secret Service). What sites keep in storage, such as localStorage, Chrome doesn't encrypt." {
+			t.Fatalf("%q", got)
+		}
+		if atRestSentence(true, true, 0, 200) != got {
+			t.Fatal("the age changed the sentence off a Mac")
+		}
+		return
+	}
+	const mac = `Its cookies are encrypted with a key kept in your macOS login Keychain, under the item "Chromium Safe Storage" that ` +
+		`omni's own Chrome for Testing made. It isn't your Chrome's key. A Chromium you run yourself would use the same item. ` +
+		`What sites keep in storage, such as localStorage, Chrome doesn't encrypt.`
+	if got != mac {
+		t.Fatalf("%q", got)
+	}
+	if got := atRestSentence(true, false, 0, 1); got != mac+" omni doesn't keep sign-ins yet, so they go when the browser next starts, and nobody can sign in to it." {
+		t.Errorf("not kept: %q", got)
+	}
+	if got := atRestSentence(true, true, 0, 45); got != mac+" omni's Chrome for Testing is 45 days old and doesn't update itself; a newer omni carries security fixes." {
+		t.Errorf("old: %q", got)
+	}
+	got = atRestSentence(true, false, 0, 90)
+	if strings.Contains(got, "doesn't keep sign-ins yet") || !strings.HasSuffix(got, " omni's Chrome for Testing is 90 days old and doesn't update itself, "+
+		"so omni no longer keeps sign-ins in it: they go when the browser next starts. A newer omni carries security fixes.") {
+		t.Errorf("too old: %q", got)
 	}
 }
