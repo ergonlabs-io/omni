@@ -1268,7 +1268,7 @@ func TestABackgroundTaskStaysConfinedAndReachable(t *testing.T) {
 		t.Fatal(err)
 	}
 	killed := taskCall(t, bt, env, "c4", map[string]any{"task": id, "signal": "kill"})
-	if killed["state"] != event.TaskKilled {
+	if killed["state"] != string(event.TaskKilled) {
 		t.Errorf("state %v", killed["state"])
 	}
 	if bt.Processes.Running() != 0 {
