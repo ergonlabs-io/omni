@@ -22,6 +22,14 @@ type fileKeychain struct {
 	mu   sync.Mutex
 }
 
+// fileContents is the file's format. Version is fileVersion.
+type fileContents struct {
+	Version int               `json:"version"`
+	Items   map[string]string `json:"items"`
+}
+
+const fileVersion = 1
+
 func (k *fileKeychain) load() (map[string]string, error) {
 	items := map[string]string{}
 	info, err := os.Lstat(k.path)
@@ -42,8 +50,15 @@ func (k *fileKeychain) load() (map[string]string, error) {
 		return nil, fmt.Errorf("omni can't read %s", k.path)
 	}
 	// The error says nothing of what's in the file, which is secrets.
-	if json.Unmarshal(data, &items) != nil {
+	var c fileContents
+	if json.Unmarshal(data, &c) != nil {
 		return nil, fmt.Errorf("%s is damaged", k.path)
+	}
+	if c.Version != fileVersion {
+		return nil, fmt.Errorf("%s is version %d, which this omni can't read", k.path, c.Version)
+	}
+	if c.Items != nil {
+		items = c.Items
 	}
 	return items, nil
 }
@@ -57,7 +72,7 @@ func (k *fileKeychain) save(items map[string]string) error {
 		}
 		return nil
 	}
-	data, err := json.Marshal(items)
+	data, err := json.Marshal(fileContents{Version: fileVersion, Items: items})
 	if err != nil {
 		return failed
 	}
