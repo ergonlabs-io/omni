@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/config"
+	"github.com/ergonlabs-io/omni/internal/daemon"
 	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/policy/org"
 	"github.com/ergonlabs-io/omni/internal/profile"
@@ -24,17 +26,6 @@ func runAgent(inv *Invocation) int {
 			fmt.Fprintf(os.Stderr, "  did you mean: %s\n\n", strings.Join(s, ", "))
 		}
 		fmt.Fprintf(os.Stderr, "  known agents: %s\n", strings.Join(profile.Names(), ", "))
-		fmt.Fprintf(os.Stderr, "  add your own: ~/.omni/profiles.d/<name>.conf\n")
-		return exitUsage
-	}
-
-	// --all-traffic must fail loudly where Tier 2 is unsupported rather than
-	// silently leaving traffic unintercepted.
-	if inv.Has("--all-traffic") && !p.SupportsTier2() {
-		errorf("agent %q does not support --all-traffic\n", p.Name)
-		fmt.Fprintf(os.Stderr,
-			"  no confirmed CA trust mechanism for this agent's runtime.\n"+
-				"  its LLM traffic is still intercepted without --all-traffic.\n")
 		return exitUsage
 	}
 
@@ -46,6 +37,9 @@ func runAgent(inv *Invocation) int {
 				"  %s traffic passes through unchanged.\n", p.Name)
 		return exitUsage
 	}
+
+	// Asked before the config is loaded, which makes the home to keep the project in.
+	fresh := noHomeYet()
 
 	eff, err := loadHere(p.Name)
 	if err != nil {
@@ -79,16 +73,9 @@ func runAgent(inv *Invocation) int {
 	if inv.Has("--record") {
 		overrides["record.enabled"] = "true"
 	}
-	if inv.Has("--record-only") {
-		overrides["mode"] = string(config.ModeRecord)
-		overrides["record.enabled"] = "true"
-	}
 	if inv.Has("--no-record") {
 		overrides["record.enabled"] = "false"
 	}
-	// --all-traffic sets nothing: Tier 2 full MITM is not implemented, so
-	// there is no config key for it to move. The flag survives only for the
-	// SupportsTier2 rejection above, which is a real check.
 	if len(overrides) > 0 {
 		if err := eff.Override(overrides, "command line"); err != nil {
 			errorf("%v", err)
@@ -133,6 +120,9 @@ func runAgent(inv *Invocation) int {
 	if inv.Has("--dry-run") {
 		return dryRun(inv, p, eff, binPath, routing)
 	}
+	if fresh {
+		firstRun()
+	}
 	return launch(inv, p, eff, binPath, routing, nil)
 }
 
@@ -159,14 +149,24 @@ func runSubcommand(inv *Invocation) int {
 	if _, ok := experimentalCommands[inv.Subcommand]; ok && !experimentalOn() {
 		return refuseExperimental(inv.Subcommand)
 	}
+	if now, ok := deprecatedCommands[inv.Subcommand]; ok {
+		errorf("warning: omni %s is now omni %s, and the old name will be removed", inv.Subcommand, now)
+	}
 	switch inv.Subcommand {
 	case "help":
-		fmt.Fprint(os.Stdout, helpText())
-		return exitOK
+		return runHelp(inv)
 	case "version":
 		fmt.Fprintln(os.Stdout, versionString())
 		return exitOK
 	case "init":
+		switch args := inv.SubcommandArgs; {
+		case len(args) == 1 && (args[0] == "--help" || args[0] == "-h"):
+			fmt.Fprint(os.Stdout, initHelp)
+			return exitOK
+		case len(args) > 0:
+			errorf("init takes no arguments, and got %q", args[0])
+			return exitUsage
+		}
 		code := runInit()
 		if code == exitOK {
 			// install.sh ends here, so this is where an upgrade takes effect.
@@ -184,7 +184,7 @@ func runSubcommand(inv *Invocation) int {
 		return runServe(inv)
 	case "report":
 		return runReport(inv)
-	case "sessions":
+	case "session", "sessions":
 		return runSessions(inv)
 	case "status":
 		return runStatus(inv)
@@ -205,7 +205,8 @@ func runSubcommand(inv *Invocation) int {
 	case "eval":
 		return runEval(inv)
 	case "route":
-		return runRoute(inv)
+		errorf("omni route is now omni eval route")
+		return exitUsage
 	case "todo":
 		return runTodo(inv)
 	case "chat":
@@ -246,7 +247,7 @@ func runSubcommand(inv *Invocation) int {
 		return runSchedule(inv)
 	case "memory":
 		return runMemory(inv)
-	case "escalations":
+	case "escalation", "escalations":
 		return runEscalations(inv)
 	case "inbox":
 		return runInbox(inv)
@@ -259,13 +260,24 @@ func runSubcommand(inv *Invocation) int {
 	case "peers":
 		return runPeers(inv)
 	case "ca", "completions":
-		errorf("not yet implemented: %s", inv.Subcommand)
-		return exitSoftware
+		// Names kept for later, so that no agent can take them.
+		errorf("%s isn't part of omni yet", inv.Subcommand)
+		return exitUsage
 	default:
 		errorf("unknown subcommand %q", inv.Subcommand)
 		return exitUsage
 	}
 }
+
+const initHelp = `omni init — create or repair ~/.omni
+
+USAGE
+    omni init
+
+Makes omni's home (~/.omni, or $OMNI_HOME) with omni.conf, an empty credentials
+file and sessions/, and starts the daemon. It never overwrites or removes what is
+there. omni <agent> does this itself on a machine that has no home yet.
+`
 
 func runInit() int {
 	home, err := config.Home()
@@ -299,28 +311,126 @@ func warnPermissions(home string) {
 	}
 }
 
-func runConfig(inv *Invocation) int {
-	args := inv.SubcommandArgs
-	if len(args) == 0 {
-		errorf("config requires a subcommand: show, check, path")
-		return exitUsage
-	}
+const configHelp = `omni config — show, check, and locate configuration
 
-	// `--agent <name>` selects which agent's effective config to resolve.
-	agent := ""
-	for i := 0; i < len(args)-1; i++ {
-		if args[i] == "--agent" {
-			agent = args[i+1]
+USAGE
+    omni config path
+    omni config show  [--agent <name>] [-c <key=value>]... [--json]
+    omni config check [--agent <name>] [-c <key=value>]...
+
+FLAGS
+    --agent <name>   the effective config of this agent (claude, codex, native)
+    -c <key=value>   override one key, as it would for a run; repeatable
+    --json           show only: {"schema_version":1,"agent":...,"settings":[...]},
+                     each setting a key, its value, where it came from and
+                     whether it is experimental
+`
+
+// configArgs is what `omni config` was asked.
+type configArgs struct {
+	verb, agent string
+	json, help  bool
+	settings    []string
+}
+
+// parseConfigArgs takes what it understands and refuses everything else: a flag
+// that was ignored would look as though it had worked. settings are those given
+// before the subcommand.
+func parseConfigArgs(args, settings []string) (configArgs, error) {
+	c := configArgs{settings: settings}
+	for i := 0; i < len(args); i++ {
+		name, value, inline := strings.Cut(args[i], "=")
+		take := func() (string, error) {
+			if !inline {
+				if i+1 >= len(args) {
+					return "", fmt.Errorf("%s requires a value", name)
+				}
+				i++
+				value = args[i]
+			}
+			if value == "" {
+				return "", fmt.Errorf("%s requires a value", name)
+			}
+			return value, nil
+		}
+		var err error
+		switch {
+		case name == "--agent":
+			c.agent, err = take()
+		case name == "-c":
+			var v string
+			v, err = take()
+			c.settings = append(c.settings, v)
+		case args[i] == "--json":
+			c.json = true
+		case args[i] == "--help" || args[i] == "-h":
+			c.help = true
+		case strings.HasPrefix(args[i], "-") || c.verb != "":
+			return c, fmt.Errorf("unknown config argument %q", args[i])
+		default:
+			c.verb = args[i]
+		}
+		if err != nil {
+			return c, err
 		}
 	}
+	if c.help {
+		return c, nil
+	}
+	switch c.verb {
+	case "show", "check":
+	case "path":
+		if c.agent != "" || len(c.settings) > 0 {
+			return c, errors.New("config path takes no flags")
+		}
+	case "":
+		return c, errors.New("config requires a subcommand: show, check, path")
+	default:
+		return c, fmt.Errorf("unknown config subcommand %q (want: show, check, path)", c.verb)
+	}
+	if c.json && c.verb != "show" {
+		return c, fmt.Errorf("--json applies to config show, not config %s", c.verb)
+	}
+	if c.agent != "" && c.agent != daemon.NativeAgent && profile.Lookup(c.agent) == nil {
+		return c, fmt.Errorf("agent %q not found; known agents: %s, %s", c.agent, strings.Join(profile.Names(), ", "), daemon.NativeAgent)
+	}
+	return c, nil
+}
 
-	settings, err := config.ParseOverrides(inv.All("-c"))
+// configDocument is what omni config show --json prints.
+type configDocument struct {
+	SchemaVersion int             `json:"schema_version"`
+	Agent         string          `json:"agent"`
+	Settings      []configSetting `json:"settings"`
+	Tightened     []string        `json:"tightened,omitempty"`
+}
+
+type configSetting struct {
+	Key          string `json:"key"`
+	Value        string `json:"value"`
+	Source       string `json:"source"`
+	Experimental bool   `json:"experimental,omitempty"`
+}
+
+func runConfig(inv *Invocation) int {
+	c, err := parseConfigArgs(inv.SubcommandArgs, inv.All("-c"))
+	if err != nil {
+		errorf("%v", err)
+		return exitUsage
+	}
+	if c.help {
+		fmt.Fprint(os.Stdout, configHelp)
+		return exitOK
+	}
+	agent := c.agent
+
+	settings, err := config.ParseOverrides(c.settings)
 	if err != nil {
 		errorf("%v", err)
 		return exitUsage
 	}
 
-	switch args[0] {
+	switch c.verb {
 	case "path":
 		home, err := config.Home()
 		if err != nil {
@@ -339,6 +449,16 @@ func runConfig(inv *Invocation) int {
 		if err := applySettings(eff, settings); err != nil {
 			errorf("%v", err)
 			return exitUsage
+		}
+		if c.json {
+			doc := configDocument{SchemaVersion: 1, Agent: agent, Settings: []configSetting{}}
+			for _, r := range eff.Rows() {
+				doc.Settings = append(doc.Settings, configSetting{r.Path, r.Value, r.Source, r.Experimental})
+			}
+			for _, t := range eff.Tightened {
+				doc.Tightened = append(doc.Tightened, fmt.Sprint(t))
+			}
+			return printJSON(doc)
 		}
 		fmt.Fprint(os.Stdout, eff.Show())
 		return exitOK
@@ -374,8 +494,7 @@ func runConfig(inv *Invocation) int {
 		return exitOK
 
 	default:
-		errorf("unknown config subcommand %q (want: show, check, path)", args[0])
-		return exitUsage
+		return exitSoftware // parseConfigArgs lets no other verb through
 	}
 }
 

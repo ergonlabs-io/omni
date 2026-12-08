@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 
@@ -48,20 +49,20 @@ AGENTS
 SUBCOMMANDS
   Sessions
     run          run an agent (unambiguous form)
-    sessions     list the daemon's sessions
+    session      list the daemon's sessions, and manage them
     chat         talk to a session, one line at a time
     attach       follow a session read-only, or a background task and talk to it
     ask          put a question to a session, and print its answer
     stop         stop what a session is doing, without asking its model
     revert       undo what a native session did to your files
-    tasks        list background commands and child sessions, with cost
-    todo         show a session's todo list
+    tasks        what is running in the background: commands and child sessions
+    todo         one session's checklist of the steps its model planned
     schedule     run a prompt later, once or again and again
 
   Waiting on you, and what happened
     approve      list what sessions are waiting on, and answer it
     inbox        list the messages sessions haven't read yet
-    escalations  list or dismiss notifications for you
+    escalation   list or dismiss notifications for you
     activity     what a session's browser steps did, in plain words
     breaker      see and clear the circuit breakers that stopped a session
     unlock       give a session the password of a PDF it can't open
@@ -86,6 +87,8 @@ SUBCOMMANDS
     browser      sign in to a site in a project's browser, and see its sign-ins
     doc          read and edit Office files, from a session's commands
     acp          serve editors over ACP v1 on stdin and stdout
+
+    help <command> says more about one of them; version says which omni this is
 `)
 
 	if experimentalOn() {
@@ -96,10 +99,6 @@ SUBCOMMANDS
 	}
 
 	b.WriteString(`
-  Reserved, not yet implemented — these exit with an error:
-    ca           manage the Tier 2 certificate authority
-    completions  generate shell completions
-
 FLAGS
     --mode <off|record>         interception mode (default: from config)
     --record                    record this session to ~/.omni/sessions;
@@ -129,7 +128,6 @@ FLAGS
                                 a short reminder into its terminal, as well as
                                 telling you. Only while you aren't typing and no
                                 permission prompt is open. Claude Code only
-    --record-only               shorthand for --mode record --record
     --model-map <from=to>       one-off model rewrite; repeatable
     -c <key=value>              override one config key for this run;
                                 repeatable, and it beats everything else
@@ -137,13 +135,49 @@ FLAGS
     -v, --verbose               diagnostics to stderr; repeatable
     --version                   version, commit, build date
 
-  Reserved, not yet implemented:
-    --all-traffic               Tier 2 full MITM; errors on agents that
-                                cannot support it, otherwise does nothing
+EXIT STATUS
+    omni <agent> exits as the agent did. Otherwise: 0 done; 1 the command ran and
+    found a conflict, a difference or a problem; 2 an omni doc call failed; 64
+    usage; 65 refused data; 66 unreadable file; 69 unavailable; 70 a bug in omni;
+    75 timed out; 78 bad configuration.
 
 Everything after <agent> is passed through untouched. ` + "`omni claude --help`" + `
 shows Claude Code's help; use ` + "`omni --help`" + ` for this.
 `)
 
 	return b.String()
+}
+
+// deprecatedCommands are old names that still run, with a warning that says the
+// new one: the names that follow the daemon's method names.
+var deprecatedCommands = map[string]string{
+	"sessions":    "session",
+	"escalations": "escalation",
+}
+
+// internalCommands are what omni runs for itself: an agent's configuration names
+// them, and a person never types them, so no help lists them.
+var internalCommands = []string{"bridge", "gate", "idle-hook"}
+
+// runHelp is omni help [command].
+func runHelp(inv *Invocation) int {
+	if len(inv.SubcommandArgs) == 0 {
+		fmt.Fprint(os.Stdout, helpText())
+		return exitOK
+	}
+	name, rest := inv.SubcommandArgs[0], inv.SubcommandArgs[1:]
+	if p := profile.Lookup(name); p != nil {
+		fmt.Fprintf(os.Stdout, "omni %s runs %s, and what follows it is %s's own: see omni %s --help.\nomni --help lists the flags that go before it.\n", name, p.Desc, p.Name, name)
+		return exitOK
+	}
+	if !profile.IsReserved(name) || slices.Contains(internalCommands, name) {
+		errorf("no help for %q: omni --help lists the commands", name)
+		return exitUsage
+	}
+	switch name {
+	case "help", "version", "run", "ca", "completions":
+		fmt.Fprint(os.Stdout, helpText())
+		return exitOK
+	}
+	return runSubcommand(&Invocation{Subcommand: name, SubcommandArgs: append(slices.Clone(rest), "--help")})
 }

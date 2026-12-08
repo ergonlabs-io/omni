@@ -265,4 +265,4 @@ cause's known dollar subtotal is also a floor.
 
 Exit codes: **0** for a report (including an empty report or warnings), **2**
 for report usage errors, and **66** for no such recorded session, matching
-`omni sessions request`. File-read failures use the existing CLI error handling.
+`omni session request`. File-read failures use the existing CLI error handling.

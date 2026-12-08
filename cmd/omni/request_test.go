@@ -78,7 +78,7 @@ func TestSessionsRequestPrintsDeltaAndFileRecordingsByteForByte(t *testing.T) {
 
 	for _, session := range []string{"2026-08-31T09-14-02-claude", "2026-08-31", fileDir[strings.LastIndex(fileDir, "/")+1:], fileDir} {
 		for i, want := range bodies {
-			out, stderr, err := omni(t, env, "sessions", "request", session, fmt.Sprint(i+1))
+			out, stderr, err := omni(t, env, "session", "request", session, fmt.Sprint(i+1))
 			if err != nil || stderr != "" {
 				t.Fatalf("%s %d: %v: %s", session, i+1, err, stderr)
 			}
@@ -88,7 +88,7 @@ func TestSessionsRequestPrintsDeltaAndFileRecordingsByteForByte(t *testing.T) {
 		}
 	}
 
-	out, stderr, err := omni(t, env, "sessions", "request", "2026-08-31", "4")
+	out, stderr, err := omni(t, env, "session", "request", "2026-08-31", "4")
 	if err != nil || out != "" || stderr != "" {
 		t.Errorf("no body: %q %q %v", out, stderr, err)
 	}

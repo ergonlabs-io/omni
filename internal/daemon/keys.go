@@ -28,6 +28,12 @@ func keptText() string {
 		"not to the log, config, recordings, or any command a session runs."
 }
 
+// fileWarning is what a person is told while a key is in a file.
+func fileWarning(home string) string {
+	return "this machine has no keyring, so " + filepath.Join(home, apikeys.SecretsFileName) + " holds your API key unencrypted, " +
+		"readable by you alone (0600). Any program running as you outside a session's sandbox can read it"
+}
+
 func (s *Settings) keyStore() *apikeys.Store {
 	if s.Readiness == nil {
 		return nil
@@ -46,6 +52,9 @@ func (s *Settings) ListKeys() api.KeyListResult {
 		}
 		for _, e := range list {
 			entries[e.Family] = e
+			if e.InFile && out.Problem == "" {
+				out.Problem = "warning: " + fileWarning(store.Home)
+			}
 		}
 	}
 	for _, family := range apikeys.Families {
@@ -107,7 +116,7 @@ func (s *Settings) scope(all bool, ids []event.ProjectID, here string) (apikeys.
 	return apikeys.Scope{Projects: ids}, nil
 }
 
-// AddKey keeps a provider's key in the keychain. What it says when something is wrong
+// AddKey keeps a provider's key in the keychain, or the file where there is no keyring. What it says when something is wrong
 // never quotes the key.
 func (s *Settings) AddKey(p api.KeyAddParams) (api.KeyAddResult, error) {
 	store := s.keyStore()

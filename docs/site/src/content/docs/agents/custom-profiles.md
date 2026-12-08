@@ -40,9 +40,8 @@ effective config value with its source.
 ## Adding a new agent
 
 :::note[Phase 0]
-`omni init` creates `~/.omni/profiles.d/` and omni's error messages point at
-it, but nothing reads it yet. Registering a new agent from a config file is
-designed and not implemented; today it takes a code change.
+Registering a new agent from a config file is designed and not implemented;
+today it takes a code change.
 :::
 
 In the source, a profile is a struct literal — adding one is meant to be that
@@ -67,7 +66,7 @@ The fields that matter when you fill one in:
 |---|---|
 | `BaseURLEnv` | The variable that redirects the agent at omni. Empty means the agent cannot be steered by environment alone and needs a config shim. |
 | `APIStyle` | `anthropic`, `openai`, or `passthrough`. Only `anthropic` can be rewritten; `passthrough` means "record the bytes, never decode them". |
-| `TrustEnv` | Variables that make the runtime trust omni's CA. Empty means `--all-traffic` is refused for this agent. |
+| `TrustEnv` | Variables that make the runtime trust omni's CA. Empty means the planned all-traffic mode can't cover this agent. |
 
 ## Fill it in conservatively
 
@@ -77,8 +76,8 @@ not the value that makes it try:
 - Unsure about the wire format? `passthrough`. Sessions are still recorded;
   nothing is decoded or rewritten on a guess.
 - Unsure whether the runtime honors a CA variable? Leave `TrustEnv` empty.
-  `--all-traffic` then fails with a clear message instead of appearing to
-  work while intercepting nothing.
+  A mode that needs it then refuses the agent instead of appearing to work
+  while intercepting nothing.
 
 The built-in Codex profile is written this way on purpose. An agent that
 half-works loudly is far better than one that half-works silently — you are
@@ -89,8 +88,7 @@ wrong tells you a confident lie.
 
 These always resolve as subcommands and can never be agent names:
 
-```
-init  config  ca  version  help  completions  sessions  run
-```
+Every omni subcommand's name, including the ones `omni --help` doesn't list, such
+as `ca` and `completions`, which are kept for later.
 
 If a name is ambiguous, `omni run <name>` always means "run the agent".

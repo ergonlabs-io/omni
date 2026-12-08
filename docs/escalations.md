@@ -44,7 +44,7 @@ There is no admission receipt or person-read receipt.
 
 Each notification has `tainted`: true when the sending session had taken in
 untrusted content, and always true for a paired device's escalation, as for other
-remote mail. Its words may then be someone else's; `omni escalations` marks it.
+remote mail. Its words may then be someone else's; `omni escalation` marks it.
 
 `daemon.watch` includes `escalations` in its snapshot and sends `daemon.escalations`
 changes, as `daemon.session` does for sessions: `added` items, and the IDs in
@@ -77,6 +77,6 @@ Retries are deduplicated by sender identity/session and message ID. Dismissal an
 eviction retain retry records until expiry, so a retry cannot recreate an item
 during that window. Changed contents under the same ID are refused.
 
-Use `omni escalations` or `omni escalations --json` to list notifications, and
-`omni escalations dismiss <id>` to dismiss one. The TypeScript client's `watch`
+Use `omni escalation` or `omni escalation --json` to list notifications, and
+`omni escalation dismiss <id>` to dismiss one. The TypeScript client's `watch`
 handler supports `onEscalations`; `followRoster` maintains an `escalations` map.

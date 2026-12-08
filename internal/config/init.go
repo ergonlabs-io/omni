@@ -29,17 +29,12 @@ var credentialsTemplate []byte
 // alone leaks when you ran which agent and whose contents are prompts and
 // source code.
 //
-// sessions/ used to be dirPerm on the theory that the home directory's
-// 0700 already blocks traversal. It does — but only when the home is one
-// omni created. Init cannot tighten a directory that already existed (see
-// PermissionWarnings), so a sessions/ that defends itself is worth the one
-// changed constant. Its contents are separately 0700/0600, written by
+// The home's own 0700 blocks traversal only when omni created it: Init cannot
+// tighten a directory that already existed (see PermissionWarnings), so
+// sessions/ defends itself. Its contents are separately 0700/0600, written by
 // internal/record.
-//
-// dirPerm is for directories whose listing is not interesting on its own.
 const (
 	privatePerm = 0o700
-	dirPerm     = 0o755
 	filePerm    = 0o644
 )
 
@@ -49,7 +44,6 @@ const (
 //	~/.omni/
 //	├── omni.conf          (everything: defaults, backends, per-agent)
 //	├── credentials        (0600, comments only until you add a key)
-//	├── profiles.d/
 //	└── sessions/
 //
 // Nothing else. A cache/ directory was created here for a Models API
@@ -105,16 +99,9 @@ func Init(home string) ([]string, error) {
 	// spec. (An existing world-readable ~/.omni is left as the user made
 	// it; Init does not silently rewrite permissions out from under them.)
 
-	for _, d := range []struct {
-		path string
-		perm os.FileMode
-	}{
-		{filepath.Join(home, "profiles.d"), dirPerm},
-		{filepath.Join(home, "sessions"), privatePerm},
-	} {
-		if err := mkdir(d.path, d.perm); err != nil {
-			return created, fmt.Errorf("config: init %s: %w", d.path, err)
-		}
+	sessions := filepath.Join(home, "sessions")
+	if err := mkdir(sessions, privatePerm); err != nil {
+		return created, fmt.Errorf("config: init %s: %w", sessions, err)
 	}
 
 	if err := writeFile(GlobalConfigPath(home), omniConfTemplate, filePerm); err != nil {

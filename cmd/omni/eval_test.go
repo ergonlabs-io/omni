@@ -229,7 +229,7 @@ func TestEvalForkEndToEnd(t *testing.T) {
 		t.Errorf("%d requests, %d to the variant's model", got, haikuCalls)
 	}
 	// Every run is recorded as a session of its own.
-	listed, _, err := omni(t, []string{config.HomeEnvVar + "=" + w.home}, "sessions", "--json")
+	listed, _, err := omni(t, []string{config.HomeEnvVar + "=" + w.home}, "session", "--json")
 	if err != nil {
 		t.Fatal(err)
 	}

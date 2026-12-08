@@ -306,7 +306,7 @@ func TestReportByPeerStillWorksAndTeamNeedsAPolicy(t *testing.T) {
 	}
 	_, err = buildReport(context.Background(), teamsRoot(t), a, teamsNow, ledger.DefaultPrices())
 	var f *failure
-	if err == nil || !errors.As(err, &f) || f.code != reportUsage || !strings.Contains(f.msg, "[[teams]]") {
+	if err == nil || !errors.As(err, &f) || f.code != exitUsage || !strings.Contains(f.msg, "[[teams]]") {
 		t.Fatalf("no policy: %v", err)
 	}
 	for _, args := range [][]string{{"--by", "team", "--session", "plat"}, {"--by=team", "--session=plat"}} {

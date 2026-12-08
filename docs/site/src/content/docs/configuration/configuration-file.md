@@ -619,11 +619,11 @@ goes too. omni says so once, the first time you run it.
 A session stays, however old, while anything in its tree is running, followed by a
 client such as the desktop app, or waiting for an answer, or if it was left by an agent
 that stopped without ending it, which recovery may need. It goes at the first hourly
-run after that changes. `omni sessions gc` does the same as the daemon, at once, and
+run after that changes. `omni session gc` does the same as the daemon, at once, and
 `--older-than` removes sooner; without `--yes` it lists what would go.
 
 With `retention_days = 0` nothing is deleted for its age on its own, and
-`omni sessions gc` needs `--older-than`. An `omni.conf` that can't be read is taken the
+`omni session gc` needs `--older-than`. An `omni.conf` that can't be read is taken the
 same way until it's mended: omni doesn't delete by a default you may have changed.
 
 A native session's checkpoints, the copies of working files kept to undo with, go after
@@ -632,7 +632,7 @@ A native session's checkpoints, the copies of working files kept to undo with, g
 `capture_retention_days` is how long omni keeps what its browser showed a session: page
 text, snapshots and screenshots, and the stored requests that carried them to the model.
 The daemon removes them once they are older, every hour, whatever you run, even from a
-session that is running or that a client follows, and `omni sessions gc` does too. A
+session that is running or that a client follows, and `omni session gc` does too. A
 request read after that says it was removed with the page. The session itself stays for `retention_days`. With 0, a
 session's captures go as soon as nothing runs it. It's never longer than a
 `retention_days` above 0.

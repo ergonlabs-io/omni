@@ -202,7 +202,7 @@ func TestALaunchWithNoBinarySaysSo(t *testing.T) {
 
 func TestStatusCountsSessions(t *testing.T) {
 	env := setupHome(t, "")
-	if _, _, err := omni(t, env, "sessions"); err != nil { // this starts the daemon
+	if _, _, err := omni(t, env, "session"); err != nil { // this starts the daemon
 		t.Fatal(err)
 	}
 	createSession(t, dialDaemon(t, strings.TrimPrefix(env[0], config.HomeEnvVar+"=")), "counted")

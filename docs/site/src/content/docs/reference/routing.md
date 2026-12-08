@@ -8,13 +8,13 @@ related:
   - ../cli/
 ---
 
-# omni route
+# omni eval route
 
 ```sh
 omni eval fork <child-session> --at 0 --variant model=claude-haiku-5-5 --baseline --json > haiku.json
-omni route add haiku.json --arm model=claude-haiku-5-5
-omni route list
-omni route remove <receipt>
+omni eval route add haiku.json --arm model=claude-haiku-5-5
+omni eval route list
+omni eval route remove <receipt>
 ```
 
 ## A session keeps its model
@@ -42,7 +42,7 @@ nothing to warm up. Never routed:
 
 ## The receipt
 
-`omni route add` takes the JSON report of `omni eval fork --baseline` and the name of
+`omni eval route add` takes the JSON report of `omni eval fork --baseline` and the name of
 the arm that ran the other model. The receipt it keeps says what was replayed (the
 session, turn and log position, and a hash of the prompt), the two models, the paired
 success counts, the paired cost difference with its interval, the price table, and a

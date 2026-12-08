@@ -282,7 +282,7 @@ type Effective struct {
 	// BudgetMessageMaxBytes bounds one message between sessions. Global config only.
 	BudgetMessageMaxBytes Value[int64]
 	// SessionsRetentionDays is how long what a session wrote is kept after it last
-	// changed: what the daemon deletes past, on its own, and `omni sessions gc` too.
+	// changed: what the daemon deletes past, on its own, and `omni session gc` too.
 	// 0 means never on its own. Global config only.
 	SessionsRetentionDays Value[int]
 	// SessionsCaptureRetentionDays is how long a capture is kept after it was taken:

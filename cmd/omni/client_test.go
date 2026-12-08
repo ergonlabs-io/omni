@@ -161,7 +161,7 @@ func (r *running) wait() int {
 func TestSessionsLists(t *testing.T) {
 	home := serveHome(t)
 	env := []string{config.HomeEnvVar + "=" + home}
-	stdout, stderr, err := omni(t, env, "sessions")
+	stdout, stderr, err := omni(t, env, "session")
 	if err != nil || stdout != "" || !strings.Contains(stderr, "no sessions yet") {
 		t.Fatalf("empty: %v %q %q", err, stdout, stderr)
 	}
@@ -179,7 +179,7 @@ func TestSessionsLists(t *testing.T) {
 	lease.Release()
 	submit(t, c, first.ID, "m1", "hello")
 
-	stdout, _, err = omni(t, env, "sessions")
+	stdout, _, err = omni(t, env, "session")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,26 +191,26 @@ func TestSessionsLists(t *testing.T) {
 		t.Fatalf("a name reached the terminal unclean: %q", stdout)
 	}
 
-	stdout, _, err = omni(t, env, "sessions", "--json")
+	stdout, _, err = omni(t, env, "session", "--json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got []api.Session
-	for _, line := range strings.Split(strings.TrimRight(stdout, "\n"), "\n") {
-		var s api.Session
-		if err := json.Unmarshal([]byte(line), &s); err != nil {
-			t.Fatalf("%q: %v", line, err)
-		}
-		got = append(got, s)
+	var doc struct {
+		SchemaVersion int           `json:"schema_version"`
+		Sessions      []api.Session `json:"sessions"`
 	}
-	if len(got) != 2 || got[0].ID != first.ID || got[1].ID != second.ID || got[0].LastSeq == 0 {
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		t.Fatalf("%q: %v", stdout, err)
+	}
+	got := doc.Sessions
+	if doc.SchemaVersion != 1 || len(got) != 2 || got[0].ID != first.ID || got[1].ID != second.ID || got[0].LastSeq == 0 {
 		t.Fatalf("json: %+v", got)
 	}
 }
 
 func TestSessionsNeedsAHome(t *testing.T) {
 	home := filepath.Join(serveHome(t), "missing")
-	_, stderr, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "sessions")
+	_, stderr, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "session")
 	if code := exitCode(t, err); code != exitConfig || !strings.Contains(stderr, "omni init") {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
@@ -386,22 +386,22 @@ func TestRenameAndDelete(t *testing.T) {
 	}
 	submit(t, c, s.ID, "m1", "hello") // a run stays open a while after its last turn
 
-	stdout, stderr, err := omni(t, env, "sessions", "rename", "orders", "payments")
+	stdout, stderr, err := omni(t, env, "session", "rename", "orders", "payments")
 	if err != nil || !strings.HasSuffix(strings.TrimSpace(stdout), "/payments") {
 		t.Fatalf("rename: %q %q %v", stdout, stderr, err)
 	}
 	// By the name it used to have, and by the address that went with it.
 	for _, old := range []string{"orders", s.Address} {
-		if _, stderr, err := omni(t, env, "sessions", "delete", old); exitCode(t, err) != exitUsage || !strings.Contains(stderr, string(s.ID)) {
+		if _, stderr, err := omni(t, env, "session", "delete", old); exitCode(t, err) != exitUsage || !strings.Contains(stderr, string(s.ID)) {
 			t.Fatalf("%s: %q %v", old, stderr, err)
 		}
 	}
-	list, _, err := omni(t, env, "sessions")
+	list, _, err := omni(t, env, "session")
 	if err != nil || !strings.Contains(list, strings.TrimSpace(stdout)) {
 		t.Fatalf("no address in the list: %q %v", list, err)
 	}
 
-	if _, stderr, err := omni(t, env, "sessions", "delete", "payments", "--yes"); err != nil {
+	if _, stderr, err := omni(t, env, "session", "delete", "payments", "--yes"); err != nil {
 		t.Fatalf("delete: %q %v", stderr, err)
 	}
 	_, stderr, err = omni(t, env, "attach", "orders")
@@ -514,7 +514,7 @@ func TestAttachExplainsASessionAnotherProcessHolds(t *testing.T) {
 func TestProtocolMismatchIsSaidPlainly(t *testing.T) {
 	home := serveHome(t)
 	fakeDaemon(t, home, nil, "this daemon speaks protocol 7, and the client speaks 0; update whichever is older")
-	_, stderr, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "sessions")
+	_, stderr, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "session")
 	if code := exitCode(t, err); code != exitUnavailable || !strings.Contains(stderr, "omni: this daemon speaks protocol 7") {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
@@ -659,13 +659,13 @@ func TestFollowUsage(t *testing.T) {
 		{"attach", "a", "--from", "x"},
 		{"attach", "a", "--from=x"},
 		{"attach", "a", "--from", "1", "--tail"},
-		{"sessions", "--wat"},
+		{"session", "--wat"},
 	} {
 		if _, _, err := omni(t, env, args...); exitCode(t, err) != exitUsage {
 			t.Errorf("%v: %v", args, err)
 		}
 	}
-	for _, args := range [][]string{{"attach", "--help"}, {"chat", "-h"}, {"sessions", "--help"}} {
+	for _, args := range [][]string{{"attach", "--help"}, {"chat", "-h"}, {"session", "--help"}} {
 		stdout, _, err := omni(t, env, args...)
 		if err != nil || !strings.HasPrefix(stdout, "omni "+args[0]+" — ") {
 			t.Errorf("%v: %v %q", args, err, stdout)
@@ -761,12 +761,12 @@ func fakeDaemon(t *testing.T, home string, handle func(*fakeCall) bool, refuseHe
 	t.Cleanup(func() { srv.Close() })
 }
 
-// omni sessions shows who follows a session through sharing: here a named client,
+// omni session shows who follows a session through sharing: here a named client,
 // enrolled and given the project, following it over the sharing socket.
 func TestSessionsShowWhoIsWatching(t *testing.T) {
 	home := serveHome(t)
 	env := []string{config.HomeEnvVar + "=" + home}
-	if _, _, err := omni(t, env, "sessions"); err != nil {
+	if _, _, err := omni(t, env, "session"); err != nil {
 		t.Fatal(err)
 	}
 	c := dialDaemon(t, home)
@@ -788,7 +788,7 @@ func TestSessionsShowWhoIsWatching(t *testing.T) {
 	if err := reviewer.Call(ctx, "session.subscribe", api.SubscribeParams{SessionID: s.ID}, nil); err != nil {
 		t.Fatal(err)
 	}
-	stdout, _, err := omni(t, env, "sessions")
+	stdout, _, err := omni(t, env, "session")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -799,7 +799,7 @@ func TestSessionsShowWhoIsWatching(t *testing.T) {
 	reviewer.Close()
 	// sleep: poll interval of a deadline-bounded poll; the watcher's departure has no event on this side
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		stdout, _, _ = omni(t, env, "sessions", "--json")
+		stdout, _, _ = omni(t, env, "session", "--json")
 		if !strings.Contains(stdout, `"watchers"`) {
 			break
 		}
@@ -807,7 +807,7 @@ func TestSessionsShowWhoIsWatching(t *testing.T) {
 			t.Fatalf("still watching: %s", stdout)
 		}
 	}
-	if _, stderr, err := omni(t, env, "sessions", "--device"); err == nil || !strings.Contains(stderr, "--device takes") {
+	if _, stderr, err := omni(t, env, "session", "--device"); err == nil || !strings.Contains(stderr, "--device takes") {
 		t.Fatalf("%v %s", err, stderr)
 	}
 }

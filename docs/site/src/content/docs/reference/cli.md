@@ -2,7 +2,7 @@
 title: CLI reference
 summary: omni's flags, subcommands, argument-passthrough rule, and exit
   codes, verified against the argument parser.
-last_updated: 2026-12-06
+last_updated: 2026-12-07
 related:
   - ../getting-started/installation/
   - ../configuration/configuration-file/
@@ -43,12 +43,10 @@ name is ambiguous, `omni run <agent>` is the unambiguous form.
 | `--mode` | `off\|record` | Interception mode. Overrides config. |
 | `--record` | | Record this session to `~/.omni/sessions`. Off by default. |
 | `--no-record` | | Force recording off for this run. Wins over `--record`. |
-| `--record-only` | | Shorthand for `--mode record --record`. |
 | `--bridge` | | Turn the bridge on for this session where the project turned it off. It is on by default for Claude Code and Codex: the session can message other sessions, and omni's taint gate is in front of every tool it calls. Refused with permission checks skipped or full access. See [Claude Code and Codex: the bridge and the gate](../../configuration/permissions/#claude-code-and-codex-the-bridge-and-the-gate). |
 | `--no-bridge` | | Start this Claude Code or Codex session without the bridge, and so without omni's taint gate. |
 | `--browser` | | Let a Claude Code or Codex session drive omni's browser for this launch, beside its own browser tools. What pages show reaches the agent's provider as tool results, under your own plan. Steps that need you are asked in omni, never in the agent. See [the browser in Claude Code and Codex](../../sessions/mcp-servers/#the-browser-in-claude-code-and-codex). |
 | `--model-map` | `from=to` | One-off model rewrite. Repeatable. |
-| `--all-traffic` | | Full MITM of all traffic, not just the LLM API. Requires a CA, and fails loudly on agents with no confirmed trust mechanism. |
 | `--dry-run` | | Print what would happen; launch nothing. |
 | `-v`, `--verbose` | | Diagnostics to stderr: the proxy address, each applied route, and any routed request a backend answered with an error. Repeatable. |
 | `--version` | | Version, commit, and build date. |
@@ -70,22 +68,22 @@ which of the two is stopping it.
 |---|---|
 | `init` | Create or repair `~/.omni`. Idempotent; never overwrites an existing file. |
 | `config path` | Print the home directory. |
-| `config show [--agent X]` | Effective configuration, annotated with the layer that set each value. |
+| `config show [--agent X] [-c key=value] [--json]` | Effective configuration, annotated with the layer that set each value. `config` refuses an argument it doesn't know. |
 | `config check [--agent X]` | Validate configuration and exit. Binds nothing, launches nothing. |
+| `help [command]` | omni's help, or one command's. |
 | `run <agent>` | Run an agent — the unambiguous form of `omni <agent>`. |
 | `serve` | Run the omni daemon in the foreground, until `SIGTERM` or ctrl-C. There is one per machine; `init` and the commands that talk to it start it in the background if it isn't running. Agents don't need it. |
 | `serve --install` | Write a launchd agent (macOS) or systemd user unit (Linux), and print the command that loads it. |
 | `daemon [status]` | Say which version of the daemon is running, and any service installed for it. |
 | `daemon restart`, `daemon stop` | Restart or stop the daemon. Refused while it would cut something off, unless `--force`. See [Upgrade](../../getting-started/installation/#upgrade). |
 | `daemon uninstall` | Stop the daemon, remove its service, and say what is left to delete. See [Uninstall](../../getting-started/installation/#uninstall). |
-| `ca` | Manage the Tier 2 certificate authority. Not yet implemented. |
-| `sessions` | List the daemon's sessions with their addresses. `sessions rename <session> <name>` renames one, and its old name and address keep working. `sessions compact <session>` has a native session replace what it has so far with a summary, at its next step if it's busy, and waits for that. `sessions delete <session> --yes` removes it and the sessions below it for good, and its address answers "gone" from then on. A session whose writer has stopped answering shows its PID under STUCK, and `sessions kill-writer <session>` ends that process after asking (`--yes` skips the question). The agent in that terminal dies with it. `sessions request <session> <exchange>` prints a recorded request exactly as it was sent, to stdout. WATCHING shows who follows a session through sharing now (`client:NAME`, `device:NAME`), and `sessions --device NAME` lists a paired device's sessions that it shares with this one. `sessions gc --yes` removes the sessions nothing has written to for longer than `sessions.retention_days` (90 days by default), with old checkpoints and stored content nothing refers to, and browser captures older than `sessions.capture_retention_days`; without `--yes` it lists them. The daemon does the same on its own at start and every hour, unless `sessions.retention_days` is 0; then gc needs `--older-than`. `sessions scrub <session> --yes` reads a secret from stdin and removes it from everything omni keeps of the session: each log entry that holds it keeps its place and a hash and loses its content, recorded bodies and task output that hold it go, and so do the session's checkpoints. See [Recorded sessions](../../sessions/recorded-sessions/). |
-| `sessions` | List the daemon's sessions with their addresses. `sessions rename <session> <name>` renames one, and its old name and address keep working. `sessions delete <session> --yes` removes it and the sessions below it for good, and its address answers "gone" from then on. |
+| `session` | List the daemon's sessions with their addresses. `session rename <session> <name>` renames one, and its old name and address keep working. `session compact <session>` has a native session replace what it has so far with a summary, at its next step if it's busy, and waits for that. `session delete <session> --yes` removes it and the sessions below it for good, and its address answers "gone" from then on. A session whose writer has stopped answering shows its PID under STUCK, and `session kill-writer <session>` ends that process after asking (`--yes` skips the question). The agent in that terminal dies with it. `session request <session> <exchange>` prints a recorded request exactly as it was sent, to stdout. WATCHING shows who follows a session through sharing now (`client:NAME`, `device:NAME`), and `session --device NAME` lists a paired device's sessions that it shares with this one. `session gc --yes` removes the sessions nothing has written to for longer than `sessions.retention_days` (90 days by default), with old checkpoints and stored content nothing refers to, and browser captures older than `sessions.capture_retention_days`; without `--yes` it lists them. The daemon does the same on its own at start and every hour, unless `sessions.retention_days` is 0; then gc needs `--older-than`. `session scrub <session> --yes` reads a secret from stdin and removes it from everything omni keeps of the session: each log entry that holds it keeps its place and a hash and loses its content, recorded bodies and task output that hold it go, and so do the session's checkpoints. `--json` is a [stable output](#stable-json). `omni sessions` is the old spelling: it still runs, with a warning. See [Recorded sessions](../../sessions/recorded-sessions/). |
 | `revert <session>` | Undo what a native session did to your files: its latest turn, or with `--to <turn>` everything after that turn. Only what the session changed goes back. If something else changed a file the session did too, it stops before changing anything and lists them, and `--force` goes ahead, keeping a copy. `--dry-run` says what would happen, and `--list` shows the checkpoints. Secrets such as `.env`, what `.gitignore` names, `node_modules` and files over 16 MiB aren't kept, so they can't be put back, and it says if one changed. Exits 1 if it stopped at a conflict. |
 | `eval fork <session> --at <turn> --variant <setting> [--baseline] [--runs 5]` | Fork a recorded native session after one of its turns, run variants of what it was given next at least 5 times each in scratch folders, paired against a re-run of the original, and report success rates and cost deltas with confidence intervals and what the sample size can and cannot show. Refuses to start without a per-session budget cap, and says how many model calls it could make first. See [Replay as eval](../eval/). |
-| `route add <report.json> --arm <name>`, `route list`, `route remove <receipt>` | Run a session's fresh children (no fork, no model named) on a cheaper model, only on an `eval fork --baseline` report from turn 0 that shows the cheaper model did as well for less. A session never changes its own model. See [Segment routing](../routing/). |
-| `report [--since <duration> \| --session <id>] [--json] [--reward-hacks]` | Model costs, token counts, cache hit rates and miss causes ranked by extra dollars. Defaults to calls in the last 7 days. `--reward-hacks` adds flags for sessions that may have gamed their task. See [Model cost reports](../report/). Report usage errors exit 2. |
-| `todo <session>` | Show a native session's todo list: where each step has got to, the background task it links to and what the model calls made while it was in progress have cost. It says when a list has work left and hasn't changed in a while. `--json` prints what the daemon sent. |
+| `eval route add <report.json> --arm <name>`, `eval route list`, `eval route remove <receipt>` | Run a session's fresh children (no fork, no model named) on a cheaper model, only on an `eval fork --baseline` report from turn 0 that shows the cheaper model did as well for less. A session never changes its own model. Experimental, like `eval`: both need `OMNI_EXPERIMENTAL=1`. See [Segment routing](../routing/). |
+| `report [--since <duration> \| --session <id>] [--json] [--reward-hacks]` | Model costs, token counts, cache hit rates and miss causes ranked by extra dollars. Defaults to calls in the last 7 days. `--reward-hacks` adds flags for sessions that may have gamed their task. See [Model cost reports](../report/). |
+| `tasks` | What is running in the background, or ran: the commands and child sessions native sessions started, with what each cost. `omni attach <task>` follows one. For what a model *plans* to do, see `todo`. |
+| `todo <session>` | One native session's checklist of the steps its model planned: where each step has got to, the background task it links to and what the model calls made while it was in progress have cost. It says when a list has work left and hasn't changed in a while. `--json` prints what the daemon sent. |
 | `mcp` | Credentials for MCP servers: `login`, `token`, `secret`, `list`, `logout`, `unset`. See [MCP servers](../../sessions/mcp-servers/#credentials). |
 | `gateway` | Connect omni's own sessions to an inference gateway: `add`, `change`, `key`, `certs`, `test`, `use`, `remove`. The key is asked for or read from stdin, and never an argument. `certs` gives a gateway its own CA bundle or client certificate. See [Inference gateways](../../configuration/gateways/). |
 | `key` | Your own API keys for native sessions: `add <provider>`, `enable`, `disable`, `remove`, and `cap <dollars>` for a daily spend cap. `add` asks for the key at a terminal without showing it, never takes it as an argument or from a pipe, and keeps it in your OS keychain. A key covers the projects you enable it for. See [Your own API key](../../configuration/credentials/#your-own-api-key-for-native-sessions). |
@@ -94,6 +92,7 @@ which of the two is stopping it.
 | `whoami [--json]` | Show this device's name and its key's fingerprint. See [Device key](#device-key). |
 | `device rotate-key [--yes]` | Replace this device's key with a new one, after asking. See [Device key](#device-key). |
 | `peers` | The devices this one is paired with: `pair [CODE]`, `show`, `rename`, `revoke`, `renew`, `allow`, `deny`, `mine`, `notmine`, `pause`, `resume`, `vouch`, `vouches`, `accept`, `reject`; `--json` lists them as JSON. See [Pairing](#pairing) and [Remote control](#remote-control). |
+| `escalation`, `escalation dismiss <id>` | List or dismiss the notifications sessions sent you. `omni escalations` is the old spelling: it still runs, with a warning. |
 | `approve [<id>]` | List what sessions are waiting on, or answer one: yes, once, unless `--reject` or `--always` says otherwise. See [Permissions](../../configuration/permissions/). |
 | `stop <session>` | Stop what a session and the sessions it started are doing, without asking its model: a step under way is cut off, a question waiting is answered no, and the project's browser stops loading and forgets every step it was asked to take. The session stays. See [Permissions](../../configuration/permissions/#stopping-and-what-happened). |
 | `breaker` | List the sessions a circuit breaker stopped: the cap, its limit, what was reached, and since when. |
@@ -103,8 +102,7 @@ which of the two is stopping it.
 | `inbox` | List the messages sessions have received and not read yet, and say how many approvals are waiting. Omni vouches for who sent each one and how they stand to the session, and anything after `they say` is the sender's. `--session` narrows it to one session, and `--json` prints what the daemon sent. |
 | `schedule` | Run a prompt later in a native session: once with `--at` or `--in`, or again and again with `--cron`. `list`, `create`, `pause`, `resume`, `extend` and `delete`. A schedule fires only while the daemon is running on an awake machine, and a daemon restart holds every one, so that it runs nothing until you `resume` it. A recurring schedule ends after 7 days unless `--expires` says otherwise, and pauses itself at a spending limit or after 3 failures in a row. With `--check` it is a watch: a command runs at each time in the session's sandbox, with no model call, and the prompt only goes in when `--wake` says, by default when its exit code or output changes. A tainted session's watch stops. |
 | `memory` | The notes a project's sessions keep for later sessions, shared by every session in the project. `list`, `show`, `edit`, `forget`, `purge`, `accept` and `reject`. A note a session wrote while it held outside content is pending: in no session's context until you accept it, archived after 14 days if nobody does. `list --pending` shows what tainted each one and which session wrote it. Changing a note is yours, from a terminal of your own: a process a session started can't. |
-| `completions` | Generate shell completions. Not yet implemented. |
-| `version`, `help` | Same as `--version` and `--help`. |
+| `version` | Same as `--version`. |
 
 ## Device key
 
@@ -132,7 +130,7 @@ Until the device is named, the first line is `device: not named yet, going by <h
 The fingerprint is `SHA256:` followed by the SHA-256 of the key's 32 raw public bytes in
 standard base64 without padding. It is not the fingerprint `ssh-keygen` would print for
 the same key, which hashes an SSH key blob. There is a `previous` line for each key the
-device had before, oldest first. `--json` prints `device`, `named`, `algorithm`
+device had before, oldest first. `--json` prints `schema_version`, `device`, `named`, `algorithm`
 (`ed25519`), `fingerprint`, `public_key` (standard base64) and `previous`, a list of
 `fingerprint`, `public_key`, `retired_at`, `replaced_by` and `succession`.
 
@@ -273,7 +271,7 @@ than the level shared and no more than you allowed. A device nothing is shared w
 or not marked as yours, sees nothing, not even that a project exists. What it sees
 goes through the same allow-list and redaction as for a named client, with the
 session's folders and model added, and its messages don't taint the session.
-`omni sessions --device NAME` lists what a paired device shares with this one.
+`omni session --device NAME` lists what a paired device shares with this one.
 
 From the other device, address a session by your name for the device it is on:
 `laptop/shop-api/backend-orders`, or `laptop/backend-orders` if it has no
@@ -293,6 +291,25 @@ does `deny` of what it was using, or any change to sharing; the client is told w
 and its connection closes. Everything between the devices is end-to-end encrypted: the relay sees
 routing metadata only, not what is watched, sent or answered.
 
+## Stable JSON
+
+These four outputs, and `config show`, are the ones to script against. Each is one
+JSON object with a `schema_version`, now `1`. New fields may appear without the number
+changing; a field that goes or changes meaning changes it.
+
+| Command | The object |
+|---|---|
+| `omni report --json` | See [Model cost reports](../report/). |
+| `omni status --json` | `schema_version`, `status` and `settings`: what the daemon's `daemon.status` and `daemon.settings` send. |
+| `omni session --json` | `schema_version` and `sessions`, each as the daemon's `session.list` sends it. |
+| `omni whoami --json` | `schema_version` and the fields under [Device key](#device-key). Experimental, as `whoami` is. |
+| `omni config show --json` | `schema_version`, `agent` and `settings`, each a `key`, its `value` as the table shows it, its `source`, and `experimental` if it is. `tightened` lists project settings a tighter layer kept from applying. |
+
+The `status`, `settings` and session fields are the [client protocol](../protocol/)'s,
+and change as it allows. Other commands' `--json` prints the daemon's answers or log
+entries as they are, and `omni doc --json` has its own
+[envelope](../omni-doc/#json-answers).
+
 ## Exit codes
 
 **When the agent ran, omni exits with the agent's exit code.** A script
@@ -303,8 +320,10 @@ codes, which are unlikely to collide with an agent's own:
 
 | Code | Name | Cause |
 |---|---|---|
-| `2` | Report usage | Bad arguments to `omni report`. |
-| `64` | `EX_USAGE` | Bad flags, unknown agent, malformed invocation for other commands. |
+| `0` | Done | |
+| `1` | The answer is no | The command ran, and found a conflict (`revert`), a difference (`doc diff`) or a problem (`doc check`). |
+| `2` | `omni doc` failed | An `omni doc` call that failed. See [omni doc](../omni-doc/#exit-codes). |
+| `64` | `EX_USAGE` | Bad flags or arguments, unknown agent, a malformed invocation of any command. |
 | `65` | `EX_DATAERR` | `omni peers` refused a paired device's changed key. |
 | `66` | `EX_NOINPUT` | A referenced config file is unreadable. |
 | `69` | `EX_UNAVAILABLE` | Agent binary not on `PATH`, the proxy could not bind, or a daemon is already running. |

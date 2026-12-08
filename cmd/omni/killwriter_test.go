@@ -34,7 +34,7 @@ func TestKillWriterLeavesAWriterThatIsNotStuck(t *testing.T) {
 	c := dialDaemon(t, home)
 	createSession(t, c, "calm")
 
-	_, stderr, err := omni(t, env, "sessions", "kill-writer", "calm", "--yes")
+	_, stderr, err := omni(t, env, "session", "kill-writer", "calm", "--yes")
 	if code := exitCode(t, err); code != exitUnavailable {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
@@ -44,7 +44,7 @@ func TestKillWriterLeavesAWriterThatIsNotStuck(t *testing.T) {
 		}
 	}
 
-	if _, stderr, err := omni(t, env, "sessions", "kill-writer"); exitCode(t, err) != exitUsage {
+	if _, stderr, err := omni(t, env, "session", "kill-writer"); exitCode(t, err) != exitUsage {
 		t.Errorf("no session: %v, %s", err, stderr)
 	}
 }

@@ -32,7 +32,15 @@ instead.
 In your OS keychain, under **omni provider API keys**: the macOS login keychain, or on
 Linux the Secret Service (GNOME Keyring, KWallet or similar) through `secret-tool`,
 which you may need to install (`libsecret-tools` on Debian and Ubuntu, `libsecret` on
-Fedora and Arch). If there's no keychain, omni says so and keeps the key nowhere else.
+Fedora and Arch).
+
+A Linux machine with no keyring (a server, a container, an SSH login with no Secret
+Service) keeps the key in `~/.omni/provider-keys.secret` instead, and says so when you
+add it and in `omni key list`. The file is mode `0600` and **not encrypted**: any program
+running as you outside a session's sandbox can read it, and with
+[`sandbox.external`](../configuration-file/) so can a session's commands, unless
+whatever sandboxes them prevents it. omni won't use the file if others can read it. A
+keyring that is locked or failing is an error, not a reason to write the file.
 
 `~/.omni/provider-keys.json` records which providers have a key, when each was added
 and which projects it covers. It holds no key.
@@ -89,7 +97,7 @@ A cap in `omni.conf` wins over this one.
 omni key remove anthropic
 ```
 
-That takes the key out of the keychain and the list. A session that's in the middle
+That takes the key out of where it was kept, and off the list. A session that's in the middle
 of a turn finishes it; its next turn finds no key. Adding a key again replaces the
 old one. You can also delete the item named **omni provider API keys** in Keychain
 Access or Seahorse: a session that needs it then says to add it again.

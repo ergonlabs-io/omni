@@ -26,23 +26,21 @@ import (
 // We need this to know where the agent name starts: in `omni --mode record
 // claude`, "record" is a flag value, not the agent.
 var flagSpec = map[string]bool{ // name -> takes a value
-	"--mode":        true,
-	"--model-map":   true,
-	"-c":            true,
-	"--all-traffic": false,
-	"--dry-run":     false,
-	"--verbose":     false,
-	"-v":            false,
-	"--help":        false,
-	"-h":            false,
-	"--version":     false,
-	"--record-only": false,
-	"--record":      false,
-	"--no-record":   false,
-	"--bridge":      false,
-	"--no-bridge":   false,
-	"--browser":     false,
-	"--nudge":       false,
+	"--mode":      true,
+	"--model-map": true,
+	"-c":          true,
+	"--dry-run":   false,
+	"--verbose":   false,
+	"-v":          false,
+	"--help":      false,
+	"-h":          false,
+	"--version":   false,
+	"--record":    false,
+	"--no-record": false,
+	"--bridge":    false,
+	"--no-bridge": false,
+	"--browser":   false,
+	"--nudge":     false,
 }
 
 // Invocation is the parsed command line.
@@ -186,7 +184,16 @@ func trim(s []string) []string {
 	return s
 }
 
+// removedFlags were accepted before 1.0. The hint says what to do instead.
+var removedFlags = map[string]string{
+	"--all-traffic": "omni doesn't intercept all of an agent's traffic yet; its model traffic goes through omni without a flag",
+	"--record-only": "use --mode record --record",
+}
+
 func unknownFlag(name string) error {
+	if hint, ok := removedFlags[name]; ok {
+		return fmt.Errorf("unknown flag %s\n\n  %s", name, hint)
+	}
 	return fmt.Errorf("unknown flag %s\n\n"+
 		"  omni's own flags must come before the agent name.\n"+
 		"  everything after the agent name is passed to it verbatim:\n"+

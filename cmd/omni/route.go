@@ -14,12 +14,12 @@ import (
 	"github.com/ergonlabs-io/omni/internal/proxy/routing"
 )
 
-const routeHelp = `omni route — run fresh child sessions on another model, on an eval's evidence
+const routeHelp = `omni eval route — run fresh child sessions on another model, on an eval's evidence
 
 USAGE
-    omni route add <report.json> --arm <name>
-    omni route list [--json]
-    omni route remove <receipt>
+    omni eval route add <report.json> --arm <name>
+    omni eval route list [--json]
+    omni eval route remove <receipt>
 
 A route sends a child that a session starts with nothing but its task, and that
 would run on the session's own model, to another model instead. Nothing else is
@@ -48,8 +48,8 @@ model it ran on and on its parent's, for the same tokens.
 Routes are kept in routing/routes.json in omni's home, which no session can reach.
 `
 
-func runRoute(inv *Invocation) int {
-	args := inv.SubcommandArgs
+// runRoute is omni eval route.
+func runRoute(args []string) int {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
 		fmt.Fprint(os.Stdout, routeHelp)
 		if len(args) == 0 {
@@ -70,7 +70,7 @@ func runRoute(inv *Invocation) int {
 // routeCommand runs one route subcommand against the routes file at path.
 func routeCommand(out io.Writer, path string, args []string, now time.Time, prices *ledger.PriceTable) error {
 	usage := func(format string, a ...any) error {
-		return &failure{code: exitUsage, msg: fmt.Sprintf(format, a...), hints: []string{"omni route --help says how"}}
+		return &failure{code: exitUsage, msg: fmt.Sprintf(format, a...), hints: []string{"omni eval route --help says how"}}
 	}
 	pol := routing.DefaultPolicy(prices.Version)
 	table, err := routing.Load(path)

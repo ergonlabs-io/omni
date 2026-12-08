@@ -130,15 +130,15 @@ func TestSessionsCompact(t *testing.T) {
 	}
 
 	env := []string{config.HomeEnvVar + "=" + home}
-	stdout, stderr, err := omni(t, env, "sessions", "compact", id)
+	stdout, stderr, err := omni(t, env, "session", "compact", id)
 	if err != nil || !strings.HasPrefix(stdout, "compacted from ") {
 		t.Fatalf("%v: stdout %q, stderr %q", err, stdout, stderr)
 	}
-	stdout, stderr, err = omni(t, env, "sessions", "compact", id)
+	stdout, stderr, err = omni(t, env, "session", "compact", id)
 	if err != nil || strings.TrimSpace(stdout) != "nothing to compact" {
 		t.Fatalf("%v: stdout %q, stderr %q", err, stdout, stderr)
 	}
-	if _, stderr, err := omni(t, env, "sessions", "compact"); exitCode(t, err) != exitUsage || !strings.Contains(stderr, "compact takes one session") {
+	if _, stderr, err := omni(t, env, "session", "compact"); exitCode(t, err) != exitUsage || !strings.Contains(stderr, "compact takes one session") {
 		t.Errorf("no session: %v, %q", err, stderr)
 	}
 }

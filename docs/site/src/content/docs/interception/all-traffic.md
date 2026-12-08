@@ -1,6 +1,6 @@
 ---
 title: All-traffic mode and the CA
-summary: What --all-traffic would intercept beyond the LLM API, why trust is
+summary: What a planned --all-traffic flag would intercept beyond the LLM API, why trust is
   scoped with environment variables instead of your system store, and why it
   fails loudly on agents that cannot support it.
 last_updated: 2026-08-31
@@ -21,16 +21,14 @@ All-traffic mode (Tier 2) is the opt-in answer: omni becomes a real MITM
 proxy for the child process, with its own certificate authority.
 
 :::caution[Not yet implemented]
-`--all-traffic` and the `ca` subcommand are accepted by the CLI, validated
-against each agent's capabilities, and reported by `omni config show` — but
-no CA is generated and no traffic beyond the LLM API is intercepted yet. A
-session launched with `--all-traffic` today behaves as a Tier 1 session.
-This page is the design and the constraints it must meet.
+There is no `--all-traffic` flag and no `ca` command: omni refuses both, and
+intercepts nothing beyond the LLM API. This page is the design and the
+constraints it must meet.
 :::
 
 ## The two tiers
 
-| | Tier 1 — default | Tier 2 — `--all-traffic` |
+| | Tier 1 — default | Tier 2 — planned `--all-traffic` |
 |---|---|---|
 | How | one base-URL environment variable | HTTPS proxy + generated CA |
 | Sees | the agent's LLM API calls | every HTTPS call the child makes |
@@ -76,14 +74,8 @@ Per-runtime trust is exactly as available as the runtime makes it:
   it is impossible without patching the binary.
 
 omni's answer is to refuse rather than to degrade. An agent with no confirmed
-trust mechanism has none recorded in its profile, and `--all-traffic` on it
-is a usage error:
-
-```
-omni: agent "codex" does not support --all-traffic
-  no confirmed CA trust mechanism for this agent's runtime.
-  its LLM traffic is still intercepted without --all-traffic.
-```
+trust mechanism has none recorded in its profile, and the flag, when it exists,
+will be a usage error for it.
 
 The alternative — accepting the flag and quietly intercepting nothing extra —
 would leave you believing you were seeing all traffic while you were not.

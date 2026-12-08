@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -32,8 +33,8 @@ const (
 var (
 	// ErrNoItem is a keychain with nothing under that name.
 	ErrNoItem = errors.New("no such keychain item")
-	// ErrNoKeychain means this machine has no keychain omni can use. Secrets go
-	// nowhere else: a file of plain secrets is what this is here to avoid.
+	// ErrNoKeychain means this machine has no keychain omni can use. The one thing
+	// that may then go in a file is a provider's API key: see File.
 	ErrNoKeychain = errors.New("this machine has no keychain omni can use")
 )
 
@@ -86,19 +87,37 @@ func run(tool string, stdin string, args ...string) (stdout []byte, code int, er
 	cmd := exec.CommandContext(ctx, tool, args...)
 	cmd.Stdin = strings.NewReader(stdin)
 	cmd.WaitDelay = time.Second
-	var out bytes.Buffer
-	cmd.Stdout = &out
+	// The C locale, so that noSecretService reads the words it looks for.
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	var out, complaint bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &complaint
 	if err := cmd.Run(); err != nil {
 		var exit *exec.ExitError
 		switch {
 		case ctx.Err() != nil:
 			return nil, -1, errors.New("the keychain didn't answer in time. It may be locked")
+		case errors.As(err, &exit) && noSecretService(complaint.String()):
+			return nil, exit.ExitCode(), ErrNoKeychain
 		case errors.As(err, &exit):
 			return out.Bytes(), exit.ExitCode(), fmt.Errorf("the keychain tool failed with code %d", exit.ExitCode())
 		}
 		return nil, -1, errors.New("the keychain tool couldn't be run")
 	}
 	return out.Bytes(), 0, nil
+}
+
+// noSecretService says secret-tool failed because there's no Secret Service to talk
+// to, as on a server, in a container or over SSH. A locked or failing one isn't that.
+func noSecretService(complaint string) bool {
+	return slices.ContainsFunc([]string{
+		"org.freedesktop.secrets was not provided",
+		"Cannot autolaunch D-Bus",
+		"Cannot spawn a message bus",
+		"Failed to execute child process \u201cdbus-launch\u201d",
+		"Failed to execute child process \"dbus-launch\"",
+		"Could not connect: No such file or directory",
+		"Could not connect: Connection refused",
+	}, func(words string) bool { return strings.Contains(complaint, words) })
 }
 
 // Mac is macOS's keychain through tool, which is the security tool outside tests, in
@@ -178,7 +197,7 @@ type secretService struct {
 
 func (k *secretService) Get(name string) (string, error) {
 	out, code, err := run(k.tool, "", "lookup", "service", k.service.Name, "account", name)
-	if code == 1 && len(out) == 0 {
+	if code == 1 && len(out) == 0 && !errors.Is(err, ErrNoKeychain) {
 		return "", ErrNoItem
 	}
 	if err != nil {
@@ -194,7 +213,7 @@ func (k *secretService) Put(name, value string) error {
 
 func (k *secretService) Delete(name string) error {
 	_, code, err := run(k.tool, "", "clear", "service", k.service.Name, "account", name)
-	if code == 1 {
+	if code == 1 && !errors.Is(err, ErrNoKeychain) {
 		return ErrNoItem
 	}
 	return err

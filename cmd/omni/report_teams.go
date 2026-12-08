@@ -25,7 +25,7 @@ func orgTeams(home string) (*ledger.Chargeback, error) {
 	case st.Err != nil:
 		return nil, &failure{code: exitConfig, msg: st.Err.Error()}
 	case st.Policy == nil || len(st.Policy.Teams) == 0:
-		return nil, &failure{code: reportUsage, msg: "--by team needs an organization policy with [[teams]]; this device has none"}
+		return nil, &failure{code: exitUsage, msg: "--by team needs an organization policy with [[teams]]; this device has none"}
 	}
 	names, err := peerNames(home, time.Now())
 	if err != nil {

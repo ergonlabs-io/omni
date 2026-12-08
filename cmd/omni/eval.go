@@ -31,6 +31,7 @@ USAGE
     omni eval fork <session> --at <turn> --variant <setting> [--variant ...]
                    [--runs 5] [--baseline] [--prompt <text>] [--check <names>]
                    [--timeout <duration>] [--yes] [--json]
+    omni eval route add|list|remove ...   (omni eval route --help)
 
 omni eval fork takes a recorded native session, goes back to just after one of its
 turns, and runs what the session was given next again from there, once per run and
@@ -205,6 +206,8 @@ func runEval(inv *Invocation) int {
 	case "--help", "-h", "help":
 		fmt.Fprint(os.Stdout, evalHelp)
 		return exitOK
+	case "route":
+		return runRoute(args[1:])
 	case "fork":
 	default:
 		errorf("unknown eval command %q\n", args[0])

@@ -1,6 +1,7 @@
 // Package apikeys keeps the provider API keys a person adds to omni, for native
-// sessions. A key lives in the OS keychain and nowhere else. Beside it, in a file
-// under the omni home, is what isn't secret: which provider, when it was added, and
+// sessions. A key lives in the OS keychain, or on a Linux machine with no keyring in
+// a file only its owner can read (SecretsFileName), and nowhere else. Beside it, in
+// a file under the omni home, is what isn't secret: which provider, when it was added, and
 // which projects it covers.
 //
 // A key covers the projects a person enabled it for, or every project if they said
@@ -18,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -39,6 +41,10 @@ var Families = []string{Anthropic, OpenAI}
 
 // FileName is the record of what's kept, under the omni home. It holds no key.
 const FileName = "provider-keys.json"
+
+// SecretsFileName holds the keys themselves, under the omni home, 0600, only where
+// there is no keyring.
+const SecretsFileName = "provider-keys.secret"
 
 // Service is where keys go in the keychain, apart from MCP sign-ins.
 var Service = keychain.Service{Name: "omni-provider-keys", Label: "omni provider API keys"}
@@ -93,6 +99,8 @@ type Entry struct {
 	Family  string    `json:"family"`
 	AddedAt time.Time `json:"addedAt"`
 	Scope   Scope     `json:"scope"`
+	// InFile says the key is in SecretsFileName and not in a keychain.
+	InFile bool `json:"inFile,omitempty"`
 }
 
 type record struct {
@@ -104,6 +112,8 @@ type record struct {
 type Store struct {
 	Home string
 	K    keychain.Keychain
+	// Fallback, if set, takes a key when K says there is no keychain.
+	Fallback keychain.Keychain
 	// Seen, if set, is told every key this store reads or is given, so that
 	// redactors know it before it could turn up anywhere.
 	Seen func(string)
@@ -113,9 +123,14 @@ type Store struct {
 	mu sync.Mutex
 }
 
-// New is the store under home, on this machine's keychain.
+// New is the store under home, on this machine's keychain, with the file to fall
+// back on under Linux. A test binary gets neither, whatever it asks for.
 func New(home string, seen func(string)) *Store {
-	return &Store{Home: home, K: keychain.OS(Service), Seen: seen}
+	s := &Store{Home: home, K: keychain.OS(Service), Seen: seen}
+	if runtime.GOOS == "linux" && !strings.HasSuffix(os.Args[0], ".test") {
+		s.Fallback = keychain.File(filepath.Join(home, SecretsFileName))
+	}
+	return s
 }
 
 // Known says whether omni keeps keys for family.
@@ -250,14 +265,21 @@ func (s *Store) Add(family, value string, scope Scope) (e Entry, first bool, err
 		return Entry{}, false, err
 	}
 	// The key being replaced, to put back if the new one can't be listed.
-	old, oldErr := s.keychain().Get(family)
+	kc, inFile := s.keychain(), false
+	old, oldErr := kc.Get(family)
+	was, listed := r.Keys[family]
+	err = kc.Put(family, value)
+	if errors.Is(err, keychain.ErrNoKeychain) && s.Fallback != nil {
+		kc, inFile = s.Fallback, true
+		old, oldErr = kc.Get(family)
+		err = kc.Put(family, value)
+	}
 	s.seen(old)
-	_, listed := r.Keys[family]
-	if err := s.keychain().Put(family, value); err != nil {
+	if err != nil {
 		return Entry{}, false, keychainError("keep the key", err)
 	}
 	first = len(r.Keys) == 0
-	e = Entry{Family: family, AddedAt: s.now().UTC().Truncate(time.Second), Scope: scope.clean()}
+	e = Entry{Family: family, AddedAt: s.now().UTC().Truncate(time.Second), Scope: scope.clean(), InFile: inFile}
 	r.Keys[family] = e
 	if err := s.save(r); err != nil {
 		// The new key is in the keychain with nothing saying so. Put the old one back, or
@@ -266,11 +288,15 @@ func (s *Store) Add(family, value string, scope Scope) (e Entry, first bool, err
 		// new key is more use than none.
 		switch {
 		case oldErr == nil:
-			_ = s.keychain().Put(family, old)
+			_ = kc.Put(family, old)
 		case errors.Is(oldErr, keychain.ErrNoItem) || !listed:
-			_ = s.keychain().Delete(family)
+			_ = kc.Delete(family)
 		}
 		return Entry{}, false, err
+	}
+	// A key that was in the file and is in a keychain now leaves no copy behind.
+	if was.InFile && !inFile && s.Fallback != nil {
+		_ = s.Fallback.Delete(family)
 	}
 	return e, first, nil
 }
@@ -304,8 +330,12 @@ func (s *Store) Remove(family string) error {
 	if err != nil {
 		return err
 	}
-	_, listed := r.Keys[family]
-	if err := s.keychain().Delete(family); err != nil && !errors.Is(err, keychain.ErrNoItem) {
+	was, listed := r.Keys[family]
+	kc := s.keychain()
+	if was.InFile && s.Fallback != nil {
+		kc = s.Fallback
+	}
+	if err := kc.Delete(family); err != nil && !errors.Is(err, keychain.ErrNoItem) {
 		if !listed && errors.Is(err, keychain.ErrNoKeychain) {
 			return fmt.Errorf("there's no %s key", family)
 		}
@@ -334,7 +364,7 @@ func (s *Store) For(family string, project event.ProjectID) (string, Entry, erro
 	if !e.Scope.Covers(project) {
 		return "", e, ErrNotEnabled
 	}
-	value, err := s.read(family)
+	value, err := s.read(e)
 	return value, e, err
 }
 
@@ -347,10 +377,11 @@ func (s *Store) Any(family string) (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
-	if _, ok := r.Keys[family]; !ok {
+	e, ok := r.Keys[family]
+	if !ok {
 		return "", false, nil
 	}
-	value, err := s.read(family)
+	value, err := s.read(e)
 	return value, err == nil, err
 }
 
@@ -377,18 +408,24 @@ func (s *Store) Values() []string {
 	}
 	var out []string
 	for _, f := range Families {
-		if _, ok := r.Keys[f]; !ok {
+		e, ok := r.Keys[f]
+		if !ok {
 			continue
 		}
-		if v, err := s.read(f); err == nil {
+		if v, err := s.read(e); err == nil {
 			out = append(out, v)
 		}
 	}
 	return out
 }
 
-func (s *Store) read(family string) (string, error) {
-	value, err := s.keychain().Get(family)
+func (s *Store) read(e Entry) (string, error) {
+	family := e.Family
+	kc := s.keychain()
+	if e.InFile && s.Fallback != nil {
+		kc = s.Fallback
+	}
+	value, err := kc.Get(family)
 	if errors.Is(err, keychain.ErrNoItem) {
 		return "", fmt.Errorf("omni's list says there's a %s key, and the keychain has none: add it again with omni key add %s", family, family)
 	}

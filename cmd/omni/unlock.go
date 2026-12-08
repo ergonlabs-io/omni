@@ -51,7 +51,7 @@ func runUnlock(inv *Invocation) int {
 		}
 	}
 	if name == "" {
-		return usageError(unlockHelp, "which session? omni sessions lists them")
+		return usageError(unlockHelp, "which session? omni session lists them")
 	}
 	t := &stdTerm{}
 	if !t.IsTerminal() {

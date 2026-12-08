@@ -29,7 +29,7 @@ refusing the feature rather than guessing.
 | Upstream | `https://api.openai.com` |
 | Wire format | OpenAI Chat Completions |
 | Model rewriting | not supported |
-| All-traffic trust | none known — `--all-traffic` is refused |
+| All-traffic trust | none known |
 
 ## Model rewriting is unavailable
 
@@ -51,10 +51,9 @@ all captured, whatever the wire format, because recording operates on bytes.
 Codex is a Rust program. If it uses rustls with bundled roots, it ignores
 every CA environment variable that exists, and no amount of configuration
 makes full MITM possible. Until that is confirmed one way or the other, its
-profile carries no trust mechanism, and `--all-traffic` fails with a message
-saying exactly that.
+profile carries no trust mechanism.
 
-Its LLM traffic is still intercepted without the flag.
+Its LLM traffic is intercepted all the same.
 
 ## Unconfirmed values
 

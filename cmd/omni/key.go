@@ -39,7 +39,9 @@ the provider's console, and give it a spending limit there too.
 takes a key as an argument, which other programs can see, or from a pipe. The key
 goes in your OS keychain (macOS Keychain, or the Secret Service on Linux), under
 "omni provider API keys", and can't be read back through omni. It never reaches
-omni's log, config, recordings, or any command a session runs.
+omni's log, config, recordings, or any command a session runs. On a Linux machine
+with no keyring (a server, a container, SSH) it goes in provider-keys.secret in
+omni's home instead, unencrypted and readable by you alone, and omni says so.
 
 A key covers only the projects you enable it for. "add" offers the project of the
 folder you're in, or every project. "enable" adds this folder's project, and
@@ -47,7 +49,7 @@ folder you're in, or every project. "enable" adds this folder's project, and
 
 The first key you add shows [budget], what sessions may spend, and offers a daily
 cap in dollars. "cap" sets that cap later, and "cap none" takes it away. omni.conf's
-own [budget] wins over it. "remove" takes the key out of the keychain: sessions
+own [budget] wins over it. "remove" takes the key out: sessions
 send nothing more with it from their next turn.
 
 FLAGS
@@ -291,7 +293,15 @@ func (k keyCommand) add(ctx context.Context, provider string) int {
 	if k.flags.asJSON {
 		return printJSONTo(k.out, got)
 	}
-	fmt.Fprintf(k.out, "Added your %s key to the keychain. It covers %s.\n", cell(provider), coverage(got.Key))
+	// The daemon's list says when a key went somewhere a person should know about:
+	// a file, where there's no keyring.
+	var now api.KeyListResult
+	if err := k.d.call(ctx, "key.list", api.Empty{}, &now); err == nil && now.Problem != "" {
+		fmt.Fprintf(k.out, "Added your %s key. It covers %s.\n", cell(provider), coverage(got.Key))
+		fmt.Fprintf(k.errOut, "omni: %s\n", cell(now.Problem))
+	} else {
+		fmt.Fprintf(k.out, "Added your %s key to the keychain. It covers %s.\n", cell(provider), coverage(got.Key))
+	}
 	if got.First {
 		k.offerCap(ctx, got.Budget)
 	}
@@ -405,6 +415,6 @@ func (k keyCommand) remove(ctx context.Context, provider string) int {
 	if k.flags.asJSON {
 		return printJSONTo(k.out, got)
 	}
-	fmt.Fprintf(k.out, "Removed your %s key from the keychain. Native sessions send nothing more with it from their next turn.\n", cell(provider))
+	fmt.Fprintf(k.out, "Removed your %s key. Native sessions send nothing more with it from their next turn.\n", cell(provider))
 	return exitOK
 }

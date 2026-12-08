@@ -24,7 +24,7 @@ session:
 omni claude             # Claude Code, through omni
 omni --record claude    # same, and keep what crossed the wire
 omni chat --new         # a native session in this directory
-omni sessions           # what is running, and what ran
+omni session           # what is running, and what ran
 ```
 
 ## What you get

@@ -32,7 +32,7 @@ func TestInboxShowsAMessageNothingHasRead(t *testing.T) {
 	idle := startOmniIn(t, workDir(t), true, home, strings.NewReader(""), "chat", "--new")
 	idle.wait()
 	first := onlySession(t, home)
-	if _, stderr, err := omni(t, env, "sessions", "rename", string(first.ID), "orders"); err != nil {
+	if _, stderr, err := omni(t, env, "session", "rename", string(first.ID), "orders"); err != nil {
 		t.Fatalf("%v: %s", err, stderr)
 	}
 	target := onlySession(t, home)

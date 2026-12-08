@@ -256,7 +256,7 @@ devices paired now, never to keys from the project's list.
 
 `project.config.get` returns `sharingNotes` for entries that reach nobody now, and
 `session.list` returns them for the listed sessions' projects and own lists (to
-the owner only); `omni sessions` prints them. Each has the `audience` and a
+the owner only); `omni session` prints them. Each has the `audience` and a
 `problem`: `unkeyed`, `stale` (no longer paired under that name with that key),
 `not_yours` (not marked with `omni peers mine`) or `revoked`.
 
@@ -328,7 +328,7 @@ replaces.
 
 Sessions as the owner's clients see them carry `watchers`: who follows the session
 through sharing now, each once, as `{kind, name}` with kind `client` (a named
-client) or `device` (a paired device, by this device's name for it). `omni sessions`
+client) or `device` (a paired device, by this device's name for it). `omni session`
 shows them under WATCHING, and `daemon.watch` sends a change when one comes or
 goes. A shared client is never told who else is watching, nor when someone starts
 or stops. Lists, pagination,

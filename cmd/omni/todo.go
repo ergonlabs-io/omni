@@ -10,7 +10,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
-const todoHelp = `omni todo — show a session's todo list
+const todoHelp = `omni todo — one session's checklist of the steps its model planned
 
 USAGE
     omni todo <session> [--json]
@@ -21,6 +21,9 @@ when it may have fallen behind.
 
 FLAGS
     --json    print what the daemon sent
+
+A todo list is what a model says it means to do. What is actually running in the
+background is omni tasks.
 `
 
 func runTodo(inv *Invocation) int {
@@ -75,6 +78,7 @@ func runTodo(inv *Invocation) int {
 	}
 	if len(got.Steps) == 0 {
 		fmt.Fprintln(os.Stdout, "no todo list")
+		fmt.Fprintln(os.Stderr, "  for its background commands and child sessions: omni tasks")
 		return exitOK
 	}
 	for _, s := range got.Steps {

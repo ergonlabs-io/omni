@@ -202,7 +202,7 @@ func TestReportCLI(t *testing.T) {
 		code int
 	}{
 		{[]string{"--help"}, 0},
-		{[]string{"--since=bad"}, 2},
+		{[]string{"--since=bad"}, exitUsage},
 		{[]string{"--session", "missing"}, exitNoInput},
 		{[]string{"--session", "cached"}, 0},
 		{[]string{"--session", "cached", "--json"}, 0},

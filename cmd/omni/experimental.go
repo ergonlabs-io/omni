@@ -17,8 +17,7 @@ var experimentalCommands = map[string]string{
 	"whoami": "show this device's name and its key's fingerprint",
 	"peers":  "pair with other devices by a short code; revoke, renew, vouch",
 	"skill":  "record a browser task, and replay it",
-	"eval":   "fork a recorded session, re-run variants of it, and compare",
-	"route":  "run fresh child sessions on another model, on an eval's receipt",
+	"eval":   "re-run variants of a recorded session; route children on the result",
 	"ocr":    "the OCR model that reads scanned PDF pages on this machine",
 }
 

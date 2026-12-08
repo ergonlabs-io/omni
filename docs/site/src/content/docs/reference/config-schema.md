@@ -149,7 +149,7 @@ How long omni keeps what sessions wrote. See
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `sessions.retention_days` | integer | `90` | Days after a session last changed before the daemon deletes it on its own, at start and every hour, as `omni sessions gc` does. 0 turns that off. A native session's checkpoints are kept no longer, and never more than 30 days |
+| `sessions.retention_days` | integer | `90` | Days after a session last changed before the daemon deletes it on its own, at start and every hour, as `omni session gc` does. 0 turns that off. A native session's checkpoints are kept no longer, and never more than 30 days |
 | `sessions.capture_retention_days` | integer | `7` | Days a browser's capture (page text, snapshot, screenshot) is kept, with the stored requests that carried it. 0 removes them as soon as nothing runs the session. Never longer than a `retention_days` above 0 |
 
 ## `[audit]`

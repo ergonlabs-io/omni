@@ -17,7 +17,8 @@ USAGE
     omni status [--json]
 
 FLAGS
-    --json    the daemon's daemon.status and daemon.settings, as one object
+    --json    one object: {"schema_version":1,"status":...,"settings":...}, the
+              daemon's daemon.status and daemon.settings
 
 Not being ready isn't a failure of this command, which exits 0 once it has an
 answer. The answer comes from the daemon, which is started if it isn't running.
@@ -138,9 +139,10 @@ func runStatus(inv *Invocation) int {
 	}
 	if asJSON {
 		return printJSON(struct {
-			Status   api.StatusResult   `json:"status"`
-			Settings api.SettingsResult `json:"settings"`
-		}{status, settings})
+			SchemaVersion int                `json:"schema_version"`
+			Status        api.StatusResult   `json:"status"`
+			Settings      api.SettingsResult `json:"settings"`
+		}{1, status, settings})
 	}
 	printStatus(status, settings)
 	return exitOK

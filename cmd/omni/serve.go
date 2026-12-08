@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"os/signal"
@@ -150,6 +151,34 @@ func autostartDaemon(inv *Invocation) {
 	}()
 	if err != nil && (inv.Has("--verbose") || inv.Has("-v")) {
 		errorf("warning: daemon not started: %v", err)
+	}
+}
+
+// noHomeYet says this machine has no omni home.
+func noHomeYet() bool {
+	home, err := config.Home()
+	if err != nil {
+		return false // the launch says so
+	}
+	_, err = os.Stat(home)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// firstRun sets up a machine that has no omni home before its first agent
+// starts, and brings the daemon up while there is still a screen to say it on.
+// None of it stops the launch, and nothing goes to stdout.
+func firstRun() {
+	home, err := config.Home()
+	if err != nil {
+		return
+	}
+	if _, err := config.Init(home); err != nil {
+		errorf("warning: can't set up %s: %v", home, err)
+		return
+	}
+	errorf("set up %s, as omni init does", home)
+	if err := reachDaemon(home); err != nil {
+		warnNoDaemon(err)
 	}
 }
 

@@ -89,7 +89,7 @@ func TestKeyAddDefaultsToThisProjectAndOffersACap(t *testing.T) {
 	if code := k.add(context.Background(), "anthropic"); code != exitOK {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
-	if len(d.calls) != 2 || d.calls[0].method != "key.add" || d.calls[1].method != "budget.setDayCap" {
+	if len(d.calls) != 3 || d.calls[0].method != "key.add" || d.calls[1].method != "key.list" || d.calls[2].method != "budget.setDayCap" {
 		t.Fatalf("%v", d.calls)
 	}
 	var sent api.KeyAddParams
@@ -97,7 +97,7 @@ func TestKeyAddDefaultsToThisProjectAndOffersACap(t *testing.T) {
 	if sent.Key != cliKey || sent.Here != "/work/repo" || sent.AllProjects || sent.Provider != "anthropic" {
 		t.Fatalf("%+v", sent)
 	}
-	if !strings.Contains(d.calls[1].params, "7.5") {
+	if !strings.Contains(d.calls[2].params, "7.5") {
 		t.Fatalf("%v", d.calls[1])
 	}
 	shown := out.String() + errOut.String() + strings.Join(term.prompts, "")

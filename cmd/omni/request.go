@@ -18,10 +18,10 @@ import (
 	"github.com/ergonlabs-io/omni/internal/suggest"
 )
 
-const requestHelp = `omni sessions request — print a recorded request, byte for byte
+const requestHelp = `omni session request — print a recorded request, byte for byte
 
 USAGE
-    omni sessions request <session> <exchange>
+    omni session request <session> <exchange>
 
 <session> is the name of a directory under ~/.omni/sessions, or the start of one
 that no other begins with, or a path to a session directory. <exchange> is the
@@ -37,7 +37,7 @@ nothing. This reads the files and doesn't need the daemon.
 // recordedExchangeLog is the index of a recorded session.
 const recordedExchangeLog = "exchanges.jsonl"
 
-// runSessionRequest is "omni sessions request".
+// runSessionRequest is "omni session request".
 func runSessionRequest(args []string) int {
 	var named []string
 	for _, arg := range args {

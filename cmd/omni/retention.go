@@ -18,10 +18,10 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
-const gcHelp = `omni sessions gc — remove what's past retention
+const gcHelp = `omni session gc — remove what's past retention
 
 USAGE
-    omni sessions gc [--older-than <days>] [--yes] [--json]
+    omni session gc [--older-than <days>] [--yes] [--json]
 
 Removes every session that nothing has written to for longer than
 sessions.retention_days in omni.conf (90 by default), with the sessions below
@@ -43,10 +43,10 @@ FLAGS
     --json                print the daemon's answer as it sent it
 `
 
-const scrubHelp = `omni sessions scrub — remove a secret from a session
+const scrubHelp = `omni session scrub — remove a secret from a session
 
 USAGE
-    omni sessions scrub <session> --yes < secret.txt
+    omni session scrub <session> --yes < secret.txt
 
 Reads the secret from stdin, or asks for it without echo at a terminal, and
 removes it from everything omni keeps of the session. Each log entry that holds

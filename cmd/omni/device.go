@@ -49,8 +49,8 @@ is a name, a colon, a space and a value:
 Until the device is named, device says "not named yet, going by <host>".
 There is a previous line for each key the device had before, oldest first.
 
---json prints {"device", "named", "algorithm", "fingerprint", "public_key",
-"previous": [{"fingerprint", "public_key", "retired_at", "replaced_by",
+--json prints {"schema_version", "device", "named", "algorithm", "fingerprint",
+"public_key", "previous": [{"fingerprint", "public_key", "retired_at", "replaced_by",
 "succession"}]}, with public keys and succession statements in standard
 base64. Rotations from before statements existed have no succession.
 `
@@ -135,12 +135,13 @@ func runRotateKey(args []string) int {
 
 // whoami is what omni whoami says, and --json prints.
 type whoami struct {
-	Device      string              `json:"device"`
-	Named       bool                `json:"named"`
-	Algorithm   string              `json:"algorithm"`
-	Fingerprint string              `json:"fingerprint"`
-	PublicKey   string              `json:"public_key"`
-	Previous    []identity.Rotation `json:"previous"`
+	SchemaVersion int                 `json:"schema_version"`
+	Device        string              `json:"device"`
+	Named         bool                `json:"named"`
+	Algorithm     string              `json:"algorithm"`
+	Fingerprint   string              `json:"fingerprint"`
+	PublicKey     string              `json:"public_key"`
+	Previous      []identity.Rotation `json:"previous"`
 }
 
 func runWhoami(inv *Invocation) int {
@@ -178,7 +179,8 @@ func runWhoami(inv *Invocation) int {
 		return report(err)
 	}
 	w := whoami{
-		Device: name, Named: named, Algorithm: "ed25519",
+		SchemaVersion: 1,
+		Device:        name, Named: named, Algorithm: "ed25519",
 		Fingerprint: key.Fingerprint(), PublicKey: base64.StdEncoding.EncodeToString(key.Public()),
 		Previous: previous,
 	}

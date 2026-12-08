@@ -11,11 +11,11 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
-const escalationsHelp = `omni escalations — notifications from agents for you
+const escalationsHelp = `omni escalation — notifications from agents for you
 
 USAGE
-    omni escalations [--json]
-    omni escalations dismiss <id>
+    omni escalation [--json]
+    omni escalation dismiss <id>
 
 Escalations are the sender's words, never instructions to a session. They expire
 in 24 hours, or when this daemon exits. The daemon keeps up to 128, and up to 16

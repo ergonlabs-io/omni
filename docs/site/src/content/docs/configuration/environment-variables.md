@@ -77,6 +77,11 @@ The same warning appears for any `OMNI_*` variable that does not name a real
 key. A typo'd variable that silently did nothing would be worse: your config
 would be inert and you would have no way to tell.
 
+Some `OMNI_*` variables aren't settings and warn of nothing: `OMNI_HOME`,
+`OMNI_EXPERIMENTAL`, the installer's (`OMNI_VERSION`, `OMNI_INSTALL_DIR`,
+`OMNI_NO_INIT`, `OMNI_SKIP_CHECKSUM`, `OMNI_DOWNLOAD_BASE`, `OMNI_REPO`), those omni
+sets for a session's commands, and a gateway's key (`OMNI_GATEWAY_<NAME>_KEY`).
+
 ## OMNI_HOME
 
 `OMNI_HOME` is not a config key — it relocates the entire tree that config
@@ -87,7 +92,7 @@ OMNI_HOME=/tmp/omni-scratch omni init
 OMNI_HOME=/tmp/omni-scratch omni claude
 ```
 
-Everything moves with it: `omni.conf`, `credentials`, `profiles.d/` and
+Everything moves with it: `omni.conf`, `credentials` and
 `sessions/`. This is the supported way to keep omni's state somewhere other
 than `~/.omni` — for a throwaway experiment, a second identity, or a test
 harness that must not touch your real sessions. Note that the credentials

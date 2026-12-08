@@ -28,7 +28,6 @@ func TestInitCreatesTree(t *testing.T) {
 	}
 
 	wantDirs := []string{
-		filepath.Join(home, "profiles.d"),
 		filepath.Join(home, "sessions"),
 	}
 	for _, d := range wantDirs {

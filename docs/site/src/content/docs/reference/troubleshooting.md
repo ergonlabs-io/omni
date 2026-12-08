@@ -36,11 +36,10 @@ omni: agent "cluade" not found
   did you mean: claude
 
   known agents: claude, codex
-  add your own: ~/.omni/profiles.d/<name>.conf
 ```
 
-Exit `64`. The name is not a known agent or alias. Note that
-`profiles.d/` is not read yet — see
+Exit `64`. The name is not a known agent or alias. You can't add one from a
+config file yet — see
 [Custom profiles](../../agents/custom-profiles/).
 
 ### `binary "..." not found on PATH`
@@ -92,17 +91,14 @@ Exit `64`. Model rewriting requires a wire format omni can decode, which
 today means the Anthropic Messages API. See
 [Model routing](../../interception/model-routing/).
 
-### `does not support --all-traffic`
+### `unknown flag --all-traffic`
 
-Exit `64`. The agent's runtime has no confirmed way to trust omni's CA, so
-full MITM would silently intercept nothing. Its LLM traffic is still
-intercepted without the flag. See
-[All-traffic mode](../../interception/all-traffic/).
+Exit `64`. omni intercepts an agent's model traffic without a flag, and nothing
+else yet. See [All-traffic mode](../../interception/all-traffic/).
 
-### `not yet implemented`
+### `ca isn't part of omni yet`
 
-Exit `70`. `ca`, `sessions`, and `completions` are accepted names with no
-implementation behind them yet.
+Exit `64`. `ca` and `completions` are names kept for later.
 
 ## The agent retries in a loop and will not say why
 

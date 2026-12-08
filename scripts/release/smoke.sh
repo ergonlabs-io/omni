@@ -46,9 +46,7 @@ case "$("$omni" --version)" in
 esac
 # The tree `omni init` makes (internal/config/init.go).
 [ -f "$OMNI_HOME/omni.conf" ] || fail "omni init made no omni.conf"
-for d in profiles.d sessions; do
-	[ -d "$OMNI_HOME/$d" ] || fail "omni init made no $d/"
-done
+[ -d "$OMNI_HOME/sessions" ] || fail "omni init made no sessions/"
 
 p=$os-$arch
 "$omni" setup documents --archive "$dir/node-runtime-$p.tar.gz" --archive "$dir/document-engine-$p.tar.gz"

@@ -117,7 +117,7 @@ Run it last: any later omni command that talks to the daemon starts one again.
 ```
 ~/.omni/                   0700
 ├── omni.conf              everything: defaults, backends, per-agent
-├── profiles.d/            your own agent profiles
+├── credentials            0600; empty until you add a backend key
 └── sessions/              0700; recorded sessions, files inside 0600
 ```
 
@@ -125,9 +125,8 @@ That is the whole tree. omni does not scaffold directories for features it
 does not have yet — `ca/`, for the Tier 2 certificate authority, appears
 when a CA is first generated.
 
-One optional file is not created either: `~/.omni/credentials`, which holds
-backend API keys and must be mode `0600`. You write it on the day you have a
-key to put in it — see
+`credentials` holds backend API keys and must stay mode `0600`. On a machine with
+no `~/.omni`, `omni <agent>` does what `omni init` does before it starts — see
 [API keys and credentials](../../configuration/credentials/).
 
 Recorded sessions can contain source code and credentials, so `~/.omni` and

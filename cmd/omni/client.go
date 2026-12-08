@@ -16,7 +16,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 )
 
-// The CLI is an ordinary client of the daemon. Everything `omni sessions`,
+// The CLI is an ordinary client of the daemon. Everything `omni session`,
 // `omni attach` and `omni chat` know about a session comes over the protocol in
 // internal/daemon/api, the same one the desktop and the phone speak. The daemon
 // package is here only to find its socket and start it.

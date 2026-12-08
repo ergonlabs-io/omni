@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -32,7 +33,7 @@ func envLayers(agent string) (d rawDefaults, a rawAgent, srcDefaults, srcAgent m
 
 	for _, kv := range os.Environ() {
 		k, v, ok := strings.Cut(kv, "=")
-		if !ok || k == HomeEnvVar || !strings.HasPrefix(k, "OMNI_") {
+		if !ok || !strings.HasPrefix(k, "OMNI_") || notASetting(k) {
 			continue
 		}
 		rest := strings.TrimPrefix(k, "OMNI_")
@@ -69,6 +70,19 @@ func envLayers(agent string) (d rawDefaults, a rawAgent, srcDefaults, srcAgent m
 		issues = append(issues, envIssue(k, local, envSrc, local, known, err)...)
 	}
 	return d, a, srcDefaults, srcAgent, issues
+}
+
+// otherEnv are the OMNI_* variables that aren't settings: omni's own, and the
+// installer's, which stay set in the shell that ran it.
+var otherEnv = []string{
+	HomeEnvVar, "OMNI_EXPERIMENTAL", "OMNI_SANDBOX", "OMNI_DOC_FD",
+	"OMNI_VERSION", "OMNI_INSTALL_DIR", "OMNI_NO_INIT", "OMNI_SKIP_CHECKSUM", "OMNI_DOWNLOAD_BASE", "OMNI_REPO",
+}
+
+// notASetting also covers the variable a gateway's key is read from (GatewayKeyEnv).
+func notASetting(name string) bool {
+	return slices.Contains(otherEnv, name) ||
+		(strings.HasPrefix(name, "OMNI_GATEWAY_") && strings.HasSuffix(name, "_KEY"))
 }
 
 func envIssue(envVar, path, source, local string, known bool, err error) []Issue {

@@ -76,13 +76,13 @@ instead stored as the bytes that differ from an earlier request in the same
 thread, and omni rebuilds it byte for byte. Requests that aren't part of a
 conversation go in `side.delta` and `other.delta`.
 
-`cat` can't read a delta file, so `omni sessions request` prints a request for
+`cat` can't read a delta file, so `omni session request` prints a request for
 you. It takes a session (a directory name under `~/.omni/sessions`, the start of
 one, or a path) and an exchange number, and writes the body to stdout exactly as
 it crossed the wire:
 
 ```bash
-omni sessions request 2026-08-31T09-14-02-claude 12 | jq .model
+omni session request 2026-08-31T09-14-02-claude 12 | jq .model
 ```
 
 It reads files and doesn't need the daemon. It works the same on a recording
@@ -197,7 +197,7 @@ still forwards. Per-agent and per-project overrides work the same way — see
 :::note[Phase 0]
 Bodies are always captured while recording, and old sessions are not pruned
 automatically. There are no config keys for either, because there is nothing
-behind them to control. `omni sessions` lists what the daemon can see, but
+behind them to control. `omni session` lists what the daemon can see, but
 nothing prunes yet: `~/.omni/sessions` is an ordinary directory and `rm -rf` is
 the prune command.
 :::

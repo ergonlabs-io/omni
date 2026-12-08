@@ -24,20 +24,21 @@ import (
 // deleteWait is how long delete waits for a session it stopped to let go.
 const deleteWait = 5 * time.Second
 
-const sessionsHelp = `omni sessions — list the daemon's sessions
+const sessionsHelp = `omni session — list the daemon's sessions, and manage them
 
 USAGE
-    omni sessions [--json]
-    omni sessions rename <session> <name>
-    omni sessions compact <session>
-    omni sessions delete <session> --yes
-    omni sessions gc [--older-than <days>] [--yes]
-    omni sessions scrub <session> --yes < secret
-    omni sessions kill-writer <session> [--yes]
-    omni sessions request <session> <exchange>
+    omni session [--json]
+    omni session rename <session> <name>
+    omni session compact <session>
+    omni session delete <session> --yes
+    omni session gc [--older-than <days>] [--yes]
+    omni session scrub <session> --yes < secret
+    omni session kill-writer <session> [--yes]
+    omni session request <session> <exchange>
 
 FLAGS
-    --json    one session per line, as the daemon sent it
+    --json    one object, {"schema_version":1,"sessions":[...]}, each session
+              as the daemon's session.list sends it
     --yes     delete it; without this, delete only says what it would remove.
               For kill-writer, skip the question
 
@@ -128,6 +129,12 @@ FLAGS
     --json           one log entry per line, as the daemon sent it
 `
 
+// sessionsDocument is what omni session --json prints.
+type sessionsDocument struct {
+	SchemaVersion int               `json:"schema_version"`
+	Sessions      []json.RawMessage `json:"sessions"`
+}
+
 func runSessions(inv *Invocation) int {
 	if len(inv.SubcommandArgs) > 0 {
 		switch inv.SubcommandArgs[0] {
@@ -165,7 +172,7 @@ func runSessions(inv *Invocation) int {
 			fmt.Fprint(os.Stdout, sessionsHelp)
 			return exitOK
 		default:
-			errorf("unknown sessions argument %q\n", arg)
+			errorf("unknown session argument %q\n", arg)
 			fmt.Fprint(os.Stderr, sessionsHelp)
 			return exitUsage
 		}
@@ -189,10 +196,7 @@ func runSessions(inv *Invocation) int {
 		return report(err)
 	}
 	if asJSON {
-		for _, s := range raw {
-			fmt.Fprintf(os.Stdout, "%s\n", s)
-		}
-		return exitOK
+		return printJSON(sessionsDocument{SchemaVersion: 1, Sessions: append([]json.RawMessage{}, raw...)})
 	}
 	sessions, err := decodeSessions(raw)
 	if err != nil {
@@ -454,7 +458,7 @@ func killWriter(ctx context.Context, d *daemonConn, id event.SessionID, yes bool
 	switch {
 	case stuck == nil:
 		return &failure{code: exitUnavailable, msg: fmt.Sprintf("the writer of session %s isn't stuck", cell(string(id))),
-			hints: []string{"nothing was ended", "omni sessions shows a stuck writer's PID under STUCK"}}
+			hints: []string{"nothing was ended", "omni session shows a stuck writer's PID under STUCK"}}
 	case stuck.PID == 0:
 		return &failure{code: exitUnavailable, msg: fmt.Sprintf("the writer of session %s is stuck, but it didn't say which process it is", cell(string(id))),
 			hints: []string{"nothing was ended, as there is no PID to name", "find the process that holds the session and end it yourself"}}
@@ -473,7 +477,7 @@ func killWriter(ctx context.Context, d *daemonConn, id event.SessionID, yes bool
 		case api.CodeWriterNotStuck:
 			return &failure{code: exitUnavailable, msg: refused.Message, hints: []string{
 				"nothing was ended: the writer is not stuck, or is not the one that was shown",
-				"omni sessions shows where it stands now"}}
+				"omni session shows where it stands now"}}
 		case api.CodeSessionBusy:
 			return &failure{code: exitUnavailable, msg: refused.Message, hints: []string{
 				"the process was sent SIGKILL and is still there, in a wait the kernel won't interrupt",
@@ -573,7 +577,7 @@ func resolveSession(ctx context.Context, d *daemonConn, arg string) (event.Sessi
 		if near := suggest.Near(arg, names); len(near) > 0 {
 			hints = append(hints, "did you mean: "+strings.Join(near, ", "))
 		}
-		hints = append(hints, "omni sessions lists the sessions there are")
+		hints = append(hints, "omni session lists the sessions there are")
 		return "", &failure{code: exitUsage, msg: fmt.Sprintf("no session %q", arg), hints: hints}
 	default:
 		hints := []string{"it could be any of these, so give more of the ID:"}

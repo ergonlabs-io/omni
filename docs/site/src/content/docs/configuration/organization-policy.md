@@ -278,7 +278,7 @@ delete both files and restart: keep `expires` short.
 The sweep leaves some sessions, whatever their age, and the caps don't change that: a
 session that is still running, or whose writer stopped without ending it (recovery
 works from it), one waiting for an approval, one whose log can't be read, one a
-client follows, and every session in a tree with one of those. `omni sessions gc`
+client follows, and every session in a tree with one of those. `omni session gc`
 says which it left and why.
 
 ## Teams and budgets

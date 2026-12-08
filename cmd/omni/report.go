@@ -51,10 +51,8 @@ and reads; hit rate is reads / (input + writes + reads). Dollars use the ledger'
 dated list prices; subscriptions and negotiated rates may differ. A + marks a
 known cost floor; unpriced models retain their tokens. Miss dollars compare
 actual cost with the same input as cache reads, including informational first
-calls. Warnings go to stderr, or the JSON warnings array. Usage errors exit 2.
+calls. Warnings go to stderr, or the JSON warnings array. Usage errors exit 64.
 `
-
-const reportUsage = 2
 
 type reportArgs struct {
 	by      string
@@ -245,7 +243,7 @@ func runReport(inv *Invocation) int {
 	if err != nil {
 		errorf("%v\n", err)
 		fmt.Fprint(os.Stderr, reportHelp)
-		return reportUsage
+		return exitUsage
 	}
 	home, err := config.Home()
 	if err != nil {
@@ -276,7 +274,7 @@ func buildReport(ctx context.Context, root string, a reportArgs, now time.Time, 
 		doc.Since = &since
 	}
 	if a.by == "team" && a.teams == nil {
-		return doc, &failure{code: reportUsage, msg: "--by team needs an organization policy with [[teams]]"}
+		return doc, &failure{code: exitUsage, msg: "--by team needs an organization policy with [[teams]]"}
 	}
 	store := sessionlog.NewStore(root)
 	ids, err := store.IDs(ctx)
@@ -306,7 +304,7 @@ func buildReport(ctx context.Context, root string, a reportArgs, now time.Time, 
 			return doc, &failure{code: exitNoInput, msg: fmt.Sprintf("no recorded session %q", a.session)}
 		}
 		if len(matches) > 1 {
-			return doc, &failure{code: reportUsage, msg: fmt.Sprintf("session %q is ambiguous; give more of its ID", a.session)}
+			return doc, &failure{code: exitUsage, msg: fmt.Sprintf("session %q is ambiguous; give more of its ID", a.session)}
 		}
 		ids = matches
 		if a.by == "tree" {

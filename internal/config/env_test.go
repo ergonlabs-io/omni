@@ -121,3 +121,17 @@ func TestOverrideLayer(t *testing.T) {
 		t.Errorf("Override: expected error for unknown key")
 	}
 }
+
+// omni's own variables, and the installer's, are not settings and warn of nothing.
+func TestVariablesThatAreNotSettingsAreLeftAlone(t *testing.T) {
+	for _, name := range append([]string{"OMNI_GATEWAY_ACME_PROD_KEY"}, otherEnv...) {
+		t.Setenv(name, "x")
+	}
+	if _, _, _, _, issues := envLayers("claude"); len(issues) != 0 {
+		t.Fatalf("%+v", issues)
+	}
+	t.Setenv("OMNI_VERSIONS", "x")
+	if _, _, _, _, issues := envLayers("claude"); len(issues) != 1 {
+		t.Fatalf("a mistyped variable went unmentioned: %+v", issues)
+	}
+}

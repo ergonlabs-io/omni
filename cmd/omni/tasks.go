@@ -21,7 +21,7 @@ import (
 // no way to push it, so this is the delay on seeing a line.
 const taskPoll = 200 * time.Millisecond
 
-const tasksHelp = `omni tasks — list background work
+const tasksHelp = `omni tasks — what is running in the background
 
 USAGE
     omni tasks [--session <session>] [--state <state>] [--json]
@@ -42,6 +42,9 @@ FLAGS
     --session <session>  only this session's tasks
     --state <state>      only tasks in this state, finished or not
     --json               one task per line: the daemon's task, plus wake and costUsd for a child
+
+The steps a model has planned for itself, whether or not anything runs for them,
+are omni todo <session>.
 `
 
 const attachTaskHelp = `

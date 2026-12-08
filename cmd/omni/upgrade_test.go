@@ -85,7 +85,7 @@ func TestANewerOmniRestartsAnIdleOlderDaemon(t *testing.T) {
 func TestAnOlderOmniLeavesANewerDaemon(t *testing.T) {
 	home := serveHome(t)
 	pid := oldDaemon(t, home)
-	_, stderr, err := omni(t, upgradeEnv(t, home, "0.9.0"), "sessions")
+	_, stderr, err := omni(t, upgradeEnv(t, home, "0.9.0"), "session")
 	if err != nil {
 		t.Fatalf("%v: %s", err, stderr)
 	}
@@ -126,7 +126,7 @@ func TestAnOlderDaemonInTheMiddleOfATurnIsLeft(t *testing.T) {
 	}
 
 	newer := upgradeEnv(t, home, newVersion)
-	_, stderr, err := omni(t, newer, "sessions")
+	_, stderr, err := omni(t, newer, "session")
 	if err != nil {
 		t.Fatalf("%v: %s", err, stderr)
 	}

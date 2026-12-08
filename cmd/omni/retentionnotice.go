@@ -49,7 +49,7 @@ func tellRetention(home string, w io.Writer) {
 func retentionNotice(days int) string {
 	if days < 1 {
 		return "omni: sessions.retention_days is 0, so omni deletes no session on its own.\n" +
-			"  Remove old ones with: omni sessions gc --older-than <days> --yes"
+			"  Remove old ones with: omni session gc --older-than <days> --yes"
 	}
 	return fmt.Sprintf("omni: omni deletes a session on its own once nothing has touched it for %d days:\n"+
 		"  its log, recordings, stored requests and checkpoints, with the sessions below it.\n"+

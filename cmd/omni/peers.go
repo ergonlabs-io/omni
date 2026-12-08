@@ -104,7 +104,7 @@ Mark only devices that are yours: their messages count as yours, not as
 outside content. From the other device, address a
 session as DEVICE/PROJECT/SESSION (DEVICE/SESSION if it has no project) in omni
 attach, omni chat and omni approve --session, and list that device's sessions
-with omni sessions --device DEVICE. The traffic goes through the relay,
+with omni session --device DEVICE. The traffic goes through the relay,
 end to end encrypted. A yes to an approval on a session that took in outside
 content still needs a person at a terminal on this device, so from a remote device
 only a no works there. pause and revoke cut an attached device off at once.
