@@ -97,7 +97,7 @@ which of the two is stopping it.
 | Command | What it does |
 |---|---|
 | `init` | Create or repair `~/.omni`. Idempotent; never overwrites an existing file. |
-| `setup [status\|documents\|browser]` | Install the document engine or the browser driver. It says what it downloads and asks first (`--yes` skips the question), and `--archive <file>` installs from a file instead. The desktop app does this itself. |
+| `setup [status\|documents\|browser\|chrome]` | Install the document engine, the browser driver or, on macOS, omni's Chrome for Testing. It says what it downloads and asks first (`--yes` skips the question), and `--archive <file>` installs from a file instead. The desktop app does this itself. |
 | `status [--json]` | Say whether a session would run, which browser levels are allowed, and what omni keeps. `--json` is a [stable output](#stable-json). |
 | `key` | Your own API keys for native sessions: `add <provider>`, `enable`, `disable`, `remove`, and `cap <dollars>` for a daily spend cap. `add` asks for the key at a terminal without showing it, never takes it as an argument or from a pipe, and keeps it in your OS keychain. A key covers the projects you enable it for. See [Your own API key](../../configuration/credentials/#your-own-api-key-for-native-sessions). |
 | `models [--json]` | List models. `models set <model>` sets the default for new native sessions, and `models refresh [<provider>]` asks providers what they offer. |
