@@ -216,6 +216,13 @@ function options(argv) {
     }
   }
   if (!path.isAbsolute(out.profile) || !path.isAbsolute(out.chrome)) fatal('--profile and --chrome must be absolute paths');
+  // On macOS a browser that keeps cookies under an OS key is only omni's own Chrome for
+  // Testing, whose Keychain item isn't the person's Chrome's. The daemon chooses it;
+  // this holds whatever the daemon was told.
+  if (out.osKeys && process.platform === 'darwin') {
+    const why = notCfT(out.chrome);
+    if (why) fatal(`--os-keys on macOS takes only omni's Chrome for Testing, and --chrome ${why}`);
+  }
   // Every connection the browser makes goes through the daemon's egress proxy, which
   // holds it to its level at the network layer. A browser with none doesn't start.
   if (!/^127\.0\.0\.1:\d{1,5}$/.test(out.egress)) fatal('--egress must be the daemon\'s proxy on 127.0.0.1');
@@ -228,6 +235,40 @@ function options(argv) {
     fatal('--allow-origin is the practice browser\'s');
   }
   return out;
+}
+
+// CFT_ID is what Chrome for Testing's Info.plist calls it, and CFT_ITEM the login
+// Keychain item it keys cookies with (driver.CfTBundleID and driver.KeychainItem).
+const CFT_ID = 'com.google.chrome.for.testing';
+const CFT_ITEM = 'Chromium Safe Storage';
+
+// notCfT says why a program isn't Chrome for Testing's own, or '' if it is: the
+// program an app's Info.plist names, in Contents/MacOS of an app that is Chrome for
+// Testing, wherever links lead.
+function notCfT(program) {
+  let real;
+  try {
+    real = fs.realpathSync(program);
+  } catch {
+    return 'can\'t be found';
+  }
+  const macos = path.dirname(real);
+  const contents = path.dirname(macos);
+  const app = path.dirname(contents);
+  if (path.basename(macos) !== 'MacOS' || path.basename(contents) !== 'Contents' || !app.endsWith('.app')) return 'isn\'t the program of an app';
+  let plist;
+  try {
+    plist = fs.readFileSync(path.join(contents, 'Info.plist'), 'utf8');
+  } catch {
+    return 'is in an app with no Info.plist';
+  }
+  const field = (key) => {
+    const m = new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`).exec(plist);
+    return m ? m[1] : null;
+  };
+  if (field('CFBundleIdentifier') !== CFT_ID) return 'is in an app that isn\'t Chrome for Testing';
+  if (field('CFBundleExecutable') !== path.basename(real)) return 'isn\'t the program its app starts';
+  return '';
 }
 
 function fatal(text) {
@@ -397,6 +438,12 @@ function checkPipe(profile) {
   if (fs.existsSync(path.join(profile, 'DevToolsActivePort'))) return 'it wrote a debugging port file';
   // Sign-ins at rest: above the practice level, nothing may key them with a fixed key.
   if (opts.osKeys && (/ --use-mock-keychain( |$)/.test(line) || / --password-store=basic( |$)/.test(line))) return 'it would keep sign-ins under a fixed key';
+  // And on macOS only Chrome for Testing keys them, as the system ran it: the program
+  // is what comes before the first switch, and it is the one omni was given.
+  if (opts.osKeys && process.platform === 'darwin') {
+    const program = line.replace(/^\d+\s+/, '').split(' --')[0];
+    if (program !== opts.chrome || notCfT(program)) return 'it isn\'t omni\'s Chrome for Testing, so it would key sign-ins with another browser\'s Keychain item';
+  }
   // Nothing may go around the daemon's egress proxy, this computer included.
   const proxied = new RegExp(` --proxy-server=http://${opts.egress.replace(/\./g, '\\.')}( |$)`);
   if (!proxied.test(line) || line.split(' --proxy-server=').length !== 2) return 'it isn\'t going through omni\'s egress proxy';
@@ -411,7 +458,12 @@ async function browser() {
   // A Chrome that fell back to the fixed key once would have its cookies readable by
   // anything that can read the profile: it isn't keyed, so it doesn't start.
   if (opts.osKeys && fixedKeyCookies() > 0) {
-    throw new Refusal('This browser\'s profile has cookies kept under Chromium\'s fixed key rather than your keyring, so it won\'t start. Clear the project\'s browser to start again.');
+    const store = process.platform === 'darwin' ? 'your Keychain' : 'your keyring';
+    throw new Refusal(`This browser's profile has cookies kept under Chromium's fixed key rather than ${store}, so it won't start. Clear the project's browser to start again.`);
+  }
+  if (opts.osKeys && process.platform === 'darwin') {
+    const why = keyMarker();
+    if (why) throw new Refusal(why);
   }
   quietPrefs();
   loadTypedSites();
@@ -3996,16 +4048,30 @@ function quietPrefs() {
 }
 
 // fixedKeyCookies is how many of the profile's cookies are kept under Chromium's fixed
-// key, on Linux: their values start v10, where a keyring's start v11. With --os-keys
-// there should be none, so any is a Chrome that fell back.
+// key. On Linux their values start v10, where a keyring's start v11. On macOS every
+// value starts v10, whatever keyed it, so each is decrypted with the mock Keychain's
+// key: one that comes out as a cookie was kept under it. With --os-keys there should
+// be none, so any is a Chrome that fell back.
 function fixedKeyCookies() {
-  if (process.platform !== 'linux') return 0;
+  if (process.platform !== 'linux' && process.platform !== 'darwin') return 0;
   let n = 0;
   for (const file of [path.join(opts.profile, 'Default', 'Network', 'Cookies'), path.join(opts.profile, 'Default', 'Cookies')]) {
     const db = openSQLite(file);
     if (!db) continue;
     try {
-      n += Number(db.prepare("SELECT count(*) AS n FROM cookies WHERE substr(encrypted_value, 1, 3) = CAST('v10' AS BLOB)").get().n);
+      if (process.platform === 'linux') {
+        n += Number(db.prepare("SELECT count(*) AS n FROM cookies WHERE substr(encrypted_value, 1, 3) = CAST('v10' AS BLOB)").get().n);
+      } else {
+        let version = 0;
+        try {
+          version = Number((db.prepare("SELECT value FROM meta WHERE key = 'version'").get() || {}).value) || 0;
+        } catch {
+          // No meta table: an old store, whose values have no host hash.
+        }
+        for (const row of db.prepare("SELECT host_key, encrypted_value FROM cookies WHERE substr(encrypted_value, 1, 3) = CAST('v10' AS BLOB)").iterate()) {
+          if (mockKeyed(Buffer.from(row.encrypted_value), String(row.host_key), version)) n++;
+        }
+      }
     } catch {
       // Not a cookie store this can read.
     } finally {
@@ -4013,6 +4079,52 @@ function fixedKeyCookies() {
     }
   }
   return n;
+}
+
+// mockKey is the key Chromium on macOS keys cookies with under --use-mock-keychain:
+// PBKDF2-SHA1 of its fixed password "mock_password", salt "saltysalt", 1003 rounds.
+let mockKey = null;
+
+// mockKeyed says a macOS cookie value (v10, then AES-128-CBC with an IV of 16 spaces)
+// decrypts under the mock Keychain's key to a cookie. Under any other key, a value
+// comes out as noise: from store version 24 its first 32 bytes must be the SHA-256 of
+// the cookie's host, and before that what is left must be text a cookie can hold, so
+// noise that happens to end in valid padding isn't taken for one.
+function mockKeyed(value, host, version) {
+  if (!mockKey) mockKey = crypto.pbkdf2Sync('mock_password', 'saltysalt', 1003, 16, 'sha1');
+  const body = value.subarray(3);
+  if (body.length === 0 || body.length % 16 !== 0) return false;
+  let plain;
+  try {
+    const d = crypto.createDecipheriv('aes-128-cbc', mockKey, Buffer.alloc(16, ' '));
+    plain = Buffer.concat([d.update(body), d.final()]);
+  } catch {
+    return false; // The padding isn't valid: another key.
+  }
+  if (version >= 24) {
+    return plain.length >= 32 && plain.subarray(0, 32).equals(crypto.createHash('sha256').update(host).digest());
+  }
+  for (const b of plain) if (b < 0x20 || b > 0x7e) return false;
+  return true;
+}
+
+// keyMarker says why a profile on macOS may not start under --os-keys, or ''. The
+// daemon writes omni-key.json in the profile before it starts the browser, once it has
+// checked the profile is empty or keyed by omni's own item: a profile with no marker,
+// or one naming the mock key or another item, wasn't checked, so it doesn't start.
+function keyMarker() {
+  const file = path.join(opts.profile, 'omni-key.json');
+  let m;
+  try {
+    m = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (e) {
+    if (e && e.code === 'ENOENT') return 'This browser\'s profile doesn\'t say which key keeps its sign-ins, so it won\'t start. Clear the project\'s browser to start again.';
+    return 'This browser\'s omni-key.json can\'t be read, so it won\'t start. Clear the project\'s browser to start again.';
+  }
+  if (!m || m.store !== 'keychain' || m.item !== CFT_ITEM) {
+    return 'This browser\'s profile was keyed by another browser\'s Keychain item, or for practice sites, so it won\'t start. Clear the project\'s browser to start again.';
+  }
+  return '';
 }
 
 // stopAll is a person's stop (BR-14). Every plan is forgotten, so no step judged
