@@ -57,12 +57,8 @@ type teleOCR struct{ r *llamaRunner }
 func (t teleOCR) Name() string { return t.r.cfg.Model.Name }
 
 // Read reads one page. It waits for any other page the server is reading.
-func (t teleOCR) Read(ctx context.Context, _ tools.Env, picture string) (string, error) {
-	data, err := os.ReadFile(picture)
-	if err != nil {
-		return "", err
-	}
-	page, err := png.Decode(bytes.NewReader(data))
+func (t teleOCR) Read(ctx context.Context, _ tools.Env, picture []byte) (string, error) {
+	page, err := png.Decode(bytes.NewReader(picture))
 	if err != nil {
 		return "", fmt.Errorf("the page's picture couldn't be read: %w", err)
 	}

@@ -225,7 +225,7 @@ func ocrHome(t *testing.T, mode string) docs.OCRProbe {
 }
 
 // pagePNG is a page's picture, as the worker draws one.
-func pagePNG(t *testing.T, w, h int) string {
+func pagePNG(t *testing.T, w, h int) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	for y := range h {
@@ -237,11 +237,7 @@ func pagePNG(t *testing.T, w, h int) string {
 	if err := png.Encode(&b, img); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "page-0001.png")
-	if err := os.WriteFile(path, b.Bytes(), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return path
+	return b.Bytes()
 }
 
 func needOCRSandbox(t *testing.T, err error) {

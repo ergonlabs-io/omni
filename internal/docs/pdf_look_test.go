@@ -3,11 +3,13 @@ package docs_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/docs"
 	"github.com/ergonlabs-io/omni/internal/docs/docwire"
@@ -56,20 +58,19 @@ func (l *lookLog) taints() []string {
 // fakeOCR stands in for an installed OCR model: no model is downloaded or run.
 type fakeOCR struct {
 	mu   sync.Mutex
-	read []string
+	read []int
 }
 
 func (f *fakeOCR) Name() string { return "Fake-OCR" }
 
-func (f *fakeOCR) Read(_ context.Context, _ tools.Env, picture string) (string, error) {
+func (f *fakeOCR) Read(_ context.Context, _ tools.Env, picture []byte) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	data, err := os.ReadFile(picture)
-	if err != nil || len(data) < 8 || string(data[1:4]) != "PNG" {
+	if len(picture) < 8 || string(picture[1:4]) != "PNG" {
 		return "", errors.New("no picture")
 	}
-	f.read = append(f.read, filepath.Base(picture))
-	return "SCANNED WORDS of " + filepath.Base(picture) + "\n", nil
+	f.read = append(f.read, len(picture))
+	return fmt.Sprintf("SCANNED WORDS of picture %d\n", len(f.read)), nil
 }
 
 // testPDFLook is omni doc look, run inside TestPDF on the real worker: only the
@@ -235,7 +236,7 @@ func testPDFLook(t *testing.T, r *rig, c *docs.Client) {
 		}
 		for _, w := range []string{
 			"pages 2, 4 and 5 have no text omni can trust, so Fake-OCR, an OCR model on this machine, read them from pictures of them. Nothing left this machine.",
-			`page2 [read by a model: Fake-OCR read this from a picture of the page, because the page is a picture with no text. It is not the PDF's text] "SCANNED WORDS of page-0002.png"`,
+			`page2 [read by a model: Fake-OCR read this from a picture of the page, because the page is a picture with no text. It is not the PDF's text] "SCANNED WORDS of picture 1"`,
 			`page5 [read by a model: Fake-OCR`,
 		} {
 			if !strings.Contains(reply.Stdout, w) {
@@ -243,10 +244,33 @@ func testPDFLook(t *testing.T, r *rig, c *docs.Client) {
 			}
 		}
 		if len(ocr.read) != 3 || len(g.log.asked) != 0 || len(g.env.Shown.Images()) != 0 || strings.Contains(strings.Join(g.log.taints(), " "), "page-images") {
-			t.Fatalf("read %q asked %d shown %d taints %q", ocr.read, len(g.log.asked), len(g.env.Shown.Images()), g.log.taints())
+			t.Fatalf("read %v asked %d shown %d taints %q", ocr.read, len(g.log.asked), len(g.env.Shown.Images()), g.log.taints())
 		}
 		if left, _ := filepath.Glob(filepath.Join(g.svc.Renders, "*")); len(left) != 0 {
 			t.Fatalf("pictures left behind: %q", left)
+		}
+	})
+
+	t.Run("a link planted where pictures were drawn is never written through", func(t *testing.T) {
+		for _, ocr := range []docs.LocalOCR{nil, &fakeOCR{}} {
+			g := setup(t, event.AllowOnce)
+			victim := t.TempDir()
+			planted := filepath.Join(t.TempDir(), "renders")
+			if err := os.Symlink(victim, planted); err != nil {
+				t.Fatal(err)
+			}
+			g.svc.Renders, g.svc.OCR = planted, ocr
+			// Anything made there, even if removed again, changes the folder's time.
+			before := time.Now().Add(-time.Hour).Truncate(time.Second)
+			if err := os.Chtimes(victim, before, before); err != nil {
+				t.Fatal(err)
+			}
+			if reply := g.svc.Handle(context.Background(), look(2), g.env); reply.Exit != docwire.ExitOK {
+				t.Fatalf("exit %d: %s", reply.Exit, reply.Error)
+			}
+			if info, err := os.Stat(victim); err != nil || !info.ModTime().Equal(before) {
+				t.Fatalf("the daemon wrote through the link: %v", err)
+			}
 		}
 	})
 

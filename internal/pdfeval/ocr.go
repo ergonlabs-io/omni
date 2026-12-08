@@ -1,6 +1,7 @@
 package pdfeval
 
 import (
+	"bytes"
 	"context"
 	"os/exec"
 	"time"
@@ -15,9 +16,11 @@ type tesseractOCR struct{ argv []string }
 
 func (tesseractOCR) Name() string { return "tesseract (stand-in for a local OCR model)" }
 
-func (t tesseractOCR) Read(ctx context.Context, _ tools.Env, picture string) (string, error) {
+func (t tesseractOCR) Read(ctx context.Context, _ tools.Env, picture []byte) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, t.argv[0], append(t.argv[1:], picture, "stdout", "--psm", "4")...).Output()
+	cmd := exec.CommandContext(ctx, t.argv[0], append(t.argv[1:], "stdin", "stdout", "--psm", "4")...)
+	cmd.Stdin = bytes.NewReader(picture)
+	out, err := cmd.Output()
 	return string(out), err
 }

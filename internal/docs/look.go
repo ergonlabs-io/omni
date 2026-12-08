@@ -68,9 +68,9 @@ type Sending struct {
 type LocalOCR interface {
 	// Name is the model's name, as a person would know it.
 	Name() string
-	// Read reads the text of a picture of a page, a PNG file the session's
-	// commands can read, as env's sandbox allows and with no network.
-	Read(ctx context.Context, env tools.Env, picture string) (string, error)
+	// Read reads the text of a picture of a page, a PNG, as env's sandbox allows
+	// and with no network.
+	Read(ctx context.Context, env tools.Env, picture []byte) (string, error)
 }
 
 // pageBudget is what each turn has shown of its page images.
@@ -148,7 +148,7 @@ func (s *Service) look(ctx context.Context, req docwire.CLIRequest, env tools.En
 		}
 		return b.String(), nil
 	}
-	if s.OCR != nil && s.Renders != "" {
+	if s.OCR != nil {
 		return s.readLocally(ctx, env, file, res.Hash, want, facts)
 	}
 	if s.OCRProblem != "" {
@@ -190,11 +190,10 @@ func (s *Service) readLocally(ctx context.Context, env tools.Env, file, hash str
 	if len(take) > maxLocalPages {
 		take, rest = want[:maxLocalPages], want[maxLocalPages:]
 	}
-	pics, dir, err := s.draw(ctx, env, file, hash, take)
+	pics, err := s.draw(ctx, file, hash, take)
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(dir)
 	model := s.OCR.Name()
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s (%s): %s %s no text omni can trust, so %s, an OCR model on this machine, read %s from pictures of %s. Nothing left this machine.\n",
@@ -311,11 +310,10 @@ func (s *Service) send(ctx context.Context, env tools.Env, file, hash string, wa
 	if decision.Decision != event.AllowOnce {
 		return "", errorf(Invalid, "The person didn't allow pictures of %s to be sent to the model, so none were. Say that these pages weren't read, and don't ask for them again unless the person says to.", pageWords(take)+" of "+name)
 	}
-	pics, dir, err := s.draw(ctx, env, file, hash, take)
+	pics, err := s.draw(ctx, file, hash, take)
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(dir)
 	var imgs []event.Image
 	var sent, missed []int
 	for _, p := range take {
@@ -324,10 +322,7 @@ func (s *Service) send(ctx context.Context, env tools.Env, file, hash string, wa
 			missed = append(missed, p)
 			continue
 		}
-		data, err := os.ReadFile(pic)
-		if err == nil {
-			data, err = fitImage(data)
-		}
+		data, err := fitImage(pic)
 		var img event.Image
 		if err == nil {
 			img, err = env.Images.Keep(data)
@@ -366,45 +361,30 @@ func (s *Service) send(ctx context.Context, env tools.Env, file, hash string, wa
 	return b.String(), nil
 }
 
-// draw has the worker draw pages as PNG files in a directory of the session's
-// renders, which its commands can read, and says where each is. The file must
-// still be the one that was read.
-func (s *Service) draw(ctx context.Context, env tools.Env, file, hash string, pages []int) (map[int]string, string, error) {
+// draw has the worker draw pages as PNGs. They stay in the daemon's memory: a
+// picture put where a session's commands can write could be a link by the time
+// the daemon wrote or read it. The file must still be the one that was read.
+func (s *Service) draw(ctx context.Context, file, hash string, pages []int) (map[int][]byte, error) {
 	res, err := s.Client.Do(ctx, Request{Op: OpRender, Input: file, Pages: pages, MaxPages: len(pages)})
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	defer res.RemoveOutput()
 	if res.Hash != hash {
-		return nil, "", errorf(Stale, "%s changed while omni was looking at it. Look at it again.", filepath.Base(file))
+		return nil, errorf(Stale, "%s changed while omni was looking at it. Look at it again.", filepath.Base(file))
 	}
-	base := s.Renders
-	if base == "" {
-		base = os.TempDir()
-	}
-	if err := os.MkdirAll(base, 0o755); err != nil {
-		return nil, "", errorf(Failed, "omni couldn't make a place to draw pages.")
-	}
-	dir, err := os.MkdirTemp(base, "look-")
-	if err != nil {
-		return nil, "", errorf(Failed, "omni couldn't make a place to draw pages.")
-	}
-	out := map[int]string{}
+	out := map[int][]byte{}
 	for _, p := range res.Pages {
-		if len(p.Warnings) > 0 {
+		if len(p.Warnings) > 0 || !pageName(p.File) {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(res.Dir, outDir, p.File))
 		if err != nil {
 			continue
 		}
-		dest := filepath.Join(dir, p.File)
-		if err := os.WriteFile(dest, data, 0o644); err != nil {
-			continue
-		}
-		out[p.Page] = dest
+		out[p.Page] = data
 	}
-	return out, dir, nil
+	return out, nil
 }
 
 // fitImage is a page's picture as a model takes it: the PNG the worker drew if
