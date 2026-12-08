@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
 	"github.com/ergonlabs-io/omni/internal/docs/docwire"
 )
@@ -73,6 +74,7 @@ EDITS
     {"op":"insert","after":"p12","text":"...","style":"Heading2"} Word: a paragraph after p12;
         with no style it takes p12's
     {"op":"comment","at":"p12","find":"words","text":"..."}     Word: a comment on those words
+        add "author" to sign it
     {"op":"set","at":"Sheet1!B2","value":42}                     a workbook's cells; also
         "values":[[1,2],[3,4]] for a range, "formula":"=B2*2", "formulas":[["=A1"]]
     {"op":"recalculate"}                                         a workbook: calculate every formula
@@ -85,7 +87,8 @@ EDITS
 
 Every edit names an anchor from the view, and the find must be there exactly once.
 "after" is a paragraph for insert, and a slide or "start" for add-slide and
-move-slide. A key an edit doesn't take is refused.
+move-slide. A key an edit doesn't take is refused, and so is one spelt in another
+case: "op" and every key are lower case.
 Edits apply in order, and all or none of them are saved. Anchors and slide numbers
 all mean the view's places, before any edit of the call: after deleting s2, s3 is
 still the slide the view showed as s3, and a slide the call adds can't be named.
@@ -113,7 +116,12 @@ FLAGS
                       or a PDF's pages to read (read; default: from page 1), look at
                       (look; default: up to 100) or compare (check; default: up to 12)
     --json            print omni's answer as JSON: {"version":1,"verb":"read","result":{...}},
-                      the same envelope for every verb
+                      the same envelope for every verb but look, which shows pictures
+                      and takes no --json. A call that fails prints
+                      {"version":1,"verb":"read","error":{"kind":"...","message":"..."}}
+                      as well as saying why, and exits as it would without --json.
+                      kind is usage, unavailable, invalid, stale, unreadable, refused,
+                      limit or failed
 
 After a turn that changed an Office document, omni checks it again: it reopens, its
 formulas calculate, nothing it had is gone. That check reports what it found; it
@@ -122,7 +130,9 @@ with omni revert.
 
 EXIT STATUS
     0 done; 1 diff found a difference, or check found a problem; 2 the call failed;
-    64 usage; 69 not in a session, or no document engine. The same for every verb.
+    64 usage: a flag, a verb or an edit omni doc doesn't take; 69 not in a session, or
+    something the call needs isn't here, such as the document engine. The same for
+    every verb.
 `
 
 // docArgs is what `omni doc` was asked, before a session sees it.
@@ -136,6 +146,9 @@ func runDoc(inv *Invocation) int {
 	}
 	a, err := parseDocArgs(args)
 	if err != nil {
+		if slices.Contains(args, "--json") {
+			fmt.Fprint(os.Stdout, docwire.ErrorJSON(args[0], docwire.KindUsage, err.Error()))
+		}
 		errorf("%v", err)
 		hint("see: omni doc --help")
 		return exitUsage
@@ -144,8 +157,15 @@ func runDoc(inv *Invocation) int {
 		fmt.Fprint(os.Stdout, docHelp)
 		return exitOK
 	}
+	// failed prints what --json prints of a call that failed before a session saw it.
+	failed := func(kind, message string) {
+		if a.Req.JSON {
+			fmt.Fprint(os.Stdout, docwire.ErrorJSON(a.Req.Verb, kind, message))
+		}
+		errorf("%s", message)
+	}
 	if err := loadEdits(a, os.Stdin); err != nil {
-		errorf("%v", err)
+		failed(docwire.KindUsage, err.Error())
 		return exitUsage
 	}
 	if cwd, err := os.Getwd(); err == nil {
@@ -154,13 +174,13 @@ func runDoc(inv *Invocation) int {
 	reply, err := docwire.Call(a.Req)
 	switch {
 	case errors.Is(err, docwire.ErrNoSession):
-		errorf("omni doc works only in a command an omni session runs")
+		failed(docwire.KindUnavailable, "omni doc works only in a command an omni session runs")
 		hint("it reaches documents through the session, whose sandboxed worker opens them,")
 		hint("and only the files that session can reach.")
 		hint("run it from a native session's bash tool, in the foreground")
 		return exitUnavailable
 	case err != nil:
-		errorf("the session didn't answer omni doc")
+		failed(docwire.KindUnavailable, "the session didn't answer omni doc")
 		hint("a command answers only while the call that started it lasts: run it in the foreground")
 		return exitUnavailable
 	}

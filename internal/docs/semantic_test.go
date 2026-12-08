@@ -189,6 +189,13 @@ func TestDocDiffOnATurnThroughCheckpoints(t *testing.T) {
 	if len(sr.s.sources()) == 0 {
 		t.Fatal("turn diff was not tainted")
 	}
+	// With --json the changes are in an object, which can take more fields.
+	req.JSON = true
+	reply = sr.svc.Handle(context.Background(), req, env)
+	if got := answered(t, "diff --turn", reply, "diff"); reply.Exit != docwire.ExitFound || len(got["changes"].([]any)) != 1 {
+		t.Fatalf("turn, as JSON: %d %s", reply.Exit, reply.Stdout)
+	}
+	req.JSON = false
 	sr.s.failMarks = true
 	reply = sr.svc.Handle(context.Background(), req, env)
 	if reply.Stdout != "" || reply.Exit != docwire.ExitFailed {

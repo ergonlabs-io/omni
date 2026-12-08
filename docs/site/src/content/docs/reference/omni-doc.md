@@ -1,7 +1,7 @@
 ---
 title: omni doc
 summary: The verbs, edit operations, JSON answer and exit codes of omni doc, as version 1 fixes them.
-last_updated: 2026-12-07
+last_updated: 2026-12-08
 related:
   - ../cli/
   - ../protocol/
@@ -29,7 +29,8 @@ text; this page is the part scripts and models depend on.
 
 Each edit is a JSON object with an `op` and the keys below. The names and keys are
 fixed for version 1. A key an edit doesn't take is refused, so a misspelt one can't
-look as if it did something.
+look as if it did something. Keys are matched as they are spelt: `op` and every key
+are lower case, and `Op` or `FIND` is refused.
 
 | `op` | Keys | For |
 | --- | --- | --- |
@@ -48,7 +49,8 @@ of the call.
 
 ## JSON answers
 
-With `--json`, every verb prints the same envelope:
+With `--json`, every verb but `look` prints the same envelope. `look` shows pictures
+and takes no `--json`.
 
 ```json
 {
@@ -59,7 +61,46 @@ With `--json`, every verb prints the same envelope:
 ```
 
 `result` is the verb's own answer. Within version 1, fields are added and never
-removed; a new `version` means the envelope or a result changed shape.
+removed; a new `version` means the envelope or a result changed shape. A field with
+nothing to say may be left out.
+
+| Verb | Fields of `result` |
+| --- | --- |
+| `read` | `hash`, `offset`, `next`, `total`, `labelled`, `items`, `text`; for a PDF also `pageCount`, `firstPage`, `lastPage`, `nextPages`, `pageFacts` |
+| `edit` | `saved`, `hash`, `applied`: one `op` and `changes` for each edit, with `op` as the edit named it |
+| `render` | `hash`, `pageCount`, `dir`, `pages` |
+| `diff <before> <after>` | `changes`, `total`, `omitted`, `added`, `removed`, `patch` |
+| `diff --turn` | `changes`: one for each file, with `path`, `change`, `oldHash`, `newHash`, `patch`, `added`, `removed`, `omitted` |
+| `check` on an Office file | `hash`, `check`, `macros`, `external` |
+| `check` on a PDF | `hash`, `checks`, `view`: the same fields as `read` |
+
+### A call that failed
+
+A call that fails prints the envelope with `error` in place of `result`, on standard
+output, and says the same sentence on standard error. It exits as it would without
+`--json`.
+
+```json
+{
+  "version": 1,
+  "verb": "edit",
+  "error": { "kind": "stale", "message": "report.docx has changed since the view this edit names was made, so nothing was changed. ..." }
+}
+```
+
+`message` is for a person or a model to read, and its wording may change. `kind` is
+one of these, and the list only grows:
+
+| `kind` | Exit | Meaning |
+| --- | --- | --- |
+| `usage` | 64 | A flag, a verb or an edit `omni doc` doesn't take |
+| `unavailable` | 69 | Not in an omni session, or something the call needs isn't here |
+| `invalid` | 2 | The request can't be done to this document |
+| `stale` | 2 | The document changed since the hash given: read it again |
+| `unreadable` | 2 | It isn't a document omni can open |
+| `refused` | 2 | The document breaks a rule for hostile files, and wasn't opened |
+| `limit` | 2 | The call ran out of time, memory or size |
+| `failed` | 2 | Anything else |
 
 ## Exit codes
 
@@ -70,8 +111,8 @@ The same for every verb:
 | 0 | Done |
 | 1 | `diff` found a difference, or `check` found a problem |
 | 2 | The call failed |
-| 64 | Usage: a missing argument or an unknown flag |
-| 69 | Not in an omni session, or no document engine |
+| 64 | Usage: a flag, a verb or an edit `omni doc` doesn't take, or a missing argument |
+| 69 | Not in an omni session, or something the call needs isn't here: the document engine, an OCR engine, a turn's checkpoints, or a session still answering |
 
 ## Hidden content
 
@@ -96,3 +137,12 @@ project with none of those marks is read as the project's own, like its source
 files, whatever its history: one an earlier session brought in with `git clone`,
 `curl` or `unzip` included. What a session fetches itself is tainted when it
 fetches it.
+
+An edit keeps a download mark. Saved over the document, the file keeps it; saved to
+another name with `--out`, the new file takes the mark of the document it was made
+from, and the save is refused if the new file can't be given it.
+
+`diff --turn` always taints the session: a checkpoint keeps no download marks.
+
+That a mark-free file reads as the project's own in a later session is a
+[known limit](../../configuration/permissions/#known-limit-a-taint-stays-with-its-session).

@@ -4,6 +4,8 @@ package docs
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
 
@@ -38,4 +40,40 @@ func hasTestXattr(t *testing.T, path string) bool {
 	buf := make([]byte, 16)
 	n, err := unix.Getxattr(path, testXattr(), buf)
 	return err == nil && string(buf[:n]) == "tag"
+}
+
+// A result saved beside the document it was made from takes that document's
+// origin marks, and nothing else of it: a tag of the person's stays where it was.
+func TestInstallFromCarriesTheSourcesOriginMarks(t *testing.T) {
+	r := newWriteRig(t)
+	source := filepath.Join(r.project, "download.docx")
+	if err := os.WriteFile(source, []byte("before"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mark := "com.apple.quarantine"
+	if runtime.GOOS == "linux" {
+		mark = "user.xdg.origin.url"
+	}
+	if err := unix.Setxattr(source, mark, []byte("0083;6729a1b0;Mail;"), 0); err != nil {
+		t.Skipf("this file system keeps no %s: %v", mark, err)
+	}
+	setTestXattr(t, source)
+	target := filepath.Join(r.project, "copy.docx")
+	if err := installFrom(saved(t, "after"), target, absent, "", source, r.check); err != nil {
+		t.Fatal(err)
+	}
+	if has, err := hasXattr(target, mark); err != nil || !has {
+		t.Fatalf("the copy has no %s: %v", mark, err)
+	}
+	if hasTestXattr(t, target) {
+		t.Fatal("the copy took a tag that isn't an origin mark")
+	}
+	// With no source, a new file has no mark to take.
+	plain := filepath.Join(r.project, "plain.docx")
+	if err := install(saved(t, "after"), plain, absent, "", r.check); err != nil {
+		t.Fatal(err)
+	}
+	if has, _ := hasXattr(plain, mark); has {
+		t.Fatalf("a new file with no source has %s", mark)
+	}
 }

@@ -1,0 +1,163 @@
+check	check.disagree[].cached
+check	check.disagree[].calculated
+check	check.disagree[].cell
+check	check.disagree[].formula
+check	check.formulas
+check	check.labelled
+check	check.nDisagree
+check	check.nUncached
+check	check.opens
+check	check.recomputed
+check	check.uncached[]
+check	check.unchecked
+check	check.unsupported
+check	external[].id
+check	external[].part
+check	external[].target
+check	external[].type
+check	hash
+check	macros[].part
+check	macros[].sha256
+check	macros[].size
+check pdf	checks[].compared
+check pdf	checks[].failed
+check pdf	checks[].lines
+check pdf	checks[].millis
+check pdf	checks[].page
+check pdf	checks[].runs[].from
+check pdf	checks[].runs[].kind
+check pdf	checks[].runs[].reads
+check pdf	checks[].runs[].to
+check pdf	checks[].unread
+check pdf	checks[].words
+check pdf	hash
+check pdf	view.firstPage
+check pdf	view.hash
+check pdf	view.items[].anchor
+check pdf	view.items[].cont
+check pdf	view.items[].kind
+check pdf	view.items[].page
+check pdf	view.items[].spans[].boxes[][]
+check pdf	view.items[].spans[].hidden[]
+check pdf	view.items[].spans[].labels[]
+check pdf	view.items[].spans[].text
+check pdf	view.items[].style
+check pdf	view.labelled
+check pdf	view.lastPage
+check pdf	view.next
+check pdf	view.nextPages[]
+check pdf	view.offset
+check pdf	view.pageCount
+check pdf	view.pageFacts[].chars
+check pdf	view.pageFacts[].drawn
+check pdf	view.pageFacts[].drawnLines
+check pdf	view.pageFacts[].drawnOf
+check pdf	view.pageFacts[].height
+check pdf	view.pageFacts[].hidden
+check pdf	view.pageFacts[].hiddenWhy[]
+check pdf	view.pageFacts[].implausible
+check pdf	view.pageFacts[].mismatched
+check pdf	view.pageFacts[].notDrawn
+check pdf	view.pageFacts[].page
+check pdf	view.pageFacts[].picture
+check pdf	view.pageFacts[].possiblyHidden
+check pdf	view.pageFacts[].shownDrawn
+check pdf	view.pageFacts[].unchecked
+check pdf	view.pageFacts[].unmapped
+check pdf	view.pageFacts[].unreliable[]
+check pdf	view.pageFacts[].width
+check pdf	view.text
+check pdf	view.total
+diff	added
+diff	changes[].after.anchor
+diff	changes[].after.cell
+diff	changes[].after.formula
+diff	changes[].after.labels[]
+diff	changes[].after.page
+diff	changes[].after.pageNote
+diff	changes[].after.pages[]
+diff	changes[].after.sheet
+diff	changes[].after.slide
+diff	changes[].after.text
+diff	changes[].after.value.kind
+diff	changes[].after.value.value
+diff	changes[].before.anchor
+diff	changes[].before.cell
+diff	changes[].before.formula
+diff	changes[].before.labels[]
+diff	changes[].before.page
+diff	changes[].before.pageNote
+diff	changes[].before.pages[]
+diff	changes[].before.sheet
+diff	changes[].before.slide
+diff	changes[].before.text
+diff	changes[].before.value.kind
+diff	changes[].before.value.value
+diff	changes[].kind
+diff	omitted
+diff	patch
+diff	removed
+diff	total
+diff --turn	changes[].added
+diff --turn	changes[].change
+diff --turn	changes[].newHash
+diff --turn	changes[].oldHash
+diff --turn	changes[].omitted
+diff --turn	changes[].patch
+diff --turn	changes[].path
+diff --turn	changes[].removed
+edit	applied[].changes
+edit	applied[].op
+edit	hash
+edit	saved
+read	firstPage
+read	hash
+read	items[].anchor
+read	items[].cont
+read	items[].kind
+read	items[].page
+read	items[].spans[].boxes[][]
+read	items[].spans[].hidden[]
+read	items[].spans[].labels[]
+read	items[].spans[].text
+read	items[].style
+read	labelled
+read	lastPage
+read	next
+read	nextPages[]
+read	offset
+read	pageCount
+read	pageFacts[].chars
+read	pageFacts[].drawn
+read	pageFacts[].drawnLines
+read	pageFacts[].drawnOf
+read	pageFacts[].height
+read	pageFacts[].hidden
+read	pageFacts[].hiddenWhy[]
+read	pageFacts[].implausible
+read	pageFacts[].mismatched
+read	pageFacts[].notDrawn
+read	pageFacts[].page
+read	pageFacts[].picture
+read	pageFacts[].possiblyHidden
+read	pageFacts[].shownDrawn
+read	pageFacts[].unchecked
+read	pageFacts[].unmapped
+read	pageFacts[].unreliable[]
+read	pageFacts[].width
+read	text
+read	total
+render	dir
+render	hash
+render	pageCount
+render	pages[].file
+render	pages[].height
+render	pages[].marks[].boxes[][]
+render	pages[].marks[].codes[]
+render	pages[].marks[].kind
+render	pages[].marks[].label
+render	pages[].marks[].offPage
+render	pages[].marks[].text
+render	pages[].page
+render	pages[].warnings[]
+render	pages[].width

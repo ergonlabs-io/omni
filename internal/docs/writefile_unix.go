@@ -139,6 +139,27 @@ func carryXattrs(from, to *os.File) {
 	}
 }
 
+// carryOrigin gives a new file the marks that say where another came from: the ones
+// markOrigin reads. A source with none, or on a file system that keeps none,
+// leaves the new file as it is.
+func carryOrigin(from string, to *os.File) error {
+	src, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	for _, name := range quarantine {
+		value, err := getXattr(int(src.Fd()), name)
+		if err != nil {
+			continue
+		}
+		if err := unix.Fsetxattr(int(to.Fd()), name, value, 0); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // listXattrs is the names of an open file's extended attributes.
 func listXattrs(fd int) ([]string, error) {
 	n, err := unix.Flistxattr(fd, nil)

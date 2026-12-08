@@ -179,7 +179,8 @@ func (b *Bash) RunPreviewed(ctx context.Context, call Call, env Env, p EditPrevi
 		text, err := p.Commit()
 		code := docwire.ExitOK
 		if err != nil {
-			text, code = "omni: "+err.Error()+"\n", docwire.ExitFailed
+			// text is what --json prints of a failure, when the edit asked for it.
+			text, code = text+"omni: "+err.Error()+"\n", docwire.ExitFailed
 		}
 		out := newCapture(maxBashOutput, b.OutputDir)
 		out.redact = env.Secrets.output()

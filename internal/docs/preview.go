@@ -147,7 +147,8 @@ func (p *editPreview) Preview() event.DocumentPreview { return p.doc }
 
 // Commit puts in place exactly the copy that was compared, and only if the target
 // is still as it was when it was: a document changed since is refused, never
-// compared again or written over.
+// compared again or written over. A failure of an edit asked with --json comes with
+// what the command would have printed.
 func (p *editPreview) Commit() (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -156,7 +157,12 @@ func (p *editPreview) Commit() (string, error) {
 	}
 	p.done = true
 	defer p.j.res.RemoveOutput()
-	if err := install(p.j.res.Saved, p.j.target, p.want, p.doc.After, p.j.check); err != nil {
+	if err := installFrom(p.j.res.Saved, p.j.target, p.want, p.doc.After, p.j.source(), p.j.check); err != nil {
+		// With --json the command would have printed why, as well as said it.
+		if p.j.json {
+			_, kind := failure(err)
+			return docwire.ErrorJSON("edit", kind, sentence(err)), err
+		}
 		return "", err
 	}
 	return p.j.reply()

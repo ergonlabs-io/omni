@@ -106,6 +106,15 @@ func (d *folder) replace(name string, data []byte) error {
 // must have, checked on the bytes installed. check is the session's write check,
 // asked now of the file that is really replaced.
 func install(saved, target, want, savedHash string, check func(string) error) error {
+	return installFrom(saved, target, want, savedHash, "", check)
+}
+
+// installFrom is install for a result saved somewhere other than over the document
+// it was made from: source is that document, and the new file takes its origin
+// marks, so a download saved under another name is still a download. A mark the
+// target can't be given stops the save: without it the copy would read as the
+// project's own.
+func installFrom(saved, target, want, savedHash, source string, check func(string) error) error {
 	name := filepath.Base(target)
 	data, err := os.ReadFile(saved)
 	if err != nil {
@@ -169,6 +178,12 @@ func install(saved, target, want, savedHash string, check func(string) error) er
 	if werr == nil && old != nil {
 		carryOwner(oldInfo, tmp)
 		carryXattrs(old, tmp)
+	}
+	if werr == nil && source != "" {
+		if err := carryOrigin(source, tmp); err != nil {
+			tmp.Close()
+			return errorf(Failed, "%s couldn't be given the download mark %s has, so nothing was changed.", name, filepath.Base(source))
+		}
 	}
 	if werr == nil {
 		werr = tmp.Sync()

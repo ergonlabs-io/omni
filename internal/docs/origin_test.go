@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/ergonlabs-io/omni/internal/docs"
 	"github.com/ergonlabs-io/omni/internal/docs/docwire"
 )
 
@@ -71,6 +72,61 @@ func TestReadOfADownloadedOrEmailedFileTaints(t *testing.T) {
 	call(t, sr.svc, sr.s, docwire.CLIRequest{Verb: "read", Files: []string{other}})
 	if got := sr.s.sources(); len(got) != 0 {
 		t.Fatalf("an unmarked file tainted: %v", got)
+	}
+}
+
+// An edit doesn't wash a download: saved over the document or to another name, the
+// file still carries the mark, and a later session that reads it is tainted.
+func TestAnEditedDownloadIsStillADownload(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the document engine")
+	}
+	r := newRig(t)
+	svc, s := newService(t, r, true)
+	svc.Xattr = nil
+	path := put(t, r.project, "attachment.docx", richDocx().zip(t))
+	name, value := "com.apple.quarantine", "0083;6729a1b0;Mail;"
+	if runtime.GOOS == "linux" {
+		name, value = "user.xdg.origin.url", "https://example.com/attachment.docx"
+	}
+	if err := unix.Setxattr(path, name, []byte(value), 0); err != nil {
+		t.Skipf("this file system keeps no %s: %v", name, err)
+	}
+	own := put(t, r.project, "own.docx", richDocx().zip(t))
+	edit := func(file, out string) {
+		t.Helper()
+		var v docs.View
+		read := call(t, svc, s, docwire.CLIRequest{Verb: "read", Files: []string{file}, JSON: true})
+		if err := docwire.DecodeJSON(read.Stdout, &v); err != nil {
+			t.Fatalf("read %s: %v %q", file, err, read.Error)
+		}
+		reply := call(t, svc, s, docwire.CLIRequest{Verb: "edit", Files: []string{file}, Hash: v.Hash, Out: out,
+			Edits: rawEdits(`{"op":"replace","at":"p3","find":"2025","with":"2026"}`)})
+		if reply.Exit != 0 {
+			t.Fatalf("edit %s: %d %q", file, reply.Exit, reply.Error)
+		}
+	}
+	// A later session, which has read nothing yet.
+	marksOf := func(file string) string {
+		t.Helper()
+		s.marks = nil
+		if reply := call(t, svc, s, docwire.CLIRequest{Verb: "read", Files: []string{file}}); reply.Exit != 0 {
+			t.Fatalf("read %s: %d %q", file, reply.Exit, reply.Error)
+		}
+		return strings.Join(s.sources(), ",")
+	}
+	edit(path, "copy.docx")
+	if got := marksOf("copy.docx"); got != "doc:downloaded" {
+		t.Errorf("a download saved to --out reads as %q", got)
+	}
+	edit(path, "")
+	if got := marksOf(path); got != "doc:downloaded" {
+		t.Errorf("a download edited in place reads as %q", got)
+	}
+	// The person's own document gains no mark on the way.
+	edit(own, "own-copy.docx")
+	if got := marksOf("own-copy.docx"); got != "" {
+		t.Errorf("the person's own document, saved to --out, reads as %q", got)
 	}
 }
 

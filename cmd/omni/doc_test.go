@@ -1,8 +1,14 @@
 package main
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ergonlabs-io/omni/internal/docs"
+	"github.com/ergonlabs-io/omni/internal/docs/docwire"
 )
 
 func TestDocHelpFollowsTheCLIShape(t *testing.T) {
@@ -98,6 +104,81 @@ func TestDocDiffTurnArgs(t *testing.T) {
 	for _, args := range [][]string{{"diff", "--turn", ""}, {"diff", "--turn", "current", "file.docx"}, {"read", "a.docx", "--turn", "current"}} {
 		if _, err := parseDocArgs(args); err == nil {
 			t.Errorf("accepted %q", args)
+		}
+	}
+}
+
+// The edits and their keys are written in three places: the table omni doc edit
+// checks an edit against, its help, and the reference. The table is the contract,
+// and the other two name everything in it.
+func TestEveryEditAndKeyIsInTheHelpAndTheReference(t *testing.T) {
+	_, edits, ok := strings.Cut(docHelp, "\nEDITS\n")
+	if !ok {
+		t.Fatal("omni doc --help has no EDITS")
+	}
+	edits, _, _ = strings.Cut(edits, "\nFLAGS\n")
+	page, err := os.ReadFile(filepath.Join("..", "..", "docs", "site", "src", "content", "docs", "reference", "omni-doc.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]string{}
+	for _, line := range strings.Split(string(page), "\n") {
+		if cells := strings.Split(line, "|"); len(cells) >= 4 && strings.HasPrefix(strings.TrimSpace(cells[1]), "`") {
+			rows[strings.Trim(strings.TrimSpace(cells[1]), "`")] = cells[2]
+		}
+	}
+	table := docs.EditKeys()
+	if len(table) == 0 {
+		t.Fatal("no edits")
+	}
+	for op, keys := range table {
+		if !strings.Contains(edits, `{"op":"`+op+`"`) {
+			t.Errorf("omni doc --help shows no %s edit", op)
+		}
+		row, ok := rows[op]
+		if !ok {
+			t.Errorf("the reference has no row for %s", op)
+		}
+		for _, key := range keys {
+			if !strings.Contains(edits, `"`+key+`"`) {
+				t.Errorf("omni doc --help doesn't name %s's %q", op, key)
+			}
+			if ok && !strings.Contains(row, "`"+key+"`") {
+				t.Errorf("the reference's row for %s doesn't name %q", op, key)
+			}
+		}
+		if ok && len(keys) != strings.Count(row, "`")/2 {
+			t.Errorf("the reference's row for %s names keys it doesn't take: %s", op, row)
+		}
+	}
+}
+
+// A call that fails before a session sees it says why in --json's envelope too,
+// and exits as it does without --json.
+func TestDocFailsInJSONBeforeASession(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		exit int
+		kind string
+	}{
+		{[]string{"doc", "read", "report.docx", "--json"}, exitUnavailable, docwire.KindUnavailable},
+		{[]string{"doc", "read", "--json"}, exitUsage, docwire.KindUsage},
+		{[]string{"doc", "look", "scan.pdf", "--json"}, exitUsage, docwire.KindUsage},
+		{[]string{"doc", "edit", "report.docx", "--hash", "sha256:ab", "--edit", "not json", "--json"}, exitUsage, docwire.KindUsage},
+	} {
+		stdout, stderr, err := omni(t, []string{docwire.DocFD + "="}, c.args...)
+		var a docwire.JSONAnswer
+		if jerr := json.Unmarshal([]byte(stdout), &a); jerr != nil {
+			t.Errorf("%v printed %q: %v", c.args, stdout, jerr)
+			continue
+		}
+		if exitCode(t, err) != c.exit || a.Version != docwire.JSONVersion || a.Verb != c.args[1] || a.Error == nil || a.Error.Kind != c.kind ||
+			!strings.Contains(stderr, "omni: "+a.Error.Message) {
+			t.Errorf("%v: exit %v, printed %q, said %q", c.args, err, stdout, stderr)
+		}
+		plain, _, err := omni(t, []string{docwire.DocFD + "="}, c.args[:len(c.args)-1]...)
+		if plain != "" || (c.args[1] != "look" && exitCode(t, err) != c.exit) {
+			t.Errorf("%v without --json: exit %v, printed %q", c.args, err, plain)
 		}
 	}
 }

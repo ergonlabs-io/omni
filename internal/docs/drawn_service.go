@@ -325,7 +325,7 @@ func (s *Service) checkPDF(ctx context.Context, req docwire.CLIRequest, env tool
 		found = found || f.NotDrawn > 0 || f.Mismatched > 0 || f.Drawn == DrawnFailed
 	}
 	if req.JSON {
-		out, err := jsonText(req.Verb, map[string]any{"hash": res.Hash, "checks": got, "view": res.View})
+		out, err := jsonText(req.Verb, pdfCheckAnswer{Hash: res.Hash, Checks: got, View: res.View})
 		return out, found, err
 	}
 	var b strings.Builder

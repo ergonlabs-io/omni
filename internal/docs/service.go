@@ -106,23 +106,51 @@ func (s *Service) Handle(ctx context.Context, req docwire.CLIRequest, env tools.
 			return docwire.CLIReply{Exit: docwire.ExitFound, Stdout: out}
 		}
 	default:
-		return docwire.CLIReply{Exit: docwire.ExitUsage, Error: fmt.Sprintf("there is no omni doc %s", quote(req.Verb, 40))}
+		err = usage("there is no omni doc %s", quote(req.Verb, 40))
 	}
 	if err != nil && IsPasswordAsk(err) {
 		err = s.askPassword(env, err)
 	}
 	if err != nil {
-		exit := docwire.ExitFailed
-		var e *Error
-		switch {
-		case errors.As(err, &e) && e.Kind == Unavailable:
-			exit = docwire.ExitUnavailable
-		case errors.As(err, &e) && e.Kind == Invalid && strings.HasPrefix(e.Code, "usage"):
-			exit = docwire.ExitUsage
+		exit, kind := failure(err)
+		reply := docwire.CLIReply{Exit: exit, Error: sentence(err)}
+		if req.JSON {
+			reply.Stdout = docwire.ErrorJSON(req.Verb, kind, reply.Error)
 		}
-		return docwire.CLIReply{Exit: exit, Error: sentence(err)}
+		return reply
 	}
 	return docwire.CLIReply{Exit: docwire.ExitOK, Stdout: out}
+}
+
+// failure is how a failed call exits and the kind --json names it by: one of
+// docwire's kinds, which are the command's contract. Kind is the worker's own, and
+// its values happen to be spelt the same.
+func failure(err error) (exit int, kind string) {
+	var e *Error
+	if !errors.As(err, &e) {
+		return docwire.ExitFailed, docwire.KindFailed
+	}
+	switch {
+	case e.Kind == Unavailable:
+		return docwire.ExitUnavailable, docwire.KindUnavailable
+	case e.Kind == Invalid && strings.HasPrefix(e.Code, "usage"):
+		return docwire.ExitUsage, docwire.KindUsage
+	}
+	switch e.Kind {
+	case Refused:
+		kind = docwire.KindRefused
+	case Unreadable:
+		kind = docwire.KindUnreadable
+	case Invalid:
+		kind = docwire.KindInvalid
+	case Limit:
+		kind = docwire.KindLimit
+	case Stale:
+		kind = docwire.KindStale
+	default:
+		kind = docwire.KindFailed
+	}
+	return docwire.ExitFailed, kind
 }
 
 // askPassword puts a PDF's need for a password to the session's person, in a notice
@@ -238,10 +266,14 @@ var quarantine = []string{"com.apple.quarantine", "user.xdg.origin.url", "user.x
 //
 // A file in the project with none of those marks is clean, whatever its history:
 // one a command brought in with git clone, curl or unzip in an earlier session, or
-// one an edit rewrote (install writes a fresh file, without the download mark). That
-// is a decision, not an oversight: a project's Office files are read as its source
-// files are, which reading doesn't taint, and tainting every one would make each
-// edit wait for a person. What a session fetches itself is caught by Fetched.
+// one an earlier session wrote after it had fetched something. That is a decision,
+// not an oversight: a project's Office files are read as its source files are,
+// which reading doesn't taint, and tainting every one would make each edit wait
+// for a person. What a session fetches itself is caught by Fetched.
+//
+// An edit doesn't lose a download's mark. Saved over the document, the new file
+// keeps the old one's attributes; saved to --out, it takes the marks of the
+// document it was made from (installFrom).
 func (s *Service) markOrigin(ctx context.Context, env tools.Env, path string) (bool, error) {
 	fail := func(err error) (bool, error) {
 		return false, errorf(Failed, "This session's taint couldn't be recorded, so nothing of %s is shown: %v", filepath.Base(path), err)
@@ -335,6 +367,62 @@ func jsonText(verb string, v any) (string, error) {
 	return string(b) + "\n", nil
 }
 
+// What --json prints as each verb's result. These fields are the command's
+// contract: within a version one is only ever added, and json_fields_internal_test.go fails
+// when one is gone or renamed. read prints a View, and diff of two documents a
+// SemanticDiff.
+type (
+	// editAnswer is `omni doc edit --json`.
+	editAnswer struct {
+		Saved   string        `json:"saved"`
+		Hash    string        `json:"hash"`
+		Applied []appliedEdit `json:"applied"`
+	}
+	// appliedEdit is one edit as it was made, named as the command names it.
+	appliedEdit struct {
+		Op      string `json:"op"`
+		Changes int    `json:"changes"`
+	}
+	// renderAnswer is `omni doc render --json`.
+	renderAnswer struct {
+		Hash      string `json:"hash"`
+		PageCount int    `json:"pageCount"`
+		Dir       string `json:"dir"`
+		Pages     []Page `json:"pages"`
+	}
+	// turnDiffAnswer is `omni doc diff --turn --json`.
+	turnDiffAnswer struct {
+		Changes []event.FileChange `json:"changes"`
+	}
+	// checkAnswer is `omni doc check --json` on an Office document.
+	checkAnswer struct {
+		Hash     string      `json:"hash"`
+		Check    *Inspection `json:"check"`
+		Macros   []Macro     `json:"macros"`
+		External []External  `json:"external"`
+	}
+	// pdfCheckAnswer is `omni doc check --json` on a PDF.
+	pdfCheckAnswer struct {
+		Hash   string       `json:"hash"`
+		Checks []DrawnCheck `json:"checks"`
+		View   *View        `json:"view"`
+	}
+)
+
+// editNames are the worker's edits by the names `omni doc edit` takes them under.
+var editNames = map[EditOp]string{
+	ReplaceText: "replace", InsertParagraph: "insert", AddComment: "comment", SetCells: "set",
+	Recalculate: "recalculate", AddSlide: "add-slide", DeleteSlide: "delete-slide", MoveSlide: "move-slide",
+}
+
+// editName is an edit the worker made, as the command names it.
+func editName(op EditOp) string {
+	if name, ok := editNames[op]; ok {
+		return name
+	}
+	return string(op)
+}
+
 // editKeys are the edits `omni doc edit` takes and the keys each one takes, besides
 // "op". These names are the command's contract, frozen with it; the worker's own
 // names (EditOp) are omni's to change. A key an edit doesn't use is refused rather
@@ -348,6 +436,16 @@ var editKeys = map[string][]string{
 	"add-slide":    {"after", "layout"},
 	"delete-slide": {"at"},
 	"move-slide":   {"at", "after"},
+}
+
+// EditKeys is the edits `omni doc edit` takes and the keys of each, for what
+// documents them to be checked against.
+func EditKeys() map[string][]string {
+	out := map[string][]string{}
+	for op, keys := range editKeys {
+		out[op] = slices.Clone(keys)
+	}
+	return out
 }
 
 // cliEdit is an edit as `omni doc edit` takes it, in the words the help uses.
@@ -381,16 +479,23 @@ func toEdits(format Format, raw []json.RawMessage) ([]Edit, bool, error) {
 		}
 		// The keys are checked against the edit's own first, so a key it doesn't take
 		// is named as that, whether or not another edit takes it.
+		// The keys are matched as they are spelt. The decoder below would take "Op"
+		// or "FIND" for "op" or "find", so nothing gets to it that isn't in the table.
 		var keys map[string]json.RawMessage
-		if json.Unmarshal(r, &keys) == nil {
-			var op string
-			_ = json.Unmarshal(keys["op"], &op)
-			if takes, ok := editKeys[op]; ok {
-				for _, k := range slices.Sorted(maps.Keys(keys)) {
-					if k != "op" && !slices.Contains(takes, k) {
-						return nil, false, bad("%s doesn't take %q", op, k)
-					}
-				}
+		if err := json.Unmarshal(r, &keys); err != nil || keys == nil {
+			return nil, false, usage(`edit %d isn't a JSON object such as {"op":"replace",...}`, i+1)
+		}
+		var op string
+		if raw, ok := keys["op"]; !ok || json.Unmarshal(raw, &op) != nil || op == "" {
+			return nil, false, bad(`an edit says what it does with "op", in lower case: see omni doc --help`)
+		}
+		takes, ok := editKeys[op]
+		if !ok {
+			return nil, false, bad("there is no %s edit: see omni doc --help", quote(op, 40))
+		}
+		for _, k := range slices.Sorted(maps.Keys(keys)) {
+			if k != "op" && !slices.Contains(takes, k) {
+				return nil, false, bad("%s doesn't take %q", op, k)
 			}
 		}
 		var c cliEdit
@@ -545,10 +650,19 @@ func (s *Service) edit(ctx context.Context, req docwire.CLIRequest, env tools.En
 	if j.target != j.file {
 		want = j.outWant
 	}
-	if err := install(j.res.Saved, j.target, want, "", j.check); err != nil {
+	if err := installFrom(j.res.Saved, j.target, want, "", j.source(), j.check); err != nil {
 		return "", err
 	}
 	return j.reply()
+}
+
+// source is the document an edit saved to --out was made from, whose origin marks
+// the saved file takes. An edit saved over its own document has none to take.
+func (j *editJob) source() string {
+	if j.target == j.file {
+		return ""
+	}
+	return j.file
 }
 
 // editJob is an edit the worker has made, its result still in the worker's own
@@ -631,7 +745,11 @@ func (s *Service) applyEdit(ctx context.Context, req docwire.CLIRequest, env too
 func (j *editJob) reply() (string, error) {
 	res, edits, target := j.res, j.edits, j.target
 	if j.json {
-		return jsonText("edit", map[string]any{"saved": target, "hash": res.SavedHash, "applied": res.Applied})
+		a := editAnswer{Saved: target, Hash: res.SavedHash, Applied: []appliedEdit{}}
+		for _, e := range res.Applied {
+			a.Applied = append(a.Applied, appliedEdit{Op: editName(e.Op), Changes: e.Changes})
+		}
+		return jsonText("edit", a)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Saved %s, which now has the hash %s. Edit it again with that hash, or read it again first.\n", filepath.Base(target), res.SavedHash)
@@ -651,7 +769,7 @@ func (j *editJob) reply() (string, error) {
 		if place != "" {
 			place = " at " + place
 		}
-		fmt.Fprintf(&b, "  %s%s: %d %s\n", a.Op, place, a.Changes, map[bool]string{true: "change", false: "changes"}[a.Changes == 1])
+		fmt.Fprintf(&b, "  %s%s: %d %s\n", editName(a.Op), place, a.Changes, map[bool]string{true: "change", false: "changes"}[a.Changes == 1])
 	}
 	return b.String(), nil
 }
@@ -724,7 +842,7 @@ func (s *Service) render(ctx context.Context, req docwire.CLIRequest, env tools.
 		b.WriteByte('\n')
 	}
 	if req.JSON {
-		return jsonText(req.Verb, map[string]any{"hash": res.Hash, "pageCount": res.PageCount, "dir": dir, "pages": res.Pages})
+		return jsonText(req.Verb, renderAnswer{Hash: res.Hash, PageCount: res.PageCount, Dir: dir, Pages: res.Pages})
 	}
 	return b.String(), nil
 }
@@ -821,7 +939,10 @@ func (s *Service) turnDiff(ctx context.Context, req docwire.CLIRequest, env tool
 		}
 	}
 	if req.JSON {
-		out, err := jsonText(req.Verb, changes)
+		if changes == nil {
+			changes = []event.FileChange{}
+		}
+		out, err := jsonText(req.Verb, turnDiffAnswer{Changes: changes})
 		return out, len(changes) > 0, err
 	}
 	if len(changes) == 0 {
@@ -855,7 +976,7 @@ func (s *Service) check(ctx context.Context, req docwire.CLIRequest, env tools.E
 	}
 	found := r.NUncached > 0 || r.NDisagree > 0 || (!r.Opens && r.Unchecked == "")
 	if req.JSON {
-		out, err := jsonText(req.Verb, map[string]any{"hash": res.Hash, "check": r, "macros": res.Package.Macros, "external": res.Package.External})
+		out, err := jsonText(req.Verb, checkAnswer{Hash: res.Hash, Check: r, Macros: res.Package.Macros, External: res.Package.External})
 		return out, found, err
 	}
 	var b strings.Builder

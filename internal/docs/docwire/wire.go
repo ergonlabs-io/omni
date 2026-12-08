@@ -73,23 +73,56 @@ const (
 	// open, an edit refused, a hash that changed. omni's sentence says why.
 	ExitFailed      = 2
 	ExitUsage       = 64 // EX_USAGE: a flag, an edit or a verb omni doc doesn't take
-	ExitUnavailable = 69 // EX_UNAVAILABLE: not in a session, or no document engine
+	ExitUnavailable = 69 // EX_UNAVAILABLE: not in a session, or something the call needs isn't here
 )
 
-// JSONVersion is the version of what --json prints. Every verb prints the same
-// envelope, {"version":1,"verb":"read","result":{...}}, and result is that verb's
-// own answer. Within a version, fields are only added.
+// JSONVersion is the version of what --json prints. Every verb that takes --json
+// prints the same envelope: {"version":1,"verb":"read","result":{...}} for an
+// answer, where result is that verb's own, and {"version":1,"verb":"read",
+// "error":{"kind":"stale","message":"..."}} for a call that failed, which exits as
+// it would without --json. Within a version, fields are only added.
 const JSONVersion = 1
 
-// JSONAnswer is the envelope --json prints.
+// JSONAnswer is the envelope --json prints. It holds a result or an error.
 type JSONAnswer struct {
 	Version int             `json:"version"`
 	Verb    string          `json:"verb"`
-	Result  json.RawMessage `json:"result"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Error   *JSONError      `json:"error,omitempty"`
+}
+
+// JSONError is a call that failed. Message is omni's sentence, the one on stderr.
+type JSONError struct {
+	Kind    string `json:"kind"`
+	Message string `json:"message"`
+}
+
+func (e *JSONError) Error() string { return e.Message }
+
+// The kinds a JSONError has. They are part of what --json prints: one is only
+// ever added, with a new version if a call's kind changes.
+const (
+	KindUsage       = "usage"       // exit 64: a flag, a verb or an edit omni doc doesn't take
+	KindUnavailable = "unavailable" // exit 69: something the call needs isn't here
+	KindInvalid     = "invalid"     // the request can't be done to this document
+	KindStale       = "stale"       // the document changed since the hash given: read it again
+	KindUnreadable  = "unreadable"  // it isn't a document omni can open
+	KindRefused     = "refused"     // the document breaks a rule for hostile files, and wasn't opened
+	KindLimit       = "limit"       // the call ran out of time, memory or size
+	KindFailed      = "failed"      // anything else
+)
+
+// ErrorJSON is what a failed call prints with --json.
+func ErrorJSON(verb, kind, message string) string {
+	b, err := json.MarshalIndent(JSONAnswer{Version: JSONVersion, Verb: verb, Error: &JSONError{Kind: kind, Message: message}}, "", "  ")
+	if err != nil {
+		return ""
+	}
+	return string(b) + "\n"
 }
 
 // DecodeJSON reads what --json printed into v, the verb's own answer, and refuses a
-// version it doesn't know.
+// version it doesn't know. A call that failed gives its *JSONError.
 func DecodeJSON(stdout string, v any) error {
 	var a JSONAnswer
 	if err := json.Unmarshal([]byte(stdout), &a); err != nil {
@@ -97,6 +130,9 @@ func DecodeJSON(stdout string, v any) error {
 	}
 	if a.Version != JSONVersion {
 		return fmt.Errorf("omni doc --json is version %d, and this reads version %d", a.Version, JSONVersion)
+	}
+	if a.Error != nil {
+		return a.Error
 	}
 	return json.Unmarshal(a.Result, v)
 }

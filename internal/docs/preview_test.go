@@ -3,6 +3,7 @@ package docs_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -157,7 +158,7 @@ func TestAPreviewedEditOfAChangedDocumentIsRefused(t *testing.T) {
 	p := newPreviewRig(t)
 	path := put(t, p.r.project, "report.docx", richDocx().zip(t))
 	v := view(t, p.svc, p.s, path)
-	pv, err := p.preview(t, docwire.CLIRequest{Files: []string{"report.docx"}, Hash: v.Hash, Edits: rawEdits(`{"op":"replace","at":"p3","find":"2025","with":"2026"}`)})
+	pv, err := p.preview(t, docwire.CLIRequest{Files: []string{"report.docx"}, Hash: v.Hash, JSON: true, Edits: rawEdits(`{"op":"replace","at":"p3","find":"2025","with":"2026"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,8 +167,14 @@ func TestAPreviewedEditOfAChangedDocumentIsRefused(t *testing.T) {
 		t.Fatalf("edit: %d %s", reply.Exit, reply.Error)
 	}
 	changed := fileHash(t, path)
-	if _, err := pv.Commit(); !docs.IsKind(err, docs.Stale) || !strings.Contains(err.Error(), "has changed since") {
+	text, err := pv.Commit()
+	if !docs.IsKind(err, docs.Stale) || !strings.Contains(err.Error(), "has changed since") {
 		t.Fatalf("a commit over a changed document: %v", err)
+	}
+	// The edit asked for --json, so the refusal comes as the command prints one.
+	var said *docwire.JSONError
+	if derr := docwire.DecodeJSON(text, &struct{}{}); !errors.As(derr, &said) || said.Kind != docwire.KindStale || said.Message != err.Error() {
+		t.Fatalf("the refusal was printed as %q", text)
 	}
 	if fileHash(t, path) != changed {
 		t.Fatal("the stale edit was put in place")

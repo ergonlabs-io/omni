@@ -25,3 +25,4 @@ func (d *folder) names() ([]string, error)                     { return nil, err
 func fileOf(*os.File) (fileID, os.FileInfo, error)             { return fileID{}, nil, errNoFolders }
 func carryOwner(os.FileInfo, *os.File)                         {}
 func carryXattrs(*os.File, *os.File)                           {}
+func carryOrigin(string, *os.File) error                       { return nil }

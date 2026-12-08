@@ -39,6 +39,13 @@ func TestAnEditRefusesAKeyItDoesntTake(t *testing.T) {
 		`{"op":"add-slide","at":"s1"}`:                           `add-slide doesn't take "at"`,
 		`{"op":"recalculate","at":"Sheet1!A1"}`:                  `recalculate doesn't take "at"`,
 		`{"op":"replace_text","at":"p1"}`:                        "",
+		// A key is matched as it is spelt: the decoder alone would take these.
+		`{"Op":"insert","after":"p1","text":"x","author":"Eve"}`: `says what it does with "op", in lower case`,
+		`{"op":"insert","AFTER":"p1","text":"x"}`:                `insert doesn't take "AFTER"`,
+		`{"at":"p1","find":"a","with":"b"}`:                      `says what it does with "op"`,
+		`{"op":7,"at":"p1"}`:                                     `says what it does with "op"`,
+		`["replace","p1"]`:                                       "isn't a JSON object",
+		`null`:                                                   "isn't a JSON object",
 	} {
 		reply := call(t, sr.svc, sr.s, docwire.CLIRequest{Verb: "edit", Files: []string{"deck.pptx"},
 			Hash: "sha256:" + strings.Repeat("0", 64), Edits: rawEdits(edit)})

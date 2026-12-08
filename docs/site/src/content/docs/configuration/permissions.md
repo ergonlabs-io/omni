@@ -2,7 +2,7 @@
 title: Permissions
 summary: The rules that say what a native session may do, the layers they come
   from, and how to answer what they ask.
-last_updated: 2026-12-07
+last_updated: 2026-12-08
 related:
   - ../configuration/per-project-config/
   - ../sessions/mcp-servers/
@@ -570,6 +570,22 @@ session's `bash` and `edit` still wait for a person.
 
 A browser step whose session was tainted by anything but pages counts the words it
 types or sends as coming from another site, as they could be a file's or a peer's.
+
+#### Known limit: a taint stays with its session
+
+A taint marks a session, not the files that session writes. A file that a tainted
+session saved in the project, or one an earlier session brought in with `git clone`,
+`curl` or `unzip`, is read by a later session as the project's own, and reading it
+taints nothing. That holds for source files and for Office documents alike.
+
+What does follow a file is the mark a browser or mail client leaves on a download.
+`omni doc` taints the session that reads a document with that mark, and keeps the mark
+through an edit, whether the edit is saved over the document or to another name with
+`--out`. See [Outside content](../../reference/omni-doc/#outside-content).
+
+So treat a project that has taken in files from outside as you would treat the files:
+omni's sandbox and the rules above still hold for a session that reads them, but the
+session isn't made to wait for a person as a tainted one is.
 
 #### Claude Code and Codex: the bridge and the gate
 
