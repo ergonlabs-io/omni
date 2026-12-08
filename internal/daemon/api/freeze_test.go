@@ -128,32 +128,80 @@ func breaks(was, now schemaDoc) []string {
 			add("%s was removed", name)
 			continue
 		}
-		var before, after defSchema
-		_ = json.Unmarshal(was.Defs[name], &before)
-		_ = json.Unmarshal(raw, &after)
-		for _, field := range slices.Sorted(maps.Keys(before.Properties)) {
-			got, ok := after.Properties[field]
-			switch {
-			case !ok:
-				add("%s.%s was removed", name, field)
-			case !sameSchema(before.Properties[field], got):
-				add("%s.%s changed from %s to %s", name, field, before.Properties[field], got)
+		out = append(out, defBreaks(name, was.Defs[name], raw, in[name], sent[name])...)
+	}
+	// Definitions are matched by name above. A method that now names another one
+	// has changed even if both are still as they were.
+	for _, name := range slices.Sorted(maps.Keys(was.Methods)) {
+		m, got := was.Methods[name], now.Methods[name]
+		if experimental(m) || got == nil {
+			continue
+		}
+		out = append(out, retypeBreaks(was, now, name+" params", m["params"], got["params"], true)...)
+		out = append(out, retypeBreaks(was, now, name+" result", m["result"], got["result"], false)...)
+	}
+	for _, name := range slices.Sorted(maps.Keys(was.Notifications)) {
+		n, got := was.Notifications[name], now.Notifications[name]
+		if experimental(n) || got == nil {
+			continue
+		}
+		out = append(out, retypeBreaks(was, now, name+" params", n["params"], got["params"], false)...)
+	}
+	return append(out, retypeBreaks(was, now, "error data", was.ErrorData, now.ErrorData, false)...)
+}
+
+// retypeBreaks follows the schema at one place, before and after, to the
+// definitions it names, and holds the new one to what the old one promised. in says
+// clients send it.
+func retypeBreaks(was, now schemaDoc, where string, before, after any, in bool) []string {
+	if reflect.DeepEqual(before, after) {
+		return nil
+	}
+	named := func(v any) string {
+		m, _ := v.(map[string]any)
+		ref, _ := m["$ref"].(string)
+		if len(m) != 1 {
+			return ""
+		}
+		return strings.TrimPrefix(ref, "#/$defs/")
+	}
+	from, to := named(before), named(after)
+	if from == "" || to == "" || was.Defs[from] == nil || now.Defs[to] == nil {
+		return []string{fmt.Sprintf("%s changed from %v to %v", where, before, after)}
+	}
+	return defBreaks(fmt.Sprintf("%s (%s, now %s)", where, from, to), was.Defs[from], now.Defs[to], in, !in)
+}
+
+// defBreaks lists each way one definition breaks a client written against another.
+// in says clients send it, and sent that they are sent it.
+func defBreaks(name string, was, now json.RawMessage, in, sent bool) []string {
+	var out []string
+	add := func(format string, args ...any) { out = append(out, fmt.Sprintf(format, args...)) }
+	var before, after defSchema
+	_ = json.Unmarshal(was, &before)
+	_ = json.Unmarshal(now, &after)
+	for _, field := range slices.Sorted(maps.Keys(before.Properties)) {
+		got, ok := after.Properties[field]
+		switch {
+		case !ok:
+			add("%s.%s was removed", name, field)
+		case !sameSchema(before.Properties[field], got):
+			add("%s.%s changed from %s to %s", name, field, before.Properties[field], got)
+		}
+	}
+	if in {
+		// A client that leaves out what it always could would now be refused.
+		for _, field := range after.Required {
+			if !slices.Contains(before.Required, field) {
+				add("%s.%s is sent by clients and became required", name, field)
 			}
 		}
-		if in[name] {
-			// A client that leaves out what it always could would now be refused.
-			for _, field := range after.Required {
-				if !slices.Contains(before.Required, field) {
-					add("%s.%s is sent by clients and became required", name, field)
-				}
-			}
-		}
-		if sent[name] {
-			// A client that counts on a field always being there would find it missing.
-			for _, field := range before.Required {
-				if !slices.Contains(after.Required, field) {
-					add("%s.%s is sent to clients and is no longer always there", name, field)
-				}
+	}
+	if sent {
+		// A client that counts on a field always being there would find it missing.
+		for _, field := range before.Required {
+			if !slices.Contains(after.Required, field) {
+				add("%s.%s is sent to clients and is no longer always there", name, field)
 			}
 		}
 	}
@@ -286,6 +334,18 @@ func TestTheReleaseCheckCatchesBreaks(t *testing.T) {
 			props := schemaDef(d, "Task")["properties"].(map[string]any)
 			props["state"].(map[string]any)["enum"] = []any{"running"}
 		}, "Task.state changed"},
+		"result names another type": {func(d map[string]any) {
+			d["x-methods"].(map[string]any)["session.list"].(map[string]any)["result"] = map[string]any{"$ref": "#/$defs/HelloResult"}
+		}, "session.list result (ListSessionsResult, now HelloResult)."},
+		"params name a stricter type": {func(d map[string]any) {
+			h := maps.Clone(schemaDef(d, "HelloParams"))
+			h["required"] = append(slices.Clone(h["required"].([]any)), "credential")
+			d["$defs"].(map[string]any)["StrictParams"] = h
+			d["x-methods"].(map[string]any)["daemon.hello"].(map[string]any)["params"] = map[string]any{"$ref": "#/$defs/StrictParams"}
+		}, "daemon.hello params (HelloParams, now StrictParams).credential is sent by clients and became required"},
+		"result is no longer a named type": {func(d map[string]any) {
+			d["x-methods"].(map[string]any)["session.list"].(map[string]any)["result"] = map[string]any{"type": "string"}
+		}, "session.list result changed"},
 		"stable became experimental": {func(d map[string]any) {
 			d["x-methods"].(map[string]any)["session.list"].(map[string]any)["x-stability"] = StabilityExperimental
 		}, "method session.list became experimental"},
