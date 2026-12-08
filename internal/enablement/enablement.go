@@ -128,8 +128,10 @@ var (
 
 	takeover = Control{What: "a way for you to take the browser over and sign in yourself", in: "internal/daemon/api/browser.go"}
 	// keyedSignIns is built (internal/daemon/browser.go's atRest, the driver's --os-keys,
-	// and the browser.signIns and browser.signOut methods) but not yet measured on a real
-	// Keychain or keyring, which no test may touch. A person measures it on a mock site
+	// and the browser.signIns and browser.signOut methods, which cover what sites keep in
+	// storage as well as cookies) but not yet measured on a real Keychain or keyring,
+	// which no test may touch. Only cookies are keyed: storage sits in the profile in the
+	// clear, as the help and the sign-ins list say. A person measures it on a mock site
 	// and records the day and where, in checked, before it counts.
 	keyedSignIns = Control{What: "sign-ins kept under a key your computer holds, listed and removed site by site",
 		by: measured, in: "internal/daemon/browser.go"}

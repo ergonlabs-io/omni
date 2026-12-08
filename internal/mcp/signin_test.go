@@ -7,10 +7,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // signInSite is a practice site with a sign-in form, on loopback. It is never a real
@@ -111,7 +113,8 @@ func parseForm(body string) (map[string]string, error) {
 // and taken away for that site alone.
 func TestAPersonSignsInAndTheAgentNeverSeesWhatTheyTyped(t *testing.T) {
 	site := newSignInSite(t)
-	l := newLive(t, newMockSite(t), filepath.Join(shortDir(t), "profile"), false)
+	dir := filepath.Join(shortDir(t), "profile")
+	l := newLive(t, newMockSite(t), dir, false)
 
 	if out := l.text("browser_navigate", map[string]any{"url": site.url("/login")}); !strings.Contains(out, "Now at") {
 		t.Fatalf("navigate: %s", out)
@@ -261,5 +264,186 @@ func TestAPersonSignsInAndTheAgentNeverSeesWhatTheyTyped(t *testing.T) {
 	}
 	if home := back.text("browser_read", map[string]any{}); !strings.Contains(home, "Signed out") {
 		t.Fatalf("still signed in after signing out:\n%s", home)
+	}
+
+	// The sites typed on outlive the browser, though what was typed doesn't: once it
+	// has stopped, as it does when idle, a picture of one is still refused.
+	v.Close()
+	l.launcher.Close()
+	deadline := time.Now().Add(10 * time.Second)
+	for len(chromes(t, dir)) > 0 && time.Now().Before(deadline) {
+		// sleep: deadline-bounded poll for a Chrome process to exit
+		time.Sleep(100 * time.Millisecond)
+	}
+	again := newLive(t, newMockSite(t), dir, false)
+	if out := again.text("browser_navigate", map[string]any{"url": site.url("/home")}); !strings.Contains(out, "Now at") {
+		t.Fatalf("navigate: %s", out)
+	}
+	if out := again.text("browser_screenshot", map[string]any{}); !strings.Contains(out, "No screenshot was taken") || !strings.Contains(out, "typed") {
+		t.Fatalf("a picture of a site typed on, after the browser restarted: %.300s", out)
+	}
+}
+
+// storingSite keeps a token in localStorage, IndexedDB and Cache Storage on whichever
+// address it is opened at, as a site that keeps its sign-in out of cookies does. /check
+// says what localStorage holds.
+func storingSite(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		if r.URL.Path == "/check" {
+			io.WriteString(w, page("Check", `<main><h1>Check</h1><p id="m">checking</p></main><script>
+document.getElementById('m').textContent = 'kept: ' + (localStorage.getItem('tok') ? 'yes' : 'none');
+</script>`))
+			return
+		}
+		io.WriteString(w, page("Store", `<main><h1>Store</h1><p id="m">storing</p></main><script>
+(async () => {
+  localStorage.setItem('tok', 'sv-4471-' + location.hostname);
+  await new Promise((done) => {
+    const r = indexedDB.open('db');
+    r.onupgradeneeded = () => r.result.createObjectStore('s');
+    r.onsuccess = () => { const tx = r.result.transaction('s', 'readwrite'); tx.objectStore('s').put('v', 'k'); tx.oncomplete = done; };
+  });
+  await (await caches.open('c')).put('/x', new Response('kept'));
+  document.getElementById('m').textContent = 'stored';
+})();
+</script>`))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+type listedSignIns struct {
+	Cookies []struct {
+		Domain string `json:"domain"`
+	} `json:"cookies"`
+	Storage []struct {
+		Origin string   `json:"origin"`
+		Kinds  []string `json:"kinds"`
+	} `json:"storage"`
+}
+
+func signIns(t *testing.T, l *live) listedSignIns {
+	t.Helper()
+	v, err := l.launcher.View(browserName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	raw, err := v.Do(context.Background(), map[string]any{"op": "signins"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "sv-4471") {
+		t.Fatalf("what a site stored left the browser: %s", raw)
+	}
+	var out listedSignIns
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("signins: %s", raw)
+	}
+	return out
+}
+
+// A site that keeps its sign-in in storage, on a name under it as well as its own, is
+// listed by what it stores, and signing out of it takes the storage of every one of
+// its origins: those the profile keeps from an earlier run of the browser, not only
+// the ones this run saw. Another site's stays.
+func TestSigningOutTakesTheStorageOfEveryOriginOfTheSite(t *testing.T) {
+	srv := storingSite(t)
+	port := srv.URL[strings.LastIndex(srv.URL, ":")+1:]
+	at := func(host, path string) string { return "http://" + host + ":" + port + path }
+	profile := filepath.Join(shortDir(t), "profile")
+	site := newMockSite(t)
+	l := newLive(t, site, profile, false)
+	hosts := []string{"localhost", "login.localhost", "127.0.0.1"}
+	for _, host := range hosts {
+		if out := l.text("browser_navigate", map[string]any{"url": at(host, "/")}); !strings.Contains(out, "Now at") {
+			t.Fatalf("navigate to %s: %s", host, out)
+		}
+		waitFor(t, host+" stores its token", func() bool {
+			return strings.Contains(l.text("browser_read", map[string]any{"full": true}), "stored")
+		})
+	}
+	// Chrome's password manager and autofill are off in the profile it runs with.
+	data, err := os.ReadFile(filepath.Join(profile, "Default", "Preferences"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prefs struct {
+		Passwords *bool `json:"credentials_enable_service"`
+		Autofill  struct {
+			Addresses *bool `json:"profile_enabled"`
+			Cards     *bool `json:"credit_card_enabled"`
+		} `json:"autofill"`
+	}
+	if err := json.Unmarshal(data, &prefs); err != nil || prefs.Passwords == nil || *prefs.Passwords ||
+		prefs.Autofill.Addresses == nil || *prefs.Autofill.Addresses || prefs.Autofill.Cards == nil || *prefs.Autofill.Cards {
+		t.Fatalf("the profile's preferences: %v %+v", err, prefs)
+	}
+	kinds := func(got listedSignIns) map[string]string {
+		out := map[string]string{}
+		for _, s := range got.Storage {
+			out[s.Origin] = strings.Join(s.Kinds, ",")
+		}
+		return out
+	}
+	// localStorage reaches the disk in Chrome's own time, a few seconds at most.
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		got := kinds(signIns(t, l))
+		all := true
+		for _, host := range hosts {
+			if got["http://"+host+":"+port] != "cacheStorage,indexedDB,localStorage" {
+				all = false
+			}
+		}
+		if all {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the storage listed: %v", got)
+		}
+		// sleep: deadline-bounded poll for Chrome to write localStorage to disk
+		time.Sleep(250 * time.Millisecond)
+	}
+
+	// A later run of the browser, which saw none of it, still finds it all.
+	l.launcher.Close()
+	deadline = time.Now().Add(10 * time.Second)
+	for len(chromes(t, profile)) > 0 && time.Now().Before(deadline) {
+		// sleep: deadline-bounded poll for a Chrome process to exit
+		time.Sleep(100 * time.Millisecond)
+	}
+	l = newLive(t, site, profile, false)
+	if out := l.text("browser_navigate", map[string]any{"url": at("127.0.0.1", "/check")}); !strings.Contains(out, "Now at") {
+		t.Fatalf("navigate: %s", out)
+	}
+	v, err := l.launcher.View(browserName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	raw, err := v.Do(context.Background(), map[string]any{"op": "signout", "site": "localhost"})
+	var out struct {
+		Left        int `json:"left"`
+		Storage     int `json:"storage"`
+		StorageLeft int `json:"storageLeft"`
+	}
+	if err != nil || json.Unmarshal(raw, &out) != nil || out.Left != 0 || out.Storage != 2 || out.StorageLeft != 0 {
+		t.Fatalf("signout: %s %v", raw, err)
+	}
+	got := kinds(signIns(t, l))
+	if _, ok := got["http://login.localhost:"+port]; ok || got["http://localhost:"+port] != "" || got["http://127.0.0.1:"+port] == "" {
+		t.Fatalf("the storage left after signing out of localhost: %v", got)
+	}
+	// The pages agree: login.localhost's token is gone, and 127.0.0.1's is there.
+	for host, want := range map[string]string{"login.localhost": "kept: none", "localhost": "kept: none", "127.0.0.1": "kept: yes"} {
+		if out := l.text("browser_navigate", map[string]any{"url": at(host, "/check")}); !strings.Contains(out, "Now at") {
+			t.Fatalf("navigate: %s", out)
+		}
+		if read := l.text("browser_read", map[string]any{"full": true}); !strings.Contains(read, want) {
+			t.Fatalf("%s after signing out of localhost:\n%s", host, read)
+		}
 	}
 }

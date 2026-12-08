@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -135,12 +136,17 @@ func TestBrowserArguments(t *testing.T) {
 func TestSignInsAreSitesNeverCookies(t *testing.T) {
 	var out bytes.Buffer
 	printSignIns(&out, api.BrowserSignIns{
-		Sites:  []api.BrowserSite{{Site: "example.co.uk", Cookies: 3, Until: 1900000000}, {Site: "localhost", Cookies: 1}},
+		Sites: []api.BrowserSite{
+			{Site: "example.co.uk", Cookies: 3, Until: 1900000000, Storage: []string{"indexedDB", "localStorage"}},
+			{Site: "localhost", Cookies: 1},
+			{Site: "notes.example", Storage: []string{"localStorage"}},
+		},
 		AtRest: "Its cookies are encrypted with a key kept in your macOS login Keychain.",
 	}, time.UTC)
-	want := "SITE           COOKIES  KEPT UNTIL\n" +
-		"example.co.uk  3        2030-03-17\n" +
-		"localhost      1        the browser closes\n" +
+	want := "SITE           COOKIES  KEPT UNTIL          STORAGE\n" +
+		"example.co.uk  3        2030-03-17          indexedDB, localStorage\n" +
+		"localhost      1        the browser closes  -\n" +
+		"notes.example  0        -                   localStorage\n" +
 		"Its cookies are encrypted with a key kept in your macOS login Keychain.\n"
 	if out.String() != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", out.String(), want)
@@ -149,5 +155,33 @@ func TestSignInsAreSitesNeverCookies(t *testing.T) {
 	printSignIns(&out, api.BrowserSignIns{Sites: []api.BrowserSite{}, AtRest: "x"}, time.UTC)
 	if !strings.HasPrefix(out.String(), "The browser keeps nothing") {
 		t.Fatal(out.String())
+	}
+}
+
+// signOutAnswer is a daemon that answers a sign-out with result.
+type signOutAnswer api.BrowserSignOutResult
+
+func (a signOutAnswer) call(_ context.Context, method string, _, out any) error {
+	if method != "browser.signOut" {
+		return fmt.Errorf("unexpected %s", method)
+	}
+	*out.(*api.BrowserSignOutResult) = api.BrowserSignOutResult(a)
+	return nil
+}
+
+func TestSignOutSaysWhatWentWithTheSite(t *testing.T) {
+	for _, c := range []struct {
+		got  signOutAnswer
+		want string
+	}{
+		{signOutAnswer{Site: "a.com"}, "The browser kept nothing for a.com.\n"},
+		{signOutAnswer{Site: "a.com", Removed: 1}, "Signed out of a.com: 1 cookie removed. It kept nothing in storage.\n"},
+		{signOutAnswer{Site: "a.com", Storage: 1}, "Signed out of a.com: 0 cookies removed, and what 1 of its origins kept in storage.\n"},
+		{signOutAnswer{Site: "a.com", Removed: 4, Storage: 2}, "Signed out of a.com: 4 cookies removed, and what 2 of its origins kept in storage.\n"},
+	} {
+		var out bytes.Buffer
+		if err := browserSignOut(context.Background(), c.got, api.BrowserRef{}, "a.com", &out); err != nil || out.String() != c.want {
+			t.Errorf("%+v: %q %v, want %q", c.got, out.String(), err, c.want)
+		}
 	}
 }

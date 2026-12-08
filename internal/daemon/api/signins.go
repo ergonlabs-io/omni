@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"runtime"
 	"slices"
@@ -18,24 +19,30 @@ import (
 // from the signed-in level up; below it, the profile is emptied each time the
 // browser starts, and what it holds lasts only while it runs. A person can see which
 // sites it holds something for, and take one away, without clearing the whole profile.
-// Only sites are shown: never a cookie's name or value, which are the sign-in
-// itself.
+// A site counts when it has cookies or keeps storage (localStorage, IndexedDB, Cache
+// Storage, the File System API), where many sites keep their sign-in. Only sites and
+// the kinds of storage are shown: never a cookie's name or value, nor what is stored,
+// which are the sign-in itself.
 
 // BrowserSignIns is what a project's browser holds, site by site.
 type BrowserSignIns struct {
 	Sites []BrowserSite `json:"sites"`
 	// OSKeyed says the profile's cookies are encrypted with a key the OS keeps, the
 	// macOS Keychain or a Secret Service keyring, rather than Chromium's fixed one.
+	// Storage other than cookies is never encrypted by Chrome, whatever this says.
 	OSKeyed bool `json:"osKeyed"`
 	// AtRest is how they are kept on disk, in a sentence to show.
 	AtRest string `json:"atRest"`
 }
 
-// BrowserSite is one site the browser holds cookies for: a registrable domain, such
-// as example.co.uk, or localhost or an address.
+// BrowserSite is one site the browser holds cookies or storage for: a registrable
+// domain, such as example.co.uk, or localhost or an address.
 type BrowserSite struct {
 	Site    string `json:"site"`
 	Cookies int    `json:"cookies"`
+	// Storage is the kinds of storage the site's origins keep, sorted: localStorage,
+	// indexedDB, cacheStorage, fileSystem. None is left out.
+	Storage []string `json:"storage,omitempty"`
 	// Until is when the last of them expires, in Unix seconds, or 0 when they all end
 	// with the browser.
 	Until int64 `json:"until"`
@@ -50,6 +57,8 @@ type BrowserSignOutParams struct {
 type BrowserSignOutResult struct {
 	Site    string `json:"site"`
 	Removed int    `json:"removed"`
+	// Storage is how many of the site's origins had storage that was cleared.
+	Storage int `json:"storage"`
 }
 
 // siteName is a site as a person names one, before it's checked against the public
@@ -97,7 +106,11 @@ func checkSite(raw string) (string, error) {
 // atRestSentence says how a profile's cookies are kept on disk, on this computer, and
 // for how long: kept says they outlive the browser, which they do only from the
 // signed-in level up.
-func atRestSentence(osKeyed, kept bool) string {
+func atRestSentence(osKeyed, kept bool, fixedKey int) string {
+	if fixedKey > 0 {
+		return "Some of this browser's cookies are kept under Chromium's fixed key, not your keyring, which anything that can read " +
+			"the profile can undo. It won't start again until you clear the project's browser."
+	}
 	if !osKeyed {
 		return "This browser is for practice sites on this computer, so its cookies are kept under Chromium's fixed key, " +
 			"which anything that can read the profile can undo. It never holds a real sign-in."
@@ -106,14 +119,15 @@ func atRestSentence(osKeyed, kept bool) string {
 	if runtime.GOOS == "darwin" {
 		how = "Its cookies are encrypted with a key kept in your macOS login Keychain."
 	}
+	how += " What sites keep in storage, such as localStorage, Chrome doesn't encrypt."
 	if !kept {
 		how += " omni doesn't keep sign-ins yet, so they go when the browser next starts, and nobody can sign in to it."
 	}
 	return how
 }
 
-// browserSignIns lists the sites a project's browser holds cookies for. It starts the
-// browser if it isn't running, as the cookies are in the profile it opens.
+// browserSignIns lists the sites a project's browser holds cookies or storage for. It
+// starts the browser if it isn't running, as the cookies are in the profile it opens.
 func (c *call) browserSignIns(p BrowserRef) (BrowserSignIns, error) {
 	_, v, err := c.view(p)
 	if err != nil {
@@ -130,38 +144,71 @@ func (c *call) browserSignIns(p BrowserRef) (BrowserSignIns, error) {
 			Domain  string  `json:"domain"`
 			Expires float64 `json:"expires"`
 		} `json:"cookies"`
-		OSKeys bool `json:"osKeys"`
+		Storage []struct {
+			Origin string   `json:"origin"`
+			Kinds  []string `json:"kinds"`
+		} `json:"storage"`
+		OSKeys   bool `json:"osKeys"`
+		FixedKey int  `json:"fixedKey"`
 	}
 	if err := json.Unmarshal(raw, &got); err != nil {
 		return BrowserSignIns{}, fmt.Errorf("the browser's sign-ins couldn't be read: %w", err)
 	}
 	by := map[string]*BrowserSite{}
-	for _, ck := range got.Cookies {
-		site := siteOf(ck.Domain)
+	siteFor := func(host string) *BrowserSite {
+		site := siteOf(host)
 		if site == "" {
-			continue
+			return nil
 		}
 		s := by[site]
 		if s == nil {
 			s = &BrowserSite{Site: site}
 			by[site] = s
 		}
+		return s
+	}
+	for _, ck := range got.Cookies {
+		s := siteFor(ck.Domain)
+		if s == nil {
+			continue
+		}
 		s.Cookies++
 		if until := int64(ck.Expires); until > s.Until {
 			s.Until = until
 		}
 	}
-	out := BrowserSignIns{Sites: []BrowserSite{}, OSKeyed: got.OSKeys, AtRest: atRestSentence(got.OSKeys, kept)}
+	for _, st := range got.Storage {
+		u, err := url.Parse(st.Origin)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+			continue
+		}
+		s := siteFor(u.Hostname())
+		if s == nil {
+			continue
+		}
+		for _, k := range st.Kinds {
+			if storageKinds[k] && !slices.Contains(s.Storage, k) {
+				s.Storage = append(s.Storage, k)
+			}
+		}
+	}
+	osKeyed := got.OSKeys && got.FixedKey == 0
+	out := BrowserSignIns{Sites: []BrowserSite{}, OSKeyed: osKeyed, AtRest: atRestSentence(osKeyed, kept, got.FixedKey)}
 	for _, s := range by {
+		slices.Sort(s.Storage)
 		out.Sites = append(out.Sites, *s)
 	}
 	slices.SortFunc(out.Sites, func(a, b BrowserSite) int { return strings.Compare(a.Site, b.Site) })
 	return out, nil
 }
 
+// storageKinds are the kinds of storage the browser names, and the only ones listed.
+var storageKinds = map[string]bool{"localStorage": true, "indexedDB": true, "cacheStorage": true, "fileSystem": true}
+
 // browserSignOut takes a site away from a project's browser: its cookies, for it and
-// every name under it, and what its usual addresses and open pages keep in storage.
-// Every other site stays signed in. Taking away is always allowed: it can only sign
+// every name under it, and the storage of every origin under it, such as login.example.com
+// as well as example.com. Every other site stays signed in, though the whole HTTP cache
+// goes, as it can't be cleared by site. Taking away is always allowed: it can only sign
 // the person out.
 func (c *call) browserSignOut(p BrowserSignOutParams) (BrowserSignOutResult, error) {
 	site, err := checkSite(p.Site)
@@ -178,8 +225,10 @@ func (c *call) browserSignOut(p BrowserSignOutParams) (BrowserSignOutResult, err
 		return BrowserSignOutResult{}, refusedStep(err)
 	}
 	var got struct {
-		Removed int `json:"removed"`
-		Left    int `json:"left"`
+		Removed     int `json:"removed"`
+		Left        int `json:"left"`
+		Storage     int `json:"storage"`
+		StorageLeft int `json:"storageLeft"`
 	}
 	if err := json.Unmarshal(raw, &got); err != nil {
 		return BrowserSignOutResult{}, fmt.Errorf("the browser's answer couldn't be read: %w", err)
@@ -187,6 +236,9 @@ func (c *call) browserSignOut(p BrowserSignOutParams) (BrowserSignOutResult, err
 	if got.Left > 0 {
 		return BrowserSignOutResult{}, fail(rpcServerError, CodeBrowserRefused, "Some of %s's cookies couldn't be removed. Clear the project's browser to remove everything.", site)
 	}
+	if got.StorageLeft > 0 {
+		return BrowserSignOutResult{}, fail(rpcServerError, CodeBrowserRefused, "Some of what %s keeps in storage couldn't be removed. Clear the project's browser to remove everything.", site)
+	}
 	c.s.panes().poke(meta.ProjectID)
-	return BrowserSignOutResult{Site: site, Removed: got.Removed}, nil
+	return BrowserSignOutResult{Site: site, Removed: got.Removed, Storage: got.Storage}, nil
 }

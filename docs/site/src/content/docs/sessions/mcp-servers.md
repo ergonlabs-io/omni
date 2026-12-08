@@ -470,9 +470,14 @@ before you're asked, and the browser starts from an empty profile each time.
   resolves to any of those even once, and any port but 80 and 443.
 - **Its cookies are kept under your computer's key, and not for long.** A real
   website sets cookies, so the profile's are encrypted with a key in your macOS login
-  Keychain, or your keyring (Secret Service) on Linux. On Linux with no keyring
-  running, the browser doesn't start. Until the signed-in level, they go the next
-  time the browser or omni starts.
+  Keychain, or your keyring (Secret Service) on Linux. On Linux, if no keyring
+  answers on the session bus, the browser doesn't start. Until the signed-in level,
+  they go the next time the browser or omni starts. Only cookies are encrypted: what
+  sites keep in localStorage, IndexedDB and Cache Storage, where many keep their
+  sign-in, is not. `omni browser signins` lists both by site, and `omni browser
+  signout` removes both, for the site and every name under it. Chrome's password
+  manager and autofill are off, so the browser keeps no passwords, addresses or
+  cards of its own.
 - **What the browser shows is kept apart, for a week.** A page's text, a snapshot and
   a screenshot are captures. They are kept beside the session's log in omni's home,
   where commands can't read them, never in the session's folders, and the log holds a

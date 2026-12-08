@@ -250,7 +250,8 @@ const state = {
   held: false,
   // typed is what the person typed while they held the browser (BR-12), newest last,
   // which nothing the model gets afterwards shows: not a read, not a picture of a field
-  // or of text, not an address. It lives in this process only and is never written.
+  // or of text, not an address. It lives in this process only and is never written,
+  // so it ends with the process: when the browser stops idle, or the daemon restarts.
   typed: [],
   // fields is what each field held while the person had the browser: the value it had
   // when they took over, and the latest, by frame and the field's number in it.
@@ -407,6 +408,13 @@ async function browser() {
   if (state.ctx) return state.ctx;
   fs.mkdirSync(opts.profile, { recursive: true, mode: 0o700 });
   checkLock(opts.profile);
+  // A Chrome that fell back to the fixed key once would have its cookies readable by
+  // anything that can read the profile: it isn't keyed, so it doesn't start.
+  if (opts.osKeys && fixedKeyCookies() > 0) {
+    throw new Refusal('This browser\'s profile has cookies kept under Chromium\'s fixed key rather than your keyring, so it won\'t start. Clear the project\'s browser to start again.');
+  }
+  quietPrefs();
+  loadTypedSites();
   let ctx;
   try {
     ctx = await chromium.launchPersistentContext(opts.profile, {
@@ -1780,6 +1788,7 @@ function watch(page) {
   // page a step is reading. Page.frameNavigated is the cross-document one.
   cdpFor(page).then((c) => {
     c.on('Page.frameNavigated', (e) => {
+      if (e && e.frame) noteOrigin(e.frame.url);
       if (e && e.frame && !e.frame.parentId) navs.set(page, navCount(page) + 1);
     });
     return c.send('Page.enable').then(() => navOK.add(page));
@@ -2491,9 +2500,46 @@ function siteOf(raw) {
 }
 
 function noteSites(urls) {
+  let more = false;
   for (const u of urls) {
     const site = siteOf(u);
-    if (site) typedSites.add(site);
+    if (site && !typedSites.has(site)) {
+      typedSites.add(site);
+      more = true;
+    }
+  }
+  if (more) saveTypedSites();
+}
+
+// The sites, but never what was typed, outlive this process: they are kept in the
+// profile, so a picture of a page on one stays refused after the browser stops idle or
+// the daemon restarts. What was typed lives in memory only, as writing it down would
+// keep a password; the help says so. A profile that keeps no sign-ins is emptied at
+// each launch, and these go with it.
+const TYPED_SITES = 'omni-typed-sites.json';
+const TYPED_SITES_MAX = 4096;
+
+function loadTypedSites() {
+  let list;
+  try {
+    list = JSON.parse(fs.readFileSync(path.join(opts.profile, TYPED_SITES), 'utf8'));
+  } catch {
+    return;
+  }
+  if (!Array.isArray(list)) return;
+  for (const s of list.slice(0, TYPED_SITES_MAX)) {
+    if (typeof s === 'string' && /^[a-z0-9.:[\]-]{1,253}$/.test(s)) typedSites.add(s);
+  }
+}
+
+function saveTypedSites() {
+  try {
+    const file = path.join(opts.profile, TYPED_SITES);
+    const tmp = `${file}.${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify([...typedSites].slice(-TYPED_SITES_MAX)), { mode: 0o600 });
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    process.stderr.write(`omni.browser: keeping the sites typed on: ${firstLine(e)}\n`);
   }
 }
 
@@ -3473,11 +3519,16 @@ async function pane(args, lease) {
         heard(Array.isArray(args.events) ? args.events.slice(0, MAX_EVENTS) : []);
         await input(Array.isArray(args.events) ? args.events : []);
         return json({ ok: true });
-      case 'signins':
-        // What the profile is signed in to, by cookie domain: never a cookie's name or
-        // value. The daemon groups them into sites.
+      case 'signins': {
+        // What the profile is signed in to, by cookie domain and by the origins that
+        // keep storage: never a cookie's name or value, nor what is stored. The daemon
+        // groups them into sites.
         await browser();
-        return json({ cookies: (await state.ctx.cookies()).map((c) => ({ domain: c.domain, expires: c.expires })), osKeys: opts.osKeys });
+        const cookies = (await state.ctx.cookies()).map((c) => ({ domain: c.domain, expires: c.expires }));
+        const storage = [...storedOrigins()].map(([origin, kinds]) => ({ origin, kinds: [...kinds].sort() }));
+        const fixedKey = opts.osKeys ? fixedKeyCookies() : 0;
+        return json({ cookies, storage, osKeys: opts.osKeys && fixedKey === 0, fixedKey });
+      }
       case 'signout':
         await browser();
         return json(await signOut(String(args.site || '')));
@@ -3508,34 +3559,417 @@ async function pane(args, lease) {
 // address, in lower case.
 const SITE = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
 
+// underSite is a test of a host: the site itself, or any name under it.
+function underSite(site) {
+  const esc = site.replace(/\./g, '\\.');
+  return new RegExp(`^\\.?([^.]+\\.)*${esc}$`);
+}
+
+// STORES is every kind of storage a sign-out clears for an origin: all but cookies,
+// which go by domain.
+const STORES = 'local_storage,indexeddb,cache_storage,service_workers,websql,file_systems,shared_storage,storage_buckets';
+
 // signOut forgets a site in this profile: its cookies, for it and every name under it,
-// and what its open pages and its usual addresses keep in storage. Other sites stay.
+// and the storage of every origin under it that the profile keeps, that a frame was at
+// while this process ran, or that is open now. Other sites stay. The HTTP cache can't
+// be cleared by site, and may hold a signed-in page, so all of it goes.
 async function signOut(site) {
   if (!SITE.test(site)) refuse('That isn\'t a site omni can sign out of.');
-  const esc = site.replace(/\./g, '\\.');
-  const under = new RegExp(`^\\.?([^.]+\\.)*${esc}$`);
+  const under = underSite(site);
+  const ours = (origin) => {
+    try {
+      return under.test(new URL(origin).hostname);
+    } catch {
+      return false;
+    }
+  };
   const before = (await state.ctx.cookies()).filter((c) => under.test(c.domain)).length;
   await state.ctx.clearCookies({ domain: under });
-  const origins = new Set();
+  const stored = [...storedOrigins().keys()].filter(ours);
+  const origins = new Set(stored);
   for (const scheme of ['https', 'http']) for (const host of [site, `www.${site}`]) origins.add(`${scheme}://${host}`);
+  for (const o of visited) if (ours(o)) origins.add(o);
   const open = state.ctx.pages().filter((x) => !x.isClosed());
   for (const pg of open) {
-    try {
-      const u = new URL(pg.url());
-      if (under.test(u.hostname)) origins.add(u.origin);
-    } catch {
-      // Not an address with an origin.
-    }
+    const o = originOf(pg.url());
+    if (o && ours(o)) origins.add(o);
   }
-  const pg = open[0] || state.page;
-  if (pg) {
-    const cdp = await cdpFor(pg).catch(() => null);
-    for (const origin of origins) {
-      if (cdp) await cdp.send('Storage.clearDataForOrigin', { origin, storageTypes: 'local_storage,indexeddb,cache_storage,service_workers,websql,file_systems,shared_storage' }).catch(() => {});
-    }
-  }
+  const cdp = await storageSession(open);
+  for (const origin of origins) await cdp.send('Storage.clearDataForOrigin', { origin, storageTypes: STORES }).catch(() => {});
+  await cdp.send('Network.clearBrowserCache').catch(() => {});
+  // Chrome has written a clear to disk by the time it answers, so the profile says
+  // what is left.
+  const storageLeft = [...storedOrigins().keys()].filter(ours).length;
   const left = (await state.ctx.cookies()).filter((c) => under.test(c.domain)).length;
-  return { site, removed: before - left, left };
+  return { site, removed: before - left, left, storage: stored.length, storageLeft };
+}
+
+// storageSession is a page's DevTools session, which the Storage domain answers on for
+// any origin: an open page's, or a tab opened for it when there is none.
+async function storageSession(open) {
+  const pg = open[0] || state.page || (await ownPage(state.ctx));
+  return cdpFor(pg);
+}
+
+// ------------------------------------------------- what the profile stores --
+//
+// A sign-in is often more than a cookie: many sites keep their session token in
+// localStorage or IndexedDB, and Cache Storage can hold signed-in pages. Chrome has no
+// call that lists the origins that keep something, so the profile is read on disk:
+// localStorage's leveldb (a META:<origin> key for each origin with any), IndexedDB's
+// folders, which are named by origin, Cache Storage's index files, the File System
+// API's origin list, and the storage buckets the quota database names. Nothing is
+// read but which origins keep something: never a key or a value. Chrome has written a
+// clear to disk before its call returns, so the same read checks a sign-out.
+//
+// What a page put in localStorage in the last few seconds may not be on disk yet, as
+// Chrome writes it in batches. The origins a frame was at while this process ran are
+// kept in memory, so a sign-out clears those too.
+
+// visited are the origins a frame was at while this process ran.
+const visited = new Set();
+const VISITED_MAX = 4096;
+
+function noteOrigin(raw) {
+  const o = originOf(raw);
+  if (!o || visited.has(o)) return;
+  if (visited.size >= VISITED_MAX) visited.delete(visited.values().next().value);
+  visited.add(o);
+}
+
+// storedOrigins is each origin the profile keeps storage for, with the kinds it keeps.
+function storedOrigins() {
+  const dir = path.join(opts.profile, 'Default');
+  const out = new Map();
+  const add = (raw, kind) => {
+    const o = originOf(raw);
+    if (!o) return;
+    if (!out.has(o)) out.set(o, new Set());
+    out.get(o).add(kind);
+  };
+  for (const k of leveldbKeys(path.join(dir, 'Local Storage', 'leveldb'))) {
+    if (k.startsWith('META:')) add(k.slice(5), 'localStorage');
+  }
+  // <scheme>_<host>_<port>.indexeddb.leveldb, where port 0 is the scheme's own.
+  for (const name of entriesOf(path.join(dir, 'IndexedDB'))) {
+    const m = /^(https?)_(.+)_(\d+)\.indexeddb\.(leveldb|blob)$/.exec(name);
+    if (m) add(`${m[1]}://${m[2]}${m[3] === '0' ? '' : `:${m[3]}`}`, 'indexedDB');
+  }
+  const caches = path.join(dir, 'Service Worker', 'CacheStorage');
+  for (const name of entriesOf(caches)) {
+    const key = storageKeyIn(path.join(caches, name, 'index.txt'));
+    if (key) add(key, 'cacheStorage');
+  }
+  for (const k of leveldbKeys(path.join(dir, 'File System', 'Origins'))) {
+    if (k.startsWith('ORIGIN:')) add(k.slice(7), 'fileSystem');
+  }
+  // A bucket's folder is its number, under which each kind has a folder of its own.
+  const buckets = entriesOf(path.join(dir, 'WebStorage')).filter((n) => /^\d+$/.test(n));
+  if (buckets.length) {
+    const keys = bucketKeys(path.join(dir, 'WebStorage', 'QuotaManager'));
+    for (const id of buckets) {
+      const key = keys.get(id);
+      if (!key) continue;
+      for (const kind of entriesOf(path.join(dir, 'WebStorage', id))) {
+        add(key, { IndexedDB: 'indexedDB', CacheStorage: 'cacheStorage' }[kind] || 'fileSystem');
+      }
+    }
+  }
+  return out;
+}
+
+function entriesOf(dir) {
+  try {
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
+// storageKeyIn is the storage key a Cache Storage index names, as an origin.
+function storageKeyIn(file) {
+  try {
+    const m = /https?:\/\/[^/\x00-\x20\x7f-\xff]+/.exec(fs.readFileSync(file).toString('latin1'));
+    return m ? m[0] : '';
+  } catch {
+    return '';
+  }
+}
+
+// bucketKeys is each storage bucket's key, by its number, from the quota database.
+function bucketKeys(file) {
+  const out = new Map();
+  const db = openSQLite(file);
+  if (!db) return out;
+  try {
+    for (const r of db.prepare('SELECT CAST(id AS TEXT) AS id, storage_key AS key FROM buckets').all()) out.set(r.id, String(r.key));
+  } catch {
+    // An older or newer layout: its buckets go unlisted, and a sign-out still clears
+    // every origin it knows of.
+  } finally {
+    db.close();
+  }
+  return out;
+}
+
+// openSQLite opens one of Chrome's databases to read while Chrome may have it open.
+// Chrome locks them for itself, so it is opened as immutable: a read that meets a
+// write in progress fails, and says nothing.
+function openSQLite(file) {
+  if (!fs.existsSync(file)) return null;
+  let sqlite;
+  const warn = process.emitWarning;
+  // node:sqlite says once that it is experimental; that isn't the daemon's to log.
+  process.emitWarning = (w, ...rest) => {
+    if (rest[0] === 'ExperimentalWarning' || (rest[0] && rest[0].type === 'ExperimentalWarning')) return;
+    warn.call(process, w, ...rest);
+  };
+  try {
+    sqlite = require('node:sqlite');
+  } catch {
+    return null;
+  } finally {
+    process.emitWarning = warn;
+  }
+  try {
+    const uri = `file:${file.split(path.sep).map(encodeURIComponent).join('/')}?immutable=1`;
+    return new sqlite.DatabaseSync(uri, { readOnly: true });
+  } catch {
+    return null;
+  }
+}
+
+// leveldbKeys is every key a leveldb folder holds now: from its tables and its logs,
+// the newest record of each key, without the ones it deleted. Values aren't kept. A
+// file that can't be read is passed over.
+function leveldbKeys(dir) {
+  const newest = new Map();
+  const put = (key, seq, live) => {
+    const k = key.toString('latin1');
+    const had = newest.get(k);
+    if (!had || had.seq < seq) newest.set(k, { seq, live });
+  };
+  for (const name of entriesOf(dir)) {
+    try {
+      if (/\.(ldb|sst)$/.test(name)) ldbTable(fs.readFileSync(path.join(dir, name)), put);
+      else if (/\.log$/.test(name)) ldbLog(fs.readFileSync(path.join(dir, name)), put);
+    } catch {
+      // Being written, or not leveldb's.
+    }
+  }
+  return [...newest].filter(([, v]) => v.live).map(([k]) => k);
+}
+
+function varint(b, i) {
+  let v = 0;
+  for (let shift = 0; shift < 64; shift += 7) {
+    if (i >= b.length) throw new Error('varint past the end');
+    const x = b[i++];
+    v += (x & 0x7f) * 2 ** shift;
+    if (x < 0x80) return [v, i];
+  }
+  throw new Error('varint too long');
+}
+
+// unsnappy decompresses a Snappy block, which is how leveldb compresses its tables.
+function unsnappy(b) {
+  let [n, i] = varint(b, 0);
+  if (n > 64 << 20) throw new Error('snappy block too large');
+  const out = Buffer.alloc(n);
+  let o = 0;
+  while (i < b.length) {
+    const t = b[i++];
+    let len;
+    let off;
+    if ((t & 3) === 0) {
+      len = t >> 2;
+      if (len >= 60) {
+        const k = len - 59;
+        len = b.readUIntLE(i, k);
+        i += k;
+      }
+      len++;
+      if (o + len > n || i + len > b.length) throw new Error('snappy literal past the end');
+      b.copy(out, o, i, i + len);
+      i += len;
+      o += len;
+      continue;
+    }
+    if ((t & 3) === 1) {
+      len = ((t >> 2) & 7) + 4;
+      off = ((t >> 5) << 8) | b[i++];
+    } else if ((t & 3) === 2) {
+      len = (t >> 2) + 1;
+      off = b.readUInt16LE(i);
+      i += 2;
+    } else {
+      len = (t >> 2) + 1;
+      off = b.readUInt32LE(i);
+      i += 4;
+    }
+    if (!off || off > o || o + len > n) throw new Error('snappy copy out of range');
+    for (let k = 0; k < len; k++, o++) out[o] = out[o - off];
+  }
+  if (o !== n) throw new Error('snappy length');
+  return out;
+}
+
+// ldbBlock is a table's block at a handle, decompressed. Its trailer's first byte says
+// how it was compressed: 0 not at all, 1 Snappy.
+function ldbBlock(f, off, size) {
+  if (off + size + 5 > f.length) throw new Error('block past the end');
+  const raw = f.subarray(off, off + size);
+  if (f[off + size] === 0) return raw;
+  if (f[off + size] === 1) return unsnappy(raw);
+  throw new Error('unknown compression');
+}
+
+// ldbEntries calls each with every key and value in a block. Keys share a prefix with
+// the one before them.
+function ldbEntries(b, each) {
+  const restarts = b.readUInt32LE(b.length - 4);
+  const end = b.length - 4 - 4 * restarts;
+  let i = 0;
+  let key = Buffer.alloc(0);
+  while (i < end) {
+    let shared;
+    let unshared;
+    let vlen;
+    [shared, i] = varint(b, i);
+    [unshared, i] = varint(b, i);
+    [vlen, i] = varint(b, i);
+    key = Buffer.concat([key.subarray(0, shared), b.subarray(i, i + unshared)]);
+    i += unshared;
+    each(key, b.subarray(i, i + vlen));
+    i += vlen;
+  }
+}
+
+// ldbTable reads a table: the footer points at its index block, whose values point at
+// its data blocks. A key there ends in 8 bytes: its sequence number and whether it is a
+// value (1) or a deletion (0).
+function ldbTable(f, put) {
+  if (f.length < 48) throw new Error('not a table');
+  const foot = f.subarray(f.length - 48);
+  let j = varint(foot, varint(foot, 0)[1])[1];
+  let at;
+  let size;
+  [at, j] = varint(foot, j);
+  [size] = varint(foot, j);
+  ldbEntries(ldbBlock(f, at, size), (_, handle) => {
+    const [off, k] = varint(handle, 0);
+    const [len] = varint(handle, k);
+    ldbEntries(ldbBlock(f, off, len), (ik) => {
+      if (ik.length < 8) return;
+      const tag = ik.readUInt32LE(ik.length - 8) + ik.readUInt32LE(ik.length - 4) * 2 ** 32;
+      put(ik.subarray(0, ik.length - 8), Math.floor(tag / 256), tag % 256 === 1);
+    });
+  });
+}
+
+// ldbLog reads a log: 32 KiB blocks of records, each a whole write batch or a piece of
+// one, and a batch's records are puts (1) and deletions (0) numbered from its sequence.
+function ldbLog(f, put) {
+  let parts = [];
+  for (let start = 0; start < f.length; start += 32768) {
+    const end = Math.min(start + 32768, f.length);
+    let i = start;
+    while (i + 7 <= end) {
+      const len = f.readUInt16LE(i + 4);
+      const type = f[i + 6];
+      if (type === 0 && len === 0) break;
+      const data = f.subarray(i + 7, Math.min(i + 7 + len, end));
+      i += 7 + len;
+      if (type === 1) ldbBatch(data, put);
+      else if (type === 2) parts = [data];
+      else if (type === 3) parts.push(data);
+      else if (type === 4) {
+        parts.push(data);
+        ldbBatch(Buffer.concat(parts), put);
+        parts = [];
+      }
+    }
+  }
+}
+
+function ldbBatch(b, put) {
+  if (b.length < 12) return;
+  let seq = b.readUInt32LE(0) + b.readUInt32LE(4) * 2 ** 32;
+  const n = b.readUInt32LE(8);
+  let i = 12;
+  for (let k = 0; k < n && i < b.length; k++, seq++) {
+    const type = b[i++];
+    let len;
+    [len, i] = varint(b, i);
+    const key = b.subarray(i, i + len);
+    i += len;
+    if (type === 1) {
+      [len, i] = varint(b, i);
+      i += len;
+    }
+    put(key, seq, type === 1);
+  }
+}
+
+// ------------------------------------------------- what Chrome keeps itself --
+//
+// Chrome's password manager and autofill would keep what a person types in the profile,
+// to offer it again: a password, an address, a card. Playwright's defaults leave both
+// on (chrome://prefs-internals shows them true), and neither has a switch, so each
+// launch turns them off in the profile's preferences first, which Chrome takes as the
+// user's choice. omni keeps a sign-in as the site's own cookies and storage, which
+// a person can list and remove site by site, and nothing else.
+const QUIET_PREFS = {
+  credentials_enable_service: false,
+  credentials_enable_autosignin: false,
+  'profile.password_manager_leak_detection': false,
+  'autofill.profile_enabled': false,
+  'autofill.credit_card_enabled': false,
+};
+
+function quietPrefs() {
+  const dir = path.join(opts.profile, 'Default');
+  const file = path.join(dir, 'Preferences');
+  let prefs = {};
+  try {
+    prefs = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    // None yet, or Chrome's own is unreadable: it starts from these.
+  }
+  if (!prefs || typeof prefs !== 'object' || Array.isArray(prefs)) prefs = {};
+  for (const [name, value] of Object.entries(QUIET_PREFS)) {
+    const keys = name.split('.');
+    let at = prefs;
+    for (const k of keys.slice(0, -1)) {
+      if (!at[k] || typeof at[k] !== 'object' || Array.isArray(at[k])) at[k] = {};
+      at = at[k];
+    }
+    at[keys[keys.length - 1]] = value;
+  }
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const tmp = `${file}.omni-${process.pid}`;
+  fs.writeFileSync(tmp, JSON.stringify(prefs), { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
+// fixedKeyCookies is how many of the profile's cookies are kept under Chromium's fixed
+// key, on Linux: their values start v10, where a keyring's start v11. With --os-keys
+// there should be none, so any is a Chrome that fell back.
+function fixedKeyCookies() {
+  if (process.platform !== 'linux') return 0;
+  let n = 0;
+  for (const file of [path.join(opts.profile, 'Default', 'Network', 'Cookies'), path.join(opts.profile, 'Default', 'Cookies')]) {
+    const db = openSQLite(file);
+    if (!db) continue;
+    try {
+      n += Number(db.prepare("SELECT count(*) AS n FROM cookies WHERE substr(encrypted_value, 1, 3) = CAST('v10' AS BLOB)").get().n);
+    } catch {
+      // Not a cookie store this can read.
+    } finally {
+      db.close();
+    }
+  }
+  return n;
 }
 
 // stopAll is a person's stop (BR-14). Every plan is forgotten, so no step judged

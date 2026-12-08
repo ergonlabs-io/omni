@@ -31,6 +31,8 @@ type fakeBrowsers struct {
 	views   int
 	// cookies is what the profile holds, as the server lists it.
 	cookies string
+	// signedOut is the server's answer to a sign-out, when not the usual one.
+	signedOut string
 	// noSignIns is why the browser keeps no sign-ins, or nil for one that keeps them,
 	// as omni's does at the signed-in level.
 	noSignIns error
@@ -95,6 +97,9 @@ func (v *fakeView) Do(_ context.Context, args map[string]any) (json.RawMessage, 
 		f.running = true
 		return json.RawMessage(f.cookies), nil
 	case "signout":
+		if f.signedOut != "" {
+			return json.RawMessage(f.signedOut), nil
+		}
 		return json.RawMessage(`{"removed":2,"left":0}`), nil
 	}
 	return json.RawMessage(`{}`), nil

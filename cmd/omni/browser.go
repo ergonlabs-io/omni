@@ -40,15 +40,26 @@ here, or run omni browser done from any terminal. The browser goes back to the
 agent only when you say so: closing this terminal leaves it with you.
 
 Afterwards, what you typed stays hidden from the agent: in a field, in the page's
-text, in a picture of it and in an address.
+text, in a picture of it and in an address. omni keeps what you typed in memory
+only, never on disk, so this lasts while the browser runs. The browser stops
+after 10 minutes with nobody using it, and when omni's daemon restarts. After
+that, a page that shows what you typed, such as "signed in as" your name, shows
+it to the agent too. Pictures of the sites you typed on stay refused.
+
+The browser doesn't offer to save passwords, addresses or cards: Chrome's
+password manager and autofill are off.
 
 done hands the browser back to the agent.
 
-signins lists the sites the browser keeps sign-ins and other cookies for, and how
-they are kept on disk. It never shows a cookie itself.
+signins lists the sites the browser keeps cookies or storage for (localStorage,
+IndexedDB, Cache Storage), where sites keep their sign-ins, and how they are kept
+on disk. Cookies are encrypted with a key your computer holds; storage isn't. It
+never shows a cookie or what is stored.
 
-signout removes one site's cookies and storage from the browser, such as
-example.com, and every name under it. Every other site stays signed in.
+signout removes one site's cookies and storage from the browser, for the site,
+such as example.com, and every name under it, such as login.example.com. Every
+other site stays signed in. The browser's cache of pages goes too, for every
+site, as it can't be cleared one site at a time.
 `
 
 // browserCaller is the daemon, as the browser commands use it.
@@ -270,19 +281,27 @@ func browserSignIns(ctx context.Context, d browserCaller, ref api.BrowserRef, as
 	return nil
 }
 
-// printSignIns lists sites, which are the daemon's own grouping of cookie domains.
+// printSignIns lists sites, which are the daemon's own grouping of cookie domains and
+// of the origins that keep storage.
 func printSignIns(out io.Writer, got api.BrowserSignIns, loc *time.Location) {
 	if len(got.Sites) == 0 {
 		fmt.Fprintln(out, "The browser keeps nothing for any site.")
 	} else {
 		w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, "SITE\tCOOKIES\tKEPT UNTIL")
+		fmt.Fprintln(w, "SITE\tCOOKIES\tKEPT UNTIL\tSTORAGE")
 		for _, s := range got.Sites {
 			until := "the browser closes"
-			if s.Until > 0 {
+			switch {
+			case s.Until > 0:
 				until = time.Unix(s.Until, 0).In(loc).Format("2006-01-02")
+			case s.Cookies == 0:
+				until = "-"
 			}
-			fmt.Fprintf(w, "%s\t%d\t%s\n", s.Site, s.Cookies, until)
+			storage := "-"
+			if len(s.Storage) > 0 {
+				storage = strings.Join(s.Storage, ", ")
+			}
+			fmt.Fprintf(w, "%s\t%d\t%s\t%s\n", s.Site, s.Cookies, until, storage)
 		}
 		w.Flush()
 	}
@@ -294,13 +313,21 @@ func browserSignOut(ctx context.Context, d browserCaller, ref api.BrowserRef, si
 	if err := d.call(ctx, "browser.signOut", api.BrowserSignOutParams{SessionID: ref.SessionID, ProjectID: ref.ProjectID, Site: site}, &got); err != nil {
 		return err
 	}
-	switch got.Removed {
-	case 0:
+	if got.Removed == 0 && got.Storage == 0 {
 		fmt.Fprintf(out, "The browser kept nothing for %s.\n", got.Site)
+		return nil
+	}
+	cookies := fmt.Sprintf("%d cookies", got.Removed)
+	if got.Removed == 1 {
+		cookies = "1 cookie"
+	}
+	switch got.Storage {
+	case 0:
+		fmt.Fprintf(out, "Signed out of %s: %s removed. It kept nothing in storage.\n", got.Site, cookies)
 	case 1:
-		fmt.Fprintf(out, "Signed out of %s: 1 cookie removed, with its storage.\n", got.Site)
+		fmt.Fprintf(out, "Signed out of %s: %s removed, and what 1 of its origins kept in storage.\n", got.Site, cookies)
 	default:
-		fmt.Fprintf(out, "Signed out of %s: %d cookies removed, with its storage.\n", got.Site, got.Removed)
+		fmt.Fprintf(out, "Signed out of %s: %s removed, and what %d of its origins kept in storage.\n", got.Site, cookies, got.Storage)
 	}
 	return nil
 }
