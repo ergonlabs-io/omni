@@ -612,6 +612,8 @@ and settings still decide everything the gate lets through.
   `LS` and `NotebookRead`, and Codex's `view_image`. Where a link leads is what counts,
   and the toolchains' and package managers' caches count as the project's. A file
   under `~/.claude`, such as a plan Claude Code wrote there, is outside too.
+- Claude Code's `LSP` tool goes on like the other readers, but what it reads never
+  taints the session, even a file outside its folders.
 - A command that asks to leave the agent's sandbox taints the session, as it could
   reach the network: Claude Code's `dangerouslyDisableSandbox`, and Codex's
   `sandbox_permissions`.

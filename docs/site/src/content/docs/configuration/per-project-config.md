@@ -2,7 +2,7 @@
 title: Per-project config
 summary: What ./.omni.conf may set, why the allowlist is short, and why omni
   never reads config from parent directories.
-last_updated: 2026-12-07
+last_updated: 2026-12-08
 related:
   - ../configuration/configuration-file/
   - ../configuration/environment-variables/
@@ -152,9 +152,8 @@ omni config show           # each effective value, and the layer that set it
 `config show` labels a value that came from this layer with the file and
 line, so a surprising setting resolves in one command.
 
-## A project may rename, but not reroute
+## A repository can't rename or reroute
 
-A repo's file can do neither: a `[[route]]` rule here is ignored with a warning,
-whether it renames a model or names a backend. A project file cannot declare a
+A `[[route]]` rule in a repo's file is ignored with a warning, whether it renames a model or names a backend. A project file cannot declare a
 `[backends.*]` table either. To route one project's sessions, use your
 [project settings](../project-settings/).

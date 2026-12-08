@@ -14,7 +14,7 @@ export default defineConfig({
 	integrations: [
 		starlight({
 			title: 'omni',
-			description: 'Run any coding agent CLI through a controlled interception proxy.',
+			description: 'Run coding agents on your own machine, and see what they do.',
 			// Overrides Starlight's theme tokens only (accent, greys, fonts) so
 			// these docs match ergonlabs.io, which serves them.
 			customCss: ['./src/styles/custom.css'],

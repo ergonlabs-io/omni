@@ -345,10 +345,10 @@ sessions under the provider `omni_chatgpt` rather than `openai`. If `upstream` i
 also set, the login goes there instead, and omni warns at launch and in
 `omni config check` unless it is still `chatgpt.com`.
 
-Two things a project-local `./.omni.conf` deliberately cannot do: declare a
-backend, or write a rule naming one. Renaming a model is a local preference;
-choosing who receives your prompts and bills you for them is not a decision a
-repository you cloned gets to make.
+A project-local `./.omni.conf` may set only `read_only` and `policy`, which take
+access away. It can't set `mode`, write a routing rule or declare a backend:
+what is recorded, and who receives your prompts and bills you for them, are not
+decisions a repository you cloned gets to make.
 
 One thing is fatal rather than advisory: a credential-shaped value anywhere
 in a config file. The proxy's loopback-only bind is not a config key at all —
@@ -358,7 +358,7 @@ it is simply what omni does.
 
 Some of the source is not part of this release: working across machines (device
 pairing, peers and the `omni-relay` server), recorded browser skills, `omni eval`
-and `omni route`, the benchmark tools, and the local OCR model. These commands
+(including `omni eval route`), the benchmark tools, and the local OCR model. These commands
 are left out of `omni --help` and run only with `OMNI_EXPERIMENTAL=1`. They may
 change or be removed, and the pairing protocol has had no outside review.
 
