@@ -17,7 +17,8 @@ func TestMain(m *testing.M) {
 		os.Exit(fakeagent.Main())
 	}
 	// Nothing here reads the person's own Claude Code settings, or the machine's.
-	claudeUserDir = func(map[string]string) string { return "" }
+	// Only a directory a test names with CLAUDE_CONFIG_DIR is read.
+	claudeUserDir = func(env map[string]string) string { return env["CLAUDE_CONFIG_DIR"] }
 	claudeUserState = func(map[string]string) string { return "" }
 	claudeManagedSettings, claudeManagedDirs, claudeManagedPlists = nil, nil, nil
 	os.Exit(m.Run())

@@ -106,11 +106,19 @@ var (
 	}
 )
 
-func claudeUserSettings(env map[string]string) string {
-	if dir := claudeUserDir(env); dir != "" {
-		return filepath.Join(dir, "settings.json")
+// claudeSettingsFiles is every settings file Claude Code reads for this launch besides
+// omni's own --settings: managed settings, the user's, and each project folder's
+// (claudeProjectDirs). Everything omni reads of Claude Code's settings starts here, so
+// a new place is added once.
+func claudeSettingsFiles(r Reach) []string {
+	files := claudeManagedFiles()
+	if dir := claudeUserDir(r.Env); dir != "" {
+		files = append(files, filepath.Join(dir, "settings.json"), filepath.Join(dir, "settings.local.json"))
 	}
-	return ""
+	for _, d := range claudeProjectDirs(r) {
+		files = append(files, filepath.Join(d, ".claude", "settings.json"), filepath.Join(d, ".claude", "settings.local.json"))
+	}
+	return files
 }
 
 // claudeRisky is what in a .claude directory says what runs outside Claude Code's
@@ -429,6 +437,19 @@ func (o jsonObject) strs(key string) []string {
 	return s
 }
 
+// decode reads key into v, and says whether it is there and not null. A value of the
+// wrong type is an error, as Claude Code wouldn't take it either.
+func (o jsonObject) decode(key string, v any) (bool, error) {
+	raw, ok := o[key]
+	if !ok || strings.TrimSpace(string(raw)) == "null" {
+		return false, nil
+	}
+	if err := json.Unmarshal(raw, v); err != nil {
+		return true, fmt.Errorf("%s: %w", key, err)
+	}
+	return true, nil
+}
+
 func (o jsonObject) boolean(key string) *bool {
 	var b *bool
 	if raw, ok := o[key]; ok {
@@ -530,10 +551,7 @@ func runsOutside(o jsonObject) []string {
 // in a folder it may write, and nothing keeps the person or another program from any.
 func claudeSandboxHoles(r Reach) string {
 	dirs := claudeProjectDirs(r)
-	files := append(claudeManagedFiles(), claudeUserSettings(r.Env))
-	for _, d := range dirs {
-		files = append(files, filepath.Join(d, ".claude", "settings.json"), filepath.Join(d, ".claude", "settings.local.json"))
-	}
+	files := claudeSettingsFiles(r)
 	// The denied paths in both spellings, as a link a rule goes through resolves to one.
 	deny := slices.Clone(r.Deny)
 	for _, d := range r.Deny {

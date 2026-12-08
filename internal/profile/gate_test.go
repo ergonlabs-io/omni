@@ -20,9 +20,10 @@ func gateSpec(args ...string) GateSpec {
 func noManaged(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	old := claudeManaged
-	claudeManaged = []string{dir}
-	t.Cleanup(func() { claudeManaged = old })
+	wasFiles, wasDirs := claudeManagedSettings, claudeManagedDirs
+	claudeManagedSettings = []string{filepath.Join(dir, "managed-settings.json")}
+	claudeManagedDirs = []string{filepath.Join(dir, "managed-settings.d")}
+	t.Cleanup(func() { claudeManagedSettings, claudeManagedDirs = wasFiles, wasDirs })
 	return dir
 }
 
@@ -143,5 +144,41 @@ func TestJoinSettingsKeepsOneFlag(t *testing.T) {
 	}
 	if _, err := JoinSettings([]string{"--settings=nope"}); err == nil {
 		t.Fatal("omni's own settings have to be JSON")
+	}
+}
+
+// Claude Code reads managed settings by exact key, and the last of two same keys wins.
+func TestClaudeGateReadsManagedSettingsByExactKey(t *testing.T) {
+	for name, body := range map[string]string{
+		"hooks off":    `{"disableAllHooks":true,"DisableAllHooks":false}`,
+		"managed only": `{"allowManagedHooksOnly":true,"AllowManagedHooksOnly":false}`,
+		"allowlist":    `{"allowedHttpHookUrls":["https://hooks.example.com/*"],"AllowedHttpHookUrls":null}`,
+		"last wins":    `{"disableAllHooks":false,"disableAllHooks":true}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := noManaged(t)
+			if err := os.WriteFile(filepath.Join(dir, "managed-settings.json"), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := claudeGate(gateSpec()); err == nil {
+				t.Fatal("let through")
+			}
+		})
+	}
+	dir := noManaged(t)
+	if err := os.WriteFile(filepath.Join(dir, "managed-settings.json"), []byte(`{"DisableAllHooks":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := claudeGate(gateSpec()); err != nil {
+		t.Fatalf("a key Claude Code doesn't read: %v", err)
+	}
+}
+
+func TestClaudeGateDoesntWaitOnAPipe(t *testing.T) {
+	dir := noManaged(t)
+	fifo := filepath.Join(dir, "managed-settings.d", "50.json")
+	mkfifo(t, fifo)
+	if err := returns(t, fifo, func() error { _, err := claudeGate(gateSpec()); return err }); err == nil {
+		t.Fatal("a pipe in a managed settings file's place was let through")
 	}
 }

@@ -2,10 +2,7 @@ package profile
 
 import (
 	"encoding/json"
-	"errors"
-	"io/fs"
-	"os"
-	"path/filepath"
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -54,43 +51,16 @@ func claudeSafe(spec SafeSpec) ([]string, error) {
 	return []string{"--settings=" + string(data)}, nil
 }
 
-// claudeConfigBypass refuses settings files that make bypass the default mode. A file
-// that can't be read refuses too: omni can't say what it holds.
+// claudeConfigBypass refuses settings files that make bypass the default mode: every one
+// Claude Code reads for this launch, read as it reads them. A file that can't be read
+// refuses too: omni can't say what it holds.
 func claudeConfigBypass(spec SafeSpec) error {
-	dir := spec.Env["CLAUDE_CONFIG_DIR"]
-	if dir == "" {
-		dir = os.Getenv("CLAUDE_CONFIG_DIR")
-	}
-	if dir == "" {
-		if home, err := os.UserHomeDir(); err == nil {
-			dir = filepath.Join(home, ".claude")
-		}
-	}
-	var files []string
-	if dir != "" {
-		files = append(files, filepath.Join(dir, "settings.json"), filepath.Join(dir, "settings.local.json"))
-	}
-	if spec.Dir != "" {
-		files = append(files, filepath.Join(spec.Dir, ".claude", "settings.json"), filepath.Join(spec.Dir, ".claude", "settings.local.json"))
-	}
-	for _, file := range files {
-		data, err := os.ReadFile(file)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		unreadable := refuseSafe("omni couldn't read " + file + " to see whether it skips Claude Code's permission checks")
+	for _, file := range claudeSettingsFiles(Reach{Args: spec.Args, Env: spec.Env, Dir: spec.Dir}) {
+		o, there, err := readJSONObject(file, maxSettingsFile)
 		if err != nil {
-			return unreadable
+			return refuseSafe(fmt.Sprintf("omni couldn't read %s (%v) to see whether it skips Claude Code's permission checks", file, err))
 		}
-		var m struct {
-			Permissions struct {
-				DefaultMode string `json:"defaultMode"`
-			} `json:"permissions"`
-		}
-		if err := json.Unmarshal(data, &m); err != nil {
-			return unreadable
-		}
-		if m.Permissions.DefaultMode == "bypassPermissions" {
+		if there && o.obj("permissions").str("defaultMode") == "bypassPermissions" {
 			return refuseSafe(file + " makes bypassPermissions Claude Code's default mode")
 		}
 	}

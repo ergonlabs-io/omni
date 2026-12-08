@@ -2,33 +2,13 @@ package profile
 
 import (
 	"encoding/json"
-	"errors"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
-	"sort"
 	"strings"
 )
 
 // claudeHookTimeout is the hook's timeout in seconds. The gate answers well before.
 const claudeHookTimeout = 3600
-
-// claudeManaged lists where Claude Code reads managed settings, which beat anything a
-// launch can say. A variable so that a test can point it at a fake.
-var claudeManaged = claudeManagedPaths()
-
-func claudeManagedPaths() []string {
-	switch runtime.GOOS {
-	case "darwin":
-		return []string{"/Library/Application Support/ClaudeCode"}
-	case "linux":
-		return []string{"/etc/claude-code"}
-	}
-	return nil
-}
 
 // claudeGate injects an http PreToolUse hook that matches every tool, with
 // --settings, which writes no file and sits above the person's and the project's
@@ -76,35 +56,32 @@ func claudeGate(spec GateSpec) (GateLaunch, error) {
 // the bridge is refused rather than the policy overridden. A file that can't be read
 // refuses too.
 func claudeManagedAllows(url string) error {
-	for _, dir := range claudeManaged {
-		files := []string{filepath.Join(dir, "managed-settings.json")}
-		drop, _ := filepath.Glob(filepath.Join(dir, "managed-settings.d", "*.json"))
-		sort.Strings(drop)
-		files = append(files, drop...)
-		for _, file := range files {
-			data, err := os.ReadFile(file)
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
-			if err != nil {
-				return refuse("omni couldn't read Claude Code's managed settings in %s: %v", file, err)
-			}
-			var m struct {
-				DisableAllHooks       *bool     `json:"disableAllHooks"`
-				AllowManagedHooksOnly *bool     `json:"allowManagedHooksOnly"`
-				AllowedHTTPHookURLs   *[]string `json:"allowedHttpHookUrls"`
-			}
-			if err := json.Unmarshal(data, &m); err != nil {
-				return refuse("omni couldn't read Claude Code's managed settings in %s: %v", file, err)
-			}
-			switch {
-			case m.DisableAllHooks != nil && *m.DisableAllHooks:
-				return refuse("managed settings in %s turn Claude Code's hooks off", file)
-			case m.AllowManagedHooksOnly != nil && *m.AllowManagedHooksOnly:
-				return refuse("managed settings in %s allow only their own hooks", file)
-			case m.AllowedHTTPHookURLs != nil && url != "" && !slices.ContainsFunc(*m.AllowedHTTPHookURLs, func(p string) bool { return urlMatches(p, url) }):
-				return refuse("managed settings in %s don't allow hooks to call %s", file, "127.0.0.1")
-			}
+	for _, file := range claudeManagedFiles() {
+		o, there, err := readJSONObject(file, maxSettingsFile)
+		if !there {
+			continue
+		}
+		var off, only bool
+		var allowed []string
+		var listed bool
+		if err == nil {
+			_, err = o.decode("disableAllHooks", &off)
+		}
+		if err == nil {
+			_, err = o.decode("allowManagedHooksOnly", &only)
+		}
+		if err == nil {
+			listed, err = o.decode("allowedHttpHookUrls", &allowed)
+		}
+		switch {
+		case err != nil:
+			return refuse("omni couldn't read Claude Code's managed settings in %s: %v", file, err)
+		case off:
+			return refuse("managed settings in %s turn Claude Code's hooks off", file)
+		case only:
+			return refuse("managed settings in %s allow only their own hooks", file)
+		case listed && url != "" && !slices.ContainsFunc(allowed, func(p string) bool { return urlMatches(p, url) }):
+			return refuse("managed settings in %s don't allow hooks to call %s", file, "127.0.0.1")
 		}
 	}
 	return nil

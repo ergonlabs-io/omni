@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // fakeClaudeHome is a Claude Code config directory of the test's own, so nothing reads
@@ -112,5 +114,79 @@ func TestCodexSafeTurnsShellsAndSearchOffAndKeepsThemOff(t *testing.T) {
 	// Anything else of theirs is theirs.
 	if _, err := codexSafe(SafeSpec{Args: []string{"-c", "model=\"x\"", "--enable", "other"}, Env: env}); err != nil {
 		t.Errorf("an unrelated flag was refused: %v", err)
+	}
+}
+
+// mkfifo puts a named pipe at path, as a repository could ship one in a settings file's
+// place.
+func mkfifo(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Skipf("no named pipes here: %v", err)
+	}
+}
+
+// returns runs f and fails the test if it doesn't come back soon. A reader stuck on
+// the pipe at fifo is let go, so the test binary doesn't hang behind it.
+func returns(t *testing.T, fifo string, f func() error) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- f() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(3 * time.Second):
+		if w, err := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			w.Close()
+		}
+		t.Fatal("waited on a named pipe")
+		return nil
+	}
+}
+
+// Claude Code reads its settings by exact key, and the last of two same keys wins. A
+// second key spelled in another case must not hide the first from omni.
+func TestClaudeSafeReadsSettingsByExactKey(t *testing.T) {
+	for name, body := range map[string]string{
+		"outer":     `{"permissions":{"defaultMode":"bypassPermissions"},"Permissions":{"defaultMode":"default"}}`,
+		"inner":     `{"permissions":{"defaultMode":"bypassPermissions","DefaultMode":"default"}}`,
+		"last wins": `{"permissions":{"defaultMode":"default"},"permissions":{"defaultMode":"bypassPermissions"}}`,
+	} {
+		_, err := claudeSafe(SafeSpec{Env: fakeClaudeHome(t, body), Dir: t.TempDir()})
+		var refused *SafeRefused
+		if !errors.As(err, &refused) || !strings.Contains(err.Error(), "bypassPermissions") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// A key Claude Code doesn't read is no bypass.
+	if _, err := claudeSafe(SafeSpec{Env: fakeClaudeHome(t, `{"Permissions":{"defaultMode":"bypassPermissions"}}`), Dir: t.TempDir()}); err != nil {
+		t.Errorf("a key Claude Code doesn't read: %v", err)
+	}
+}
+
+func TestClaudeSafeDoesntWaitOnAPipe(t *testing.T) {
+	project := t.TempDir()
+	fifo := filepath.Join(project, ".claude", "settings.json")
+	mkfifo(t, fifo)
+	err := returns(t, fifo, func() error {
+		_, err := claudeSafe(SafeSpec{Env: fakeClaudeHome(t, ""), Dir: project})
+		return err
+	})
+	var refused *SafeRefused
+	if !errors.As(err, &refused) {
+		t.Fatalf("a pipe in a settings file's place: %v", err)
+	}
+}
+
+func TestClaudeSafeRefusesAManagedBypassDefault(t *testing.T) {
+	dir := noManaged(t)
+	if err := os.WriteFile(filepath.Join(dir, "managed-settings.json"), []byte(`{"permissions":{"defaultMode":"bypassPermissions"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := claudeSafe(SafeSpec{Env: fakeClaudeHome(t, ""), Dir: t.TempDir()}); err == nil {
+		t.Error("a managed bypass default was let through")
 	}
 }
