@@ -122,8 +122,9 @@ as it is copied. A refusal reads like this:
    `published` to the zip's `timeCreated` in the bucket (the earliest of the
    platforms). The cooldown applies, with `security_fix` as the way around it. omni
    warns once the pin is 30 days old and stops keeping sign-ins in it at 90, so re-pin
-   well before that. If `browsers.json` names a new Chromium, move `system_chrome` to
-   centre on the new major.
+   well before that: the weekly `pin-age` workflow fails once the pin is 30 days old.
+   If `browsers.json` names a new Chromium, move `system_chrome` to centre on the new
+   major.
 5. Run `make browser-driver PINS=write`, then `make browser-driver` again. The
    second run must pass without changes.
 6. Run `make check` and `make test-race`. Commit `pins.json`, the lockfile and

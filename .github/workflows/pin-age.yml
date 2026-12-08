@@ -1,0 +1,26 @@
+# omni's Chrome for Testing doesn't update itself: omni warns once the pin is 30 days
+# old and stops keeping sign-ins at 90. Nothing about that changes a file, so no push
+# would notice. This asks once a week, from the date in pins.json alone.
+name: pin-age
+
+on:
+  schedule:
+    - cron: "23 15 * * 1" # Mondays
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  chrome-for-testing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - run: go test -count=1 -run '^TestThePinnedChromeForTestingIsFresh$' ./internal/mcp/firstparty/driver -pin-age
