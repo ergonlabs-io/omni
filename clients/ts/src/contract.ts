@@ -84,20 +84,30 @@ export async function runContract(transport: Transport, path: string): Promise<v
     if (roster?.sessions.get(session.id)?.lastSeq === 0) fail('the roster never saw the prompt')
     watching.stop()
 
-    // A fresh replay from the start sees the same log, the first entry included.
+    // A read gives entries from any point.
+    const read = await client.call('session.read', { sessionId: session.id, from: 1 })
+    const last = read.entries?.at(-1) ?? fail('session.read gave no entries')
+    if (read.next !== last.seq + 1) fail('session.read said the wrong next')
+
+    // A fresh replay from the start sees the same log, the first entry included. It
+    // is waited for until it has come as far as the read and the first feed did.
+    const upTo = Math.max(last.seq, state?.cursor ?? 0)
     let replayed: LogState | undefined
-    const again = await follow(client, session.id, { from: 0, onChange: (s) => (replayed = s) })
-    await new Promise((resolve) => setTimeout(resolve, 100))
+    let caughtUp: () => void
+    const reached = new Promise<void>((resolve) => (caughtUp = resolve))
+    const again = await follow(client, session.id, {
+      from: 0,
+      onChange: (s) => {
+        replayed = s
+        if (s.cursor >= upTo) caughtUp()
+      },
+    })
+    await Promise.race([reached, new Promise((_, no) => setTimeout(() => no(new Error(`contract: a replay from 0 never reached entry ${upTo}`)), 10_000))])
     again.stop()
     const rows = (s: LogState | undefined) => s?.rows.map((r) => r.item.id) ?? []
     if (!rows(state).every((id) => rows(replayed).includes(id))) fail('a replay from 0 lost entries')
-
-    // A read gives the same entries the replay did, from any point.
-    const read = await client.call('session.read', { sessionId: session.id, from: 1 })
     const readIds = (read.entries ?? []).map((e) => (e.item as { id: string }).id)
-    if (readIds.length === 0 || !readIds.every((id) => rows(replayed).includes(id))) fail('session.read left out entries')
-    const last = read.entries?.at(-1)
-    if (!last || read.next !== last.seq + 1) fail('session.read said the wrong next')
+    if (!readIds.every((id) => rows(replayed).includes(id))) fail('session.read left out entries')
 
     const refused = await client.call('session.get', { sessionId: 'ses_none' }).catch((e: unknown) => e)
     if (!(refused instanceof RpcError) || refused.code !== 'not_found') fail(`unknown session: ${String(refused)}`)
