@@ -55,7 +55,9 @@ func packageManifest(file string) ([]byte, error) {
 func writeNotices(dir string, p nodebundle.Pins, locked []nodebundle.Locked) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "omni document-engine third-party notices\n\nNode %s: see LICENSE.node in the Node runtime bundle it runs on, for Node and its bundled dependencies.\n", p.Node.Version)
-	b.WriteString("Package licence texts and copyright notices are retained under node_modules.\nThe following inventory includes all locked optional platform packages.\n\n")
+	b.WriteString("Package licence texts and copyright notices are retained under node_modules.\n")
+	fmt.Fprintf(&b, "Texts a package ships without, and the notices of what is compiled into its native and WASM files, are under %s/.\n", LicencesDir)
+	b.WriteString("The following inventory includes all locked optional platform packages.\n\n")
 	for _, l := range locked {
 		if l.License == "" {
 			return fmt.Errorf("%s has no licence for NOTICES", l.Name)

@@ -40,6 +40,11 @@ type Config struct {
 	// Entries are the bare module names the engine script imports. With npm.prune
 	// set, the build fails if any of them can reach a pruned package.
 	Entries []string
+
+	// licences and texts are the bundle's licences.json and the folder of texts it
+	// names, beside the pins.
+	licences Licences
+	texts    string
 }
 
 // Run verifies every locked package before building any platform. It never runs npm.
@@ -54,6 +59,10 @@ func Run(ctx context.Context, c Config, now time.Time) error {
 		return fmt.Errorf("%s: %w", pinsPath, err)
 	}
 	dir := filepath.Dir(pinsPath)
+	if c.licences, err = ReadLicences(dir); err != nil {
+		return err
+	}
+	c.texts = filepath.Join(dir, LicenceTexts)
 	var sharedRuntime map[string]nodebundle.Built
 	lockfile, err := os.ReadFile(filepath.Join(dir, "package-lock.json"))
 	if err != nil {
@@ -352,6 +361,17 @@ func buildBundle(ctx context.Context, p nodebundle.Pins, platform string, locked
 	}
 	if err := addServers(dir, c.Servers); err != nil {
 		return nodebundle.Built{}, err
+	}
+	names := make([]string, len(selected))
+	for i, l := range selected {
+		names[i] = l.Name
+	}
+	gaps, err := addLicences(dir, c.licences, c.texts, names)
+	if err != nil {
+		return nodebundle.Built{}, fmt.Errorf("licences: %w", err)
+	}
+	for _, g := range gaps {
+		fmt.Printf("%-13s licence gap: %s\n", platform, g)
 	}
 	if c.Notices {
 		if err := writeNotices(dir, p, locked); err != nil {

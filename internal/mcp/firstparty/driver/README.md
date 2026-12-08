@@ -19,7 +19,10 @@ Everything is in [pins.json](pins.json), compiled into omni:
 
 The bundle is `bin/node`, Node's licence, `node_modules/playwright-core` and the
 servers that run on it, from [server/](server/): so far `server/browser.js`, the
-browser server. It has no npm, no `.bin` links and no `@playwright/mcp`. A change to
+browser server, and under `LICENSES/` the licence texts [licences.json](licences.json) names
+for what the packages don't carry themselves, such as the notices of a compiled WASM file. A package
+or a compiled file with no text fails the build; a text listed there as `missing` is reported by
+the build and fails `TestBundleLicencesHaveNoGaps`. It has no npm, no `.bin` links and no `@playwright/mcp`. A change to
 a server is a change to the bundle, so it needs `make browser-driver PINS=write` like
 any other: the build takes the server from this build's own copy. A manifest at its root lists
 every file with its SHA-256, size and whether it runs. The manifest's hash is the

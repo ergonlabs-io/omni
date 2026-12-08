@@ -1,0 +1,12 @@
+{
+  "compiled": {
+    "node_modules/playwright-core/lib/webp_codec.wasm": {
+      "texts": [
+        "node_modules/playwright-core/LICENSE",
+        "node_modules/playwright-core/NOTICE",
+        "node_modules/playwright-core/ThirdPartyNotices.txt"
+      ],
+      "missing": "libwebp's BSD-3-Clause text and its patent grant; playwright-core's ThirdPartyNotices.txt doesn't name libwebp, and no text is in the repository or a local node_modules"
+    }
+  }
+}

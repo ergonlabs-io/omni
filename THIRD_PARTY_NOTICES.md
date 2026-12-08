@@ -4,7 +4,10 @@ This file covers code from others that is in this repository or built into the o
 it. The copy in a release archive goes on to the licences of Go and of every Go module compiled
 into the binary, which `make dist` takes from the module cache (`scripts/notices`).
 
-The document engine, browser driver and Node runtime archives carry their own licence texts.
+The document engine, browser driver and Node runtime archives carry their own licence texts: each
+package's own, and, under `LICENSES/`, the texts a package ships without and the notices of what is
+compiled into its native and WASM files, as each bundle's `licences.json` names them. The build
+fails on a package or compiled file that has neither.
 
 ## @betteroffice/agents 0.3.0 (Apache-2.0)
 

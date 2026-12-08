@@ -1,0 +1,37 @@
+{
+  "packages": {
+    "@napi-rs/canvas-*": {
+      "texts": ["napi-rs-canvas.LICENSE"],
+      "why": "@napi-rs/canvas's platform packages ship no licence file. They are the same project, under the same MIT licence, as @napi-rs/canvas, whose LICENSE this is."
+    },
+    "isarray": {
+      "missing": "isarray 1.0.0 is MIT, but its tarball has no licence text, and none is in the repository or a local node_modules"
+    }
+  },
+  "compiled": {
+    "node_modules/@ironcalc/wasm/wasm_bg.wasm": {
+      "texts": [
+        "node_modules/@ironcalc/wasm/THIRD-PARTY-NOTICES.md",
+        "node_modules/@ironcalc/wasm/LICENSE-MIT",
+        "node_modules/@ironcalc/wasm/LICENSE-Apache-2.0"
+      ],
+      "why": "IronCalc ships the notices of the crates and data compiled into it."
+    },
+    "node_modules/@napi-rs/canvas-*/skia.*.node": {
+      "texts": ["napi-rs-canvas.LICENSE"],
+      "missing": "Skia's BSD-3-Clause text, and those of the libraries built into Skia; @napi-rs/canvas ships none, and none is in the repository or a local node_modules"
+    },
+    "node_modules/@betteroffice/docx/dist/generated/*/*.wasm": {
+      "texts": ["node_modules/@betteroffice/docx/LICENSE"],
+      "missing": "the licence texts of the Rust crates compiled into it; @betteroffice/docx ships no third-party notices, and none is in the repository or a local node_modules"
+    },
+    "node_modules/@betteroffice/pptx/dist/generated/*.wasm": {
+      "texts": ["node_modules/@betteroffice/pptx/LICENSE"],
+      "missing": "the licence texts of the Rust crates compiled into it; @betteroffice/pptx ships no third-party notices, and none is in the repository or a local node_modules"
+    },
+    "node_modules/@betteroffice/xlsx/dist/generated/*.wasm": {
+      "texts": ["node_modules/@betteroffice/xlsx/LICENSE"],
+      "missing": "the licence texts of the Rust crates compiled into it; @betteroffice/xlsx ships no third-party notices, and none is in the repository or a local node_modules"
+    }
+  }
+}
