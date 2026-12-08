@@ -71,13 +71,13 @@ func runGC(args []string) int {
 			asJSON = true
 		case "--older-than":
 			if i+1 == len(args) {
-				errorf("--older-than takes a number of days\n")
+				errorf("--older-than takes a number of days")
 				return exitUsage
 			}
 			i++
 			n, err := strconv.Atoi(strings.TrimSuffix(args[i], "d"))
 			if err != nil || n < 1 {
-				errorf("--older-than takes a number of days, 1 or more\n")
+				errorf("--older-than takes a number of days, 1 or more")
 				return exitUsage
 			}
 			days = n
@@ -85,9 +85,7 @@ func runGC(args []string) int {
 			fmt.Fprint(os.Stdout, gcHelp)
 			return exitOK
 		default:
-			errorf("unknown gc argument %q\n", args[i])
-			fmt.Fprint(os.Stderr, gcHelp)
-			return exitUsage
+			return usageErr(gcHelp, "unknown gc argument %q", args[i])
 		}
 	}
 	ctx, stop := signalContext()
@@ -145,9 +143,7 @@ func runScrub(args []string) int {
 		}
 	}
 	if len(named) != 1 {
-		errorf("scrub takes one session, and reads the secret from stdin\n")
-		fmt.Fprint(os.Stderr, scrubHelp)
-		return exitUsage
+		return usageErr(scrubHelp, "scrub takes one session, and reads the secret from stdin")
 	}
 	ctx, stop := signalContext()
 	defer stop()
@@ -161,17 +157,17 @@ func runScrub(args []string) int {
 		return report(err)
 	}
 	if !yes {
-		errorf("this would remove a secret from session %s for good, its checkpoints included: add --yes to do it\n", cell(string(id)))
+		errorf("this would remove a secret from session %s for good, its checkpoints included: add --yes to do it", cell(string(id)))
 		return exitUsage
 	}
 	secret, err := secretFromInput()
 	if err != nil {
-		errorf("the secret can't be read: %v\n", err)
+		errorf("the secret can't be read: %v", err)
 		return exitUnavailable
 	}
 	secret = strings.TrimRight(secret, "\r\n")
 	if strings.TrimSpace(secret) == "" {
-		errorf("no secret was given\n")
+		errorf("no secret was given")
 		return exitUsage
 	}
 	var got api.ScrubResult
@@ -217,11 +213,11 @@ func runScrub(args []string) int {
 	}
 	code := exitOK
 	for _, seq := range got.NoRoom {
-		errorf("entry %d holds it and is too small to tombstone: it's in the entry's ID or envelope\n", seq)
+		errorf("entry %d holds it and is too small to tombstone: it's in the entry's ID or envelope", seq)
 		code = exitRefused
 	}
 	for _, f := range got.StillHeld {
-		errorf("%s still holds it, and omni can't delete that without breaking the session\n", cell(f))
+		errorf("%s still holds it, and omni can't delete that without breaking the session", cell(f))
 		code = exitRefused
 	}
 	return code

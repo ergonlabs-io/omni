@@ -21,7 +21,7 @@ import (
 // no way to push it, so this is the delay on seeing a line.
 const taskPoll = 200 * time.Millisecond
 
-const tasksHelp = `omni tasks — what is running in the background
+const tasksHelp = `omni tasks — what is running in the background: commands and child sessions
 
 USAGE
     omni tasks [--session <session>] [--state <state>] [--json]
@@ -45,18 +45,6 @@ FLAGS
 
 The steps a model has planned for itself, whether or not anything runs for them,
 are omni todo <session>.
-`
-
-const attachTaskHelp = `
-TASKS
-    omni attach <task> follows a background command's output, and sends your lines
-    to its stdin. A background child session shows its conversation, and your lines
-    go to it as messages from you. omni tasks lists what there is.
-
-    A command that was escalated takes no stdin: nobody approved what you'd type.
-    --tail starts at the end of the output. --read-only sends nothing. ctrl-C
-    leaves and the task carries on. --json prints a command's output as
-    {"offset":n,"data":"..."} lines.
 `
 
 // taskLine is one row of omni tasks --json.
@@ -85,9 +73,7 @@ func runTasks(inv *Invocation) int {
 		case arg == "--session" || arg == "--state":
 			i++
 			if i == len(args) {
-				errorf("%s needs a value\n", arg)
-				fmt.Fprint(os.Stderr, tasksHelp)
-				return exitUsage
+				return usageErr(tasksHelp, "%s needs a value", arg)
 			}
 			if arg == "--session" {
 				named = args[i]
@@ -99,9 +85,7 @@ func runTasks(inv *Invocation) int {
 		case strings.HasPrefix(arg, "--state="):
 			state = strings.TrimPrefix(arg, "--state=")
 		default:
-			errorf("unknown tasks argument %q\n", arg)
-			fmt.Fprint(os.Stderr, tasksHelp)
-			return exitUsage
+			return usageErr(tasksHelp, "unknown tasks argument %q", arg)
 		}
 	}
 	ctx, stop := signalContext()
@@ -346,9 +330,9 @@ func sendLine(ctx context.Context, d *daemonConn, id event.TaskID, line string) 
 	case ctx.Err() != nil:
 		return false
 	case errors.As(err, &refused):
-		errorf("task %s takes no input: %s\n", cell(string(id)), refused.Message)
+		errorf("task %s takes no input: %s", cell(string(id)), refused.Message)
 	default:
-		errorf("task %s: %v\n", cell(string(id)), err)
+		errorf("task %s: %v", cell(string(id)), err)
 	}
 	return false
 }

@@ -19,7 +19,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
-const keyHelp = `omni key — your own API keys, for omni's native sessions
+const keyHelp = `omni key — manage API keys for native sessions, and a spend cap
 
 USAGE
     omni key [--json]
@@ -131,7 +131,7 @@ func parseKeyFlags(raw []string) (keyFlags, error) {
 func runKey(inv *Invocation) int {
 	f, err := parseKeyFlags(inv.SubcommandArgs)
 	if err != nil {
-		return usageError(keyHelp, "%v", err)
+		return usageErr(keyHelp, "%v", err)
 	}
 	if f.helping {
 		fmt.Fprint(os.Stdout, keyHelp)
@@ -147,13 +147,13 @@ func runKey(inv *Invocation) int {
 	n, ok := wantArgs[verb]
 	if !ok {
 		// Not quoted: what was typed here could be a key pasted in the wrong place.
-		return usageError(keyHelp, "unknown key command")
+		return usageErr(keyHelp, "unknown key command")
 	}
 	if len(args) != n {
-		return usageError(keyHelp, "key %s takes %d argument(s)", verb, n)
+		return usageErr(keyHelp, "key %s takes %d argument(s)", verb, n)
 	}
 	if verb != "list" && verb != "cap" && !slices.Contains(apikeys.Families, args[0]) {
-		return usageError(keyHelp, "omni keeps keys for %s only", strings.Join(apikeys.Families, " and "))
+		return usageErr(keyHelp, "omni keeps keys for %s only", strings.Join(apikeys.Families, " and "))
 	}
 	// add reads the key before anything else, so a terminal is checked first and
 	// nothing is started for a key that won't be given.

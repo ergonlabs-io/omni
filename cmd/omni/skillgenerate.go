@@ -46,9 +46,7 @@ func parseGenerateArgs(args []string) (generateCmd, error) {
 func runSkillGenerate(args []string) int {
 	cmd, err := parseGenerateArgs(args)
 	if err != nil {
-		errorf("%v\n", err)
-		fmt.Fprint(os.Stderr, skillHelp)
-		return exitUsage
+		return usageErr(skillHelp, "%v", err)
 	}
 	if cmd.path, err = os.Getwd(); err != nil {
 		return report(err)

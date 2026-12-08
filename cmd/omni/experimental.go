@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 )
 
@@ -25,6 +24,6 @@ func experimentalOn() bool { return os.Getenv(experimentalEnv) == "1" }
 
 func refuseExperimental(name string) int {
 	errorf("%s is experimental and not part of this release", name)
-	fmt.Fprintf(os.Stderr, "  to use it anyway: %s=1 omni %s\n", experimentalEnv, name)
+	hint("to use it anyway: %s=1 omni %s", experimentalEnv, name)
 	return exitUsage
 }

@@ -2,11 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -249,7 +253,7 @@ func (f *follower) pump(ctx context.Context, c *api.Client, head uint64) (bool, 
 			case api.NotifyRemoteClosed:
 				var closed api.RemoteClosedParams
 				if json.Unmarshal(n.Params, &closed) == nil && closed.Message != "" {
-					errorf("%s\n", closed.Message)
+					errorf("%s", closed.Message)
 				}
 			}
 		}
@@ -335,4 +339,161 @@ func (f *follower) checkEnded(ctx context.Context, c *api.Client) {
 		f.await.Store(false)
 		f.finishAt(got.Session.LastSeq)
 	}
+}
+
+// followArgs is the command line attach and chat share.
+type followArgs struct {
+	session string
+	from    *uint64 // nil skips history
+	json    bool
+	out     io.Writer
+	create  bool   // start a native session rather than name one
+	model   string // what to start it with
+	attach  []string
+	files   []event.Part // attach, uploaded
+	// readOnly says attach to a task sends it nothing.
+	readOnly bool
+}
+
+// parseFollow reads the arguments of attach or chat. A nil result means it has
+// dealt with them, and the command should return the code.
+func parseFollow(verb, help string, args []string) (*followArgs, int) {
+	zero := uint64(0)
+	a := &followArgs{from: &zero, out: os.Stdout}
+	tail, from := false, false
+	setFrom := func(v string) bool {
+		seq, err := strconv.ParseUint(v, 10, 64)
+		a.from, from = &seq, true
+		return err == nil
+	}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--help" || arg == "-h":
+			fmt.Fprint(os.Stdout, help)
+			return nil, exitOK
+		case arg == "--json":
+			a.json = true
+		case verb == "attach" && arg == "--read-only":
+			a.readOnly = true
+		case verb == "chat" && arg == "--new":
+			a.create = true
+		case verb == "chat" && arg == "--model":
+			i++
+			if i == len(args) {
+				return nil, usageErr(help, "flag --model requires a value")
+			}
+			a.model = args[i]
+		case verb == "chat" && strings.HasPrefix(arg, "--model="):
+			a.model = strings.TrimPrefix(arg, "--model=")
+		case verb == "chat" && arg == "--attach":
+			i++
+			if i == len(args) {
+				return nil, usageErr(help, "flag --attach requires a file")
+			}
+			a.attach = append(a.attach, args[i])
+		case verb == "chat" && strings.HasPrefix(arg, "--attach="):
+			a.attach = append(a.attach, strings.TrimPrefix(arg, "--attach="))
+		case arg == "--tail":
+			tail = true
+		case arg == "--from":
+			i++
+			if i == len(args) {
+				return nil, usageErr(help, "flag --from requires a value")
+			}
+			if !setFrom(args[i]) {
+				return nil, usageErr(help, "--from needs an entry's seq, not %q", args[i])
+			}
+		case strings.HasPrefix(arg, "--from="):
+			if v := strings.TrimPrefix(arg, "--from="); !setFrom(v) {
+				return nil, usageErr(help, "--from needs an entry's seq, not %q", v)
+			}
+		case strings.HasPrefix(arg, "-"):
+			return nil, usageErr(help, "unknown %s argument %q", verb, arg)
+		case a.session != "":
+			return nil, usageErr(help, "%s takes one session, and got %q and %q", verb, a.session, arg)
+		default:
+			a.session = arg
+		}
+	}
+	switch {
+	case a.create && a.session != "":
+		return nil, usageErr(help, "--new starts a session, and got %q too", a.session)
+	case a.create && (tail || from):
+		return nil, usageErr(help, "a new session has no history to start from")
+	case a.model != "" && !a.create:
+		return nil, usageErr(help, "--model goes with --new: an existing session keeps its model")
+	case a.create:
+		return a, exitOK
+	case a.session == "" && verb == "chat":
+		return nil, usageErr(help, "chat requires a session, or --new to start one")
+	case a.session == "":
+		return nil, usageErr(help, "%s requires a session", verb)
+	}
+	if tail && from {
+		return nil, usageErr(help, "--tail and --from each say where to start; give one")
+	}
+	if tail {
+		a.from = nil
+	}
+	return a, exitOK
+}
+
+// busyHint explains the one refusal a follower can do something about.
+func busyHint(err error) error {
+	var refused *api.Error
+	if errors.As(err, &refused) && refused.Data.Code == api.CodeSessionBusy {
+		return &failure{code: exitUnavailable, msg: refused.Message, hints: []string{
+			"another process has this session, and the daemon can't reach it",
+			"run this again once the agent has exited",
+		}}
+	}
+	return err
+}
+
+// startFollowing connects and works out which session is meant.
+func startFollowing(ctx context.Context, verb string, a *followArgs) (*daemonConn, *follower, error) {
+	d, err := connectFor(ctx, &a.session)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Files go first, so that one the daemon refuses leaves no session behind.
+	var id event.SessionID
+	if a.create {
+		if a.files, err = uploadFiles(ctx, d, "", a.model, a.attach); err == nil {
+			id, err = newSession(ctx, d, a.model)
+		}
+	} else if id, err = resolveSession(ctx, d, a.session); err == nil {
+		a.files, err = uploadFiles(ctx, d, id, "", a.attach)
+	}
+	if err != nil {
+		d.close()
+		return nil, nil, err
+	}
+	return d, newFollower(d, id, verb, *a), nil
+}
+
+// newSession starts a native session here. Its ID goes to stderr, as stdout is the
+// session, and it is how to get back to it.
+func newSession(ctx context.Context, d *daemonConn, model string) (event.SessionID, error) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", &failure{code: exitSoftware, msg: fmt.Sprintf("can't tell where this is: %v", err)}
+	}
+	var got api.SessionResult
+	err = d.call(ctx, "session.create", api.CreateSessionParams{ClientMsgID: rand.Text(), Path: dir, Model: model}, &got)
+	if err != nil {
+		return "", err
+	}
+	fmt.Fprintf(os.Stderr, "session %s, model %s\n", cell(string(got.Session.ID)), cell(got.Session.Model))
+	return got.Session.ID, nil
+}
+
+// leave turns how a command ended into an exit code. A cancelled context is the
+// user leaving, which isn't a failure.
+func leave(err error) int {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return exitOK
+	}
+	return report(err)
 }

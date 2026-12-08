@@ -25,7 +25,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
-const evalHelp = `omni eval — turn a recorded native session into an experiment
+const evalHelp = `omni eval — re-run variants of a recorded session; route children on the result
 
 USAGE
     omni eval fork <session> --at <turn> --variant <setting> [--variant ...]
@@ -94,11 +94,6 @@ type evalArgs struct {
 }
 
 func parseEvalFork(args []string) (*evalArgs, int) {
-	usage := func(format string, a ...any) (*evalArgs, int) {
-		errorf(format+"\n", a...)
-		fmt.Fprint(os.Stderr, evalHelp)
-		return nil, exitUsage
-	}
 	a := &evalArgs{runs: eval.MinRuns, timeout: 15 * time.Minute, checks: eval.DefaultChecks()}
 	// value reads a flag's value, from --flag=value or the next argument.
 	value := func(i *int, name string) (string, bool) {
@@ -130,25 +125,25 @@ func parseEvalFork(args []string) (*evalArgs, int) {
 		case "--at", "--runs", "--variant", "--prompt", "--check", "--timeout":
 			v, ok := value(&i, name)
 			if !ok {
-				return usage("%s requires a value", name)
+				return nil, usageErr(evalHelp, "%s requires a value", name)
 			}
 			switch name {
 			case "--at":
 				n, err := strconv.Atoi(v)
 				if err != nil || n < 0 {
-					return usage("--at wants a turn number from 0, not %q", v)
+					return nil, usageErr(evalHelp, "--at wants a turn number from 0, not %q", v)
 				}
 				a.at, a.atSet = n, true
 			case "--runs":
 				n, err := strconv.Atoi(v)
 				if err != nil {
-					return usage("--runs wants a number, not %q", v)
+					return nil, usageErr(evalHelp, "--runs wants a number, not %q", v)
 				}
 				a.runs = n
 			case "--variant":
 				variant, err := eval.ParseVariant(v)
 				if err != nil {
-					return usage("%v", err)
+					return nil, usageErr(evalHelp, "%v", err)
 				}
 				a.variants = append(a.variants, variant)
 			case "--prompt":
@@ -158,38 +153,38 @@ func parseEvalFork(args []string) (*evalArgs, int) {
 			case "--timeout":
 				d, err := time.ParseDuration(v)
 				if err != nil || d <= 0 {
-					return usage("--timeout wants a duration like 20m, not %q", v)
+					return nil, usageErr(evalHelp, "--timeout wants a duration like 20m, not %q", v)
 				}
 				a.timeout = d
 			}
 		case "":
 		default:
 			if strings.HasPrefix(arg, "-") {
-				return usage("unknown eval fork argument %q", arg)
+				return nil, usageErr(evalHelp, "unknown eval fork argument %q", arg)
 			}
 			if a.session != "" {
-				return usage("eval fork takes one session")
+				return nil, usageErr(evalHelp, "eval fork takes one session")
 			}
 			a.session = arg
 		}
 	}
 	switch {
 	case a.session == "":
-		return usage("eval fork needs a session")
+		return nil, usageErr(evalHelp, "eval fork needs a session")
 	case !a.atSet:
-		return usage("eval fork needs --at <turn>: where in the session to fork it")
+		return nil, usageErr(evalHelp, "eval fork needs --at <turn>: where in the session to fork it")
 	case len(a.variants) == 0 && !a.baseline:
-		return usage("nothing to run: give a --variant, or --baseline to re-run the session as it was")
+		return nil, usageErr(evalHelp, "nothing to run: give a --variant, or --baseline to re-run the session as it was")
 	case a.runs < eval.MinRuns || a.runs > eval.MaxRuns:
-		return usage("--runs %d: from %d to %d, since fewer runs say nothing", a.runs, eval.MinRuns, eval.MaxRuns)
+		return nil, usageErr(evalHelp, "--runs %d: from %d to %d, since fewer runs say nothing", a.runs, eval.MinRuns, eval.MaxRuns)
 	}
 	if _, unknown := eval.Lookup(a.checks...); len(unknown) > 0 {
-		return usage("no check %s: the checks are %s", strings.Join(unknown, ", "), strings.Join(eval.Names(), ", "))
+		return nil, usageErr(evalHelp, "no check %s: the checks are %s", strings.Join(unknown, ", "), strings.Join(eval.Names(), ", "))
 	}
 	seen := map[string]bool{}
 	for _, v := range a.variants {
 		if seen[v.Name] {
-			return usage("variant %s is given twice", v.Name)
+			return nil, usageErr(evalHelp, "variant %s is given twice", v.Name)
 		}
 		seen[v.Name] = true
 	}
@@ -210,9 +205,7 @@ func runEval(inv *Invocation) int {
 		return runRoute(args[1:])
 	case "fork":
 	default:
-		errorf("unknown eval command %q\n", args[0])
-		fmt.Fprint(os.Stderr, evalHelp)
-		return exitUsage
+		return usageErr(evalHelp, "unknown eval command %q", args[0])
 	}
 	a, code := parseEvalFork(args[1:])
 	if a == nil {

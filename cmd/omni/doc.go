@@ -9,7 +9,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/docs/docwire"
 )
 
-const docHelp = `omni doc — read and edit Word, Excel and PowerPoint files, and read PDFs, from a session's commands
+const docHelp = `omni doc — read documents and edit Office files from a session's commands
 
 USAGE
     omni doc read <file> [--offset <n>] [--json]
@@ -136,8 +136,8 @@ func runDoc(inv *Invocation) int {
 	}
 	a, err := parseDocArgs(args)
 	if err != nil {
-		errorf("%v\n", err)
-		fmt.Fprintf(os.Stderr, "  see: omni doc --help\n")
+		errorf("%v", err)
+		hint("see: omni doc --help")
 		return exitUsage
 	}
 	if a.Help {
@@ -145,7 +145,7 @@ func runDoc(inv *Invocation) int {
 		return exitOK
 	}
 	if err := loadEdits(a, os.Stdin); err != nil {
-		errorf("%v\n", err)
+		errorf("%v", err)
 		return exitUsage
 	}
 	if cwd, err := os.Getwd(); err == nil {
@@ -154,21 +154,21 @@ func runDoc(inv *Invocation) int {
 	reply, err := docwire.Call(a.Req)
 	switch {
 	case errors.Is(err, docwire.ErrNoSession):
-		errorf("omni doc works only in a command an omni session runs\n")
-		fmt.Fprintf(os.Stderr, "  it reaches documents through the session, whose sandboxed worker opens them,\n")
-		fmt.Fprintf(os.Stderr, "  and only the files that session can reach.\n")
-		fmt.Fprintf(os.Stderr, "  run it from a native session's bash tool, in the foreground\n")
+		errorf("omni doc works only in a command an omni session runs")
+		hint("it reaches documents through the session, whose sandboxed worker opens them,")
+		hint("and only the files that session can reach.")
+		hint("run it from a native session's bash tool, in the foreground")
 		return exitUnavailable
 	case err != nil:
-		errorf("the session didn't answer omni doc\n")
-		fmt.Fprintf(os.Stderr, "  a command answers only while the call that started it lasts: run it in the foreground\n")
+		errorf("the session didn't answer omni doc")
+		hint("a command answers only while the call that started it lasts: run it in the foreground")
 		return exitUnavailable
 	}
 	if reply.Stdout != "" {
 		fmt.Fprint(os.Stdout, reply.Stdout)
 	}
 	if reply.Error != "" {
-		errorf("%s\n", reply.Error)
+		errorf("%s", reply.Error)
 	}
 	return reply.Exit
 }

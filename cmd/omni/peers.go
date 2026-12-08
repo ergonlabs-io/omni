@@ -23,7 +23,7 @@ import (
 	"golang.org/x/term"
 )
 
-const peersHelp = `omni peers — the devices this one is paired with
+const peersHelp = `omni peers — pair with other devices by a short code; revoke, renew, vouch
 
 USAGE
     omni peers [--json]
@@ -120,7 +120,7 @@ func runPeers(inv *Invocation) int {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		verb, args = args[0], args[1:]
 	}
-	if slicesContain(args, "--help") || slicesContain(args, "-h") {
+	if slices.Contains(args, "--help") || slices.Contains(args, "-h") {
 		fmt.Fprint(os.Stdout, peersHelp)
 		return exitOK
 	}
@@ -162,62 +162,11 @@ func runPeers(inv *Invocation) int {
 	case "reject":
 		return peersReject(home, args)
 	}
-	errorf("unknown peers command %q\n", verb)
-	fmt.Fprint(os.Stderr, peersHelp)
-	return exitUsage
+	return usageErr(peersHelp, "unknown peers command %q", verb)
 }
 
-func slicesContain(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
-}
-
-// peerSwitches are the flags that take no value.
-var peerSwitches = []string{"json", "vouched"}
-
-// peerFlags reads the flags a peers command takes: names it allows, each with a
-// value (except the switches), and at most the number of positional arguments it
-// takes.
-func peerFlags(args []string, allowed []string, positional int) (map[string]string, []string, error) {
-	flags := map[string]string{}
-	var pos []string
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if !strings.HasPrefix(a, "--") {
-			pos = append(pos, a)
-			continue
-		}
-		name, value, has := strings.Cut(a[2:], "=")
-		if !slicesContain(allowed, name) {
-			return nil, nil, fmt.Errorf("unknown flag --%s", name)
-		}
-		if slicesContain(peerSwitches, name) {
-			flags[name] = "true"
-			continue
-		}
-		if !has {
-			if i+1 >= len(args) {
-				return nil, nil, fmt.Errorf("--%s takes a value", name)
-			}
-			i++
-			value = args[i]
-		}
-		flags[name] = value
-	}
-	if len(pos) > positional {
-		return nil, nil, fmt.Errorf("too many arguments: %s", strings.Join(pos, " "))
-	}
-	return flags, pos, nil
-}
-
-func usage(err error) int {
-	errorf("%v\n", err)
-	fmt.Fprint(os.Stderr, peersHelp)
-	return exitUsage
+func peersUsage(err error) int {
+	return usageErr(peersHelp, "%v", err)
 }
 
 // grantFor reads --for: a duration like 12h, or days like 30d.
@@ -248,7 +197,7 @@ func grantFor(flags map[string]string) (time.Duration, error) {
 func peersList(home string, args []string) int {
 	flags, _, err := peerFlags(args, []string{"json"}, 0)
 	if err != nil {
-		return usage(err)
+		return peersUsage(err)
 	}
 	store, err := peerproto.OpenPinnedPeers(home)
 	if err != nil {
@@ -430,15 +379,15 @@ func chooseName(verb, given string) (string, error) {
 func peersPair(home string, args []string) int {
 	flags, pos, err := peerFlags(args, []string{"name", "for", "relay"}, 1)
 	if err != nil {
-		return usage(err)
+		return peersUsage(err)
 	}
 	grant, err := grantFor(flags)
 	if err != nil {
-		return usage(err)
+		return peersUsage(err)
 	}
 	name, err := chooseName("pair", flags["name"])
 	if err != nil {
-		return usage(err)
+		return peersUsage(err)
 	}
 	origin, err := pairRelay(home, flags)
 	if err != nil {
@@ -462,7 +411,7 @@ func peersPair(home string, args []string) int {
 	if len(pos) == 1 {
 		c, err := pairing.ParseCode(pos[0])
 		if err != nil {
-			return usage(err)
+			return peersUsage(err)
 		}
 		o.Code = &c
 	}
@@ -494,7 +443,7 @@ func peersPair(home string, args []string) int {
 func peersRevoke(home string, args []string) int {
 	flags, pos, err := peerFlags(args, []string{"vouched"}, 1)
 	if err != nil || len(pos) != 1 {
-		return usage(errors.Join(err, errors.New("revoke takes the peer's name")))
+		return peersUsage(errors.Join(err, errors.New("revoke takes the peer's name")))
 	}
 	store, err := peerproto.OpenPinnedPeers(home)
 	if err != nil {
@@ -524,10 +473,10 @@ func peersRevoke(home string, args []string) int {
 func peersRename(home string, args []string) int {
 	_, pos, err := peerFlags(args, nil, 2)
 	if err != nil || len(pos) != 2 {
-		return usage(errors.Join(err, errors.New("rename takes the peer's name and the new name")))
+		return peersUsage(errors.Join(err, errors.New("rename takes the peer's name and the new name")))
 	}
 	if err := peerproto.CheckPeerName(pos[1]); err != nil {
-		return usage(err)
+		return peersUsage(err)
 	}
 	store, err := peerproto.OpenPinnedPeers(home)
 	if err != nil {
@@ -544,7 +493,7 @@ func peersRename(home string, args []string) int {
 
 func peersPause(home string, args []string) int {
 	if _, _, err := peerFlags(args, nil, 0); err != nil {
-		return usage(err)
+		return peersUsage(err)
 	}
 	store, err := peerproto.OpenPinnedPeers(home)
 	if err != nil {
@@ -564,7 +513,7 @@ func peersPause(home string, args []string) int {
 
 func peersResume(home string, args []string) int {
 	if _, _, err := peerFlags(args, nil, 0); err != nil {
-		return usage(err)
+		return peersUsage(err)
 	}
 	store, err := peerproto.OpenPinnedPeers(home)
 	if err != nil {
@@ -659,7 +608,7 @@ func historyLine(e peerproto.PeerEvent) string {
 func peersShow(home string, args []string) int {
 	flags, pos, err := peerFlags(args, []string{"json"}, 1)
 	if err != nil || len(pos) != 1 {
-		return usage(errors.Join(err, errors.New("show takes the peer's name")))
+		return peersUsage(errors.Join(err, errors.New("show takes the peer's name")))
 	}
 	store, err := peerproto.OpenPinnedPeers(home)
 	if err != nil {
@@ -783,11 +732,11 @@ func peersShow(home string, args []string) int {
 func peersRenew(home string, args []string) int {
 	flags, pos, err := peerFlags(args, []string{"for"}, 1)
 	if err != nil || len(pos) != 1 {
-		return usage(errors.Join(err, errors.New("renew takes the peer's name")))
+		return peersUsage(errors.Join(err, errors.New("renew takes the peer's name")))
 	}
 	grant, err := grantFor(flags)
 	if err != nil {
-		return usage(err)
+		return peersUsage(err)
 	}
 	if grant == 0 {
 		grant = pairing.DefaultGrant
@@ -807,7 +756,7 @@ func peersRenew(home string, args []string) int {
 func peersVouch(args []string) int {
 	flags, pos, err := peerFlags(args, []string{"to"}, 1)
 	if err != nil || len(pos) != 1 || flags["to"] == "" {
-		return usage(errors.Join(err, errors.New("vouch takes the device to vouch for, and --to the peer to tell")))
+		return peersUsage(errors.Join(err, errors.New("vouch takes the device to vouch for, and --to the peer to tell")))
 	}
 	ctx, stop := signalContext()
 	defer stop()
@@ -826,7 +775,7 @@ func peersVouch(args []string) int {
 
 func peersVouches(home string, args []string) int {
 	if _, _, err := peerFlags(args, nil, 0); err != nil {
-		return usage(err)
+		return peersUsage(err)
 	}
 	list, err := pairing.ListVouches(home, time.Now())
 	if err != nil {
@@ -850,15 +799,15 @@ func peersVouches(home string, args []string) int {
 func peersAccept(home string, args []string) int {
 	flags, pos, err := peerFlags(args, []string{"name", "for"}, 1)
 	if err != nil || len(pos) != 1 {
-		return usage(errors.Join(err, errors.New("accept takes the vouch's id")))
+		return peersUsage(errors.Join(err, errors.New("accept takes the vouch's id")))
 	}
 	grant, err := grantFor(flags)
 	if err != nil {
-		return usage(err)
+		return peersUsage(err)
 	}
 	name, err := chooseName("accept", flags["name"])
 	if err != nil {
-		return usage(err)
+		return peersUsage(err)
 	}
 	res, err := pairing.AcceptVouch(home, pos[0], name, grant, time.Now())
 	if err != nil {
@@ -877,7 +826,7 @@ func peersAccept(home string, args []string) int {
 func peersReject(home string, args []string) int {
 	_, pos, err := peerFlags(args, nil, 1)
 	if err != nil || len(pos) != 1 {
-		return usage(errors.Join(err, errors.New("reject takes the vouch's id")))
+		return peersUsage(errors.Join(err, errors.New("reject takes the vouch's id")))
 	}
 	if err := pairing.RejectVouch(home, pos[0]); err != nil {
 		return report(err)
@@ -955,11 +904,11 @@ func remoteResult(p peerproto.Peer) {
 func peersAllow(home string, args []string) int {
 	_, pos, err := peerFlags(args, nil, 1<<10)
 	if err != nil || len(pos) < 2 {
-		return usage(errors.Join(err, errors.New("allow takes the peer's name and what to allow: attach, chat, approve, control")))
+		return peersUsage(errors.Join(err, errors.New("allow takes the peer's name and what to allow: attach, chat, approve, control")))
 	}
 	add, err := parseRemoteWords(pos[1:])
 	if err != nil {
-		return usage(err)
+		return peersUsage(err)
 	}
 	store, err := peerproto.OpenPinnedPeers(home)
 	if err != nil {
@@ -980,11 +929,11 @@ func peersAllow(home string, args []string) int {
 func peersDeny(home string, args []string) int {
 	_, pos, err := peerFlags(args, nil, 1<<10)
 	if err != nil || len(pos) < 1 {
-		return usage(errors.Join(err, errors.New("deny takes the peer's name, and what to deny: attach, chat, approve, control (all if none)")))
+		return peersUsage(errors.Join(err, errors.New("deny takes the peer's name, and what to deny: attach, chat, approve, control (all if none)")))
 	}
 	drop, err := parseRemoteWords(pos[1:])
 	if err != nil {
-		return usage(err)
+		return peersUsage(err)
 	}
 	store, err := peerproto.OpenPinnedPeers(home)
 	if err != nil {
@@ -1011,7 +960,7 @@ func peersDeny(home string, args []string) int {
 func peersMine(home string, args []string, own bool) int {
 	_, pos, err := peerFlags(args, nil, 1)
 	if err != nil || len(pos) != 1 {
-		return usage(errors.Join(err, errors.New("mine and notmine take the peer's name")))
+		return peersUsage(errors.Join(err, errors.New("mine and notmine take the peer's name")))
 	}
 	store, err := peerproto.OpenPinnedPeers(home)
 	if err != nil {

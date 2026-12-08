@@ -17,7 +17,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/daemon"
 )
 
-const serveHelp = `omni serve — run the omni daemon
+const serveHelp = `omni serve — run the omni daemon, or install it as a service
 
 USAGE
     omni serve             run in the foreground until SIGTERM or ctrl-C
@@ -45,9 +45,7 @@ func runServe(inv *Invocation) int {
 			fmt.Fprint(os.Stdout, serveHelp)
 			return exitOK
 		default:
-			errorf("unknown serve argument %q\n", arg)
-			fmt.Fprint(os.Stderr, serveHelp)
-			return exitUsage
+			return usageErr(serveHelp, "unknown serve argument %q", arg)
 		}
 	}
 
@@ -83,9 +81,9 @@ func runServe(inv *Invocation) int {
 	case err == nil:
 		return exitOK
 	case errors.Is(err, daemon.ErrRunning):
-		errorf("%v\n", err)
-		fmt.Fprintf(os.Stderr, "  there is one daemon per machine, and it already serves %s\n", home)
-		fmt.Fprintf(os.Stderr, "  to replace it, run: omni daemon stop\n")
+		errorf("%v", err)
+		hint("there is one daemon per machine, and it already serves %s", home)
+		hint("to replace it, run: omni daemon stop")
 		return exitUnavailable
 	default:
 		errorf("%v", err)

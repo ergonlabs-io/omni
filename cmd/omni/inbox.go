@@ -45,15 +45,11 @@ func runInbox(inv *Invocation) int {
 		case "--session":
 			i++
 			if i == len(args) {
-				errorf("--session needs a session\n")
-				fmt.Fprint(os.Stderr, inboxHelp)
-				return exitUsage
+				return usageErr(inboxHelp, "--session needs a session")
 			}
 			named = args[i]
 		default:
-			errorf("unknown inbox argument %q\n", args[i])
-			fmt.Fprint(os.Stderr, inboxHelp)
-			return exitUsage
+			return usageErr(inboxHelp, "unknown inbox argument %q", args[i])
 		}
 	}
 	ctx, stop := signalContext()

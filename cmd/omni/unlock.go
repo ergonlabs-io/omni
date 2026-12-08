@@ -43,19 +43,19 @@ func runUnlock(inv *Invocation) int {
 			return exitOK
 		case strings.HasPrefix(arg, "-"):
 			// Not quoted: what was typed here could be a password in the wrong place.
-			return usageError(unlockHelp, "unknown unlock argument")
+			return usageErr(unlockHelp, "unknown unlock argument")
 		case name != "":
-			return usageError(unlockHelp, "unlock takes one session, and never a password: it asks for that")
+			return usageErr(unlockHelp, "unlock takes one session, and never a password: it asks for that")
 		default:
 			name = arg
 		}
 	}
 	if name == "" {
-		return usageError(unlockHelp, "which session? omni session lists them")
+		return usageErr(unlockHelp, "which session? omni session lists them")
 	}
 	t := &stdTerm{}
 	if !t.IsTerminal() {
-		errorf("omni unlock reads a password at a terminal, so it isn't shown or kept in your shell's history, and stdin isn't one. Run it in a terminal, or give the password in the app.\n")
+		errorf("omni unlock reads a password at a terminal, so it isn't shown or kept in your shell's history, and stdin isn't one. Run it in a terminal, or give the password in the app.")
 		return exitUsage
 	}
 	ctx, stop := signalContext()
@@ -111,7 +111,7 @@ func (u unlockCommand) one(ctx context.Context, id event.SessionID, ask event.Do
 	for range unlockTries {
 		pw, err := u.t.Secret(fmt.Sprintf("Password for %s (empty to skip): ", cell(ask.Path)))
 		if err != nil {
-			errorf("couldn't read the password: %v\n", err)
+			errorf("couldn't read the password: %v", err)
 			return false, exitUnavailable
 		}
 		if pw == "" {

@@ -80,30 +80,26 @@ func parseRevert(args []string) (*revertArgs, int) {
 			a.json = true
 		case arg == "--to":
 			if i++; i == len(args) {
-				errorf("--to takes a turn\n")
+				errorf("--to takes a turn")
 				return nil, exitUsage
 			}
 			a.to = args[i]
 		case strings.HasPrefix(arg, "--to="):
 			a.to = strings.TrimPrefix(arg, "--to=")
 		case strings.HasPrefix(arg, "-"):
-			errorf("unknown flag %q\n", arg)
-			fmt.Fprint(os.Stderr, revertHelp)
-			return nil, exitUsage
+			return nil, usageErr(revertHelp, "unknown flag %q", arg)
 		case a.session != "":
-			errorf("revert takes one session\n")
+			errorf("revert takes one session")
 			return nil, exitUsage
 		default:
 			a.session = arg
 		}
 	}
 	if a.session == "" {
-		errorf("revert needs a session\n")
-		fmt.Fprint(os.Stderr, revertHelp)
-		return nil, exitUsage
+		return nil, usageErr(revertHelp, "revert needs a session")
 	}
 	if a.list && (a.to != "" || a.dryRun || a.force) {
-		errorf("--list changes nothing, so it takes no other flags but --json\n")
+		errorf("--list changes nothing, so it takes no other flags but --json")
 		return nil, exitUsage
 	}
 	return a, exitOK

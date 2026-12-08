@@ -1,13 +1,11 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"slices"
 	"strconv"
@@ -15,7 +13,6 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/ergonlabs-io/omni/internal/address"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/suggest"
@@ -79,56 +76,6 @@ request prints one request of a recorded session exactly as it was sent, to
 stdout. Run it with --help for more.
 `
 
-const attachHelp = `omni attach — follow a session, read-only
-
-USAGE
-    omni attach <session> [--from <seq> | --tail] [--json]
-    omni attach <task> [--tail] [--read-only] [--json]
-
-<session> is an ID, an unambiguous start of one, a name or an address. attach
-shows the session from its beginning, then follows it until it ends. ctrl-C
-leaves, and the session carries on.
-
-FLAGS
-    --from <seq>   start at this entry
-    --tail         skip the history, and show only what comes next
-    --read-only    send a task nothing
-    --json         one log entry per line, as the daemon sent it
-` + attachTaskHelp
-
-const chatHelp = `omni chat — talk to a session, one line at a time
-
-USAGE
-    omni chat <session> [--from <seq> | --tail] [--attach <file>]... [--json]
-    omni chat --new [--model <model>] [--attach <file>]... [--json]
-
-<session> is an ID, an unambiguous start of one, a name or an address. chat
-shows what attach shows, and sends each line of stdin to the session. Your own
-message comes back in the session like everything else.
-
---new starts a native session in the current directory, which runs in the
-daemon. Its model comes from --model, then the project, then native.model in
-omni.conf. Without one, or a key for it, the session says what's missing.
-
---attach gives the session its own read-only copy of a file, which goes with the
-first line you send, or by itself if stdin ends first. The session gets the copy
-and not the folder it came from, and counts as having taken in outside content.
-Text and code files work on a native session. The daemon refuses anything else,
-and says why.
-
-Leave with ctrl-C, and the session carries on. At the end of stdin, or ctrl-D,
-chat leaves once a native session has replied, or says it can't, and exits 69
-if so. A wrapped session is left at once.
-
-FLAGS
-    --new            start a native session
-    --model <model>  the model to start it with
-    --attach <file>  attach a file; repeat for more
-    --from <seq>     start at this entry
-    --tail           skip the history, and show only what comes next
-    --json           one log entry per line, as the daemon sent it
-`
-
 // sessionsDocument is what omni session --json prints.
 type sessionsDocument struct {
 	SchemaVersion int               `json:"schema_version"`
@@ -162,9 +109,7 @@ func runSessions(inv *Invocation) int {
 			asJSON = true
 		case "--device":
 			if i+1 >= len(inv.SubcommandArgs) || inv.SubcommandArgs[i+1] == "" {
-				errorf("--device takes the paired device's name\n")
-				fmt.Fprint(os.Stderr, sessionsHelp)
-				return exitUsage
+				return usageErr(sessionsHelp, "--device takes the paired device's name")
 			}
 			i++
 			device = inv.SubcommandArgs[i]
@@ -172,9 +117,7 @@ func runSessions(inv *Invocation) int {
 			fmt.Fprint(os.Stdout, sessionsHelp)
 			return exitOK
 		default:
-			errorf("unknown session argument %q\n", arg)
-			fmt.Fprint(os.Stderr, sessionsHelp)
-			return exitUsage
+			return usageErr(sessionsHelp, "unknown session argument %q", arg)
 		}
 	}
 
@@ -204,7 +147,7 @@ func runSessions(inv *Invocation) int {
 	}
 	if len(sessions) == 0 {
 		fmt.Fprintln(os.Stderr, "no sessions yet")
-		fmt.Fprintln(os.Stderr, "  start one with: omni claude, omni codex, or omni chat --new")
+		hint("start one with: omni claude, omni codex, or omni chat --new")
 		return exitOK
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
@@ -324,9 +267,7 @@ func decodeSessions(raw []json.RawMessage) ([]api.Session, error) {
 
 func runRename(args []string) int {
 	if len(args) != 2 {
-		errorf("rename takes a session and its new name\n")
-		fmt.Fprint(os.Stderr, sessionsHelp)
-		return exitUsage
+		return usageErr(sessionsHelp, "rename takes a session and its new name")
 	}
 	ctx, stop := signalContext()
 	defer stop()
@@ -349,9 +290,7 @@ func runRename(args []string) int {
 
 func runCompact(args []string) int {
 	if len(args) != 1 {
-		errorf("compact takes one session\n")
-		fmt.Fprint(os.Stderr, sessionsHelp)
-		return exitUsage
+		return usageErr(sessionsHelp, "compact takes one session")
 	}
 	ctx, stop := signalContext()
 	defer stop()
@@ -387,9 +326,7 @@ func runDelete(args []string) int {
 		}
 	}
 	if len(named) != 1 {
-		errorf("delete takes one session\n")
-		fmt.Fprint(os.Stderr, sessionsHelp)
-		return exitUsage
+		return usageErr(sessionsHelp, "delete takes one session")
 	}
 	ctx, stop := signalContext()
 	defer stop()
@@ -403,7 +340,7 @@ func runDelete(args []string) int {
 		return report(err)
 	}
 	if !yes {
-		errorf("this would delete session %s and any sessions below it, for good: add --yes to do it\n", cell(string(id)))
+		errorf("this would delete session %s and any sessions below it, for good: add --yes to do it", cell(string(id)))
 		return exitUsage
 	}
 	if err := deleteSession(ctx, d, id); err != nil {
@@ -426,9 +363,7 @@ func runKillWriter(args []string) int {
 		}
 	}
 	if len(named) != 1 {
-		errorf("kill-writer takes one session\n")
-		fmt.Fprint(os.Stderr, sessionsHelp)
-		return exitUsage
+		return usageErr(sessionsHelp, "kill-writer takes one session")
 	}
 	ctx, stop := signalContext()
 	defer stop()
@@ -586,326 +521,4 @@ func resolveSession(ctx context.Context, d *daemonConn, arg string) (event.Sessi
 		}
 		return "", &failure{code: exitUsage, msg: fmt.Sprintf("session %q is ambiguous", arg), hints: hints}
 	}
-}
-
-// followArgs is the command line attach and chat share.
-type followArgs struct {
-	session string
-	from    *uint64 // nil skips history
-	json    bool
-	out     io.Writer
-	create  bool   // start a native session rather than name one
-	model   string // what to start it with
-	attach  []string
-	files   []event.Part // attach, uploaded
-	// readOnly says attach to a task sends it nothing.
-	readOnly bool
-}
-
-// parseFollow reads the arguments of attach or chat. A nil result means it has
-// dealt with them, and the command should return the code.
-func parseFollow(verb, help string, args []string) (*followArgs, int) {
-	usage := func(format string, a ...any) (*followArgs, int) {
-		errorf(format+"\n", a...)
-		fmt.Fprint(os.Stderr, help)
-		return nil, exitUsage
-	}
-	zero := uint64(0)
-	a := &followArgs{from: &zero, out: os.Stdout}
-	tail, from := false, false
-	setFrom := func(v string) bool {
-		seq, err := strconv.ParseUint(v, 10, 64)
-		a.from, from = &seq, true
-		return err == nil
-	}
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		switch {
-		case arg == "--help" || arg == "-h":
-			fmt.Fprint(os.Stdout, help)
-			return nil, exitOK
-		case arg == "--json":
-			a.json = true
-		case verb == "attach" && arg == "--read-only":
-			a.readOnly = true
-		case verb == "chat" && arg == "--new":
-			a.create = true
-		case verb == "chat" && arg == "--model":
-			i++
-			if i == len(args) {
-				return usage("flag --model requires a value")
-			}
-			a.model = args[i]
-		case verb == "chat" && strings.HasPrefix(arg, "--model="):
-			a.model = strings.TrimPrefix(arg, "--model=")
-		case verb == "chat" && arg == "--attach":
-			i++
-			if i == len(args) {
-				return usage("flag --attach requires a file")
-			}
-			a.attach = append(a.attach, args[i])
-		case verb == "chat" && strings.HasPrefix(arg, "--attach="):
-			a.attach = append(a.attach, strings.TrimPrefix(arg, "--attach="))
-		case arg == "--tail":
-			tail = true
-		case arg == "--from":
-			i++
-			if i == len(args) {
-				return usage("flag --from requires a value")
-			}
-			if !setFrom(args[i]) {
-				return usage("--from needs an entry's seq, not %q", args[i])
-			}
-		case strings.HasPrefix(arg, "--from="):
-			if v := strings.TrimPrefix(arg, "--from="); !setFrom(v) {
-				return usage("--from needs an entry's seq, not %q", v)
-			}
-		case strings.HasPrefix(arg, "-"):
-			return usage("unknown %s argument %q", verb, arg)
-		case a.session != "":
-			return usage("%s takes one session, and got %q and %q", verb, a.session, arg)
-		default:
-			a.session = arg
-		}
-	}
-	switch {
-	case a.create && a.session != "":
-		return usage("--new starts a session, and got %q too", a.session)
-	case a.create && (tail || from):
-		return usage("a new session has no history to start from")
-	case a.model != "" && !a.create:
-		return usage("--model goes with --new: an existing session keeps its model")
-	case a.create:
-		return a, exitOK
-	case a.session == "" && verb == "chat":
-		return usage("chat requires a session, or --new to start one")
-	case a.session == "":
-		return usage("%s requires a session", verb)
-	}
-	if tail && from {
-		return usage("--tail and --from each say where to start; give one")
-	}
-	if tail {
-		a.from = nil
-	}
-	return a, exitOK
-}
-
-// busyHint explains the one refusal a follower can do something about.
-func busyHint(err error) error {
-	var refused *api.Error
-	if errors.As(err, &refused) && refused.Data.Code == api.CodeSessionBusy {
-		return &failure{code: exitUnavailable, msg: refused.Message, hints: []string{
-			"another process has this session, and the daemon can't reach it",
-			"run this again once the agent has exited",
-		}}
-	}
-	return err
-}
-
-// startFollowing connects and works out which session is meant.
-func startFollowing(ctx context.Context, verb string, a *followArgs) (*daemonConn, *follower, error) {
-	d, err := connectFor(ctx, &a.session)
-	if err != nil {
-		return nil, nil, err
-	}
-	// Files go first, so that one the daemon refuses leaves no session behind.
-	var id event.SessionID
-	if a.create {
-		if a.files, err = uploadFiles(ctx, d, "", a.model, a.attach); err == nil {
-			id, err = newSession(ctx, d, a.model)
-		}
-	} else if id, err = resolveSession(ctx, d, a.session); err == nil {
-		a.files, err = uploadFiles(ctx, d, id, "", a.attach)
-	}
-	if err != nil {
-		d.close()
-		return nil, nil, err
-	}
-	return d, newFollower(d, id, verb, *a), nil
-}
-
-// newSession starts a native session here. Its ID goes to stderr, as stdout is the
-// session, and it is how to get back to it.
-func newSession(ctx context.Context, d *daemonConn, model string) (event.SessionID, error) {
-	dir, err := os.Getwd()
-	if err != nil {
-		return "", &failure{code: exitSoftware, msg: fmt.Sprintf("can't tell where this is: %v", err)}
-	}
-	var got api.SessionResult
-	err = d.call(ctx, "session.create", api.CreateSessionParams{ClientMsgID: rand.Text(), Path: dir, Model: model}, &got)
-	if err != nil {
-		return "", err
-	}
-	fmt.Fprintf(os.Stderr, "session %s, model %s\n", cell(string(got.Session.ID)), cell(got.Session.Model))
-	return got.Session.ID, nil
-}
-
-func runAttach(inv *Invocation) int {
-	a, code := parseFollow("attach", attachHelp, inv.SubcommandArgs)
-	if a == nil {
-		return code
-	}
-	ctx, stop := signalContext()
-	defer stop()
-	target, err := lookUp(ctx, a)
-	if err != nil {
-		return leave(err)
-	}
-	switch {
-	case target.session == "":
-		arg := a.session
-		d, err := connectFor(ctx, &arg)
-		if err != nil {
-			return leave(err)
-		}
-		defer d.close()
-		return attachProcess(ctx, d, target.task, a)
-	case target.child && !a.readOnly && !a.json:
-		// A background child is one a person is meant to be able to join.
-		if ad, err := address.Parse(a.session); err != nil || ad.Device == "" {
-			a.session = string(target.session)
-		}
-		return converse(ctx, "attach", a)
-	}
-	d, f, err := startFollowing(ctx, "attach", a)
-	if err != nil {
-		return leave(err)
-	}
-	defer d.close()
-	if err := f.run(ctx); err != nil {
-		return leave(busyHint(err))
-	}
-	if f.ended {
-		fmt.Fprintln(os.Stderr, "session ended")
-	}
-	return exitOK
-}
-
-// lookUp says what attach was given.
-func lookUp(ctx context.Context, a *followArgs) (attachTarget, error) {
-	// A copy: the address a person wrote stays what names the device, for the
-	// connections that follow.
-	arg := a.session
-	d, err := connectFor(ctx, &arg)
-	if err != nil {
-		return attachTarget{}, err
-	}
-	defer d.close()
-	return findAttachTarget(ctx, d, arg)
-}
-
-// leave turns how a command ended into an exit code. A cancelled context is the
-// user leaving, which isn't a failure.
-func leave(err error) int {
-	if err == nil || errors.Is(err, context.Canceled) {
-		return exitOK
-	}
-	return report(err)
-}
-
-func runChat(inv *Invocation) int {
-	a, code := parseFollow("chat", chatHelp, inv.SubcommandArgs)
-	if a == nil {
-		return code
-	}
-	ctx, stop := signalContext()
-	defer stop()
-	return converse(ctx, "chat", a)
-}
-
-// converse shows a session and sends it each line of stdin.
-func converse(ctx context.Context, verb string, a *followArgs) int {
-	d, f, err := startFollowing(ctx, verb, a)
-	if err != nil {
-		return leave(err)
-	}
-	defer d.close()
-
-	following := make(chan error, 1)
-	go func() { following <- f.run(ctx) }()
-	select {
-	case err := <-following:
-		return endChat(f, err, exitOK)
-	case <-f.ready:
-	}
-	exit := exitOK
-	last := f.head
-	sent := false
-	files := a.files
-	submit := func(content []event.Part) {
-		var r api.SubmitResult
-		err := d.call(ctx, "session.submit", api.SubmitParams{
-			SessionID:   f.id,
-			ClientMsgID: rand.Text(),
-			Input:       api.Input{Content: content},
-		}, &r)
-		switch {
-		case err == nil:
-			last = max(last, r.Seq)
-			sent = true
-			files = nil
-		case ctx.Err() == nil:
-			exit = report(err)
-		}
-	}
-	lines := readLines(os.Stdin)
-	for {
-		select {
-		case err := <-following:
-			return endChat(f, err, exit)
-		case line, ok := <-lines:
-			if !ok {
-				if len(files) > 0 {
-					submit(files)
-				}
-				lines = nil
-				f.leaveAfter(last, sent)
-				continue
-			}
-			submit(slices.Concat([]event.Part{{Type: event.PartText, Text: line}}, files))
-		}
-	}
-}
-
-func endChat(f *follower, err error, exit int) int {
-	if err != nil {
-		if code := leave(busyHint(err)); code != exitOK {
-			return code
-		}
-		return exit
-	}
-	if f.ended {
-		return report(&failure{code: exitUnavailable, msg: fmt.Sprintf("session %s has ended", f.id), hints: []string{
-			"an ended session can't take input",
-			fmt.Sprintf("its history is still there: omni attach %s", f.id),
-		}})
-	}
-	if f.refused.Load() {
-		return report(&failure{code: exitUnavailable, msg: fmt.Sprintf("session %s can't run", f.id), hints: []string{
-			"its last notice says why, and what you sent is still waiting",
-			fmt.Sprintf("once that's fixed: omni %s %s", f.verb, f.id),
-		}})
-	}
-	return exit
-}
-
-// readLines delivers stdin line by line, skipping blank ones, and closes at the
-// end of it. A line has no length limit, because a paste has none.
-func readLines(r io.Reader) <-chan string {
-	lines := make(chan string)
-	go func() {
-		defer close(lines)
-		br := bufio.NewReader(r)
-		for {
-			line, err := br.ReadString('\n')
-			if line = strings.TrimRight(line, "\r\n"); strings.TrimSpace(line) != "" {
-				lines <- line
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
-	return lines
 }

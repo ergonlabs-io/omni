@@ -55,11 +55,6 @@ type approveArgs struct {
 // parseApprove reads approve's arguments. A nil result means it has dealt with them,
 // and the command should return the code.
 func parseApprove(args []string) (*approveArgs, int) {
-	usage := func(format string, a ...any) (*approveArgs, int) {
-		errorf(format+"\n", a...)
-		fmt.Fprint(os.Stderr, approveHelp)
-		return nil, exitUsage
-	}
 	a := &approveArgs{decision: event.AllowOnce}
 	var reject, always bool
 	for i := 0; i < len(args); i++ {
@@ -84,36 +79,36 @@ func parseApprove(args []string) (*approveArgs, int) {
 		case arg == "--session":
 			v, ok := value()
 			if !ok {
-				return usage("--session needs a session")
+				return nil, usageErr(approveHelp, "--session needs a session")
 			}
 			a.session = v
 		case arg == "--response":
 			v, ok := value()
 			if !ok {
-				return usage("--response needs a value")
+				return nil, usageErr(approveHelp, "--response needs a value")
 			}
 			var object map[string]any
 			if err := json.Unmarshal([]byte(v), &object); err != nil || object == nil {
-				return usage("--response %q is not a JSON object", v)
+				return nil, usageErr(approveHelp, "--response %q is not a JSON object", v)
 			}
 			a.response = json.RawMessage(v)
 		case strings.HasPrefix(arg, "-"):
-			return usage("unknown approve argument %q", arg)
+			return nil, usageErr(approveHelp, "unknown approve argument %q", arg)
 		case a.id != "":
-			return usage("approve answers one approval at a time")
+			return nil, usageErr(approveHelp, "approve answers one approval at a time")
 		default:
 			a.id = event.ApprovalID(arg)
 		}
 	}
 	switch {
 	case reject && always:
-		return usage("--reject and --always say opposite things")
+		return nil, usageErr(approveHelp, "--reject and --always say opposite things")
 	case reject && a.response != nil:
-		return usage("a rejection takes no --response")
+		return nil, usageErr(approveHelp, "a rejection takes no --response")
 	case a.id == "" && (reject || always || a.response != nil):
-		return usage("which approval? omni approve lists them")
+		return nil, usageErr(approveHelp, "which approval? omni approve lists them")
 	case a.id != "" && a.json:
-		return usage("--json is for the list")
+		return nil, usageErr(approveHelp, "--json is for the list")
 	case reject:
 		a.decision = event.RejectOnce
 	case always:

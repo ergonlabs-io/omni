@@ -71,3 +71,16 @@ func run(argv []string) int {
 func errorf(format string, a ...any) {
 	fmt.Fprintf(os.Stderr, "omni: "+format+"\n", a...)
 }
+
+// usageErr prints an error and the command's help, separated by a blank line.
+func usageErr(help, format string, args ...any) int {
+	errorf(format, args...)
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprint(os.Stderr, help)
+	return exitUsage
+}
+
+// hint prints an indented line without the error prefix.
+func hint(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "  "+format+"\n", args...)
+}

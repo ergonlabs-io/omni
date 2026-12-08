@@ -21,17 +21,17 @@ import (
 func runAgent(inv *Invocation) int {
 	p := profile.Lookup(inv.Agent)
 	if p == nil {
-		errorf("agent %q not found\n", inv.Agent)
+		errorf("agent %q not found", inv.Agent)
 		if s := profile.Suggest(inv.Agent); len(s) > 0 {
-			fmt.Fprintf(os.Stderr, "  did you mean: %s\n\n", strings.Join(s, ", "))
+			hint("did you mean: %s\n", strings.Join(s, ", "))
 		}
-		fmt.Fprintf(os.Stderr, "  known agents: %s\n", strings.Join(profile.Names(), ", "))
+		hint("known agents: %s", strings.Join(profile.Names(), ", "))
 		return exitUsage
 	}
 
 	// --model-map requires a wire format we can decode.
 	if len(inv.All("--model-map")) > 0 && !p.APIStyle.CanRewrite() {
-		errorf("cannot apply --model-map for agent %q\n", p.Name)
+		errorf("cannot apply --model-map for agent %q", p.Name)
 		fmt.Fprintf(os.Stderr,
 			"  model rewriting is Anthropic-only in this version.\n"+
 				"  %s traffic passes through unchanged.\n", p.Name)
@@ -89,8 +89,8 @@ func runAgent(inv *Invocation) int {
 	binPath := eff.Binary.V
 	if binPath == "" {
 		if binPath, err = p.Resolve(); err != nil {
-			errorf("%v\n", err)
-			fmt.Fprintf(os.Stderr, "  install %s, or set `binary` under [agents.%s] in ~/.omni/omni.conf\n",
+			errorf("%v", err)
+			hint("install %s, or set `binary` under [agents.%s] in ~/.omni/omni.conf",
 				p.Binary, p.Name)
 			return exitUnavailable
 		}
@@ -142,8 +142,8 @@ func applySettings(eff *config.Effective, settings map[string]string) error {
 
 func runSubcommand(inv *Invocation) int {
 	if len(inv.All("-c")) > 0 && inv.Subcommand != "config" && inv.Subcommand != "serve" {
-		errorf("-c applies to `omni <agent>`, `omni serve` and `omni config`, not to %s\n", inv.Subcommand)
-		fmt.Fprintf(os.Stderr, "  a running daemon keeps the settings it started with\n")
+		errorf("-c applies to `omni <agent>`, `omni serve` and `omni config`, not to %s", inv.Subcommand)
+		hint("a running daemon keeps the settings it started with")
 		return exitUsage
 	}
 	if _, ok := experimentalCommands[inv.Subcommand]; ok && !experimentalOn() {

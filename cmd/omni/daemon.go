@@ -143,9 +143,7 @@ func runDaemon(inv *Invocation) int {
 		case verb == "" && (arg == "status" || arg == "restart" || arg == "stop" || arg == "uninstall"):
 			verb = arg
 		default:
-			errorf("daemon: unknown argument %q\n", arg)
-			fmt.Fprint(os.Stderr, daemonHelp)
-			return exitUsage
+			return usageErr(daemonHelp, "daemon: unknown argument %q", arg)
 		}
 	}
 	home, err := config.Home()

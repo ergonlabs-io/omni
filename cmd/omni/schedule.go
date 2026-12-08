@@ -96,9 +96,7 @@ func runSchedule(inv *Invocation) int {
 }
 
 func scheduleUsage(why string) int {
-	errorf("%s\n", why)
-	fmt.Fprint(os.Stderr, scheduleHelp)
-	return exitUsage
+	return usageErr(scheduleHelp, "%s", why)
 }
 
 // scheduleFlags reads --flag value pairs. bare is what's left, in order.

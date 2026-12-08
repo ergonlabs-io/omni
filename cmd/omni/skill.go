@@ -14,7 +14,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/skillrun"
 )
 
-const skillHelp = `omni skill: recorded skills (teach by demonstration)
+const skillHelp = `omni skill — record a browser task, and replay it
 
 Usage:
     omni skill record <name> <practice url> [--from typed|link|bookmark] [--site <url>]... [--project <project id>]
@@ -81,9 +81,7 @@ func runSkill(inv *Invocation) int {
 	}
 	cmd, err := parseRecordArgs(args[1:])
 	if err != nil {
-		errorf("%v\n", err)
-		fmt.Fprint(os.Stderr, skillHelp)
-		return exitUsage
+		return usageErr(skillHelp, "%v", err)
 	}
 	wd, err := os.Getwd()
 	if err != nil {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/profile"
@@ -198,4 +199,42 @@ func unknownFlag(name string) error {
 		"  omni's own flags must come before the agent name.\n"+
 		"  everything after the agent name is passed to it verbatim:\n"+
 		"    omni --mode record claude --some-claude-flag", name)
+}
+
+// peerSwitches are the flags that take no value.
+var peerSwitches = []string{"json", "vouched"}
+
+// peerFlags reads the flags a peers command takes: names it allows, each with a
+// value (except the switches), and at most the number of positional arguments it
+// takes.
+func peerFlags(args []string, allowed []string, positional int) (map[string]string, []string, error) {
+	flags := map[string]string{}
+	var pos []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "--") {
+			pos = append(pos, a)
+			continue
+		}
+		name, value, has := strings.Cut(a[2:], "=")
+		if !slices.Contains(allowed, name) {
+			return nil, nil, fmt.Errorf("unknown flag --%s", name)
+		}
+		if slices.Contains(peerSwitches, name) {
+			flags[name] = "true"
+			continue
+		}
+		if !has {
+			if i+1 >= len(args) {
+				return nil, nil, fmt.Errorf("--%s takes a value", name)
+			}
+			i++
+			value = args[i]
+		}
+		flags[name] = value
+	}
+	if len(pos) > positional {
+		return nil, nil, fmt.Errorf("too many arguments: %s", strings.Join(pos, " "))
+	}
+	return flags, pos, nil
 }

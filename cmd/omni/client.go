@@ -54,9 +54,9 @@ func report(err error) int {
 		errorf("%s", f.msg)
 		return f.code
 	}
-	errorf("%s\n", f.msg)
-	for _, hint := range f.hints {
-		fmt.Fprintf(os.Stderr, "  %s\n", hint)
+	errorf("%s", f.msg)
+	for _, line := range f.hints {
+		hint("%s", line)
 	}
 	return f.code
 }

@@ -166,7 +166,7 @@ func parseGatewayFlags(raw []string) (*gatewayFlags, error) {
 func runGateway(inv *Invocation) int {
 	f, err := parseGatewayFlags(inv.SubcommandArgs)
 	if err != nil {
-		return usageError(gatewayHelp, "%v", err)
+		return usageErr(gatewayHelp, "%v", err)
 	}
 	if f.helping {
 		fmt.Fprint(os.Stdout, gatewayHelp)
@@ -180,7 +180,7 @@ func runGateway(inv *Invocation) int {
 		return useGateway(f, "")
 	}
 	if len(names) != 1 {
-		return usageError(gatewayHelp, "gateway %s takes one name", verb)
+		return usageErr(gatewayHelp, "gateway %s takes one name", verb)
 	}
 	switch verb {
 	case "add":
@@ -208,7 +208,7 @@ func runGateway(inv *Invocation) int {
 		fmt.Fprintf(os.Stdout, "removed %s and its key. Open sessions send nothing more to it: their next message is refused, and says why.\n", cell(names[0]))
 		return exitOK
 	}
-	return usageError(gatewayHelp, "unknown gateway command %q", verb)
+	return usageErr(gatewayHelp, "unknown gateway command %q", verb)
 }
 
 func saveGateway(f *gatewayFlags, name string, replace bool) int {
@@ -218,7 +218,7 @@ func saveGateway(f *gatewayFlags, name string, replace bool) int {
 		p.APIStyle = "anthropic"
 	}
 	if p.URL == "" {
-		return usageError(gatewayHelp, "gateway %s needs --url", f.words[0])
+		return usageErr(gatewayHelp, "gateway %s needs --url", f.words[0])
 	}
 	key := ""
 	switch {
@@ -231,7 +231,7 @@ func saveGateway(f *gatewayFlags, name string, replace bool) int {
 		p.Credential = api.CredentialKey
 		var err error
 		if key, err = readKey(); err != nil {
-			errorf("the key can't be read: %v\n", err)
+			errorf("the key can't be read: %v", err)
 			return exitUnavailable
 		}
 	}
@@ -248,7 +248,7 @@ func saveGateway(f *gatewayFlags, name string, replace bool) int {
 	}
 	if key != "" {
 		if err := d.call(ctx, "gateway.setKey", api.GatewayKeyParams{Name: name, Key: key}, &got); err != nil {
-			errorf("%s was saved with no key: run omni gateway key %s\n", cell(name), cell(name))
+			errorf("%s was saved with no key: run omni gateway key %s", cell(name), cell(name))
 			return report(err)
 		}
 	}
@@ -265,7 +265,7 @@ func saveGateway(f *gatewayFlags, name string, replace bool) int {
 func setGatewayKey(f *gatewayFlags, name string) int {
 	key, err := readKey()
 	if err != nil {
-		errorf("the key can't be read: %v\n", err)
+		errorf("the key can't be read: %v", err)
 		return exitUnavailable
 	}
 	var got api.Gateway
@@ -284,10 +284,10 @@ func setGatewayKey(f *gatewayFlags, name string) int {
 func setGatewayCerts(f *gatewayFlags, name string) int {
 	p := api.GatewayCertsParams{Name: name, RemoveCA: f.noCA, RemoveClientCert: f.noCert}
 	if (f.cert == "") != (f.certKey == "") {
-		return usageError(gatewayHelp, "--cert and --cert-key go together")
+		return usageErr(gatewayHelp, "--cert and --cert-key go together")
 	}
 	if f.ca == "" && f.cert == "" && !f.noCA && !f.noCert {
-		return usageError(gatewayHelp, "gateway certs needs --ca, --cert and --cert-key, --no-ca or --no-cert")
+		return usageErr(gatewayHelp, "gateway certs needs --ca, --cert and --cert-key, --no-ca or --no-cert")
 	}
 	for _, file := range []struct {
 		path string
@@ -299,7 +299,7 @@ func setGatewayCerts(f *gatewayFlags, name string) int {
 		}
 		data, err := readCertFile(file.path)
 		if err != nil {
-			errorf("%s can't be read: %v\n", file.what, err)
+			errorf("%s can't be read: %v", file.what, err)
 			return exitUnavailable
 		}
 		*file.into = data
@@ -375,7 +375,7 @@ func testGateway(f *gatewayFlags, name string) int {
 		return exitOK
 	}
 	if !f.asJSON {
-		errorf("%s\n", cell(got.Problem))
+		errorf("%s", cell(got.Problem))
 	}
 	return exitUnavailable
 }
@@ -401,7 +401,7 @@ func refreshGateway(f *gatewayFlags, name string) int {
 		return exitOK
 	}
 	if !f.asJSON {
-		errorf("%s\n", cell(got.Problem))
+		errorf("%s", cell(got.Problem))
 	}
 	return exitUnavailable
 }
@@ -437,7 +437,7 @@ func listGateways(asJSON bool) int {
 		return printJSON(got)
 	}
 	if got.Problem != "" {
-		errorf("%s\n", cell(got.Problem))
+		errorf("%s", cell(got.Problem))
 	}
 	if len(got.Gateways) == 0 && got.Problem == "" {
 		fmt.Fprintln(os.Stdout, "no gateways: add one with omni gateway add")

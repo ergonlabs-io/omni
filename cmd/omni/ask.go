@@ -60,11 +60,6 @@ type askArgs struct {
 // parseAsk reads ask's arguments. A nil result means it has dealt with them, and the
 // command should return the code.
 func parseAsk(args []string) (*askArgs, int) {
-	usage := func(format string, a ...any) (*askArgs, int) {
-		errorf(format+"\n", a...)
-		fmt.Fprint(os.Stderr, askHelp)
-		return nil, exitUsage
-	}
 	a := &askArgs{timeout: askWait}
 	var named []string
 	setTimeout := func(v string) bool {
@@ -88,27 +83,27 @@ func parseAsk(args []string) (*askArgs, int) {
 		case arg == "--timeout":
 			i++
 			if i == len(args) {
-				return usage("--timeout needs a duration")
+				return nil, usageErr(askHelp, "--timeout needs a duration")
 			}
 			if !setTimeout(args[i]) {
-				return usage("--timeout needs a duration like 30s, not %q", args[i])
+				return nil, usageErr(askHelp, "--timeout needs a duration like 30s, not %q", args[i])
 			}
 		case strings.HasPrefix(arg, "--timeout="):
 			if v := strings.TrimPrefix(arg, "--timeout="); !setTimeout(v) {
-				return usage("--timeout needs a duration like 30s, not %q", v)
+				return nil, usageErr(askHelp, "--timeout needs a duration like 30s, not %q", v)
 			}
 		case strings.HasPrefix(arg, "-"):
-			return usage("unknown ask argument %q", arg)
+			return nil, usageErr(askHelp, "unknown ask argument %q", arg)
 		default:
 			named = append(named, arg)
 		}
 	}
 	if len(named) != 2 {
-		return usage("ask takes a session and a question, and got %d arguments: quote the question", len(named))
+		return nil, usageErr(askHelp, "ask takes a session and a question, and got %d arguments: quote the question", len(named))
 	}
 	a.session, a.question = named[0], named[1]
 	if strings.TrimSpace(a.question) == "" {
-		return usage("the question is empty")
+		return nil, usageErr(askHelp, "the question is empty")
 	}
 	return a, exitOK
 }

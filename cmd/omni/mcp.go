@@ -85,15 +85,11 @@ func runMCP(inv *Invocation) int {
 	case "unset":
 		return runMCPUnset(args[1:])
 	}
-	errorf("unknown mcp command %q\n", args[0])
-	fmt.Fprint(os.Stderr, mcpHelp)
-	return exitUsage
+	return usageErr(mcpHelp, "unknown mcp command %q", args[0])
 }
 
 func mcpUsage(format string, a ...any) int {
-	errorf(format+"\n", a...)
-	fmt.Fprint(os.Stderr, mcpHelp)
-	return exitUsage
+	return usageErr(mcpHelp, format, a...)
 }
 
 func runMCPLogin(args []string) int {
@@ -246,11 +242,11 @@ func runMCPToken(args []string) int {
 	}
 	token, err := readToken()
 	if err != nil {
-		errorf("the token can't be read: %v\n", err)
+		errorf("the token can't be read: %v", err)
 		return exitUnavailable
 	}
 	if strings.TrimSpace(token) == "" {
-		errorf("no token was given\n")
+		errorf("no token was given")
 		return exitUsage
 	}
 	ctx, stop := signalContext()
@@ -417,11 +413,11 @@ func runMCPSecret(args []string) int {
 	}
 	value, err := readToken()
 	if err != nil {
-		errorf("the secret can't be read: %v\n", err)
+		errorf("the secret can't be read: %v", err)
 		return exitUnavailable
 	}
 	if strings.TrimSpace(value) == "" {
-		errorf("no secret was given\n")
+		errorf("no secret was given")
 		return exitUsage
 	}
 	var bound auth.BoundCommand

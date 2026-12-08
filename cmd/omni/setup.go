@@ -87,20 +87,12 @@ func setupArgs(verb, help string, args []string) (words []string, asJSON, done b
 			fmt.Fprint(os.Stdout, help)
 			return nil, false, true, exitOK
 		case strings.HasPrefix(arg, "-"):
-			errorf("unknown %s argument %q\n", verb, arg)
-			fmt.Fprint(os.Stderr, help)
-			return nil, false, true, exitUsage
+			return nil, false, true, usageErr(help, "unknown %s argument %q", verb, arg)
 		default:
 			words = append(words, arg)
 		}
 	}
 	return words, asJSON, false, exitOK
-}
-
-func usageError(help, format string, args ...any) int {
-	errorf(format+"\n", args...)
-	fmt.Fprint(os.Stderr, help)
-	return exitUsage
 }
 
 func printJSON(v any) int { return printJSONTo(os.Stdout, v) }
@@ -120,7 +112,7 @@ func runStatus(inv *Invocation) int {
 		return code
 	}
 	if len(words) > 0 {
-		return usageError(statusHelp, "unknown status argument %q", words[0])
+		return usageErr(statusHelp, "unknown status argument %q", words[0])
 	}
 	ctx, stop := signalContext()
 	defer stop()
@@ -229,9 +221,9 @@ func runAgents(inv *Invocation) int {
 	switch {
 	case len(words) == 0:
 	case words[0] != "link" && words[0] != "unlink":
-		return usageError(agentsHelp, "unknown agents command %q", words[0])
+		return usageErr(agentsHelp, "unknown agents command %q", words[0])
 	case len(words) != 2:
-		return usageError(agentsHelp, "agents %s takes one agent", words[0])
+		return usageErr(agentsHelp, "agents %s takes one agent", words[0])
 	default:
 		var got api.AgentStatus
 		linked := words[0] == "link"
@@ -280,7 +272,7 @@ func runModels(inv *Invocation) int {
 			i++
 			backend = raw[i]
 		case raw[i] == "--backend":
-			return usageError(modelsHelp, "--backend takes a name")
+			return usageErr(modelsHelp, "--backend takes a name")
 		case strings.HasPrefix(raw[i], "--backend="):
 			backend = strings.TrimPrefix(raw[i], "--backend=")
 		default:
@@ -294,12 +286,12 @@ func runModels(inv *Invocation) int {
 	switch {
 	case len(words) == 0:
 		if backend != "" {
-			return usageError(modelsHelp, "--backend goes with models set")
+			return usageErr(modelsHelp, "--backend goes with models set")
 		}
 		return listModels(asJSON)
 	case words[0] == "refresh":
 		if backend != "" || len(words) > 2 {
-			return usageError(modelsHelp, "models refresh takes one provider, or none")
+			return usageErr(modelsHelp, "models refresh takes one provider, or none")
 		}
 		p := api.ModelRefreshParams{}
 		if len(words) == 2 {
@@ -314,9 +306,9 @@ func runModels(inv *Invocation) int {
 		}
 		return showModels(got)
 	case words[0] != "set":
-		return usageError(modelsHelp, "unknown models command %q", words[0])
+		return usageErr(modelsHelp, "unknown models command %q", words[0])
 	case len(words) != 2:
-		return usageError(modelsHelp, "models set takes one model")
+		return usageErr(modelsHelp, "models set takes one model")
 	}
 	var status api.StatusResult
 	if err := setupCall("daemon.setModel", api.SetModelParams{Model: words[1], Backend: backend}, &status); err != nil {

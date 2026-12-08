@@ -72,20 +72,20 @@ SUBCOMMANDS
     init         create or repair ~/.omni
     setup        install the document engine or the browser driver
     status       say whether a session would run, and what omni keeps
-    key          add your own API key for native sessions, and a spend cap
+    key          manage API keys for native sessions, and a spend cap
     models       list models, and set the default
     gateway      connect omni to an inference gateway
     agents       show Claude Code and Codex, and link them to omni
     config       show, check, and locate configuration
     project      settings for every session in a project: omni project config
     mcp          credentials for MCP servers
-    memory       the notes a project's sessions keep; accept what a session proposed
+    memory       manage the notes a project's sessions keep for later sessions
     serve        run the omni daemon, or install it as a service
-    daemon       restart, stop or uninstall the daemon
+    daemon       see, restart, stop or uninstall the daemon
 
   Tools
     browser      sign in to a site in a project's browser, and see its sign-ins
-    doc          read and edit Office files, from a session's commands
+    doc          read documents and edit Office files from a session's commands
     acp          serve editors over ACP v1 on stdin and stdout
 
     help <command> says more about one of them; version says which omni this is

@@ -37,21 +37,15 @@ func runTodo(inv *Invocation) int {
 		case arg == "--json":
 			asJSON = true
 		case strings.HasPrefix(arg, "-"):
-			errorf("unknown flag %q\n", arg)
-			fmt.Fprint(os.Stderr, todoHelp)
-			return exitUsage
+			return usageErr(todoHelp, "unknown flag %q", arg)
 		case session != "":
-			errorf("todo takes one session, and got %q and %q\n", session, arg)
-			fmt.Fprint(os.Stderr, todoHelp)
-			return exitUsage
+			return usageErr(todoHelp, "todo takes one session, and got %q and %q", session, arg)
 		default:
 			session = arg
 		}
 	}
 	if session == "" {
-		errorf("todo requires a session\n")
-		fmt.Fprint(os.Stderr, todoHelp)
-		return exitUsage
+		return usageErr(todoHelp, "todo requires a session")
 	}
 	ctx, stop := signalContext()
 	defer stop()
@@ -78,7 +72,7 @@ func runTodo(inv *Invocation) int {
 	}
 	if len(got.Steps) == 0 {
 		fmt.Fprintln(os.Stdout, "no todo list")
-		fmt.Fprintln(os.Stderr, "  for its background commands and child sessions: omni tasks")
+		hint("for its background commands and child sessions: omni tasks")
 		return exitOK
 	}
 	for _, s := range got.Steps {

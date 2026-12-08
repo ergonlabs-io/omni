@@ -20,7 +20,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/daemon"
 )
 
-const breakerHelp = `omni breaker — see and clear circuit breakers
+const breakerHelp = `omni breaker — see and clear the circuit breakers that stopped a session
 
 USAGE
     omni breaker                                   list sessions a breaker stopped
@@ -67,9 +67,7 @@ func runBreaker(inv *Invocation) int {
 		return exitOK
 	}
 	if args[0] != "clear" {
-		errorf("unknown breaker command %q\n", args[0])
-		fmt.Fprint(os.Stderr, breakerHelp)
-		return exitUsage
+		return usageErr(breakerHelp, "unknown breaker command %q", args[0])
 	}
 	c, code, ok := parseClear(args[1:])
 	if !ok {
@@ -110,11 +108,6 @@ func listTrips(w io.Writer, trips []breaker.Trip) {
 
 // parseClear reads clear's arguments into a clearance with no session resolved yet.
 func parseClear(args []string) (breaker.Clearance, int, bool) {
-	usage := func(format string, a ...any) (breaker.Clearance, int, bool) {
-		errorf(format+"\n", a...)
-		fmt.Fprint(os.Stderr, breakerHelp)
-		return breaker.Clearance{}, exitUsage, false
-	}
 	var c breaker.Clearance
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -133,11 +126,11 @@ func parseClear(args []string) (breaker.Clearance, int, bool) {
 		case "--limit", "--allow":
 			v, ok := next()
 			if !ok {
-				return usage("%s needs a number", name)
+				return breaker.Clearance{}, usageErr(breakerHelp, "%s needs a number", name), false
 			}
 			n, err := strconv.ParseFloat(strings.TrimPrefix(v, "$"), 64)
 			if err != nil || n <= 0 || n != n || n > 1e15 {
-				return usage("%s %s isn't a number above 0", name, v)
+				return breaker.Clearance{}, usageErr(breakerHelp, "%s %s isn't a number above 0", name, v), false
 			}
 			if name == "--limit" {
 				c.Limit = &n
@@ -147,24 +140,24 @@ func parseClear(args []string) (breaker.Clearance, int, bool) {
 		case "--cap":
 			v, ok := next()
 			if !ok || !slices.Contains(breaker.Caps, v) {
-				return usage("--cap takes one of %s", strings.Join(breaker.Caps, ", "))
+				return breaker.Clearance{}, usageErr(breakerHelp, "--cap takes one of %s", strings.Join(breaker.Caps, ", ")), false
 			}
 			c.Cap = v
 		default:
 			if strings.HasPrefix(arg, "-") {
-				return usage("unknown flag %q", arg)
+				return breaker.Clearance{}, usageErr(breakerHelp, "unknown flag %q", arg), false
 			}
 			if c.Session != "" {
-				return usage("clear takes one session, and got %q and %q", c.Session, arg)
+				return breaker.Clearance{}, usageErr(breakerHelp, "clear takes one session, and got %q and %q", c.Session, arg), false
 			}
 			c.Session = arg
 		}
 	}
 	switch {
 	case c.Session == "":
-		return usage("clear requires a session")
+		return breaker.Clearance{}, usageErr(breakerHelp, "clear requires a session"), false
 	case (c.Limit == nil) == (c.Allow == nil):
-		return usage("clear takes one of --limit and --allow")
+		return breaker.Clearance{}, usageErr(breakerHelp, "clear takes one of --limit and --allow"), false
 	}
 	return c, exitOK, true
 }

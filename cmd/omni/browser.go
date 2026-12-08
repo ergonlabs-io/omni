@@ -80,9 +80,7 @@ func runBrowser(inv *Invocation) int {
 	verb := args[0]
 	cmd, err := parseBrowserArgs(verb, args[1:])
 	if err != nil {
-		errorf("%v\n", err)
-		fmt.Fprint(os.Stderr, browserHelp)
-		return exitUsage
+		return usageErr(browserHelp, "%v", err)
 	}
 	if cmd.help {
 		fmt.Fprint(os.Stdout, browserHelp)

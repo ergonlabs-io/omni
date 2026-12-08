@@ -241,9 +241,7 @@ func runReport(inv *Invocation) int {
 	}
 	a, err := parseReportArgs(inv.SubcommandArgs)
 	if err != nil {
-		errorf("%v\n", err)
-		fmt.Fprint(os.Stderr, reportHelp)
-		return exitUsage
+		return usageErr(reportHelp, "%v", err)
 	}
 	home, err := config.Home()
 	if err != nil {

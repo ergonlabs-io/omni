@@ -46,23 +46,17 @@ func runSessionRequest(args []string) int {
 			fmt.Fprint(os.Stdout, requestHelp)
 			return exitOK
 		case strings.HasPrefix(arg, "-"):
-			errorf("unknown flag %q\n", arg)
-			fmt.Fprint(os.Stderr, requestHelp)
-			return exitUsage
+			return usageErr(requestHelp, "unknown flag %q", arg)
 		default:
 			named = append(named, arg)
 		}
 	}
 	if len(named) != 2 {
-		errorf("request takes a session and an exchange number\n")
-		fmt.Fprint(os.Stderr, requestHelp)
-		return exitUsage
+		return usageErr(requestHelp, "request takes a session and an exchange number")
 	}
 	n, err := strconv.Atoi(named[1])
 	if err != nil || n < 1 {
-		errorf("%q is not an exchange number\n", named[1])
-		fmt.Fprint(os.Stderr, requestHelp)
-		return exitUsage
+		return usageErr(requestHelp, "%q is not an exchange number", named[1])
 	}
 	dir, err := recordedSessionDir(named[0])
 	if err != nil {

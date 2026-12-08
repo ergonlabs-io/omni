@@ -11,7 +11,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
-const escalationsHelp = `omni escalation — notifications from agents for you
+const escalationsHelp = `omni escalation — list or dismiss notifications for you
 
 USAGE
     omni escalation [--json]

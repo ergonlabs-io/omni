@@ -17,7 +17,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
-const memoryHelp = `omni memory — the notes a project's sessions keep for later sessions
+const memoryHelp = `omni memory — manage the notes a project's sessions keep for later sessions
 
 USAGE
     omni memory list [--pending | --all] [--project <project>] [--json]
@@ -134,9 +134,7 @@ func runMemory(inv *Invocation) int {
 }
 
 func memoryUsage(why string) int {
-	errorf("%s\n", why)
-	fmt.Fprint(os.Stderr, memoryHelp)
-	return exitUsage
+	return usageErr(memoryHelp, "%s", why)
 }
 
 // memoryCommand is omni memory, with its daemon, terminal and editor given.

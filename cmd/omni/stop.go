@@ -117,11 +117,6 @@ func runActivity(inv *Invocation) int {
 // oneSession reads the arguments of a command that takes one session and the flags
 // given. ok false means the command should return code.
 func oneSession(args []string, name, help string, flags map[string]*bool) (string, int, bool) {
-	usage := func(format string, a ...any) (string, int, bool) {
-		errorf(format+"\n", a...)
-		fmt.Fprint(os.Stderr, help)
-		return "", exitUsage, false
-	}
 	var session string
 	for _, arg := range args {
 		switch {
@@ -131,15 +126,15 @@ func oneSession(args []string, name, help string, flags map[string]*bool) (strin
 		case flags[arg] != nil:
 			*flags[arg] = true
 		case strings.HasPrefix(arg, "-"):
-			return usage("unknown flag %q", arg)
+			return "", usageErr(help, "unknown flag %q", arg), false
 		case session != "":
-			return usage("%s takes one session, and got %q and %q", name, session, arg)
+			return "", usageErr(help, "%s takes one session, and got %q and %q", name, session, arg), false
 		default:
 			session = arg
 		}
 	}
 	if session == "" {
-		return usage("%s requires a session", name)
+		return "", usageErr(help, "%s requires a session", name), false
 	}
 	return session, exitOK, true
 }

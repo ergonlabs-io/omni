@@ -18,7 +18,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/project"
 )
 
-const projectHelp = `omni project config — settings for every session in a project
+const projectHelp = `omni project — settings for every session in a project: omni project config
 
 USAGE
     omni project config get [KEY] [--all] [--json]
@@ -112,7 +112,7 @@ func parseProjectFlags(raw []string) (projectFlags, error) {
 func runProject(inv *Invocation) int {
 	f, err := parseProjectFlags(inv.SubcommandArgs)
 	if err != nil {
-		return usageError(projectHelp, "%v", err)
+		return usageErr(projectHelp, "%v", err)
 	}
 	if f.helping || len(f.words) == 0 {
 		fmt.Fprint(os.Stdout, projectHelp)
@@ -122,20 +122,20 @@ func runProject(inv *Invocation) int {
 		return exitOK
 	}
 	if f.words[0] != "config" {
-		return usageError(projectHelp, "unknown project command %q (want: config)", f.words[0])
+		return usageErr(projectHelp, "unknown project command %q (want: config)", f.words[0])
 	}
 	words := f.words[1:]
 	if len(words) == 0 {
-		return usageError(projectHelp, "project config needs a command: get, set, unset, edit, import, export or history")
+		return usageErr(projectHelp, "project config needs a command: get, set, unset, edit, import, export or history")
 	}
 	verb, args := words[0], words[1:]
 	want := map[string][2]int{"get": {0, 1}, "set": {2, 2}, "unset": {1, 1}, "edit": {0, 0}, "import": {1, 1}, "export": {0, 1}, "history": {0, 0}}
 	n, ok := want[verb]
 	if !ok {
-		return usageError(projectHelp, "unknown project config command %q", verb)
+		return usageErr(projectHelp, "unknown project config command %q", verb)
 	}
 	if len(args) < n[0] || len(args) > n[1] {
-		return usageError(projectHelp, "project config %s takes %d to %d arguments", verb, n[0], n[1])
+		return usageErr(projectHelp, "project config %s takes %d to %d arguments", verb, n[0], n[1])
 	}
 	ctx, stop := signalContext()
 	defer stop()

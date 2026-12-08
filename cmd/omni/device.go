@@ -13,7 +13,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/identity"
 )
 
-const deviceHelp = `omni device — this device's name and key
+const deviceHelp = `omni device — show this device's name, or set it once; rotate its key
 
 USAGE
     omni device
@@ -32,7 +32,7 @@ the old key re-pin to the new one on that statement. It also makes a new
 envelope key, the key peers seal messages to. It asks first; --yes doesn't.
 `
 
-const whoamiHelp = `omni whoami — who this device is to its peers
+const whoamiHelp = `omni whoami — show this device's name and its key's fingerprint
 
 USAGE
     omni whoami [--json]
@@ -64,9 +64,7 @@ func runDevice(inv *Invocation) int {
 		return runRotateKey(args[1:])
 	}
 	if len(args) > 1 {
-		errorf("device takes at most one name\n")
-		fmt.Fprint(os.Stderr, deviceHelp)
-		return exitUsage
+		return usageErr(deviceHelp, "device takes at most one name")
 	}
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		fmt.Fprint(os.Stdout, deviceHelp)
@@ -102,9 +100,7 @@ func runRotateKey(args []string) int {
 			fmt.Fprint(os.Stdout, deviceHelp)
 			return exitOK
 		default:
-			errorf("rotate-key takes only --yes, and got %q\n", arg)
-			fmt.Fprint(os.Stderr, deviceHelp)
-			return exitUsage
+			return usageErr(deviceHelp, "rotate-key takes only --yes, and got %q", arg)
 		}
 	}
 	home, err := config.Home()
@@ -154,9 +150,7 @@ func runWhoami(inv *Invocation) int {
 			fmt.Fprint(os.Stdout, whoamiHelp)
 			return exitOK
 		default:
-			errorf("whoami takes only --json, and got %q\n", arg)
-			fmt.Fprint(os.Stderr, whoamiHelp)
-			return exitUsage
+			return usageErr(whoamiHelp, "whoami takes only --json, and got %q", arg)
 		}
 	}
 	home, err := config.Home()
