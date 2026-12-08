@@ -138,7 +138,8 @@ func badMethodName(name string) string {
 
 // daemon.methods reads the method table, so it joins it once the table is made.
 func init() {
-	m := def("daemon.methods", grantObserve, (*call).daemonMethods)
+	m := listing(def("daemon.methods", grantObserve, (*call).daemonMethods))
+	checkScope(m)
 	methodTable[m.name] = m
 }
 
@@ -163,23 +164,32 @@ func (c *call) daemonMethods(Empty) (MethodsResult, error) {
 	return out, nil
 }
 
-// mayCall says this connection's grants let it call m. For a named client or a
-// paired device it is the first check only: a call about a session also needs that
-// session shared with it, which is asked per call.
+// mayCall says a call to m can get through dispatch on this connection: what
+// daemon.methods reports. For a named client or a paired device, a call about a
+// session or in a project also needs that one shared with it, which dispatch asks
+// per call; mayCall says some session or project shared at the right level would
+// let it through. A named client's level is the one it said hello at.
 func (c *conn) mayCall(m method) bool {
-	if m.grant != "" && !c.may(m.grant) {
-		return false
-	}
 	if !c.scoped() {
-		return true
+		return m.grant == "" || c.may(m.grant)
 	}
-	if c.remote != nil && m.grant != "" && !slices.Contains(c.remote.Grants, m.grant) {
+	if c.remote != nil && (!slices.Contains(c.remote.Grants, m.grant) || !c.may(m.grant)) {
 		return false
 	}
-	switch m.name {
-	case "session.list", "daemon.watch", "daemon.unwatch", "session.unsubscribe", "session.resolve", "daemon.methods",
-		"approval.list", "session.create":
+	switch m.scope {
+	case scopeListing:
+		return true
+	case scopeOwner:
+		return false
+	}
+	if !c.shareable() {
+		return false
+	}
+	if m.anySession {
 		return true
 	}
-	return sharedMethod(m.name)
+	if m.control {
+		return c.may(grantManage)
+	}
+	return c.may(m.grant)
 }

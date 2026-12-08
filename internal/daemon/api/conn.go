@@ -251,7 +251,7 @@ func (c *conn) dispatch(call *call, req request) (any, error) {
 		// A named client's call runs whole before a change to sharing, or after it.
 		c.s.sharingMu.RLock()
 		defer c.s.sharingMu.RUnlock()
-	case changesSharing(req.Method):
+	case m.changesSharing:
 		c.s.sharingMu.Lock()
 		defer c.s.sharingMu.Unlock()
 		c.s.beginSharingChange()
@@ -260,6 +260,8 @@ func (c *conn) dispatch(call *call, req request) (any, error) {
 	if err := c.sharingAuthorize(m, req.Params); err != nil {
 		return nil, err
 	}
+	// A named client's grants are what sharing gave it at hello, and sharing can
+	// change since: sharingAuthorize has read its level as it is now.
 	if m.grant != "" && c.sharingName == "" && !c.may(m.grant) {
 		c.remoteRefused(req.Method, "no_grant")
 		return nil, fail(rpcServerError, CodeNotPermitted, "%s needs the %s grant", req.Method, m.grant)
@@ -273,15 +275,6 @@ func (c *conn) dispatch(call *call, req request) (any, error) {
 		}
 	}
 	return m.call(call, req.Params)
-}
-
-// changesSharing says a method can change who sees what.
-func changesSharing(method string) bool {
-	switch method {
-	case "project.config.set", "project.config.unset", "project.config.replace", "session.sharing", "client.revoke", "client.register":
-		return true
-	}
-	return false
 }
 
 func (c *conn) may(grant string) bool {

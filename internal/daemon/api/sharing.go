@@ -41,6 +41,12 @@ type SharingPeer struct {
 // paired device over the relay. Everything else is the owner's.
 func (c *conn) scoped() bool { return c != nil && (c.sharingName != "" || c.remote != nil) }
 
+// shareable says sharing can name this connection at all: a named client, or a
+// paired device marked as the person's own, with a pinned key.
+func (c *conn) shareable() bool {
+	return c != nil && (c.sharingName != "" || (c.remote != nil && c.remote.Own && c.remote.Key != ""))
+}
+
 // audience says which sharing entries name this connection.
 //
 // A named client is its client: entry. A paired device marked as the person's own
@@ -54,7 +60,7 @@ func (c *conn) audience() func(event.SharingEntry) bool {
 	case c.sharingName != "":
 		want := sharingClientPrefix + c.sharingName
 		return func(e event.SharingEntry) bool { return e.Audience == want }
-	case c.remote != nil && c.remote.Own && c.remote.Key != "":
+	case c.shareable():
 		keys := append([]string{c.remote.Key}, c.remote.PriorKeys...)
 		return func(e event.SharingEntry) bool {
 			return e.Audience == "my-devices" || (strings.HasPrefix(e.Audience, remoteClientPrefix) && e.Key != "" && slices.Contains(keys, e.Key))
@@ -95,115 +101,208 @@ func (c *conn) sessionMay(id event.SessionID, grant string) bool {
 	return c.s.sharingSettled(c.ctx) && c.stillCurrent(grant) && slices.Contains(sharingGrants(c.sharingLevel(id)), grant)
 }
 
-// sharedMethod confines broad protocol grants to methods with a reviewed session
-// boundary. A new x-grant method stays refused until its scope has been reviewed.
-func sharedMethod(name string) bool {
-	switch name {
-	case "session.create", "session.fork", "session.revert", "session.killWriter", "session.get", "session.read", "session.subscribe", "session.submit", "session.interrupt", "session.compact", "session.stop", "session.resume", "session.cancel", "session.rename", "session.todo", "session.checkpoints", "approval.list", "approval.decide":
-		return true
-	}
-	return false
+// scope is what a named client or a paired device needs for a call to a method to
+// get through. The owner's connection isn't scoped: its grants alone decide.
+type scope int
+
+const (
+	// scopeOwner, the default, is never a named client's or a paired device's. A
+	// new method stays refused to them until its scope has been reviewed.
+	scopeOwner scope = iota
+	// scopeListing answers only with what the client may see, so any scoped
+	// client may call it. Its grant is observe.
+	scopeListing
+	// scopeInSession needs params.sessionId, shared with the client at a level that
+	// gives the method's grant. Nonexistent and unshared IDs get the same refusal.
+	scopeInSession
+	// scopeInProject needs params.projectId, shared with the client at control, and
+	// no path. Its grant is manage.
+	scopeInProject
+)
+
+// listing marks a method any scoped client may call: see scopeListing.
+func listing(m method) method {
+	m.scope = scopeListing
+	return m
 }
+
+// shared marks a method a scoped client may call on a session shared with it.
+func shared(m method) method {
+	m.scope = scopeInSession
+	return m
+}
+
+// sharedToControl marks a method a scoped client may call only on a session shared
+// with it at control. Prompt is deliberately broader in the legacy API: a chat
+// level may submit messages only, while stopping or changing a run takes control,
+// and from a paired device the manage grant in its pin too.
+func sharedToControl(m method) method {
+	m.scope = scopeInSession
+	m.control = true
+	return m
+}
+
+// anySession marks a shared method that, with no session, answers for each one the
+// client may answer for, and only those.
+func anySession(m method) method {
+	m.anySession = true
+	return m
+}
+
+// inSharedProject marks a method a scoped client may call in a project shared with
+// it at control: see scopeInProject.
+func inSharedProject(m method) method {
+	m.scope = scopeInProject
+	return m
+}
+
+// scopeChecked adds a check a scoped call has to pass after its scope's: see
+// method.scopeCheck.
+func scopeChecked(m method, check func(*conn, string, json.RawMessage) error) method {
+	m.scopeCheck = check
+	return m
+}
+
+// sharingChange marks a method that can change who sees what: see
+// method.changesSharing.
+func sharingChange(m method) method {
+	m.changesSharing = true
+	return m
+}
+
+// checkScope panics on a scope that a method's grant contradicts, when the table is
+// built, so the checks that would otherwise run on each call never have to.
+func checkScope(m method) {
+	switch {
+	case m.scope == scopeListing && m.grant != grantObserve:
+		panic(m.name + ": a listing method takes the observe grant")
+	case m.scope == scopeInProject && m.grant != grantManage:
+		panic(m.name + ": a project method takes the manage grant")
+	case (m.control || m.anySession) && m.scope != scopeInSession:
+		panic(m.name + ": only a session method can need control or take no session")
+	}
+}
+
+// sharingAuthorize is a scoped client's check of a call against its method's scope
+// and the sharing in force now. A paired device's grants are scopeChecked twice more, in
+// dispatch: against what its stream opened with and against its pin as it is now.
 func (c *conn) sharingAuthorize(m method, raw json.RawMessage) error {
 	// Before hello there is only hello, which says who a named client is; a paired
 	// device is known from the start.
 	if !c.scoped() || !c.ready {
 		return nil
 	}
-	why := "not_shared"
-	denied := func() error {
-		c.remoteRefused(m.name, why)
-		return fail(rpcServerError, CodeNotPermitted, "this client is not permitted to make this call")
-	}
 	if c.remote != nil && !slices.Contains(c.remote.Grants, m.grant) {
-		why = "no_grant" // the device's pin doesn't allow it at all
-		return denied()
+		return c.notShared(m.name, "no_grant") // the device's pin doesn't allow it at all
 	}
 	if !c.stillCurrent(m.grant) {
-		return denied()
+		return c.notShared(m.name, "not_shared")
 	}
-	switch m.name {
-	case "approval.authenticate":
-		return c.noToken() // said in words, as a person at the other device must go to a terminal here
-	case "session.list", "daemon.watch", "daemon.unwatch", "session.unsubscribe", "session.resolve", "daemon.methods":
-		// session.resolve answers only for a session this client may see
-		// (sessionResolve), the same way for one it may not as for none.
-		if m.grant != grantObserve {
-			return denied()
+	switch m.scope {
+	case scopeOwner:
+		if m.scopeCheck != nil {
+			if err := m.scopeCheck(c, m.name, raw); err != nil {
+				return err
+			}
 		}
+		return c.notShared(m.name, "not_shared")
+	case scopeListing:
 		return nil
-	case "approval.list":
-		// With no session it lists each one this client may answer for, and only those.
+	case scopeInProject:
+		var p struct {
+			ProjectID event.ProjectID `json:"projectId"`
+			Path      string          `json:"path"`
+		}
+		if json.Unmarshal(raw, &p) != nil || p.ProjectID == "" || p.Path != "" || c.projectSharingLevel(p.ProjectID) != "control" {
+			return c.notShared(m.name, "not_shared")
+		}
+	case scopeInSession:
 		var p struct {
 			SessionID event.SessionID `json:"sessionId"`
 		}
-		if json.Unmarshal(raw, &p) == nil && p.SessionID == "" {
-			return nil
+		if json.Unmarshal(raw, &p) != nil {
+			return c.notShared(m.name, "not_shared")
 		}
-	}
-	if m.name == "session.create" {
-		var p CreateSessionParams
-		if m.grant != grantManage || json.Unmarshal(raw, &p) != nil || p.ProjectID == "" || p.Path != "" || c.projectSharingLevel(p.ProjectID) != "control" {
-			return denied()
+		if p.SessionID == "" {
+			if m.anySession {
+				return nil
+			}
+			return c.notShared(m.name, "not_shared")
 		}
-		return nil
-	}
-	if !sharedMethod(m.name) {
-		return denied()
-	}
-	var p struct {
-		SessionID event.SessionID `json:"sessionId"`
-	}
-	if json.Unmarshal(raw, &p) != nil || p.SessionID == "" {
-		return denied()
-	}
-	if m.name == "session.fork" {
-		var fork ForkParams
-		if json.Unmarshal(raw, &fork) != nil || fork.Path != "" {
-			return denied()
+		if !c.sessionMay(p.SessionID, m.grant) {
+			return c.notShared(m.name, "not_shared")
 		}
-		sum, err := c.s.sums.latest(c.ctx, p.SessionID)
-		if err != nil || c.projectSharingLevel(sum.meta.ProjectID) != "control" {
-			return denied()
-		}
-	}
-	// Nonexistent and unshared guessed IDs have the same response.
-	if !c.sessionMay(p.SessionID, m.grant) {
-		return denied()
-	}
-	if m.name == "session.cancel" || m.name == "session.stop" {
-		sums, err := c.s.sums.all(c.ctx)
-		if err != nil {
-			return denied()
-		}
-		descendants := map[event.SessionID]bool{p.SessionID: true}
-		for changed := true; changed; {
-			changed = false
-			for _, sum := range sums {
-				if sum.meta.Parent != nil && descendants[sum.meta.Parent.Session] && !descendants[sum.meta.ID] {
-					if !c.sessionMay(sum.meta.ID, grantManage) {
-						return denied()
-					}
-					descendants[sum.meta.ID] = true
-					changed = true
-				}
+		if m.control {
+			if c.sharingLevel(p.SessionID) != "control" {
+				return c.notShared(m.name, "not_shared")
+			}
+			if c.remote != nil && !slices.Contains(c.remote.Grants, grantManage) {
+				return c.notShared(m.name, "no_grant")
 			}
 		}
 	}
-	// Prompt is deliberately broader in the legacy API. A chat sharing level may
-	// submit messages only; stopping or changing a run requires control, and from a
-	// paired device the control grant in its pin too.
-	if m.grant == grantPrompt && m.name != "session.submit" {
-		if c.sharingLevel(p.SessionID) != "control" {
-			return denied()
+	if m.scopeCheck != nil {
+		return m.scopeCheck(c, m.name, raw)
+	}
+	return nil
+}
+
+// notShared refuses a scoped client's call, and logs it for a paired device.
+func (c *conn) notShared(method, why string) error {
+	c.remoteRefused(method, why)
+	return fail(rpcServerError, CodeNotPermitted, "this client is not permitted to make this call")
+}
+
+// forkMay lets a scoped client fork a session only in place, and only in a project
+// shared with it at control, where it could have started one.
+func (c *conn) forkMay(method string, raw json.RawMessage) error {
+	var p ForkParams
+	if json.Unmarshal(raw, &p) != nil || p.Path != "" {
+		return c.notShared(method, "not_shared")
+	}
+	sum, err := c.s.sums.latest(c.ctx, p.SessionID)
+	if err != nil || c.projectSharingLevel(sum.meta.ProjectID) != "control" {
+		return c.notShared(method, "not_shared")
+	}
+	return nil
+}
+
+// treeMay lets a scoped client cancel or stop a session only if it may manage every
+// session below it too, since the call reaches them all.
+func (c *conn) treeMay(method string, raw json.RawMessage) error {
+	var p struct {
+		SessionID event.SessionID `json:"sessionId"`
+	}
+	refused := func() error { return c.notShared(method, "not_shared") }
+	if json.Unmarshal(raw, &p) != nil {
+		return refused()
+	}
+	sums, err := c.s.sums.all(c.ctx)
+	if err != nil {
+		return refused()
+	}
+	metas := make([]event.SessionMeta, 0, len(sums))
+	top := -1
+	for _, sum := range sums {
+		if sum.meta.ID == p.SessionID {
+			top = len(metas)
 		}
-		if c.remote != nil && !slices.Contains(c.remote.Grants, grantManage) {
-			why = "no_grant"
-			return denied()
+		metas = append(metas, sum.meta)
+	}
+	if top < 0 {
+		return refused()
+	}
+	for _, m := range subtree(metas[top], metas)[1:] {
+		if !c.sessionMay(m.ID, grantManage) {
+			return refused()
 		}
 	}
 	return nil
 }
+
+// authenticateRefused is approval.authenticate's refusal to a scoped client, said in
+// words, as a person at the other device must go to a terminal here.
+func (c *conn) authenticateRefused(string, json.RawMessage) error { return c.noToken() }
 
 // bindSharing checks a sharing list that is to replace previous, and returns it as
 // it is to be written. Only an entry that adds an audience or changes its level has

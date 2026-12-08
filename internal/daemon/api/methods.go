@@ -110,9 +110,24 @@ type method struct {
 	stream bool
 	// person says only a person's client may call it (person.go).
 	person bool
-	params reflect.Type
-	result reflect.Type
-	call   func(*call, json.RawMessage) (any, error)
+	// scope is what a named client or a paired device needs for a call to get
+	// through; the owner's grants alone decide for the owner (sharing.go).
+	scope scope
+	// anySession is a scopeInSession method that, with no sessionId, answers only
+	// for the sessions the client may see.
+	anySession bool
+	// control is a scopeInSession method that needs the session shared at control,
+	// and from a paired device the manage grant in its pin, whatever its own grant.
+	control bool
+	// scopeCheck is a further check a scoped call has to pass after its scope's.
+	// For a scopeOwner method, it is the refusal to give in place of the plain one.
+	scopeCheck func(c *conn, method string, raw json.RawMessage) error
+	// changesSharing says a call can change who sees what, so it runs with no
+	// scoped call partway through.
+	changesSharing bool
+	params         reflect.Type
+	result         reflect.Type
+	call           func(*call, json.RawMessage) (any, error)
 }
 
 func def[P, R any](name, grant string, fn func(*call, P) (R, error)) method {
@@ -193,38 +208,38 @@ var methodTable = func() map[string]method {
 		def("peer.linkOffer", grantConfigure, (*call).peerLinkOffer),
 		def("peer.linkAccept", grantConfigure, (*call).peerLinkAccept),
 		def("peer.linkRevoke", grantConfigure, (*call).peerLinkRevoke),
-		streams(def("daemon.watch", grantObserve, (*call).daemonWatch)),
-		def("daemon.unwatch", grantObserve, (*call).daemonUnwatch),
+		listing(streams(def("daemon.watch", grantObserve, (*call).daemonWatch))),
+		listing(def("daemon.unwatch", grantObserve, (*call).daemonUnwatch)),
 
-		def("client.register", grantConfigure, (*call).clientRegister),
-		def("client.revoke", grantConfigure, (*call).clientRevoke),
-		def("session.sharing", grantConfigure, (*call).sessionSharing),
-		def("session.list", grantObserve, (*call).sessionList),
-		def("session.get", grantObserve, (*call).sessionGet),
-		def("session.create", grantManage, (*call).sessionCreate),
-		def("session.resume", grantManage, (*call).sessionResume),
-		def("session.fork", grantManage, (*call).sessionFork),
-		streams(def("session.subscribe", grantObserve, (*call).sessionSubscribe)),
-		def("session.read", grantObserve, (*call).sessionRead),
+		sharingChange(def("client.register", grantConfigure, (*call).clientRegister)),
+		sharingChange(def("client.revoke", grantConfigure, (*call).clientRevoke)),
+		sharingChange(def("session.sharing", grantConfigure, (*call).sessionSharing)),
+		listing(def("session.list", grantObserve, (*call).sessionList)),
+		shared(def("session.get", grantObserve, (*call).sessionGet)),
+		inSharedProject(def("session.create", grantManage, (*call).sessionCreate)),
+		shared(def("session.resume", grantManage, (*call).sessionResume)),
+		scopeChecked(shared(def("session.fork", grantManage, (*call).sessionFork)), (*conn).forkMay),
+		shared(streams(def("session.subscribe", grantObserve, (*call).sessionSubscribe))),
+		shared(def("session.read", grantObserve, (*call).sessionRead)),
 		needsPerson(def("session.readCapture", grantCapture, (*call).sessionReadCapture)),
-		def("session.unsubscribe", grantObserve, (*call).sessionUnsubscribe),
-		def("session.submit", grantPrompt, (*call).sessionSubmit),
-		def("session.interrupt", grantPrompt, (*call).sessionInterrupt),
-		def("session.compact", grantPrompt, (*call).sessionCompact),
-		def("session.stop", grantPrompt, (*call).sessionStop),
-		def("session.cancel", grantManage, (*call).sessionCancel),
+		listing(def("session.unsubscribe", grantObserve, (*call).sessionUnsubscribe)),
+		shared(def("session.submit", grantPrompt, (*call).sessionSubmit)),
+		sharedToControl(def("session.interrupt", grantPrompt, (*call).sessionInterrupt)),
+		sharedToControl(def("session.compact", grantPrompt, (*call).sessionCompact)),
+		scopeChecked(sharedToControl(def("session.stop", grantPrompt, (*call).sessionStop)), (*conn).treeMay),
+		scopeChecked(shared(def("session.cancel", grantManage, (*call).sessionCancel)), (*conn).treeMay),
 		def("session.grantFolder", grantManage, (*call).sessionGrantFolder),
 		def("session.grantNetwork", grantManage, (*call).sessionGrantNetwork),
 		def("session.grantGitWrite", grantManage, (*call).sessionGrantGitWrite),
-		def("session.killWriter", grantManage, (*call).sessionKillWriter),
-		def("session.todo", grantObserve, (*call).sessionTodo),
-		def("session.checkpoints", grantObserve, (*call).sessionCheckpoints),
-		def("session.revert", grantManage, (*call).sessionRevert),
-		def("session.rename", grantManage, (*call).sessionRename),
+		shared(def("session.killWriter", grantManage, (*call).sessionKillWriter)),
+		shared(def("session.todo", grantObserve, (*call).sessionTodo)),
+		shared(def("session.checkpoints", grantObserve, (*call).sessionCheckpoints)),
+		shared(def("session.revert", grantManage, (*call).sessionRevert)),
+		shared(def("session.rename", grantManage, (*call).sessionRename)),
 		def("session.delete", grantManage, (*call).sessionDelete),
 		def("session.scrub", grantManage, (*call).sessionScrub),
 		def("session.gc", grantManage, (*call).sessionsGC),
-		def("session.resolve", grantObserve, (*call).sessionResolve),
+		listing(def("session.resolve", grantObserve, (*call).sessionResolve)),
 
 		def("artifact.check", grantObserve, (*call).artifactCheck),
 		def("artifact.begin", grantPrompt, (*call).artifactBegin),
@@ -242,14 +257,14 @@ var methodTable = func() map[string]method {
 		// Settings can loosen what every session in a project may do, so changing them
 		// takes the grant that changes the daemon's own.
 		def("project.config.get", grantObserve, (*call).projectConfigGet),
-		def("project.config.set", grantConfigure, (*call).projectConfigSet),
-		def("project.config.unset", grantConfigure, (*call).projectConfigUnset),
-		def("project.config.replace", grantConfigure, (*call).projectConfigReplace),
+		sharingChange(def("project.config.set", grantConfigure, (*call).projectConfigSet)),
+		sharingChange(def("project.config.unset", grantConfigure, (*call).projectConfigUnset)),
+		sharingChange(def("project.config.replace", grantConfigure, (*call).projectConfigReplace)),
 		def("project.config.history", grantObserve, (*call).projectConfigHistory),
 
-		def("approval.list", grantApproval, (*call).approvalList),
-		def("approval.decide", grantApproval, (*call).approvalDecide),
-		def("approval.authenticate", grantApproval, (*call).approvalAuthenticate),
+		anySession(shared(def("approval.list", grantApproval, (*call).approvalList))),
+		shared(def("approval.decide", grantApproval, (*call).approvalDecide)),
+		scopeChecked(def("approval.authenticate", grantApproval, (*call).approvalAuthenticate), (*conn).authenticateRefused),
 		def("remote.connect", grantRemoteConnect, (*call).remoteConnect),
 
 		def("inbox.list", grantObserve, (*call).inboxList),
@@ -297,6 +312,7 @@ var methodTable = func() map[string]method {
 	all = append(all, skillStoreMethods()...)
 	table := make(map[string]method, len(all))
 	for _, m := range all {
+		checkScope(m)
 		table[m.name] = m
 	}
 	return table

@@ -12,34 +12,9 @@ import (
 // allowed must be true exactly when dispatch lets some call to it through: with
 // the shared session and its project, or with no params at all.
 func TestMethodsReportWhatDispatchAllows(t *testing.T) {
-	// Cases that disagree today, by "kind level method". Each is a wrong allowed
-	// in daemon.methods.
-	knownWrong := map[string]bool{
-		// approval.list with no session lists what the client may answer for, which
-		// dispatch lets any named client ask.
-		"named view approval.list": true,
-		"named chat approval.list": true,
-		// Interrupting, compacting or stopping needs control, and from a device the
-		// manage grant in its pin too.
-		"named chat session.interrupt":       true,
-		"named chat session.compact":         true,
-		"named chat session.stop":            true,
-		"device chat session.interrupt":      true,
-		"device chat session.compact":        true,
-		"device chat session.stop":           true,
-		"prompter chat session.interrupt":    true,
-		"prompter chat session.compact":      true,
-		"prompter chat session.stop":         true,
-		"prompter control session.interrupt": true,
-		"prompter control session.compact":   true,
-		"prompter control session.stop":      true,
-		// Nothing can be shared with a device not marked as the person's own.
-		"stranger control session.get":         true,
-		"stranger control session.read":        true,
-		"stranger control session.subscribe":   true,
-		"stranger control session.todo":        true,
-		"stranger control session.checkpoints": true,
-	}
+	// Cases that disagree, by "kind level method": each is a wrong allowed in
+	// daemon.methods. Keep it empty.
+	knownWrong := map[string]bool{}
 
 	h, _ := newRemoteSharingHarness(t)
 	owner := h.client("owner")
