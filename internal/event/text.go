@@ -347,4 +347,9 @@ func (t Tombstone) text() string {
 	return "removed " + string(t.Of)
 }
 
-func (u Unknown) text() string { return "[" + string(u.Type) + "]" }
+func (u Unknown) text() string {
+	if u.Malformed != "" {
+		return "[" + string(u.Type) + ", which this omni can't read]"
+	}
+	return "[" + string(u.Type) + "]"
+}

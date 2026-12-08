@@ -31,6 +31,9 @@ func FromRecording(dir string) ([]Row, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ledger: %w", err)
 	}
+	if err := sessionlog.CheckRecording(abs); err != nil {
+		return nil, fmt.Errorf("ledger: %w", err)
+	}
 	index, err := os.ReadFile(filepath.Join(abs, "exchanges.jsonl"))
 	if err != nil {
 		return nil, fmt.Errorf("ledger: reading recording: %w", err)

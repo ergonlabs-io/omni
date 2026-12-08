@@ -45,15 +45,31 @@ type Entry struct {
 }
 
 // UnmarshalJSON reads an entry, which must have every envelope field but
-// turnId, and an item.
+// turnId, and an item. An entry is only ever read from what a log holds, a client
+// reading one included, so its item is read as [DecodeStoredItem] reads it: one
+// that doesn't decode is kept as [Unknown] and doesn't make the entry an error.
+// Items on their way into a log are decoded as Items, which refuse it.
 func (e *Entry) UnmarshalJSON(data []byte) error {
-	type plain Entry
-	if err := json.Unmarshal(data, (*plain)(e)); err != nil {
+	var stored struct {
+		Seq         uint64          `json:"seq"`
+		SessionID   SessionID       `json:"sessionId"`
+		Epoch       uint64          `json:"epoch"`
+		TurnID      TurnID          `json:"turnId"`
+		EmittedAtMs int64           `json:"emittedAtMs"`
+		Item        json.RawMessage `json:"item"`
+	}
+	if err := json.Unmarshal(data, &stored); err != nil {
 		return err
 	}
 	if err := checkRequired(reflect.TypeFor[Entry](), data); err != nil {
 		return fmt.Errorf("event: malformed entry: %w", err)
 	}
+	item, err := DecodeStoredItem(stored.Item)
+	if err != nil {
+		return err
+	}
+	*e = Entry{Seq: stored.Seq, SessionID: stored.SessionID, Epoch: stored.Epoch, TurnID: stored.TurnID,
+		EmittedAtMs: stored.EmittedAtMs, Item: item}
 	return nil
 }
 

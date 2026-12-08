@@ -583,14 +583,17 @@ func TestAttachShowsWhatItDoesNotKnow(t *testing.T) {
 		t.Fatalf("--json must pass it through whole: %v %q", err, stdout)
 	}
 
-	// A kind it does know, broken, is an error, and --json still shows it.
-	home = daemonWith(t, `{"id":"itm_1","kind":"user_message"}`)
-	_, stderr, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "attach", "ses_A")
-	if code := exitCode(t, err); code != exitSoftware || !strings.Contains(stderr, "malformed") {
-		t.Fatalf("exit %d, stderr %q", code, stderr)
+	// A kind it does know, broken, is shown as one it can't read, so it doesn't hide
+	// the rest of the session, and --json passes it through whole.
+	broken := `{"id":"itm_1","kind":"user_message"}`
+	home = daemonWith(t, broken)
+	stdout, _, err = omni(t, []string{config.HomeEnvVar + "=" + home}, "attach", "ses_A")
+	if err != nil || stdout != "[user_message, which this omni can't read]\n" {
+		t.Fatalf("text: %v %q", err, stdout)
 	}
-	if _, _, err = omni(t, []string{config.HomeEnvVar + "=" + home}, "attach", "ses_A", "--json"); err != nil {
-		t.Fatal(err)
+	stdout, _, err = omni(t, []string{config.HomeEnvVar + "=" + home}, "attach", "ses_A", "--json")
+	if err != nil || !strings.Contains(stdout, broken) {
+		t.Fatalf("--json: %v %q", err, stdout)
 	}
 }
 

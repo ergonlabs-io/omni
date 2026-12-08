@@ -30,6 +30,9 @@ type indexLine struct {
 // session's own files and writes nothing. A session with no readable request is
 // an empty transcript and no error.
 func FromRecording(dir string) (Transcript, error) {
+	if err := sessionlog.CheckRecording(dir); err != nil {
+		return Transcript{}, err
+	}
 	index, err := os.ReadFile(filepath.Join(dir, "exchanges.jsonl"))
 	if err != nil {
 		return Transcript{}, err

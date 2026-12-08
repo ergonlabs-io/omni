@@ -2,7 +2,7 @@
 title: Recorded sessions
 summary: The on-disk format of a recorded session, what recording.json summarizes,
   and how recording stays out of the way of the traffic it captures.
-last_updated: 2026-08-31
+last_updated: 2026-12-07
 related:
   - ../sessions/redaction/
   - ../interception/how-it-works/
@@ -123,6 +123,7 @@ jq -r 'select(.type == "response") | "\(.ttfb_ms)ms \(.seq)"' exchanges.jsonl | 
 
 ```json
 {
+  "format": 1,
   "agent": "claude",
   "omni_version": "0.1.0",
   "redacted": true,
@@ -137,6 +138,10 @@ jq -r 'select(.type == "response") | "\(.ttfb_ms)ms \(.seq)"' exchanges.jsonl | 
   }
 }
 ```
+
+`format` is the recording's format, which its `exchanges.jsonl` and
+`usage.jsonl` rows are in too. An omni older than the recording refuses to read
+it, and says so. See [On-disk formats](../../reference/on-disk-formats/).
 
 `redacted` records whether [credential redaction](../redaction/) was on for this
 capture, so a session's provenance travels with it — you never have to remember which

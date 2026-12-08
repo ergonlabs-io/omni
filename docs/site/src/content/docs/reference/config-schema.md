@@ -2,7 +2,7 @@
 title: Config schema
 summary: Every configuration key — type, default, where it may be set, its
   environment variable, and whether it is applied yet.
-last_updated: 2026-11-07
+last_updated: 2026-12-07
 related:
   - ../configuration/configuration-file/
   - ../configuration/environment-variables/
@@ -52,10 +52,21 @@ its own. Recording needs both: `mode` not `off`, and `record.enabled` true.
 recorded traffic. It does **not** sanitize bodies — see
 [Redaction](../../sessions/redaction/).
 
+## `schema`
+
+`schema = 1`, at the top of `omni.conf` before any table, says which settings the
+file is written for. `omni init` writes it. A file without it is schema 1.
+
+An omni older than the file reports a setting it doesn't know as a warning and
+ignores it, so going back a release doesn't stop every launch. In a file for
+this omni's schema, or an older one, an unknown setting is still an error: it is
+most likely a typo. Each release that adds settings raises the number.
+
 ## Experimental keys
 
 A key marked **Experimental** belongs to a feature outside the 1.0 promise: a
-minor release may rename, move or drop it. `omni config show` ends its line with
+minor release may rename, move or drop it, and keeps reading the old name with a
+warning when it does. `omni config show` ends its line with
 `(experimental)`. They are `native.local_ocr`, `native.local_ocr_gpu`,
 `native.mcp_script`, `native.recorded_skills`, and the caps for paired devices
 and channels: `budget.wake_day_max_wakes`, `budget.wake_day_max_tokens`,
@@ -310,7 +321,8 @@ rather than warning and continuing.
 The proxy's loopback-only bind is not a config concern at all — omni picks
 the address and `internal/proxy` enforces it.
 
-Everything else — an unknown key, an invalid enum, a disallowed project key,
+Everything else — an unknown key (a warning in a file for a newer
+[`schema`](#schema)), an invalid enum, a disallowed project key,
 a `[[route]]` on an agent that cannot be rewritten —
 is collected and reported. Errors fail `omni config check` and abort a launch
 before the agent starts; warnings do not.

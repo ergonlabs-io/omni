@@ -16,10 +16,12 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
-	"github.com/ergonlabs-io/omni/internal/event"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
 // RowsFile is the name of the per-session usage file, which sits beside the
@@ -29,8 +31,9 @@ const RowsFile = "usage.jsonl"
 
 // SummaryFile is the name of the recording's own summary: agent, versions,
 // timings and token totals. Recordings older than the session log kept it in
-// meta.json, which now belongs to the log.
-const SummaryFile = "recording.json"
+// meta.json, which now belongs to the log. It names the recording's format, which
+// usage.jsonl's rows are in (see sessionlog.RecordingFormat).
+const SummaryFile = sessionlog.RecordingFile
 
 // maxModelScan is how far into a request body the model is looked for.
 const maxModelScan = 64 << 10

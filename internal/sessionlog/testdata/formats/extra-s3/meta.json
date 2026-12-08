@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "id": "extra-s3",
+  "kind": "native",
+  "epoch": 1,
+  "name": "a session with fields this omni doesn't know",
+  "createdAtMs": 1764000000002,
+  "labels": ["later"],
+  "retention": {"keepDays": 30}
+}

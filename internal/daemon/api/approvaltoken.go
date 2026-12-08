@@ -162,7 +162,7 @@ func (s *Server) launches(ctx context.Context) (map[int]bool, error) {
 	for _, id := range ids {
 		holder, err := s.cfg.Sessions.Holder(ctx, id)
 		switch {
-		case errors.Is(err, sessionlog.ErrNoHolder), errors.Is(err, sessionlog.ErrNotFound):
+		case errors.Is(err, sessionlog.ErrNoHolder), errors.Is(err, sessionlog.ErrNotFound), errors.Is(err, sessionlog.ErrNewerFormat):
 		case err != nil:
 			return nil, err
 		case holder.PID > 0 && holder.PID != s.self:

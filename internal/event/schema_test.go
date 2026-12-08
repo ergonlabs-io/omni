@@ -3,6 +3,7 @@ package event
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"maps"
@@ -214,6 +215,11 @@ func TestDecoderAndSchemaAgree(t *testing.T) {
 			}
 			var entry Entry
 			decodeErr := json.Unmarshal(mutated, &entry)
+			// A log keeps an item that doesn't decode, as Unknown with the reason, which
+			// is the decoder's verdict on it.
+			if u, ok := entry.Item.Body.(Unknown); decodeErr == nil && ok && u.Malformed != "" {
+				decodeErr = errors.New(u.Malformed)
+			}
 			schemaErr := check.document(mutated)
 			if (decodeErr == nil) != (schemaErr == nil) {
 				t.Errorf("%s, %s: decoder says %v, schema says %v\n%s", body.ItemKind(), e.desc, decodeErr, schemaErr, mutated)

@@ -72,12 +72,15 @@ func sortedLeaves(out map[string]interface{}) []string {
 	return slices.Sorted(maps.Keys(out))
 }
 
+// unknownKeyPrefix starts every unknown key's message.
+const unknownKeyPrefix = "unknown config key "
+
 // unknownKeyIssue builds a LevelError Issue for a config key not present in
 // known, with a Levenshtein-based "did you mean" suggestion. fullPath is
 // used for display; localPath is the (possibly shorter, un-prefixed) form
 // compared against known's keys.
 func unknownKeyIssue(fullPath, localPath, source string, known map[string]bool) Issue {
-	msg := fmt.Sprintf("unknown config key %q", fullPath)
+	msg := fmt.Sprintf(unknownKeyPrefix+"%q", fullPath)
 	if s := suggestNear(localPath, known); len(s) > 0 {
 		msg += fmt.Sprintf(" (did you mean: %s?)", strings.Join(s, ", "))
 	}

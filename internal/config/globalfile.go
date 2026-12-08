@@ -1,8 +1,10 @@
 package config
 
 import (
+	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 )
@@ -22,8 +24,72 @@ func loadGlobal(path string) (rawGlobal, *fileLoad, error) {
 	if err != nil {
 		return rawGlobal{}, fl, err
 	}
-	fl.issues = append(fl.issues, checkGlobalKeys(generic, fl)...)
+	schema, issues := fileSchema(generic, fl)
+	delete(generic, schemaKey)
+	fl.issues = append(fl.issues, issues...)
+	keys := checkGlobalKeys(generic, fl)
+	if schema > ConfigSchema {
+		keys = newerKeys(keys, schema)
+	}
+	fl.issues = append(fl.issues, keys...)
 	return g, fl, nil
+}
+
+// ConfigSchema is the omni.conf schema this build reads. A file names its schema
+// with a top-level `schema = N`, and one that doesn't is schema 1.
+//
+// A key a newer omni added doesn't need a new schema to be read by it, but an older
+// omni can only tell a key it is too old to know from a typo by the number: a file
+// for a newer schema has its unknown keys ignored with a warning, so that going back
+// a release doesn't stop every launch, and a file for this one has them refused.
+// A release that adds keys bumps the number, and the template writes the current one.
+//
+// An experimental key (see ExperimentalKey) can be renamed, moved or dropped in a
+// minor release. Whichever release does that keeps reading the old one, with a
+// warning, for as long as files written for the schema it was in are read.
+const ConfigSchema = 1
+
+const schemaKey = "schema"
+
+// fileSchema reads a file's schema. A bad one is an error, and the file is then read
+// as this build's schema.
+func fileSchema(generic map[string]interface{}, fl *fileLoad) (int64, []Issue) {
+	v, ok := generic[schemaKey]
+	if !ok {
+		return 1, nil
+	}
+	n, ok := v.(int64)
+	if !ok || n < 1 {
+		return ConfigSchema, []Issue{{
+			Path:    schemaKey,
+			Message: fmt.Sprintf("schema must be a whole number from 1, got %v", v),
+			Source:  fl.src(schemaKey),
+			Level:   LevelError,
+		}}
+	}
+	if n > ConfigSchema {
+		return n, []Issue{{
+			Path: schemaKey,
+			Message: fmt.Sprintf("this file is for omni.conf schema %d, and this omni reads schema %d: settings it doesn't know are ignored",
+				n, ConfigSchema),
+			Source: fl.src(schemaKey),
+			Level:  LevelWarning,
+		}}
+	}
+	return n, nil
+}
+
+// newerKeys makes the unknown-key errors of a file for a newer schema warnings,
+// saying why they are ignored.
+func newerKeys(issues []Issue, schema int64) []Issue {
+	for i, is := range issues {
+		if is.Level == LevelError && strings.HasPrefix(is.Message, unknownKeyPrefix) {
+			issues[i].Level = LevelWarning
+			issues[i].Message = fmt.Sprintf("%q is not a setting this omni knows; the file is for schema %d, so it may be a newer omni's, and it is ignored",
+				is.Path, schema)
+		}
+	}
+	return issues
 }
 
 // checkGlobalKeys validates every key present in omni.conf: top level must

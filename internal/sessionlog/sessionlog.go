@@ -53,6 +53,8 @@ var (
 	// ErrStaleEpoch matches every StaleEpochError, for callers that don't need
 	// the numbers.
 	ErrStaleEpoch = errors.New("sessionlog: stale epoch")
+	// ErrNewerFormat matches every NewerFormatError: a session a newer omni wrote.
+	ErrNewerFormat = errors.New("sessionlog: session written by a newer omni")
 )
 
 // StaleEpochError refuses a write at an epoch that isn't the session's current

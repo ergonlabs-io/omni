@@ -477,6 +477,9 @@ func TestCacheReadTokensSurfacedInSummary(t *testing.T) {
 	if meta.Exchanges != 2 {
 		t.Errorf("Exchanges = %d, want 2", meta.Exchanges)
 	}
+	if meta.Format != sessionlog.RecordingFormat || !bytes.HasPrefix(data, []byte("{\n  \"format\": 1,")) {
+		t.Errorf("recording.json doesn't name its format first:\n%s", data)
+	}
 	if want := int64(1000 + 2000); meta.Summary.CacheReadInputTokensTotal != want {
 		t.Errorf("CacheReadInputTokensTotal = %d, want %d", meta.Summary.CacheReadInputTokensTotal, want)
 	}

@@ -13,6 +13,13 @@ import (
 // The schema only ever grows. Old logs and old clients must keep working, so
 // a new field is optional, and a field that is required stays required and
 // keeps its type. Anything else needs a new kind.
+//
+// Every item carries the version that wrote it, as "v". A reader goes by the
+// kind and never refuses an item for its v: a later one only adds fields, which
+// are skipped. What decides whether a session can be read at all is the format
+// its store names (sessionlog's meta.json), not the items. An item that still
+// doesn't decode is read from a log as [Unknown], with the reason, by
+// [DecodeStoredItem].
 const Version = 1
 
 // Kind names an item type on the wire. Kinds are open: besides the ones
@@ -246,11 +253,51 @@ func (it *Item) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Unknown holds an item of a kind this build doesn't recognise. Raw is the
-// whole item as read, so it survives a round trip byte for byte.
+// DecodeStoredItem reads an item as a log keeps it. It is [Item.UnmarshalJSON],
+// except that an item of a kind this build knows which doesn't decode comes back as
+// [Unknown], with the raw bytes and Malformed saying why, the way an unknown kind
+// already does. One bad item must not make the rest of a session unreadable. It is
+// still an error when data isn't an object with a kind, since then there is nothing
+// to keep it as.
+//
+// It is only for what a log already holds. Anything on its way into one goes
+// through UnmarshalJSON, which refuses a malformed item.
+func DecodeStoredItem(data []byte) (Item, error) {
+	var it Item
+	err := it.UnmarshalJSON(data)
+	if err == nil {
+		return it, nil
+	}
+	var head struct {
+		ID      ItemID `json:"id"`
+		Kind    Kind   `json:"kind"`
+		Version int    `json:"v"`
+	}
+	if json.Unmarshal(data, &head) != nil {
+		// The head's types are wrong too. The kind alone may still read.
+		head.ID, head.Version = "", 0
+		var kind struct {
+			Kind Kind `json:"kind"`
+		}
+		if json.Unmarshal(data, &kind) != nil {
+			return Item{}, err
+		}
+		head.Kind = kind.Kind
+	}
+	if head.Kind == "" {
+		return Item{}, err
+	}
+	return Item{ID: head.ID, Version: head.Version, Body: Unknown{Type: head.Kind, Raw: bytes.Clone(data), Malformed: err.Error()}}, nil
+}
+
+// Unknown holds an item this build can't read: one of a kind it doesn't
+// recognise, or, from a log, one of a kind it knows that doesn't decode, when
+// Malformed says why. Raw is the whole item as read, so it survives a round
+// trip byte for byte.
 type Unknown struct {
-	Type Kind
-	Raw  json.RawMessage
+	Type      Kind
+	Raw       json.RawMessage
+	Malformed string
 }
 
 func (u Unknown) ItemKind() Kind { return u.Type }

@@ -121,6 +121,9 @@ const (
 	CodeLogDamaged = "log_damaged"
 	// CodeSessionExists is a session made with an ID that is already taken.
 	CodeSessionExists = "session_exists"
+	// CodeNewerFormat is a session a newer omni wrote, in a format this daemon can't
+	// read. Updating omni is the fix, and the message says so.
+	CodeNewerFormat = "newer_format"
 )
 
 // What ErrorData.ReasonCode can be for session_busy. The code is what a client acts

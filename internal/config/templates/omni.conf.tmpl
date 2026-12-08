@@ -8,6 +8,10 @@
 # and `omni -c key=value` overrides one key for one run. `omni config show`
 # reports which file and line won for every value.
 
+# The settings this file is written for. An omni older than the file warns about
+# a setting it doesn't know, rather than refusing to start.
+schema = 1
+
 [defaults]
 # off | record
 #   off     passthrough — forward only, apply no rules, record nothing

@@ -121,6 +121,10 @@ func (s *fileStore) bumpEpoch(dir string, holder *event.Holder) (uint64, error) 
 	if fields["epoch"], err = json.Marshal(epoch); err != nil {
 		return 0, err
 	}
+	// A session from before the format was named is format 1, so it can say so.
+	if _, ok := fields["format"]; !ok {
+		fields["format"] = json.RawMessage("1")
+	}
 	delete(fields, "holder")
 	if holder != nil {
 		if fields["holder"], err = json.Marshal(holder); err != nil {

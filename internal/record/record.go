@@ -738,6 +738,7 @@ func (r *Recorder) Close() error {
 // goroutine can see r).
 func (r *Recorder) meta(end *time.Time) sessionMeta {
 	return sessionMeta{
+		Format:       sessionlog.RecordingFormat,
 		Agent:        r.agentName,
 		AgentVersion: r.agentVersion,
 		OmniVersion:  r.omniVersion,
@@ -754,7 +755,10 @@ func (r *Recorder) meta(end *time.Time) sessionMeta {
 	}
 }
 
+// sessionMeta is recording.json. Format comes first, so that it is what a reader
+// meets first.
 type sessionMeta struct {
+	Format       int        `json:"format"`
 	Agent        string     `json:"agent"`
 	AgentVersion string     `json:"agent_version,omitempty"`
 	OmniVersion  string     `json:"omni_version,omitempty"`

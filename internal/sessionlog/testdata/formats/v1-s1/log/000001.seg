@@ -1,0 +1,5 @@
+{"seq":1,"sessionId":"v1-s1","epoch":1,"turnId":"t1","emittedAtMs":1764000000001,"item":{"id":"i1","kind":"user_message","v":1,"content":[{"type":"text","text":"hello"}],"source":"human"}}
+{"seq":2,"sessionId":"v1-s1","epoch":1,"turnId":"t1","emittedAtMs":1764000000002,"item":{"id":"i2","kind":"assistant_message","v":1,"content":[{"type":"text","text":"hi"}]}}
+{"seq":3,"sessionId":"v1-s1","epoch":1,"emittedAtMs":1764000000003,"item":{"id":"i3","kind":"acme:widget","v":1,"size":3}}
+{"seq":4,"sessionId":"v1-s1","epoch":1,"emittedAtMs":1764000000004,"item":{"id":"i4","kind":"notice","v":1,"level":"info","text":"no code"}}
+{"seq":5,"sessionId":"v1-s1","epoch":1,"emittedAtMs":1764000000005,"item":{"id":"i5","kind":"notice","v":1,"level":"info","code":"c","text":"after the bad one"}}

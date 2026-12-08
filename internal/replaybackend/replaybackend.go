@@ -190,6 +190,9 @@ type indexEvent struct {
 }
 
 func loadDir(dir string) ([]Exchange, error) {
+	if err := sessionlog.CheckRecording(dir); err != nil {
+		return nil, err
+	}
 	f, err := os.Open(filepath.Join(dir, exchangeLogName))
 	if err != nil {
 		return nil, err

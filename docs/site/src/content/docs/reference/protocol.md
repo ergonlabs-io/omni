@@ -42,7 +42,8 @@ this daemon serves, whether this client's grants allow it, and whether it is
 ## Errors
 
 `error.data.code` is what a client acts on, such as `not_found`,
-`session_busy`, `log_damaged` or `version_mismatch`. `error.message` is written
+`session_busy`, `log_damaged`, `newer_format` (a session a newer omni wrote)
+or `version_mismatch`. `error.message` is written
 for a person and may change between releases. Some codes carry more in
 `error.data`: `session_busy` has a `reasonCode` (`lease_held` when another
 process is writing the session).

@@ -42,6 +42,7 @@ const (
 // default config file:
 //
 //	~/.omni/
+//	├── home.json          (the home's layout, see HomeLayout)
 //	├── omni.conf          (everything: defaults, backends, per-agent)
 //	├── credentials        (0600, comments only until you add a key)
 //	└── sessions/
@@ -98,6 +99,17 @@ func Init(home string) ([]string, error) {
 	// already-existing home — Init only sets them at creation time, per
 	// spec. (An existing world-readable ~/.omni is left as the user made
 	// it; Init does not silently rewrite permissions out from under them.)
+
+	// The marker is checked before anything else is written, so a home a newer omni
+	// laid out gets nothing of this one's. A home from before the marker gets one
+	// quietly: it is not what a person would call newly made.
+	newHome := len(created) > 0
+	if err := CheckHome(home); err != nil {
+		return created, err
+	}
+	if newHome {
+		created = append(created, HomeMarkerPath(home))
+	}
 
 	sessions := filepath.Join(home, "sessions")
 	if err := mkdir(sessions, privatePerm); err != nil {

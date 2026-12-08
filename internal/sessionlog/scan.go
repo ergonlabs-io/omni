@@ -106,6 +106,13 @@ func (s *fileStore) Scan(ctx context.Context, id event.SessionID, at Cursor, fn 
 	if err != nil {
 		return at, false, err
 	}
+	// A scan from the start is where a session a newer omni wrote is refused. One that
+	// goes on from a Cursor has been through here.
+	if at == (Cursor{}) {
+		if _, err := readMeta(dir); errors.Is(err, ErrNewerFormat) {
+			return at, false, err
+		}
+	}
 	log := filepath.Join(dir, "log")
 	// Read before the segments, so a writer rotating or fsyncing meanwhile can't
 	// move it past what they show.
@@ -333,10 +340,14 @@ func itemHead(line []byte) (int64, event.ItemID, event.Kind, bool) {
 // that encoding/json would be needed for and going through it adds passes over
 // every byte of the item. Anything that isn't laid out as this package writes it
 // takes the slow road.
+//
+// An item that doesn't decode is read as event.Unknown, with the reason, so one bad
+// item doesn't make the rest of a session unreadable. Only an envelope that doesn't
+// decode is an error.
 func decodeEntry(line []byte) (event.Entry, error) {
 	if e, ok := splitEntry(line); ok {
-		// Directly, because json.Unmarshal would go over the bytes twice first.
-		err := e.entry.Item.UnmarshalJSON(e.item)
+		item, err := event.DecodeStoredItem(e.item)
+		e.entry.Item = item
 		return e.entry, err
 	}
 	var e event.Entry

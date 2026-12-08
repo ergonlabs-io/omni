@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/project"
@@ -753,5 +754,29 @@ func TestRaiseFileLimit(t *testing.T) {
 	}
 	if want := fmt.Sprintf("file limit %d\n", now.Cur); out.String() != want {
 		t.Errorf("logged %q, want %q", out.String(), want)
+	}
+}
+
+func TestRunMarksTheHomeAndRefusesANewerOne(t *testing.T) {
+	home := testHome(t)
+	stop := start(t, home)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(config.HomeMarkerPath(home))
+	if err != nil || !strings.Contains(string(data), `"layout":1`) {
+		t.Fatalf("marker %q, %v", data, err)
+	}
+
+	newer := testHome(t)
+	if err := os.WriteFile(config.HomeMarkerPath(newer), []byte(`{"layout":2}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err = Run(context.Background(), newer, quiet)
+	if !errors.Is(err, config.ErrNewerHome) || !strings.Contains(err.Error(), "update omni") {
+		t.Fatalf("Run returned %v", err)
+	}
+	if entries, _ := os.ReadDir(newer); len(entries) != 1 {
+		t.Errorf("the daemon wrote into a newer home: %v", entries)
 	}
 }

@@ -43,15 +43,13 @@ func TestDecodeEntryMatchesTheJSONDecoder(t *testing.T) {
 	}
 }
 
-func TestDecodeEntryRefusesWhatTheJSONDecoderWould(t *testing.T) {
+func TestDecodeEntryRefusesWhatHasNoItemToKeep(t *testing.T) {
 	good := `{"seq":1,"sessionId":"s","epoch":1,"emittedAtMs":1,"item":{"id":"i","kind":"notice","v":1,"level":"info","code":"c","text":"t"}}`
 	for name, line := range map[string]string{
 		"no item":       `{"seq":1,"sessionId":"s","epoch":1,"emittedAtMs":1}`,
 		"item not JSON": strings.Replace(good, `"level":"info"`, `"level":`, 1),
 		"no kind":       strings.Replace(good, `"kind":"notice",`, "", 1),
-		"no id":         strings.Replace(good, `"id":"i",`, "", 1),
-		"no version":    strings.Replace(good, `"v":1,`, "", 1),
-		"missing field": strings.Replace(good, `"code":"c",`, "", 1),
+		"no epoch":      strings.Replace(good, `"epoch":1,`, "", 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := decodeEntry([]byte(line + "\n")); err == nil {
@@ -61,6 +59,43 @@ func TestDecodeEntryRefusesWhatTheJSONDecoderWould(t *testing.T) {
 	}
 	if _, err := decodeEntry([]byte(good + "\n")); err != nil {
 		t.Errorf("refused the good line: %v", err)
+	}
+}
+
+// A known item that doesn't decode is kept as Unknown, with the reason, on both the
+// quick road and the slow one, so one bad item doesn't hide a session.
+func TestDecodeEntryKeepsABadKnownItemAsUnknown(t *testing.T) {
+	good := `{"seq":1,"sessionId":"s","epoch":1,"emittedAtMs":1,"item":{"id":"i","kind":"notice","v":1,"level":"info","code":"c","text":"t"}}`
+	// The envelope's fields out of order, which only the slow road reads.
+	slow := func(line string) string {
+		return strings.Replace(line, `{"seq":1,"sessionId":"s",`, `{"sessionId":"s","seq":1,`, 1)
+	}
+	for name, line := range map[string]string{
+		"no id":         strings.Replace(good, `"id":"i",`, "", 1),
+		"no version":    strings.Replace(good, `"v":1,`, "", 1),
+		"missing field": strings.Replace(good, `"code":"c",`, "", 1),
+		"wrong type":    strings.Replace(good, `"text":"t"`, `"text":7`, 1),
+		"bad head":      strings.Replace(good, `"v":1`, `"v":"one"`, 1),
+	} {
+		for road, line := range map[string]string{"quick": line, "slow": slow(line)} {
+			t.Run(name+"/"+road, func(t *testing.T) {
+				e, err := decodeEntry([]byte(line + "\n"))
+				if err != nil {
+					t.Fatalf("refused %s: %v", line, err)
+				}
+				u, ok := e.Item.Body.(event.Unknown)
+				if !ok || u.Type != event.KindNotice || u.Malformed == "" {
+					t.Fatalf("body is %#v, want an Unknown notice that says why", e.Item.Body)
+				}
+				if e.Seq != 1 || e.SessionID != "s" {
+					t.Errorf("envelope is %+v", e)
+				}
+				item := line[strings.Index(line, `"item":`)+len(`"item":`) : len(line)-1]
+				if string(u.Raw) != item {
+					t.Errorf("raw is %s, want %s", u.Raw, item)
+				}
+			})
+		}
 	}
 }
 

@@ -24,6 +24,37 @@ const (
 // errBadMeta is a meta.json that doesn't parse.
 var errBadMeta = errors.New("sessionlog: unreadable meta.json")
 
+// Format is the session format this build reads and writes: meta.json, the log's
+// segments and indexes, and the request store beside them. meta.json names it, as
+// "format", and one from before it was named is format 1.
+//
+// A change an older build would read wrongly needs a new number: one that removes or
+// changes a field, changes the envelope's field order, which readers depend on, or
+// changes how segments are named or laid out. A new optional field doesn't: readers
+// skip what they don't know, and a new item kind reads as event.Unknown.
+const Format = 1
+
+// NewerFormatError is a store a newer omni wrote, in a format this one can't read:
+// a session, or a recording. Nothing here opens, lists or changes it.
+type NewerFormatError struct {
+	What   string // "session <id>", or what a recording is called
+	Format int    // the format it names
+	Reads  int    // the newest this build reads
+}
+
+func (e *NewerFormatError) Error() string {
+	return fmt.Sprintf("%s was written by a newer omni (format %d, and this omni reads format %d): update omni to read it",
+		e.What, e.Format, e.Reads)
+}
+
+func (e *NewerFormatError) Is(target error) bool { return target == ErrNewerFormat }
+
+// storedMeta is meta.json: a session's meta, and the format of everything beside it.
+type storedMeta struct {
+	Format int `json:"format,omitempty"`
+	event.SessionMeta
+}
+
 var _ Store = (*fileStore)(nil)
 
 // NewStore returns a Store keeping one directory per session under root.
@@ -117,7 +148,7 @@ func (s *fileStore) initSession(dir string, meta event.SessionMeta) (Log, error)
 	if meta.CreatedAtMs == 0 {
 		meta.CreatedAtMs = s.opts.now().UnixMilli()
 	}
-	if err := s.writeMeta(dir, meta); err != nil {
+	if err := s.writeMeta(dir, storedMeta{Format: Format, SessionMeta: meta}); err != nil {
 		return nil, err
 	}
 	if err := syncDir(s.root, s.opts.sync); err != nil {
@@ -251,7 +282,7 @@ func (s *fileStore) List(ctx context.Context, f event.SessionFilter) ([]event.Se
 			continue
 		}
 		meta, err := ownSession(filepath.Join(s.root, d.Name()))
-		if errors.Is(err, errBadMeta) {
+		if errors.Is(err, errBadMeta) || errors.Is(err, ErrNewerFormat) {
 			s.warnOnce(d.Name(), err)
 			continue
 		}
@@ -309,20 +340,45 @@ func readMeta(dir string) (event.SessionMeta, error) {
 	return meta, err
 }
 
-// loadMeta returns meta.json parsed and as written.
+// loadMeta returns meta.json parsed and as written. A session in a format newer
+// than this build's is a NewerFormatError, and nothing reads further into it.
 func loadMeta(dir string) (event.SessionMeta, []byte, error) {
-	var meta event.SessionMeta
 	data, err := os.ReadFile(filepath.Join(dir, metaFile))
 	if errors.Is(err, os.ErrNotExist) {
-		return meta, nil, fmt.Errorf("%w: %s", ErrNotFound, filepath.Base(dir))
+		return event.SessionMeta{}, nil, fmt.Errorf("%w: %s", ErrNotFound, filepath.Base(dir))
 	}
 	if err != nil {
-		return meta, nil, err
+		return event.SessionMeta{}, nil, err
 	}
-	if err := json.Unmarshal(data, &meta); err != nil {
-		return meta, nil, fmt.Errorf("%w: %s: %v", errBadMeta, filepath.Join(dir, metaFile), err)
+	meta, err := parseMeta(filepath.Base(dir), data)
+	if errors.Is(err, ErrNewerFormat) {
+		return event.SessionMeta{}, nil, err
+	}
+	if err != nil {
+		return event.SessionMeta{}, nil, fmt.Errorf("%w: %s: %v", errBadMeta, filepath.Join(dir, metaFile), err)
 	}
 	return meta, data, nil
+}
+
+// parseMeta reads the meta.json of the session in directory name. The format is
+// checked first, on its own, so a newer session is refused for its format and not
+// for a field that changed with it.
+func parseMeta(name string, data []byte) (event.SessionMeta, error) {
+	var head struct {
+		Format *int `json:"format"`
+	}
+	if err := json.Unmarshal(data, &head); err != nil {
+		return event.SessionMeta{}, err
+	}
+	if head.Format != nil && *head.Format > Format {
+		return event.SessionMeta{}, &NewerFormatError{What: "session " + name, Format: *head.Format, Reads: Format}
+	}
+	if head.Format != nil && *head.Format < 1 {
+		return event.SessionMeta{}, fmt.Errorf("format %d is not one omni has written", *head.Format)
+	}
+	var meta event.SessionMeta
+	err := json.Unmarshal(data, &meta)
+	return meta, err
 }
 
 // writeMeta replaces meta.json in one step, so a crash leaves the old epoch or

@@ -589,12 +589,21 @@ func fixed(format string, args ...any) func(error) string {
 
 func detail(err error) string { return err.Error() }
 
+// newerFormat says which session a newer omni wrote, and nothing of where it is.
+func newerFormat(err error) string {
+	if e, ok := errors.AsType[*sessionlog.NewerFormatError](err); ok {
+		return e.Error()
+	}
+	return "a newer omni wrote this session: update omni to open it"
+}
+
 var errorCodes = []errorCode{
 	{sessionlog.ErrNotFound, rpcServerError, CodeNotFound, fixed("no such session")},
 	{sessionlog.ErrInvalidID, rpcInvalidParams, CodeInvalidParams, detail},
 	{sessionlog.ErrLeaseHeld, rpcServerError, CodeSessionBusy, fixed("another process is writing this session and isn't answering")},
 	{sessionlog.ErrLocked, rpcServerError, CodeSessionBusy, fixed("another process has this session open")},
 	{sessionlog.ErrCorrupt, rpcServerError, CodeLogDamaged, fixed("this session's log is damaged: it can't be read past some point, and the daemon's own log says where")},
+	{sessionlog.ErrNewerFormat, rpcServerError, CodeNewerFormat, newerFormat},
 	{sessionlog.ErrExists, rpcServerError, CodeSessionExists, fixed("a session with that ID already exists")},
 	{sessionlog.ErrStaleEpoch, rpcServerError, CodeStaleEpoch, fixed("this daemon no longer holds the session")},
 	{sessionlog.ErrBeyondHead, rpcInvalidParams, CodeInvalidParams, fixed("cursor is past the end of the log")},

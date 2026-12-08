@@ -177,6 +177,13 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	if err := p.validate(); err != nil {
 		return fmt.Errorf("daemon: %w", err)
 	}
+	// A home a newer omni laid out is refused before this one writes anything in it.
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return fmt.Errorf("daemon: %w", err)
+	}
+	if err := config.CheckHome(home); err != nil {
+		return fmt.Errorf("daemon: %w", err)
+	}
 	if err := prepareWriters(p); err != nil {
 		return fmt.Errorf("daemon: %w", err)
 	}

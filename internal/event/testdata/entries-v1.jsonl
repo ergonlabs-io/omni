@@ -1,0 +1,3 @@
+{"seq":1,"sessionId":"s","epoch":1,"turnId":"t1","emittedAtMs":1764000000001,"item":{"id":"i1","kind":"user_message","v":1,"content":[{"type":"text","text":"hello"}],"source":"human"}}
+{"seq":2,"sessionId":"s","epoch":1,"turnId":"t1","emittedAtMs":1764000000002,"item":{"id":"i2","kind":"assistant_message","v":1,"content":[{"type":"text","text":"hi"}]}}
+{"seq":3,"sessionId":"s","epoch":1,"emittedAtMs":1764000000003,"item":{"id":"i3","kind":"notice","v":1,"level":"info","code":"c","text":"note"}}
