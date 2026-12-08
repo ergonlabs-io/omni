@@ -1,28 +1,28 @@
 {
   "bundle": {
     "darwin-amd64": {
-      "manifest_sha256": "9113f9694bc2b05828d51810ac665cf681517af39230ce4676b8283b874913c4",
-      "archive_sha256": "f5590da89c061b65cc9d3148c08538bc38f22a8c0e5074cc691234536b427745",
-      "archive_size": 42977865,
-      "unpacked_size": 112864771
+      "manifest_sha256": "d029973687e1d128d68aeb3e9a3b204bafe5537f1b27e8e73ea5ecde01ff6e6b",
+      "archive_sha256": "39f72eaad425966b89344491cba0e9339207e80b4e8dee25deae904d48178137",
+      "archive_size": 42979368,
+      "unpacked_size": 112866072
     },
     "darwin-arm64": {
-      "manifest_sha256": "d91b4428673e1fc0af36e3ad6f351de026f8be09c78ea990ef033249330f215d",
-      "archive_sha256": "81bc455e4fefebda997900800b85444624b3a202db6a665793b41d736d2059ed",
-      "archive_size": 41957396,
-      "unpacked_size": 107632147
+      "manifest_sha256": "a35dcf966c415175eb1bedb636a5977c47877778e9455b5db25964129b344003",
+      "archive_sha256": "65997b908345209944449802ad794775624390277eff22de6b67713bf18cb5c0",
+      "archive_size": 41958323,
+      "unpacked_size": 107633448
     },
     "linux-amd64": {
-      "manifest_sha256": "fd3efaddc8a8d24982c935c77b5317939945b9af59a739e78cb06f19278f195f",
-      "archive_sha256": "aa5f9a952262f5c680618a591c025eae1504e67758c183b5934b95c8ae42bc3d",
-      "archive_size": 43558011,
-      "unpacked_size": 114727512
+      "manifest_sha256": "3af1152dd4f4b001e141ec101f3d9273e977614a6c6ed8e864b07f8c01b9b47c",
+      "archive_sha256": "0c16817f9cfb4c8550b146ccb1367d74673a5b8f2beea0a96cbb5586561c2e92",
+      "archive_size": 43559106,
+      "unpacked_size": 114728813
     },
     "linux-arm64": {
-      "manifest_sha256": "a86ea8fb9b2f002281f95253d3e16fa6fae4b3e34874e3583c4dde943808bc3f",
-      "archive_sha256": "a8ccfd2f67fad53a6ae82a3893ed43ae1dd1a6c011c01f64a6baa2332c2eb5ad",
-      "archive_size": 42246607,
-      "unpacked_size": 109045899
+      "manifest_sha256": "ed2aa486afd7dff8c4883e658893ac7fc19654e7b90d0046bfafa721a065fadf",
+      "archive_sha256": "b7ee5e6021b81452ccd7e3f0c5bf36f52aa8910801673b2733069aae6611c35a",
+      "archive_size": 42246236,
+      "unpacked_size": 109047200
     }
   },
   "comment": "Everything the document-engine bundle is made of, pinned. Change it only as README.md beside it says. Bundle hashes are written by make document-engine PINS=write.",
