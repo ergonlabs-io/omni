@@ -2,11 +2,13 @@ package ledger_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/ledger"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
 func TestReadRecordingPreservesSavedEvidenceAndFillsGaps(t *testing.T) {
@@ -53,5 +55,21 @@ func TestReadRecordingPreservesSavedEvidenceAndFillsGaps(t *testing.T) {
 	}
 	if _, err := ledger.ReadRecording(dir); err == nil {
 		t.Fatal("malformed complete line was ignored")
+	}
+}
+
+// Saved rows would otherwise be read without anything looking at the format.
+func TestReadRecordingRefusesANewerFormatWithSavedRows(t *testing.T) {
+	dir := t.TempDir()
+	for name, data := range map[string]string{
+		sessionlog.RecordingFile: `{"format":99}`,
+		ledger.RowsFile:          `{"seq":1}` + "\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rows, err := ledger.ReadRecording(dir); !errors.Is(err, sessionlog.ErrNewerFormat) {
+		t.Fatalf("rows %v, error %v", rows, err)
 	}
 }

@@ -91,3 +91,27 @@ func TestDecodeStoredItemNeedsAKind(t *testing.T) {
 		}
 	}
 }
+
+// A mark that doesn't decode still taints: the other way round fails open.
+func TestAStoredTaintThatDoesNotDecodeStillTaints(t *testing.T) {
+	for _, data := range []string{
+		`{"id":"i","kind":"taint","v":1,"reason":7,"source":"mcp:x","by":"page"}`,
+		`{"id":"i","kind":"taint","v":"one","by":"page"}`,
+		`{"id":7,"kind":"taint","v":1,"by":"page"}`,
+		`{"kind":"taint","by":"page"}`,
+	} {
+		it, err := DecodeStoredItem([]byte(data))
+		if err != nil {
+			t.Errorf("%s: %v", data, err)
+			continue
+		}
+		mark, ok := it.Body.(Taint)
+		if !ok || mark.By != TaintPage || mark.Reason == "" || mark.Malformed == "" {
+			t.Errorf("%s read as %#v", data, it.Body)
+		}
+		var strict Item
+		if err := json.Unmarshal([]byte(data), &strict); err == nil {
+			t.Errorf("Item.UnmarshalJSON took %s", data)
+		}
+	}
+}

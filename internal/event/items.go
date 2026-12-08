@@ -932,6 +932,9 @@ type Taint struct {
 	Source string    `json:"source"`
 	By     TaintKind `json:"by,omitempty"`
 	Via    TaintVia  `json:"via,omitempty"`
+	// Malformed says why a stored mark didn't decode, as for [Unknown]. It is never
+	// written.
+	Malformed string `json:"-"`
 }
 
 // TaintVia is the way outside content came into a session. Like every enum in the

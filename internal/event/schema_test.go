@@ -220,6 +220,9 @@ func TestDecoderAndSchemaAgree(t *testing.T) {
 			if u, ok := entry.Item.Body.(Unknown); decodeErr == nil && ok && u.Malformed != "" {
 				decodeErr = errors.New(u.Malformed)
 			}
+			if t, ok := entry.Item.Body.(Taint); decodeErr == nil && ok && t.Malformed != "" {
+				decodeErr = errors.New(t.Malformed)
+			}
 			schemaErr := check.document(mutated)
 			if (decodeErr == nil) != (schemaErr == nil) {
 				t.Errorf("%s, %s: decoder says %v, schema says %v\n%s", body.ItemKind(), e.desc, decodeErr, schemaErr, mutated)

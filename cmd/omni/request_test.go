@@ -130,3 +130,19 @@ func TestSessionsRequestErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionsRequestRefusesANewerRecording(t *testing.T) {
+	home := recordedHome(t)
+	dir := filepath.Join(home, "sessions", "2026-08-31T09-14-02-claude")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeIndex(t, dir, []string{`{"seq":1,"type":"request"}`})
+	if err := os.WriteFile(filepath.Join(dir, sessionlog.RecordingFile), []byte(`{"format":99}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, stderr, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "session", "request", dir, "1")
+	if code := exitCode(t, err); code != exitNoInput || out != "" || !strings.Contains(stderr, "format 99") {
+		t.Errorf("exit %d, stdout %q: %s", code, out, stderr)
+	}
+}

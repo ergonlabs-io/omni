@@ -271,6 +271,10 @@ func (it *Item) UnmarshalJSON(data []byte) error {
 // still an error when data isn't an object with a kind, since then there is nothing
 // to keep it as.
 //
+// A taint mark is the exception. Every reader looks for a [Taint], so one read as
+// Unknown would leave its session clean. It comes back as a Taint, with Malformed
+// set and whatever of it does decode.
+//
 // It is only for what a log already holds. Anything on its way into one goes
 // through UnmarshalJSON, which refuses a malformed item.
 func DecodeStoredItem(data []byte) (Item, error) {
@@ -297,6 +301,15 @@ func DecodeStoredItem(data []byte) (Item, error) {
 	}
 	if head.Kind == "" {
 		return Item{}, err
+	}
+	if head.Kind == KindTaint {
+		var mark Taint
+		_ = json.Unmarshal(data, &mark) // the fields that do decode are kept
+		mark.Malformed = err.Error()
+		if mark.Reason == "" {
+			mark.Reason = "a taint mark that omni can't read"
+		}
+		return Item{ID: head.ID, Version: head.Version, Body: mark}, nil
 	}
 	return Item{ID: head.ID, Version: head.Version, Body: Unknown{Type: head.Kind, Raw: bytes.Clone(data), Malformed: err.Error()}}, nil
 }

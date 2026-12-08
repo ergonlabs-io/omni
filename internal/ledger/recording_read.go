@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
 // ReadRecording reads a recording without opening any file for writing. Saved
@@ -17,6 +19,10 @@ import (
 // bodies or the exchange index are no longer available. A torn final usage line
 // is ignored; malformed complete lines are errors, never silently free calls.
 func ReadRecording(dir string) ([]Row, error) {
+	// Saved rows are read without a rebuild, so the format is checked here too.
+	if err := sessionlog.CheckRecording(dir); err != nil {
+		return nil, fmt.Errorf("ledger: %w", err)
+	}
 	data, err := os.ReadFile(filepath.Join(dir, RowsFile))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err

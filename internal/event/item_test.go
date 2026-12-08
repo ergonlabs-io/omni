@@ -149,7 +149,9 @@ func TestSamplesSetEveryField(t *testing.T) {
 			}
 		case reflect.Struct:
 			for i := range v.NumField() {
-				walk(path+"."+v.Type().Field(i).Name, v.Field(i))
+				if v.Type().Field(i).Tag.Get("json") != "-" { // never written
+					walk(path+"."+v.Type().Field(i).Name, v.Field(i))
+				}
 			}
 		default:
 			if v.IsZero() {

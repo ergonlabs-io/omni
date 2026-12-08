@@ -125,6 +125,9 @@ type recordedRequestLine struct {
 
 // writeRecordedRequest writes the body of exchange n of the session in dir to w.
 func writeRecordedRequest(w io.Writer, dir string, n int) error {
+	if err := sessionlog.CheckRecording(dir); err != nil {
+		return &failure{code: exitNoInput, msg: err.Error()}
+	}
 	logPath := filepath.Join(dir, recordedExchangeLog)
 	f, err := os.Open(logPath)
 	if err != nil {
