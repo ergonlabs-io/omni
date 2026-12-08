@@ -25,17 +25,22 @@
     "node_modules/@napi-rs/canvas-*/skia.*.node": {
       "texts": [
         "napi-rs-canvas.LICENSE",
+        "napi-rs-canvas-rust.NOTICES",
         "skia.LICENSE",
         "skia-freetype.LICENSE",
+        "skia-harfbuzz.LICENSE",
         "skia-libpng.LICENSE",
         "skia-libjpeg-turbo.LICENSE",
+        "skia-libwebp.LICENSE",
+        "skia-libavif.LICENSE",
+        "skia-libaom.LICENSE",
+        "skia-expat.LICENSE",
         "skia-zlib.LICENSE",
         "skia-icu.LICENSE",
         "skia-brotli.LICENSE",
         "skia-wuffs.LICENSE"
       ],
-      "missing": "the texts of HarfBuzz, expat, libwebp, libavif and libaom, which the binary also carries, and of the Rust crates @napi-rs/canvas builds in; none is on skia.googlesource.com or local",
-      "why": "Skia's own LICENSE, and those of the libraries the binaries name (FreeType, libpng, libjpeg-turbo, zlib, ICU data, Brotli, Wuffs). Skia, libpng, Brotli and Wuffs are from skia.googlesource.com at the revisions Skia's DEPS pins; FreeType, libjpeg-turbo, zlib and ICU are the texts THIRD_PARTY_NOTICES.md carries for PDFium."
+      "why": "Skia's own LICENSE, those of the libraries the binaries name, and the Rust crates @napi-rs/canvas builds in. Skia, libpng, Brotli and Wuffs are from skia.googlesource.com, and HarfBuzz, expat and libwebp from chromium.googlesource.com, at the revisions Skia's DEPS pins; libaom is v3.11.0, the version the binary names; libavif names no version, so its text is from its main branch; FreeType, libjpeg-turbo, zlib and ICU are the texts THIRD_PARTY_NOTICES.md carries for PDFium. Each file says where it came from."
     },
     "node_modules/@betteroffice/docx/dist/generated/*/*.wasm": {
       "texts": [

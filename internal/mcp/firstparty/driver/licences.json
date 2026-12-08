@@ -4,9 +4,10 @@
       "texts": [
         "node_modules/playwright-core/LICENSE",
         "node_modules/playwright-core/NOTICE",
-        "node_modules/playwright-core/ThirdPartyNotices.txt"
+        "node_modules/playwright-core/ThirdPartyNotices.txt",
+        "libwebp.LICENSE"
       ],
-      "missing": "libwebp's BSD-3-Clause text and its patent grant; playwright-core's ThirdPartyNotices.txt doesn't name libwebp, and no text is in the repository or a local node_modules"
+      "why": "playwright-core's own licence and notices, and libwebp's COPYING, PATENTS and AUTHORS for the WebP codec compiled into the file; libwebp.LICENSE says which revision the text is from."
     }
   }
 }
