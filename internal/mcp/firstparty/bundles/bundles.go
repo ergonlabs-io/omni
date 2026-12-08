@@ -50,6 +50,20 @@ type Item struct {
 	// Word is what omni setup calls it.
 	Word   string
 	Bundle nodebundle.Bundle
+	// Chrome, when set, makes the item omni's own Chrome for Testing instead of a Node
+	// bundle: it comes from Google's bucket at the pinned URL, not from omni's
+	// release, and only omni setup chrome installs it. Bundle is then empty.
+	Chrome *driver.CfT
+}
+
+// Chrome is omni's own Chrome for Testing, kept under servers, for a platform where
+// omni uses it: macOS only.
+func Chrome(servers string) (Item, bool) {
+	c, err := driver.ChromeForTestingIn(servers)
+	if err != nil {
+		return Item{}, false
+	}
+	return Item{Name: "Chrome for Testing", Word: "chrome", Chrome: &c}, true
 }
 
 // ForThisBuild lists the bundles this build pins for this platform, kept under
@@ -142,9 +156,14 @@ func ReleaseURL(version string, b nodebundle.Bundle) (string, error) {
 // ErrUnreachable is a download that couldn't reach where it fetches from.
 var ErrUnreachable = errors.New("couldn't be reached")
 
+// Installer is what Download installs: a Node bundle or Chrome for Testing.
+type Installer interface {
+	InstallArchive(io.Reader) error
+}
+
 // Download fetches b's archive from url and installs it, checked as InstallArchive
 // checks it. It tries once: a failure is the caller's to report.
-func Download(ctx context.Context, client *http.Client, url string, b nodebundle.Bundle) error {
+func Download(ctx context.Context, client *http.Client, url string, b Installer) error {
 	if client == nil {
 		client = http.DefaultClient
 	}

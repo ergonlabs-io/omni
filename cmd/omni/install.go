@@ -11,20 +11,23 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"golang.org/x/term"
 
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/bundles"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/nodebundle"
 )
 
-const setupHelp = `omni setup — install the document engine or the browser driver
+const setupHelp = `omni setup — install the document engine, the browser driver or Chrome for Testing
 
 USAGE
     omni setup [status]
     omni setup documents [--yes] [--archive <file>]
     omni setup browser   [--yes] [--archive <file>]
+    omni setup chrome    [--yes] [--archive <file>]       (macOS)
 
 omni opens Word, Excel and PowerPoint files with its document engine, and drives
 a browser with its browser driver. Each is a bundle of Node and pinned packages,
@@ -42,7 +45,17 @@ With no network here, download the files it names on a machine that has one, and
 install them with --archive, once for each. The same checks apply to a file from
 anywhere.
 
-status says which are installed.
+chrome, on macOS, installs omni's own Chrome for Testing, Google's build of Chrome
+for automated use. For real websites omni keeps the browser's cookies only in it,
+under its own Keychain item ("Chromium Safe Storage"), so a browser an agent drives
+never holds the key to your own Chrome's cookies. It comes from Google's
+chrome-for-testing-public storage at the URL this omni pins, about 200 MB, and is
+kept only if its size and SHA-256 are the pinned ones. It doesn't update itself:
+omni warns once it is 30 days old and stops keeping sign-ins in it at 90, until a
+newer omni pins a newer one.
+
+status says which are installed. For Chrome for Testing it hashes every file,
+which takes a few seconds.
 
 FLAGS
     --yes               download without asking, having read what it downloads
@@ -62,6 +75,9 @@ func runSetup(inv *Invocation) int {
 		return exitConfig
 	}
 	items := bundles.ForThisBuild(filepath.Join(home, "servers"))
+	if c, ok := bundles.Chrome(filepath.Join(home, "servers")); ok {
+		items = append(items, c)
+	}
 	if len(args) == 0 || args[0] == "status" {
 		return setupStatus(os.Stdout, items)
 	}
@@ -72,11 +88,15 @@ func runSetup(inv *Invocation) int {
 		}
 	}
 	if it == nil {
+		if args[0] == "chrome" {
+			errorf("setup: omni uses its own Chrome for Testing only on macOS")
+			return exitUnavailable
+		}
 		if args[0] == "documents" || args[0] == "browser" {
 			errorf("setup: this build of omni has no %s for this platform", args[0])
 			return exitUnavailable
 		}
-		errorf("setup: unknown argument %q: use documents, browser or status", args[0])
+		errorf("setup: unknown argument %q: use documents, browser, chrome or status", args[0])
 		return exitUsage
 	}
 	o := setupOptions{version: version}
@@ -107,6 +127,10 @@ func setupStatus(out io.Writer, items []bundles.Item) int {
 		return exitOK
 	}
 	for _, it := range items {
+		if it.Chrome != nil {
+			chromeStatus(out, *it.Chrome, time.Now())
+			continue
+		}
 		b := it.Bundle
 		if b.Present() && (b.Node == nil || b.Node.Present()) {
 			fmt.Fprintf(out, "The %s is installed, in %s. Each use checks it against this omni's pins.\n", it.Name, b.Dir())
@@ -135,6 +159,9 @@ func alone(b nodebundle.Bundle) nodebundle.Bundle {
 }
 
 func setupInstall(ctx context.Context, in io.Reader, out, errOut io.Writer, it bundles.Item, o setupOptions) int {
+	if it.Chrome != nil {
+		return setupChrome(ctx, in, out, errOut, *it.Chrome, o)
+	}
 	parts := bundles.Parts([]bundles.Item{it})
 	if len(o.archives) > 0 {
 		return setupFromArchives(out, errOut, it, parts, o.archives)
@@ -171,15 +198,11 @@ func setupInstall(ctx context.Context, in io.Reader, out, errOut io.Writer, it b
 		fmt.Fprintf(out, "    the %s, %s, from %s\n", p.Name, bundles.SizeText(p.Bundle.Size), urls[i])
 	}
 	if !o.yes {
-		f, ok := in.(*os.File)
-		if !ok || !term.IsTerminal(int(f.Fd())) {
+		if !atTerminal(in) {
 			fmt.Fprintln(errOut, "omni: nothing was downloaded. Run this at a terminal to be asked, or with --yes once you've read the above.")
 			return exitUsage
 		}
-		fmt.Fprintf(out, "Download %s? [y/N] ", bundles.SizeText(total))
-		line, _ := bufio.NewReader(in).ReadString('\n')
-		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
-			fmt.Fprintln(out, "Nothing was downloaded.")
+		if !confirm(in, out, total) {
 			return exitOK
 		}
 	}
@@ -263,4 +286,95 @@ func partsSize(it bundles.Item) int64 {
 		n += p.Bundle.Size
 	}
 	return n
+}
+
+// atTerminal says in is a terminal a person can answer at.
+func atTerminal(in io.Reader) bool {
+	f, ok := in.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
+}
+
+// confirm asks whether to download total bytes, and says so when the answer is no.
+func confirm(in io.Reader, out io.Writer, total int64) bool {
+	fmt.Fprintf(out, "Download %s? [y/N] ", bundles.SizeText(total))
+	line, _ := bufio.NewReader(in).ReadString('\n')
+	if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
+		fmt.Fprintln(out, "Nothing was downloaded.")
+		return false
+	}
+	return true
+}
+
+// setupChrome installs omni's own Chrome for Testing from Google's bucket at the
+// pinned URL, or from a file a person brought, checked the same either way.
+func setupChrome(ctx context.Context, in io.Reader, out, errOut io.Writer, c driver.CfT, o setupOptions) int {
+	if len(o.archives) > 1 {
+		fmt.Fprintf(errOut, "omni: omni setup chrome takes one --archive, %s.\n", c.ArchiveName())
+		return exitUsage
+	}
+	if len(o.archives) == 1 {
+		path := o.archives[0]
+		f, err := os.Open(path)
+		if err != nil {
+			fmt.Fprintf(errOut, "omni: %v\n", err)
+			return exitUsage
+		}
+		err = c.InstallArchive(f)
+		f.Close()
+		if err != nil {
+			fmt.Fprintf(errOut, "omni: %s. Nothing was installed from %s.\n", capitalize(err.Error()), path)
+			return exitUnavailable
+		}
+		fmt.Fprintf(out, "Chrome for Testing %s is installed, from %s, and is the one this omni pins.\n", c.Version, path)
+		return exitOK
+	}
+	if _, err := c.Find(); err == nil {
+		fmt.Fprintf(out, "Chrome for Testing %s is already installed, and is the one this omni pins.\n", c.Version)
+		return exitOK
+	}
+	url := c.Archive.URL
+	if o.base != "" {
+		url = o.base + "/" + c.ArchiveName()
+	}
+	fmt.Fprintf(out, "omni setup chrome downloads Chrome for Testing %s, Google's build of Chrome for automated use, %s, from %s\n",
+		c.Version, bundles.SizeText(c.Archive.Size), url)
+	fmt.Fprintln(out, "For real websites on macOS omni keeps the browser's cookies only in it, under its own Keychain item, never your Chrome's.")
+	if !o.yes {
+		if !atTerminal(in) {
+			fmt.Fprintln(errOut, "omni: nothing was downloaded. Run this at a terminal to be asked, or with --yes once you've read the above.")
+			return exitUsage
+		}
+		if !confirm(in, out, c.Archive.Size) {
+			return exitOK
+		}
+	}
+	if err := bundles.Download(ctx, o.client, url, c); err != nil {
+		if errors.Is(err, bundles.ErrUnreachable) {
+			fmt.Fprintf(errOut, "omni: %s. Nothing was installed. On a machine that can reach it, download %s, bring the file here, and run omni setup chrome --archive <file>.\n",
+				capitalize(err.Error()), url)
+			return exitUnavailable
+		}
+		fmt.Fprintf(errOut, "omni: %s. Nothing was installed, and nothing is tried again on its own.\n", capitalize(err.Error()))
+		return exitUnavailable
+	}
+	fmt.Fprintf(out, "Chrome for Testing %s is installed, and is the one this omni pins.\n", c.Version)
+	return exitOK
+}
+
+// chromeStatus says whether Chrome for Testing is installed and unchanged, which hashes
+// every file of it, and how old it is once that matters.
+func chromeStatus(out io.Writer, c driver.CfT, now time.Time) {
+	switch err := c.Verify(); {
+	case err == nil:
+		fmt.Fprintf(out, "Chrome for Testing %s is installed, in %s, and every file is what omni setup chrome installed.\n", c.Version, c.Dir())
+	case errors.Is(err, driver.ErrNoCfT):
+		fmt.Fprintf(out, "Chrome for Testing isn't installed. omni setup chrome installs it (%s, from Google's storage). "+
+			"For real websites on macOS omni keeps the browser's cookies only in it.\n", bundles.SizeText(c.Archive.Size))
+		return
+	default:
+		fmt.Fprintf(out, "%s.\n", capitalize(err.Error()))
+	}
+	if old := driver.CfTAgeSentence(driver.CfTAge(now)); old != "" {
+		fmt.Fprintln(out, capitalize(old))
+	}
 }
