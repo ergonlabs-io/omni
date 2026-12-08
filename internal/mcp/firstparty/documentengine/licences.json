@@ -1,11 +1,16 @@
 {
   "packages": {
     "@napi-rs/canvas-*": {
-      "texts": ["napi-rs-canvas.LICENSE"],
+      "texts": [
+        "napi-rs-canvas.LICENSE"
+      ],
       "why": "@napi-rs/canvas's platform packages ship no licence file. They are the same project, under the same MIT licence, as @napi-rs/canvas, whose LICENSE this is."
     },
     "isarray": {
-      "missing": "isarray 1.0.0 is MIT, but its tarball has no licence text, and none is in the repository or a local node_modules"
+      "texts": [
+        "isarray.LICENSE"
+      ],
+      "why": "isarray 1.0.0's tarball has no licence file. This is the MIT LICENSE from its repository, github.com/juliangruber/isarray."
     }
   },
   "compiled": {
@@ -18,20 +23,40 @@
       "why": "IronCalc ships the notices of the crates and data compiled into it."
     },
     "node_modules/@napi-rs/canvas-*/skia.*.node": {
-      "texts": ["napi-rs-canvas.LICENSE"],
-      "missing": "Skia's BSD-3-Clause text, and those of the libraries built into Skia; @napi-rs/canvas ships none, and none is in the repository or a local node_modules"
+      "texts": [
+        "napi-rs-canvas.LICENSE",
+        "skia.LICENSE",
+        "skia-freetype.LICENSE",
+        "skia-libpng.LICENSE",
+        "skia-libjpeg-turbo.LICENSE",
+        "skia-zlib.LICENSE",
+        "skia-icu.LICENSE",
+        "skia-brotli.LICENSE",
+        "skia-wuffs.LICENSE"
+      ],
+      "missing": "the texts of HarfBuzz, expat, libwebp, libavif and libaom, which the binary also carries, and of the Rust crates @napi-rs/canvas builds in; none is on skia.googlesource.com or local",
+      "why": "Skia's own LICENSE, and those of the libraries the binaries name (FreeType, libpng, libjpeg-turbo, zlib, ICU data, Brotli, Wuffs). Skia, libpng, Brotli and Wuffs are from skia.googlesource.com at the revisions Skia's DEPS pins; FreeType, libjpeg-turbo, zlib and ICU are the texts THIRD_PARTY_NOTICES.md carries for PDFium."
     },
     "node_modules/@betteroffice/docx/dist/generated/*/*.wasm": {
-      "texts": ["node_modules/@betteroffice/docx/LICENSE"],
-      "missing": "the licence texts of the Rust crates compiled into it; @betteroffice/docx ships no third-party notices, and none is in the repository or a local node_modules"
+      "texts": [
+        "node_modules/@betteroffice/docx/LICENSE",
+        "betteroffice-wasm-rust.NOTICES"
+      ],
+      "why": "@betteroffice's own crates are under its Apache-2.0 LICENSE; the third-party Rust crates and the Rust standard library compiled in are in betteroffice-wasm-rust.NOTICES, which says how the list was read from the files."
     },
     "node_modules/@betteroffice/pptx/dist/generated/*.wasm": {
-      "texts": ["node_modules/@betteroffice/pptx/LICENSE"],
-      "missing": "the licence texts of the Rust crates compiled into it; @betteroffice/pptx ships no third-party notices, and none is in the repository or a local node_modules"
+      "texts": [
+        "node_modules/@betteroffice/pptx/LICENSE",
+        "betteroffice-wasm-rust.NOTICES"
+      ],
+      "why": "@betteroffice's own crates are under its Apache-2.0 LICENSE; the third-party Rust crates and the Rust standard library compiled in are in betteroffice-wasm-rust.NOTICES, which says how the list was read from the files."
     },
     "node_modules/@betteroffice/xlsx/dist/generated/*.wasm": {
-      "texts": ["node_modules/@betteroffice/xlsx/LICENSE"],
-      "missing": "the licence texts of the Rust crates compiled into it; @betteroffice/xlsx ships no third-party notices, and none is in the repository or a local node_modules"
+      "texts": [
+        "node_modules/@betteroffice/xlsx/LICENSE",
+        "betteroffice-wasm-rust.NOTICES"
+      ],
+      "why": "@betteroffice's own crates are under its Apache-2.0 LICENSE; the third-party Rust crates and the Rust standard library compiled in are in betteroffice-wasm-rust.NOTICES, which says how the list was read from the files."
     }
   }
 }
