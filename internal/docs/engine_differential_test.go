@@ -305,7 +305,8 @@ func TestRenderMatchesTheAgentsEngine(t *testing.T) {
 		{"pptx two slides", base("pptx"), "pptx", docs.Request{Op: docs.OpRender}},
 		{"pptx with a table", mixed, "pptx", docs.Request{Op: docs.OpRender}},
 		{"pptx slide 2 only", base("pptx"), "pptx", docs.Request{Op: docs.OpRender, Pages: []int{2}}},
-		{"pptx slide beyond the end", base("pptx"), "pptx", docs.Request{Op: docs.OpRender, Pages: []int{9}}},
+		// A slide past the end isn't compared: agents drew nothing and said nothing,
+		// and production refuses it as it does a docx page (TestRealEngine).
 	}
 	load := func(dir, file string) image.Image {
 		f, err := os.Open(filepath.Join(dir, "out", file))

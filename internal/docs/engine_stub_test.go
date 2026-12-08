@@ -160,6 +160,15 @@ func runStub(t *testing.T, fixture, req map[string]any) (map[string]any, map[str
 	if err := os.MkdirAll(pkg, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	for name, body := range stubRaw {
+		path := filepath.Join(dir, "node_modules", filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for name, body := range map[string]string{
 		filepath.Join(dir, "engine.mjs"):   string(src),
 		filepath.Join(dir, "package.json"): `{"type":"module"}`,

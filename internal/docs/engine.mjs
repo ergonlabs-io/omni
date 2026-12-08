@@ -198,13 +198,23 @@ function outline(h) {
   });
 }
 
-// cells in a range, row-major, a row at a time (the raw read has no page size of
-// its own, so the cap and the truncation flag are ours).
+// cells in a range, row-major, read a block of rows at a time (the raw read has
+// no page size of its own, so the cap and the truncation flag are ours). One
+// call reads about READ_CELLS cells, and a request looks through at most
+// SCAN_CELLS cells in all: a used range can reach XFD1048576, and a wide one
+// costs about 1.6 µs a cell, so past that it is CELL_LIMIT, not minutes.
+const READ_CELLS = 16384;
+const SCAN_CELLS = 1 << 22;
+let scanned = 0;
 function* cellsOf(h, sheet, range) {
-  const { start, end } = corners(range);
-  for (let r = start.row; r <= end.row; r++) {
-    const row = ok(h.readCells({ ranges: [{ sheetId: sheet.id, range: { kind: 'a1', a1: `${a1(r, start.col)}:${a1(r, end.col)}` } }] })).ranges[0].cells[0];
-    yield* row;
+  const { start, end, cols } = corners(range);
+  const step = Math.max(1, Math.floor(READ_CELLS / cols));
+  for (let r = start.row; r <= end.row; r += step) {
+    const last = Math.min(end.row, r + step - 1);
+    scanned += (last - r + 1) * cols;
+    if (scanned > SCAN_CELLS) fail('CELL_LIMIT');
+    const rows = ok(h.readCells({ ranges: [{ sheetId: sheet.id, range: { kind: 'a1', a1: `${a1(r, start.col)}:${a1(last, end.col)}` } }] })).ranges[0].cells;
+    for (const row of rows) yield* row;
   }
 }
 function readRange(h, sheetName, range) {
@@ -241,7 +251,7 @@ function recalculate(h) {
   let touched = 0;
   for (const s of outline(h)) {
     if (!s.usedRange) continue;
-    // Read a row at a time and stop at the first formula: a used range can reach XFD1048576.
+    // Stop at the first formula; cellsOf bounds how far it looks.
     let f = null;
     for (const c of cellsOf(h, s, s.usedRange)) if (c.formula) { f = c; break; }
     if (!f) continue;
@@ -526,6 +536,8 @@ async function renderPptx(req, bytes) {
   const { initWasm, openPresentation } = await import('@betteroffice/pptx');
   const { createFontProvider } = await import('@betteroffice/fonts');
   await initWasm(await readFile(new URL('./generated/pptx_wasm_bg.wasm', import.meta.resolve('@betteroffice/pptx'))));
+  // A slide named must be a whole number from 1 to 100000, as a docx page.
+  for (const n of req.pages ?? []) if (!Number.isSafeInteger(n) || n < 1 || n > 1e5) fail('INVALID_ARGUMENT');
   const handle = openPresentation(bytes.slice());
   try {
     const deck = handle.snapshot();
@@ -535,8 +547,12 @@ async function renderPptx(req, bytes) {
     const out = { pages: [], pageCount: deck.slides.length };
     const want = new Set(req.pages ?? []);
     const max = req.maxPages || 12;
-    for (let i = 1; i <= deck.slides.length && out.pages.length < max; i++) {
-      if (want.size && !want.has(i)) continue;
+    const order = want.size ? [...want].sort((a, b) => a - b) : null;
+    for (let k = 0; out.pages.length < max; k++) {
+      const i = order ? order[k] : k + 1;
+      if (i === undefined) break;
+      // As docx: a first slide past the end is an error; a later one ends the run.
+      if (i > deck.slides.length) { if (order && !out.pages.length) fail('PAGE_OUT_OF_RANGE'); break; }
       out.pages.push(await png(req.out, i, await paintPptx(handle, i, scale, provider)));
     }
     return out;

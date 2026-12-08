@@ -268,7 +268,55 @@ func TestRealEngine(t *testing.T) {
 		wantKind(t, err, docs.Invalid, "The text to change isn't in the document.")
 		_, err = c.Do(ctx, docs.Request{Op: docs.OpRender, Input: doc, Pages: []int{40}})
 		wantKind(t, err, docs.Invalid, "isn't in the document")
+		// A deck's slides are refused as a document's pages are.
+		deck := r.write(t, "pages.pptx", base("pptx").zip(t))
+		for _, f := range []string{doc, deck} {
+			_, err = c.Do(ctx, docs.Request{Op: docs.OpRender, Input: f, Pages: []int{9}})
+			wantCode(t, err, docs.Invalid, "PAGE_OUT_OF_RANGE")
+			_, err = c.Do(ctx, docs.Request{Op: docs.OpRender, Input: f, Pages: []int{0}})
+			wantCode(t, err, docs.Invalid, "INVALID_ARGUMENT")
+		}
+		// A slide past the end after one that is there ends the run.
+		res, err := c.Do(ctx, docs.Request{Op: docs.OpRender, Input: deck, Pages: []int{2, 9}})
+		if err != nil || len(res.Pages) != 1 || res.Pages[0].Page != 2 {
+			t.Fatalf("slides 2 and 9: %v %+v", err, res)
+		}
 	})
+
+	// A used range of A1:XFD5000 with nothing in it but its corners is refused in
+	// seconds, by a recalculation and by the guard's check, not read for minutes.
+	t.Run("a wide used range is refused in time", func(t *testing.T) {
+		p := base("xlsx")
+		sheet := strings.Replace(string(p.get("xl/worksheets/sheet1.xml")), "</sheetData>", `<row r="5000"><c r="XFD5000"><v>1</v></c></row></sheetData>`, 1)
+		if !strings.Contains(sheet, "XFD5000") {
+			t.Fatal("the fixture's sheet has no sheetData to add to")
+		}
+		wide := p.set("xl/worksheets/sheet1.xml", []byte(sheet))
+		// The fixture's own formula is in the first rows, so a recalculation of it
+		// stops there; with the formula gone the whole range is looked through.
+		res := run(t, docs.Request{Op: docs.OpRead, Input: r.write(t, "wide.xlsx", wide.zip(t))})
+		if len(res.Sheets) != 1 || !strings.HasSuffix(res.Sheets[0].Range, "XFD5000") {
+			t.Fatalf("used range %+v", res.Sheets)
+		}
+		run(t, docs.Request{Op: docs.OpEdit, Input: r.write(t, "wide.xlsx", wide.zip(t)), Edits: []docs.Edit{{Op: docs.Recalculate}}})
+		bare := strings.Replace(sheet, "<f>A2*2</f>", "<v>4</v>", 1)
+		none := r.write(t, "none.xlsx", p.set("xl/worksheets/sheet1.xml", []byte(bare)).zip(t))
+		start := time.Now()
+		_, err := c.Do(ctx, docs.Request{Op: docs.OpEdit, Input: none, Edits: []docs.Edit{{Op: docs.Recalculate}}, Hash: fileHash(t, none)})
+		t.Logf("recalculate of A1:XFD5000: %v after %s", err, time.Since(start).Round(time.Millisecond))
+		wantCode(t, err, docs.Limit, "CELL_LIMIT")
+		if took := time.Since(start); took > time.Minute {
+			t.Fatalf("refused after %s", took)
+		}
+	})
+}
+
+func wantCode(t *testing.T, err error, kind docs.Kind, code string) {
+	t.Helper()
+	var e *docs.Error
+	if !errors.As(err, &e) || e.Kind != kind || e.Code != code {
+		t.Fatalf("got %v, want %s %s", err, kind, code)
+	}
 }
 
 func pngs(t *testing.T, res *docs.Result, want int) {

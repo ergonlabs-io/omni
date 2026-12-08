@@ -407,6 +407,10 @@ func engineSentence(op Op, code string) *Error {
 		e.Sentence = "That would leave the document empty, so nothing was changed."
 	case code == "PROTECTED_CONTENT" || code == "LOCKED_SHEET" || code == "LOCKED_TARGET":
 		e.Sentence = "That part of the document is protected, so nothing was changed."
+	case code == "CELL_LIMIT":
+		// A sheet's used range is more cells than the engine will look through.
+		e.Kind = Limit
+		e.Sentence = "A sheet's used range has more cells than the document engine will look through, so omni stopped there and changed nothing."
 	case code == "FILE_TOO_LARGE" || code == "PAGE_TOO_LARGE" || strings.HasSuffix(code, "_LIMIT"):
 		e.Kind = Limit
 		e.Sentence = "The document or the change is larger than the document engine allows."
