@@ -4127,7 +4127,7 @@ function keyMarker() {
   return '';
 }
 
-// stopAll is a person's stop (BR-14). Every plan is forgotten, so no step judged
+// stopAll is a person's stop. Every plan is forgotten, so no step judged
 // before it can be taken after it, and every page stops loading, which ends a
 // navigation a step began. It takes the browser from nobody, and it runs at once,
 // outside the queue every other call waits in.

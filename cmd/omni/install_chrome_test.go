@@ -23,7 +23,7 @@ import (
 // is, under a fresh servers folder.
 func fakeChrome(t *testing.T) ([]byte, bundles.Item) {
 	t.Helper()
-	const version = "156.0.8078.4"
+	const version = "158.0.8127.107"
 	app := "chrome-mac-arm64/" + driver.CfTApp + "/"
 	var buf bytes.Buffer
 	w := zip.NewWriter(&buf)
@@ -54,7 +54,7 @@ func TestSetupChromeNamesSizeAndSourceFirst(t *testing.T) {
 	if code != exitUsage || *fetched != 0 || it.Chrome.Present() {
 		t.Fatalf("without a yes: code %d, fetched %d", code, *fetched)
 	}
-	if !strings.Contains(out, "omni setup chrome downloads Chrome for Testing 156.0.8078.4, Google's build of Chrome for automated use, "+
+	if !strings.Contains(out, "omni setup chrome downloads Chrome for Testing 158.0.8127.107, Google's build of Chrome for automated use, "+
 		bundles.SizeText(it.Chrome.Archive.Size)+", from "+srv.URL+"/chrome-mac-arm64.zip") || !strings.Contains(out, "never your Chrome's") {
 		t.Errorf("doesn't say what it downloads: %q", out)
 	}

@@ -26,30 +26,30 @@
     }
   },
   "chrome_for_testing": {
-    "version": "156.0.8078.4",
-    "published": "2026-09-30T02:54:46Z",
+    "version": "158.0.8127.107",
+    "published": "2026-12-01T00:29:36Z",
     "security_fix": "",
     "revision": "1248",
     "archives": {
       "darwin-amd64": {
-        "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.4/mac-x64/chrome-mac-x64.zip",
-        "sha256": "4e75da96830224185ddddc80012ad3732d6a29a4f92bac728c84c8e8ebd66c34",
-        "size": 205332100
+        "url": "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.107/mac-x64/chrome-mac-x64.zip",
+        "sha256": "49db2fdd120d18f9ca856ddffd1c99e4308ae839e52898c44e1652b0b65a686e",
+        "size": 213038890
       },
       "darwin-arm64": {
-        "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.4/mac-arm64/chrome-mac-arm64.zip",
-        "sha256": "987d2f8499c87d21676f78178550cfcbfb1bb53786821e2cff46c5a7e99b58be",
-        "size": 194831853
+        "url": "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.107/mac-arm64/chrome-mac-arm64.zip",
+        "sha256": "e4d6b2ed13ff288fc7500bb6e7398a20c173e74457f8514c0fb930811952f300",
+        "size": 200359156
       },
       "linux-amd64": {
-        "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.4/linux64/chrome-linux64.zip",
-        "sha256": "43fd31766c7533a02dda2ded5ad50c2f861cd5400be7509c0abad71129f79d79",
-        "size": 200345244
+        "url": "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.107/linux64/chrome-linux64.zip",
+        "sha256": "6cd5523dce2a8fe69e1578f36602afcee2ddda3d89ca8030abe25d60929353f7",
+        "size": 208053173
       },
       "linux-arm64": {
-        "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.4/linux-arm64/chrome-linux-arm64.zip",
-        "sha256": "910a12fff6170202195f72ef3d353801c7063d301ab80b1f51b77d791fda60ce",
-        "size": 199750508
+        "url": "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.107/linux-arm64/chrome-linux-arm64.zip",
+        "sha256": "18368baabebfa6cef247752a0c2778f431ed03c3940f64befea8b8fe2cee6d10",
+        "size": 205800827
       }
     }
   },

@@ -130,7 +130,7 @@ func newBrowsing(t *testing.T) (*harness, *fakeBrowsers, *ruleList) {
 }
 
 func TestBrowserLaunchRefusalsKeepTheirCodeAndSentence(t *testing.T) {
-	_, missing := (driver.CfT{Root: t.TempDir(), Version: "156.0.8078.4", Archive: driver.Archive{Size: 194_831_853}}).Find()
+	_, missing := (driver.CfT{Root: t.TempDir(), Version: "158.0.8127.107", Archive: driver.Archive{Size: 200_359_156}}).Find()
 	if !errors.Is(missing, driver.ErrNoCfT) {
 		t.Fatalf("missing Chrome for Testing: %v", missing)
 	}

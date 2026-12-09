@@ -22,7 +22,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
 )
 
-const cftVersion = "156.0.8078.4"
+const cftVersion = "158.0.8127.107"
 
 type zipEntry struct {
 	name string
@@ -182,9 +182,9 @@ func TestAChangedChromeForTestingIsRefused(t *testing.T) {
 }
 
 func TestChromeForTestingThatIsntInstalledNamesTheCommand(t *testing.T) {
-	c := driver.CfT{Root: t.TempDir(), Version: cftVersion, Archive: driver.Archive{Size: 194_831_853}}
+	c := driver.CfT{Root: t.TempDir(), Version: cftVersion, Archive: driver.Archive{Size: 200_359_156}}
 	_, err := c.Find()
-	if !errors.Is(err, driver.ErrNoCfT) || !strings.Contains(err.Error(), "run omni setup chrome (about 195 MB from Google's storage)") {
+	if !errors.Is(err, driver.ErrNoCfT) || !strings.Contains(err.Error(), "run omni setup chrome (about 200 MB from Google's storage)") {
 		t.Fatal(err)
 	}
 }
@@ -280,8 +280,8 @@ func TestAProfileFromANewerChrome(t *testing.T) {
 		last string
 		want bool
 	}{
-		{"156.0.8078.4", false}, {"156.0.8078.3\n", false}, {"155.9.9999.9", false},
-		{"156.0.8078.5", true}, {"157.0.1.1", true}, {"garbage", true},
+		{"158.0.8127.107", false}, {"158.0.8127.106\n", false}, {"157.9.9999.9", false},
+		{"158.0.8127.108", true}, {"159.0.1.1", true}, {"garbage", true},
 	} {
 		if got := driver.NewerThan(c.last, cftVersion); got != c.want {
 			t.Errorf("%q: %v", c.last, got)

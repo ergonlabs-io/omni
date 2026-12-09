@@ -34,7 +34,7 @@ func onMac(t *testing.T, item *bool) (cft, keychain *int) {
 	goos = "darwin"
 	findCfT = func(string) (driver.Chrome, error) {
 		*cft++
-		return driver.Chrome{Path: fakeCfT, Version: "156.0.8078.4"}, nil
+		return driver.Chrome{Path: fakeCfT, Version: "158.0.8127.107"}, nil
 	}
 	keychainItemExists = func(service string) (bool, error) {
 		*keychain++
@@ -74,7 +74,7 @@ func TestOnAMacRealSitesGetOnlyChromeForTesting(t *testing.T) {
 	}
 	profile := filepath.Join(home, "browser", "prj_ABC234")
 	m, err := readKey(profile)
-	if err != nil || m != (profileKey{Store: "keychain", Item: "Chromium Safe Storage", Browser: "cft", Version: "156.0.8078.4"}) {
+	if err != nil || m != (profileKey{Store: "keychain", Item: "Chromium Safe Storage", Browser: "cft", Version: "158.0.8127.107"}) {
 		t.Fatalf("marker %+v %v", m, err)
 	}
 	if _, err := os.Stat(filepath.Join(home, keychainClaim)); err != nil {
@@ -83,7 +83,7 @@ func TestOnAMacRealSitesGetOnlyChromeForTesting(t *testing.T) {
 
 	// Without it installed, the refusal names the command, and nothing else is tried.
 	findCfT = func(string) (driver.Chrome, error) {
-		return driver.CfT{Root: home, Version: "156.0.8078.4", Archive: driver.Archive{Size: 194_831_853}}.Find()
+		return driver.CfT{Root: home, Version: "158.0.8127.107", Archive: driver.Archive{Size: 200_359_156}}.Find()
 	}
 	_, err = prepare(keptAt(enablement.PublicSites), firstparty.Scope{Project: "prj_OTHER1"})
 	if !errors.Is(err, driver.ErrNoCfT) || !strings.Contains(err.Error(), "omni setup chrome") || !strings.Contains(err.Error(), "not your Chrome") {
@@ -138,8 +138,8 @@ func TestAProfileUnderAnotherKeyRefusesToStart(t *testing.T) {
 		}, errOtherKey, ""},
 		"practice": {marked(profileKey{Store: "mock"}), errMockKey, ""},
 		"newer Chrome": {func(p string) {
-			marked(profileKey{Store: "keychain", Item: driver.KeychainItem, Browser: "cft", Version: "156.0.8078.4"})(p)
-			os.WriteFile(filepath.Join(p, "Last Version"), []byte("158.0.1.2"), 0o600)
+			marked(profileKey{Store: "keychain", Item: driver.KeychainItem, Browser: "cft", Version: "158.0.8127.107"})(p)
+			os.WriteFile(filepath.Join(p, "Last Version"), []byte("159.0.1.2"), 0o600)
 		}, nil, "newer Chrome"},
 	} {
 		home := t.TempDir()
@@ -227,7 +227,7 @@ func TestAnOldChromeForTestingKeepsNoSignIns(t *testing.T) {
 	onMac(t, &item)
 	home := t.TempDir()
 	profile := filepath.Join(home, "browser", "prj_ABC234")
-	writeKey(profile, profileKey{Store: "keychain", Item: driver.KeychainItem, Browser: "cft", Version: "156.0.8078.4"})
+	writeKey(profile, profileKey{Store: "keychain", Item: driver.KeychainItem, Browser: "cft", Version: "158.0.8127.107"})
 	os.WriteFile(filepath.Join(profile, "kept"), []byte("a sign-in"), 0o600)
 	prepare := prepareBrowser(home, func() bool { return false })
 	browserNow = func() time.Time { return driver.Pinned().ChromeForTesting.Published.Add(89 * 24 * time.Hour) }
