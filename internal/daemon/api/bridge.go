@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/bridge"
@@ -240,10 +239,11 @@ func (b *bridgeSession) Waiting(context.Context) (int, error) { return b.line.un
 // ones that were logged. Each has a fence of its own. Reads go one at a time, so a
 // message is handed over once.
 func (b *bridgeSession) Read(ctx context.Context) ([]string, error) {
-	lock, _ := b.s.bridgeReads.LoadOrStore(b.id, &sync.Mutex{})
-	mu := lock.(*sync.Mutex)
-	mu.Lock()
-	defer mu.Unlock()
+	done, err := b.s.bridgeReads.acquire(ctx, string(b.id))
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	if b.line.unread() == 0 {
 		return nil, nil
 	}

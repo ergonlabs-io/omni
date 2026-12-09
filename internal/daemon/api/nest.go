@@ -541,14 +541,7 @@ func (n *nest) Spawn(ctx context.Context, req loop.Spawn) (event.Result, error) 
 // oneSpawn holds a tree's spawns and background commands to one at a time from admit
 // until the task is running, so that a tree's sessions can't all pass its limit at once.
 func (s *Server) oneSpawn(ctx context.Context, tree event.SessionID) (func(), error) {
-	v, _ := s.spawns.LoadOrStore(tree, make(chan struct{}, 1))
-	turn := v.(chan struct{})
-	select {
-	case turn <- struct{}{}:
-		return func() { <-turn }, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
+	return s.spawns.acquire(ctx, string(tree))
 }
 
 // start makes a child and sets it going. The order is what makes a crash safe. The

@@ -98,7 +98,14 @@ func (f sharingClientFile) clone() sharingClientFile {
 	return sharingClientFile{Clients: maps.Clone(f.Clients), Events: slices.Clone(f.Events)}
 }
 
+// maxClientEvents is how many register and revoke events the registry keeps, the
+// newest. Clients stay whatever happens: a revoked name is never reused.
+const maxClientEvents = 1000
+
 func (s *SharingClients) write(f sharingClientFile) error {
+	if len(f.Events) > maxClientEvents {
+		f.Events = slices.Clone(f.Events[len(f.Events)-maxClientEvents:])
+	}
 	b, err := json.Marshal(f)
 	if err != nil {
 		return err

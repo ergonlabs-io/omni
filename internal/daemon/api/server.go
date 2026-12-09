@@ -416,7 +416,7 @@ type Server struct {
 
 	// bridgeGate says whether the bridge may run, as bridge.Gate does.
 	bridgeGate  func() error
-	bridgeReads sync.Map // a session's turn to read its inbox, as a *sync.Mutex
+	bridgeReads turns // a session's turn to read its inbox
 	// launchTrees holds the launch processes whose children end with them, by *remote:
 	// see endWithLaunch.
 	launchTrees sync.Map
@@ -443,8 +443,8 @@ type Server struct {
 	stops           map[event.SessionID]*runStop
 	// children are the sessions started by a spawn that have yet to have a result.
 	children map[event.SessionID]*childRun
-	// spawns is a tree's turn to start a child, as a chan struct{}: see oneSpawn.
-	spawns sync.Map
+	// spawns is a tree's turn to start a child: see oneSpawn.
+	spawns turns
 	// settling holds sessions Native is clearing up, and whether someone has asked
 	// for a run in the meantime.
 	settling map[event.SessionID]bool
