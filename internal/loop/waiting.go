@@ -29,8 +29,8 @@ import (
 const waitingItem = "context:waiting:"
 
 // noteWaiting logs a notice of the messages waiting, if any have arrived since the
-// turn started or since its latest notice. It only reads the log when follow has seen
-// mail it hasn't looked at, so a turn with none costs nothing.
+// turn started or since its latest notice. It only looks when follow has seen mail it
+// hasn't looked at, so a turn with none costs nothing, and then reads only what is new.
 func (s *Session) noteWaiting(turn event.TurnID, n int) error {
 	mail := s.mailSeen.Load()
 	s.mu.Lock()
@@ -43,15 +43,15 @@ func (s *Session) noteWaiting(turn event.TurnID, n int) error {
 	since := t.seq
 	s.mu.Unlock()
 
-	entries, err := s.cfg.Log.Read(s.logCtx, 0, 0)
-	if err != nil {
+	var text string
+	var ok bool
+	if err := s.look(func(v *view) { text, ok = v.waiting(since) }); err != nil {
 		return err
 	}
-	text, ok := waitingNotice(entries, since)
 	if !ok {
 		return nil
 	}
-	_, err = s.add(turn, event.ItemID(fmt.Sprintf("%s%s:%d", waitingItem, turn, n)), event.UserMessage{
+	_, err := s.add(turn, event.ItemID(fmt.Sprintf("%s%s:%d", waitingItem, turn, n)), event.UserMessage{
 		Content: []event.Part{{Type: event.PartText, Text: text}},
 		Source:  event.SourceSystem,
 	})
@@ -61,16 +61,16 @@ func (s *Session) noteWaiting(turn event.TurnID, n int) error {
 // waitingNotice is the notice a request should carry, if one is due: something waiting
 // arrived after since (where the turn started) and after the turn's latest notice.
 func waitingNotice(entries []event.Entry, since uint64) (string, bool) {
-	for _, e := range slices.Backward(entries) {
-		if e.Seq <= since {
-			break
-		}
-		if _, ok := e.Item.Body.(event.UserMessage); ok && strings.HasPrefix(string(e.Item.ID), waitingItem) {
-			since = e.Seq
-			break
-		}
+	var s steps
+	for _, e := range entries {
+		s.add(e)
 	}
-	waiting := slices.DeleteFunc(inbox.Pending(entries), func(m inbox.Message) bool { return m.Urgent })
+	return s.waiting(since)
+}
+
+// waitingText is the notice for what is waiting, if any of it arrived after since.
+func waitingText(pending []inbox.Message, since uint64) (string, bool) {
+	waiting := slices.DeleteFunc(pending, func(m inbox.Message) bool { return m.Urgent })
 	if !slices.ContainsFunc(waiting, func(m inbox.Message) bool { return m.Seq > since }) {
 		return "", false
 	}

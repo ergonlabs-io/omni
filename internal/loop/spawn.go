@@ -224,76 +224,121 @@ func ForkedTask(task string) string {
 // are what it said before its tools ran. The summary keeps what text there is, and
 // says what stopped it.
 func Outcome(entries []event.Entry, why error) event.Result {
+	var o Outcomes
+	for _, e := range entries {
+		o.Add(e)
+	}
+	return o.Result(why)
+}
+
+// Outcomes is Outcome an entry at a time, for someone following a log who wants the
+// answer at its end without reading it again. Its zero value has seen nothing. It
+// keeps the latest text and flags, never the conversation, and its fields are
+// exported only so that it can be kept on disk.
+type Outcomes struct {
+	Summary string             `json:"summary,omitempty"`
+	Status  event.ResultStatus `json:"status,omitempty"` // "" is failed
+	Over    bool               `json:"over,omitempty"`
+	Gone    bool               `json:"gone,omitempty"`
+	Stopped string             `json:"stopped,omitempty"`
+	Empty   bool               `json:"empty,omitempty"`
+	Final   bool               `json:"final,omitempty"`
+	Cut     string             `json:"cut,omitempty"` // background commands the child ended unfinished
+	Ended   bool               `json:"ended,omitempty"`
+	// Forked says the latest entry was a fork notice, so the next may be the parent's
+	// turn closed in the copy, which isn't the child's own: see ownEntries.
+	Forked bool `json:"forked,omitempty"`
+}
+
+// Add takes the next entry.
+func (o *Outcomes) Add(e event.Entry) {
+	if n, ok := e.Item.Body.(event.Notice); ok && n.Code == NoticeForked {
+		// A fork's log starts with its parent's, and none of that says how the child did.
+		*o = Outcomes{Forked: true}
+		return
+	}
+	if o.Forked {
+		o.Forked = false
+		if e.Item.ID == forkedTurnItem {
+			return // the parent's turn, closed in the copy
+		}
+	}
+	switch b := e.Item.Body.(type) {
+	case event.AssistantMessage:
+		if text := partsText(b.Content); text != "" {
+			o.Summary = text
+			o.Final = b.Phase != event.PhaseCommentary
+		}
+	case event.Notice:
+		switch b.Code {
+		case NoticeCancelled:
+			o.Ended = true
+		case NoticeResumed:
+			o.Ended = false
+		case NoticeTreeLimit, NoticeBudget:
+			o.Over = true
+		case NoticeTurnStarted:
+			o.Stopped, o.Empty, o.Final = "", false, false
+		case NoticeTurnCompleted:
+			o.Status = event.ResultCompleted
+		case NoticeTurnInterrupted:
+			o.Status = event.ResultInterrupted
+		case NoticeInterrupt:
+			// A stop between turns, while the child waited on its commands, ended
+			// them and the child: it was interrupted, though no turn was.
+			o.Status = event.ResultInterrupted
+		case NoticeTurnFailed:
+			o.Status = event.ResultFailed
+			if !o.Gone {
+				o.Summary = b.Text
+			}
+		case NoticeStopped:
+			o.Stopped = b.Text
+		case NoticeCommandsEnded:
+			o.Cut = b.Text
+		case NoticeEmptyAnswer:
+			o.Empty = true
+		case NoticeGatewayGone:
+			o.Summary, o.Gone = b.Text, true
+		case NoticeCannotRun, NoticeSandbox:
+			o.Summary = b.Text
+		}
+	}
+}
+
+// Result is what Outcome says of the log so far.
+func (o *Outcomes) Result(why error) event.Result {
 	res := event.Result{Status: event.ResultFailed}
 	if why != nil {
 		res.Summary = why.Error()
 		return res
 	}
-	entries = ownEntries(entries)
-	over, gone := false, false
-	stopped, empty, final := "", false, false
-	cut := "" // background commands the child ended unfinished
-	for _, e := range entries {
-		switch b := e.Item.Body.(type) {
-		case event.AssistantMessage:
-			if text := partsText(b.Content); text != "" {
-				res.Summary = text
-				final = b.Phase != event.PhaseCommentary
-			}
-		case event.Notice:
-			switch b.Code {
-			case NoticeTreeLimit, NoticeBudget:
-				over = true
-			case NoticeTurnStarted:
-				stopped, empty, final = "", false, false
-			case NoticeTurnCompleted:
-				res.Status = event.ResultCompleted
-			case NoticeTurnInterrupted:
-				res.Status = event.ResultInterrupted
-			case NoticeInterrupt:
-				// A stop between turns, while the child waited on its commands, ended
-				// them and the child: it was interrupted, though no turn was.
-				res.Status = event.ResultInterrupted
-			case NoticeTurnFailed:
-				res.Status = event.ResultFailed
-				if !gone {
-					res.Summary = b.Text
-				}
-			case NoticeStopped:
-				stopped = b.Text
-			case NoticeCommandsEnded:
-				cut = b.Text
-			case NoticeEmptyAnswer:
-				empty = true
-			case NoticeGatewayGone:
-				res.Summary, gone = b.Text, true
-			case NoticeCannotRun, NoticeSandbox:
-				res.Summary = b.Text
-			}
-		}
+	res.Summary = o.Summary
+	if o.Status != "" {
+		res.Status = o.Status
 	}
 	switch {
-	case ended(entries):
+	case o.Ended:
 		res.Status = event.ResultCancelled
-	case over:
+	case o.Over:
 		res.Status = event.ResultOverBudget
 	case res.Status != event.ResultCompleted:
-	case stopped != "":
+	case o.Stopped != "":
 		res.Status = event.ResultCutOff
-		if refusedText(stopped) {
+		if refusedText(o.Stopped) {
 			res.Status = event.ResultRefused
 		}
-		res.Summary = withNote(final, res.Summary, stopped)
-	case empty:
+		res.Summary = withNote(o.Final, res.Summary, o.Stopped)
+	case o.Empty:
 		res.Status = event.ResultNoAnswer
-		if res.Summary != "" && !final {
+		if res.Summary != "" && !o.Final {
 			res.Summary += "\n\n[this is what the child said before its last tool calls: its response after them was empty, so it gave no final answer]"
 		} else {
-			res.Summary = withNote(final, res.Summary, "the child's last response was empty")
+			res.Summary = withNote(o.Final, res.Summary, "the child's last response was empty")
 		}
 	}
-	if cut != "" {
-		res.Summary = withNote(true, res.Summary, cut)
+	if o.Cut != "" {
+		res.Summary = withNote(true, res.Summary, o.Cut)
 	}
 	return res
 }
@@ -304,22 +349,6 @@ func withNote(final bool, text, why string) string {
 		return why
 	}
 	return text + "\n\n[" + why + "]"
-}
-
-// ownEntries is the part of a child's log that is its own. A fork's log starts with
-// its parent's, up to its fork notice and the parent's turn closed after it, and none
-// of that says how the child did.
-func ownEntries(entries []event.Entry) []event.Entry {
-	for i := len(entries) - 1; i >= 0; i-- {
-		if n, ok := entries[i].Item.Body.(event.Notice); ok && n.Code == NoticeForked {
-			own := entries[i+1:]
-			if len(own) > 0 && own[0].Item.ID == forkedTurnItem {
-				own = own[1:] // the parent's turn, closed in the copy
-			}
-			return own
-		}
-	}
-	return entries
 }
 
 func partsText(parts []event.Part) string {

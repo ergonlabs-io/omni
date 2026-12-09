@@ -1,8 +1,11 @@
 package project
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"iter"
+	"maps"
 	"slices"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -27,6 +30,23 @@ type state struct {
 	pictures map[pictureKey]picture
 	// captures reads a capture's text, or is nil.
 	captures func(event.Capture) ([]byte, bool)
+	// logged caches each response's call IDs, by item: see loggedCalls.
+	logged map[event.ItemID]loggedCalls
+
+	// What lets a state kept from one request to the next render the next one
+	// without walking what a compaction replaced: the seq of each item's first
+	// entry, the compaction's kept seqs in order, and two caches, of the names the
+	// replaced responses' calls took (hiddenCalls) and of CallNames (names). sorted
+	// is false for entries that came out of seq order, which no log has, and then
+	// nothing is cached.
+	first      map[event.ItemID]uint64
+	keepSorted []uint64
+	sorted     bool
+	hiddenRun  *hiddenCalls
+	names      *namesSoFar
+	// lastCall is each thread's latest model call that names a prefix and isn't a
+	// side request: what mismatch compares a request with.
+	lastCall map[event.ThreadID]event.Entry
 }
 
 // call is a call as the model is told of it: a capture's text where the log holds
@@ -72,7 +92,7 @@ func (s *state) pickImages(r rules, frozen event.ContextPrefix, load func(event.
 	seen := map[event.ItemID]bool{}
 	var total int64
 	slots := 0
-	for _, e := range slices.Backward(s.entries) {
+	for e := range s.visibleBackward(r) {
 		id := e.Item.ID
 		if seen[id] || s.hidden(r, e) {
 			continue
@@ -110,7 +130,7 @@ const imageBatch = 10
 func (s *state) imageWindow(r rules) int {
 	count := 0
 	seen := map[event.ItemID]bool{}
-	for _, e := range s.entries {
+	for e := range s.visible(r) {
 		id := e.Item.ID
 		if seen[id] || s.hidden(r, e) {
 			continue
@@ -199,35 +219,213 @@ func (s *state) result(f dialect, r rules, c call, name event.ToolCallID, text s
 }
 
 func scan(entries []event.Entry) *state {
-	s := &state{
-		entries: entries,
-		final:   make(map[event.ItemID]event.Item, len(entries)),
+	s := newState(len(entries))
+	for _, e := range entries {
+		s.add(e)
+	}
+	return s
+}
+
+func newState(size int) *state {
+	return &state{
+		entries: make([]event.Entry, 0, size),
+		final:   make(map[event.ItemID]event.Item, size),
 		calls:   map[event.ToolCallID]event.ToolCall{},
 		maker:   map[event.ItemID]string{},
+		first:   make(map[event.ItemID]uint64, size),
+		sorted:  true,
 	}
-	for _, e := range entries {
-		s.final[e.Item.ID] = e.Item
-		switch body := e.Item.Body.(type) {
-		case event.ModelOutput:
-			if _, ok := s.maker[e.Item.ID]; !ok && s.prefix != nil {
-				s.maker[e.Item.ID] = s.prefix.Model
+}
+
+// add takes the next entry. It is the whole of reading a log: everything else
+// renders what it has taken.
+func (s *state) add(e event.Entry) {
+	if n := len(s.entries); n > 0 && e.Seq <= s.entries[n-1].Seq {
+		s.sorted = false
+	}
+	s.entries = append(s.entries, e)
+	s.final[e.Item.ID] = e.Item
+	delete(s.logged, e.Item.ID)
+	if at, ok := s.first[e.Item.ID]; !ok {
+		s.first[e.Item.ID] = e.Seq
+	} else {
+		// An old item changed: what was worked out from it is out of date.
+		if s.hiddenRun != nil && at <= s.hiddenRun.to {
+			s.hiddenRun = nil
+		}
+		if s.names != nil && at <= s.names.through {
+			s.names = nil
+		}
+	}
+	switch body := e.Item.Body.(type) {
+	case event.ModelOutput:
+		if _, ok := s.maker[e.Item.ID]; !ok && s.prefix != nil {
+			s.maker[e.Item.ID] = s.prefix.Model
+		}
+	case event.ContextPrefix:
+		s.prefix = &body
+		s.hiddenRun, s.names = nil, nil // the dialect may have changed
+	case event.ToolCall:
+		s.calls[body.ToolCallID] = body
+	case event.ModelCall:
+		if body.PrefixHash != "" && body.ThreadKind != event.ThreadSide {
+			if s.lastCall == nil {
+				s.lastCall = map[event.ThreadID]event.Entry{}
 			}
-		case event.ContextPrefix:
-			s.prefix = &body
-		case event.ToolCall:
-			s.calls[body.ToolCallID] = body
-		case event.Compaction:
-			// A summary of what hasn't happened yet can only be damage.
-			if body.Summary != "" && body.Summarises.To < e.Seq {
-				s.compaction = &body
-				s.keep = make(map[uint64]bool, len(body.Keep))
-				for _, seq := range body.Keep {
-					s.keep[seq] = true
+			s.lastCall[body.ThreadID] = e
+		}
+	case event.Compaction:
+		// A summary of what hasn't happened yet can only be damage.
+		if body.Summary != "" && body.Summarises.To < e.Seq {
+			s.compaction = &body
+			s.keep = make(map[uint64]bool, len(body.Keep))
+			for _, seq := range body.Keep {
+				s.keep[seq] = true
+			}
+			s.keepSorted = slices.Sorted(maps.Keys(s.keep))
+			s.hiddenRun = nil
+		}
+	}
+}
+
+// at is the index of the entry with this seq, or of the first after it.
+func (s *state) at(seq uint64) int {
+	i, _ := slices.BinarySearchFunc(s.entries, seq, func(e event.Entry, seq uint64) int { return cmp.Compare(e.Seq, seq) })
+	return i
+}
+
+// compacted reports whether a compaction hides part of the log under these rules,
+// and so whether visible leaves anything out.
+func (s *state) compacted(r rules) bool {
+	return r.closing != "" && s.compaction != nil && s.sorted
+}
+
+// visible is the entries that hidden doesn't hide, in log order. It is every entry
+// unless a compaction hides some, and then it is what the compaction kept and what
+// came after it, so a request costs what it sends and not the history behind it.
+func (s *state) visible(r rules) iter.Seq[event.Entry] {
+	return func(yield func(event.Entry) bool) {
+		if !s.compacted(r) {
+			for _, e := range s.entries {
+				if !yield(e) {
+					return
+				}
+			}
+			return
+		}
+		to := s.compaction.Summarises.To
+		for _, seq := range s.keepSorted {
+			if seq > to {
+				break
+			}
+			if i := s.at(seq); i < len(s.entries) && s.entries[i].Seq == seq && !s.hidden(r, s.entries[i]) {
+				if !yield(s.entries[i]) {
+					return
 				}
 			}
 		}
+		for _, e := range s.entries[s.at(to+1):] {
+			if !yield(e) {
+				return
+			}
+		}
 	}
-	return s
+}
+
+// visibleBackward is visible, newest first.
+func (s *state) visibleBackward(r rules) iter.Seq[event.Entry] {
+	return func(yield func(event.Entry) bool) {
+		var all []event.Entry
+		if s.compacted(r) {
+			all = slices.Collect(s.visible(r))
+		} else {
+			all = s.entries
+		}
+		for _, e := range slices.Backward(all) {
+			if !yield(e) {
+				return
+			}
+		}
+	}
+}
+
+// hiddenCalls is what the responses a compaction replaced add to a request: the
+// names their calls took, and those calls, as paired. It is the same for every
+// request until the compaction or one of those responses changes.
+type hiddenCalls struct {
+	compaction *event.Compaction
+	family     string
+	to         uint64
+	logged     *callNames
+	paired     map[event.ToolCallID]bool
+	// mixed says a response is among what the compaction kept, which takes names in
+	// log order between the hidden ones, so they can't be counted ahead of it.
+	mixed bool
+}
+
+// hiddenCalls counts the calls of the responses a compaction replaced, once. Nil
+// means tail has to walk the whole log.
+func (s *state) hiddenCalls(f dialect, r rules) *hiddenCalls {
+	if !s.compacted(r) {
+		return nil
+	}
+	if h := s.hiddenRun; h != nil && h.compaction == s.compaction && h.family == f.family() {
+		if h.mixed {
+			return nil
+		}
+		return h
+	}
+	h := &hiddenCalls{compaction: s.compaction, family: f.family(), to: s.compaction.Summarises.To,
+		logged: newCallNames(logCallID), paired: map[event.ToolCallID]bool{}}
+	for _, e := range s.entries[:s.at(h.to+1)] {
+		id := e.Item.ID
+		if s.first[id] != e.Seq {
+			continue
+		}
+		body, ok := s.final[id].Body.(event.ModelOutput)
+		switch {
+		case !ok:
+		case s.hidden(r, e):
+			s.count(f, id, body, h.logged, h.paired)
+		default:
+			h.mixed = true
+		}
+	}
+	s.hiddenRun = h
+	if h.mixed {
+		return nil
+	}
+	return h
+}
+
+// loggedCalls is the IDs a response's calls use, as count and CallNames read them,
+// kept until the response changes so that an old one is parsed once.
+func (s *state) loggedCalls(f dialect, id event.ItemID, output event.ModelOutput) ([]event.ToolCallID, error) {
+	key := f.family()
+	if c, ok := s.logged[id]; ok && c.family == key {
+		return c.ids, c.err
+	}
+	var ids []event.ToolCallID
+	items, _, err := clean(output.Items)
+	if err == nil {
+		var calls []call
+		if calls, _, err = f.calls(items); err == nil {
+			for _, c := range calls {
+				ids = append(ids, c.id)
+			}
+		}
+	}
+	if s.logged == nil {
+		s.logged = map[event.ItemID]loggedCalls{}
+	}
+	s.logged[id] = loggedCalls{key, ids, err}
+	return ids, err
+}
+
+type loggedCalls struct {
+	family string
+	ids    []event.ToolCallID
+	err    error
 }
 
 // hidden reports whether a compaction has replaced an entry. Only what stands by
@@ -257,17 +455,14 @@ func (s *state) summary(f dialect, r rules) []turn {
 // count notes the calls of a response the model won't see. They still take up their
 // names in the log, and have their results. The wire is another matter: those IDs
 // aren't sent, so nothing later has to avoid them.
-func (s *state) count(f dialect, output event.ModelOutput, logged *callNames, paired map[event.ToolCallID]bool) {
-	items, _, err := clean(output.Items)
+func (s *state) count(f dialect, id event.ItemID, output event.ModelOutput, logged *callNames, paired map[event.ToolCallID]bool) {
+	// paired is the request's own, or the hidden span's: see hiddenCalls.
+	ids, err := s.loggedCalls(f, id, output)
 	if err != nil {
 		return // it isn't being sent, so it can't do any harm
 	}
-	calls, _, err := f.calls(items)
-	if err != nil {
-		return
-	}
-	for _, c := range calls {
-		paired[logged.take(c.id)] = true
+	for _, c := range ids {
+		paired[logged.take(c)] = true
 	}
 }
 
@@ -279,24 +474,32 @@ func (s *state) count(f dialect, output event.ModelOutput, logged *callNames, pa
 func (s *state) tail(f dialect, r rules) ([]turn, []Repair, error) {
 	var turns []turn
 	var repairs []Repair
-	seen := make(map[event.ItemID]bool, len(s.final))
-	paired := map[event.ToolCallID]bool{}
+	own := map[event.ToolCallID]bool{}
 	logged, wired := newCallNames(logCallID), newCallNames(wireCallID)
+	// What the compaction replaced is only names taken and calls paired, counted once.
+	h := s.hiddenCalls(f, r)
+	if h != nil {
+		logged.base = h.logged
+	}
+	paired := func(name event.ToolCallID) bool { return own[name] || h != nil && h.paired[name] }
 	summarised := s.compaction == nil || r.closing == ""
 
-	for _, e := range s.entries {
+	walk := slices.Values(s.entries)
+	if h != nil {
+		walk = s.visible(r)
+	}
+	for e := range walk {
 		if !summarised && e.Seq > s.compaction.Summarises.To {
 			summarised = true
 			turns = append(turns, s.summary(f, r)...)
 		}
 		id := e.Item.ID
-		if seen[id] {
-			continue
+		if s.first[id] != e.Seq {
+			continue // an item keeps the place of its first entry
 		}
-		seen[id] = true
 		if s.hidden(r, e) {
 			if body, ok := s.final[id].Body.(event.ModelOutput); ok {
-				s.count(f, body, logged, paired)
+				s.count(f, id, body, logged, own)
 			}
 			continue
 		}
@@ -378,7 +581,7 @@ func (s *state) tail(f dialect, r rules) ([]turn, []Repair, error) {
 			var results []json.RawMessage
 			for i, c := range calls {
 				name := logged.take(c.id)
-				paired[name] = true
+				own[name] = true
 				text, isError, repaired := outcome(s.call(name), r)
 				if repaired {
 					repairs = append(repairs, Repair{Kind: RepairMissingOutput, ItemID: id, ToolCallID: name})
@@ -392,9 +595,9 @@ func (s *state) tail(f dialect, r rules) ([]turn, []Repair, error) {
 		turns = append(turns, s.summary(f, r)...)
 	}
 
-	for _, e := range s.entries {
-		if call, ok := e.Item.Body.(event.ToolCall); ok && !paired[call.ToolCallID] && !s.hidden(r, e) {
-			paired[call.ToolCallID] = true // one repair per call, however many updates it had
+	for e := range walk {
+		if call, ok := e.Item.Body.(event.ToolCall); ok && !paired(call.ToolCallID) && !s.hidden(r, e) {
+			own[call.ToolCallID] = true // one repair per call, however many updates it had
 			repairs = append(repairs, Repair{Kind: RepairOrphanOutput, ItemID: e.Item.ID, ToolCallID: call.ToolCallID})
 		}
 	}
@@ -407,6 +610,8 @@ func (s *state) tail(f dialect, r rules) ([]turn, []Repair, error) {
 // just like one made here, so a name that's taken is passed over. Names depend only
 // on the calls before them, which keeps them the same in every later request.
 type callNames struct {
+	// base is names taken before these, which these go on from without changing.
+	base  *callNames
 	spell func(id event.ToolCallID, nth int) event.ToolCallID
 	uses  map[event.ToolCallID]int
 	taken map[event.ToolCallID]bool
@@ -418,13 +623,25 @@ func newCallNames(spell func(event.ToolCallID, int) event.ToolCallID) *callNames
 
 func (n *callNames) take(id event.ToolCallID) event.ToolCallID {
 	for {
-		n.uses[id]++
-		name := n.spell(id, n.uses[id])
-		if !n.taken[name] {
+		uses := n.used(id) + 1
+		n.uses[id] = uses
+		name := n.spell(id, uses)
+		if !n.isTaken(name) {
 			n.taken[name] = true
 			return name
 		}
 	}
+}
+
+func (n *callNames) used(id event.ToolCallID) int {
+	if uses, ok := n.uses[id]; ok || n.base == nil {
+		return uses
+	}
+	return n.base.used(id)
+}
+
+func (n *callNames) isTaken(name event.ToolCallID) bool {
+	return n.taken[name] || n.base != nil && n.base.isTaken(name)
 }
 
 // logCallID is what a call goes by in the log.
@@ -447,7 +664,10 @@ func wireCallID(id event.ToolCallID, nth int) event.ToolCallID {
 // CallNames says what each call ID the log's responses have used goes by in the
 // log, as of the latest response to use it.
 func CallNames(entries []event.Entry) (map[event.ToolCallID]event.ToolCallID, error) {
-	state := scan(entries)
+	return scan(entries).callNames()
+}
+
+func (state *state) callNames() (map[event.ToolCallID]event.ToolCallID, error) {
 	if state.prefix == nil {
 		return nil, ErrNoPrefix
 	}
@@ -455,31 +675,45 @@ func CallNames(entries []event.Entry) (map[event.ToolCallID]event.ToolCallID, er
 	if err != nil {
 		return nil, err
 	}
-	logged := newCallNames(logCallID)
-	names := map[event.ToolCallID]event.ToolCallID{}
-	seen := make(map[event.ItemID]bool, len(state.final))
-	for _, e := range entries {
-		if seen[e.Item.ID] {
+	n := state.names
+	if n == nil || !state.sorted {
+		n = &namesSoFar{logged: newCallNames(logCallID), names: map[event.ToolCallID]event.ToolCallID{}}
+	}
+	// Only what came after the last answer is new: an older response that changed
+	// threw the answer away (see add).
+	from := 0
+	if n.through != 0 {
+		from = state.at(n.through + 1)
+	}
+	for _, e := range state.entries[from:] {
+		if state.first[e.Item.ID] != e.Seq {
+			n.through = e.Seq
 			continue
 		}
-		seen[e.Item.ID] = true
 		body, ok := state.final[e.Item.ID].Body.(event.ModelOutput)
 		if !ok {
+			n.through = e.Seq
 			continue
 		}
-		items, _, err := clean(body.Items)
+		ids, err := state.loggedCalls(f, e.Item.ID, body)
 		if err != nil {
+			state.names = n
 			return nil, err
 		}
-		calls, _, err := f.calls(items)
-		if err != nil {
-			return nil, err
+		for _, c := range ids {
+			n.names[c] = n.logged.take(c)
 		}
-		for _, c := range calls {
-			names[c.id] = logged.take(c.id)
-		}
+		n.through = e.Seq
 	}
-	return names, nil
+	state.names = n
+	return n.names, nil
+}
+
+// namesSoFar is CallNames as far as through, to go on from.
+type namesSoFar struct {
+	through uint64
+	logged  *callNames
+	names   map[event.ToolCallID]event.ToolCallID
 }
 
 // clean drops what a response can't put in a request: a second call with one ID,

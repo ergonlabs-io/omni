@@ -17,6 +17,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"sync"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/provider"
@@ -238,8 +240,9 @@ func EndsInInput(entries []event.Entry) (bool, error) {
 func Frozen(entries []event.Entry) bool { return scan(entries).prefix != nil }
 
 // ShowsImages reports whether a session's tools should show its model images.
-func ShowsImages(entries []event.Entry) bool {
-	state := scan(entries)
+func ShowsImages(entries []event.Entry) bool { return scan(entries).showsImages() }
+
+func (state *state) showsImages() bool {
 	return state.prefix != nil && versions[state.prefix.ProjectionVersion].unseen != "" &&
 		takesImages(*state.prefix)
 }
@@ -280,7 +283,10 @@ func CompactsAt(entries []event.Entry) int {
 }
 
 func render(entries []event.Entry, p Policy, summarise, cold bool) (Request, error) {
-	state := scan(entries)
+	return scan(entries).render(p, summarise, cold)
+}
+
+func (state *state) render(p Policy, summarise, cold bool) (Request, error) {
 	if state.prefix == nil {
 		return Request{}, ErrNoPrefix
 	}
@@ -305,6 +311,8 @@ func render(entries []event.Entry, p Policy, summarise, cold bool) (Request, err
 	if err != nil {
 		return Request{}, err
 	}
+	// A state can render more than once, and nothing of the last request carries over.
+	state.pictures = nil
 	state.pickImages(r, frozen, p.Images)
 	state.captures = p.Captures
 	turns, repairs, err := state.tail(f, r)
@@ -339,11 +347,36 @@ func render(entries []event.Entry, p Policy, summarise, cold bool) (Request, err
 // made: a prefix mismatch reaches the log before the request exists, and if it
 // can't be logged, there is no request.
 func Build(ctx context.Context, log Log, epoch uint64, p Policy) (Request, error) {
-	entries, err := log.Read(ctx, 0, int(p.Through)) // seqs start at 1 and have no gaps
-	if err != nil {
+	var pr Projector
+	return pr.Build(ctx, log, epoch, p)
+}
+
+// Projector is what Build reads of a log, kept from one request to the next, so
+// that a session building a request per step reads each entry once and not the
+// whole log every time. Its zero value has read nothing.
+type Projector struct {
+	mu sync.Mutex
+	s  *state
+}
+
+// Build is the package's Build, reading only what this Projector hasn't. Asked to
+// stop before where it has read to, it reads the log afresh.
+func (pr *Projector) Build(ctx context.Context, log Log, epoch uint64, p Policy) (Request, error) {
+	pr.mu.Lock()
+	defer pr.mu.Unlock()
+	state := pr.s
+	if p.Through != 0 && pr.seq() > p.Through {
+		entries, err := log.Read(ctx, 0, int(p.Through)) // seqs start at 1 and have no gaps
+		if err != nil {
+			return Request{}, err
+		}
+		state = scan(entries)
+	} else if err := pr.catchUp(ctx, log, p.Through); err != nil {
 		return Request{}, err
+	} else {
+		state = pr.s
 	}
-	req, err := Project(entries, p)
+	req, err := state.render(p, false, false)
 	if err != nil {
 		return Request{}, err
 	}
@@ -354,4 +387,78 @@ func Build(ctx context.Context, log Log, epoch uint64, p Policy) (Request, error
 		m.Logged = true
 	}
 	return req, nil
+}
+
+// CallNames is the package's CallNames, of the whole log as it stands, as a copy.
+func (pr *Projector) CallNames(ctx context.Context, log Log) (map[event.ToolCallID]event.ToolCallID, error) {
+	pr.mu.Lock()
+	defer pr.mu.Unlock()
+	if err := pr.catchUp(ctx, log, 0); err != nil {
+		return nil, err
+	}
+	names, err := pr.s.callNames()
+	return maps.Clone(names), err
+}
+
+// CallNamesOf is what CallNames says of these call IDs: an ID no response has used
+// is left out. It costs what the log has added since the last look, and not a copy
+// of every name.
+func (pr *Projector) CallNamesOf(ctx context.Context, log Log, ids []event.ToolCallID) (map[event.ToolCallID]event.ToolCallID, error) {
+	pr.mu.Lock()
+	defer pr.mu.Unlock()
+	if err := pr.catchUp(ctx, log, 0); err != nil {
+		return nil, err
+	}
+	names, err := pr.s.callNames()
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[event.ToolCallID]event.ToolCallID, len(ids))
+	for _, id := range ids {
+		if name, ok := names[id]; ok {
+			out[id] = name
+		}
+	}
+	return out, nil
+}
+
+// ShowsImages is the package's ShowsImages, of the whole log as it stands.
+func (pr *Projector) ShowsImages(ctx context.Context, log Log) (bool, error) {
+	pr.mu.Lock()
+	defer pr.mu.Unlock()
+	if err := pr.catchUp(ctx, log, 0); err != nil {
+		return false, err
+	}
+	return pr.s.showsImages(), nil
+}
+
+func (pr *Projector) seq() uint64 {
+	if pr.s == nil || len(pr.s.entries) == 0 {
+		return 0
+	}
+	return pr.s.entries[len(pr.s.entries)-1].Seq
+}
+
+// catchUp reads what the log has past what's been read, up to through, or to its
+// end if through is 0.
+func (pr *Projector) catchUp(ctx context.Context, log Log, through uint64) error {
+	if pr.s == nil {
+		pr.s = newState(0)
+	}
+	from := pr.seq() + 1
+	limit := 0
+	if through != 0 {
+		if through < from {
+			return nil
+		}
+		limit = int(through - from + 1)
+	}
+	entries, err := log.Read(ctx, from, limit)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		pr.s.add(e)
+	}
+	return nil
 }

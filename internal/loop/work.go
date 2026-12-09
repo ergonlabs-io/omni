@@ -106,6 +106,9 @@ func (w *Work) WouldTurn() bool {
 		(!w.interrupted || w.urgent > 0) && w.waking > 0)
 }
 
+// UnseenInput is unseenInput's answer.
+func (w *Work) UnseenInput() bool { return w.unseen }
+
 // HasWork includes a pending request to compact.
 func (w *Work) HasWork() bool { return !w.recovery.over && (w.WouldTurn() || w.recovery.compact) }
 

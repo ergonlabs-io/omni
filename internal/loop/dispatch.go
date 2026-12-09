@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
-	"github.com/ergonlabs-io/omni/internal/loop/project"
 	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/tools"
@@ -124,24 +123,26 @@ func (s *Session) dispatch(ctx, cut context.Context, turn event.TurnID, calls []
 		_ = s.fail(fmt.Errorf("loop: lost the lease: %w", err))
 		return
 	}
-	entries, err := s.cfg.Log.Read(s.logCtx, 0, 0)
+	// What the log says, as of the response: each of these reads only what is new.
+	ids := make([]event.ToolCallID, len(calls))
+	for i, c := range calls {
+		ids[i] = event.ToolCallID(c.ID)
+	}
+	names, err := s.proj.CallNamesOf(s.logCtx, s.cfg.Log, ids)
 	if err == nil {
-		var names map[event.ToolCallID]event.ToolCallID
-		if names, err = project.CallNames(entries); err == nil {
-			s.callNames = names
-		}
-		s.showImages = s.cfg.ImageRoot != "" && project.ShowsImages(entries)
+		s.callNames = names
+		var shows bool
+		shows, err = s.proj.ShowsImages(s.logCtx, s.cfg.Log)
+		s.showImages = s.cfg.ImageRoot != "" && shows
+	}
+	if err == nil {
+		err = s.readTaint(s.logCtx)
 	}
 	if err != nil {
 		_ = s.fail(fmt.Errorf("loop: read the log: %w", err))
 		return
 	}
-	for _, e := range entries {
-		if t, ok := e.Item.Body.(event.Taint); ok {
-			s.markTaint(t)
-		}
-	}
-	if s.noteStale(turn, entries, calls) != nil || s.noteRunningTasks(turn) != nil {
+	if s.noteStale(turn, calls) != nil || s.noteRunningTasks(turn) != nil {
 		return
 	}
 
@@ -226,11 +227,11 @@ func (s *Session) noSuchTool(name string) string {
 // that didn't finish. Each is answered as failed, saying why, so that the model sends
 // less at once. limit is the request's output limit, 0 if it named none.
 func (s *Session) answerCut(turn event.TurnID, cut []provider.CutCall, limit int) error {
-	entries, err := s.cfg.Log.Read(s.logCtx, 0, 0)
-	if err != nil {
-		return err
+	ids := make([]event.ToolCallID, len(cut))
+	for i, c := range cut {
+		ids[i] = event.ToolCallID(c.ID)
 	}
-	names, err := project.CallNames(entries)
+	names, err := s.proj.CallNamesOf(s.logCtx, s.cfg.Log, ids)
 	if err != nil {
 		return err
 	}

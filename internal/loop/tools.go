@@ -114,11 +114,15 @@ func (s *Session) knownTask(id event.TaskID) (bool, error) {
 
 // noteStale tells clients once that the todo list has fallen behind. It is a notice
 // and goes no further: the model is never reminded behind anyone's back.
-func (s *Session) noteStale(turn event.TurnID, entries []event.Entry, calls []provider.ToolCall) error {
+func (s *Session) noteStale(turn event.TurnID, calls []provider.ToolCall) error {
 	if slices.ContainsFunc(calls, func(c provider.ToolCall) bool { return c.Name == "todo" }) {
 		return nil
 	}
-	if !todoStale(entries) {
+	var stale bool
+	if err := s.look(func(v *view) { stale = v.todo.stale() }); err != nil {
+		return s.fail(fmt.Errorf("loop: read the log: %w", err))
+	}
+	if !stale {
 		return nil
 	}
 	_, err := s.notify(turn, "info", NoticeTodoStale, fmt.Sprintf("the todo list has work left and no update in %d model calls", staleAfter))
@@ -128,20 +132,9 @@ func (s *Session) noteStale(turn event.TurnID, entries []event.Entry, calls []pr
 // todoStale reports whether a list has just gone stale: not one that nobody wrote,
 // that is finished, or that clients have already been told about.
 func todoStale(entries []event.Entry) bool {
-	calls := 0
-	for _, e := range slices.Backward(entries) {
-		switch b := e.Item.Body.(type) {
-		case event.Usage:
-			if b.Scope == ModelCallScope {
-				calls++
-			}
-		case event.Notice:
-			if b.Code == NoticeTodoStale {
-				return false
-			}
-		case event.Todo:
-			return calls >= staleAfter && slices.ContainsFunc(b.Steps, func(t event.TodoStep) bool { return t.Status != event.StepCompleted })
-		}
+	var t todoFold
+	for _, e := range entries {
+		t.add(e)
 	}
-	return false
+	return t.stale()
 }

@@ -371,28 +371,42 @@ func Scheduled(entries []event.Entry, delivered event.ItemID) bool {
 // Pending is what a log has received and not delivered, oldest first. A message was
 // sent to one session, so a fork doesn't inherit any: its source still has them.
 func Pending(entries []event.Entry) []Message {
-	var out []Message
+	var q Queue
 	for _, e := range entries {
-		switch b := e.Item.Body.(type) {
-		case event.PeerMessage:
-			if !slices.ContainsFunc(out, func(m Message) bool { return m.ID == e.Item.ID }) {
-				out = append(out, read(e, b))
-			}
-		case event.UserMessage:
-			if b.Source == event.SourcePeer {
-				out = slices.DeleteFunc(out, func(m Message) bool { return DeliveryID(m.ID) == e.Item.ID })
-			}
-		case event.Notice:
-			switch b.Code {
-			case event.NoticeForked:
-				out = nil
-			case event.NoticeWithdrawn:
-				out = slices.DeleteFunc(out, func(m Message) bool { return WithdrawalID(m.ID) == e.Item.ID })
-			}
+		q.Add(e)
+	}
+	return q.out
+}
+
+// Queue is what Pending would find, kept an entry at a time by someone following
+// a log, so that asking again doesn't mean reading it all again. Its zero value is
+// empty.
+type Queue struct{ out []Message }
+
+// Add takes in the next entry.
+func (q *Queue) Add(e event.Entry) {
+	switch b := e.Item.Body.(type) {
+	case event.PeerMessage:
+		if !slices.ContainsFunc(q.out, func(m Message) bool { return m.ID == e.Item.ID }) {
+			q.out = append(q.out, read(e, b))
+		}
+	case event.UserMessage:
+		if b.Source == event.SourcePeer {
+			q.out = slices.DeleteFunc(q.out, func(m Message) bool { return DeliveryID(m.ID) == e.Item.ID })
+		}
+	case event.Notice:
+		switch b.Code {
+		case event.NoticeForked:
+			q.out = nil
+		case event.NoticeWithdrawn:
+			q.out = slices.DeleteFunc(q.out, func(m Message) bool { return WithdrawalID(m.ID) == e.Item.ID })
 		}
 	}
-	return out
 }
+
+// Pending is the messages waiting, in the order Pending gives them. The caller
+// may keep it: later entries don't change it.
+func (q *Queue) Pending() []Message { return slices.Clone(q.out) }
 
 // Tally counts what Pending would find, an entry at a time, for someone following a log
 // who has no use for the messages until there are some. Its zero value is empty.

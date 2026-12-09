@@ -239,7 +239,7 @@ func (s *Session) step(ctx context.Context, turn event.TurnID, n int) (end endin
 	s.placed(slot.Seq)
 	var seen shown
 	images, captures := s.loaders(&seen)
-	req, err := project.Build(stepCtx, s.cfg.Log, s.cfg.Lease.Epoch(), project.Policy{Through: slot.Seq - 1, Images: images, Captures: captures})
+	req, err := s.proj.Build(stepCtx, s.cfg.Log, s.cfg.Lease.Epoch(), project.Policy{Through: slot.Seq - 1, Images: images, Captures: captures})
 	switch {
 	case cutOff(ctx, stepCtx):
 		return ending{}, true
@@ -304,11 +304,11 @@ func (s *Session) step(ctx context.Context, turn event.TurnID, n int) (end endin
 	}
 	s.cutInARow = 0
 
-	entries, err := s.cfg.Log.Read(s.logCtx, 0, 0)
-	if err != nil {
+	var unseen bool
+	if err := s.look(func(v *view) { unseen = v.work.UnseenInput() }); err != nil {
 		return failedTurn("%v", err), false
 	}
-	if unseenInput(entries) {
+	if unseen {
 		return end, true // it came in as this response was finishing
 	}
 	if done.StopReason != provider.StopEnd {

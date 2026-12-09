@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -172,11 +171,9 @@ func mismatchID(seq uint64, to string) event.ItemID {
 // without a hash are wrapped-session calls or failed attempts, which say
 // nothing about the prefix.
 func (s *state) mismatch(req Request, frozen event.ContextPrefix) *Mismatch {
-	for _, e := range slices.Backward(s.entries) {
-		call, ok := e.Item.Body.(event.ModelCall)
-		if !ok || call.ThreadID != req.Thread || call.PrefixHash == "" || call.ThreadKind == event.ThreadSide {
-			continue
-		}
+	// The thread's latest request, as add keeps it: what the log's last one sent.
+	if e, ok := s.lastCall[req.Thread]; ok {
+		call := e.Item.Body.(event.ModelCall)
 		if call.PrefixHash == req.PrefixHash {
 			return nil
 		}

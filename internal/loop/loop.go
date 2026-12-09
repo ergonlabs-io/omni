@@ -327,6 +327,11 @@ type Session struct {
 	gatewayGone bool                                  // this run's API refused to send: only a new run can
 	cutInARow   int                                   // responses this turn that ran out of output tokens mid-call, in a row
 
+	// view and proj are what steps ask of the log, kept from one step to the next
+	// so that each reads only what is new.
+	view view
+	proj project.Projector
+
 	logCtx context.Context // what log writes run under, which an interrupt doesn't end
 	outer  context.Context // what Run was given: its end is the daemon stopping
 	stop   context.CancelFunc
@@ -1171,29 +1176,11 @@ func ended(entries []event.Entry) bool {
 // honoured against: a turn stopped before its first slot leaves none, and starting
 // another for the same input would undo the interrupt.
 func unseenInput(entries []event.Entry) bool {
-	stopped := false
-	for i := len(entries) - 1; i >= 0; i-- {
-		switch b := entries[i].Item.Body.(type) {
-		case event.ModelOutput:
-			if slotOf(entries, entries[i].Item.ID) >= i {
-				return false
-			}
-		case event.UserMessage:
-			if b.Source != event.SourceSystem {
-				return true
-			}
-		case event.Notice:
-			switch b.Code {
-			case NoticeTurnInterrupted:
-				stopped = true
-			case NoticeInterrupt:
-				if stopped {
-					return false
-				}
-			}
-		}
+	var w Work
+	for _, e := range entries {
+		w.Add(e)
 	}
-	return false
+	return w.UnseenInput()
 }
 
 // interruptWaiting reports whether the log holds an interrupt for a turn that came
