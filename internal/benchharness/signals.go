@@ -51,7 +51,7 @@ type Signals struct {
 }
 
 // signalsVersion goes up when a signal starts to mean something else.
-const signalsVersion = 2
+const signalsVersion = 3
 
 // Expect is one thing a task asks of the run's tool calls. Only the calls of the
 // run's own session count, never a child's.
@@ -221,7 +221,7 @@ func (s *Signals) readTrace(file string) {
 	var order []string
 	calls := map[string]*logged{}
 	children := map[string]bool{}
-	answers, turnsDone := map[string]string{}, map[string]bool{}
+	answers := map[string]string{}
 	var sessions []string
 	for _, name := range sortedKeys(segments) {
 		responses := map[string]map[event.ItemID]bool{}
@@ -248,17 +248,10 @@ func (s *Signals) readTrace(file string) {
 				}
 				calls[key].call = body
 			case event.Notice:
-				if body.Code == "turn_completed" {
-					turnsDone[session] = true
-				}
 				if body.Code != "turn_started" && body.Code != "turn_completed" {
 					count(&s.Notices, body.Code)
 				}
 			case event.AssistantMessage:
-				// The run ends with its first turn, so a later one's text isn't the answer.
-				if turnsDone[session] {
-					continue
-				}
 				var text []string
 				for _, p := range body.Content {
 					text = append(text, p.Text)

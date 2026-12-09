@@ -19,6 +19,8 @@ container, --network none                  this machine
 2. The harness works on the instruction. Its only way out is the relay, whose other
    end is the gate. The gate passes model calls and nothing else, pins the model and
    drops any credential.
+   An omni run ends with its turn. If it left a command or a child going, it also takes
+   the turns that work starts, waiting up to a minute for work that doesn't end.
 3. omni's own proxy and recorder sit behind the gate, so every attempt is on the wire
    record, for every harness alike. Numbers come from there and not from the harness.
 4. The container is stopped, which kills everything in it. Its files are committed.
