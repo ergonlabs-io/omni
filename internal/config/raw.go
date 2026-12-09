@@ -96,6 +96,7 @@ type rawModel struct {
 	ContextWindow   *int64  `toml:"context_window"`
 	MaxOutputTokens *int    `toml:"max_output_tokens"`
 	ReasoningEffort *string `toml:"reasoning_effort"`
+	Thinking        *bool   `toml:"thinking"`
 	Images          *bool   `toml:"images"`
 }
 

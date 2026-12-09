@@ -29,10 +29,10 @@ reasoning_effort = "high"
 		model string
 		want  ModelSettings
 	}{
-		{"claude-opus-5", ModelSettings{300, 20, "high", nil}},
-		{"claude-opus-4", ModelSettings{300, 20, "low", nil}},
-		{"claude-haiku", ModelSettings{200, 20, "low", nil}},
-		{"gpt-5", ModelSettings{100, 0, "low", nil}},
+		{"claude-opus-5", ModelSettings{300, 20, "high", nil, nil}},
+		{"claude-opus-4", ModelSettings{300, 20, "low", nil, nil}},
+		{"claude-haiku", ModelSettings{200, 20, "low", nil, nil}},
+		{"gpt-5", ModelSettings{100, 0, "low", nil, nil}},
 	} {
 		if got := e.ModelSettings(tc.model); got != tc.want {
 			t.Errorf("%s = %+v, want %+v", tc.model, got, tc.want)
@@ -369,5 +369,29 @@ func TestModelImages(t *testing.T) {
 		if got != want {
 			t.Errorf("%s: images %s, want %s", model, got, want)
 		}
+	}
+}
+
+// thinking is on unless a table says otherwise, and a narrower table can say it back.
+func TestThinkingIsOnUnlessATableTurnsItOff(t *testing.T) {
+	e := loadNative(t, "[models.\"claude-*\"]\nthinking = false\n[models.\"claude-opus-*\"]\nthinking = true\n")
+	if len(e.Check()) != 0 {
+		t.Fatalf("issues: %v", e.Check())
+	}
+	for model, want := range map[string]string{"claude-haiku-5-5": "false", "claude-opus-5-5": "true", "gpt-6": "unset"} {
+		got := "unset"
+		if on := e.ModelSettings(model).Thinking; on != nil {
+			got = strconv.FormatBool(*on)
+		}
+		if got != want {
+			t.Errorf("%s: thinking %s, want %s", model, got, want)
+		}
+	}
+	rows := map[string]Row{}
+	for _, r := range e.Rows() {
+		rows[r.Path] = r
+	}
+	if r := rows[`models.claude-*.thinking`]; r.Value != "false" || !strings.HasSuffix(r.Source, "omni.conf:2") {
+		t.Errorf("row = %+v", r)
 	}
 }

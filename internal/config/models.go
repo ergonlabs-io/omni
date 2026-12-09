@@ -37,12 +37,13 @@ type ModelRule struct {
 	ContextWindow   Value[int64]
 	MaxOutputTokens Value[int]
 	ReasoningEffort Value[string]
+	Thinking        Value[bool]
 	Images          Value[bool]
 }
 
 // source is where the table was set, for an issue about the table itself.
 func (r ModelRule) source() string {
-	return cmp.Or(r.ContextWindow.Source, r.MaxOutputTokens.Source, r.ReasoningEffort.Source, r.Images.Source)
+	return cmp.Or(r.ContextWindow.Source, r.MaxOutputTokens.Source, r.ReasoningEffort.Source, r.Thinking.Source, r.Images.Source)
 }
 
 // ModelSettings is what [models] says about one model. A zero field means nothing
@@ -51,6 +52,9 @@ type ModelSettings struct {
 	ContextWindow   int64
 	MaxOutputTokens int
 	ReasoningEffort string
+	// Thinking says whether a model that takes adaptive thinking is asked for it. Nil
+	// leaves it on.
+	Thinking *bool
 	// Images says whether the model takes images. Nil leaves it to what omni knows
 	// of the name.
 	Images *bool
@@ -87,6 +91,10 @@ func (e *Effective) ModelSettings(model string) ModelSettings {
 		}
 		if out.ReasoningEffort == "" {
 			out.ReasoningEffort = r.ReasoningEffort.V
+		}
+		if out.Thinking == nil && r.Thinking.Source != "" {
+			on := r.Thinking.V
+			out.Thinking = &on
 		}
 		if out.Images == nil && r.Images.Source != "" {
 			takes := r.Images.V
@@ -125,6 +133,9 @@ func applyModels(e *Effective, tables map[string]rawModel, loc locator, issues *
 					Level:   LevelError,
 				})
 			}
+		}
+		if r.Thinking != nil {
+			rule.Thinking = Value[bool]{*r.Thinking, loc(base + "thinking")}
 		}
 		if r.Images != nil {
 			rule.Images = Value[bool]{*r.Images, loc(base + "images")}

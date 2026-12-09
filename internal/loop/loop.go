@@ -287,6 +287,9 @@ type Config struct {
 	// ReasoningEffort is what the session's model is asked for. Empty leaves it to the
 	// model. Like the response limit it is frozen with the session's prefix.
 	ReasoningEffort string
+	// Thinking says whether an Anthropic model that takes adaptive thinking is asked
+	// for it. Nil asks. It is frozen with the session's prefix too.
+	Thinking *bool
 	// Images says whether the session's model takes images, if config says. Nil leaves
 	// it to the model's name. It is frozen with the session's prefix too.
 	Images *bool

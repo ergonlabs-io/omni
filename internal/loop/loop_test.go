@@ -124,6 +124,7 @@ type bench struct {
 	running   *Session // the one start ran last
 	posted    uint64   // the seq of the last entry logMessage appended
 	effort    string
+	thinking  *bool
 	subagent  string
 	route     func(routing.Segment, string) (routing.Decision, bool, []error)
 	imageRoot string
@@ -249,6 +250,7 @@ func (b *bench) session() *Session {
 		Memory:    b.memory,
 
 		ReasoningEffort: b.effort,
+		Thinking:        b.thinking,
 		SubagentModel:   b.subagent,
 		Route:           b.route,
 		Nest:            b.nest,

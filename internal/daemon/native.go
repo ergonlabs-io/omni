@@ -178,6 +178,7 @@ type appliedSettings struct {
 type SessionSettings struct {
 	Limits          loop.Limits
 	ReasoningEffort string
+	Thinking        *bool
 	Images          *bool
 	SubagentModel   string
 }
@@ -537,6 +538,7 @@ func (n *Native) configWith(rc runConfig, s api.NativeSession, p provider.Provid
 		Deltas:          s.Delta,
 		Limits:          tuned.Limits,
 		ReasoningEffort: tuned.ReasoningEffort,
+		Thinking:        tuned.Thinking,
 		Images:          tuned.Images,
 		SubagentModel:   tuned.SubagentModel,
 		Route:           n.route,

@@ -598,6 +598,7 @@ func (m Models) SettingsIn(id event.ProjectID, model string) SessionSettings {
 			MaxSkillBytes:    eff.NativeMaxSkillBytes.V,
 		},
 		ReasoningEffort: set.ReasoningEffort,
+		Thinking:        set.Thinking,
 		Images:          set.Images,
 		SubagentModel:   eff.NativeSubagentModel.V,
 	}

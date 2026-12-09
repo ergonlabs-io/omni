@@ -119,6 +119,7 @@ model's name. Set it in `omni.conf`, with `omni serve -c`, or in
 | `context_window` | integer | `200000` | Tokens of context the model takes |
 | `max_output_tokens` | integer | `16000`; no limit for OpenAI models | The largest response |
 | `reasoning_effort` | string | the model's own | `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`, as far as the model's API takes it |
+| `thinking` | bool | `true` | Whether a Claude model that takes adaptive thinking (Claude 4.6 and later, Fable, and the same names through a gateway, such as `anthropic/claude-haiku-5.5`) is asked for it, with `thinking: {type: "adaptive"}`. Older Claude models, which think only on a token budget, are asked for none either way. `false` stops omni asking: Claude 4.6 to 4.8 then don't think, but the Claude 5 models and Fable think whatever omni sends, so lower `reasoning_effort` for those instead. `max_output_tokens` covers the thinking and the answer together. Fixed when a session starts |
 | `images` | bool | by the model's name | Whether it takes images |
 
 ## `[sandbox.env]`

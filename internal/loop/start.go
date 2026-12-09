@@ -136,14 +136,27 @@ type effort struct {
 	Effort string `json:"effort"`
 }
 
+// thinking is the Messages API's thinking setting.
+type thinking struct {
+	Type string `json:"type"`
+}
+
 // params are the request fields frozen with a new session. Only Anthropic requires a
 // response limit in the request, so OpenAI's is sent only if config set one.
+//
+// An Anthropic model that takes adaptive thinking is asked for it unless config says
+// not to. Without it Claude 4.6 to 4.8 don't think at all, whatever the effort; the
+// Claude 5 models and Fable think either way, and saying so keeps every session's
+// request the same shape. A model that thinks only on a token budget is sent nothing:
+// the newer ones refuse a budget, and the older ones run without thinking, as they
+// always have here. max_tokens covers the thinking and the answer together.
 func (s *Session) params() ([]byte, error) {
 	var p struct {
-		MaxTokens       int     `json:"max_tokens,omitempty"`
-		MaxOutputTokens int     `json:"max_output_tokens,omitempty"`
-		OutputConfig    *effort `json:"output_config,omitempty"`
-		Reasoning       *effort `json:"reasoning,omitempty"`
+		MaxTokens       int       `json:"max_tokens,omitempty"`
+		MaxOutputTokens int       `json:"max_output_tokens,omitempty"`
+		Thinking        *thinking `json:"thinking,omitempty"`
+		OutputConfig    *effort   `json:"output_config,omitempty"`
+		Reasoning       *effort   `json:"reasoning,omitempty"`
 	}
 	want := s.cfg.ReasoningEffort
 	// A value the model's API doesn't take would be frozen into the session and refused
@@ -155,6 +168,9 @@ func (s *Session) params() ([]byte, error) {
 	}
 	if provider.MessagesShaped(s.family) {
 		p.MaxTokens = s.lim.MaxTokens
+		if (s.cfg.Thinking == nil || *s.cfg.Thinking) && provider.TakesAdaptiveThinking(s.model) {
+			p.Thinking = &thinking{"adaptive"}
+		}
 		if want != "" {
 			p.OutputConfig = &effort{want}
 		}

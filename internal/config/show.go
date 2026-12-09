@@ -161,6 +161,9 @@ func (e *Effective) Rows() []Row {
 		if r.ReasoningEffort.Source != "" {
 			add(base+"reasoning_effort", fmt.Sprintf("%q", r.ReasoningEffort.V), r.ReasoningEffort.Source)
 		}
+		if r.Thinking.Source != "" {
+			add(base+"thinking", fmt.Sprintf("%t", r.Thinking.V), r.Thinking.Source)
+		}
 		if r.Images.Source != "" {
 			add(base+"images", fmt.Sprintf("%t", r.Images.V), r.Images.Source)
 		}

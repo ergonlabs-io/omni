@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/loop/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/proxy/routing"
 )
@@ -226,5 +227,108 @@ func TestSpawnBrowserIsReadAndNotAdvertised(t *testing.T) {
 	}
 	if strings.Contains(spawnSchema, "browser") {
 		t.Error("the spawn schema advertises browser, which changes every prefix")
+	}
+}
+
+// projectedTop freezes a session's prefix as a run would, then projects its first
+// request and returns the request's top-level fields. A refused prefix or projection
+// is returned as the error.
+func projectedTop(t *testing.T, b *bench, edit func([]byte) []byte) (map[string]json.RawMessage, error) {
+	t.Helper()
+	s := b.session()
+	s.tools = s.build()
+	params, err := s.params()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if edit != nil {
+		params = edit(params)
+	}
+	if err := s.freeze(context.Background(), "system", params, ""); err != nil {
+		return nil, err
+	}
+	b.say("hi")
+	req, err := project.Project(b.entries(), project.Policy{})
+	if err != nil {
+		return nil, err
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(req.Body, &top); err != nil {
+		t.Fatal(err)
+	}
+	return top, nil
+}
+
+// Anthropic models that take adaptive thinking are asked for it, on every route a
+// Messages request goes by, unless config says not to. Older ones are sent none, and
+// no request carries a sampling parameter.
+func TestThinkingGoesInTheRequest(t *testing.T) {
+	off, on := false, true
+	const adaptive = `{"type":"adaptive"}`
+	for _, tc := range []struct {
+		name, family, model, effort string
+		thinking                    *bool
+		want, wantEffort            string // "" is absent
+	}{
+		{"haiku 5.5", provider.FamilyAnthropic, "claude-haiku-5-5", "", nil, adaptive, ""},
+		{"opus 4.6", provider.FamilyAnthropic, "claude-opus-4-6", "", nil, adaptive, ""},
+		{"opus 5.5 with effort", provider.FamilyAnthropic, "claude-opus-5-5", "high", nil, adaptive, `{"effort":"high"}`},
+		{"fable", provider.FamilyAnthropic, "claude-fable-5-2", "", nil, adaptive, ""},
+		{"config says on", provider.FamilyAnthropic, "claude-sonnet-5-5", "", &on, adaptive, ""},
+		{"vertex", provider.FamilyAnthropicVertex, "claude-sonnet-4-6", "medium", nil, adaptive, `{"effort":"medium"}`},
+		{"vertex dated", provider.FamilyAnthropicVertex, "claude-opus-4-6@20260205", "", nil, adaptive, ""},
+		{"gateway", provider.FamilyAnthropic, "anthropic/claude-haiku-5.5", "", nil, adaptive, ""},
+		{"gateway dashed", provider.FamilyAnthropic, "anthropic/claude-opus-4-7", "", nil, adaptive, ""},
+		{"older model", provider.FamilyAnthropic, "claude-haiku-4-5", "", nil, "", ""},
+		{"older on vertex", provider.FamilyAnthropicVertex, "claude-opus-4-5@20251101", "low", nil, "", `{"effort":"low"}`},
+		{"older through a gateway", provider.FamilyAnthropic, "anthropic/claude-sonnet-4.5", "", nil, "", ""},
+		{"unknown name", provider.FamilyAnthropic, "claude-test", "", nil, "", ""},
+		{"config off", provider.FamilyAnthropic, "claude-opus-4-8", "", &off, "", ""},
+		{"config off keeps effort", provider.FamilyAnthropicVertex, "claude-opus-5-5", "low", &off, "", `{"effort":"low"}`},
+		{"openai", provider.FamilyOpenAI, "gpt-6", "", nil, "", ""},
+		{"openai named like claude", provider.FamilyOpenAI, "anthropic/claude-opus-5-5", "", nil, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newBench(t)
+			b.family, b.model, b.effort, b.thinking = tc.family, tc.model, tc.effort, tc.thinking
+			top, err := projectedTop(t, b, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := string(top["thinking"]); got != tc.want {
+				t.Errorf("thinking = %q, want %q", got, tc.want)
+			}
+			if got := string(top["output_config"]); got != tc.wantEffort {
+				t.Errorf("output_config = %q, want %q", got, tc.wantEffort)
+			}
+			for _, sampling := range []string{"temperature", "top_p", "top_k", "tool_choice"} {
+				if v, ok := top[sampling]; ok {
+					t.Errorf("%s = %s was sent", sampling, v)
+				}
+			}
+			if provider.MessagesShaped(tc.family) && string(top["max_tokens"]) != "16000" {
+				t.Errorf("max_tokens = %s", top["max_tokens"])
+			}
+		})
+	}
+}
+
+// A sampling parameter can't be frozen alongside thinking: the API version omni uses
+// refuses them, so omni refuses the prefix before any request goes.
+func TestSamplingParamsAreRefusedWithThinking(t *testing.T) {
+	for _, param := range []string{"temperature", "top_p", "top_k"} {
+		t.Run(param, func(t *testing.T) {
+			b := newBench(t)
+			b.model = "claude-opus-5-5"
+			_, err := projectedTop(t, b, func(p []byte) []byte {
+				if !strings.Contains(string(p), `"thinking":{"type":"adaptive"}`) {
+					t.Fatalf("params %s", p)
+				}
+				return []byte(strings.Replace(string(p), "{", `{"`+param+`":1,`, 1))
+			})
+			if err == nil || !strings.Contains(err.Error(), param) {
+				t.Fatalf("got %v", err)
+			}
+		})
 	}
 }

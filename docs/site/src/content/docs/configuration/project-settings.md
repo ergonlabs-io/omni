@@ -69,7 +69,7 @@ omni: project: settings refused: project settings:
 | `native.model`, `native.backend`, `native.subagent_model` | what native sessions run on. `native.backend` names a backend `omni.conf` declares |
 | `native.max_depth`, `native.tree_max_tokens`, `native.tree_max_minutes`, `native.tree_max_tasks` | [child sessions](../configuration-file/#child-sessions) |
 | `native.max_steps`, `native.compact_at_percent`, `native.max_skills`, `native.max_skill_bytes` | what one session may use |
-| `[models.<glob>]` | context window, output tokens, reasoning effort, images |
+| `[models.<glob>]` | context window, output tokens, reasoning effort, thinking, images |
 | `budget.session_max_tokens`, `budget.session_max_dollars`, `budget.day_max_tokens`, `budget.day_max_dollars`, `budget.session_max_minutes` | [budgets](../configuration-file/#budgets-and-circuit-breakers) |
 | `policy` | [permission rules](../permissions/), one string each |
 | `read_only` | paths sessions may read and not write |

@@ -83,7 +83,7 @@ redact = true
 # byte order. A model nothing matches keeps the defaults shown here, and `omni config
 # check` says so for a model it knows you use. Too small a window only compacts early.
 #
-# max_output_tokens, reasoning_effort and images are fixed when a session starts, and
+# max_output_tokens, reasoning_effort, thinking and images are fixed when a session starts, and
 # context_window applies from its next run. None of these can be set from a repo.
 #
 # [models."claude-opus-*"]
@@ -91,6 +91,8 @@ redact = true
 # max_output_tokens = 16000    # a response's size; OpenAI models get no limit by default
 # reasoning_effort  = "high"   # the model's own default if unset. anthropic: low medium
 #                              # high xhigh max. openai: none minimal low medium high xhigh
+# thinking          = true     # ask Claude 4.6 and later for adaptive thinking. false asks
+#                              # for none; Claude 5 and Fable think anyway
 # images            = true     # whether it takes images. Unset goes by the name, and a
 #                              # name omni doesn't know gets text only
 

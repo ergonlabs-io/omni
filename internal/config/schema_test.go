@@ -58,6 +58,7 @@ var modelProbes = map[string]string{
 	"context_window":    "1000",
 	"max_output_tokens": "10",
 	"reasoning_effort":  "high",
+	"thinking":          "false",
 	"images":            "true",
 }
 
