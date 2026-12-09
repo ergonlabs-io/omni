@@ -377,8 +377,12 @@ type Server struct {
 
 	// procs, peerOf, self, tokenKey and now are what a tainted session's approvals
 	// are checked with: see approvaltoken.go.
-	procs    processTable
-	peerOf   func(net.Conn) int
+	procs  processTable
+	peerOf func(net.Conn) int
+	// uidOf and uid are who may use the socket: the kernel's word on the user at the
+	// other end, and this daemon's own. See uidListener.
+	uidOf    func(net.Conn) (uint32, bool)
+	uid      uint32
 	self     int
 	tokenKey []byte
 	now      func() time.Time
@@ -479,6 +483,8 @@ func New(cfg Config) *Server {
 		bridgeGate:    bridge.Gate,
 		procs:         kernelProcs{},
 		peerOf:        peer.Of,
+		uidOf:         peer.UID,
+		uid:           uint32(os.Getuid()),
 		self:          os.Getpid(),
 		tokenKey:      newTokenKey(),
 		now:           time.Now,
@@ -547,7 +553,7 @@ func (s *Server) Serve(ln net.Listener) error {
 	s.sched.start()
 	s.topics.resume(s.cfg.ProjectArtifacts)
 	s.settleSessions()
-	err := s.http.Serve(ln)
+	err := s.http.Serve(&uidListener{Listener: ln, s: s})
 	if errors.Is(err, http.ErrServerClosed) || errors.Is(err, net.ErrClosed) {
 		return nil
 	}
@@ -986,5 +992,37 @@ func (s *Server) startedExternal(meta event.SessionMeta) {
 func (s *Server) logf(format string, args ...any) {
 	if s.cfg.Logger != nil {
 		s.cfg.Logger.Printf(format, args...)
+	}
+}
+
+// uidListener refuses a connection from another user, as a second line behind the
+// socket's 0700 directory and 0600 mode: if those are ever loosened, or the socket is
+// reached through a descriptor passed on, the kernel's word on who connected still
+// holds. A Unix socket whose peer the kernel won't name is refused too; a listener of
+// another kind has no uid to check.
+type uidListener struct {
+	net.Listener
+	s *Server
+}
+
+func (l *uidListener) Accept() (net.Conn, error) {
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		if _, unix := c.(*net.UnixConn); !unix {
+			return c, nil
+		}
+		uid, ok := l.s.uidOf(c)
+		if ok && uid == l.s.uid {
+			return c, nil
+		}
+		if ok {
+			l.s.logf("api: refused a connection from user %d: this daemon is user %d's", uid, l.s.uid)
+		} else {
+			l.s.logf("api: refused a connection whose user the kernel wouldn't name")
+		}
+		c.Close()
 	}
 }

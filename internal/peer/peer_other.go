@@ -12,6 +12,9 @@ var errUnsupported = errors.New("peer: not on this platform")
 // Of knows nothing here, so nothing that depends on it is ever allowed.
 func Of(net.Conn) int { return 0 }
 
+// UID knows nothing here.
+func UID(net.Conn) (uint32, bool) { return 0, false }
+
 // Session always fails here.
 func Session(int) (int, error) { return 0, errUnsupported }
 

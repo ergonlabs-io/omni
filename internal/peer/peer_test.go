@@ -216,3 +216,25 @@ func shortDir(t *testing.T) string {
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	return dir
 }
+
+func TestUIDIsTheUserThatConnected(t *testing.T) {
+	sock := filepath.Join(shortDir(t), "s")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	c, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	conn, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if uid, ok := UID(conn); !ok || uid != uint32(os.Getuid()) {
+		t.Fatalf("UID = %d, %v, want %d", uid, ok, os.Getuid())
+	}
+}

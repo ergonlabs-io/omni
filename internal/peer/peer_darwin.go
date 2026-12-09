@@ -20,6 +20,20 @@ func Of(conn net.Conn) int {
 	return pid
 }
 
+// UID returns the user that connected a Unix socket, and false if the kernel won't
+// say. It is the kernel's answer from when the connection was made, not the
+// client's.
+func UID(conn net.Conn) (uint32, bool) {
+	var uid uint32
+	var ok bool
+	control(conn, func(fd int) {
+		if cred, err := unix.GetsockoptXucred(fd, unix.SOL_LOCAL, unix.LOCAL_PEERCRED); err == nil {
+			uid, ok = cred.Uid, true
+		}
+	})
+	return uid, ok
+}
+
 // Snapshot returns every live process by PID.
 func Snapshot() (map[int]Process, error) {
 	procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
