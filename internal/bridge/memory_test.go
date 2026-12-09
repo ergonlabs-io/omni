@@ -77,3 +77,28 @@ func TestMemoryToolsTakeNoScope(t *testing.T) {
 		t.Fatalf("%+v, %v", res, err)
 	}
 }
+
+type recalls struct {
+	fakeMemories
+	asked []string
+}
+
+func (r *recalls) Recall(_ context.Context, query string) (string, error) {
+	r.asked = append(r.asked, query)
+	return "{}", nil
+}
+
+// recall takes what it looks for as query, or as text, which models send.
+func TestRecallTakesTextForQuery(t *testing.T) {
+	f := &recalls{}
+	session := memoryClient(t, f)
+	for _, name := range []string{"query", "text"} {
+		res, err := session.CallTool(context.Background(), &sdk.CallToolParams{Name: ToolMemoryRecall, Arguments: map[string]any{name: "deploy"}})
+		if err != nil || res.IsError {
+			t.Fatalf("%s: %+v, %v", name, res, err)
+		}
+	}
+	if !slices.Equal(f.asked, []string{"deploy", "deploy"}) {
+		t.Fatalf("%v", f.asked)
+	}
+}

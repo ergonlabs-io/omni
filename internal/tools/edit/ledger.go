@@ -33,8 +33,9 @@ type Ledger struct {
 	shown   map[string]string // what a refusal showed anchors of, which isn't a read
 	applied map[string][]postImage
 	order   []string // keys of applied, oldest first
-	// restored is set once the ledger has been rebuilt from a log: reads before
-	// that aren't in it, so an unread file may be one read before a restart.
+	// restored is set once the ledger has been rebuilt from a log in which tools
+	// had run: an unread file may then be one read before a restart. A new session's
+	// log has none, and nothing was restarted.
 	restored bool
 }
 
@@ -135,12 +136,15 @@ func (l *Ledger) Restoring(workspace string) func(event.Item) {
 		root = filepath.Clean(workspace)
 	}
 	inputs := map[event.ToolCallID]string{}
-	return func(it event.Item) {
+	ran := func() {
 		l.mu.Lock()
 		l.restored = true
 		l.mu.Unlock()
+	}
+	return func(it event.Item) {
 		switch b := it.Body.(type) {
 		case event.ToolCall:
+			ran()
 			if b.Seen != nil && b.Status == event.ToolCompleted {
 				l.record(canonical(b.Seen.Path), b.Seen.Hash)
 				return
@@ -157,6 +161,7 @@ func (l *Ledger) Restoring(workspace string) func(event.Item) {
 			if b.ToolCallID == "" {
 				return
 			}
+			ran()
 			var posts []postImage
 			for _, c := range b.Changes {
 				key := canonical(filepath.Join(root, c.Path))

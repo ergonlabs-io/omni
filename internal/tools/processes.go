@@ -453,6 +453,41 @@ func (t *Processes) Kill(id event.TaskID, told bool) (TaskStatus, error) {
 	return status, nil
 }
 
+// Wait returns once a task has ended or d has passed. A caller that saw the end is
+// going to say so, and the event that would say it again is dropped. A task of an
+// earlier run isn't in the table and has nothing to wait for: Read says what is left.
+func (t *Processes) Wait(ctx context.Context, id event.TaskID, d time.Duration) error {
+	tk, err := t.live(id)
+	switch {
+	case errors.Is(err, ErrNoTask):
+		return nil
+	case errors.Is(err, ErrTaskEnded):
+		t.told(id)
+		return nil
+	case err != nil:
+		return err
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-tk.over:
+		t.told(id)
+	case <-timer.C:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return nil
+}
+
+// told drops the news of a task's end. One that also holds watch matches stays.
+func (t *Processes) told(id event.TaskID) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.waiting = slices.DeleteFunc(t.waiting, func(ev *TaskEvent) bool {
+		return ev.Task == id && ev.State != "" && ev.Matches == 0
+	})
+}
+
 // Watch replaces the pattern a task's output is matched against.
 func (t *Processes) Watch(id event.TaskID, watch *regexp.Regexp) error {
 	tk, err := t.live(id)

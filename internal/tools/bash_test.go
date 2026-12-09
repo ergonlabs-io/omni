@@ -990,3 +990,79 @@ func TestBashTellsAChildItsResultWaitsForItsCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A call with task and timeout_ms waits for the task's end, up to that long.
+func TestBashWaitsForATask(t *testing.T) {
+	env, _ := newEnv(t)
+	b := newBash(t)
+	started, _ := runBash(t, b, env, bashInput{Command: waitForGo + "; echo finished", Background: true})
+	if !strings.Contains(started.Note, "task and timeout_ms") {
+		t.Errorf("note %q", started.Note)
+	}
+	read := func(ms int64) taskOutput {
+		res, err := b.Run(context.Background(), newCall(t, "bash", bashInput{Task: started.TaskID, TimeoutMs: ms}), env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out taskOutput
+		if err := json.Unmarshal(res.Output, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if out := read(50); out.State != event.TaskRunning {
+		t.Fatalf("a task that is still going: %+v", out)
+	}
+	time.AfterFunc(100*time.Millisecond, func() { writeFile(t, env.Workspace, "go", "") })
+	out := read(30_000)
+	if out.State != event.TaskCompleted || out.Output == nil || !strings.Contains(*out.Output, "finished") {
+		t.Fatalf("after waiting: %+v", out)
+	}
+	if out := read(30_000); out.State != event.TaskCompleted {
+		t.Fatalf("a task already ended: %+v", out)
+	}
+}
+
+func TestBashWaitIsTheLastWordOnATask(t *testing.T) {
+	env, _ := newEnv(t)
+	b := newBash(t)
+	b.Processes.Dir = t.TempDir()
+	started, _ := runBash(t, b, env, bashInput{Command: "seq 1 20000; echo BUILD FAILED", Background: true})
+	wait := func(b *Bash, ctx context.Context, in bashInput) (Result, error) {
+		in.Task = started.TaskID
+		return b.Run(ctx, newCall(t, "bash", in), env)
+	}
+
+	// The end of the output, and no second message saying the task ended.
+	res, err := wait(b, context.Background(), bashInput{TimeoutMs: 30_000})
+	if err != nil || !strings.Contains(string(res.Output), "BUILD FAILED") {
+		t.Fatalf("%v: %.200s", err, res.Output)
+	}
+	if b.Processes.EventsWaiting() {
+		t.Error("the end is told twice")
+	}
+
+	// A table that never ran the task still has its output to read.
+	later := newBash(t)
+	later.Processes.Dir = b.Processes.Dir
+	if res, err := wait(later, context.Background(), bashInput{TimeoutMs: 1000}); err != nil || res.IsError {
+		t.Errorf("a task of an earlier run: %v: %.200s", err, res.Output)
+	}
+
+	if res, err := wait(b, context.Background(), bashInput{TimeoutMs: 1000, Stdin: "y\n"}); err != nil || !res.IsError {
+		t.Errorf("waiting while writing: %v: %.200s", err, res.Output)
+	}
+}
+
+func TestBashWaitEndsWhenTheCallIsCancelled(t *testing.T) {
+	env, _ := newEnv(t)
+	b := newBash(t)
+	started, _ := runBash(t, b, env, bashInput{Command: waitForGo, Background: true})
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(100*time.Millisecond, cancel)
+	began := time.Now()
+	_, _ = b.Run(ctx, newCall(t, "bash", bashInput{Task: started.TaskID, TimeoutMs: 60_000}), env)
+	if time.Since(began) > 10*time.Second {
+		t.Error("the wait outlived its call")
+	}
+}

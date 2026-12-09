@@ -372,6 +372,15 @@ func (in spawnInput) wake() (string, error) {
 	return in.Wake, nil
 }
 
+// ChosenModel is the model a spawn call named. Models fill in "inherit" to mean no
+// choice of their own, and it names none.
+func ChosenModel(name string) string {
+	if strings.EqualFold(name, "inherit") {
+		return ""
+	}
+	return name
+}
+
 func (t spawnTool) Run(ctx context.Context, call tools.Call, env tools.Env) (tools.Result, error) {
 	var in spawnInput
 	err := json.Unmarshal(call.Input, &in)
@@ -385,6 +394,7 @@ func (t spawnTool) Run(ctx context.Context, call tools.Call, env tools.Env) (too
 		case t.s.cfg.Nest == nil:
 			return spawnFailed("spawn is not available here: nothing is running this session that can start a child")
 		}
+		in.Model = ChosenModel(in.Model)
 		wake, werr := in.wake()
 		if werr != nil {
 			return spawnFailed(werr.Error())

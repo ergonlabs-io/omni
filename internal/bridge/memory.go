@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -80,11 +81,13 @@ var memoryTools = []struct {
 		func(ctx context.Context, m Memories, _ event.ToolCallID, args json.RawMessage) (string, error) {
 			var in struct {
 				Query string `json:"query"`
+				// Text is query under the name the description suggests, which models send.
+				Text string `json:"text"`
 			}
 			if err := decode(args, &in); err != nil {
 				return "", err
 			}
-			return m.Recall(ctx, in.Query)
+			return m.Recall(ctx, cmp.Or(in.Query, in.Text))
 		},
 	},
 	{

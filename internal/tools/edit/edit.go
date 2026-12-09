@@ -483,7 +483,7 @@ func (t *Tool) checkPrecondition(abs, rel string, snap snapshot, o op, hide func
 			hint("Read the file again and redo the edit against what's there now.")
 	} else {
 		f = fail(CodeNotRead, rel, "file hasn't been read in this session; nothing was applied").
-			hint("Read it first.")
+			hint("Open it with the read tool first: seeing it through bash or search doesn't count.")
 		if t.ledger.wasRestored() {
 			// A read logged before reads were recorded can't be told from none.
 			f = fail(CodeNotRead, rel, "the session was restarted, and a file read before that has to be read again; nothing was applied").

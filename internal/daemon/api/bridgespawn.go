@@ -71,7 +71,7 @@ func (b *bridgeSession) Spawn(ctx context.Context, id event.ToolCallID, args jso
 		return bridge.Child{}, err
 	}
 	n := &nest{s: b.s, id: b.id}
-	res, err := n.Spawn(ctx, loop.Spawn{Call: id, Task: in.Task, Model: in.Model, Wake: event.WakeOnResult})
+	res, err := n.Spawn(ctx, loop.Spawn{Call: id, Task: in.Task, Model: loop.ChosenModel(in.Model), Wake: event.WakeOnResult})
 	if err != nil {
 		return bridge.Child{}, err
 	}

@@ -122,6 +122,14 @@ func TestRefusalAfterRestartSaysSo(t *testing.T) {
 		t.Fatalf("a fresh session wasn't restarted: %s", f.Message)
 	}
 
+	// A new session's log is read the same way, and holds no tool's work.
+	started := NewLedger()
+	started.Restore(b.dir, []event.Item{{ID: "u", Body: event.UserMessage{}}, {ID: "n", Body: event.Notice{Code: "turn_started"}}})
+	b.ledger, b.tool = started, New(started)
+	if f = wantCode(t, b.replace("f", "a", "A"), CodeNotRead); strings.Contains(f.Message, "restart") {
+		t.Fatalf("a session that has run no tool wasn't restarted: %s", f.Message)
+	}
+
 	fresh := NewLedger()
 	fresh.Restore(b.dir, []event.Item{{ID: "x", Body: event.Diff{ToolCallID: "c", Changes: []event.FileChange{{Path: "other", Change: event.ChangeModify, NewHash: "sha256:00"}}}}})
 	b.ledger, b.tool = fresh, New(fresh)

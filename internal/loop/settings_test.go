@@ -127,6 +127,7 @@ func TestSubagentModelIsForAChildNothingNames(t *testing.T) {
 		{"the call names one", "claude-small", `{"task":"t","model":"claude-big"}`, "claude-big"},
 		{"a fork stays put", "claude-small", `{"task":"t","fork":true}`, "claude-test"},
 		{"a fork can be told", "claude-small", `{"task":"t","fork":true,"model":"claude-big"}`, "claude-big"},
+		{"inherit is no choice", "claude-small", `{"task":"t","model":"inherit"}`, "claude-small"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			nest := &spawnNest{}

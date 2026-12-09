@@ -437,7 +437,8 @@ func (b *Bash) background(ctx context.Context, call Call, in bashInput, cmd Comm
 		stop()
 		return failure("start command: %v", err)
 	}
-	note := "started in the background as task " + string(id) + "."
+	note := "started in the background as task " + string(id) + ". Its end arrives as a message once your turn ends; " +
+		"to wait for it now, call bash with task and timeout_ms instead of sleeping."
 	if stdin == nil {
 		note += " It has no stdin, because it runs with escalated access."
 	}
@@ -460,8 +461,13 @@ func (b *Bash) talk(ctx context.Context, in bashInput) (Result, error) {
 	switch {
 	case b.Processes == nil:
 		return Result{}, errors.New("tools: bash: no process table")
-	case in.Command != "" || in.Background || in.TTY || in.TimeoutMs != 0 || in.Escalate != EscalateNone:
-		return failure("task goes without command, background, tty, timeout_ms and escalate")
+	case in.Command != "" || in.Background || in.TTY || in.Escalate != EscalateNone:
+		return failure("a call with task takes no command, background, tty or escalate")
+	case in.TimeoutMs < 0:
+		return failure("timeout_ms can't be negative")
+	case in.TimeoutMs > 0 && (in.Stdin != "" || in.Signal != ""):
+		// Writing and signalling aren't reads, so a message sent now couldn't cut the wait.
+		return failure("timeout_ms waits for a task to end and goes without stdin and signal: send first, then wait")
 	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
@@ -499,10 +505,23 @@ func (b *Bash) talk(ctx context.Context, in bashInput) (Result, error) {
 			return taskFailure(in.Task, err)
 		}
 	}
-	if in.Offset != nil || (in.Stdin == "" && in.Signal == "" && in.Watch == "") {
+	// timeout_ms is how long to wait for the task to end, so that a model that needs
+	// the result in this turn doesn't have to sleep and look again.
+	if in.TimeoutMs > 0 {
+		if err := b.Processes.Wait(ctx, in.Task, foregroundTimeout(in.TimeoutMs)); err != nil {
+			if ctx.Err() != nil {
+				return Result{}, ctx.Err()
+			}
+			return taskFailure(in.Task, err)
+		}
+	}
+	if in.Offset != nil || in.TimeoutMs > 0 || (in.Stdin == "" && in.Signal == "" && in.Watch == "") {
 		var offset int64
-		if in.Offset != nil {
+		switch {
+		case in.Offset != nil:
 			offset = *in.Offset
+		case in.TimeoutMs > 0:
+			offset = -maxBashOutput // after a wait it's the end that says how it went
 		}
 		chunk, err := b.Processes.Read(in.Task, offset, maxBashOutput)
 		if err != nil {
@@ -701,7 +720,7 @@ func (b *Bash) moved(id event.TaskID, started time.Time) (Result, error) {
 		return Result{}, err
 	}
 	note := fmt.Sprintf("still running after %s: moved to the background as task %s, and not killed. "+
-		"This is the end of its output so far. It has no stdin.", wall.Round(time.Millisecond), id) + b.childNote(id)
+		"This is the end of its output so far. It has no stdin. To wait for it, call bash with task and timeout_ms.", wall.Round(time.Millisecond), id) + b.childNote(id)
 	return success(bashOutput{
 		Output:      chunk.Text,
 		TaskID:      id,
