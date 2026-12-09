@@ -30,6 +30,9 @@ var familyFormats = []struct {
 	{"gpt", FormatApplyPatch},
 	{"codex", FormatApplyPatch},
 	{"chatgpt", FormatApplyPatch},
+	// Both often view a file with bash or search and not read, then make up anchors.
+	{"qwen", FormatStrReplace},
+	{"deepseek", FormatStrReplace},
 }
 
 // FormatFor picks the format for a model family or model name.
