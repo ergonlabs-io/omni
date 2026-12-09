@@ -244,3 +244,30 @@ func TestAnOldChromeForTestingKeepsNoSignIns(t *testing.T) {
 		t.Errorf("the emptied profile wasn't marked again: %s", b)
 	}
 }
+
+// browser_headed shows the browser in a window only while it keeps sign-ins. One
+// that keeps none runs headless whatever the setting says, as a person could sign in
+// in its window and the agent would act with what they left.
+func TestABrowserThatKeepsNoSignInsIsNeverHeaded(t *testing.T) {
+	item := false
+	onMac(t, &item)
+	prepare := prepareBrowser(t.TempDir(), func() bool { return true })
+	kept := keptAt(enablement.PublicSites)
+	notKept := kept
+	notKept.SignIns = 0
+	for name, c := range map[string]struct {
+		def  firstparty.Definition
+		mode string
+	}{
+		"keeps sign-ins":    {kept, "--headed"},
+		"keeps no sign-ins": {notKept, "--headless"},
+	} {
+		args, err := prepare(c.def, firstparty.Scope{Project: "prj_ABC234"})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !slices.Contains(args, c.mode) {
+			t.Errorf("%s: want %s in %v", name, c.mode, args)
+		}
+	}
+}

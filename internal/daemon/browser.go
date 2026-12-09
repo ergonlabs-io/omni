@@ -102,8 +102,12 @@ func prepareBrowser(home string, headed func() bool) func(firstparty.Definition,
 		if err := appsReachable(); err != nil {
 			return nil, err
 		}
+		// A window is somewhere a person could sign in, so a browser that keeps no
+		// sign-ins runs headless whatever browser_headed says. The pane still shows
+		// it. Refusing the launch instead would stop the agent's browser over a
+		// setting for watching it.
 		mode := "--headless"
-		if headed() {
+		if headed() && def.KeepsSignIns() == nil {
 			mode = "--headed"
 		}
 		args := []string{"--profile", profile, "--chrome", chrome.Path, mode}

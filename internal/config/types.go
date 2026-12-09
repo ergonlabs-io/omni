@@ -169,7 +169,9 @@ type Effective struct {
 	// outside the sandbox: a repo can narrow what one does, and never turn one on.
 	NativeFirstParty Value[[]string]
 	// NativeBrowserHeaded shows omni's own browser in a window, where a person can see
-	// it and take it over, rather than running it with none. Read from omni.conf only.
+	// it and take it over, rather than running it with none. A browser that keeps no
+	// sign-ins runs with none anyway, as a person could sign in in the window. Read
+	// from omni.conf only.
 	NativeBrowserHeaded Value[bool]
 	// NativeLocalOCR lets `omni doc look` read untrustworthy PDF pages with an OCR
 	// model the person installed on this machine, instead of showing pictures of them

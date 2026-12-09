@@ -515,6 +515,42 @@ func TestATakeoverIsRefusedWhileTheBrowserKeepsNoSignIns(t *testing.T) {
 	}
 }
 
+// Below the signed-in level a person can't pop the browser out into a window either,
+// where they could sign in: the pane is told why, and the browser never hears of it.
+// At the level, it pops out as before.
+func TestAPopOutIsRefusedWhileTheBrowserKeepsNoSignIns(t *testing.T) {
+	h, f, _ := newBrowsing(t)
+	c := h.client("desktop")
+	s := h.session(c, "m1")
+	f.noSignIns = errors.New("omni can't offer the browser on websites you're signed in to yet")
+	st := rpc[BrowserState](t, c, "browser.open", BrowserOpenParams{SessionID: s.ID})
+	if !strings.Contains(st.PopOutRefusal, "keeps no sign-ins") {
+		t.Errorf("the pane wasn't told: %q", st.PopOutRefusal)
+	}
+	e := refused(t, c, "browser.popOut", BrowserRef{SessionID: s.ID}, CodeBrowserRefused)
+	if !strings.Contains(e.Message, "keeps no sign-ins") || !strings.Contains(e.Message, "signed in to yet") {
+		t.Errorf("refused with %q", e.Message)
+	}
+	for _, args := range f.asked() {
+		if args["op"] == "popout" {
+			t.Fatalf("the browser was asked to pop out: %v", args)
+		}
+	}
+
+	f.noSignIns = nil
+	if st := rpc[BrowserState](t, c, "browser.open", BrowserOpenParams{SessionID: s.ID}); st.PopOutRefusal != "" {
+		t.Errorf("refused at the signed-in level: %q", st.PopOutRefusal)
+	}
+	rpc[Empty](t, c, "browser.popOut", BrowserRef{SessionID: s.ID})
+	popped := false
+	for _, args := range f.asked() {
+		popped = popped || args["op"] == "popout"
+	}
+	if !popped {
+		t.Error("the browser wasn't asked to pop out at the signed-in level")
+	}
+}
+
 // Sign-ins are listed by site, never by cookie, and taken away one site at a time.
 func TestSignInsAreListedAndRemovedBySite(t *testing.T) {
 	h, f, _ := newBrowsing(t)

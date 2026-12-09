@@ -41,7 +41,7 @@ You need Chrome or Edge.
    ```toml
    [native]
    first_party_servers = ["omni.browser"]
-   browser_headed = true   # show it in a window; off by default
+   browser_headed = true   # show it in a window; off by default, and only with signed_in
    ```
 
 3. Restart the daemon, then see which levels your version allows:
@@ -96,6 +96,8 @@ can't tell where it sends what it gets: a local proxy may pass it on to a hosted
 
 This needs the `signed_in` level. A version that doesn't allow it yet refuses to hand you
 the browser, and empties its profile each time it starts, so nothing a site set lasts.
+It also never shows the browser in a window: the pane's pop-out is refused, and the
+browser runs without one whatever `browser_headed` says, as you could sign in there.
 
 With `signed_in`, a sign-in is yours to do, in the browser's own window, and belongs to
 the project: every session in it shares one browser.

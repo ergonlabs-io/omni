@@ -191,8 +191,9 @@ type BrowserState struct {
 	// relaunches it with the same tabs, which loses what a page had in progress, such
 	// as a half-filled form.
 	Headed bool `json:"headed"`
-	// PopOutRefusal is why popOut can't show a window here, in a sentence, for
-	// example over SSH. Empty when it can.
+	// PopOutRefusal is why popOut can't show a window here, in a sentence: a browser
+	// that keeps no sign-ins is never shown in one, and none can be over SSH. Empty
+	// when it can.
 	PopOutRefusal string `json:"popOutRefusal,omitempty"`
 	// TakeoverRefusal is why browser.takeover would be refused, in a sentence: a
 	// browser that keeps no sign-ins can't be taken over. Empty when it can.
@@ -503,9 +504,22 @@ func (c *call) browserResize(p BrowserResizeParams) (Empty, error) {
 	return Empty{}, err
 }
 
+// browserPopOut shows the browser in a window of its own. One that keeps no
+// sign-ins is never shown: a person could sign in there. See popOutRefusal.
 func (c *call) browserPopOut(p BrowserRef) (Empty, error) {
-	_, err := c.step(p, map[string]any{"op": "popout"})
-	return Empty{}, err
+	meta, v, err := c.view(p)
+	if err != nil {
+		return Empty{}, err
+	}
+	defer v.Close()
+	if why := popOutRefusal(v); why != "" {
+		return Empty{}, fail(rpcServerError, CodeBrowserRefused, "%s", why)
+	}
+	if _, err := v.Do(c.ctx, map[string]any{"op": "popout"}); err != nil {
+		return Empty{}, refusedStep(err)
+	}
+	c.s.panes().poke(meta.ProjectID)
+	return Empty{}, nil
 }
 
 // checkAddress holds an address a person typed to the rules an agent's would meet:
@@ -904,6 +918,15 @@ func takeoverRefusal(v BrowserView) string {
 	return ""
 }
 
+// popOutRefusal is why a person can't show v in a window, or "" if omni has no
+// reason of its own: the browser may still have one, such as no screen.
+func popOutRefusal(v BrowserView) string {
+	if err := v.SignIns(); err != nil {
+		return firstparty.PopOutRefused(err)
+	}
+	return ""
+}
+
 // browserState is what a pane shows, for the client on c.
 func (s *Server) browserState(ctx context.Context, meta event.SessionMeta, v BrowserView, c *conn, tabs *serverTabs) BrowserState {
 	out := BrowserState{SessionID: meta.ID, Tabs: []BrowserTab{}, Takeover: TakeoverNone, DevServers: []DevServer{}}
@@ -912,6 +935,7 @@ func (s *Server) browserState(ctx context.Context, meta event.SessionMeta, v Bro
 		return out
 	}
 	out.TakeoverRefusal = takeoverRefusal(v)
+	out.PopOutRefusal = popOutRefusal(v)
 	st := v.Status()
 	switch {
 	case st.Starting:
@@ -932,7 +956,9 @@ func (s *Server) browserState(ctx context.Context, meta event.SessionMeta, v Bro
 			out.Tabs = append(out.Tabs, BrowserTab{ID: t.ID, URL: t.URL, Origin: origin, Title: t.Title, Agent: t.Agent, Active: t.Active})
 		}
 		out.Back, out.Forward, out.Headed = tabs.Back, tabs.Forward, tabs.Headed
-		out.PopOutRefusal = tabs.PopOutRefusal
+		if out.PopOutRefusal == "" {
+			out.PopOutRefusal = tabs.PopOutRefusal
+		}
 		out.Width, out.Height = tabs.Width, tabs.Height
 	}
 	if st.Running && st.Step != nil {
