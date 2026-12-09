@@ -68,6 +68,7 @@ type fileLog struct {
 	timer    *time.Timer
 	subs     map[*subscription]struct{}
 	failed   error
+	retryAt  time.Time // when a failed log next tries to reopen itself
 	closed   bool
 
 	pumps sync.WaitGroup
@@ -360,6 +361,9 @@ func (l *fileLog) Append(ctx context.Context, epoch uint64, item event.Item) (ev
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.failed != nil && !l.closed {
+		l.recoverFailed()
+	}
 	if err := l.usable(); err != nil {
 		return event.Entry{}, err
 	}
@@ -422,15 +426,69 @@ func (l *fileLog) usable() error {
 	return l.failed
 }
 
-// fail stops the log for good. After a failed write or fsync the file's state
-// is unknown, and retrying the fsync can report success without the data having
-// landed, so the only safe recovery is to reopen, which re-reads the file.
+// recoverEvery is how long a failed log waits before an Append tries to reopen it.
+const recoverEvery = time.Second
+
+// fail stops the log. After a failed write or fsync the file's state is unknown,
+// and retrying the fsync can report success without the data having landed, so the
+// only safe recovery is to reopen, which re-reads the file: recoverFailed does that
+// on a later Append, once the cause, a full disk say, may have passed.
 func (l *fileLog) fail(err error) error {
 	l.failed = fmt.Errorf("sessionlog: %s: %w", l.id, err)
+	l.retryAt = l.opts.now().Add(recoverEvery)
 	for s := range l.subs {
 		s.end(l.failed)
 	}
 	return l.failed
+}
+
+// recoverFailed reopens a failed log from what was fsynced before it failed, so the
+// log goes on in seq order with nothing after that point in it: whatever the failed
+// calls wrote is cut off, as a restart would set a torn tail aside, and those calls
+// reported the failure. The lock is kept throughout, so no other writer gets in.
+// If it can't be done yet the log stays failed, and tries again later.
+func (l *fileLog) recoverFailed() {
+	if l.opts.now().Before(l.retryAt) {
+		return
+	}
+	failed := l.failed
+	err := l.reopen()
+	if err != nil {
+		l.failed = fmt.Errorf("%w (and reopening it failed: %v)", failed, err)
+		l.retryAt = l.opts.now().Add(recoverEvery)
+		return
+	}
+	l.failed = nil
+}
+
+func (l *fileLog) reopen() error {
+	if len(l.segments) > 0 {
+		active := l.active()
+		if err := os.Truncate(active.path, active.size); err != nil {
+			return err
+		}
+	}
+	for _, f := range []*os.File{l.file, l.index} {
+		if f != nil {
+			f.Close()
+		}
+	}
+	if l.timer != nil {
+		l.timer.Stop()
+		l.timer = nil
+	}
+	l.file, l.index = nil, nil
+	l.segments, l.head, l.synced, l.written = nil, 0, 0, 0
+	if err := l.load(loadWatermark(l.dir)); err != nil {
+		for _, f := range []*os.File{l.file, l.index} {
+			if f != nil {
+				f.Close()
+			}
+		}
+		l.file, l.index = nil, nil
+		return err
+	}
+	return nil
 }
 
 func (l *fileLog) syncLocked() error {

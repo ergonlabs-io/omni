@@ -535,6 +535,63 @@ func TestFsyncFailureStopsTheLog(t *testing.T) {
 	}
 }
 
+// A full disk that frees up doesn't leave the log failed for good: a later Append,
+// once the retry delay has passed, reopens it from what was fsynced. Nothing the
+// failed calls wrote is left in it, seq order holds, and a reader sees one log.
+func TestFailedLogRecoversWhenTheDiskFreesUp(t *testing.T) {
+	now := time.Now()
+	var clock sync.Mutex
+	at := func() time.Time { clock.Lock(); defer clock.Unlock(); return now }
+	s, rec := newStore(t, func(o *options) { o.now = at })
+	l := create(t, s, "ses_1")
+	appendN(t, l, 2)
+
+	full := errors.New("no space left on device")
+	rec.setFail(full)
+	if _, err := l.Append(ctx, 1, toolIntent(3)); !errors.Is(err, full) {
+		t.Fatalf("Append on a full disk returned %v", err)
+	}
+	// Still full, and too soon: the log stays failed.
+	if _, err := l.Append(ctx, 1, toolIntent(3)); !errors.Is(err, full) {
+		t.Fatalf("Append straight after returned %v", err)
+	}
+	clock.Lock()
+	now = now.Add(2 * recoverEvery)
+	clock.Unlock()
+	if _, err := l.Append(ctx, 1, toolIntent(3)); !errors.Is(err, full) {
+		t.Fatalf("Append with the disk still full returned %v", err)
+	}
+
+	rec.setFail(nil)
+	clock.Lock()
+	now = now.Add(2 * recoverEvery)
+	clock.Unlock()
+	e, err := l.Append(ctx, 1, toolIntent(3))
+	if err != nil {
+		t.Fatalf("Append once the disk had room: %v", err)
+	}
+	if e.Seq != 3 {
+		t.Errorf("seq %d, want 3: the failed calls left nothing behind", e.Seq)
+	}
+	if _, err := l.Append(ctx, 1, toolIntent(4)); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := l.Read(ctx, 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkSeqs(t, entries, 1, 4)
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	again := reopen(t, s, "ses_1")
+	entries, err = again.Read(ctx, 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkSeqs(t, entries, 1, 4)
+}
+
 func TestClosedLogRefusesCalls(t *testing.T) {
 	s, _ := newStore(t)
 	l := create(t, s, "ses_1")
