@@ -349,6 +349,14 @@ func (w *writer) has(id event.ItemID) bool {
 	return ok
 }
 
+// seqOf is where a client's item landed on the log, if it did.
+func (w *writer) seqOf(id event.ItemID) (uint64, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	seq, ok := w.seen[id]
+	return seq, ok
+}
+
 func (w *writer) look(fn func(f *fold)) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

@@ -37,6 +37,56 @@ func deliveryHop(entries []event.Entry, reply string) int64 {
 	return hop
 }
 
+// delivered says whether a message's item is on a session's log. A session this
+// daemon writes knows its client items without a read; one a launch process writes
+// has to be looked at.
+func (s *Server) delivered(ctx context.Context, to *live, item event.ItemID) (bool, error) {
+	if lw, err := localWriter(ctx, to.w); err == nil {
+		_, ok := lw.seqOf(item)
+		return ok, nil
+	}
+	entries, err := s.cfg.Sessions.Peek(ctx, to.id, 0)
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		if entry.Item.ID == item {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// sendHop is deliveryHop of a sender's log, answered from its fold. Naming a reply
+// takes one more entry, the message answered, which the writer can find by its
+// item ID. Only a reply to a message it can't place goes to the whole log.
+func (s *Server) sendHop(ctx context.Context, from *live, peer, reply string) (int64, error) {
+	var hop int64
+	from.w.look(func(f *fold) { hop = f.hop.hop })
+	if reply == "" {
+		return hop, nil
+	}
+	if lw, err := localWriter(ctx, from.w); err == nil {
+		if seq, ok := lw.seqOf(itemIDFor("message\x00" + peer + "\x00" + reply)); ok {
+			entries, err := lw.Read(ctx, seq, 1)
+			if err != nil {
+				return 0, err
+			}
+			for _, e := range entries {
+				if p, ok := e.Item.Body.(event.PeerMessage); ok && e.Seq == seq && p.Hop >= hop {
+					hop = p.Hop + 1
+				}
+			}
+			return hop, nil
+		}
+	}
+	entries, err := s.cfg.Sessions.Peek(ctx, from.id, 0)
+	if err != nil {
+		return 0, err
+	}
+	return deliveryHop(entries, reply), nil
+}
+
 // admitMail runs with mailMu held through receive. Store writes fail closed. With
 // no store (embedded/test servers), the same sticky accounting lives in memory.
 func (s *Server) admitMail(ctx context.Context, from, to *live, env inbox.Envelope, body []byte, minHop ...int64) (int64, error) {
@@ -74,14 +124,12 @@ func (s *Server) admitMail(ctx context.Context, from, to *live, env inbox.Envelo
 			}
 			// A completed delivery is idempotent even after a later trip. A reservation
 			// whose recipient write failed must still obey any current trip.
-			entries, err := s.cfg.Sessions.Peek(ctx, to.id, 0)
+			done, err := s.delivered(ctx, to, itemIDFor("message\x00"+a+"\x00"+env.MessageID))
 			if err != nil {
 				return 0, err
 			}
-			for _, entry := range entries {
-				if entry.Item.ID == itemIDFor("message\x00"+a+"\x00"+env.MessageID) {
-					return e.Hop, nil
-				}
+			if done {
+				return e.Hop, nil
 			}
 			copy := e
 			reserved = &copy
@@ -150,11 +198,10 @@ func (s *Server) admitMail(ctx context.Context, from, to *live, env inbox.Envelo
 	if trip != nil && lift == nil {
 		return 0, fmt.Errorf("%s; only a person can clear it: omni breaker clear %s --allow <n>", trip.Text, id)
 	}
-	entries, err := s.cfg.Sessions.Peek(ctx, from.id, 0)
+	hop, err := s.sendHop(ctx, from, b, env.Metadata.ReplyTo)
 	if err != nil {
 		return 0, err
 	}
-	hop := deliveryHop(entries, env.Metadata.ReplyTo)
 	for _, floor := range minHop {
 		hop = max(hop, floor)
 	}

@@ -1171,6 +1171,35 @@ func entriesOf(ctx context.Context, w sessionWriter) ([]event.Entry, error) {
 	return lw.Read(ctx, 0, 0)
 }
 
+// entriesAfter reads a session's log from seq from on, from whichever process
+// writes it. A segment before from is never opened.
+func entriesAfter(ctx context.Context, w sessionWriter, from uint64) ([]event.Entry, error) {
+	if r, ok := w.(*remote); ok {
+		var entries []event.Entry
+		err := r.each(ctx, from, func(e event.Entry) error {
+			entries = append(entries, e)
+			return nil
+		})
+		return entries, err
+	}
+	lw, err := localWriter(ctx, w)
+	if err != nil {
+		return nil, err
+	}
+	return lw.Read(ctx, from, 0)
+}
+
+// ownEntries is what a wake fork has done itself: its log after the notice that
+// copied its owner's history in, read from the fold's note of where that is.
+func ownEntries(ctx context.Context, w sessionWriter) ([]event.Entry, error) {
+	var at uint64
+	w.look(func(f *fold) { at = f.forkedAt })
+	if at == 0 {
+		return nil, nil
+	}
+	return entriesAfter(ctx, w, at+1)
+}
+
 // tellUnanswered lets a child go that was waiting on a question its parent heard and
 // left. A question the parent never heard isn't that: it wakes the parent instead.
 func (s *Server) tellUnanswered(id event.SessionID) {

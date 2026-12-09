@@ -545,26 +545,17 @@ func (s *Server) writeWakeDecision(ctx context.Context, owner *live, item event.
 	return seq, s.startWake(ctx, fork, meta, true)
 }
 
-func ownWakeEntries(entries []event.Entry) []event.Entry {
-	i := slices.IndexFunc(entries, func(e event.Entry) bool { return e.Item.ID == wakeBoundary })
-	if i < 0 {
-		return nil
-	}
-	return entries[i+1:]
-}
-
 // wakeEnded ends a wake whose run is over. A daemon that is closing leaves it: the
 // next start finds it unfinished and ends it then (recoverWakes).
 func (s *Server) wakeEnded(l *live, meta event.SessionMeta, why error) {
 	if s.runs.Err() != nil {
 		return
 	}
-	entries, err := entriesOf(s.runs, l.w)
+	own, err := ownEntries(s.runs, l.w)
 	if err != nil {
 		s.logf("wake %s: %v", meta.ID, err)
 		return
 	}
-	own := ownWakeEntries(entries)
 	result := loop.Outcome(own, why)
 	text, outcome := result.Summary, "answered"
 	switch reads := wakeFreshReads(text, own, meta.Folders[0].Path); {
@@ -629,14 +620,14 @@ func (s *Server) finishWake(l *live, meta event.SessionMeta, text, outcome strin
 	if w.has(wakeFinished) || !w.has(wakeStarted) {
 		return
 	}
-	entries, err := entriesOf(ctx, l.w)
+	own, err := ownEntries(ctx, l.w)
 	if err != nil {
 		s.logf("wake %s: %v", meta.ID, err)
 		return
 	}
 	var question inbox.Envelope
 	var spent spending
-	for _, e := range ownWakeEntries(entries) {
+	for _, e := range own {
 		if p, ok := e.Item.Body.(event.PeerMessage); ok && e.Item.ID == wakeQuestion {
 			if err := json.Unmarshal(p.Body, &question); err != nil {
 				s.logf("wake %s: read its question: %v", meta.ID, err)
