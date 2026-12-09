@@ -3,6 +3,7 @@ package provider
 import (
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/config"
 )
@@ -30,4 +31,15 @@ func ReasoningEfforts(family string) []string {
 		return slices.Clone(config.AnthropicEfforts)
 	}
 	return nil
+}
+
+// breakpointModels are the OpenAI models known to take prompt_cache_breakpoint: gpt-6 and
+// later, with or without a gateway's prefix such as "openai/". Older ones (o3, gpt-5.x)
+// refuse it with a 400.
+var breakpointModels = regexp.MustCompile(`^(?:[a-z0-9_.-]+/)*gpt-(?:[6-9]|[1-9][0-9])(?:[.-]|$)`)
+
+// TakesCacheBreakpoint reports whether an OpenAI model is known to accept an explicit
+// cache breakpoint. A name that isn't known to is sent none.
+func TakesCacheBreakpoint(model string) bool {
+	return breakpointModels.MatchString(strings.ToLower(model))
 }

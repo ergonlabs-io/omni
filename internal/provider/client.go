@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -295,7 +296,7 @@ func (c *client) stream(parent context.Context, req Request) (Stream, error) {
 	if resp.StatusCode != http.StatusOK {
 		defer s.shutdown()
 		defer resp.Body.Close()
-		return nil, c.statusError(resp)
+		return nil, c.statusError(resp, req.Model)
 	}
 	if ct := resp.Header.Get("Content-Type"); isNotStream(ct) {
 		defer s.shutdown()
@@ -371,7 +372,7 @@ func (c *client) checkBody(req Request) error {
 
 // statusError builds the error for a non-200 response. Both families put a
 // code and a message under a top-level "error" object.
-func (c *client) statusError(resp *http.Response) error {
+func (c *client) statusError(resp *http.Response, model string) error {
 	var wire struct {
 		Error wireError `json:"error"`
 	}
@@ -382,7 +383,7 @@ func (c *client) statusError(resp *http.Response) error {
 	if message == "" {
 		message = http.StatusText(resp.StatusCode)
 	}
-	e := c.providerError(code, message)
+	e := c.providerError(code, naming(model, message))
 	if k := statusKind(resp.StatusCode); e.Kind == KindUnknown {
 		e.Kind = k
 	}
@@ -394,6 +395,20 @@ func (c *client) statusError(resp *http.Response) error {
 		e.NewKey = true
 	}
 	return e
+}
+
+// refusedParam finds a parameter the provider says its model doesn't take, such as
+// "prompt_cache_breakpoint is not supported on this model".
+var refusedParam = regexp.MustCompile(`\b([a-z][a-z0-9_.]*) is not supported (?:on|by|for|with) this model`)
+
+// naming says which model refused which parameter, when the provider's message leaves
+// the model out, so a person isn't left with a bare "this model".
+func naming(model, message string) string {
+	m := refusedParam.FindStringSubmatch(message)
+	if m == nil || model == "" {
+		return message
+	}
+	return fmt.Sprintf("model %q refused the parameter %q: %s", model, m[1], message)
 }
 
 // providerError classifies a code and message from the provider.

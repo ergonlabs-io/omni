@@ -135,7 +135,9 @@ func roundTrip(t *testing.T, entries []event.Entry) []event.Entry {
 // TestGoldenRequests pins the bytes of every released version, as the two agree
 // on a call that completed. A failure here means a released version changed,
 // which breaks every running session's cache. Change rules by adding a version
-// instead.
+// instead. The head goes by the version the session was frozen at, which these are,
+// and test-model takes no cache breakpoint: TestBreakpointRuleIsAProjectionVersion
+// pins a head from before the rule.
 func TestGoldenRequests(t *testing.T) {
 	want := map[string]string{
 		provider.FamilyAnthropic: `{"model":"test-model","stream":true,"max_tokens":1024,` +
@@ -146,7 +148,7 @@ func TestGoldenRequests(t *testing.T) {
 			`{"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":"{\"text\":\"a < b\"}","cache_control":{"type":"ephemeral"}}]}]}`,
 		provider.FamilyOpenAI: `{"model":"test-model","stream":true,"store":false,"prompt_cache_key":"ses_1",` +
 			`"tools":[{"type":"function","name":"read","description":"Read","parameters":{"type":"object"},"strict":false},{"type":"function","name":"search","description":"Search","parameters":{"type":"object"},"strict":false}],` +
-			`"input":[{"role":"developer","content":[{"type":"input_text","text":"You are <frozen>.","prompt_cache_breakpoint":{"mode":"explicit"}}]},` +
+			`"input":[{"role":"developer","content":[{"type":"input_text","text":"You are <frozen>."}]},` +
 			`{"role":"user","content":[{"type":"input_text","text":"read a.go"}]},` +
 			`{"id":"m","type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]},` +
 			`{"id":"f","type":"function_call","call_id":"c1","name":"read","arguments":"{}"},` +

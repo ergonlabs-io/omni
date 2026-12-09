@@ -106,9 +106,9 @@ func Pinned(ctx context.Context, log project.Log) (string, bool, error) {
 // history is in. History is kept in its API's own shape and omni doesn't translate it.
 // The loop says it when a run starts, and session.fork says it at the call.
 func StyleChange(id event.SessionID, has, wants string) error {
-	return fmt.Errorf("loop: session %s is a %s session, and the provider is %s: its history is in the %s API's format, "+
+	return fmt.Errorf("loop: session %s is %s, and the provider is %s: its history is in the %s API's format, "+
 		"which omni doesn't translate, so a model of another API style needs a new session",
-		id, has, wants, has)
+		id, article(has)+" session", wants, has)
 }
 
 // freeze logs a prefix for the session's model. The tools are rendered for it,
@@ -460,3 +460,11 @@ func openTurn(entries []event.Entry) *startedTurn {
 
 // turnOpen reports whether the log stops inside a turn.
 func turnOpen(entries []event.Entry) bool { return openTurn(entries) != nil }
+
+// article puts "a" or "an" before a family's name.
+func article(name string) string {
+	if name != "" && strings.ContainsRune("aeiou", rune(name[0])) {
+		return "an " + name
+	}
+	return "a " + name
+}

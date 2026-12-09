@@ -460,7 +460,12 @@ func (openai) head(p event.ContextPrefix) ([]byte, []event.PrefixPart, error) {
 	// breakpoint.
 	b.WriteString(`"input":[{"role":"developer","content":[{"type":"input_text","text":`)
 	b.Write(system)
-	b.WriteString(`,"prompt_cache_breakpoint":{"mode":"explicit"}}]}`)
+	// Only a model known to take it: older ones refuse the whole request. A session
+	// frozen before breakpointFrom keeps the bytes it has cached.
+	if p.ProjectionVersion < breakpointFrom || provider.TakesCacheBreakpoint(p.Model) {
+		b.WriteString(`,"prompt_cache_breakpoint":{"mode":"explicit"}`)
+	}
+	b.WriteString(`}]}`)
 	return b.Bytes(), parts, nil
 }
 

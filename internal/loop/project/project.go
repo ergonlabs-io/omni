@@ -26,7 +26,7 @@ import (
 )
 
 // Version is the projection version new sessions are frozen at.
-const Version = 6
+const Version = 7
 
 // MainThread is the thread a native session's own requests belong to.
 const MainThread event.ThreadID = "main"
@@ -66,6 +66,11 @@ type rules struct {
 // its reasoning back, whether or not an effort was set. It is part of the prefix, so it
 // goes by the version a session was frozen at.
 const askReasoningFrom = 6
+
+// breakpointFrom is the version from which the OpenAI developer message carries a cache
+// breakpoint only for a model known to take it. Before it every model was sent one,
+// and an older model refused the request.
+const breakpointFrom = 7
 
 // versions must keep every released version, unchanged: TestGoldenRequests pins
 // their bytes.
@@ -123,6 +128,7 @@ func init() {
 	v5.batchImages = true
 	versions[5] = v5
 	versions[6] = v5 // the head differs: see askReasoningFrom
+	versions[7] = v5 // the head differs again: see breakpointFrom
 }
 
 // Policy is the part of a projection that isn't in the log. A zero Policy
