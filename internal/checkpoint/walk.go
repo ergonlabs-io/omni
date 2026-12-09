@@ -63,8 +63,10 @@ func (c cached) settled() bool {
 
 // snapshot is one walk of the working tree.
 type snapshot struct {
-	tree    oid
-	skipped []Skipped
+	tree     oid
+	skipped  []Skipped
+	docs     []DocOrigin
+	docsOver bool // more Office files than maxDocOrigins
 }
 
 // walker holds what one walk needs.
@@ -77,6 +79,7 @@ type walker struct {
 	bytes   int64
 	skipped []Skipped
 	next    map[string]cached
+	docs    []DocOrigin
 }
 
 // holdKey spells a path the way held does, which on macOS has to fold case.
@@ -125,7 +128,11 @@ func (s *Store) walk(ctx context.Context) (snapshot, error) {
 		return snapshot{}, fmt.Errorf("checkpoint: %w", err)
 	}
 	s.stats = w.next
-	return snapshot{tree: tree, skipped: w.skipped}, nil
+	over := len(w.docs) > maxDocOrigins
+	if over {
+		w.docs = nil
+	}
+	return snapshot{tree: tree, skipped: w.skipped, docs: w.docs, docsOver: over}, nil
 }
 
 // enter opens a directory through its parent, and makes sure of what it opened: the
@@ -247,6 +254,7 @@ func (w *walker) file(d *os.Root, name, rel string, info os.FileInfo) (e entry, 
 	key := keyOf(info)
 	if old, found := w.s.stats[rel]; found && old.key == key && old.settled() {
 		w.next[rel] = old
+		w.origin(d, name, rel, key)
 		return entry{mode: mode, oid: old.oid}, true, nil
 	}
 	at := time.Now()
@@ -262,7 +270,37 @@ func (w *walker) file(d *os.Root, name, rel string, info os.FileInfo) (e entry, 
 		return entry{}, false, err
 	}
 	w.next[rel] = cached{key: keyOf(opened), oid: o, at: at}
+	w.origin(d, name, rel, keyOf(opened))
 	return entry{mode: modeFile | uint32(opened.Mode().Perm()), oid: o}, true, nil
+}
+
+// origin notes where a document the walk kept may have come from. It asks of the
+// file itself, opened by name without following a link, and only if that is the file
+// whose stat the walk kept: a name swapped since, or a file written since, can't be
+// vouched for, and neither can a mark that can't be read. Not knowing costs a person
+// an approval, never a taint. Past maxDocOrigins the list is no use, so nothing more
+// is asked.
+func (w *walker) origin(d *os.Root, name, rel string, key statKey) {
+	if w.s.opts.Downloaded == nil || !docPath(rel) || len(w.docs) > maxDocOrigins {
+		return
+	}
+	o := DocOrigin{Path: rel, ChangedNs: max(key.mtime, key.ctime), Downloaded: true}
+	defer func() { w.docs = append(w.docs, o) }()
+	seen, err := d.Lstat(name)
+	if err != nil || !seen.Mode().IsRegular() {
+		return
+	}
+	f, err := d.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !os.SameFile(seen, info) || keyOf(info) != key {
+		return
+	}
+	downloaded, err := w.s.opts.Downloaded(f)
+	o.Downloaded = downloaded || err != nil
 }
 
 // readNoFollow reads a regular file by name in d, up to limit. It takes nothing else

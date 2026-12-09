@@ -84,6 +84,11 @@ type Record struct {
 	Target string    `json:"target,omitempty"`
 	Key    string    `json:"key,omitempty"`
 	Skips  []Skipped `json:"skipped,omitempty"`
+	// Docs is where each document of the state may have come from, and DocsKnown
+	// says the list is whole: the store was told how to see a download mark and the
+	// state had no more than maxDocOrigins of them. See DocOrigin.
+	Docs      []DocOrigin `json:"docs,omitempty"`
+	DocsKnown bool        `json:"docsKnown,omitempty"`
 
 	n    int
 	tree oid
@@ -105,7 +110,27 @@ type Options struct {
 	Held func() ([]string, error)
 	// Retention bounds what the store keeps. A zero field takes its default.
 	Retention Retention
+	// Downloaded says whether an open file carries the mark a browser or a mail client
+	// leaves on what it saved. It is asked of each document (an Office file or a PDF) at
+	// every walk, so that a state can say where its documents came from. Nil means
+	// states don't say, and a diff of a turn that changed one can't vouch for it.
+	Downloaded func(f *os.File) (bool, error)
 }
+
+// DocOrigin is what a walk saw of a document that the store's copy doesn't keep:
+// when it was last changed, at the later of its modification and change times, and
+// whether it carried a download mark. A turn's diff shows a document from the store,
+// so this is what tells whether showing it brings outside content to the model.
+type DocOrigin struct {
+	Path       string `json:"path"`
+	ChangedNs  int64  `json:"changedNs"`
+	Downloaded bool   `json:"downloaded,omitempty"`
+}
+
+// maxDocOrigins bounds the list a state keeps. A folder with more documents than
+// this has states that don't say, which costs a person an approval, never safety.
+// A variable so that a test needn't make 500 files.
+var maxDocOrigins = 500
 
 // Store is one session's checkpoints.
 type Store struct {
@@ -272,6 +297,10 @@ func (s *Store) add(r Record, snap snapshot) (Record, error) {
 		next = s.records[len(s.records)-1].n + 1
 	}
 	r.n, r.tree, r.ID, r.Skips, r.AtMs = next, snap.tree, "cp"+strconv.Itoa(next), snap.skipped, time.Now().UnixMilli()
+	r.Docs, r.DocsKnown = nil, false
+	if s.opts.Downloaded != nil && !snap.docsOver {
+		r.Docs, r.DocsKnown = snap.docs, true
+	}
 	message, err := json.Marshal(r)
 	if err != nil {
 		return Record{}, err

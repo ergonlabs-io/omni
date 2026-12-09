@@ -1,0 +1,142 @@
+package checkpoint
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// A state says where each of its Office files may have come from, since the store's
+// copy keeps neither a download mark nor a time: the turn diff needs both to decide
+// whether showing a document brings outside content to the model.
+
+func (f *fixture) withMarks(marked ...string) {
+	f.store = f.open(Options{Downloaded: func(file *os.File) (bool, error) {
+		got, err := file.Stat()
+		if err != nil {
+			return false, err
+		}
+		for _, m := range marked {
+			info, err := os.Stat(f.path(m))
+			if err != nil || !os.SameFile(info, got) {
+				continue
+			}
+			if strings.HasPrefix(filepath.Base(m), "unreadable") {
+				return false, errors.New("no attributes here")
+			}
+			return true, nil
+		}
+		return false, nil
+	}})
+}
+
+func origins(list []DocOrigin) map[string]DocOrigin {
+	m := map[string]DocOrigin{}
+	for _, o := range list {
+		m[o.Path] = o
+	}
+	return m
+}
+
+func TestATurnSaysWhereItsDocumentsCameFrom(t *testing.T) {
+	f := newFixture(t)
+	f.withMarks("in/attachment.xlsx", "unreadable.pptx")
+	f.write("report.docx", "v1")
+	f.write("in/attachment.xlsx", "v1")
+	f.write("unreadable.pptx", "v1")
+	f.write("scan.pdf", "v1")
+	f.write("notes.txt", "v1")
+	f.turn()
+	f.call(func() {
+		f.write("report.docx", "v2")
+		f.write("in/attachment.xlsx", "v2")
+		f.write("unreadable.pptx", "v2")
+		f.write("scan.pdf", "v2")
+		f.write("notes.txt", "v2")
+	})
+	r, err := f.store.TurnReview(context.Background(), f.turns[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Known || len(r.Changes) != 5 {
+		t.Fatalf("known %v, %d changes", r.Known, len(r.Changes))
+	}
+	for _, end := range [][]DocOrigin{r.Before, r.After} {
+		got := origins(end)
+		if len(got) != 4 {
+			t.Fatalf("an end lists %v, want the three Office files and the PDF, and no text file", got)
+		}
+		if got["report.docx"].Downloaded || !got["in/attachment.xlsx"].Downloaded {
+			t.Errorf("marks: %+v", got)
+		}
+		// A mark that can't be read counts as there.
+		if !got["unreadable.pptx"].Downloaded {
+			t.Errorf("an unreadable mark counted as none: %+v", got["unreadable.pptx"])
+		}
+		for p, o := range got {
+			if o.ChangedNs <= 0 {
+				t.Errorf("%s has no time", p)
+			}
+		}
+	}
+	if origins(r.After)["report.docx"].ChangedNs < origins(r.Before)["report.docx"].ChangedNs {
+		t.Errorf("the turn's end is older than its start")
+	}
+}
+
+// A file the walk took from its cache, unchanged since, is listed as well: a state
+// lists every Office file, not only those it read again.
+func TestAnUnchangedDocumentIsStillListed(t *testing.T) {
+	f := newFixture(t)
+	f.withMarks("kept.docx")
+	f.write("kept.docx", "same")
+	f.write("other.docx", "v1")
+	f.turn()
+	f.call(func() { f.write("other.docx", "v2") })
+	f.turn()
+	f.call(func() { f.write("other.docx", "v3") })
+	r, err := f.store.TurnReview(context.Background(), f.turns[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o, ok := origins(r.Before)["kept.docx"]; !ok || !o.Downloaded {
+		t.Fatalf("the unchanged download is missing or unmarked: %+v", r.Before)
+	}
+}
+
+// A store that wasn't told how to see a mark, or a state with too many documents
+// to list, can't vouch for any of them.
+func TestAStoreThatCantSayDoesntVouch(t *testing.T) {
+	f := newFixture(t)
+	f.write("report.docx", "v1")
+	f.turn()
+	f.call(func() { f.write("report.docx", "v2") })
+	r, err := f.store.TurnReview(context.Background(), f.turns[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Known || len(r.Changes) != 1 {
+		t.Fatalf("a store with no way to see marks vouched: %+v", r)
+	}
+
+	g := newFixture(t)
+	g.withMarks()
+	was := maxDocOrigins
+	maxDocOrigins = 2
+	t.Cleanup(func() { maxDocOrigins = was })
+	for _, n := range []string{"a.docx", "b.docx", "c.docx"} {
+		g.write(n, "v1")
+	}
+	g.turn()
+	g.call(func() { g.write("a.docx", "v2") })
+	r, err = g.store.TurnReview(context.Background(), g.turns[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Known || len(r.Before) != 0 || len(r.After) != 0 {
+		t.Fatalf("a state past the limit vouched: %+v", r)
+	}
+}

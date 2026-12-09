@@ -29,7 +29,7 @@ import (
 type Service struct {
 	Client *Client
 	// TurnDiff is the session's checkpoint store, never a caller-selected store.
-	TurnDiff func(context.Context, event.TurnID) ([]event.FileChange, error)
+	TurnDiff func(context.Context, event.TurnID) (TurnChanges, error)
 	// Fetched says whether the session had brought in content from the network,
 	// by a command or its browser, at or before t. A file it changed since then
 	// may be something it fetched. Nil means it never has.
@@ -256,6 +256,110 @@ var (
 // record.
 var quarantine = []string{"com.apple.quarantine", "user.xdg.origin.url", "user.xdg.referrer.url"}
 
+// downloaded says whether the file at path carries one of the marks a browser or a
+// mail client leaves on what it saved.
+func (s *Service) downloaded(path string) (bool, error) {
+	xattr := s.Xattr
+	if xattr == nil {
+		xattr = hasXattr
+	}
+	for _, name := range quarantine {
+		has, err := xattr(path, name)
+		if err != nil || has {
+			return has, err
+		}
+	}
+	return false, nil
+}
+
+// DownloadedFile is the same question of a file already open. The checkpoint store
+// asks it of each document it keeps, as its copies don't keep the marks, and asks it
+// of the file it read, not of whatever the name leads to by then.
+func DownloadedFile(f *os.File) (bool, error) {
+	for _, name := range quarantine {
+		has, err := hasXattrFile(f, name)
+		if err != nil || has {
+			return has, err
+		}
+	}
+	return false, nil
+}
+
+// TurnChanges is a turn's diff, with what the checkpoint walks saw of the documents
+// (Office files and PDFs) at its two ends: the store's copies keep neither a download
+// mark nor when a file changed. Known says both ends list every document. Without it
+// a document in the diff can't be vouched for.
+type TurnChanges struct {
+	Changes       []event.FileChange
+	Before, After []DocEnd
+	Known         bool
+}
+
+// DocEnd is a document at one end of a turn: its project-relative path with
+// forward slashes, when it was last changed, and whether it carried a download mark.
+type DocEnd struct {
+	Path       string
+	Changed    time.Time
+	Downloaded bool
+}
+
+// markTurnOrigins taints the session for a turn's diff as markOrigin would for
+// reading each document in it, at each end it has: all of them are in the project,
+// so a download's mark or a change after the session fetched something is what
+// taints. A document the walks didn't vouch for taints as a download. A document is
+// an Office file or a PDF, as omni doc reads them; other files don't taint, as
+// reading a project's files doesn't.
+func (s *Service) markTurnOrigins(ctx context.Context, env tools.Env, tc TurnChanges) error {
+	index := func(ends []DocEnd) map[string]DocEnd {
+		m := make(map[string]DocEnd, len(ends))
+		for _, e := range ends {
+			m[e.Path] = e
+		}
+		return m
+	}
+	before, after := index(tc.Before), index(tc.After)
+	downloaded, fetched := false, false
+	for _, c := range tc.Changes {
+		if _, office := FormatOf(c.Path); !office && !isPDF(c.Path) {
+			continue
+		}
+		var ends []DocEnd
+		for _, side := range []struct {
+			has  bool
+			ends map[string]DocEnd
+		}{{c.Change != event.ChangeAdd, before}, {c.Change != event.ChangeDelete, after}} {
+			if !side.has {
+				continue
+			}
+			e, ok := side.ends[c.Path]
+			if !tc.Known || !ok {
+				downloaded = true
+				continue
+			}
+			ends = append(ends, e)
+		}
+		for _, e := range ends {
+			downloaded = downloaded || e.Downloaded
+			if s.Fetched != nil && !fetched {
+				f, err := s.Fetched(ctx, e.Changed)
+				if err != nil {
+					return err
+				}
+				fetched = f
+			}
+		}
+	}
+	if downloaded {
+		if err := tools.MarkTaint(env, TaintDownloaded); err != nil {
+			return err
+		}
+	}
+	if fetched {
+		return tools.MarkTaint(env, TaintFetched)
+	}
+	return nil
+}
+
 // markOrigin taints the session for a document from outside, before
 // anything of it is shown: a file outside the project, one a browser or a mail
 // client saved, and one the session changed after it had fetched something. A
@@ -288,22 +392,15 @@ func (s *Service) markOrigin(ctx context.Context, env tools.Env, path string) (b
 			return fail(err)
 		}
 	}
-	xattr := s.Xattr
-	if xattr == nil {
-		xattr = hasXattr
+	has, err := s.downloaded(path)
+	if err != nil {
+		return fail(err)
 	}
-	for _, name := range quarantine {
-		has, err := xattr(path, name)
-		if err != nil {
+	if has {
+		if err := tools.MarkTaint(env, TaintDownloaded); err != nil {
 			return fail(err)
 		}
-		if has {
-			if err := tools.MarkTaint(env, TaintDownloaded); err != nil {
-				return fail(err)
-			}
-			from = true
-			break
-		}
+		from = true
 	}
 	if s.Fetched != nil {
 		info, err := os.Stat(path)
@@ -917,15 +1014,16 @@ func (s *Service) turnDiff(ctx context.Context, req docwire.CLIRequest, env tool
 	if turn == "" || s.TurnDiff == nil {
 		return "", false, errorf(Unavailable, "This command has no turn checkpoints to compare.")
 	}
-	// Checkpoints don't preserve quarantine xattrs or a snapshot's origin time.
-	// Treat their content as potentially downloaded before showing any of it.
-	if err := tools.MarkTaint(env, TaintDownloaded); err != nil {
-		return "", false, errorf(Failed, "The turn diff's taint couldn't be recorded, so nothing is shown.")
-	}
-	changes, err := s.TurnDiff(ctx, turn)
+	tc, err := s.TurnDiff(ctx, turn)
 	if err != nil {
 		return "", false, err
 	}
+	// The store's copies keep no download mark and no time, so the walks that made
+	// them say where each document came from. Marked before any of it is shown.
+	if err := s.markTurnOrigins(ctx, env, tc); err != nil {
+		return "", false, errorf(Failed, "The turn diff's taint couldn't be recorded, so nothing is shown.")
+	}
+	changes := tc.Changes
 	var b strings.Builder
 	for i, c := range changes {
 		path := filepath.Join(env.Workspace, c.Path)

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/checkpoint"
 	"github.com/ergonlabs-io/omni/internal/docs"
@@ -158,6 +159,7 @@ func TestSemanticDiffChecksBothPackages(t *testing.T) {
 func TestDocDiffOnATurnThroughCheckpoints(t *testing.T) {
 	sr := newServiceRig(t)
 	store, err := checkpoint.Open(checkpoint.Options{Dir: filepath.Join(sr.r.omniHome, "checkpoints"), Root: sr.r.project,
+		Downloaded: docs.DownloadedFile,
 		DocumentDiff: func(ctx context.Context, path string, a, b []byte, limit int) (string, int, int, int, error) {
 			d := workerDiff(t, path, a, b, limit)
 			return d.Patch, d.Added, d.Removed, d.Omitted, nil
@@ -176,7 +178,7 @@ func TestDocDiffOnATurnThroughCheckpoints(t *testing.T) {
 	}
 	// Later working-tree text must not enter the checkpoint comparison.
 	put(t, sr.r.project, "report.docx", docxWith(wp(wr("", "Someone else's later edit")), "", "").zip(t))
-	sr.svc.TurnDiff = store.TurnDiff
+	sr.svc.TurnDiff = reviewOf(store)
 	req := docwire.CLIRequest{Verb: "diff", Turn: string(turn)}
 	env := sr.s.env()
 	env.Turn = turn
@@ -186,8 +188,9 @@ func TestDocDiffOnATurnThroughCheckpoints(t *testing.T) {
 	if reply.Exit != docwire.ExitFound || !strings.Contains(reply.Stdout, "- p1 Before") || !strings.Contains(reply.Stdout, "+ p1 After") || strings.Contains(reply.Stdout, "Someone else") {
 		t.Fatalf("turn: %d %s %s", reply.Exit, reply.Stdout, reply.Error)
 	}
-	if len(sr.s.sources()) == 0 {
-		t.Fatal("turn diff was not tainted")
+	// The person's own document, changed by this session, which has fetched nothing.
+	if got := sr.s.sources(); len(got) != 0 {
+		t.Fatalf("a turn diff of the person's own document tainted: %v", got)
 	}
 	// With --json the changes are in an object, which can take more fields.
 	req.JSON = true
@@ -196,6 +199,9 @@ func TestDocDiffOnATurnThroughCheckpoints(t *testing.T) {
 		t.Fatalf("turn, as JSON: %d %s", reply.Exit, reply.Stdout)
 	}
 	req.JSON = false
+	// Once the session has fetched something, the change it made since might be what
+	// it fetched, so the diff taints, and shows nothing if that can't be recorded.
+	sr.svc.Fetched = func(context.Context, time.Time) (bool, error) { return true, nil }
 	sr.s.failMarks = true
 	reply = sr.svc.Handle(context.Background(), req, env)
 	if reply.Stdout != "" || reply.Exit != docwire.ExitFailed {

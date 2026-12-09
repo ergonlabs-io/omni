@@ -6,7 +6,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/ergonlabs-io/omni/internal/checkpoint"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
@@ -189,5 +192,59 @@ func TestPagesCarryTheDrawnChecksResultsForTheirBytes(t *testing.T) {
 	// Only PDFs are looked up.
 	if got := asked("seen.docx"); got != nil {
 		t.Fatalf("results for a document that isn't a PDF: %+v", got)
+	}
+}
+
+// A session's store says where its documents came from, so that a turn's diff of the
+// person's own files needn't taint while a download still does. This is the daemon's
+// own wiring, which a store made by hand in a test wouldn't show.
+func TestASessionsStoreSaysWhereItsDocumentsCameFrom(t *testing.T) {
+	root, work := t.TempDir(), t.TempDir()
+	work, _ = filepath.EvalSymlinks(work)
+	n := &Native{Root: root, Documents: &drawing{}}
+	meta := event.SessionMeta{ID: "ses_origins", Folders: []event.Folder{{Path: work, Access: event.AccessRW}}}
+	own, attachment := filepath.Join(work, "report.docx"), filepath.Join(work, "attachment.xlsx")
+	for _, p := range []string{own, attachment} {
+		if err := os.WriteFile(p, []byte("v1"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	name, value := "com.apple.quarantine", "0083;6729a1b0;Mail;"
+	if runtime.GOOS == "linux" {
+		name, value = "user.xdg.origin.url", "https://example.com/attachment.xlsx"
+	}
+	if err := unix.Setxattr(attachment, name, []byte(value), 0); err != nil {
+		t.Skipf("this file system keeps no %s: %v", name, err)
+	}
+	store, err := n.openCheckpoints(meta, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	turn := event.TurnID("turn_1")
+	if err := store.Before(ctx, turn, "call_1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{own, attachment} {
+		if err := os.WriteFile(p, []byte("v2"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.After(ctx, turn, "call_1"); err != nil {
+		t.Fatal(err)
+	}
+	r, err := store.TurnReview(ctx, turn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Known {
+		t.Fatal("the session's store can't say where its documents came from")
+	}
+	marked := map[string]bool{}
+	for _, o := range r.Before {
+		marked[o.Path] = o.Downloaded
+	}
+	if marked["report.docx"] || !marked["attachment.xlsx"] {
+		t.Fatalf("marks: %v", marked)
 	}
 }

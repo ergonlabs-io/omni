@@ -9,6 +9,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/checkpoint"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/docs"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/project"
@@ -43,6 +44,9 @@ func (n *Native) openCheckpoints(meta event.SessionMeta, sb tools.Sandbox) (*che
 	}); ok {
 		opts.DocumentDiff = differ.Diff
 	}
+	// Every session's store says where its documents came from, so that a turn's diff
+	// of the person's own files doesn't taint: see docs.TurnChanges.
+	opts.Downloaded = docs.DownloadedFile
 	if n.Retention != nil {
 		opts.Retention.MaxAge = n.Retention()
 	}
@@ -117,4 +121,19 @@ func (n *Native) Revert(ctx context.Context, s api.NativeSession, o checkpoint.R
 	}
 	o.Check = sb.CheckWrite
 	return store.Revert(ctx, o)
+}
+
+// turnChanges is a store's turn review in the document service's terms.
+func turnChanges(store *checkpoint.Store) func(context.Context, event.TurnID) (docs.TurnChanges, error) {
+	ends := func(origins []checkpoint.DocOrigin) []docs.DocEnd {
+		out := make([]docs.DocEnd, len(origins))
+		for i, o := range origins {
+			out[i] = docs.DocEnd{Path: o.Path, Changed: time.Unix(0, o.ChangedNs), Downloaded: o.Downloaded}
+		}
+		return out
+	}
+	return func(ctx context.Context, turn event.TurnID) (docs.TurnChanges, error) {
+		r, err := store.TurnReview(ctx, turn)
+		return docs.TurnChanges{Changes: r.Changes, Before: ends(r.Before), After: ends(r.After), Known: r.Known}, err
+	}
 }

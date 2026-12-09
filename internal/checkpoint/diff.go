@@ -27,14 +27,40 @@ const (
 // TurnDiff is what a turn's tool calls changed, from before the first to after the
 // last. What something else changed between them isn't the turn's, and isn't in it.
 func (s *Store) TurnDiff(ctx context.Context, turn event.TurnID) ([]event.FileChange, error) {
+	r, err := s.TurnReview(ctx, turn)
+	return r.Changes, err
+}
+
+// TurnReview is a turn's diff with what the walks saw of the Office files at its two
+// ends, which the store's copies don't keep. Known says both ends' states list them.
+type TurnReview struct {
+	Changes       []event.FileChange
+	Before, After []DocOrigin
+	Known         bool
+}
+
+// TurnReview is TurnDiff with the origins of the documents in it, read in one go so
+// they are of the same two states.
+func (s *Store) TurnReview(ctx context.Context, turn event.TurnID) (TurnReview, error) {
 	unlock, err := s.lock(ctx)
 	if err != nil {
-		return nil, err
+		return TurnReview{}, err
 	}
 	defer unlock()
 	if err := s.load(); err != nil {
-		return nil, err
+		return TurnReview{}, err
 	}
+	changes, first, last, err := s.turnDiff(ctx, turn)
+	if err != nil || first < 0 {
+		return TurnReview{Changes: changes, Known: true}, err
+	}
+	before, after := s.records[first-1], s.records[last]
+	return TurnReview{Changes: changes, Before: before.Docs, After: after.Docs, Known: before.DocsKnown && after.DocsKnown}, nil
+}
+
+// turnDiff is TurnDiff under the store's lock, with the indexes of the turn's first
+// and last call states. first is -1 for a turn that changed nothing.
+func (s *Store) turnDiff(ctx context.Context, turn event.TurnID) ([]event.FileChange, int, int, error) {
 	first, last, paths := -1, -1, map[string]bool{}
 	for i, r := range s.records {
 		if r.Kind != KindCall || r.Turn != turn {
@@ -45,19 +71,19 @@ func (s *Store) TurnDiff(ctx context.Context, turn event.TurnID) ([]event.FileCh
 		}
 		last = i
 		if err := s.diffTrees(s.records[i-1].tree, r.tree, "", func(c change) { paths[c.path] = true }); err != nil {
-			return nil, err
+			return nil, -1, -1, err
 		}
 	}
 	if first < 0 {
-		return nil, nil
+		return nil, -1, -1, nil
 	}
 	before, err := s.flatten(s.records[first-1].tree)
 	if err != nil {
-		return nil, err
+		return nil, -1, -1, err
 	}
 	after, err := s.flatten(s.records[last].tree)
 	if err != nil {
-		return nil, err
+		return nil, -1, -1, err
 	}
 	var changes []event.FileChange
 	budget := maxDiffBytes
@@ -71,11 +97,11 @@ func (s *Store) TurnDiff(ctx context.Context, turn event.TurnID) ([]event.FileCh
 		}
 		c, err := s.fileChange(ctx, rel, old, new, &budget)
 		if err != nil {
-			return nil, err
+			return nil, -1, -1, err
 		}
 		changes = append(changes, c)
 	}
-	return changes, nil
+	return changes, first, last, nil
 }
 
 // fileAt is what a tree holds at a path, if that's a file or a link.
@@ -239,6 +265,11 @@ func lineHunks(a, b []string) []hunk {
 		hunks = append(hunks, h)
 	}
 	return slices.Clip(hunks)
+}
+
+// docPath is a file omni doc reads as a document, whose origin a state records.
+func docPath(path string) bool {
+	return officePath(path) || strings.EqualFold(filepath.Ext(path), ".pdf")
 }
 
 func officePath(path string) bool {

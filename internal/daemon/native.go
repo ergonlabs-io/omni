@@ -709,7 +709,7 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 		}
 	}
 	if svc, ok := cfg.Documents.(*docs.Service); ok && cfg.Checkpoints != nil {
-		svc.TurnDiff = cfg.Checkpoints.TurnDiff
+		svc.TurnDiff = turnChanges(cfg.Checkpoints)
 	}
 	session, err := loop.New(cfg)
 	if err != nil {

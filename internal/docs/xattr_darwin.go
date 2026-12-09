@@ -24,6 +24,19 @@ func hasXattr(path, name string) (bool, error) {
 	return false, err
 }
 
+// hasXattrFile is hasXattr on a file already open, so that what is asked about is
+// the file that was read, whatever its name leads to now.
+func hasXattrFile(f *os.File, name string) (bool, error) {
+	_, err := unix.Fgetxattr(int(f.Fd()), name, nil)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, unix.ENOATTR), errors.Is(err, unix.ENOTSUP), errors.Is(err, unix.EOPNOTSUPP):
+		return false, nil
+	}
+	return false, err
+}
+
 // changed is when a file was last written or had its metadata changed, which
 // is later than its modification time when a tool set that back, as curl -R
 // and archive tools do.
