@@ -365,7 +365,7 @@ func (b *bridgeLaunch) guard(ctx context.Context, host *api.Host, binPath string
 		return nil, fmt.Errorf("omni's taint gate can't be used: %w", err)
 	}
 	g := &guarded{server: srv}
-	launch, err := b.agent.Gate(profile.GateSpec{URL: srv.URL(), Origin: srv.Origin(), Self: self, Args: agentArgs, Own: b.safe})
+	launch, err := b.agent.Gate(profile.GateSpec{URL: srv.URL(), Origin: srv.Origin(), Self: self, Args: agentArgs, Env: env, Own: b.safe})
 	if err != nil {
 		g.close()
 		return nil, err

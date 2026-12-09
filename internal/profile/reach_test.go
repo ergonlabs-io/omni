@@ -383,6 +383,10 @@ func TestClaudesSandboxHolesAreSaid(t *testing.T) {
 		{"a status line", "user", `{"statusLine":{"type":"command","command":"~/bin/status"}}`, "status line"},
 		{"a credential helper", "local", `{"apiKeyHelper":"./key.sh"}`, "apiKeyHelper"},
 		{"a relative path from where it runs", "project", `{"permissions":{"allow":["Read(../.omni/identity/**)"]}}`, "identity"},
+		{"loopback in allowedDomains", "project", `{"sandbox":{"network":{"allowedDomains":["github.com","127.0.0.1"]}}}`, "127.0.0.1"},
+		{"localhost with a port", "local", `{"sandbox":{"network":{"allowedDomains":["localhost:8080"]}}}`, "localhost:8080"},
+		{"IPv6 loopback", "user", `{"sandbox":{"network":{"allowedDomains":["[::1]:443"]}}}`, "::1"},
+		{"other domains", "project", `{"sandbox":{"network":{"allowedDomains":["github.com","*.npmjs.org"]}}}`, ""},
 		{"nothing near it", "project", `{"sandbox":{"filesystem":{"allowWrite":["/opt/build"]}},"permissions":{"allow":["Edit(//opt/**)","Bash(ls)"]}}`, ""},
 	}
 	for _, c := range cases {
@@ -1232,5 +1236,22 @@ func TestClaudesPluginDirsAreSaid(t *testing.T) {
 	l, _ := claudeLimits(t, Reach{Env: map[string]string{"CLAUDE_CODE_PLUGIN_DIRS": "/w/p"}, Deny: []string{"/h/.omni/run"}})
 	if len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], "[env] CLAUDE_CODE_PLUGIN_DIRS") {
 		t.Errorf("in [env]: reachable %q", l.Reachable)
+	}
+}
+
+// Every spelling of this machine in sandbox.network.allowedDomains is a hole: the
+// sandbox's proxy would let commands through to omni's gate and model proxy.
+func TestClaudeDomainIsLoopback(t *testing.T) {
+	for d, want := range map[string]bool{
+		"127.0.0.1": true, "127.0.0.1:4242": true, "127.8.9.10": true, "localhost": true, "LOCALHOST:80": true,
+		"localhost.": true, "x.localhost": true, "*.localhost": true, "::1": true, "[::1]": true, "[::1]:443": true,
+		"::ffff:127.0.0.1": true, "0.0.0.0": true, "::": true, "127.1": true, "2130706433": true, "0x7f000001": true,
+		"*": true, "*:443": true, "*.0.0.1": true,
+		"github.com": false, "*.npmjs.org": false, "api.anthropic.com:443": false, "10.0.0.1": false, "": false,
+		"localhost.example.com": false, "0xfeed.io": false,
+	} {
+		if got := claudeDomainIsLoopback(d); got != want {
+			t.Errorf("%q: %v", d, got)
+		}
 	}
 }

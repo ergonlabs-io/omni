@@ -43,7 +43,7 @@ func TestNudgeIsAskedOnlyByAPersonsOwnWords(t *testing.T) {
 }
 
 func TestPlanIdleHasNothingToDoWithoutAWriter(t *testing.T) {
-	if d := planIdle(nil, profile.Lookup("claude"), nil, nudgeFromSession); d != nil {
+	if d := planIdle(nil, profile.Lookup("claude"), nil, nil, nudgeFromSession); d != nil {
 		t.Fatal("idle delivery without a session to tell")
 	}
 	var d *idleDelivery
@@ -54,14 +54,16 @@ func TestPlanIdleHasNothingToDoWithoutAWriter(t *testing.T) {
 }
 
 func TestPlanIdleAddsNoHooksUnlessAskedAndNotifiesAnyway(t *testing.T) {
-	d := planIdle(&api.Host{}, profile.Lookup("claude"), nil, "")
+	d := planIdle(&api.Host{}, profile.Lookup("claude"), nil, nil, "")
 	if d == nil || d.enabled || d.hooks != nil || len(d.flags()) != 0 || d.middleware() != nil || d.input() != nil {
 		t.Fatalf("%+v", d)
 	}
 }
 
 func TestPlanIdleCarriesTheHooksForClaudeOnly(t *testing.T) {
-	d := planIdle(&api.Host{}, profile.Lookup("claude"), nil, nudgeFromSession)
+	// A config directory of the test's own, so the person's settings aren't read.
+	env := []string{"CLAUDE_CONFIG_DIR=" + t.TempDir()}
+	d := planIdle(&api.Host{}, profile.Lookup("claude"), nil, env, nudgeFromSession)
 	defer d.close()
 	if !d.enabled || d.unavailable != "" || d.hooks == nil {
 		t.Skipf("claude's hooks are refused on this machine: %q", d.unavailable)
@@ -73,7 +75,7 @@ func TestPlanIdleCarriesTheHooksForClaudeOnly(t *testing.T) {
 		t.Fatal("the proxy and the terminal are not watched")
 	}
 
-	x := planIdle(&api.Host{}, profile.Lookup("codex"), nil, nudgeFromProject)
+	x := planIdle(&api.Host{}, profile.Lookup("codex"), nil, nil, nudgeFromProject)
 	defer x.close()
 	if x.unavailable == "" || x.hooks != nil || len(x.flags()) != 0 {
 		t.Fatalf("codex was given hooks: %+v", x)
@@ -81,10 +83,18 @@ func TestPlanIdleCarriesTheHooksForClaudeOnly(t *testing.T) {
 }
 
 func TestPlanIdleRefusedHooksLeaveOnlyTheNotice(t *testing.T) {
-	d := planIdle(&api.Host{}, profile.Lookup("claude"), []string{"--bare"}, nudgeFromSession)
-	defer d.close()
-	if d.unavailable == "" || d.hooks != nil || len(d.flags()) != 0 {
-		t.Fatalf("%+v", d)
+	for _, c := range []struct{ args, env []string }{
+		{[]string{"--bare"}, nil},
+		{[]string{"--safe-mode"}, nil},
+		{nil, []string{"CLAUDE_CODE_SAFE_MODE=1"}},
+		{nil, []string{"CLAUDE_CODE_SIMPLE=true"}},
+	} {
+		d := planIdle(&api.Host{}, profile.Lookup("claude"), c.args, append(c.env, "CLAUDE_CONFIG_DIR="+t.TempDir()), nudgeFromSession)
+		refused := d.unavailable != "" && d.hooks == nil && len(d.flags()) == 0
+		d.close()
+		if !refused {
+			t.Fatalf("%q %q: %+v", c.args, c.env, d)
+		}
 	}
 }
 

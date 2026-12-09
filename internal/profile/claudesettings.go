@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/netip"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -589,6 +590,12 @@ func claudeSandboxHoles(r Reach) string {
 		}
 		base := filepath.Dir(path)
 		sb := o.obj("sandbox")
+		for _, d := range sb.obj("network").strs("allowedDomains") {
+			if claudeDomainIsLoopback(d) {
+				holes = append(holes, fmt.Sprintf("%s lets its commands reach %s, where omni's gate and model proxy listen", path, d))
+				break
+			}
+		}
 		paths := slices.Concat(sb.obj("filesystem").strs("allowRead"), sb.obj("filesystem").strs("allowWrite"), sb.obj("network").strs("allowUnixSockets"))
 		for _, rule := range o.obj("permissions").strs("allow") {
 			for _, tool := range []string{"Read(", "Edit("} {
@@ -645,6 +652,37 @@ func claudeSandboxHoles(r Reach) string {
 	}
 	holes = append(holes, hookedDefinitions(r)...)
 	return strings.Join(holes, "; ")
+}
+
+// claudeDomainIsLoopback says an entry of sandbox.network.allowedDomains may let the
+// sandbox's proxy through to this machine: localhost or a name under it, a loopback or
+// unspecified address in any spelling, with or without a port, a wildcard that could
+// match one, or a numeric host omni can't read as an address. Lists merge across
+// settings files, so omni's own settings can't take such an entry back out.
+func claudeDomainIsLoopback(d string) bool {
+	host := strings.ToLower(strings.TrimSpace(d))
+	if h, ok := strings.CutPrefix(host, "["); ok {
+		host, _, _ = strings.Cut(h, "]")
+	} else if strings.Count(host, ":") == 1 {
+		host, _, _ = strings.Cut(host, ":")
+	}
+	host = strings.TrimSuffix(host, ".")
+	for strings.HasPrefix(host, "*.") {
+		host = host[2:]
+	}
+	if host == "" || host == "*" {
+		return host == "*"
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		ip = ip.Unmap()
+		return ip.IsLoopback() || ip.IsUnspecified()
+	}
+	// 127.1, 2130706433 and 0x7f000001 all reach 127.0.0.1 through the C resolver, and
+	// a wildcard such as *.0.0.1 may match it.
+	return host[0] >= '0' && host[0] <= '9' && strings.Trim(host, "0123456789abcdefx.") == ""
 }
 
 func fileExists(path string) bool {

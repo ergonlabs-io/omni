@@ -55,9 +55,11 @@ func TestClaudeIdleRefusesWhatWouldHideTheHooks(t *testing.T) {
 	dir := noManaged(t)
 	spec := IdleSpec{Self: "/omni", URL: "http://127.0.0.1:4000/idle/abc"}
 	for name, args := range map[string][]string{
-		"bare":     {"--bare"},
-		"settings": {"--settings", "x.json"},
-		"joined":   {"--settings=x.json"},
+		"bare":      {"--bare"},
+		"safe mode": {"--safe-mode"},
+		"managed":   {"--managed-settings=x.json"},
+		"settings":  {"--settings", "x.json"},
+		"joined":    {"--settings=x.json"},
 	} {
 		s := spec
 		s.Args = args
@@ -65,6 +67,15 @@ func TestClaudeIdleRefusesWhatWouldHideTheHooks(t *testing.T) {
 		var r *Refused
 		if !errors.As(err, &r) || r.What != refusedIdle {
 			t.Fatalf("%s: err = %v", name, err)
+		}
+	}
+	for _, env := range []string{"CLAUDE_CODE_SAFE_MODE=1", "CLAUDE_CODE_SIMPLE=1"} {
+		s := spec
+		s.Env = []string{env}
+		_, err := claudeIdle(s)
+		var r *Refused
+		if !errors.As(err, &r) || r.What != refusedIdle || !strings.Contains(r.Why, "idle hooks") {
+			t.Fatalf("%s: err = %v", env, err)
 		}
 	}
 	if _, err := claudeIdle(IdleSpec{Self: "/omni", URL: "http://example.com/x"}); err == nil {

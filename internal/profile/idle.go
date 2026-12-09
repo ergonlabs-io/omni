@@ -13,6 +13,8 @@ type IdleSpec struct {
 	URL string
 	// Args are what the person typed for the agent, verbatim.
 	Args []string
+	// Env is the environment the agent starts with.
+	Env []string
 }
 
 // IdleLaunch is how one launch reports its turns.
@@ -34,14 +36,13 @@ const idleHookTimeout = 5
 // only reports: it prints nothing, so it never decides anything for the agent, and
 // without onFailure it can't block a tool if omni is gone.
 //
-// What it can't add, it refuses, as the gate does: managed settings that turn hooks
-// off, --bare, which skips hooks, and a --settings of the person's own, which would
-// replace omni's. The owner is still notified of waiting messages.
+// What it can't add, it refuses, as the gate does (claudeHooksBlocked). The owner is
+// still notified of waiting messages.
 func claudeIdle(spec IdleSpec) (IdleLaunch, error) {
 	if spec.Self == "" || !strings.HasPrefix(spec.URL, "http://127.0.0.1:") {
 		return IdleLaunch{}, idleRefused("omni can't tell where to send the agent's hook events")
 	}
-	if why := claudeHooksBlocked(spec.Args, "the idle hooks"); why != "" {
+	if why := claudeHooksBlocked(spec.Args, spec.Env, "the idle hooks"); why != "" {
 		return IdleLaunch{}, idleRefused(why)
 	}
 	command := shellQuote(spec.Self) + " idle-hook " + shellQuote(spec.URL)

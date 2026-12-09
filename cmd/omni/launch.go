@@ -227,7 +227,9 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	// reminds the agent as well if a person opted in.
 	var idle *idleDelivery
 	if h == nil {
-		idle = planIdle(taint.host.Load(), p, inv.AgentArgs, nudgeBy)
+		// The agent's environment before omni's steering vars, which aren't known yet
+		// and set nothing that turns hooks off.
+		idle = planIdle(taint.host.Load(), p, inv.AgentArgs, childEnv(os.Environ(), eff.Env.V, nil), nudgeBy)
 		defer idle.close()
 	}
 

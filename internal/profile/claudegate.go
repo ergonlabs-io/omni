@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -37,11 +38,12 @@ const claudeVersionTimeout = 30 * time.Second
 // reaches the gate while what the agent's commands run still can't: they stay behind
 // the sandbox, which omni keeps from loopback.
 //
-// What it can't override, it refuses: managed settings that turn hooks off, --bare,
-// which skips hooks, a --settings of the person's own, which would replace omni's,
-// and a Claude Code too old to block on a failed hook (see claudeVersionAllowsGate).
+// What it can't override, it refuses: whatever claudeHooksBlocked finds would keep
+// hooks from running (--bare, --safe-mode, the variables that do the same, a
+// --settings of the person's own, managed settings that turn hooks off), and a Claude
+// Code too old to block on a failed hook (see claudeVersionAllowsGate).
 func claudeGate(spec GateSpec) (GateLaunch, error) {
-	if why := claudeHooksBlocked(spec.Args, "the gate"); why != "" {
+	if why := claudeHooksBlocked(spec.Args, spec.Env, "the gate"); why != "" {
 		return GateLaunch{}, refuse("%s", why)
 	}
 	if spec.Self == "" {
@@ -122,17 +124,106 @@ func clipLine(s string) string {
 }
 
 // claudeHooksBlocked says what keeps command hooks omni adds with --settings from
-// running, or "" for nothing: --bare, which skips hooks, a --settings of the person's
-// own, which would replace omni's, and managed settings (claudeManagedAllows). hooks
-// names omni's hooks to the person.
-func claudeHooksBlocked(args []string, hooks string) string {
-	if slices.Contains(args, "--bare") {
-		return "--bare starts Claude Code without hooks, so " + hooks + " wouldn't run"
+// running, or "" for nothing. env is the environment the agent starts with, and hooks
+// names omni's hooks to the person. It refuses:
+//
+//   - --bare and --safe-mode, which start Claude Code without hooks;
+//   - a --settings of the person's own, which would replace omni's;
+//   - --managed-settings, which Claude Code reads as an administrator's policy, and a
+//     policy can allow only its own hooks or none;
+//   - CLAUDE_CODE_SIMPLE and CLAUDE_CODE_SAFE_MODE turned on in env, or in the env block
+//     of the user's or managed settings, which do what --bare and --safe-mode do
+//     (claudeHooksOffEnv);
+//   - managed settings that turn hooks off (claudeManagedAllows).
+//
+// The variables are refused rather than taken out of the agent's environment: whoever
+// set one meant Claude Code to start without hooks, and is told why it won't.
+func claudeHooksBlocked(args, env []string, hooks string) string {
+	for _, f := range []struct{ flag, what string }{
+		{"--bare", "--bare starts Claude Code without hooks"},
+		{"--safe-mode", "--safe-mode starts Claude Code without hooks or any of your other customizations"},
+	} {
+		if slices.ContainsFunc(args, func(a string) bool { return a == f.flag || strings.HasPrefix(a, f.flag+"=") }) {
+			return f.what + ", so " + hooks + " wouldn't run"
+		}
 	}
 	if slices.ContainsFunc(args, func(a string) bool { return a == "--settings" || strings.HasPrefix(a, "--settings=") }) {
 		return "your --settings would replace omni's, which hold " + hooks + ". Put what you need in a settings file instead"
 	}
+	if slices.ContainsFunc(args, func(a string) bool { return a == "--managed-settings" || strings.HasPrefix(a, "--managed-settings=") }) {
+		return "your --managed-settings would count as an administrator's policy, which can turn off " + hooks + ". Leave it out"
+	}
+	vars := envMap(env)
+	for _, name := range claudeHooksOffEnv {
+		if v, ok := lookupFold(vars, name); ok && claudeEnvOn(v) {
+			return fmt.Sprintf("%s=%s is set in the environment omni starts Claude Code with, which turns its hooks off, so %s wouldn't run. "+
+				"Unset it, in your shell or in omni's [env]", name, v, hooks)
+		}
+	}
+	files := claudeManagedFiles()
+	if dir := claudeUserDir(vars); dir != "" {
+		files = append(files, filepath.Join(dir, "settings.json"), filepath.Join(dir, "settings.local.json"))
+	}
+	for _, file := range files {
+		o, there, err := readJSONObject(file, maxSettingsFile)
+		if !there {
+			continue
+		}
+		if err != nil {
+			return fmt.Sprintf("omni couldn't read %s (%v), so it can't tell whether it turns off %s", file, err, hooks)
+		}
+		for k, raw := range o.obj("env") {
+			if !slices.ContainsFunc(claudeHooksOffEnv, func(n string) bool { return strings.EqualFold(n, k) }) {
+				continue
+			}
+			var v any
+			_ = json.Unmarshal(raw, &v)
+			if s := fmt.Sprint(v); v != nil && claudeEnvOn(s) {
+				return fmt.Sprintf("%s sets %s in its env, which turns Claude Code's hooks off, so %s wouldn't run. Take it out", file, k, hooks)
+			}
+		}
+	}
 	return claudeManagedAllows()
+}
+
+// claudeHooksOffEnv are the variables that start Claude Code without hooks:
+// CLAUDE_CODE_SIMPLE is what --bare sets, and CLAUDE_CODE_SAFE_MODE what --safe-mode
+// sets. Claude Code 2.1.318 keeps a project's own settings files from setting either,
+// so only the user's and managed settings are read for them.
+var claudeHooksOffEnv = []string{"CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"}
+
+// claudeEnvOn says a variable's value may turn it on. Claude Code turns it on for 1,
+// true, yes and on; anything but an empty or plainly off value counts here, so a
+// spelling it reads later isn't missed.
+func claudeEnvOn(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "0", "false", "no", "off":
+		return false
+	}
+	return true
+}
+
+// envMap is an environment as os/exec would pass it: the last of two same names wins.
+func envMap(env []string) map[string]string {
+	m := make(map[string]string, len(env))
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok && k != "" {
+			m[k] = v
+		}
+	}
+	return m
+}
+
+// lookupFold finds name in vars by any case, as Claude Code does on Windows. Where
+// two spellings are set, one that turns it on is what's found.
+func lookupFold(vars map[string]string, name string) (string, bool) {
+	val, found := "", false
+	for k, v := range vars {
+		if strings.EqualFold(k, name) && (!found || claudeEnvOn(v)) {
+			val, found = v, true
+		}
+	}
+	return val, found
 }
 
 // claudeManagedAllows reads Claude Code's managed settings and says what in them keeps

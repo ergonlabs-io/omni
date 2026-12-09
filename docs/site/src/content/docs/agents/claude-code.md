@@ -155,7 +155,10 @@ can therefore open a way round the sandbox:
   `sandbox.filesystem.allowRead` or `allowWrite`,
   `sandbox.network.allowUnixSockets`, or a `Read(...)` or `Edit(...)` allow
   rule. omni reads the path relative to the settings file and to where the
-  session runs, and follows links.
+  session runs, and follows links;
+- this machine in `sandbox.network.allowedDomains`: `localhost`, `127.0.0.1`,
+  `::1` or any other loopback spelling, with or without a port, or a wildcard
+  that could match one. omni's gate and model proxy listen there.
 
 omni reads those files by exact key, as Claude Code does. A file it can't
 read, one that isn't valid JSON or a pipe in a file's place, is reported too.

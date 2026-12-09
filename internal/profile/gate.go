@@ -17,6 +17,8 @@ type GateSpec struct {
 	Self string
 	// Args are what the person typed for the agent, verbatim.
 	Args []string
+	// Env is the environment the agent starts with.
+	Env []string
 	// Own are omni's other flags for this launch, which a preflight runs with so it
 	// sees the agent as it will start.
 	Own []string

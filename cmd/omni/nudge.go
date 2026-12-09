@@ -55,8 +55,9 @@ type idleDelivery struct {
 }
 
 // planIdle sets up idle delivery for a session this process writes, or returns nil
-// when it has no writer to tell the owner through. asked is nudgeAsked.
-func planIdle(host *api.Host, p *profile.Profile, agentArgs []string, asked string) *idleDelivery {
+// when it has no writer to tell the owner through. env is the agent's environment, and
+// asked is nudgeAsked.
+func planIdle(host *api.Host, p *profile.Profile, agentArgs, env []string, asked string) *idleDelivery {
 	if host == nil {
 		return nil
 	}
@@ -72,7 +73,7 @@ func planIdle(host *api.Host, p *profile.Profile, agentArgs []string, asked stri
 		d.unavailable = "omni can't find its own executable: " + err.Error()
 	} else if d.hooks, err = nudge.ListenHooks(d.mon); err != nil {
 		d.unavailable = "omni couldn't listen for the agent's hooks: " + err.Error()
-	} else if launch, err := p.Idle(profile.IdleSpec{Self: self, URL: d.hooks.URL(), Args: agentArgs}); err != nil {
+	} else if launch, err := p.Idle(profile.IdleSpec{Self: self, URL: d.hooks.URL(), Args: agentArgs, Env: env}); err != nil {
 		d.unavailable = err.Error()
 		d.closeHooks()
 	} else {

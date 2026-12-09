@@ -225,9 +225,20 @@ func TestClaudeWithTheBridgeIsGated(t *testing.T) {
 func TestAClaudeLaunchThatCantBeGatedDoesntStart(t *testing.T) {
 	for _, args := range [][]string{
 		{"--bare"},
+		{"--safe-mode"},
 		{"--settings", `{"disableAllHooks":true}`},
+		{"--managed-settings", `{"disableAllHooks":true}`},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) { refusedLaunch(t, "claude", args) })
+	}
+	// The variables that do what --bare and --safe-mode do, from the shell, are refused
+	// by name rather than let the agent start without the gate's hook.
+	for _, v := range []string{"CLAUDE_CODE_SAFE_MODE", "CLAUDE_CODE_SIMPLE"} {
+		t.Run(v, func(t *testing.T) {
+			if stderr := refusedLaunch(t, "claude", nil, v+"=1"); !strings.Contains(stderr, v) {
+				t.Fatalf("%s", stderr)
+			}
+		})
 	}
 	// A Claude Code that lets a tool run when its hook fails can't hold the gate, and
 	// one that doesn't say its version can't be shown to.
@@ -239,9 +250,10 @@ func TestAClaudeLaunchThatCantBeGatedDoesntStart(t *testing.T) {
 	}
 }
 
-// refusedLaunch runs omni with the bridge on and what a person typed, and checks it
-// stops before the agent starts, and says why.
-func refusedLaunch(t *testing.T, agent string, args []string) {
+// refusedLaunch runs omni with the bridge on and what a person typed, with env added to
+// its environment, and checks it stops before the agent starts, and says why, which it
+// returns.
+func refusedLaunch(t *testing.T, agent string, args []string, env ...string) string {
 	t.Helper()
 	home := socketHome(t)
 	dir, userHome := agentHome(t, home)
@@ -252,6 +264,7 @@ func refusedLaunch(t *testing.T, agent string, args []string) {
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	cmd.Env = append(os.Environ(), config.HomeEnvVar+"="+home, "WRAPPED_DIR="+dir, "HOME="+userHome, "FAKE_AGENT_BIN="+os.Args[0], leashEnv(t), openGateEnv+"=1")
+	cmd.Env = append(cmd.Env, env...)
 	done := make(chan error, 1)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -273,4 +286,5 @@ func refusedLaunch(t *testing.T, agent string, args []string) {
 	if !strings.Contains(stderr.String(), "taint gate can't be used") {
 		t.Fatalf("%s", stderr.String())
 	}
+	return stderr.String()
 }

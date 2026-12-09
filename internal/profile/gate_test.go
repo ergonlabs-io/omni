@@ -138,14 +138,67 @@ func TestClaudeGateRefusesWhatWouldSwitchItOff(t *testing.T) {
 	noManaged(t)
 	for _, args := range [][]string{
 		{"--bare"},
+		{"--safe-mode"},
+		{"--safe-mode=true"},
 		{"--settings", `{"disableAllHooks":true}`},
 		{`--settings={"disableAllHooks":true}`},
+		{"--managed-settings", `{"allowManagedHooksOnly":true}`},
+		{`--managed-settings={"disableAllHooks":true}`},
 	} {
 		_, err := claudeGate(gateSpec(args...))
 		var refused *Refused
 		if !errors.As(err, &refused) || refused.What != refusedGate {
 			t.Errorf("%q: %v", args, err)
 		}
+	}
+}
+
+// CLAUDE_CODE_SIMPLE and CLAUDE_CODE_SAFE_MODE do what --bare and --safe-mode do, from
+// the environment the agent starts with or from the env block of the user's or managed
+// settings. Turned on, they refuse the gate, by name; turned off, they don't.
+func TestClaudeGateRefusesTheVariablesThatSwitchHooksOff(t *testing.T) {
+	managed := noManaged(t)
+	user := t.TempDir()
+	gate := func(env ...string) error {
+		spec := gateSpec()
+		spec.Env = append(env, "CLAUDE_CONFIG_DIR="+user)
+		_, err := claudeGate(spec)
+		return err
+	}
+	for _, env := range [][]string{
+		{"CLAUDE_CODE_SAFE_MODE=1"},
+		{"CLAUDE_CODE_SIMPLE=1"},
+		{"CLAUDE_CODE_SIMPLE=true"},
+		{"CLAUDE_CODE_SIMPLE=0", "CLAUDE_CODE_SIMPLE=yes"},
+		{"claude_code_safe_mode=on"},
+	} {
+		err := gate(env...)
+		var refused *Refused
+		if !errors.As(err, &refused) || refused.What != refusedGate || !strings.Contains(strings.ToUpper(refused.Why), "CLAUDE_CODE_S") {
+			t.Errorf("%q: %v", env, err)
+		}
+	}
+	for _, env := range [][]string{nil, {"CLAUDE_CODE_SIMPLE=0"}, {"CLAUDE_CODE_SAFE_MODE="}, {"CLAUDE_CODE_SIMPLE=1", "CLAUDE_CODE_SIMPLE=false"}} {
+		if err := gate(env...); err != nil {
+			t.Errorf("%q: %v", env, err)
+		}
+	}
+	for _, file := range []string{filepath.Join(user, "settings.json"), filepath.Join(user, "settings.local.json"), filepath.Join(managed, "managed-settings.json")} {
+		for body, ok := range map[string]bool{
+			`{"env":{"CLAUDE_CODE_SAFE_MODE":"1"}}`: false,
+			`{"env":{"CLAUDE_CODE_SIMPLE":true}}`:   false,
+			`{"env":{"CLAUDE_CODE_SIMPLE":"0"}}`:    true,
+			`{"env":{"OTHER":"1"}}`:                 true,
+		} {
+			if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			err := gate()
+			if ok != (err == nil) || !ok && !strings.Contains(err.Error(), file) {
+				t.Errorf("%s %s: %v", file, body, err)
+			}
+		}
+		os.Remove(file)
 	}
 }
 

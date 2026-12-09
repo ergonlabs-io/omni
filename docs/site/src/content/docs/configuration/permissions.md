@@ -631,8 +631,12 @@ can't reach the gate.
 With the bridge on, omni refuses to start the agent with its permission checks
 skipped or with full access, and holds off interactive shells and web search for the
 whole session. omni refuses to start such a session, and says why, rather than start
-it without the gate: for the reasons above, and when you pass Claude Code `--bare` or a
-`--settings` of your own, when Claude Code's
+it without the gate: for the reasons above, and when you pass Claude Code `--bare`,
+`--safe-mode`, `--managed-settings` or a `--settings` of your own, when
+`CLAUDE_CODE_SIMPLE` or `CLAUDE_CODE_SAFE_MODE` is turned on in the environment
+Claude Code would start with (your shell or omni's `[env]`) or in the `env` of your
+own or managed Claude Code settings, as either does what `--bare` or `--safe-mode`
+does, when Claude Code's
 managed settings turn hooks off or allow only their own, when Claude Code is older
 than 2.1.296, which lets a tool run when its hook fails, when you pass Codex `-c` settings for `hooks` or `features.hooks`,
 `--disable hooks` or `--dangerously-bypass-hook-trust`, when Codex itself, asked
