@@ -83,7 +83,7 @@ func TestTurnsThatKeepComingDoNotKeepARunGoing(t *testing.T) {
 			case <-ctx.Done():
 				return
 			}
-			time.Sleep(40 * time.Millisecond)
+			time.Sleep(40 * time.Millisecond) // sleep: paces a stream of turns that never stops, to see the run cut it off
 		}
 	}()
 	var result DriveResult

@@ -1761,7 +1761,7 @@ func TestHashAnchoredModelReadsAnchors(t *testing.T) {
 
 func TestEditNeedsTheFileToHaveBeenRead(t *testing.T) {
 	b := newBench(t,
-		reply(call("c1", "edit", `{"path":"a","old_str":"x","new_str":"y"}`)),
+		reply(call("c1", "edit", `{"path":"a","old_str":"zz","new_str":"y"}`)),
 		reply(call("c2", "read", `{"path":"a"}`)),
 		reply(call("c3", "edit", `{"path":"a","old_str":"x","new_str":"y"}`)),
 		reply(text("ok")),
