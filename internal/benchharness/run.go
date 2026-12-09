@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -399,7 +400,13 @@ func installPayload(ctx context.Context, c RunConfig, s *Stage, arch string) err
 	if len(files) == 0 {
 		return nil
 	}
-	if err := mustExec(ctx, s, "mkdir", "-p", benchDir, "/usr/local/bin"); err != nil {
+	dirs := []string{benchDir, "/usr/local/bin"}
+	for _, f := range files {
+		if d := path.Dir(f.Dst); !slices.Contains(dirs, d) {
+			dirs = append(dirs, d) // such as the document engine's bundles folder
+		}
+	}
+	if err := mustExec(ctx, s, append([]string{"mkdir", "-p"}, dirs...)...); err != nil {
 		return err
 	}
 	for _, f := range files {
@@ -547,7 +554,7 @@ func verify(ctx context.Context, c RunConfig, image, workDir string) (float64, j
 	if err := c.Engine.Start(ctx, id); err != nil {
 		return 0, nil, err
 	}
-	s := &Stage{Engine: c.Engine, Container: id, Task: c.Task}
+	s := &Stage{Engine: c.Engine, Container: id, Scratch: c.Dir, Task: c.Task}
 	clear := append([]string{"rm", "-rf", testsDir, logsDir, solutionDir}, c.Harness.Residue()...)
 	if err := mustExec(ctx, s, clear...); err != nil {
 		return 0, nil, err

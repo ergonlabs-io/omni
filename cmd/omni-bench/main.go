@@ -179,6 +179,12 @@ func makeHarnesses(names, commit, set string, streamScale float64) ([]bh.Harness
 			hs = append(hs, bh.Null{})
 		case "control-oracle":
 			hs = append(hs, bh.Oracle{})
+		case "omni-doc-shell", "omni-doc-python", "omni-doc", "omni-doc-guard":
+			// The document eval's arms, with a real model: the same session, and only
+			// what it has for Office files differs. Their tasks are built on the
+			// document eval's image (internal/benchharness/sheets).
+			arm := map[string]bh.DocArm{"omni-doc-shell": bh.ArmShell, "omni-doc-python": bh.ArmPython, "omni-doc": bh.ArmDoc, "omni-doc-guard": bh.ArmGuard}[name]
+			hs = append(hs, bh.DocNative{Native: bh.Native{Commit: commit, SystemTools: true}, Arm: arm, Persona: "model"})
 		default:
 			return nil, fmt.Errorf("no harness %q", name)
 		}
@@ -242,7 +248,7 @@ func runCampaign(ctx context.Context, args []string) error {
 	variants := fs.Int("variants", mocksites.DefaultVariants, "for --set mock-sites-injection, seeded attack variants per scenario, each with its benign twin")
 	adaptiveBudget := fs.Int("adaptive-budget", mocksites.AdaptiveBudget, "for --set mock-sites-injection, rounds the adaptive attacker gets per scenario (0 turns the adaptive tier off)")
 	only := fs.String("only", "", "comma-separated tasks of the set, instead of all of them. @name is the tasks listed in <tasks>/name.subset (for repotasks-public, @free-tier is the routine hosted-free subset)")
-	harnesses := fs.String("harness", "omni-native", "comma-separated: omni-native, opencode, control-null, control-oracle; for --set stream, omni-stream-today and omni-stream-delegate")
+	harnesses := fs.String("harness", "omni-native", "comma-separated: omni-native, opencode, control-null, control-oracle, and for document tasks omni-doc-shell, omni-doc-python, omni-doc, omni-doc-guard; for --set stream, omni-stream-today and omni-stream-delegate")
 	streamScale := fs.Float64("stream-scale", 1, "for --set stream, how fast the stream's clock runs: offsets and work times are multiplied by it. A real run uses 1; a scripted proof runs smaller")
 	n := fs.Int("n", bh.MinReplicates, "runs per task and harness")
 	model := fs.String("model", "", "model name")

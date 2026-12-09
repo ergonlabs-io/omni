@@ -3,7 +3,9 @@ package benchharness
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -40,11 +42,13 @@ func (a DocArm) mode() string {
 	return ""
 }
 
-// pyHidden is where the verifier's Python libraries wait in arms that have none
-// for the agent. The tests need them, so they come back before the tests run.
+// pyDir holds the image's Python document libraries. In an arm that has none, they
+// wait on this machine while the session runs, as pyAside in the stage's scratch,
+// and come back before the tests, which need them. Renaming them inside the
+// container wasn't enough: a session that looked found them and used them.
 const (
-	pyDir    = "/opt/py"
-	pyHidden = "/opt/.py-verifier"
+	pyDir   = "/opt/py"
+	pyAside = "py.tar"
 	// engineDir holds the engine's archive and the Node runtime's, by their release
 	// names, which install-engine installs as a packaged omni's first start does.
 	engineDir  = benchDir + "/bundles"
@@ -59,7 +63,8 @@ type DocNative struct {
 	Persona string
 	// Engine is the document engine archive for the image's architecture. The Node
 	// runtime it runs on is the node-runtime archive beside it, as make
-	// document-engine leaves them.
+	// document-engine leaves them. Empty means the one make document-engine left in
+	// the repository's dist/ for the container's architecture.
 	EngineArchive string
 }
 
@@ -73,6 +78,9 @@ func (d DocNative) Payload(arch string, b *Binaries) ([]Payload, error) {
 		return nil, err
 	}
 	if d.Arm.Doc {
+		if d.EngineArchive == "" && b != nil && b.Repo != "" {
+			d.EngineArchive = filepath.Join(b.Repo, "dist", "document-engine", "document-engine-linux-"+arch+".tar.gz")
+		}
 		if d.EngineArchive == "" {
 			return nil, fmt.Errorf("benchharness: arm %s needs the document engine archive", d.Arm.Name)
 		}
@@ -105,7 +113,7 @@ func (d DocNative) Start(ctx context.Context, s *Stage) error {
 		return err
 	}
 	if !d.Arm.Python {
-		if err := mustExec(ctx, s, "mv", pyDir, pyHidden); err != nil {
+		if err := setAside(ctx, s); err != nil {
 			return err
 		}
 	}
@@ -146,11 +154,50 @@ func (d DocNative) Run(ctx context.Context, s *Stage) (AgentEnd, error) {
 // untouched input goes where the preservation check reads it.
 func (d DocNative) PrepareVerify(ctx context.Context, s *Stage) error {
 	if !d.Arm.Python {
-		if err := mustExec(ctx, s, "mv", pyHidden, pyDir); err != nil {
+		if err := bringBack(ctx, s); err != nil {
 			return err
 		}
 	}
 	return putOriginals(ctx, s)
+}
+
+// setAside copies the Python libraries out of the container and removes them there.
+func setAside(ctx context.Context, s *Stage) error {
+	rc, err := s.Engine.Archive(ctx, s.Container, pyDir)
+	if err != nil {
+		return err
+	}
+	f, err := os.Create(filepath.Join(s.Scratch, pyAside))
+	if err != nil {
+		rc.Close()
+		return err
+	}
+	_, err = io.Copy(f, rc)
+	if cerr := rc.Close(); err == nil {
+		err = cerr
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return fmt.Errorf("benchharness: setting the Python libraries aside: %w", err)
+	}
+	return mustExec(ctx, s, "rm", "-rf", pyDir)
+}
+
+// bringBack restores what setAside took, as it was, for the tests.
+func bringBack(ctx context.Context, s *Stage) error {
+	const in = "/tmp/" + pyAside
+	if err := s.Engine.CopyIn(ctx, s.Container, filepath.Join(s.Scratch, pyAside), in); err != nil {
+		return err
+	}
+	if err := mustExec(ctx, s, "tar", "-xf", in, "-C", path.Dir(pyDir)); err != nil {
+		return err
+	}
+	if err := mustExec(ctx, s, "rm", "-f", in); err != nil {
+		return err
+	}
+	return os.Remove(filepath.Join(s.Scratch, pyAside)) // hundreds of MB, no use once back
 }
 
 // Residue implements [Harness].
