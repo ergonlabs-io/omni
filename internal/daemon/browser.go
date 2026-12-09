@@ -67,15 +67,17 @@ func prepareBrowser(home string, headed func() bool) func(firstparty.Definition,
 		if err != nil {
 			return nil, err
 		}
-		keys, err := atRest(def.Level)
-		if err != nil {
-			return nil, err
-		}
+		// A launch refused for want of a keyring still empties what it should, so the
+		// refusal waits until after.
+		keys, noKey := atRest(def.Level)
 		own := ownKey(keys)
 		if def.KeepsSignIns() != nil || (own && cftStopped()) {
 			if err := os.RemoveAll(profile); err != nil {
 				return nil, fmt.Errorf("the browser's profile couldn't be emptied, so it won't start: %w", err)
 			}
+		}
+		if noKey != nil {
+			return nil, noKey
 		}
 		var chrome driver.Chrome
 		if own {
