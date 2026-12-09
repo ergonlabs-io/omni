@@ -1515,11 +1515,7 @@ func (c *call) askToCompact(l *live, id event.ItemID) (*writer, uint64, bool, er
 		return nil, 0, false, err
 	}
 	if !w.has(id) && !c.s.runningNow(l.id) {
-		entries, err := w.Read(c.ctx, 0, 0)
-		if err != nil {
-			return nil, 0, false, err
-		}
-		if loop.WouldTurn(entries) {
+		if w.wouldTurn() {
 			return nil, 0, false, fail(rpcServerError, CodeSessionBusy, "the session has work waiting: session.resume carries it on, and it can compact after that")
 		}
 	}

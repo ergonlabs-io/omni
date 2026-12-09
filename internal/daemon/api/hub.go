@@ -22,6 +22,9 @@ type sessionWriter interface {
 	sessionlog.Writer
 	once(ctx context.Context, item event.Item, g guard) (uint64, error)
 	view() *fold
+	// look runs fn on the fold as it stands, under the writer's lock, which is the
+	// cheap way to ask a long log one question: fn must not keep what it reads.
+	look(fn func(f *fold))
 	snapshot(ctx context.Context, from *uint64) (*fold, sessionlog.Subscription, uint64, error)
 	epoch() uint64
 	close()

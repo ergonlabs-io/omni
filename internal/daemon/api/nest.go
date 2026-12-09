@@ -582,9 +582,18 @@ func (n *nest) start(ctx context.Context, req loop.Spawn) (event.SessionID, *chi
 	if parent.Kind != nativeKind && (req.Fork || req.Worktree || req.Browser) {
 		return "", nil, errors.New("a wrapped session's child starts fresh in its parent's folders: it can't be a fork, a worktree or a browser")
 	}
-	history, err := entriesOf(ctx, pl.w)
-	if err != nil {
-		return "", nil, err
+	// A fork copies its parent's history, which means reading it. Any other child
+	// needs only the parent's grants and how far its mail has come, which the
+	// parent's fold has.
+	var history, grants []event.Entry
+	var hop int64
+	if req.Fork {
+		if history, err = entriesOf(ctx, pl.w); err != nil {
+			return "", nil, err
+		}
+		grants, hop = history, deliveryHop(history, "")
+	} else {
+		pl.w.look(func(f *fold) { grants, hop = slices.Clone(f.grants), f.hop.hop })
 	}
 
 	id := childID(n.id, req.Call)
@@ -594,8 +603,8 @@ func (n *nest) start(ctx context.Context, req loop.Spawn) (event.SessionID, *chi
 		Kind:      nativeKind,
 		Parent:    &event.ParentRef{Session: n.id, ToolCallID: req.Call, Wake: req.Wake, Schedule: s.sched.scheduleOf(ctx, parent)},
 		ProjectID: parent.ProjectID,
-		Folders:   project.WithGrants(parent.Folders, history),
-		Inherited: project.Inherit(parent, history),
+		Folders:   project.WithGrants(parent.Folders, grants),
+		Inherited: project.Inherit(parent, grants),
 		Name:      event.Excerpt(req.Task, titleLength),
 		Model:     req.Model,
 	}
@@ -652,7 +661,7 @@ func (n *nest) start(ctx context.Context, req loop.Spawn) (event.SessionID, *chi
 		_, _ = l.w.once(s.runs, noticeItem("unlinked", noticeCancelled, "its parent ended before it could start"), guardNone)
 		return "", nil, err
 	}
-	if err := s.startChild(ctx, l, pl.w, meta, req, history, ignored); err != nil {
+	if err := s.startChild(ctx, l, pl.w, meta, req, history, hop, ignored); err != nil {
 		s.childEnded(l, meta, err)
 		return "", nil, err
 	}
@@ -768,7 +777,7 @@ func (n *nest) TurnStopped(ctx context.Context) error {
 }
 
 // startChild gives a linked child its context and its task.
-func (s *Server) startChild(ctx context.Context, l *live, parent sessionWriter, meta event.SessionMeta, req loop.Spawn, history []event.Entry, ignored string) error {
+func (s *Server) startChild(ctx context.Context, l *live, parent sessionWriter, meta event.SessionMeta, req loop.Spawn, history []event.Entry, hop int64, ignored string) error {
 	w, err := localWriter(ctx, l.w)
 	if err != nil {
 		return err
@@ -825,7 +834,7 @@ func (s *Server) startChild(ctx context.Context, l *live, parent sessionWriter, 
 		return err
 	}
 	input := event.Item{ID: "task", Body: event.UserMessage{
-		Hop:     deliveryHop(history, ""),
+		Hop:     hop,
 		Content: []event.Part{{Type: event.PartText, Text: task}},
 		Source:  event.SourceParent,
 	}}
@@ -983,17 +992,15 @@ func (s *Server) childEnded(l *live, meta event.SessionMeta, why error) {
 		s.logf("session %s: %v", l.id, err)
 		return
 	}
-	entries, err := w.Read(s.runs, 0, 0)
-	if err != nil {
-		s.logf("session %s: %v", l.id, err)
-		return
-	}
+	// The fold has read the log already: its result item, if any, and how it ended.
+	var resulted bool
+	var res event.Result
+	w.look(func(f *fold) { resulted, res = f.resulted, f.ending.Result(why) })
 	// Its children's results are on this log as well, under IDs of their own.
-	if slices.ContainsFunc(entries, func(e event.Entry) bool { return e.Item.ID == resultItem }) {
+	if resulted {
 		return
 	}
 	c := s.rejoin(s.runs, meta)
-	res := loop.Outcome(entries, why)
 	res.SessionID, res.ToolCallID = meta.ID, meta.Parent.ToolCallID
 	if c != nil {
 		res.Artifacts = c.artifacts
@@ -1104,15 +1111,11 @@ func (s *Server) resumeChild(meta event.SessionMeta) error {
 		}
 	}
 	c := s.rejoin(s.runs, meta)
-	entries, err := w.Read(s.runs, 0, 0)
-	if err != nil {
-		return err
-	}
-	if i := slices.IndexFunc(entries, func(e event.Entry) bool { return e.Item.ID == resultItem }); i >= 0 {
-		if res, ok := entries[i].Item.Body.(event.Result); ok {
-			s.report(w, meta, res, c)
-			return nil
-		}
+	var res *event.Result
+	w.look(func(f *fold) { res = f.result })
+	if res != nil {
+		s.report(w, meta, *res, c)
+		return nil
 	}
 	s.drive(l)
 	return nil

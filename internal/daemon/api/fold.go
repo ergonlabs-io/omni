@@ -113,11 +113,19 @@ type fold struct {
 
 	work loop.Work   // run checks, without conversation content
 	mail inbox.Tally // the messages waiting for the session to read them
+
+	// What a parent hears when a child's run ends, so that it is told without the
+	// child's log being read again: loop.Outcome's reading, and the child's result
+	// item, the first entry under that ID if it holds one.
+	ending   loop.Outcomes
+	resulted bool
+	result   *event.Result
+	hop      hops // how far mail has come to reach it, as deliveryHop counts with no reply
 }
 
 // checkpointVersion marks what a saved fold means. Change it whenever fold.apply
 // starts reading a log differently, because a saved fold holds the old reading.
-const checkpointVersion = 12
+const checkpointVersion = 13
 
 // titleLength is how long a title taken from a prompt can be, in characters.
 const titleLength = 80
@@ -136,8 +144,10 @@ func (f *fold) wants(k event.Kind) bool {
 	switch k {
 	case event.KindSharing, event.KindApprovalRequest, event.KindApprovalDecision, event.KindTodo, event.KindTask,
 		event.KindChildSession, event.KindTaint, event.KindFolderGrant, event.KindNetworkGrant, event.KindGitWriteGrant,
-		event.KindUsage, event.KindNotice, event.KindPeerMessage, event.KindUserMessage:
+		event.KindUsage, event.KindNotice, event.KindPeerMessage, event.KindUserMessage, event.KindAssistantMessage:
 		return true
+	case event.KindResult:
+		return !f.resulted
 	case event.KindModelCall:
 		return f.waiting
 	}
@@ -149,6 +159,14 @@ func (f *fold) apply(e event.Entry) {
 	f.activityMs = max(f.activityMs, e.EmittedAtMs)
 	f.work.Add(e)
 	f.mail.Add(e)
+	f.ending.Add(e)
+	f.hop.add(e)
+	if e.Item.ID == resultItem && !f.resulted {
+		f.resulted = true
+		if r, ok := e.Item.Body.(event.Result); ok {
+			f.result = &r
+		}
+	}
 	switch b := e.Item.Body.(type) {
 	case event.UserMessage:
 		if f.prompt == "" && b.Source == event.SourceHuman {
@@ -349,6 +367,10 @@ type foldFile struct {
 	CutShort   bool                                        `json:"cutShort,omitempty"`
 	Work       loop.WorkState                              `json:"work"`
 	Mail       []event.ItemID                              `json:"mail,omitempty"`
+	Ending     loop.Outcomes                               `json:"ending"`
+	Resulted   bool                                        `json:"resulted,omitempty"`
+	Result     *event.Result                               `json:"result,omitempty"`
+	Hop        int64                                       `json:"hop,omitempty"`
 }
 
 type childFile struct {
@@ -370,6 +392,7 @@ func (f *fold) file() foldFile {
 		ActivityMs: f.activityMs, Prompt: f.prompt, LastTurn: f.lastTurn,
 		TurnOpen: f.turnOpen, CutShort: f.cutShort,
 		Work: f.work.State(), Mail: f.mail.Waiting(),
+		Ending: f.ending, Resulted: f.resulted, Result: f.result, Hop: f.hop.hop,
 	}
 }
 
@@ -382,6 +405,7 @@ func (s foldFile) fold() *fold {
 		activityMs: s.ActivityMs, prompt: s.Prompt, lastTurn: s.LastTurn,
 		turnOpen: s.TurnOpen, cutShort: s.CutShort,
 		work: s.Work.Work(), mail: inbox.TallyOf(s.Mail),
+		ending: s.Ending, resulted: s.Resulted, result: s.Result, hop: hops{s.Hop},
 	}
 	for _, c := range s.Children {
 		f.children = append(f.children, childRef{c.ID, c.Seq, c.State})

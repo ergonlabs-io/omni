@@ -1095,8 +1095,8 @@ func (e *scheduler) quiet(ctx context.Context, f *firing, w *writer, work bool) 
 	if !work {
 		return true
 	}
-	entries, err := w.Read(ctx, 0, 0)
-	return err == nil && !loop.HasWork(entries)
+	checks, err := w.runChecks(ctx)
+	return err == nil && !checks.hasWork
 }
 
 // end closes a firing, and decides what that means for its schedule.

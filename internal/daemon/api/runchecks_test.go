@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 
@@ -69,6 +70,7 @@ func TestRunChecksMatchWholeLog(t *testing.T) {
 				if want := wholeRunChecks(entries); got != want {
 					t.Fatalf("step %d (%T): got %+v, want %+v", step, item.Body, got, want)
 				}
+				checkPeerAnswers(t, fmt.Sprintf("step %d", step), w.fold, entries)
 				if got := count.lowest.Load(); got != 0 {
 					t.Fatalf("step %d: checks read from %d", step, got)
 				}
@@ -104,6 +106,7 @@ func TestRunChecksMatchWholeLog(t *testing.T) {
 				if scanned.fold.work.HasWork() != want.hasWork || scanned.fold.work.Needed() != want.recovery || scanned.fold.work.CompactionWanted() != want.compact {
 					t.Fatalf("rebuilt fold disagrees at step %d", step)
 				}
+				checkPeerAnswers(t, fmt.Sprintf("rebuilt at step %d", step), scanned.fold, entries)
 				lease, err = store.Acquire(ctx, id)
 				if err != nil {
 					t.Fatal(err)
@@ -130,6 +133,7 @@ func TestRunChecksMatchWholeLog(t *testing.T) {
 				if count.lowest.Load() != 0 {
 					t.Fatal("reopened writer checks read the log")
 				}
+				checkPeerAnswers(t, fmt.Sprintf("restart at step %d", step), w.fold, entries)
 			}
 		})
 	}
@@ -145,7 +149,7 @@ func generatedRunItem(rng *rand.Rand, step int) event.Item {
 		loop.NoticeForked, loop.NoticeEventHeld, loop.NoticeCompactionRequested,
 		loop.NoticeCompactionFailed, loop.NoticeCompactionSkipped, NoticeEnded}
 	var body event.Body
-	switch rng.IntN(14) {
+	switch rng.IntN(19) {
 	case 0, 1:
 		body = event.Notice{Code: codes[rng.IntN(len(codes))]}
 	case 2:
@@ -179,6 +183,22 @@ func generatedRunItem(rng *rand.Rand, step int) event.Item {
 	case 13:
 		id = event.ItemID(fmt.Sprintf("response_%d", rng.IntN(6)))
 		body = event.ModelCall{}
+	case 14:
+		id = resultItem
+		body = event.Result{Status: event.ResultCompleted, Summary: fmt.Sprint("result ", step)}
+		if rng.IntN(3) == 0 {
+			body = event.Notice{Code: loop.NoticeTurnCompleted}
+		}
+	case 15:
+		id = peer
+		body = event.PeerMessage{From: "ses_peer", Hop: int64(rng.IntN(4)), Body: json.RawMessage(`{}`)}
+	case 16:
+		body = event.UserMessage{Source: []event.MessageSource{event.SourceHuman, event.SourcePeer, event.SourceParent}[rng.IntN(3)], Hop: int64(rng.IntN(4)), Content: []event.Part{{Type: event.PartText, Text: "hop"}}}
+	case 17:
+		ends := []string{loop.NoticeStopped, loop.NoticeEmptyAnswer, loop.NoticeGatewayGone, loop.NoticeCommandsEnded, loop.NoticeBudget, loop.NoticeCannotRun}
+		body = event.Notice{Code: ends[rng.IntN(len(ends))], Text: []string{"refusal", "why"}[rng.IntN(2)]}
+	case 18:
+		body = event.AssistantMessage{Content: []event.Part{{Type: event.PartText, Text: fmt.Sprint("said ", step)}}, Phase: []event.MessagePhase{event.PhaseCommentary, event.PhaseFinalAnswer}[rng.IntN(2)]}
 	}
 	return event.Item{ID: id, TurnID: "turn", Body: body}
 }
@@ -286,5 +306,45 @@ func TestRunChecksForkAndCompaction(t *testing.T) {
 	}
 	if !reflect.DeepEqual(before, snapshot.work.State()) {
 		t.Fatal("append changed a snapshot")
+	}
+}
+
+// checkPeerAnswers compares what the fold tells the sessions around this one with a
+// reading of the whole log: how its run ended, its result item, and its mail's hop.
+func checkPeerAnswers(t *testing.T, at string, f *fold, entries []event.Entry) {
+	t.Helper()
+	if got, want := f.ending.Result(nil), loop.Outcome(entries, nil); !reflect.DeepEqual(got, want) {
+		t.Fatalf("%s: outcome %+v, want %+v", at, got, want)
+	}
+	i := slices.IndexFunc(entries, func(e event.Entry) bool { return e.Item.ID == resultItem })
+	if f.resulted != (i >= 0) {
+		t.Fatalf("%s: resulted %v, want %v", at, f.resulted, i >= 0)
+	}
+	var want *event.Result
+	if i >= 0 {
+		if r, ok := entries[i].Item.Body.(event.Result); ok {
+			want = &r
+		}
+	}
+	if !reflect.DeepEqual(f.result, want) {
+		t.Fatalf("%s: result %+v, want %+v", at, f.result, want)
+	}
+	var hop int64
+	for _, e := range entries {
+		switch b := e.Item.Body.(type) {
+		case event.UserMessage:
+			if b.Source == event.SourceHuman {
+				hop = 0
+			} else if (b.Source == event.SourcePeer || b.Source == event.SourceParent) && b.Hop >= hop {
+				hop = b.Hop + 1
+			}
+		case event.PeerMessage:
+			if b.Hop >= hop {
+				hop = b.Hop + 1
+			}
+		}
+	}
+	if f.hop.hop != hop || deliveryHop(entries, "") != hop {
+		t.Fatalf("%s: hop %d, want %d", at, f.hop.hop, hop)
 	}
 }

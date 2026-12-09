@@ -162,6 +162,16 @@ func (i *idle) snapshot(ctx context.Context, from *uint64) (*fold, sessionlog.Su
 	return view, sub, start, nil
 }
 
+func (i *idle) look(fn func(f *fold)) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.w != nil {
+		i.w.look(fn)
+		return
+	}
+	fn(i.fold)
+}
+
 func (i *idle) view() *fold {
 	i.mu.Lock()
 	defer i.mu.Unlock()

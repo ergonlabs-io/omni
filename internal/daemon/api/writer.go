@@ -349,6 +349,19 @@ func (w *writer) has(id event.ItemID) bool {
 	return ok
 }
 
+func (w *writer) look(fn func(f *fold)) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	fn(w.fold)
+}
+
+// wouldTurn is loop.WouldTurn of the log as it stands.
+func (w *writer) wouldTurn() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.fold.work.WouldTurn()
+}
+
 func (w *writer) view() *fold {
 	w.mu.Lock()
 	defer w.mu.Unlock()

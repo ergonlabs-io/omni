@@ -319,6 +319,12 @@ func (r *remote) close() { r.hangUp() }
 
 func (r *remote) epoch() uint64 { return r.info.Epoch }
 
+func (r *remote) look(fn func(f *fold)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	fn(r.fold)
+}
+
 func (r *remote) view() *fold {
 	r.mu.Lock()
 	defer r.mu.Unlock()

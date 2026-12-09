@@ -605,6 +605,7 @@ func TestAFoldSurvivesTheDisk(t *testing.T) {
 	f.apply(event.Entry{Seq: 22, EmittedAtMs: 220, Item: event.Item{ID: "v", Body: event.PeerMessage{From: "ses_child", Type: "notify", Authority: "child"}}})
 	f.apply(event.Entry{Seq: 23, EmittedAtMs: 230, Item: event.Item{ID: "w", Body: event.ToolCall{ToolCallID: "call", Status: event.ToolInProgress}}})
 	f.apply(event.Entry{Seq: 24, EmittedAtMs: 240, Item: event.Item{ID: "x", Body: event.Sharing{Action: "override", By: "me", Entries: []event.SharingEntry{{Audience: "client:a", Level: "view"}}}}})
+	f.apply(event.Entry{Seq: 25, EmittedAtMs: 250, Item: event.Item{ID: resultItem, Body: event.Result{Status: event.ResultCompleted, Summary: "done"}}})
 
 	v := reflect.ValueOf(*f)
 	for i := range v.NumField() {

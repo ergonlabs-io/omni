@@ -47,6 +47,20 @@ func counted(t *testing.T) (*harness, *countingStore) {
 // appendOutside adds items the way another process would: the daemon holds nothing.
 func appendOutside(t *testing.T, store sessionlog.Store, id event.SessionID, bodies ...event.Body) {
 	t.Helper()
+	items := make([]event.Item, len(bodies))
+	for i, b := range bodies {
+		item, err := randomItemID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		items[i] = event.Item{ID: item, Body: b}
+	}
+	appendItemsOutside(t, store, id, items...)
+}
+
+// appendItemsOutside is appendOutside for items whose IDs matter.
+func appendItemsOutside(t *testing.T, store sessionlog.Store, id event.SessionID, items ...event.Item) {
+	t.Helper()
 	ctx := context.Background()
 	lease, err := store.Acquire(ctx, id)
 	if err != nil {
@@ -58,12 +72,8 @@ func appendOutside(t *testing.T, store sessionlog.Store, id event.SessionID, bod
 		t.Fatal(err)
 	}
 	defer l.Close()
-	for _, b := range bodies {
-		item, err := randomItemID()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := l.Append(ctx, lease.Epoch(), event.Item{ID: item, Body: b}); err != nil {
+	for _, item := range items {
+		if _, err := l.Append(ctx, lease.Epoch(), item); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -357,6 +367,7 @@ func TestSummaryIsTheFoldOfTheLog(t *testing.T) {
 		event.ToolCall{ToolCallID: "c2", Tool: "bash", Status: event.ToolInProgress},
 		event.ToolCall{ToolCallID: "c2", Tool: "bash", Status: event.ToolCompleted, RawOutput: json.RawMessage(`"done"`)},
 	)
+	appendItemsOutside(t, h.store, "ses_a", event.Item{ID: resultItem, Body: event.Result{Status: event.ResultCompleted, Summary: "done"}})
 	entries, err := h.store.Peek(context.Background(), "ses_a", 0)
 	if err != nil {
 		t.Fatal(err)

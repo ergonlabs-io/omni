@@ -17,21 +17,11 @@ import (
 // message can have caused the next send, even if it has not been explicitly read or
 // named in reply_to. Only a human's input starts a new causal chain.
 func deliveryHop(entries []event.Entry, reply string) int64 {
-	var hop int64
+	var h hops
 	for _, e := range entries {
-		switch b := e.Item.Body.(type) {
-		case event.UserMessage:
-			if b.Source == event.SourceHuman {
-				hop = 0
-			} else if (b.Source == event.SourcePeer || b.Source == event.SourceParent) && b.Hop >= hop {
-				hop = b.Hop + 1
-			}
-		case event.PeerMessage:
-			if b.Hop >= hop {
-				hop = b.Hop + 1
-			}
-		}
+		h.add(e)
 	}
+	hop := h.hop
 	// An explicit reference to an older message cannot be used to lower the current
 	// chain, nor can human input erase the ancestry of an explicitly answered message.
 	if reply != "" {
@@ -245,4 +235,23 @@ func (s *Server) admitMail(ctx context.Context, from, to *live, env inbox.Envelo
 		}
 	}
 	return hop, nil
+}
+
+// hops is deliveryHop with no reply named, an entry at a time, which is how the
+// fold keeps it.
+type hops struct{ hop int64 }
+
+func (h *hops) add(e event.Entry) {
+	switch b := e.Item.Body.(type) {
+	case event.UserMessage:
+		if b.Source == event.SourceHuman {
+			h.hop = 0
+		} else if (b.Source == event.SourcePeer || b.Source == event.SourceParent) && b.Hop >= h.hop {
+			h.hop = b.Hop + 1
+		}
+	case event.PeerMessage:
+		if b.Hop >= h.hop {
+			h.hop = b.Hop + 1
+		}
+	}
 }
