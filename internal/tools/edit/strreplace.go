@@ -23,7 +23,11 @@ func strReplaceOp(in *rawInput) (op, *Failure) {
 		return op{}, fail(CodeNoChange, in.Path, "old_str and new_str are the same")
 	}
 	old, repl, all, path := in.OldStr, in.NewStr, in.ReplaceAll, in.Path
-	return op{path: in.Path, kind: opUpdate, compute: func(t *textFile) ([]splice, *Failure) {
+	quoted := old
+	if all {
+		quoted = "" // how many places there are is more than one quote shows
+	}
+	return op{path: in.Path, kind: opUpdate, quoted: quoted, compute: func(t *textFile) ([]splice, *Failure) {
 		return replaceString(t, path, old, repl, all)
 	}}, nil
 }
@@ -34,10 +38,7 @@ type hit struct {
 }
 
 func replaceString(t *textFile, path, old, repl string, all bool) ([]splice, *Failure) {
-	hits := findExact(t.data, []byte(old))
-	if len(hits) == 0 && strings.Contains(old, "\n") {
-		hits = findAnyEnding(t.data, []byte(strings.ReplaceAll(old, "\r\n", "\n")))
-	}
+	hits := findOld(t.data, old)
 	if len(hits) == 0 {
 		return nil, notFound(t, path, old)
 	}
@@ -55,6 +56,15 @@ func replaceString(t *textFile, path, old, repl string, all bool) ([]splice, *Fa
 		splices[i] = splice{off: h.off, end: h.end, repl: []byte(withEnding(repl, endingOf(t, h)))}
 	}
 	return splices, nil
+}
+
+// findOld is every place a str_replace's old text is.
+func findOld(data []byte, old string) []hit {
+	hits := findExact(data, []byte(old))
+	if len(hits) == 0 && strings.Contains(old, "\n") {
+		hits = findAnyEnding(data, []byte(strings.ReplaceAll(old, "\r\n", "\n")))
+	}
+	return hits
 }
 
 func findExact(data, old []byte) []hit {

@@ -183,6 +183,7 @@ type change struct {
 	from          string // the source of a move, if any
 	old           snapshot
 	deleted       bool
+	quoted        bool // let through on its quote of a file that wasn't read
 	new           []byte
 	newHash       string
 	splices       []splice

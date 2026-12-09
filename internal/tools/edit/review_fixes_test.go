@@ -117,7 +117,7 @@ func TestRefusalAfterRestartSaysSo(t *testing.T) {
 	b := newBench(t)
 	b.write("f", "a\nb\n")
 
-	f := wantCode(t, b.replace("f", "a", "A"), CodeNotRead)
+	f := wantCode(t, b.replace("f", "zz", "A"), CodeNotRead)
 	if strings.Contains(f.Message, "restart") {
 		t.Fatalf("a fresh session wasn't restarted: %s", f.Message)
 	}
@@ -126,14 +126,14 @@ func TestRefusalAfterRestartSaysSo(t *testing.T) {
 	started := NewLedger()
 	started.Restore(b.dir, []event.Item{{ID: "u", Body: event.UserMessage{}}, {ID: "n", Body: event.Notice{Code: "turn_started"}}})
 	b.ledger, b.tool = started, New(started)
-	if f = wantCode(t, b.replace("f", "a", "A"), CodeNotRead); strings.Contains(f.Message, "restart") {
+	if f = wantCode(t, b.replace("f", "zz", "A"), CodeNotRead); strings.Contains(f.Message, "restart") {
 		t.Fatalf("a session that has run no tool wasn't restarted: %s", f.Message)
 	}
 
 	fresh := NewLedger()
 	fresh.Restore(b.dir, []event.Item{{ID: "x", Body: event.Diff{ToolCallID: "c", Changes: []event.FileChange{{Path: "other", Change: event.ChangeModify, NewHash: "sha256:00"}}}}})
 	b.ledger, b.tool = fresh, New(fresh)
-	f = wantCode(t, b.replace("f", "a", "A"), CodeNotRead)
+	f = wantCode(t, b.replace("f", "zz", "A"), CodeNotRead)
 	if !strings.Contains(f.Message, "restarted") || !strings.Contains(f.Message, "read again") {
 		t.Fatalf("refusal should say the session restarted and the file needs reading again: %s", f.Message)
 	}

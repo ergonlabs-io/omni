@@ -326,7 +326,7 @@ func TestStaleFileIsRejectedInEveryFormat(t *testing.T) {
 func TestUnreadFileIsRejected(t *testing.T) {
 	b := newBench(t)
 	b.write("f", "a\n")
-	wantCode(t, b.replace("f", "a", "b"), CodeNotRead)
+	wantCode(t, b.replace("f", "zz", "b"), CodeNotRead)
 	wantCode(t, b.patch("*** Begin Patch\n*** Delete File: f\n*** End Patch"), CodeNotRead)
 	b.wantContent("f", "a\n")
 }
@@ -511,7 +511,7 @@ func TestATurnsDiffIsNotARead(t *testing.T) {
 	fresh := NewLedger()
 	fresh.Restore(b.dir, []event.Item{{ID: "diff:t", Body: event.Diff{Changes: []event.FileChange{{Path: "f", Change: event.ChangeModify, NewHash: Hash([]byte("a\nb\n"))}}}}})
 	b.ledger, b.tool = fresh, New(fresh)
-	wantCode(t, b.replace("f", "a", "A"), CodeNotRead)
+	wantCode(t, b.replace("f", "zz", "A"), CodeNotRead)
 }
 
 func TestLedgerBoundsWhatItRemembers(t *testing.T) {
@@ -1486,4 +1486,71 @@ func TestAnEditInTheModuleCacheTaints(t *testing.T) {
 	if got := b.sink.taintMarks(); len(got) != 1 || got[0] != "file:edit" {
 		t.Fatalf("%v", got)
 	}
+}
+
+// A model often looks at a file with bash or search. Quoting text that is there once
+// is proof enough of that; nothing else about an unread file is let through or told.
+func TestAnUnreadFileCanBeEditedByQuotingIt(t *testing.T) {
+	b := newBench(t)
+	b.write("f", "port = 80\r\nname = x\r\nname = x\r\n")
+
+	for _, o := range []outcome{
+		b.replace("f", "port = 8080", "port = 1"), // not there
+		b.replace("f", "name = x", "name = y"),    // there twice
+		b.run(map[string]any{"path": "f", "old_str": "port = 80", "new_str": "port = 1", "replace_all": true}),
+	} {
+		f := wantCode(t, o, CodeNotRead)
+		if said := f.Message + f.Hint; strings.Contains(said, "port") || strings.Contains(said, "name") || len(f.Lines) > 0 {
+			t.Errorf("the refusal tells what the file holds: %+v", f)
+		}
+	}
+	wantApplied(t, b.replace("f", "port = 80\nname = x\n", "port = 81\nname = x\n"))
+	b.wantContent("f", "port = 81\r\nname = x\r\nname = x\r\n")
+}
+
+type unreadable struct{ tools.Sandbox }
+
+func (unreadable) CheckRead(string) error { return errors.New("not for reading") }
+
+func TestAFileThatCannotBeReadCannotBeQuoted(t *testing.T) {
+	b := newBench(t)
+	sb := bound(t, b.dir)
+	b.write("f", "token\n")
+	snap, f := readSnapshot(b.path("f"), "f")
+	if f != nil {
+		t.Fatal(f)
+	}
+	o := op{quoted: "token"}
+	if !quotesTheFile(sb, b.path("f"), snap, o) {
+		t.Fatal("a quote of a readable file wasn't taken")
+	}
+	if quotesTheFile(unreadable{sb}, b.path("f"), snap, o) {
+		t.Fatal("a file the model may not read can be probed")
+	}
+	// A link put at the path after the file was opened isn't the file in hand.
+	if err := os.Rename(b.path("f"), b.path("g")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("g", b.path("f")); err != nil {
+		t.Fatal(err)
+	}
+	if quotesTheFile(sb, b.path("f"), snap, o) {
+		t.Fatal("a link swapped in under the path passed")
+	}
+}
+
+func TestAQuotedEditIsNoReadAndIsNotRepeatedAfterARestart(t *testing.T) {
+	b := newBench(t)
+	b.write("f", "a {\n}\nx\nx\n")
+	wantApplied(t, b.replace("f", "a {", "a {\n\tlog()"))
+	wantAlready(t, b.replace("f", "a {", "a {\n\tlog()"))
+	wantCode(t, b.run(map[string]any{"path": "f", "old_str": "x", "new_str": "y", "replace_all": true}), CodeNotRead)
+	wantCode(t, b.patch("*** Begin Patch\n*** Delete File: f\n*** End Patch"), CodeNotRead)
+
+	// The diff never reached the log, so the retry can't be told from a new edit.
+	restarted := NewLedger()
+	restarted.Restore(b.dir, []event.Item{{ID: "x", Body: event.Diff{ToolCallID: "c"}}})
+	b.ledger, b.tool = restarted, New(restarted)
+	wantCode(t, b.replace("f", "a {", "a {\n\tlog()"), CodeNotRead)
+	b.wantContent("f", "a {\n\tlog()\n}\nx\nx\n")
 }

@@ -50,6 +50,7 @@ type op struct {
 	content []byte                                 // opCreate
 	compute func(t *textFile) ([]splice, *Failure) // opUpdate; nil for a bare move
 	anchors []anchorRef                            // hash-anchored calls, for recovery
+	quoted  string                                 // the text a str_replace of one place quotes
 }
 
 // request is a parsed call. fingerprint identifies it across retries, which
@@ -182,7 +183,8 @@ type Tool struct {
 var _ tools.Tool = (*Tool)(nil)
 
 // New returns the edit tool for a session. The read tool must report to the
-// same ledger, since an edit is refused until its file has been read.
+// same ledger, since an edit is refused until its file has been read, unless it
+// quotes the file (quotesTheFile).
 func New(ledger *Ledger) *Tool {
 	return &Tool{ledger: ledger, ops: fileOps{rename: (*os.Root).Rename, remove: (*os.Root).Remove}}
 }
@@ -294,7 +296,7 @@ func (t *Tool) run(ctx context.Context, call tools.Call, env tools.Env) (tools.R
 	for _, c := range plan.changes {
 		if c.deleted {
 			t.ledger.forget(c.abs)
-		} else {
+		} else if !c.quoted {
 			t.ledger.record(c.abs, c.newHash)
 		}
 		posts = append(posts, postImage{c.abs, c.newHash})
@@ -385,7 +387,10 @@ func (t *Tool) prepare(env tools.Env, req *request, root string) (*plan, *Failur
 		}
 		hide := env.Secrets.FileLines(tg.abs)
 		if f := t.checkPrecondition(tg.abs, tg.rel, tg.snap, o, hide); f != nil {
-			return nil, f
+			if f.Code != CodeNotRead || t.ledger.wasRestored() || !quotesTheFile(sb, tg.abs, tg.snap, o) {
+				return nil, f
+			}
+			c.quoted = true
 		}
 
 		if o.kind == opDelete {
@@ -497,6 +502,23 @@ func (t *Tool) checkPrecondition(abs, rel string, snap snapshot, o op, hide func
 		recoverAnchors(f, text, o.anchors)
 	}
 	return f
+}
+
+// quotesTheFile reports whether an edit of a file nobody has read shows it was seen
+// anyway, through bash or search: it quotes text that is there exactly once. Anything
+// else keeps the refusal, which says nothing about what the file holds. It lets
+// through only that one edit and is no read of the file. After a restart it is off:
+// an edit whose diff never reached the log would quote what it left, and apply twice.
+//
+// A file the model may not read stays one it can't probe or copy out. As for a read,
+// the sandbox is asked once the file is open, about the file in hand, which also has
+// to be what is at the path itself and not behind a link put there since.
+func quotesTheFile(sb tools.Sandbox, abs string, snap snapshot, o op) bool {
+	if o.quoted == "" || looksBinary(snap.data) || len(findOld(snap.data, o.quoted)) != 1 || sb.CheckRead(abs) != nil {
+		return false
+	}
+	current, err := os.Lstat(abs)
+	return err == nil && os.SameFile(snap.info, current)
 }
 
 // hiddenText is what a model is told about text it was shown as a placeholder.
