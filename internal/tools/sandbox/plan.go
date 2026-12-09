@@ -76,6 +76,7 @@ type plan struct {
 	cleanup   func()
 	unplaced  []string // locked, missing, and nothing to mount over: see sweep
 	swept     []string // what sweep had to say, once the command ended
+	stuck     []string // what sweep couldn't take back, for the person
 }
 
 // plan builds the plan for a command. It runs every time, because grants and

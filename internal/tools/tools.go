@@ -215,6 +215,12 @@ type Command struct {
 	// undoing a setting it left, for the session to be told. It is asked after
 	// Cleanup has run, and returns "" for nothing.
 	Notice func() string
+	// Alert, if set, says what the sandbox couldn't take back once the command
+	// ended, for the person, and returns "" for nothing. It goes on the session's
+	// log as a warning notice, which a client shows and the model isn't sent: the
+	// model is the party a command like that may be working for. It is asked
+	// after Cleanup has run.
+	Alert func() string
 	// Refused, if set, says the sandbox took back something the command made that
 	// no command may make, so the call failed whatever the command's exit code. It
 	// is asked after Cleanup has run.

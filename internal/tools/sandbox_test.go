@@ -407,3 +407,49 @@ func TestTheSandboxsNoticeReachesTheModel(t *testing.T) {
 	id := background(t, b, env, "echo hi", "")
 	outputOf(t, b, id, "[omni] core.hookspath was undone")
 }
+
+// alertSandbox couldn't take back what each command left, as the real one can't
+// when a command keeps a file it made out of reach.
+type alertSandbox struct{ Unconfined }
+
+func (alertSandbox) Confine(c Command) (Command, error) {
+	ended := false
+	c.Cleanup = func() { ended = true }
+	c.Alert = func() string {
+		if !ended {
+			return "asked before the cleanup"
+		}
+		return "remove .git/commondir yourself"
+	}
+	return c, nil
+}
+
+// What the sandbox couldn't take back reaches the person, as a warning on the
+// session's log, once a call, in the foreground and in the background, and not
+// through the model, which may be the one a command was working for.
+func TestWhatTheSandboxCouldntTakeBackReachesThePerson(t *testing.T) {
+	b := newBash(t)
+	env, sink := newEnv(t)
+	env.Sandbox = alertSandbox{}
+	alerts := func() []string {
+		var texts []string
+		for _, item := range sink.snapshot() {
+			if n, ok := item.Body.(event.Notice); ok && n.Code == NoticeSandboxLeftover && n.Level == "warn" {
+				texts = append(texts, n.Text)
+			}
+		}
+		return texts
+	}
+	out, res := runBash(t, b, env, bashInput{Command: "echo hi"})
+	if strings.Contains(out.Note, "commondir") {
+		t.Errorf("the model was sent it: %s", res.Output)
+	}
+	if got := alerts(); len(got) != 1 || got[0] != "remove .git/commondir yourself" {
+		t.Fatalf("notices %q", got)
+	}
+	background(t, b, env, "echo hi", "")
+	eventually(t, "the background task's notice", func() bool { return len(alerts()) >= 2 })
+	if got := alerts(); len(got) != 2 || got[1] != "remove .git/commondir yourself" {
+		t.Errorf("notices %q", got)
+	}
+}

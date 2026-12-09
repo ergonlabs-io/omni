@@ -694,6 +694,7 @@ func finished(p *process, out *capture, started time.Time, env Env) (Result, err
 	if notice := p.noticed(); notice != "" {
 		res.Note = strings.TrimPrefix(res.Note+"; "+notice, "; ")
 	}
+	p.tellPerson(env.Sink)
 	failed := !end.Finished || end.Signal != "" || end.Code != 0 || p.refused()
 	if (failed || gitLeftFiles(snap.text)) && env.Sandbox != nil {
 		if hint := env.Sandbox.Explain(snap.text); hint != "" {

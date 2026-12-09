@@ -2,6 +2,7 @@ package tools
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -48,6 +49,8 @@ type process struct {
 	stream  *os.File
 	cleanup func()
 	notice  func() string
+	alert   func() string
+	alerted atomic.Bool
 	refuse  func() bool
 	drained chan struct{}
 	done    chan struct{} // closed when the group is gone and output is read
@@ -94,6 +97,7 @@ func startProcess(s spawn) (*process, error) {
 		stream:  stream,
 		cleanup: s.Cleanup,
 		notice:  s.Notice,
+		alert:   s.Alert,
 		refuse:  s.Refused,
 		drained: make(chan struct{}),
 		done:    make(chan struct{}),
@@ -134,6 +138,27 @@ func (p *process) noticed() string {
 		return ""
 	}
 	return p.notice()
+}
+
+// NoticeSandboxLeftover is a Notice's Code for what a command left that the
+// sandbox couldn't take back, and the person has to.
+const NoticeSandboxLeftover = "sandbox_leftover"
+
+// tellPerson puts what the sandbox couldn't take back on the session's log, once,
+// for the person. Ask only once done has closed, as for noticed.
+func (p *process) tellPerson(sink event.Sink) {
+	if p.alert == nil || sink == nil || p.alerted.Swap(true) {
+		return
+	}
+	text := p.alert()
+	if text == "" {
+		return
+	}
+	_ = sink.Emit(event.Item{
+		ID:      event.ItemID(fmt.Sprintf("sandbox:%d-%d", p.pgid, time.Now().UnixNano())),
+		Version: event.Version,
+		Body:    event.Notice{Level: "warn", Code: NoticeSandboxLeftover, Text: text},
+	})
 }
 
 // refused says the sandbox took back something the command made. Ask only once

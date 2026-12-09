@@ -84,7 +84,7 @@ func (b bubblewrap) wrap(s *Sandbox, p *plan, argv []string, dir string) ([]stri
 	args, held, err := bubblewrapArgs(p, dir, s.placeholder)
 	p.cleanup = func() {
 		// Before the places go, which can't be what a command made.
-		p.swept = sweep(p.unplaced)
+		p.swept, p.stuck = sweep(p.unplaced, p.repoRoots)
 		for _, path := range held {
 			s.release(path)
 		}
@@ -471,23 +471,23 @@ func unplaced(p *plan, rw []string) []string {
 }
 
 // sweep removes what a command made at paths, which were missing when it started,
-// and says so, in words for the session. It runs once the command has ended, and
-// with it everything in its namespace. Until then what it made is there for any git
-// run outside the sandbox, and a daemon that dies first removes nothing.
-func sweep(paths []string) []string {
-	var removed, notes []string
+// and says so, in words for the session, and in stuck what it couldn't remove, in
+// words for the person: the session is the party a command like that may be
+// working for. A folder the command made read-only to keep one is made writable
+// for as long as it takes, within folders: see asOwner. sweep runs once the
+// command has ended, and with it everything in its namespace. Until then what it
+// made is there for any git run outside the sandbox, and a daemon that dies first
+// removes nothing.
+func sweep(paths, folders []string) (notes, stuck []string) {
+	var removed []string
 	for _, path := range paths {
-		info, err := os.Lstat(path)
-		if err != nil {
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			continue
 		}
-		if info.IsDir() {
-			err = os.RemoveAll(path)
-		} else {
-			err = os.Remove(path)
-		}
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			notes = append(notes, fmt.Sprintf("the command made %s, which git or a hook manager would obey later, outside the sandbox, and removing it failed: %v. Tell the person, who should remove it before running git there", path, err))
+		err := asOwner(path, folders, func() error { return removeMade(path) })
+		if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			notes = append(notes, fmt.Sprintf("the command made %s, which git or a hook manager would obey later, outside the sandbox, and removing it failed: %v. The person has been told", path, err))
+			stuck = append(stuck, fmt.Sprintf("A command made %s, which git or a hook manager would obey the next time you run git there, and omni couldn't remove it: %v. Remove it yourself before running git in that folder", path, err))
 			continue
 		}
 		removed = append(removed, path)
@@ -495,7 +495,7 @@ func sweep(paths []string) []string {
 	if len(removed) > 0 {
 		notes = append(notes, fmt.Sprintf("%s was removed and the command failed: git or a hook manager would obey it later, outside the sandbox, as the person. A command can't make it; only the person can, outside omni", strings.Join(removed, ", ")))
 	}
-	return notes
+	return notes, stuck
 }
 
 // busMasks covers the session bus, where the Secret Service hands out what the
