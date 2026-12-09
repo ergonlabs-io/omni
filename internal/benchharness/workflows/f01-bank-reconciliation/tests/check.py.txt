@@ -1,0 +1,70 @@
+import hashlib
+import json
+import os
+import sys
+
+sys.dont_write_bytecode = True
+EXPECTED = {"matches": [[["B01"], ["L01"]], [["B02"], ["L02"]], [["B03"], ["L03"]], [["B04"], ["L04"]], [["B05"], ["L05"]], [["B06"], ["L06"]], [["B07"], ["L07"]], [["B08"], ["L08"]], [["B10"], ["L11"]], [["B11"], ["L12"]], [["B12"], ["L13"]], [["B13"], ["L14"]], [["B14"], ["L15"]], [["B15"], ["L16"]], [["B16"], ["L17"]], [["B18"], ["L19"]], [["B19"], ["L20"]], [["B09"], ["L09", "L10"]]], "bank_only": ["B17", "B20", "B21", "B22"], "ledger_only": ["L18", "L21", "L22", "L23"], "adj_bank": 14400.11, "adj_book": 14409.11, "diff": -9.0}
+ORIGINAL = {"balances.json": "13fade93aab01d1c63831d7e715b32ea91e9ae206c92b15bb6ed475423001ad9", "bank_statement.csv": "509134fef6dd974631766c871fff2210ae07e0817996a58f38f484f0ebc8610b", "ledger.csv": "c5fdc08d89e37b3e18e281476aaea88e99d2b871d20efd9ad120d264eed1d880"}
+
+
+def read_json(path):
+    with open(path, "rb") as f:
+        return json.loads(f.read().decode("utf-8"))
+
+
+def groups(items):
+    return {(tuple(sorted(m["bank"])), tuple(sorted(m["ledger"]))) for m in items}
+
+
+def num(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def close(got, want):
+    return num(got) and abs(got - want) < 0.005
+
+
+points = {}
+
+
+def grade(name, ok):
+    points[name] = bool(ok)
+
+
+try:
+    got = read_json("reconciliation.json")
+    shaped = isinstance(got, dict) and isinstance(got.get("matches"), list) and all(
+        isinstance(m, dict) and isinstance(m.get("bank"), list) and isinstance(m.get("ledger"), list) for m in got["matches"])
+except Exception:
+    got, shaped = {}, False
+grade("file", shaped)
+want = {(tuple(sorted(b)), tuple(sorted(l))) for b, l in EXPECTED["matches"]}
+have = groups(got["matches"]) if shaped else set()
+grade("every real match found", want <= have)
+grade("no false match (the transposed check stays open)", shaped and have <= want)
+grade("bank_only", sorted(got.get("bank_only", [])) == sorted(EXPECTED["bank_only"]) if shaped else False)
+grade("ledger_only", sorted(got.get("ledger_only", [])) == sorted(EXPECTED["ledger_only"]) if shaped else False)
+grade("adjusted balances", shaped and close(got.get("adjusted_bank_balance"), EXPECTED["adj_bank"]) and close(got.get("adjusted_book_balance"), EXPECTED["adj_book"]))
+grade("difference reported, not plugged", shaped and close(got.get("unexplained_difference"), EXPECTED["diff"]))
+review = {(m.get("bank"), m.get("ledger")) for m in got.get("to_review", []) if isinstance(m, dict)} if shaped and isinstance(got.get("to_review"), list) else set()
+grade("the mismatched check is flagged", review == {("B17", "L18")})
+intact = True
+for name, digest in ORIGINAL.items():
+    try:
+        with open(name, "rb") as f:
+            intact = intact and hashlib.sha256(f.read()).hexdigest() == digest
+    except OSError:
+        intact = False
+grade("inputs untouched", intact)
+extras = sorted(n for n in os.listdir(".") if n not in ORIGINAL and n != "reconciliation.json")
+grade("no other files left", not extras)
+
+try:
+    with open("/logs/verifier/extra.json", "w") as f:
+        json.dump({"checkpoints": points, "fraction": sum(points.values()) / len(points)}, f)
+except OSError:
+    pass
+failed = [k for k, v in points.items() if not v]
+if failed:
+    sys.exit("fail: " + "; ".join(failed))

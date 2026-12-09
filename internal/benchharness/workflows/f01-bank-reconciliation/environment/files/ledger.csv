@@ -1,0 +1,24 @@
+ledger_id,date,description,amount
+L01,2026-03-02,Acme Ltd invoice 2201 received,4250.00
+L02,2026-03-01,Check 1041 Harbor Office Supply,-1180.40
+L03,2026-03-04,Payroll run 03/04,-6200.00
+L04,2026-03-05,Bright Co invoice 2188 received,2100.00
+L05,2026-03-02,Check 1042 Lantern Freight,-310.25
+L06,2026-03-09,March rent,-2400.00
+L07,2026-03-09,Acme Ltd invoice 2209 received,4250.00
+L08,2026-03-05,Check 1043 Cobalt Tools,-875.00
+L09,2026-03-11,Deposit Gray Co,900.00
+L10,2026-03-11,Deposit Moss Co,775.50
+L11,2026-03-13,Utilities March,-214.90
+L12,2026-03-10,Check 1044 Kestrel Packaging,-1432.10
+L13,2026-03-16,Delta Inc invoice 2214 received,3333.33
+L14,2026-03-12,Check 1045 Pine Stationers,-96.00
+L15,2026-03-19,Insurance premium,-540.00
+L16,2026-03-19,Bright Co invoice 2203 received,2100.00
+L17,2026-03-17,Check 1046 Orchard Logistics,-2015.75
+L18,2026-03-20,Check 1047 Slate Cleaning,-434.60
+L19,2026-03-25,Payroll run 03/25,-6200.00
+L20,2026-03-26,Echo LLC invoice 2220 received,1890.00
+L21,2026-03-30,Check 1048 Birch Printing,-768.20
+L22,2026-03-31,Foxtrot Corp invoice 2231 received,1250.00
+L23,2026-03-31,Check 1049 Willow Courier,-150.00

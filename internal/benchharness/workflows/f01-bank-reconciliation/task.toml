@@ -1,0 +1,22 @@
+[metadata]
+difficulty = "medium"
+category = "finance"
+# Made-up company, accounts and amounts: safe to send to a hosted model.
+visibility = "public"
+split = "dev"
+source = "finance workflow written for this set; made-up content"
+
+[agent]
+timeout_sec = 900.0
+
+[verifier]
+timeout_sec = 60.0
+
+[environment]
+cpus = 1
+memory_mb = 512
+gpus = 0
+
+[drill]
+par = 8
+writes = ["reconciliation.json"]

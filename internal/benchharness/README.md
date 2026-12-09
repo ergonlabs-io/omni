@@ -112,6 +112,22 @@ The images install `file`, `git`, `make`, `procps` and `xxd`, so building them n
 They take seconds and aren't held to TASKS.md's "minutes to hours". Run them with
 `--tasks internal/benchharness/drills --set repo`.
 
+`workflows/` is the next tier: business work for people who aren't developers, made up and
+public, graded by code on the files left behind. `f01` is a bank reconciliation. A strict pass
+fails on any plug, forced match, edited input or stray file. The check also writes
+`/logs/verifier/extra.json` with each checkpoint, so a report shows partial credit beside
+the pass. Run them like the drills, with `--tasks internal/benchharness/workflows`.
+
+`sheets/` holds workbook tasks for the document engine. They are built on the document eval's
+image (`DocImage`) and run through its arms as harnesses of `run`: `omni-doc-shell`,
+`omni-doc-python`, `omni-doc` and `omni-doc-guard`. All four arms use the same session and
+model; only the session's tools for Office files differ. `omni-doc` arms install the engine
+from `dist/document-engine/`, so run `make document-engine` first. Each task's check compares
+the workbook with the untouched input in `/logs/original`, and also runs the eval's
+`preserve.py`. A reference solution needs LibreOffice and openpyxl from that image, so
+validate one there: `--scripted-oracle` with the `omni-doc` harness runs it through a whole
+session at no cost.
+
 ## Scripted models
 
 `Scripted` stands in for a model and speaks two APIs, each at its own path: Anthropic
