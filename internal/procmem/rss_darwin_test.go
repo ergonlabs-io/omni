@@ -7,10 +7,12 @@ import (
 )
 
 func TestGroupMemoryCountsEachProcessAtItsLargerReading(t *testing.T) {
-	savedPS, savedFootprint := psOutput, footprintOf
-	t.Cleanup(func() { psOutput, footprintOf = savedPS, savedFootprint })
+	savedPS, savedFootprint, savedStart := psOutput, footprintOf, startOf
+	t.Cleanup(func() { psOutput, footprintOf, startOf = savedPS, savedFootprint, savedStart })
+	startOf = func(int) (uint64, bool) { return 0, false }
+	t.Cleanup(func() { forget(7); forget(99) })
 	psOutput = func(context.Context) ([]byte, error) {
-		return []byte("11 7 1024\n12 7 4096\n13 8 8192\n"), nil
+		return []byte("11 1 7 1024\n12 1 7 4096\n13 1 8 8192\n"), nil
 	}
 	footprintOf = func(pid int) int64 {
 		switch pid {
@@ -69,7 +71,7 @@ func TestPSReadHasADeadline(t *testing.T) {
 func TestInvalidPSReadingsAreUnknown(t *testing.T) {
 	saved := psOutput
 	t.Cleanup(func() { psOutput = saved })
-	for _, out := range []string{"", "11 7", "bad 7 12", "11 bad 12", "11 7 bad", "11 7 -1", "11 7 9223372036854775807"} {
+	for _, out := range []string{"", "11 1 7", "bad 1 7 12", "11 1 bad 12", "11 1 7 bad", "11 1 7 -1", "11 1 7 9223372036854775807", "11 7 12"} {
 		psOutput = func(context.Context) ([]byte, error) { return []byte(out), nil }
 		if _, err := GroupMemory(7); err == nil {
 			t.Errorf("reading %q was accepted", out)

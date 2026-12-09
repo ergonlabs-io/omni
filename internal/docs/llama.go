@@ -369,7 +369,7 @@ func startLlama(cfg llamaConfig, release func()) (*llamaProc, error) {
 			select {
 			case <-exited:
 				// Anything it left behind in its group goes with it.
-				syscall.Kill(-p.pgid, syscall.SIGKILL)
+				procmem.Kill(p.pgid)
 				all()
 				close(p.done)
 				return
@@ -399,7 +399,7 @@ func (p *llamaProc) kill(why string) {
 		p.why = why
 	}
 	p.mu.Unlock()
-	syscall.Kill(-p.pgid, syscall.SIGKILL)
+	procmem.Kill(p.pgid)
 }
 
 // died says whether a request failed because the server stopped: its

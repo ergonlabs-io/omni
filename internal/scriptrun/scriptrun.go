@@ -494,7 +494,7 @@ func run(ctx context.Context, confined tools.Command, job Job, maxRSS int64, mem
 	var once sync.Once
 	kill := func() {
 		once.Do(func() {
-			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+			procmem.Kill(pgid)
 			_ = cmd.Process.Kill()
 		})
 	}

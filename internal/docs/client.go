@@ -368,7 +368,7 @@ func (c *Client) exec(ctx context.Context, cmd tools.Command, body []byte, lim l
 	done := make(chan error, 1)
 	go func() { done <- p.Wait() }()
 	kill := func() {
-		syscall.Kill(-pgid, syscall.SIGKILL)
+		procmem.Kill(pgid)
 		<-done
 	}
 	timer := time.NewTimer(lim.timeout)
@@ -381,7 +381,7 @@ func (c *Client) exec(ctx context.Context, cmd tools.Command, body []byte, lim l
 		select {
 		case err := <-done:
 			// Anything the worker left behind in its group goes with it.
-			syscall.Kill(-pgid, syscall.SIGKILL)
+			procmem.Kill(pgid)
 			var r reply
 			if line := lastLine(stdout.Bytes()); len(line) == 0 || json.Unmarshal(line, &r) != nil {
 				if err != nil {

@@ -6,11 +6,13 @@ import (
 	"unsafe"
 )
 
-// GroupMemory counts each process as the larger of its RSS and physical footprint.
-// The footprint includes compressed pages and GPU allocations that RSS leaves out,
-// so memory pressure cannot hide those allocations from a cap.
+// GroupMemory counts each process of the run rooted at pgid as the larger of its
+// RSS and physical footprint. The run is its group and every descendant, even
+// one that left the group or was re-parented. The footprint includes compressed
+// pages and GPU allocations that RSS leaves out, so memory pressure cannot hide
+// those allocations from a cap.
 func GroupMemory(pgid int) (int64, error) {
-	return groupUsage(pgid, footprintOf)
+	return groupMemory(pgid, func(p proc) int64 { return max(p.rss, footprintOf(p.pid)) })
 }
 
 // footprintOf is footprint; tests replace it.
