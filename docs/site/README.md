@@ -50,8 +50,9 @@ root-absolute (`/reference/cli/`). Astro's `base` prefixes the links it
 generates, but not root-absolute links written inside markdown — those ship
 as-is and 404 under the `/docs/omni` base path.
 
-Document what the code does today. This project is in Phase 0 and it is
-better to have four accurate pages than twelve aspirational ones.
+Document what the code does today. omni is a shipping CLI and daemon, so a page
+describes what a released build does, and a feature that isn't built yet isn't
+written up as if it were.
 
 Check out [Starlight's docs](https://starlight.astro.build/) or
 [the Astro documentation](https://docs.astro.build) for more.

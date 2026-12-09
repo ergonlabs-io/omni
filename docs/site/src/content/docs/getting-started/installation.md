@@ -27,7 +27,8 @@ curl -fsSL https://raw.githubusercontent.com/ergonlabs-io/omni/main/install.sh |
 The script detects your platform, downloads the matching release archive,
 verifies it against the release `checksums.txt`, installs the binary to
 `~/.local/bin`, and runs `omni init` to create the `~/.omni` tree. A checksum
-mismatch aborts the install; nothing is written.
+mismatch aborts the install; nothing is written. The checksum shows that the
+download is the file the release lists, not who made it: it is not a signature.
 
 It is safe to run again: it replaces the binary (see [Upgrade](#upgrade)), and
 `omni init` never overwrites a config file you have edited.
@@ -48,6 +49,11 @@ sh install.sh --dir /usr/local/bin     # system-wide
 sh install.sh --version v1.0.0         # pin a release
 sh install.sh --no-init                # binary only
 ```
+
+`/usr/local/bin` is usually not writable by you, so the script refuses it unless you
+run it with `sudo` and `--dir` (`curl -fsSL … | sudo sh -s -- --dir /usr/local/bin`).
+Under `sudo` it installs the binary only, and leaves `~/.omni` for you to create:
+run `omni init` as yourself afterwards. Without `sudo`, keep the default directory.
 
 If the install directory is not on your `PATH`, the script says so and prints
 the line to add for your shell.
