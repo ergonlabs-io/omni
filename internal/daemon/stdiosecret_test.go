@@ -39,6 +39,10 @@ func TestMain(m *testing.M) {
 		fakeServe(dir, os.Args[2:])
 		return
 	}
+	if home := os.Getenv(killChildEnv); home != "" {
+		daemonChild(home, os.Getenv(killUpstreamEnv))
+		return
+	}
 	if len(os.Args) > 2 && os.Args[1] == ownerHolderFlag {
 		fmt.Println(ownerHolder(os.Args[2]))
 		return
