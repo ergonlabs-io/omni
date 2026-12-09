@@ -45,15 +45,12 @@ func TestClaudeGateMatchesEveryToolAndFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if launch.Preflight != nil {
-		t.Fatal("Claude needs no preflight")
+	if launch.Preflight == nil {
+		t.Fatal("Claude's version is checked before it starts")
 	}
 	m := gateSettings(t, launch.Args)
 	if m["disableAllHooks"] != false {
 		t.Fatalf("a person's disableAllHooks would switch the gate off: %v", m)
-	}
-	if got := m["allowedHttpHookUrls"]; len(got.([]any)) != 1 || got.([]any)[0] != "http://127.0.0.1:4242/*" {
-		t.Fatalf("%v", got)
 	}
 	groups := m["hooks"].(map[string]any)["PreToolUse"].([]any)
 	if len(groups) != 1 {
@@ -64,11 +61,73 @@ func TestClaudeGateMatchesEveryToolAndFailsClosed(t *testing.T) {
 		t.Fatalf("the hook has to see every tool: %v", group)
 	}
 	hook := group["hooks"].([]any)[0].(map[string]any)
-	if hook["type"] != "http" || hook["url"] != gateURL || hook["timeout"] != float64(3600) || hook["onFailure"] != "block" {
+	// A command, not an http hook: Claude Code sends http hooks through its sandbox's
+	// proxy, which refuses 127.0.0.1.
+	if hook["type"] != "command" || hook["command"] != `'/opt/omni bin/omni' gate '`+gateURL+`'` ||
+		hook["timeout"] != float64(3600) || hook["onFailure"] != "block" || hook["async"] != nil {
 		t.Fatalf("%v", hook)
 	}
-	if len(m) != 3 {
+	if len(m) != 2 {
 		t.Fatalf("the gate sets nothing else of the person's: %v", m)
+	}
+}
+
+func TestClaudeGateNeedsItsOwnExecutable(t *testing.T) {
+	noManaged(t)
+	spec := gateSpec()
+	spec.Self = ""
+	if _, err := claudeGate(spec); err == nil {
+		t.Fatal("no executable for the hook")
+	}
+	spec = gateSpec()
+	spec.URL = "http://example.com/gate/x"
+	if _, err := claudeGate(spec); err == nil {
+		t.Fatal("a gate that isn't on loopback")
+	}
+}
+
+// A Claude Code that lets a tool run when its hook fails is refused before it starts.
+func TestClaudeGatePreflightChecksTheVersion(t *testing.T) {
+	noManaged(t)
+	launch, err := claudeGate(gateSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for _, c := range []struct {
+		out  string
+		code int
+		ok   bool
+	}{
+		{"2.1.318 (Claude Code)\n", 0, true},
+		{"2.1.296 (Claude Code)\n", 0, true},
+		{"2.2.0 (Claude Code)\n", 0, true},
+		{"3.0.0\n", 0, true},
+		{"2.1.295 (Claude Code)\n", 0, false},
+		{"2.1.269 (Claude Code)\n", 0, false},
+		{"1.9.999 (Claude Code)\n", 0, false},
+		{"Claude Code\n", 0, false},
+		{"", 0, false},
+		{"2.1.318 (Claude Code)\n", 1, false},
+	} {
+		bin := filepath.Join(dir, "claude")
+		script := "#!/bin/sh\n[ \"$1\" = --version ] || exit 9\nprintf '" + c.out + "'\nexit " + string(rune('0'+c.code)) + "\n"
+		os.Remove(bin)
+		if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		args, _, err := launch.Preflight(t.Context(), PreflightRun{Binary: bin, Dir: dir})
+		if c.ok != (err == nil) {
+			t.Errorf("%q exit %d: %v", c.out, c.code, err)
+			continue
+		}
+		var refused *Refused
+		if err != nil && (!errors.As(err, &refused) || refused.What != refusedGate) {
+			t.Errorf("%q: %v", c.out, err)
+		}
+		if err == nil && (len(args) != 1 || args[0] != launch.Args[0]) {
+			t.Errorf("the preflight launches with the gate's own arguments: %q", args)
+		}
 	}
 }
 
@@ -99,9 +158,9 @@ func TestClaudeGateRespectsManagedSettings(t *testing.T) {
 		{"unrelated", "managed-settings.json", `{"permissions":{"deny":["Bash(rm:*)"]}}`, true},
 		{"hooks off", "managed-settings.json", `{"disableAllHooks":true}`, false},
 		{"managed hooks only", "managed-settings.json", `{"allowManagedHooksOnly":true}`, false},
-		{"empty allowlist", "managed-settings.json", `{"allowedHttpHookUrls":[]}`, false},
-		{"another host", "managed-settings.json", `{"allowedHttpHookUrls":["https://hooks.example.com/*"]}`, false},
-		{"loopback allowed", "managed-settings.json", `{"allowedHttpHookUrls":["http://127.0.0.1:*/*"]}`, true},
+		// The gate's hook is a command, which allowedHttpHookUrls doesn't cover.
+		{"empty allowlist", "managed-settings.json", `{"allowedHttpHookUrls":[]}`, true},
+		{"another host", "managed-settings.json", `{"allowedHttpHookUrls":["https://hooks.example.com/*"]}`, true},
 		{"in a drop-in", "managed-settings.d/50-org.json", `{"disableAllHooks":true}`, false},
 		{"unreadable", "managed-settings.json", `{not json`, false},
 	}
@@ -152,7 +211,6 @@ func TestClaudeGateReadsManagedSettingsByExactKey(t *testing.T) {
 	for name, body := range map[string]string{
 		"hooks off":    `{"disableAllHooks":true,"DisableAllHooks":false}`,
 		"managed only": `{"allowManagedHooksOnly":true,"AllowManagedHooksOnly":false}`,
-		"allowlist":    `{"allowedHttpHookUrls":["https://hooks.example.com/*"],"AllowedHttpHookUrls":null}`,
 		"last wins":    `{"disableAllHooks":false,"disableAllHooks":true}`,
 	} {
 		t.Run(name, func(t *testing.T) {

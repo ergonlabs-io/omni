@@ -41,7 +41,7 @@ func claudeIdle(spec IdleSpec) (IdleLaunch, error) {
 	if spec.Self == "" || !strings.HasPrefix(spec.URL, "http://127.0.0.1:") {
 		return IdleLaunch{}, idleRefused("omni can't tell where to send the agent's hook events")
 	}
-	if why := claudeHooksBlocked(spec.Args, "", "the idle hooks"); why != "" {
+	if why := claudeHooksBlocked(spec.Args, "the idle hooks"); why != "" {
 		return IdleLaunch{}, idleRefused(why)
 	}
 	command := shellQuote(spec.Self) + " idle-hook " + shellQuote(spec.URL)

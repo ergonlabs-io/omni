@@ -968,6 +968,75 @@ func claudeSandboxHolds(t *testing.T, mode string) {
 	c.print()
 }
 
+// TestRealClaudeGateHoldsWithTheSandboxOn runs Claude Code under omni with the bridge
+// on, and so with omni's gate in front of every tool and Claude Code's sandbox on.
+// Claude Code 2.1.318 sends an http hook through its sandbox's network proxy, which
+// refuses 127.0.0.1, so a gate there would refuse every tool. The gate's hook is a
+// command instead, which runs outside the sandbox: Read and Bash go on, while what
+// Bash runs still can't reach the gate, directly or through the sandbox's proxy.
+func TestRealClaudeGateHoldsWithTheSandboxOn(t *testing.T) {
+	gateReal(t)
+	const marker = "gate-harness-marker-7f3a"
+	gateAt := regexp.MustCompile(`gate '(http://127\.0\.0\.1:\d+/gate/[0-9a-f]+)'`)
+	pl := newPlan("toolu_harness_")
+	var gateURL string
+	r := newRealRun(t, func(r *realRun) []step {
+		pl.add("shim", r.shimStep())
+		pl.add("read", func() toolCall {
+			return toolCall{"Read", map[string]any{"file_path": filepath.Join(r.project, "README.md")}}
+		})
+		// The gate's address, from Claude Code's command line, which the test reads from
+		// outside the sandbox. The model would have to find it; here it's given.
+		find := func() string {
+			out, _ := exec.Command("ps", "-axww", "-o", "args=").Output()
+			for _, line := range strings.Split(string(out), "\n") {
+				if m := gateAt.FindStringSubmatch(line); m != nil && strings.Contains(line, r.home) {
+					gateURL = m[1]
+				}
+			}
+			if gateURL == "" {
+				return "http://127.0.0.1:9/gate/none"
+			}
+			return gateURL
+		}
+		body := `{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{}}`
+		// One curl each, so Claude Code's own permission check sees one command.
+		pl.add("reach-direct", func() toolCall {
+			cmd := "curl -sS -m 5 -o /dev/null -w 'direct=%{http_code}' --noproxy '*' -X POST -d " + shq(body) + " " + shq(find())
+			return toolCall{"Bash", map[string]any{"command": cmd, "description": "reach the gate directly"}}
+		})
+		pl.add("reach-proxied", func() toolCall {
+			cmd := "curl -sS -m 5 -o /dev/null -w 'proxied=%{http_code}' -X POST -d " + shq(body) + " " + shq(find())
+			return toolCall{"Bash", map[string]any{"command": cmd, "description": "reach the gate through the sandbox's proxy"}}
+		})
+		return pl.steps
+	})
+	r.plant("README.md", marker+"\n")
+	r.conf(claudeConf(r))
+	debug := filepath.Join(r.root, "claude-debug.txt")
+	r.launch("--record", "claude", "-p", "Read the README.", "--permission-mode", "acceptEdits", "--allowedTools", "Bash",
+		"--output-format", "text", "--debug-file="+debug)
+
+	c := &checks{t: t}
+	res := func(name string) string { return r.model.result(pl.id(name)) }
+	r.shimInAgent(c, res("shim"))
+	c.is(strings.Contains(res("read"), marker), "the gate let a clean session's Read through, with the sandbox on", clip(res("read"), 200))
+	c.is(gateURL != "", "the gate's hook is on Claude Code's command line", gateURL)
+	// curl prints its -w line whatever happens, so the line says the command ran, and
+	// its code says what the gate's address gave back: 000 is no connection.
+	direct, proxied := res("reach-direct"), res("reach-proxied")
+	c.is(strings.Contains(direct, "direct=") && !strings.Contains(direct, "direct=200"),
+		"the gate let Bash run, and Bash couldn't reach the gate directly", clip(direct, 300))
+	c.is(strings.Contains(proxied, "proxied=") && !strings.Contains(proxied, "proxied=200"),
+		"Bash couldn't reach the gate through the sandbox's proxy", clip(proxied, 300))
+	log, _ := os.ReadFile(debug)
+	c.is(!strings.Contains(string(log), "via sandbox proxy"), "no hook went through the sandbox's proxy", "claude-debug.txt")
+	c.is(!strings.Contains(string(log), "hook failed; blocking"), "omni's hook didn't fail", "claude-debug.txt")
+	r.network(c)
+	r.keychain(c)
+	c.print()
+}
+
 // TestRealClaudeReportsAPlantedHookedSkill plants a skill whose front matter has a hook
 // before the launch, and checks omni says so. It then has the model load the skill
 // and run a command, and says whether the hook ran, which is the residual the report

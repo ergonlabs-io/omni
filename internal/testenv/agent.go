@@ -20,7 +20,7 @@ import (
 // when told to, or when its lifetime is up.
 var fakeAgent = fmt.Sprintf(`#!/bin/sh
 case "$1" in
---version) echo 1.0; exit ;;
+--version) echo "2.1.318 (Claude Code)"; exit ;;
 auth) echo '{"loggedIn":true}'; exit ;;
 esac
 echo $$ > "$AGENT_DIR/pid.tmp" && mv "$AGENT_DIR/pid.tmp" "$AGENT_DIR/pid"

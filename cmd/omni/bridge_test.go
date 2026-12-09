@@ -33,7 +33,10 @@ func openGateIfAsked() {
 
 // recordingAgent writes down how it was started, and stays until told to go.
 // Asked for Codex's app-server, as the gate's preflight does, it is the fake Codex.
+// Asked for its version, as Claude's gate preflight does, it is a Claude Code new
+// enough to be gated, or the version in FAKE_CLAUDE_VERSION.
 const recordingAgent = `#!/bin/sh
+if [ "$1" = --version ]; then echo "${FAKE_CLAUDE_VERSION:-2.1.318} (Claude Code)"; exit 0; fi
 for a in "$@"; do
 	if [ "$a" = app-server ]; then FAKE_AGENT=codex exec "$FAKE_AGENT_BIN" "$@"; fi
 done

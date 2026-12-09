@@ -441,10 +441,11 @@ func runBridge(args []string) int {
 	return exitOK
 }
 
-// runGate is `omni gate <url>`, the command a Codex hook runs. No person runs it, so
-// it isn't in the help. It always exits 0: Codex blocks a call on a deny it can read,
-// and lets it run on anything else, so whatever happens here, a signal or a panic
-// included, ends in a deny unless the gate itself said allow.
+// runGate is `omni gate <url>`, the command a Claude Code or Codex hook runs. No
+// person runs it, so it isn't in the help. It always exits 0: both agents block a
+// call on a deny they can read, and Codex lets it run on anything else, so whatever
+// happens here, a signal or a panic included, ends in a deny unless the gate itself
+// said allow. Claude Code also blocks on a hook that fails, as omni sets onFailure.
 func runGate(args []string) int {
 	var once sync.Once
 	write := func(b []byte) {

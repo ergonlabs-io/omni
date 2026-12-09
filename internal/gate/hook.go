@@ -10,11 +10,11 @@ import (
 	"time"
 )
 
-// Hook is the Codex hook command: it passes the call on stdin to the gate at url and
-// writes the answer for Codex to stdout. Codex lets a tool run on anything but a deny
-// it can read, including a hook that times out or fails, so this turns every
-// outcome that isn't the gate's own allow into a deny, and does so by deadline, ahead
-// of the hook's timeout.
+// Hook is the hook command both agents run: it passes the call on stdin to the gate
+// at url and writes the answer for the agent to stdout. Codex lets a tool run on
+// anything but a deny it can read, including a hook that times out or fails, so this
+// turns every outcome that isn't the gate's own allow into a deny, and does so by
+// deadline, ahead of the hook's timeout.
 //
 // It returns what to write. The caller writes it whatever happens, and a deny on a
 // signal or a panic too: see DenyReply.

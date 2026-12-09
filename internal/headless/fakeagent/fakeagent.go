@@ -45,7 +45,7 @@ func Main() int {
 		if kind == "codex" {
 			fmt.Println("codex-cli 0.200.0")
 		} else {
-			fmt.Println("2.0.0 (Claude Code)")
+			fmt.Println("2.1.318 (Claude Code)")
 		}
 		return 0
 	}

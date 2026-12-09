@@ -17,7 +17,7 @@ import (
 // argsAgent writes down what it was started with, and leaves when told.
 const argsAgent = `#!/bin/sh
 case "$1" in
---version) echo 1.0; exit ;;
+--version) echo "2.1.318 (Claude Code)"; exit ;;
 esac
 for a in "$@"; do printf '%s\n' "$a"; done > "$ARGS_FILE.tmp"
 mv "$ARGS_FILE.tmp" "$ARGS_FILE"

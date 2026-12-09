@@ -33,7 +33,7 @@ import (
 
 // Timeouts, in the order they have to stay in. The agent's hook gives up at
 // HookTimeout, and a hook that times out lets the tool run on both agents unless the
-// gate said no first. So the Codex hook command answers by CommandDeadline, and the
+// gate said no first. So the hook command answers by CommandDeadline, and the
 // gate itself by Deadline, which leaves the command time to pass the answer on.
 const (
 	HookTimeout     = 3600 * time.Second

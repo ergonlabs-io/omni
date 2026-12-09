@@ -597,7 +597,11 @@ and why. A session launched with `--browser` carries the gate too.
 
 The gate is a pre-tool hook added on the command line, in front of every tool the agent
 calls. Nothing is written to your settings, and the agent's own permissions, sandbox
-and settings still decide everything the gate lets through.
+and settings still decide everything the gate lets through. On both agents the hook is
+a command, `omni gate`, which the agent runs outside its sandbox: Claude Code sends
+URL hooks through its sandbox's network proxy, which refuses `127.0.0.1`, where the
+gate listens. The sandbox stays closed to `127.0.0.1`, so the commands the agent runs
+can't reach the gate.
 
 - Tools that only read the machine, such as `Read`, `Grep` and the todo list, go on as
   before. So does starting a subagent, whose own calls come back through the gate.
@@ -629,8 +633,8 @@ skipped or with full access, and holds off interactive shells and web search for
 whole session. omni refuses to start such a session, and says why, rather than start
 it without the gate: for the reasons above, and when you pass Claude Code `--bare` or a
 `--settings` of your own, when Claude Code's
-managed settings turn hooks off, allow only their own, or keep hooks from calling
-`127.0.0.1`, when you pass Codex `-c` settings for `hooks` or `features.hooks`,
+managed settings turn hooks off or allow only their own, when Claude Code is older
+than 2.1.296, which lets a tool run when its hook fails, when you pass Codex `-c` settings for `hooks` or `features.hooks`,
 `--disable hooks` or `--dangerously-bypass-hook-trust`, when Codex itself, asked
 before the start, doesn't list omni's hook as enabled and trusted, and when omni's
 hook, run through your shell the way Codex runs it, doesn't answer cleanly. Codex runs

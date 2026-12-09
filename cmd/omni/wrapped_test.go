@@ -29,7 +29,7 @@ import (
 // leaves when told to. Nothing here is ever a real agent or a real login.
 const scriptedAgent = `#!/bin/sh
 case "$1" in
---version) echo 1.0; exit ;;
+--version) echo "2.1.318 (Claude Code)"; exit ;;
 auth) echo '{"loggedIn":true}'; exit ;;
 esac
 n=0
