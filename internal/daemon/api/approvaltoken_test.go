@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/peer"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
 
 // fakeProcs is a process table. A process that isn't in it doesn't exist, and the
@@ -703,5 +705,44 @@ func TestAWrappedAgentOnAFreshTerminalCanApproveItsOwnSession(t *testing.T) {
 			t.Errorf("%s: %q, want %q", tc.name, e.Message, tc.want)
 		}
 		stillWaiting(t, c, id)
+	}
+}
+
+// holderCounter is a store that counts whose lease Holder was asked about, each of
+// which is a moment when a writer starting would find the session locked.
+type holderCounter struct {
+	sessionlog.Store
+	mu    sync.Mutex
+	asked map[event.SessionID]int
+}
+
+func (s *holderCounter) Holder(ctx context.Context, id event.SessionID) (event.Holder, error) {
+	s.mu.Lock()
+	s.asked[id]++
+	s.mu.Unlock()
+	return s.Store.Holder(ctx, id)
+}
+
+// A tainted session's approval looks at who holds the sessions that are running, and
+// only those: the lease of a session that ended is left alone.
+func TestAuthenticatingDoesNotLockSessionsThatEnded(t *testing.T) {
+	f := newFakeProcs()
+	h := unstartedHarness(t, nil)
+	counter := &holderCounter{Store: h.store, asked: map[event.SessionID]int{}}
+	h.store = counter
+	h.tune = func(s *Server) {
+		s.procs, s.peerOf, s.self = f, f.connected, theDaemon
+		s.now = f.now
+	}
+	h.start()
+	done := h.wrap("ses_done")
+	done.append(t, event.Notice{Level: "info", Code: NoticeEnded, Text: "ended"})
+	h.wrap("ses_live").append(t, approval("apr_1"))
+
+	rpc[AuthenticateResult](t, h.client("x"), "approval.authenticate", Empty{})
+	counter.mu.Lock()
+	defer counter.mu.Unlock()
+	if counter.asked["ses_done"] != 0 || counter.asked["ses_live"] == 0 {
+		t.Errorf("Holder was asked about %v", counter.asked)
 	}
 }

@@ -153,14 +153,20 @@ func descends(table map[int]peer.Process, pid int, roots map[int]bool) bool {
 }
 
 // launches returns the launch processes holding sessions, not counting this daemon.
+// Holder takes a session's lease for a moment, so it is asked only about sessions
+// that haven't ended: a session that ended has let go of its lease, and a client
+// can't be started by what is no longer running.
 func (s *Server) launches(ctx context.Context) (map[int]bool, error) {
-	ids, err := s.cfg.Sessions.IDs(ctx)
+	sums, err := s.sums.all(ctx)
 	if err != nil {
 		return nil, err
 	}
 	holders := map[int]bool{}
-	for _, id := range ids {
-		holder, err := s.cfg.Sessions.Holder(ctx, id)
+	for _, sum := range sums {
+		if sum.fold.ended {
+			continue
+		}
+		holder, err := s.cfg.Sessions.Holder(ctx, sum.meta.ID)
 		switch {
 		case errors.Is(err, sessionlog.ErrNoHolder), errors.Is(err, sessionlog.ErrNotFound), errors.Is(err, sessionlog.ErrNewerFormat):
 		case err != nil:
