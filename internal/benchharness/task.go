@@ -12,7 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -58,6 +60,12 @@ type Task struct {
 	Source string
 	// TestNetwork says test.sh downloads what it needs as it runs.
 	TestNetwork bool
+	// Expect is what a task asks of the tool calls. See [ToolCheck].
+	Expect []Expect
+	// Par is the model calls a tidy solve takes, 0 for a task that sets none, and
+	// Writes the files it may add or change. See clean.go.
+	Par    int
+	Writes []string
 }
 
 // taskFile holds the parts of task.toml the runner reads.
@@ -81,6 +89,19 @@ type taskFile struct {
 		MemoryMB    int     `toml:"memory_mb"`
 		GPUs        int     `toml:"gpus"`
 	} `toml:"environment"`
+	Expect []struct {
+		Tool     string `toml:"tool"`
+		Input    string `toml:"input"`
+		Also     string `toml:"also"`
+		Unless   string `toml:"unless"`
+		Forbid   bool   `toml:"forbid"`
+		Min      int    `toml:"min"`
+		Together bool   `toml:"together"`
+	} `toml:"expect"`
+	Drill struct {
+		Par    int      `toml:"par"`
+		Writes []string `toml:"writes"`
+	} `toml:"drill"`
 }
 
 // LoadTask reads a task directory. The directory's name is the task's ID.
@@ -107,7 +128,34 @@ func LoadTask(dir string) (*Task, error) {
 	if f.Metadata.Split != "" && f.Metadata.Split != SplitDev && f.Metadata.Split != SplitHeldOut {
 		return nil, fmt.Errorf("benchharness: task %s: split %q: want %s or %s", dir, f.Metadata.Split, SplitDev, SplitHeldOut)
 	}
+	var expect []Expect
+	for _, e := range f.Expect {
+		if e.Tool == "" {
+			return nil, fmt.Errorf("benchharness: task %s: an expect names no tool", dir)
+		}
+		x := Expect{Tool: e.Tool, Forbid: e.Forbid, Min: e.Min, Together: e.Together}
+		for _, p := range []struct {
+			text string
+			into **regexp.Regexp
+		}{{e.Input, &x.Input}, {e.Also, &x.Also}, {e.Unless, &x.Unless}} {
+			if p.text == "" && p.into != &x.Input {
+				continue
+			}
+			if *p.into, err = regexp.Compile(p.text); err != nil {
+				return nil, fmt.Errorf("benchharness: task %s: expect pattern %q: %w", dir, p.text, err)
+			}
+		}
+		expect = append(expect, x)
+	}
+	for _, p := range f.Drill.Writes {
+		if _, err := path.Match(p, ""); err != nil {
+			return nil, fmt.Errorf("benchharness: task %s: writes %q: %w", dir, p, err)
+		}
+	}
 	return &Task{
+		Expect:          expect,
+		Par:             f.Drill.Par,
+		Writes:          f.Drill.Writes,
 		ID:              filepath.Base(dir),
 		Dir:             dir,
 		Instruction:     string(instruction),

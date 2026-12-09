@@ -1,0 +1,1 @@
+Use the search tool with a regular expression to find every function under src/ whose name starts with handler_. How many are there? Answer with a number. Write only the answer to the file answer.txt, with nothing else in it. Don't change any other file.

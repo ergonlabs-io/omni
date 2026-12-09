@@ -45,6 +45,8 @@ type Campaign struct {
 	// ModelKey is a hosted model's credential. It stays on this machine's side of the
 	// gate and is never written down.
 	ModelKey Secret
+	// Upstream is [RunConfig.Upstream] for every run.
+	Upstream string
 	// Backend gives a run's model URL. close ends it, for a backend that's per-run.
 	Backend func(t *Task) (url string, close func(), err error)
 	Set     string
@@ -375,6 +377,7 @@ func (c *Campaign) runOne(ctx context.Context, s planStep) *RunResult {
 		Model:     c.Model,
 		ModelURL:  url,
 		ModelKey:  c.ModelKey,
+		Upstream:  c.Upstream,
 		Replicate: s.replicate,
 		Attempt:   s.attempt,
 		Dir:       filepath.Join(c.Out, "runs", s.task.ID, s.harness.Name(), fmt.Sprintf("%d-%d", s.replicate, s.attempt)),

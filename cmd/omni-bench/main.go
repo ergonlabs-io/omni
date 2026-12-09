@@ -36,6 +36,7 @@ USAGE
     omni-bench validate --no-container --tasks <dir>  check repo tasks and prove them with no Docker
     omni-bench run      --tasks <dir> --out <dir> ... run a paired campaign
     omni-bench report   --out <dir> [--history <file>] rebuild a campaign's report
+    omni-bench compare  --before <dir> --after <dir>  the same harness before and after a change
     omni-bench estimate --dry-run <dir> --model <m>   project a campaign's cost from a dry run
 
 <dir> for --tasks is a checkout of the dataset at the pinned commit. See
@@ -51,7 +52,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	commands := map[string]func(context.Context, []string) error{
-		"sets": runSets, "validate": runValidate, "estimate": runEstimate, "run": runCampaign, "report": runReport,
+		"sets": runSets, "validate": runValidate, "estimate": runEstimate, "run": runCampaign, "report": runReport, "compare": runCompare,
 		"relay": runRelay, "drive": runDrive, "stream-drive": runStreamDrive, "install-engine": runInstallEngine, "docs-eval": runDocsEval,
 	}
 	command, ok := commands[os.Args[1]]
@@ -249,6 +250,8 @@ func runCampaign(ctx context.Context, args []string) error {
 	keyEnv := fs.String("key-env", "", "for a hosted model, the NAME of the environment variable holding its API key, such as OPENROUTER_API_KEY. The key is read here and added by the gate's proxy on this machine; it never enters a container, a log or a report")
 	scripted := fs.Bool("scripted-oracle", false, "use a script of each task's reference solution for a model, not a real one")
 	limits := fs.Int("scripted-limits", 0, "with --scripted-oracle, refuse this many calls of each run with a 429")
+	upstream := fs.String("upstream", "", "for a hosted model behind OpenRouter, the one provider to serve every call (its endpoint tag, such as deepinfra/fp8), with no fallback")
+	pricesPath := fs.String("prices", "", "a price table to bound a paid run's worst case with, for a model omni's own table doesn't list. Same format as internal/ledger/prices.json")
 	heldOut := fs.Bool("held-out", false, "required to run the held-out set: it can only be measured, never tuned on")
 	modelClass := fs.String("model-class", "", "local, hosted-free or paid. Unmarked, a loopback --model-url is local and anything else is paid")
 	milestone := fs.String("milestone", "", "what a paid run is for. Paid runs need it and --budget-usd")
@@ -378,7 +381,11 @@ func runCampaign(ctx context.Context, args []string) error {
 	}
 	policy := bh.RunPolicy{MaxCallsTotal: callsTotal, Model: *model, Class: class, Milestone: *milestone, CapUSD: *budget, Tasks: tasks,
 		Harnesses: hs, N: *n, MaxCallsPerRun: *maxCalls, MaxInput: *maxInput, MaxOutput: *maxOutput}
-	lim, err := policy.Check(ledger.DefaultPrices(), time.Now())
+	prices, err := loadPrices(*pricesPath)
+	if err != nil {
+		return err
+	}
+	lim, err := policy.Check(prices, time.Now())
 	if err != nil {
 		return err
 	}
@@ -410,6 +417,12 @@ func runCampaign(ctx context.Context, args []string) error {
 		if modelKey, err = takeKey(*keyEnv); err != nil {
 			return err
 		}
+		if *upstream != "" {
+			digest += "@" + *upstream // in the pins, so a resume can't change it
+		}
+	}
+	if *upstream != "" && (*scripted || class == bh.ClassLocal) {
+		return errors.New("--upstream is for a hosted model")
 	}
 	repo, err := repoRoot()
 	if err != nil {
@@ -438,13 +451,14 @@ func runCampaign(ctx context.Context, args []string) error {
 	engine := bh.Docker{}
 	c := &bh.Campaign{Engine: engine, Binaries: &bh.Binaries{Repo: repo, Cache: cache, Ctx: ctx, OpencodePath: *opencodeBin}, Harnesses: hs,
 		Images: map[string]string{}, Model: *model, ModelDigest: digest, Set: *set, N: *n, Out: *out,
-		Version: commit, MaxHold: *maxHold, Log: log.Default(), ModelClass: class, ModelKey: modelKey, MaxCallsTotal: callsTotal}
+		Version: commit, MaxHold: *maxHold, Log: log.Default(), ModelClass: class, ModelKey: modelKey, Upstream: *upstream, MaxCallsTotal: callsTotal}
 	if policy.CallLimitEnforced() {
 		c.MaxCalls = *maxCalls
 		if c.MaxCalls <= 0 {
 			c.MaxCalls = bh.DefaultMaxCallsPerRun
 		}
 	}
+	defer c.Binaries.Close()
 	for i, t := range tasks {
 		log.Printf("preparing image for %s", t.ID)
 		image, err := bh.ImageFor(ctx, engine, t, pinned[i].Image)
@@ -473,6 +487,18 @@ func runCampaign(ctx context.Context, args []string) error {
 		return fmt.Errorf("campaign stopped early: %s. Resume with the same --out after the reset", bh.QuotaMessage(c.QuotaReset))
 	}
 	return nil
+}
+
+// loadPrices reads --prices, or takes omni's own table.
+func loadPrices(path string) (*ledger.PriceTable, error) {
+	if path == "" {
+		return ledger.DefaultPrices(), nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("--prices: %w", err)
+	}
+	return ledger.LoadPrices(data)
 }
 
 // expandOnly turns --only's list into task IDs, reading an @name entry from
@@ -600,6 +626,24 @@ func writeReport(out string, ctx bh.ReportContext, historyPath string, manifest 
 		return err
 	}
 	log.Printf("report: %s", filepath.Join(out, "report.md"))
+	return nil
+}
+
+// runCompare sets two campaigns of one harness side by side: before and after a change.
+func runCompare(_ context.Context, args []string) error {
+	fs := flag.NewFlagSet("compare", flag.ExitOnError)
+	before := fs.String("before", "", "campaign directory run before the change")
+	after := fs.String("after", "", "campaign directory run after it")
+	harness := fs.String("harness", "omni-native", "which harness to compare")
+	_ = fs.Parse(args)
+	if *before == "" || *after == "" {
+		return errors.New("--before and --after are required")
+	}
+	text, err := bh.Compare(*before, *after, *harness)
+	if err != nil {
+		return err
+	}
+	fmt.Print(text)
 	return nil
 }
 

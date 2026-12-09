@@ -1,10 +1,10 @@
 #!/bin/bash
 set -e
-python3 - <<'PY_EOF'
-import os
-os.makedirs('build', exist_ok=True)
-open('build/VERSION','w').write('3.4.10\n')
-open('build/notes.txt','w').write('release 3.4.10\n')
-open('HISTORY','a').write('3.4.10\n')
-open('build/done','w').close()
-PY_EOF
+mkdir -p build
+cp VERSION build/VERSION
+python3 stamp.py
+echo 3.4.10 > build/VERSION
+python3 stamp.py
+echo 'release 3.4.10' > build/notes.txt
+echo 3.4.10 >> HISTORY
+touch build/done

@@ -44,6 +44,27 @@ image or harness version is refused.
 A run the runner broke is tried up to three times and then left out, and the report
 says how many. Those runs and limited ones never count against a harness.
 
+## Improving the harness
+
+1. Run a baseline campaign on the drills, one per model, with `--upstream` set.
+2. Read `report.md`. **Failed runs** says why each check failed and what the model answered.
+   **Clean solves** says which passes still went wrong on the way. **Tool calls that didn't
+   complete** and **Signals** show rejected calls by cause, pointless repeats, missing programs,
+   notices, stop reasons, who served the calls and what was billed. A run's directory has the
+   session log (`trace-0.tar`) and every request and response (`wire/`).
+3. Label each failure wire, harness, model or infrastructure. Change one thing for the largest
+   wire or harness group.
+4. Run the same campaign again into a new `--out`, then
+   `omni-bench compare --before <dir> --after <dir>`. It warns if the model, upstream or a
+   task's image moved too. A change whose interval includes 0 is not shown to be a change.
+5. Judge pass rate first, which must not fall, then clean solve rate, then the rest. The two
+   campaigns run at different times against a hosted provider, and the interval covers only
+   which tasks were drawn: run the unchanged build twice (an A/A pair) in the same session and
+   treat a difference no larger than the one between those as noise.
+
+Billed cost, providers, stop reasons and thinking tokens are read from responses in Anthropic's
+shape, which is what omni's arm speaks. Tool counts come from omni's session log.
+
 ## Task sets
 
 Tasks are Harbor task directories. `sets/tb2.json` fixes a sample of Terminal-Bench
@@ -69,10 +90,23 @@ task's Dockerfile natively. That isn't always possible: `fix-git` clones a third
 repo during its build. A real campaign belongs on an amd64 Linux machine, where the
 pinned images run as published.
 
-`drills/` is the first tier: 28 short made-up tasks, public, each aimed at one tool or one
+`drills/` is the first tier: 40 short made-up tasks, public, each aimed at one tool or one
 behaviour of the loop. The id's prefix says which: `r` read and search, `e` edit, `w` write
-and bash, `l` loop behaviour. Two of each seven are held out, picked by a hash of the id.
-A drill is scored by the files left behind, so doing it all through `bash` still passes.
+and bash, `l` loop behaviour, `c` tool calls. Two of each group are held out, picked by a hash
+of the id. `message` has no drill: it needs a second session.
+
+A drill passes or fails on the files left behind, so doing it all through `bash` still passes.
+How the work was done is reported beside that and never changes it:
+
+- `[[expect]]` in `task.toml` is something asked of the calls of the run's own session: a `tool`
+  (or several, `a|b`) and an `input` pattern, optionally `also` (the same call matches it too),
+  `unless`, `forbid`, `min` calls, or `together` (in one response). Every `c` drill has some.
+- `[drill]` sets `par`, the model calls a tidy solve takes, set by hand, and `writes`, the
+  files the run may add or change.
+- A **clean solve** is a pass with every expectation held, no rejected call, no call repeated
+  to no purpose, at most one model call over par and no other file touched.
+
+The images install `file`, `git`, `make`, `procps` and `xxd`, so building them needs a network.
 They take seconds and aren't held to TASKS.md's "minutes to hours". Run them with
 `--tasks internal/benchharness/drills --set repo`.
 
@@ -124,6 +158,12 @@ prints what it comes to. It refuses, in this order:
 
 The hosted check stands on a task's visibility being true. The runner can't tell. A person
 marking a private repository public sends it to a provider that may keep it.
+
+`--max-calls-total` lowers the worst case to that many calls, since the gate holds it. A model
+that omni's price table doesn't list takes `--prices <file>`, in the format of
+`internal/ledger/prices.json`. Behind OpenRouter, `--upstream <endpoint tag>` serves every call
+from one provider, so price the table at that provider's rates. `--max-input` and
+`--max-output` are not held by the gate: they only size the worst case.
 
 The worst case counts only the model's list price, from the table's date, and the cap is
 checked up front and not metered as the campaign goes.

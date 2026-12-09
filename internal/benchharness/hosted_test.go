@@ -261,7 +261,7 @@ func TestTheKeyedHopSetsTheKeyAndDropsEverythingElse(t *testing.T) {
 	}))
 	defer srv.Close()
 	target := mustURL(t, srv.URL+"/api")
-	hop := httptest.NewServer(newKeyedForward(target, fakeKey, nil))
+	hop := httptest.NewServer(newKeyedForward(target, fakeKey, "", nil))
 	defer hop.Close()
 	req, _ := http.NewRequest(http.MethodPost, hop.URL+"/v1/chat/completions?api_key=zzz", strings.NewReader("{}"))
 	for k, v := range map[string]string{"Authorization": "Bearer from-container", "X-Api-Key": "from-container", "Cookie": "c=1"} {
@@ -346,5 +346,35 @@ func TestPrivateTasksStayPrivate(t *testing.T) {
 		if task.Visibility != VisibilityPrivate {
 			t.Errorf("%s is %s: its code is private omni code", task.ID, task.Visibility)
 		}
+	}
+}
+
+func TestKeyedForwardPinsTheUpstream(t *testing.T) {
+	var got []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, _ = io.ReadAll(r.Body)
+	}))
+	defer srv.Close()
+	target, err := url.Parse(srv.URL)
+	must(t, err)
+	hop := httptest.NewServer(newKeyedForward(target, fakeKey, "deepinfra/fp8", nil))
+	defer hop.Close()
+
+	// A harness's own routing is replaced, and the rest of the body is untouched.
+	resp, err := http.Post(hop.URL+"/v1/messages", "application/json",
+		strings.NewReader(`{"model":"m","provider":{"order":["dear"]},"max_tokens":5}`))
+	must(t, err)
+	must(t, resp.Body.Close())
+	want := `{"max_tokens":5,"model":"m","provider":{"allow_fallbacks":false,"order":["deepinfra/fp8"]}}`
+	if string(got) != want {
+		t.Errorf("sent %s, want %s", got, want)
+	}
+
+	got = nil
+	resp, err = http.Post(hop.URL+"/v1/messages", "application/json", strings.NewReader(`not json`))
+	must(t, err)
+	must(t, resp.Body.Close())
+	if resp.StatusCode != http.StatusBadRequest || got != nil {
+		t.Errorf("an unpinnable request went out: %d %s", resp.StatusCode, got)
 	}
 }

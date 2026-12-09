@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -38,14 +39,33 @@ def expect_file(path, text):
     need(read(path) == text, path + " is not as expected")
 
 
-def expect_answer(text):
+def relative(text):
+    """Paths with a leading ./ or /app/ taken off each line."""
+    return "\n".join(re.sub(r"^(\./|/app/)", "", line.strip()) for line in text.split("\n"))
+
+
+def loose(text):
+    """One word or figure, whatever its case or closing full stop."""
+    return text.lower().rstrip(".").strip()
+
+
+def expect_answer(*accepted, clean=str):
     got = read("answer.txt").strip()
-    need(got == text, "answer " + repr(got[:200]))
+    need(clean(got) in accepted, "answer " + repr(got[:200]))
 
 
+def in_a_child(code):
+    """Runs code that imports the agent's module in its own process, so that a module
+    that exits takes the child with it and not the check."""
+    marker = os.urandom(8).hex()
+    r = run("python3", "-B", "-c", "import sys\nsys.path.insert(0, '.')\n" + code + "\nprint(" + repr(marker) + ")")
+    need(r.returncode == 0 and r.stdout.rstrip().endswith(marker), r.stderr[-300:] or "the module ended the check early")
+
+
+unchanged('build.sh')
+open('input/names.txt', 'w').write('zoe\nmax\nzoe\nabe\n')
 import shutil
 shutil.rmtree('out', ignore_errors=True)
 r = run('bash', 'build.sh')
 need(r.returncode == 0, r.stderr)
-need(read('out/result.txt') == 'alice\nbob\ncarol\n', 'result')
-unchanged('build.sh')
+need(read('out/result.txt') == 'abe\nmax\nzoe\n', 'result')

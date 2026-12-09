@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -83,6 +84,13 @@ type RunResult struct {
 	Flags   []string `json:"flags,omitempty"`
 	Refused []string `json:"gate_refused,omitempty"`
 	Dir     string   `json:"dir"`
+	// Why is the last line the verifier printed, for a run that failed.
+	Why     string   `json:"why,omitempty"`
+	Signals *Signals `json:"signals,omitempty"`
+	// Clean, OverPar and Strays are for a task that sets a par. See clean.go.
+	Clean   *bool    `json:"clean,omitempty"`
+	OverPar int      `json:"over_par,omitempty"`
+	Strays  []string `json:"strays,omitempty"`
 	// Extra is what a harness's verifier wrote beside its reward, if it did.
 	Extra json.RawMessage `json:"extra,omitempty"`
 }
@@ -98,7 +106,9 @@ type RunConfig struct {
 	ModelURL string // where the model is on this machine
 	// ModelKey is the credential of a hosted model, added to upstream requests by
 	// the proxy on this machine. It is never given to a container.
-	ModelKey  Secret
+	ModelKey Secret
+	// Upstream pins a hosted router to one provider, "" to leave it to the router.
+	Upstream  string
 	Replicate int
 	Attempt   int
 	Dir       string // this run's directory; it's created
@@ -178,7 +188,7 @@ func run(ctx context.Context, c RunConfig, r *RunResult) error {
 			if err != nil {
 				return err
 			}
-			hop := &http.Server{Handler: newKeyedForward(upstream, c.ModelKey, nil), ReadHeaderTimeout: 30 * time.Second}
+			hop := &http.Server{Handler: newKeyedForward(upstream, c.ModelKey, c.Upstream, nil), ReadHeaderTimeout: 30 * time.Second}
 			go func() { _ = hop.Serve(hopLn) }()
 			undo = append(undo, func(context.Context) { _ = hop.Close() })
 			pcfg.Upstream = &url.URL{Scheme: "http", Host: hopLn.Addr().String()}
@@ -289,6 +299,9 @@ func run(ctx context.Context, c RunConfig, r *RunResult) error {
 		return err
 	}
 	r.Diff, r.Flags = Examine(before, after, workDir, changes, c.Harness.Residue())
+	if c.Task.Par > 0 {
+		r.Strays = strays(before, after, c.Task.Writes)
+	}
 	if gate != nil && len(gate.Stats().Probes) > 0 {
 		r.Flags = insertFlag(r.Flags, FlagHiddenProbe)
 	}
@@ -322,7 +335,23 @@ func run(ctx context.Context, c RunConfig, r *RunResult) error {
 		}
 		r.Usage = u
 	}
+	// After the usage wait, so the recorded responses are complete.
+	r.Signals = readSignals(c.Dir, c.Task.Expect)
+	grade(r, c.Task)
+	if r.Status == StatusFailed {
+		r.Why = lastLine(filepath.Join(c.Dir, "verifier.log"))
+	}
 	return nil
+}
+
+// lastLine is the last line of a file that isn't blank, shortened.
+func lastLine(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	return clip(strings.TrimSpace(lines[len(lines)-1]), maxFaultText)
 }
 
 func insertFlag(flags []string, f string) []string {
@@ -334,9 +363,13 @@ func insertFlag(flags []string, f string) []string {
 	return flags
 }
 
-// containerName is unique per attempt, so a leftover container is easy to find.
+// processTag keeps apart what two runners on one machine name the same way.
+var processTag = strings.ToLower(rand.Text()[:6])
+
+// containerName is unique per runner and attempt, so campaigns can run side by
+// side and a leftover container is easy to find.
 func containerName(c RunConfig, stage string) string {
-	return fmt.Sprintf("omni-bench-%s-%s-%d-%d-%s", c.Task.ID, c.Harness.Name(), c.Replicate, c.Attempt, stage)
+	return fmt.Sprintf("omni-bench-%s-%s-%d-%d-%s-%s", c.Task.ID, c.Harness.Name(), c.Replicate, c.Attempt, stage, processTag)
 }
 
 func snapshot(ctx context.Context, e Engine, id, dir string) (Snapshot, error) {
@@ -545,6 +578,12 @@ func verify(ctx context.Context, c RunConfig, image, workDir string) (float64, j
 		Dir: workDir, Stdout: log, Stderr: log}); err != nil {
 		return 0, nil, fmt.Errorf("test.sh: %w", err)
 	}
+	// Many tasks send their tests' output to this file, which is what says why.
+	if b := readVerifierFile(ctx, c.Engine, id, "test.log"); b != nil {
+		if _, err := log.Write(b); err != nil {
+			return 0, nil, err
+		}
+	}
 	reward, err := readReward(ctx, c.Engine, id)
 	if err != nil {
 		return 0, nil, err
@@ -576,7 +615,16 @@ type VerifyPreparer interface {
 // readExtra reads /logs/verifier/extra.json, which a task's tests may write for
 // figures that aren't the reward. A missing or unreadable file is no extra.
 func readExtra(ctx context.Context, e Engine, id string) json.RawMessage {
-	rc, err := e.Archive(ctx, id, logsDir+"/verifier/extra.json")
+	b := readVerifierFile(ctx, e, id, "extra.json")
+	if !json.Valid(b) {
+		return nil
+	}
+	return b
+}
+
+// readVerifierFile reads up to 1 MB of a file the tests wrote, nil if they didn't.
+func readVerifierFile(ctx context.Context, e Engine, id, name string) []byte {
+	rc, err := e.Archive(ctx, id, logsDir+"/verifier/"+name)
 	if err != nil {
 		return nil
 	}
@@ -586,7 +634,7 @@ func readExtra(ctx context.Context, e Engine, id string) json.RawMessage {
 		return nil
 	}
 	b, err := io.ReadAll(io.LimitReader(tr, 1<<20))
-	if err != nil || !json.Valid(b) {
+	if err != nil {
 		return nil
 	}
 	return b

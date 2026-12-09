@@ -41,6 +41,9 @@ type Binaries struct {
 	OpencodePath string
 
 	mu sync.Mutex
+	// own and built are goBuild's directory and what it has made there.
+	own   string
+	built map[string]string
 }
 
 func (b *Binaries) dir(arch string) (string, error) {
@@ -53,24 +56,51 @@ func exists(path string) bool {
 	return err == nil
 }
 
+// goBuild builds a package once for the life of b, into a directory of its own.
+// A campaign so measures one build, whatever is edited while it runs, and another
+// runner on this machine can't swap it.
 func (b *Binaries) goBuild(arch, pkg, name string) (string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	dir, err := b.dir(arch)
-	if err != nil {
-		return "", err
+	key := arch + "/" + name
+	if out := b.built[key]; out != "" {
+		return out, nil
 	}
-	out := filepath.Join(dir, name)
+	if b.own == "" {
+		if err := os.MkdirAll(b.Cache, 0o755); err != nil {
+			return "", err
+		}
+		own, err := os.MkdirTemp(b.Cache, "build-")
+		if err != nil {
+			return "", err
+		}
+		b.own = own
+	}
+	out := filepath.Join(b.own, arch, name)
 	cmd := exec.CommandContext(b.Ctx, "go", "build", "-trimpath", "-o", out, pkg)
 	cmd.Dir = b.Repo
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
 	if msg, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("benchharness: building %s: %w: %s", pkg, err, msg)
 	}
+	if b.built == nil {
+		b.built = map[string]string{}
+	}
+	b.built[key] = out
 	return out, nil
 }
 
-// Omni builds omni from this checkout, every time, since it's what's being measured.
+// Close removes what goBuild made.
+func (b *Binaries) Close() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.own != "" {
+		_ = os.RemoveAll(b.own)
+	}
+	b.own, b.built = "", nil
+}
+
+// Omni builds omni from this checkout, since it's what's being measured.
 func (b *Binaries) Omni(arch string) (string, error) { return b.goBuild(arch, "./cmd/omni", "omni") }
 
 // Bench builds the relay that runs in the container.
@@ -197,7 +227,30 @@ func GitCommit(ctx context.Context, repo string) (string, error) {
 		return "", err
 	}
 	if status != "" {
-		head += "-dirty"
+		// The changes are hashed, so two different uncommitted builds don't share a
+		// version and a campaign can't be resumed with another one.
+		diff, err := run("diff", "HEAD", "--binary")
+		if err != nil {
+			return "", err
+		}
+		others, err := run("ls-files", "--others", "--exclude-standard", "-z")
+		if err != nil {
+			return "", err
+		}
+		sum := sha256.New()
+		sum.Write([]byte(diff))
+		for _, name := range strings.Split(others, "\x00") {
+			if name == "" {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(repo, name))
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return "", err
+			}
+			fmt.Fprintf(sum, "\x00%s\x00%d\x00", name, len(data))
+			sum.Write(data)
+		}
+		head += "-dirty-" + hex.EncodeToString(sum.Sum(nil))[:8]
 	}
 	return head, nil
 }

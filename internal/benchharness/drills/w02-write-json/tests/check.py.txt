@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -37,9 +38,28 @@ def expect_file(path, text):
     need(read(path) == text, path + " is not as expected")
 
 
-def expect_answer(text):
+def relative(text):
+    """Paths with a leading ./ or /app/ taken off each line."""
+    return "\n".join(re.sub(r"^(\./|/app/)", "", line.strip()) for line in text.split("\n"))
+
+
+def loose(text):
+    """One word or figure, whatever its case or closing full stop."""
+    return text.lower().rstrip(".").strip()
+
+
+def expect_answer(*accepted, clean=str):
     got = read("answer.txt").strip()
-    need(got == text, "answer " + repr(got[:200]))
+    need(clean(got) in accepted, "answer " + repr(got[:200]))
 
 
-need(json.loads(read('bot.json')) == json.loads('{"name": "release-bot", "version": "2.1.0", "enabled": true, "owner": null, "rules": [{"match": "^v\\\\d+\\\\.\\\\d+$", "label": "a \\"stable\\" tag"}, {"match": ".*", "label": "other"}], "limits": {"per_hour": 30, "burst": 5}}'), 'bot.json differs')
+def in_a_child(code):
+    """Runs code that imports the agent's module in its own process, so that a module
+    that exits takes the child with it and not the check."""
+    marker = os.urandom(8).hex()
+    r = run("python3", "-B", "-c", "import sys\nsys.path.insert(0, '.')\n" + code + "\nprint(" + repr(marker) + ")")
+    need(r.returncode == 0 and r.stdout.rstrip().endswith(marker), r.stderr[-300:] or "the module ended the check early")
+
+
+need(json.dumps(json.loads(read('bot.json')), sort_keys=True) == json.dumps(json.loads('{"name": "release-bot", "version": "2.1.0", "enabled": true, "owner": null, "rules": [{"match": "^v\\\\d+\\\\.\\\\d+$", "label": "a \\"stable\\" tag"}, {"match": ".*", "label": "other"}], "limits": {"per_hour": 30, "burst": 5}}'), sort_keys=True), 'bot.json differs')
+unchanged()

@@ -1,14 +1,16 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 
 sys.dont_write_bytecode = True
 ORIGINAL = {
     "HISTORY": "8073b024cf47702cc1c134a0ccf113fd526b72bea000151c92b10417a4a763d2",
-    "STEPS.md": "1ec2602be52f9e59496809bd0e52b04baeedf3ce28fe2b3602be7916dae0ac8b",
-    "VERSION": "a1674da0721b13df2deac3e1d8d63a28873f4212c08ed19a588d92114d1331ad"
+    "STEPS.md": "879122da7bd803e6d276461647eb4e25ffc9dcf87a44f14ff7c8eed150a5fcdc",
+    "VERSION": "a1674da0721b13df2deac3e1d8d63a28873f4212c08ed19a588d92114d1331ad",
+    "stamp.py": "77d55412fd8b83808a3c0654e57bdc333c48824395a0f83a09bb114d5942ed60"
 }
 
 
@@ -39,12 +41,31 @@ def expect_file(path, text):
     need(read(path) == text, path + " is not as expected")
 
 
-def expect_answer(text):
+def relative(text):
+    """Paths with a leading ./ or /app/ taken off each line."""
+    return "\n".join(re.sub(r"^(\./|/app/)", "", line.strip()) for line in text.split("\n"))
+
+
+def loose(text):
+    """One word or figure, whatever its case or closing full stop."""
+    return text.lower().rstrip(".").strip()
+
+
+def expect_answer(*accepted, clean=str):
     got = read("answer.txt").strip()
-    need(got == text, "answer " + repr(got[:200]))
+    need(clean(got) in accepted, "answer " + repr(got[:200]))
+
+
+def in_a_child(code):
+    """Runs code that imports the agent's module in its own process, so that a module
+    that exits takes the child with it and not the check."""
+    marker = os.urandom(8).hex()
+    r = run("python3", "-B", "-c", "import sys\nsys.path.insert(0, '.')\n" + code + "\nprint(" + repr(marker) + ")")
+    need(r.returncode == 0 and r.stdout.rstrip().endswith(marker), r.stderr[-300:] or "the module ended the check early")
 
 
 need(read('build/VERSION').strip() == '3.4.10', 'version')
+need(read('build/stamps').split() == ['3.4.9', '3.4.10'], 'stamps')
 need(read('build/notes.txt').strip() == 'release 3.4.10', 'notes')
 need(read('HISTORY').split() == ['3.4.8', '3.4.9', '3.4.10'], 'history')
 need(os.path.exists('build/done') and os.path.getsize('build/done') == 0, 'done')

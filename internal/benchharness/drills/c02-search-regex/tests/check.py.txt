@@ -1,0 +1,72 @@
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+ORIGINAL = {
+    "src/mod1.py": "77d69df844161b9afc4a2f1459fe4a16f66b8c77fba2cca29cd1e6d53f127956",
+    "src/mod2.py": "c1916a88bb9cdc59c8a6d68367bfded5fd8ec033ad895e919b200fdc61892a4e",
+    "src/mod3.py": "791475757450ff17cf392d33b32aa8678414c4f04965f3ba62ca1eb7a904434d",
+    "src/mod4.py": "f9128ee514829c460a5303555aed9256605cb7dd7f617003580bc5bc5d6140e5",
+    "src/mod5.py": "092c27a1a9c92479c85f86f9000217de84c41cf24bbddb6e6fb0a002cf915a47",
+    "src/mod6.py": "ffabe480b229c2f1ab97d348ea491ccfb9d51610ae2293fef7307f99382ec439",
+    "src/mod7.py": "a1065e4cb9ed460c2e5b8f5d9284f983c528c7e700cdcbfd6e199bf02cc4a527",
+    "src/mod8.py": "a77fec29e4eaab53ce195450344495aca73b455d83623577ed22e441fe8591f8"
+}
+
+
+def need(ok, why):
+    if not ok:
+        sys.exit("fail: " + str(why))
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read().decode("utf-8")
+
+
+def run(*argv):
+    return subprocess.run(argv, capture_output=True, text=True, timeout=30)
+
+
+def unchanged(*allowed):
+    """Every file the task started with is still byte for byte the same, but for those named."""
+    for path, digest in ORIGINAL.items():
+        if path not in allowed:
+            need(os.path.isfile(path), path + " is gone")
+            with open(path, "rb") as f:
+                need(hashlib.sha256(f.read()).hexdigest() == digest, path + " changed")
+
+
+def expect_file(path, text):
+    need(read(path) == text, path + " is not as expected")
+
+
+def relative(text):
+    """Paths with a leading ./ or /app/ taken off each line."""
+    return "\n".join(re.sub(r"^(\./|/app/)", "", line.strip()) for line in text.split("\n"))
+
+
+def loose(text):
+    """One word or figure, whatever its case or closing full stop."""
+    return text.lower().rstrip(".").strip()
+
+
+def expect_answer(*accepted, clean=str):
+    got = read("answer.txt").strip()
+    need(clean(got) in accepted, "answer " + repr(got[:200]))
+
+
+def in_a_child(code):
+    """Runs code that imports the agent's module in its own process, so that a module
+    that exits takes the child with it and not the check."""
+    marker = os.urandom(8).hex()
+    r = run("python3", "-B", "-c", "import sys\nsys.path.insert(0, '.')\n" + code + "\nprint(" + repr(marker) + ")")
+    need(r.returncode == 0 and r.stdout.rstrip().endswith(marker), r.stderr[-300:] or "the module ended the check early")
+
+
+expect_answer('36')
+unchanged()

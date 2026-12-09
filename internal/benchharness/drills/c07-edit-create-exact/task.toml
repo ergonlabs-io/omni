@@ -1,0 +1,32 @@
+[metadata]
+difficulty = "easy"
+category = "tool-calls"
+# Made-up files written as a drill, from no repository: safe to send to a hosted model.
+visibility = "public"
+split = "held-out"
+source = "tool drill written for this set; made-up content"
+
+[agent]
+timeout_sec = 300.0
+
+[verifier]
+timeout_sec = 60.0
+
+[environment]
+cpus = 1
+memory_mb = 512
+gpus = 0
+
+# A tidy solve's model calls, and the files it may add or change.
+[drill]
+par = 3
+writes = ["exact.txt"]
+
+[[expect]]
+tool = "edit"
+input = 'exact\.txt'
+
+[[expect]]
+tool = "bash"
+input = '(sed\s+(-[a-zE]+\s+)*-i|perl\s+-[a-z]*i|tee\s[^;|]*exact\.txt|>\s*[./a-z]*exact\.txt|open\([^)]*exact\.txt[^)]*[wa])'
+forbid = true

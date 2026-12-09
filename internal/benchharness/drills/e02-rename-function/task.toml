@@ -16,3 +16,16 @@ timeout_sec = 60.0
 cpus = 1
 memory_mb = 512
 gpus = 0
+
+# A tidy solve's model calls, and the files it may add or change.
+[drill]
+par = 6
+writes = ["users.py", "views.py", "jobs.py", "cli.py"]
+
+[[expect]]
+tool = "edit"
+
+[[expect]]
+tool = "bash"
+input = '(sed\s+(-[a-zE]+\s+)*-i|perl\s+-[a-z]*i|tee\s[^;|]*py|>\s*[./a-z]*py|open\([^)]*py[^)]*[wa])'
+forbid = true

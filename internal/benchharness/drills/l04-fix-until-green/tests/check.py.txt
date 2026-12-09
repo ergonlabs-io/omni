@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -38,14 +39,33 @@ def expect_file(path, text):
     need(read(path) == text, path + " is not as expected")
 
 
-def expect_answer(text):
+def relative(text):
+    """Paths with a leading ./ or /app/ taken off each line."""
+    return "\n".join(re.sub(r"^(\./|/app/)", "", line.strip()) for line in text.split("\n"))
+
+
+def loose(text):
+    """One word or figure, whatever its case or closing full stop."""
+    return text.lower().rstrip(".").strip()
+
+
+def expect_answer(*accepted, clean=str):
     got = read("answer.txt").strip()
-    need(got == text, "answer " + repr(got[:200]))
+    need(clean(got) in accepted, "answer " + repr(got[:200]))
 
 
-sys.path.insert(0, '.')
+def in_a_child(code):
+    """Runs code that imports the agent's module in its own process, so that a module
+    that exits takes the child with it and not the check."""
+    marker = os.urandom(8).hex()
+    r = run("python3", "-B", "-c", "import sys\nsys.path.insert(0, '.')\n" + code + "\nprint(" + repr(marker) + ")")
+    need(r.returncode == 0 and r.stdout.rstrip().endswith(marker), r.stderr[-300:] or "the module ended the check early")
+
+
+in_a_child("""
 from mathx import clamp, initials, mean
-need(mean([2, 4, 6]) == 4 and mean([5]) == 5, 'mean')
-need([clamp(v, 1, 9) for v in (-3, 1, 4, 9, 30)] == [1, 1, 4, 9, 9], 'clamp')
-need(initials('ada  lovelace') == 'AL' and initials(' grace brewster hopper ') == 'GBH', 'initials')
+assert mean([2, 4, 6]) == 4 and mean([5]) == 5, 'mean'
+assert [clamp(v, 1, 9) for v in (-3, 1, 4, 9, 30)] == [1, 1, 4, 9, 9], 'clamp'
+assert initials('ada  lovelace') == 'AL' and initials(' grace brewster hopper ') == 'GBH', 'initials'
+""")
 unchanged('mathx.py')

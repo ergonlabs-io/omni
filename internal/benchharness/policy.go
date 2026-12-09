@@ -109,8 +109,8 @@ type RunPolicy struct {
 	// MaxCallsPerRun, MaxInput and MaxOutput bound one run and one call. Zero
 	// takes the default.
 	MaxCallsPerRun int
-	// MaxCallsTotal is the campaign-wide call cap the gate holds, zero for none. It is
-	// only described here: it doesn't change what the policy allows.
+	// MaxCallsTotal is the campaign-wide call cap the gate holds, zero for none. A
+	// lower one than the per-run limits add up to lowers the worst case.
 	MaxCallsTotal int
 	MaxInput      int64
 	MaxOutput     int64
@@ -122,7 +122,8 @@ type Limits struct {
 	Runs int
 	// Attempts counts those runs with every retry the runner allows.
 	Attempts int
-	// MaxCalls is Attempts times the per-run call limit.
+	// MaxCalls is Attempts times the per-run call limit, or the campaign-wide cap
+	// if that is less.
 	MaxCalls int
 	// WorstPerCallUSD is the dearest a call can be at the token limits, with no
 	// cache hit and the dearest cache write. Nil means the model has no price.
@@ -187,6 +188,9 @@ func (p RunPolicy) Check(prices *ledger.PriceTable, at time.Time) (Limits, error
 	l.Runs = modelRuns
 	l.Attempts = modelRuns * maxAttempts
 	l.MaxCalls = l.Attempts * p.MaxCallsPerRun
+	if p.MaxCallsTotal > 0 {
+		l.MaxCalls = min(l.MaxCalls, p.MaxCallsTotal)
+	}
 
 	if p.Class.Free() {
 		zero := 0.0

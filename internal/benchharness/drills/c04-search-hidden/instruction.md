@@ -1,0 +1,1 @@
+One hidden file in this project sets DEPLOY_REGION. Find it with the search tool, searching hidden files too. What value does it set? Write only the answer to the file answer.txt, with nothing else in it. Don't change any other file.

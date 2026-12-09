@@ -2,6 +2,7 @@ package benchharness
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -14,13 +15,18 @@ import (
 // it and each response after this hop has taken any key out of it. It puts the key on
 // the request as it leaves, and nothing from a container can set, change or see it.
 //
+// With an upstream named, it also tells a router (OpenRouter) to serve the call
+// from that one provider and no other, so runs are comparable and priced alike. The
+// record doesn't show this field: the campaign's pins name the upstream.
+//
 // It does only that. The gate has already limited what may be asked for, and the
 // proxy has already recorded it.
 type keyedForward struct {
 	proxy *httputil.ReverseProxy
+	pin   string
 }
 
-func newKeyedForward(target *url.URL, key Secret, client *http.Client) *keyedForward {
+func newKeyedForward(target *url.URL, key Secret, pin string, client *http.Client) *keyedForward {
 	rp := &httputil.ReverseProxy{
 		FlushInterval: -1, // a stream goes through as it arrives
 		Rewrite: func(pr *httputil.ProxyRequest) {
@@ -46,11 +52,42 @@ func newKeyedForward(target *url.URL, key Secret, client *http.Client) *keyedFor
 	if client != nil {
 		rp.Transport = client.Transport
 	}
-	return &keyedForward{proxy: rp}
+	return &keyedForward{proxy: rp, pin: pin}
 }
 
 // ServeHTTP implements [http.Handler].
-func (f *keyedForward) ServeHTTP(w http.ResponseWriter, r *http.Request) { f.proxy.ServeHTTP(w, r) }
+func (f *keyedForward) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if f.pin != "" && r.Method == http.MethodPost {
+		if err := pinUpstream(r, f.pin); err != nil {
+			// Sending it unpinned could cost more than the run was cleared for.
+			http.Error(w, "can't pin the upstream: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	f.proxy.ServeHTTP(w, r)
+}
+
+// pinUpstream sets the request's OpenRouter provider routing, replacing any it had.
+func pinUpstream(r *http.Request, upstream string) error {
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		return err
+	}
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &body); err != nil || body == nil {
+		return errors.New("the request isn't a JSON object")
+	}
+	body["provider"], err = json.Marshal(map[string]any{"order": []string{upstream}, "allow_fallbacks": false})
+	if err != nil {
+		return err
+	}
+	if raw, err = json.Marshal(body); err != nil {
+		return err
+	}
+	r.Body = io.NopCloser(bytes.NewReader(raw))
+	r.ContentLength = int64(len(raw))
+	return nil
+}
 
 // scrubReader replaces the key with "[redacted]" in a stream, holding back only a
 // tail that could be the start of one, so a key split across reads is still caught

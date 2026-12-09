@@ -1,3 +1,3 @@
 import text
 
-print(text.shout('web'))
+print(text.squeeze('  web  '))

@@ -1,0 +1,70 @@
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+ORIGINAL = {
+    "conf/alpha.yaml": "ef9f64105de88a6d33e2a1e4b28f8f9561a27d60c28ad01ed0994ace34c0aea6",
+    "conf/beta.yaml": "baa83b8f18c9b65ccd26a1a70f3caab84123f0ae47ace54c2e7caf7f14c0994c",
+    "conf/delta.yaml": "74ffd77dfc53f531c97e54ed68adac684e2d4632a4697468a5cfad85a82e6132",
+    "conf/epsilon.yaml": "3e6f2798eafd54b64b8fb4326fa294a9d3cfe72f7b5b7716cf2f9b452fd9aa15",
+    "conf/gamma.yaml": "0cbe51f6cfd8afda0516650c4be3a3380734d57cb2a1780e4c80b9041106b98f",
+    "notes.md": "1115609a06dd959b7e7b9d2fadf309918e11f99f55dc833fc8a4465019843c27"
+}
+
+
+def need(ok, why):
+    if not ok:
+        sys.exit("fail: " + str(why))
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read().decode("utf-8")
+
+
+def run(*argv):
+    return subprocess.run(argv, capture_output=True, text=True, timeout=30)
+
+
+def unchanged(*allowed):
+    """Every file the task started with is still byte for byte the same, but for those named."""
+    for path, digest in ORIGINAL.items():
+        if path not in allowed:
+            need(os.path.isfile(path), path + " is gone")
+            with open(path, "rb") as f:
+                need(hashlib.sha256(f.read()).hexdigest() == digest, path + " changed")
+
+
+def expect_file(path, text):
+    need(read(path) == text, path + " is not as expected")
+
+
+def relative(text):
+    """Paths with a leading ./ or /app/ taken off each line."""
+    return "\n".join(re.sub(r"^(\./|/app/)", "", line.strip()) for line in text.split("\n"))
+
+
+def loose(text):
+    """One word or figure, whatever its case or closing full stop."""
+    return text.lower().rstrip(".").strip()
+
+
+def expect_answer(*accepted, clean=str):
+    got = read("answer.txt").strip()
+    need(clean(got) in accepted, "answer " + repr(got[:200]))
+
+
+def in_a_child(code):
+    """Runs code that imports the agent's module in its own process, so that a module
+    that exits takes the child with it and not the check."""
+    marker = os.urandom(8).hex()
+    r = run("python3", "-B", "-c", "import sys\nsys.path.insert(0, '.')\n" + code + "\nprint(" + repr(marker) + ")")
+    need(r.returncode == 0 and r.stdout.rstrip().endswith(marker), r.stderr[-300:] or "the module ended the check early")
+
+
+expect_answer('conf/beta.yaml\nconf/delta.yaml', clean=relative)
+unchanged()

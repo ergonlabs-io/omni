@@ -1,0 +1,1 @@
+First make a todo list with the todo tool holding these three steps, and keep it up to date, marking each step completed when you finish it: (1) create the directory out, (2) write the word alpha to out/a.txt, (3) write the word beta to out/b.txt. Then do them.

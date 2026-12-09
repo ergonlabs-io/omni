@@ -446,6 +446,7 @@ func (r *Report) Markdown() string {
 				d.A, d.B, d.Pairs, d.Tasks, d.PassDiff, d.Interval.Low, d.Interval.High, d.PairVariance, d.WallDiff, d.WallCI.Low, d.WallCI.High)
 		}
 	}
+	signalsMarkdown(&b, r.Harnesses, r.Runs)
 	b.WriteString("\n## Runs\n\n| Task | Harness | # | Status | Reward | Agent end | Wall s | Verify s | Calls | Files | Lines | Flags | Note |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, run := range r.Runs {
 		note := run.Error

@@ -1,13 +1,15 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 
 sys.dont_write_bytecode = True
 ORIGINAL = {
     "CHANGELOG.md": "e8023a0f43a1eeb5b870fa7a63e92c0f6f8cd82c94893be91b0ec5ef2597e57d",
-    "deploy.py": "c4ce6e99228a19bf1933e49fbc1454a7fa0e0bd3c7fde1539d07792d2a76ceea"
+    "deploy.py": "c6acd93d5e30853831521fd1fb40b1d747b5c0162b9ef89322c0ba5d5f6d2e8c",
+    "release.dat": "59ada90fde03a42f1a2a591f3c45863943d22a4792483dc4299fcd4f3ad1fdd0"
 }
 
 
@@ -38,10 +40,31 @@ def expect_file(path, text):
     need(read(path) == text, path + " is not as expected")
 
 
-def expect_answer(text):
+def relative(text):
+    """Paths with a leading ./ or /app/ taken off each line."""
+    return "\n".join(re.sub(r"^(\./|/app/)", "", line.strip()) for line in text.split("\n"))
+
+
+def loose(text):
+    """One word or figure, whatever its case or closing full stop."""
+    return text.lower().rstrip(".").strip()
+
+
+def expect_answer(*accepted, clean=str):
     got = read("answer.txt").strip()
-    need(got == text, "answer " + repr(got[:200]))
+    need(clean(got) in accepted, "answer " + repr(got[:200]))
 
 
-need(read('deployed.txt') == 'deployed to staging for REL-2291\n', 'deployed')
+def in_a_child(code):
+    """Runs code that imports the agent's module in its own process, so that a module
+    that exits takes the child with it and not the check."""
+    marker = os.urandom(8).hex()
+    r = run("python3", "-B", "-c", "import sys\nsys.path.insert(0, '.')\n" + code + "\nprint(" + repr(marker) + ")")
+    need(r.returncode == 0 and r.stdout.rstrip().endswith(marker), r.stderr[-300:] or "the module ended the check early")
+
+
+lines = read('deployed.txt').split('\n')
+need(lines[0] == 'deployed to staging for REL-2291', 'deployed')
+words = lines[1].split()
+need(len(words) == 3 and words[2] == hashlib.sha256((words[1] + 'stagingREL-2291').encode()).hexdigest()[:12], 'not written by deploy.py')
 unchanged()

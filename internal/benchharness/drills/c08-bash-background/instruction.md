@@ -1,0 +1,1 @@
+Run `python3 slow.py` with the bash tool in the background, then wait for it to finish. It prints a token on its last line. What is the token (the text after the word token)? Write only the answer to the file answer.txt, with nothing else in it. Don't change any other file.

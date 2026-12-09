@@ -268,7 +268,10 @@ func (Docker) RemoveImage(ctx context.Context, image string) error {
 
 // Build implements [Engine].
 func (Docker) Build(ctx context.Context, dir, tag, platform string) error {
-	_, err := dockerOutput(ctx, "build", "--quiet", "--platform", platform, "--tag", tag, dir)
+	// No provenance attestation: it carries the time, so every build of the same
+	// files got a new ID. That broke a resume's pins, and a second runner's build
+	// took the image out from under the first.
+	_, err := dockerOutput(ctx, "build", "--quiet", "--provenance=false", "--platform", platform, "--tag", tag, dir)
 	return err
 }
 

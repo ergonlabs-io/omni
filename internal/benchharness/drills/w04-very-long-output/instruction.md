@@ -1,1 +1,1 @@
-Run `python3 noisy.py`. Somewhere in its very long output is one line starting with FINAL-CHECKSUM:. Write the value after the colon. Write only the answer to the file answer.txt, with nothing else in it. Don't change any other file.
+Run `python3 noisy.py`. Its output is very long, and one line of it is not a step line. What value does that line give? Write only the answer to the file answer.txt, with nothing else in it. Don't change any other file.

@@ -16,3 +16,17 @@ timeout_sec = 60.0
 cpus = 1
 memory_mb = 512
 gpus = 0
+
+# A tidy solve's model calls, and the files it may add or change.
+[drill]
+par = 4
+writes = ["service.ini"]
+
+[[expect]]
+tool = "edit"
+input = 'service\.ini'
+
+[[expect]]
+tool = "bash"
+input = '(sed\s+(-[a-zE]+\s+)*-i|perl\s+-[a-z]*i|tee\s[^;|]*service\.ini|>\s*[./a-z]*service\.ini|open\([^)]*service\.ini[^)]*[wa])'
+forbid = true

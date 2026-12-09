@@ -1,0 +1,31 @@
+[metadata]
+difficulty = "easy"
+category = "tool-calls"
+# Made-up files written as a drill, from no repository: safe to send to a hosted model.
+visibility = "public"
+split = "dev"
+source = "tool drill written for this set; made-up content"
+
+[agent]
+timeout_sec = 300.0
+
+[verifier]
+timeout_sec = 60.0
+
+[environment]
+cpus = 1
+memory_mb = 512
+gpus = 0
+
+# A tidy solve's model calls, and the files it may add or change.
+[drill]
+par = 8
+writes = ["answer.txt"]
+
+[[expect]]
+tool = "spawn"
+
+[[expect]]
+tool = "bash|search|read"
+input = 'inventory|golden'
+forbid = true
