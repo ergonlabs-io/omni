@@ -89,6 +89,22 @@ func (d retentionDaemon) session(t *testing.T, meta event.SessionMeta, keep bool
 	return nil
 }
 
+// fresh is a session whose log was written at the daemon's clock, so it counts as new
+// activity after the clock has been moved on.
+func (d retentionDaemon) fresh(t *testing.T, id event.SessionID) {
+	t.Helper()
+	store := sessionlog.NewStoreClock(d.root, func() time.Time { return time.UnixMilli(d.clock.Load()) })
+	l, lease, err := store.Create(ctx(t), nativeMeta(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Append(ctx(t), lease.Epoch(), ended()); err != nil {
+		t.Fatal(err)
+	}
+	l.Close()
+	lease.Release()
+}
+
 func ended() event.Item {
 	return event.Item{ID: "itm_end", Body: event.Result{Status: "completed", Summary: "done"}}
 }

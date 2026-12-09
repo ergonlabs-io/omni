@@ -247,6 +247,7 @@ func TestOrgRetentionSweepsAWrappedSession(t *testing.T) {
 		t.Fatalf("today: %+v %v", got, err)
 	}
 	d.clock.Store(time.Now().Add(21 * 24 * time.Hour).UnixMilli())
+	d.fresh(t, "ses_new")
 	got, err := d.srv.SweepSessions(ctx(t))
 	if err != nil {
 		t.Fatal(err)

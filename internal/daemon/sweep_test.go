@@ -3,9 +3,11 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -61,6 +63,7 @@ func TestTheDaemonDeletesSessionsUntouchedForNinetyDaysByDefault(t *testing.T) {
 	}
 
 	d.later(91)
+	d.fresh(t, "ses_new")
 	got := d.sweep(t)
 	if !slices.Equal(got.Removed, []event.SessionID{"ses_old"}) {
 		t.Fatalf("at 91 days: %+v", got)
@@ -98,6 +101,44 @@ func TestNoRetentionMeansNothingIsDeletedOnItsOwn(t *testing.T) {
 	}
 }
 
+// A clock that jumps forward makes every session look old at once. The daemon's own
+// sweep then keeps them, and says why, until something newer than the cutoff happens.
+func TestTheDaemonKeepsHistoryWhenTheClockJumpsForward(t *testing.T) {
+	d := newRetentionDaemonKeeping(t, nil)
+	d.session(t, nativeMeta("ses_old"), false, ended())
+
+	d.later(400)
+	got, err := d.srv.SweepSessions(ctx(t))
+	if !errors.Is(err, api.ErrClockSuspect) || len(got.Removed) != 0 {
+		t.Fatalf("sweep after the jump: %+v, %v", got, err)
+	}
+	if d.gone("ses_old") {
+		t.Fatal("removed on a clock that may be wrong")
+	}
+	var mu sync.Mutex
+	var said []string
+	run, stop := context.WithCancel(ctx(t))
+	defer stop()
+	go d.srv.SweepSessionsEvery(run, func(f string, a ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		said = append(said, fmt.Sprintf(f, a...))
+	})
+	time.Sleep(200 * time.Millisecond)
+	stop()
+	mu.Lock()
+	defer mu.Unlock()
+	if len(said) != 1 || !strings.Contains(said[0], "not removing old sessions") {
+		t.Errorf("said %q", said)
+	}
+
+	// A person asking is another matter, and so is new activity.
+	d.fresh(t, "ses_new")
+	if got := d.sweep(t); !slices.Equal(got.Removed, []event.SessionID{"ses_old"}) {
+		t.Errorf("after new activity: %+v", got)
+	}
+}
+
 // What runs, what a client follows, and a tree with a session that hasn't finished
 // all stay, however old, and are said to. Once let go, the first two go at the next
 // sweep.
@@ -113,6 +154,7 @@ func TestTheDaemonLeavesHeldFollowedAndUnfinishedTrees(t *testing.T) {
 	nativeCall[api.SubscribeResult](t, follower, "session.subscribe", api.SubscribeParams{SessionID: "ses_followed"})
 
 	d.later(91)
+	d.fresh(t, "ses_new")
 	got := d.sweep(t)
 	if !slices.Equal(got.Removed, []event.SessionID{"ses_free"}) {
 		t.Fatalf("removed %v", got.Removed)
@@ -149,6 +191,7 @@ func TestTheDaemonSweepsOnStart(t *testing.T) {
 	d := newRetentionDaemonKeeping(t, nil)
 	d.session(t, nativeMeta("ses_old"), false, ended())
 	d.later(91)
+	d.fresh(t, "ses_new")
 	run, stop := context.WithCancel(ctx(t))
 	defer stop()
 	go d.srv.SweepSessionsEvery(run, t.Logf)

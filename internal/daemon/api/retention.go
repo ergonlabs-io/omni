@@ -64,7 +64,43 @@ func (s *Server) SweepSessions(ctx context.Context) (GCResult, error) {
 		return GCResult{Removed: []event.SessionID{}, Skipped: []GCSkip{}}, nil
 	}
 	c := &call{ctx: ctx, s: s, method: "session.gc"}
+	if err := c.clockLooksWrong(); err != nil {
+		return GCResult{Removed: []event.SessionID{}, Skipped: []GCSkip{}}, err
+	}
 	return c.sessionsGC(GCParams{})
+}
+
+// ErrClockSuspect is why a sweep that wasn't asked for by a person is refused: the
+// clock says every session is older than retention, which a clock that jumped
+// forward says too.
+var ErrClockSuspect = errors.New("not removing old sessions")
+
+// clockLooksWrong refuses the daemon's own sweep when its cutoff is later than the
+// newest activity on the machine: that is every session at once, and a clock that
+// jumped forward is the likelier cause. Any new activity ends the doubt, and a person
+// can still run session.gc with an age.
+func (c *call) clockLooksWrong() error {
+	age, _ := c.s.retention()
+	cutoff := c.s.now().Add(-age)
+	all, err := c.s.cfg.Sessions.List(c.ctx, event.SessionFilter{})
+	if err != nil || len(all) == 0 {
+		return err
+	}
+	var newest int64
+	for _, m := range all {
+		sum, err := c.s.sums.latest(c.ctx, m.ID)
+		if err != nil {
+			return nil // a log that won't read can't show the clock is wrong
+		}
+		newest = max(newest, c.sessionOf(sum).LastActivityAtMs)
+	}
+	if cutoff.UnixMilli() <= newest {
+		return nil
+	}
+	return fmt.Errorf("%w: every session is older than the cutoff of %s, and the newest activity on this machine is %s. "+
+		"If the clock jumped forward this keeps your history; once anything new happens the sweep runs as usual, "+
+		"or run: omni session gc --older-than <days> --yes",
+		ErrClockSuspect, cutoff.UTC().Format(time.DateOnly), time.UnixMilli(newest).UTC().Format(time.DateOnly))
 }
 
 // SweepSessionsEvery runs SweepSessions now and every hour until ctx ends, and says
@@ -72,10 +108,19 @@ func (s *Server) SweepSessions(ctx context.Context) (GCResult, error) {
 func (s *Server) SweepSessionsEvery(ctx context.Context, logf func(string, ...any)) {
 	tick := time.NewTicker(sessionSweepEvery)
 	defer tick.Stop()
+	refused := false
 	for {
 		got, err := s.SweepSessions(ctx)
-		if err != nil && ctx.Err() == nil {
-			logf("removing old sessions: %v", err)
+		if errors.Is(err, ErrClockSuspect) {
+			if !refused { // said once, not every hour
+				logf("%v", err)
+			}
+			refused = true
+		} else {
+			refused = false
+			if err != nil && ctx.Err() == nil {
+				logf("removing old sessions: %v", err)
+			}
 		}
 		if len(got.Removed) > 0 {
 			logf("removed %d sessions nothing had touched since %s, with the sessions below them",

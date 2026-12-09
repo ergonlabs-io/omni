@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 )
@@ -67,6 +68,14 @@ func NewStore(root string) Store {
 func NewStoreWarningTo(root string, warn func(format string, args ...any)) Store {
 	opts := defaultOptions()
 	opts.warn = warn
+	return &fileStore{root: root, opts: opts}
+}
+
+// NewStoreClock is NewStore with its own idea of what time it is, for tests that move
+// the clock.
+func NewStoreClock(root string, now func() time.Time) Store {
+	opts := defaultOptions()
+	opts.now = now
 	return &fileStore{root: root, opts: opts}
 }
 
