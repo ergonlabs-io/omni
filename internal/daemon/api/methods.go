@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -694,11 +695,11 @@ func (c *call) sessionList(p ListSessionsParams) (ListSessionsResult, error) {
 	}
 	sums = slices.DeleteFunc(slices.Clone(sums), func(sum *summary) bool { return !c.c.sessionMay(sum.meta.ID, grantObserve) })
 	if p.Cursor != "" {
-		i := slices.IndexFunc(sums, func(s *summary) bool { return string(s.meta.ID) == p.Cursor })
-		if i < 0 {
+		i, ok := cursorPosition(sums, p.Cursor)
+		if !ok {
 			return ListSessionsResult{}, invalidParams("unknown cursor %q", p.Cursor)
 		}
-		sums = sums[i+1:]
+		sums = sums[i:]
 	}
 	limit := p.Limit
 	if limit <= 0 {
@@ -708,6 +709,7 @@ func (c *call) sessionList(p ListSessionsParams) (ListSessionsResult, error) {
 
 	out := ListSessionsResult{Sessions: []Session{}}
 	notedProjects := map[event.ProjectID]bool{}
+	var lastMs int64 // when the last session on the page was created
 	for _, sum := range sums {
 		m := sum.meta
 		if p.ProjectID != "" && m.ProjectID != p.ProjectID {
@@ -721,15 +723,43 @@ func (c *call) sessionList(p ListSessionsParams) (ListSessionsResult, error) {
 			continue
 		}
 		if len(out.Sessions) == limit {
-			out.NextCursor = string(out.Sessions[limit-1].ID)
+			out.NextCursor = sessionCursor(out.Sessions[limit-1].ID, lastMs)
 			break
 		}
 		out.Sessions = append(out.Sessions, s)
+		lastMs = m.CreatedAtMs
 		if !c.c.scoped() {
 			out.SharingNotes = append(out.SharingNotes, c.s.listNotes(sum, notedProjects)...)
 		}
 	}
 	return out, nil
+}
+
+// sessionCursor is a page's end as a place in the listing's order, which is by
+// creation and then ID, so the session it names can be deleted before the next page
+// is asked for and the listing still resumes after where it was.
+func sessionCursor(id event.SessionID, createdMs int64) string {
+	return strconv.FormatInt(createdMs, 10) + ":" + string(id)
+}
+
+// cursorPosition is the index of the first session after the cursor's place. A bare
+// ID, which earlier daemons gave out, is found by ID if that session is still there.
+func cursorPosition(sums []*summary, cursor string) (int, bool) {
+	if ms, id, ok := strings.Cut(cursor, ":"); ok {
+		created, err := strconv.ParseInt(ms, 10, 64)
+		if err != nil || id == "" {
+			return 0, false
+		}
+		i := slices.IndexFunc(sums, func(s *summary) bool {
+			return s.meta.CreatedAtMs > created || s.meta.CreatedAtMs == created && string(s.meta.ID) > id
+		})
+		if i < 0 {
+			i = len(sums)
+		}
+		return i, true
+	}
+	i := slices.IndexFunc(sums, func(s *summary) bool { return string(s.meta.ID) == cursor })
+	return i + 1, i >= 0
 }
 
 // listNotes are the sharing notes a listed session adds: its project's, once per
