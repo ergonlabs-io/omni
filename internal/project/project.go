@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -130,6 +131,10 @@ type Store struct {
 	home string // the user's home, which is never created silently
 	now  func() time.Time
 	mu   sync.Mutex
+	// Warn says that a project's file can't be read, and is skipped, the first time it
+	// is found so. The default is the standard logger.
+	Warn   func(format string, args ...any)
+	warned sync.Map // paths already said
 }
 
 // NewStore returns the store under omniHome, in projects/.
@@ -157,7 +162,7 @@ func (s *Store) Get(id event.ProjectID) (Project, error) {
 func (s *Store) List() ([]Project, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	records, err := s.records()
+	records, err := s.readable()
 	if err != nil {
 		return nil, err
 	}
@@ -187,7 +192,7 @@ func (s *Store) NameOf(id event.ProjectID) string {
 func (s *Store) Named(name string) (Project, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	records, err := s.records()
+	records, err := s.readable()
 	if err != nil {
 		return Project{}, err
 	}
@@ -212,7 +217,7 @@ func (s *Store) Resolve(path string) (Project, bool, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	records, err := s.records()
+	records, err := s.readable()
 	if err != nil {
 		return Project{}, false, err
 	}
@@ -500,18 +505,15 @@ func (s *Store) file(id event.ProjectID) (string, error) {
 	return filepath.Join(s.dir, name+".json"), nil
 }
 
-// records reads every project, oldest first. One unreadable file fails the
-// whole read: carrying on without it would make its folders look unclaimed, and
-// a silent create would then hand them to a new project.
-func (s *Store) records() ([]record, error) {
+// scan reads every project, oldest first, and says which files it couldn't read.
+func (s *Store) scan() (records []record, bad []error, err error) {
 	entries, err := os.ReadDir(s.dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var records []record
 	for _, e := range entries {
 		// A crash can leave a temporary file, whose name doesn't end this way.
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
@@ -519,13 +521,48 @@ func (s *Store) records() ([]record, error) {
 		}
 		r, err := readRecord(filepath.Join(s.dir, e.Name()))
 		if err != nil {
-			return nil, err
+			bad = append(bad, fmt.Errorf("%w (fix that file, or move it out of %s to drop that project)", err, s.dir))
+			continue
 		}
 		records = append(records, r)
 	}
 	slices.SortFunc(records, func(a, b record) int {
 		return cmp.Or(cmp.Compare(a.CreatedAtMs, b.CreatedAtMs), cmp.Compare(a.ID, b.ID))
 	})
+	return records, bad, nil
+}
+
+// records reads every project, oldest first, for a caller about to change something.
+// One unreadable file fails the whole read here: carrying on without it would make
+// its folders look unclaimed, and a silent create would then hand them to a new
+// project. The error names the file and says how to repair it.
+func (s *Store) records() ([]record, error) {
+	records, bad, err := s.scan()
+	if err != nil {
+		return nil, err
+	}
+	if len(bad) > 0 {
+		return nil, errors.Join(bad...)
+	}
+	return records, nil
+}
+
+// readable reads every project it can, for a caller that only looks: one bad file
+// must not fail every project call, so it is skipped, and said once.
+func (s *Store) readable() ([]record, error) {
+	records, bad, err := s.scan()
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range bad {
+		if _, seen := s.warned.LoadOrStore(e.Error(), true); !seen {
+			warn := s.Warn
+			if warn == nil {
+				warn = log.Printf
+			}
+			warn("projects: skipping a project: %v", e)
+		}
+	}
 	return records, nil
 }
 
