@@ -124,7 +124,11 @@ func TestTheDaemonKeepsHistoryWhenTheClockJumpsForward(t *testing.T) {
 		defer mu.Unlock()
 		said = append(said, fmt.Sprintf(f, a...))
 	})
-	time.Sleep(200 * time.Millisecond)
+	waitFor(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(said) > 0
+	})
 	stop()
 	mu.Lock()
 	defer mu.Unlock()

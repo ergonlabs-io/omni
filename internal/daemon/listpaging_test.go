@@ -15,7 +15,7 @@ func TestSessionListPagesOnAfterTheCursorSessionIsDeleted(t *testing.T) {
 	d := newRetentionDaemonKeeping(t, nil)
 	for _, id := range []event.SessionID{"ses_a", "ses_b", "ses_c"} {
 		d.session(t, nativeMeta(id), false, ended())
-		time.Sleep(2 * time.Millisecond) // creation order is the listing's order
+		time.Sleep(2 * time.Millisecond) // sleep: sessions made in one millisecond share a creation time, and the test wants it to order them
 	}
 
 	first := nativeCall[api.ListSessionsResult](t, d.c, "session.list", api.ListSessionsParams{Limit: 1})
