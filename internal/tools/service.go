@@ -30,7 +30,8 @@ type Service struct {
 }
 
 // StartService starts cmd under the session's sandbox. Whatever access it was given
-// lasts as long as it does.
+// lasts as long as it does. What the sandbox couldn't take back after it reaches the
+// person through env.Sink.
 func StartService(env Env, cmd Command) (*Service, error) {
 	want := cmd.Escalation
 	cmd, err := confine(env, cmd)
@@ -62,6 +63,9 @@ func StartService(env Env, cmd Command) (*Service, error) {
 	go func() {
 		<-p.done
 		stdout.Close()
+		// What the sandbox couldn't take back once the service ended is the
+		// person's to hear, as for a command.
+		p.tellPerson(env.Sink)
 	}()
 	return &Service{p: p, stdin: write, stdout: read, stderr: stderr}, nil
 }
