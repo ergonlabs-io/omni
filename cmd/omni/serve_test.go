@@ -55,7 +55,15 @@ func TestMain(m *testing.M) {
 // it stops as the test ends, because omni and startServe put it on a leash.
 func serveHome(t *testing.T) string {
 	t.Helper()
-	home, err := os.MkdirTemp("", "omni")
+	// Under a Mac's own temp folder a session writer's socket path is longer than a
+	// Unix socket allows, and a launch then runs with no writer, so with no bridge or
+	// taint gate. That isn't what Linux or a person's own home does, so tests passed
+	// there that couldn't on Linux. /tmp keeps the path short.
+	base := ""
+	if runtime.GOOS == "darwin" {
+		base = "/tmp"
+	}
+	home, err := os.MkdirTemp(base, "omni")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,11 +314,15 @@ func TestConfigPathDoesNotCreateAHome(t *testing.T) {
 	}
 }
 
+// fakeClaudeVersion is what a fake Claude Code says to --version: new enough for
+// omni's taint gate, which asks before a launch with the bridge.
+const fakeClaudeVersion = `[ "$1" = --version ] && { echo '2.1.400 (Claude Code)'; exit 0; }`
+
 // fakeAgent puts a `claude` on PATH that exits with the given status.
 func fakeAgent(t *testing.T, status int) string {
 	t.Helper()
 	dir := t.TempDir()
-	script := "#!/bin/sh\nexit " + strconv.Itoa(status) + "\n"
+	script := "#!/bin/sh\n" + fakeClaudeVersion + "\nexit " + strconv.Itoa(status) + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

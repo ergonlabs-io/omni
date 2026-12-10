@@ -755,7 +755,9 @@ func fakeDaemon(t *testing.T, home string, handle func(*fakeCall) bool, refuseHe
 				continue
 			}
 			c.clientID = clientID
-			if !handle(c) {
+			// With no handle, hello is all this fake answers: anything after it ends
+			// the connection, as calling a nil handle panicked the server.
+			if handle == nil || !handle(c) {
 				return
 			}
 		}

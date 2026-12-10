@@ -181,11 +181,12 @@ func TestAnAgentsOwnProcessCantAnswerATaintedSession(t *testing.T) {
 	mail := t.TempDir()
 	agent := filepath.Join(mail, "agent.sh")
 	script := fmt.Sprintf(`#!/bin/sh
+%[4]s
 [ -t 0 ] && touch %[1]q/had-a-terminal
 %[2]q approve %[3]s >%[1]q/out 2>&1
 echo $? >%[1]q/code.tmp
 mv %[1]q/code.tmp %[1]q/code
-`, mail, os.Args[0], id)
+`, mail, os.Args[0], id, fakeClaudeVersion)
 	if err := os.WriteFile(agent, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
