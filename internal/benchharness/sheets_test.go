@@ -12,16 +12,23 @@ import (
 // public, made up, and carries the eval's own preservation check unchanged. Their
 // reference solutions need the eval's image, so they are validated in it (see the
 // README), not here.
+// TestSheetTasksFollowTheFormat checks the document engine's tasks: the
+// workbook ones in sheets/ and the Word and PowerPoint ones in office/.
 func TestSheetTasksFollowTheFormat(t *testing.T) {
-	entries, err := os.ReadDir("sheets")
-	must(t, err)
 	preserve, err := docbenchFS.ReadFile("docbench/preserve.py")
 	must(t, err)
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
+	var dirs []string
+	for _, set := range []string{"sheets", "office"} {
+		entries, err := os.ReadDir(set)
+		must(t, err)
+		for _, e := range entries {
+			if e.IsDir() {
+				dirs = append(dirs, filepath.Join(set, e.Name()))
+			}
 		}
-		task, err := LoadTask(filepath.Join("sheets", e.Name()))
+	}
+	for _, dir := range dirs {
+		task, err := LoadTask(dir)
 		must(t, err)
 		for _, p := range CheckRepoTask(task) {
 			// The eval's image is built on this machine and tagged by its

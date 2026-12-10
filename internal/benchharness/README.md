@@ -131,6 +131,14 @@ the workbook with the untouched input in `/logs/original`, and also runs the eva
 validate one there: `--scripted-oracle` with the `omni-doc` harness runs it through a whole
 session at no cost.
 
+`office/` holds Word and PowerPoint tasks built the same way. `o01` redlines a contract
+against a term sheet: every change a tracked change under one author, the other side's
+pending change and comment left alone, a comment on the clause that wasn't agreed. Its check
+reads each paragraph accepted and with only our changes undone, which must give the draft
+back. `o02` makes next quarter's product review deck from the last one and a metrics
+workbook: text, a table, a chart's data, a slide dropped, one moved and one added on a named
+layout, speaker notes kept. A chart is checked by the values the deck shows.
+
 ## Scripted models
 
 `Scripted` stands in for a model and speaks two APIs, each at its own path: Anthropic
