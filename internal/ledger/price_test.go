@@ -461,3 +461,44 @@ func TestVertexDatedModelsAreThePricesOfTheFirstParty(t *testing.T) {
 		t.Errorf("an unknown model was priced: %+v", got)
 	}
 }
+
+// A gateway's name, or a cloud's, for a model omni knows is priced as its maker prices
+// it, so a person with a dollar cap can run it.
+func TestGatewayNamesArePricedAsTheirModels(t *testing.T) {
+	table := ledger.DefaultPrices()
+	tokens := ledger.Tokens{Uncached: n(1_000_000), CacheRead: n(0), CacheWrite: n(0), Output: n(1_000_000)}
+	cost := func(model string) *float64 {
+		return table.Cost(ledger.Row{Model: model, Time: after, Tokens: tokens}).Effective
+	}
+	for gateway, own := range map[string]string{
+		"anthropic/claude-opus-4.6":                    "claude-opus-4-6",
+		"anthropic/claude-haiku-4.5":                   "claude-haiku-4-5",
+		"Anthropic/Claude-Sonnet-4-5":                  "claude-sonnet-4-5",
+		"openrouter/anthropic/claude-opus-5.5":         "claude-opus-5-5",
+		"openai/gpt-5.5":                               "gpt-5.5",
+		"openai/gpt-5-2025-08-07":                      "gpt-5",
+		"us.anthropic.claude-sonnet-4-5-20250929-v1:0": "claude-sonnet-4-5",
+		"anthropic.claude-opus-4-20250514-v1:0":        "claude-opus-4-20250514",
+		"claude-opus-4@20250514":                       "claude-opus-4-20250514",
+	} {
+		want := cost(own)
+		if want == nil {
+			t.Fatalf("%s has no price", own)
+		}
+		got := cost(gateway)
+		if got == nil {
+			t.Errorf("%s: no price, want %s's", gateway, own)
+			continue
+		}
+		wantUSD(t, gateway, got, *want)
+		if !table.Priced(gateway, after) {
+			t.Errorf("%s: not Priced", gateway)
+		}
+	}
+	// A tag can change a price, and a name omni can't place has none.
+	for _, model := range []string{"openai/gpt-5.5:free", "qwen/qwen3-coder", "anthropic/claude-nothing-9", "openai/gpt-5.55"} {
+		if got := cost(model); got != nil {
+			t.Errorf("%s: priced at %v", model, *got)
+		}
+	}
+}

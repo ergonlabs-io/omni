@@ -6,12 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/modelname"
 )
 
 // TierFast is the [Row.Tier] of a call served at a provider's fast rates:
@@ -168,28 +168,21 @@ func (p *Price) load() error {
 	return nil
 }
 
-// datedSnapshot matches the date OpenAI adds to the model a response names.
-var datedSnapshot = regexp.MustCompile(`-\d{4}-\d{2}-\d{2}$`)
-
-// vertexDate is the @date Vertex adds to a model's ID in place of the hyphen: Vertex's
-// claude-haiku-4-5@20251001 is the first party's claude-haiku-4-5-20251001. Claude on
-// Vertex is priced as the first party prices it.
-var vertexDate = regexp.MustCompile(`@(\d{8})$`)
-
-// lookup finds the price of a model on a date. Only exact names match, since
-// model names nest: gpt-5 is not gpt-5.5, and claude-opus-5 is not
-// claude-opus-5-5. A date before the model's first entry finds nothing.
+// lookup finds the price of a model on a date. The name as given wins, then the
+// model's own name, by modelname.Parse: a gateway's anthropic/claude-opus-4.6, Vertex's
+// claude-haiku-4-5@20251001 and Bedrock's us.anthropic.claude-opus-5-5-v1:0 are priced
+// as their makers price them, dated name first. Only whole names match, since model
+// names nest: gpt-5 is not gpt-5.5, and claude-opus-5 is not claude-opus-5-5. A name
+// with a gateway's tag, such as :free, is priced by its whole name only, since the
+// tag can change the price. A date before the model's first entry finds nothing.
 func (t *PriceTable) lookup(model string, at time.Time) *Price {
 	names := []string{model}
-	if vertexDate.MatchString(model) {
-		names = []string{vertexDate.ReplaceAllString(model, "-$1"), vertexDate.ReplaceAllString(model, "")}
+	if id := modelname.Parse(model); id.Variant == "" || id.Route == modelname.RouteBedrock {
+		names = append(names, id.Dated(), id.Base)
 	}
 	var ps []*Price
 	for _, name := range names {
 		if ps = t.byModel[name]; ps != nil {
-			break
-		}
-		if ps = t.byModel[datedSnapshot.ReplaceAllString(name, "")]; ps != nil {
 			break
 		}
 	}
