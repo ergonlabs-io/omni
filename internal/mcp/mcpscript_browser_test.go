@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -327,14 +329,30 @@ for (const [name, to] of conns) {
 		t.Fatal(err)
 	}
 	defer cleanup()
-	if len(cmd.ExtraFiles) != 0 {
-		t.Errorf("the runner inherits %d descriptors", len(cmd.ExtraFiles))
+	// Under bubblewrap one descriptor is passed down: the seccomp filter, which
+	// bubblewrap reads and closes before the runner starts. Nothing else is.
+	want := 0
+	if runtime.GOOS == "linux" {
+		want = 1
+		if i := slices.Index(cmd.Argv, "--seccomp"); i < 0 || i+1 >= len(cmd.Argv) || cmd.Argv[i+1] != "3" {
+			t.Errorf("bubblewrap isn't given the filter at descriptor 3: %q", cmd.Argv)
+		}
+	}
+	if len(cmd.ExtraFiles) != want {
+		t.Errorf("the runner is passed %d descriptors, want %d", len(cmd.ExtraFiles), want)
+	}
+	for _, f := range cmd.ExtraFiles {
+		if !strings.Contains(filepath.Base(f.Name()), "omni-seccomp-") {
+			t.Errorf("the runner is passed %s, which isn't the seccomp filter", f.Name())
+		}
 	}
 	c := exec.Command(cmd.Argv[0], cmd.Argv[1:]...)
-	c.Env, c.Dir = cmd.Env, cmd.Dir
+	c.Env, c.Dir, c.ExtraFiles = cmd.Env, cmd.Dir, cmd.ExtraFiles
+	var stderr strings.Builder
+	c.Stderr = &stderr
 	data, err := c.Output()
 	if err != nil {
-		t.Fatalf("%v: %s", err, data)
+		t.Fatalf("%v: %s%s", err, data, stderr.String())
 	}
 	var got map[string]string
 	if err := json.Unmarshal(data, &got); err != nil {
