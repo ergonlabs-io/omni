@@ -26,12 +26,10 @@ func Call(req CLIRequest) (*CLIReply, error) {
 	}
 	start := time.Now()
 	// The daemon gets the other end of a pair of this call's own.
-	pair, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	pair, err := socketpair(syscall.SOCK_STREAM)
 	if err != nil {
 		return nil, fmt.Errorf("make a socket: %w", err)
 	}
-	syscall.CloseOnExec(pair[0])
-	syscall.CloseOnExec(pair[1])
 	mine := os.NewFile(uintptr(pair[0]), "omni-doc-call")
 	defer mine.Close()
 	theirs := pair[1]
@@ -56,6 +54,12 @@ func Call(req CLIRequest) (*CLIReply, error) {
 		}
 		return nil, fmt.Errorf("%w: %v", ErrGone, err)
 	}
+	// Our copy of the end we passed keeps this call's pair open, so a session that
+	// stops without serving it would leave the read below waiting for good: its
+	// shared socket can go with the descriptor still queued in it. While the call
+	// waits, the shared socket is looked at, and once it is gone the read is ended.
+	stop := watchShared(n, pair[0])
+	defer stop()
 	if err := WriteFrame(mine, req); err != nil {
 		return nil, fmt.Errorf("%w: write: %v", ErrGone, err)
 	}
@@ -64,6 +68,60 @@ func Call(req CLIRequest) (*CLIReply, error) {
 		return nil, fmt.Errorf("%w: read: %v", ErrGone, err)
 	}
 	return &reply, nil
+}
+
+// probeEvery is how often a waiting call looks at the shared socket.
+var probeEvery = 250 * time.Millisecond
+
+// watchShared looks at the shared socket n until stop is called, and shuts down
+// mine, which ends a read on it, once nothing is at the other end of n. A
+// datagram with no descriptor is what it sends, which Accept passes over. stop
+// returns once the watch has, so mine can then be closed.
+func watchShared(n, mine int) (stop func()) {
+	done := make(chan struct{})
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		tick := time.NewTicker(probeEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-tick.C:
+			}
+			if sharedAlive(n) {
+				continue
+			}
+			_ = syscall.Shutdown(mine, syscall.SHUT_RDWR)
+			return
+		}
+	}()
+	return func() {
+		close(done)
+		<-finished
+	}
+}
+
+// sharedAlive says whether anything is at the other end of the shared socket. A
+// full socket is alive: it is only slow.
+func sharedAlive(n int) bool {
+	err := syscall.Sendmsg(n, []byte{0}, nil, nil, syscall.MSG_DONTWAIT)
+	return err == nil || errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.ENOBUFS) || errors.Is(err, syscall.EINTR)
+}
+
+// socketpair makes a pair whose ends no program started meanwhile inherits: one
+// that did would hold a call's end open, and a read on the other would never end.
+func socketpair(typ int) ([2]int, error) {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	fds, err := syscall.Socketpair(syscall.AF_UNIX, typ, 0)
+	if err != nil {
+		return fds, err
+	}
+	syscall.CloseOnExec(fds[0])
+	syscall.CloseOnExec(fds[1])
+	return fds, nil
 }
 
 // sendFor is how long a call keeps trying a full socket.
@@ -83,12 +141,10 @@ var (
 // its own: a stream can run two calls' bytes together, and on macOS what comes
 // with the second is lost.
 func Pair() (child *os.File, accept *net.UnixConn, err error) {
-	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_DGRAM, 0)
+	fds, err := socketpair(syscall.SOCK_DGRAM)
 	if err != nil {
 		return nil, nil, err
 	}
-	syscall.CloseOnExec(fds[0])
-	syscall.CloseOnExec(fds[1])
 	child = os.NewFile(uintptr(fds[1]), "omni-doc")
 	f := os.NewFile(uintptr(fds[0]), "omni-doc-daemon")
 	c, err := net.FileConn(f)
@@ -105,7 +161,10 @@ func Pair() (child *os.File, accept *net.UnixConn, err error) {
 // the calls it started.
 func Accept(ctx context.Context, conn *net.UnixConn, serve func(context.Context, *os.File)) {
 	ctx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	// The end of ctx wakes the read with a deadline rather than closing conn: a
+	// close begun elsewhere can still be under way when the one below returns, and
+	// a call sent meanwhile would land in a socket about to go.
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Unix(1, 0)) })
 	defer stop()
 	done := make(chan struct{})
 	calls := 0
@@ -140,6 +199,7 @@ func Accept(ctx context.Context, conn *net.UnixConn, serve func(context.Context,
 		}
 	}
 	cancel()
+	stop()
 	conn.Close()
 	for ; calls > 0; calls-- {
 		<-done
