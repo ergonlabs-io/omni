@@ -144,13 +144,19 @@ func ProjectSettingKeys() []string {
 	keys := slices.Sorted(maps.Keys(projectSettingsScalars))
 	keys = append(keys, "route", "sandbox.env.set.<NAME>")
 	for _, k := range slices.Sorted(maps.Keys(knownModelPaths)) {
-		keys = append(keys, "models.<glob>."+k)
+		if !isPriceKey(k) {
+			keys = append(keys, "models.<glob>."+k)
+		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(knownMCPPaths)) {
 		keys = append(keys, "mcp.<server>."+k)
 	}
 	return keys
 }
+
+// isPriceKey reports whether a [models.<glob>] key is one of its price_* keys, which only
+// omni.conf sets: what a model costs is one figure, whatever project runs it.
+func isPriceKey(k string) bool { return strings.HasPrefix(k, "price_") }
 
 // globalOnly says where a key a project can't set lives instead, or "" if a project
 // may set it or it isn't a key at all.
@@ -376,6 +382,11 @@ func checkProjectLeaf(path string, v interface{}) string {
 	}
 	if name, ok := strings.CutPrefix(path, "sandbox.env.set."); ok && name != "" {
 		return ""
+	}
+	if rest, ok := strings.CutPrefix(path, "models."); ok {
+		if i := strings.LastIndexByte(rest, '.'); i > 0 && isPriceKey(rest[i+1:]) {
+			return fmt.Sprintf("%s: a model's price is the same in every project, so it is set in omni.conf", path)
+		}
 	}
 	for _, table := range []struct {
 		prefix string

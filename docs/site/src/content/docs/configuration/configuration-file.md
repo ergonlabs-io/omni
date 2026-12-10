@@ -521,8 +521,9 @@ gets a `breaker_cleared` notice saying who cleared it and how. Raising the limit
 If a limit can't be measured, it trips rather than letting the session spend:
 
 - With a dollar limit set, a call to a model omni has no price for is refused. That
-  includes a local model under a name of its own, so use a token limit there. Its tokens
-  still count towards the token limits.
+  includes a local model under a name of its own, so use a token limit there, or give
+  it a price (see [Model prices](#model-prices)). Its tokens still count towards the
+  token limits.
 - A call that came back from a model with no price trips the dollar limits that cover
   it, and an answer that reported no tokens trips the token limits. A failed call that
   reported nothing costs nothing.
@@ -530,6 +531,35 @@ If a limit can't be measured, it trips rather than letting the session spend:
   no wrapped agent starts until that's fixed. `omni config check` reports the bad value.
 
 A wrapped agent that streams over a WebSocket rather than HTTP isn't metered per call.
+
+### Model prices
+
+omni knows the list prices of Anthropic's and OpenAI's models. It prices a model by its
+maker's own name, whatever a gateway or a cloud calls it: OpenRouter's
+`anthropic/claude-opus-4.6` and `openai/gpt-5.5`, Bedrock's
+`us.anthropic.claude-sonnet-4-5-20250929-v1:0` and Vertex's `claude-haiku-4-5@20251001`
+all cost what Anthropic or OpenAI charge. A name with a gateway's tag, such as
+`openai/gpt-oss-120b:free`, isn't priced that way, since the tag can change the price.
+
+For any other model, or a gateway that charges something else, set a price in
+`omni.conf`, in dollars per million tokens:
+
+```toml
+[models."qwen/qwen3-coder*"]
+price_input       = 0.3
+price_output      = 1.2
+price_cache_read  = 0.03    # optional
+price_cache_write = 0.375   # optional
+
+[models."my-local-model"]
+price_input  = 0             # a model that costs nothing
+price_output = 0
+```
+
+A price from `omni.conf` comes before omni's own, for every date. `price_input` and
+`price_output` go together, and the most specific glob that sets both is the price, as
+for the other `[models]` keys. Budgets, `omni report` and the cost a session shows all
+use it from the next time `omni.conf` is read. Project settings can't set a price.
 
 ### Setting a cap when you add a key
 

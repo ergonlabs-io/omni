@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/config"
+	"github.com/ergonlabs-io/omni/internal/daemon"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/flags"
 	"github.com/ergonlabs-io/omni/internal/ledger"
@@ -246,6 +247,11 @@ func runReport(inv *Invocation) int {
 	home, err := config.Home()
 	if err != nil {
 		return report(err)
+	}
+	// A price omni.conf sets is what a session cost, here as in the daemon. A config
+	// that can't be read leaves omni's own prices.
+	if eff, err := config.LoadFrom(home, daemon.NativeAgent, config.AgentDefaults{}); err == nil {
+		ledger.UseConfigPrices(eff.ModelPrices())
 	}
 	if a.by == "team" {
 		if a.teams, err = orgTeams(home); err != nil {

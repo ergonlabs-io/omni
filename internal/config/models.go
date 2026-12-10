@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 
@@ -39,11 +40,80 @@ type ModelRule struct {
 	ReasoningEffort Value[string]
 	Thinking        Value[bool]
 	Images          Value[bool]
+	// The table's price, in dollars per million tokens. See ModelPrice.
+	PriceInput      Value[float64]
+	PriceOutput     Value[float64]
+	PriceCacheRead  Value[float64]
+	PriceCacheWrite Value[float64]
 }
 
 // source is where the table was set, for an issue about the table itself.
 func (r ModelRule) source() string {
-	return cmp.Or(r.ContextWindow.Source, r.MaxOutputTokens.Source, r.ReasoningEffort.Source, r.Thinking.Source, r.Images.Source)
+	return cmp.Or(r.ContextWindow.Source, r.MaxOutputTokens.Source, r.ReasoningEffort.Source, r.Thinking.Source, r.Images.Source,
+		r.PriceInput.Source, r.PriceOutput.Source, r.PriceCacheRead.Source, r.PriceCacheWrite.Source)
+}
+
+// priceKey is one of a table's price keys and its value.
+type priceKey struct {
+	key string
+	v   *Value[float64]
+}
+
+// prices are the table's price keys, in the order config show lists them.
+func (r *ModelRule) prices() []priceKey {
+	return []priceKey{
+		{"price_input", &r.PriceInput},
+		{"price_output", &r.PriceOutput},
+		{"price_cache_read", &r.PriceCacheRead},
+		{"price_cache_write", &r.PriceCacheWrite},
+	}
+}
+
+// pricesSome reports whether the table sets any price key.
+func (r ModelRule) pricesSome() bool {
+	for _, p := range r.prices() {
+		if p.v.Source != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// ModelPrice is what a person said a model costs, in dollars per million tokens, from
+// a [models.<glob>] table's price_* keys. It takes the place of omni's own price for
+// every model the glob matches, on every date. A nil cache rate means the model's
+// tokens of that class aren't sold, so a call that has some is priced as a floor.
+type ModelPrice struct {
+	Glob       string
+	Input      float64
+	Output     float64
+	CacheRead  *float64
+	CacheWrite *float64
+	Source     string
+}
+
+// ModelPrices are the prices [models] sets, most specific glob first, which is the
+// order they apply in. A price is a whole table's: one glob's price_input never goes
+// with another's price_output.
+func (e *Effective) ModelPrices() []ModelPrice {
+	var out []ModelPrice
+	for _, pattern := range slices.SortedFunc(maps.Keys(e.Models), moreSpecific) {
+		r := e.Models[pattern]
+		if r.PriceInput.Source == "" || r.PriceOutput.Source == "" {
+			continue // checkModels says why
+		}
+		p := ModelPrice{Glob: pattern, Input: r.PriceInput.V, Output: r.PriceOutput.V, Source: r.PriceInput.Source}
+		if r.PriceCacheRead.Source != "" {
+			v := r.PriceCacheRead.V
+			p.CacheRead = &v
+		}
+		if r.PriceCacheWrite.Source != "" {
+			v := r.PriceCacheWrite.V
+			p.CacheWrite = &v
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 // ModelSettings is what [models] says about one model. A zero field means nothing
@@ -140,15 +210,54 @@ func applyModels(e *Effective, tables map[string]rawModel, loc locator, issues *
 		if r.Images != nil {
 			rule.Images = Value[bool]{*r.Images, loc(base + "images")}
 		}
+		raw := map[string]*float64{
+			"price_input": r.PriceInput, "price_output": r.PriceOutput,
+			"price_cache_read": r.PriceCacheRead, "price_cache_write": r.PriceCacheWrite,
+		}
+		for _, p := range rule.prices() {
+			v := raw[p.key]
+			if v == nil {
+				continue
+			}
+			path := base + p.key
+			if math.IsNaN(*v) || math.IsInf(*v, 0) || *v < 0 || *v > maxPrice {
+				*issues = append(*issues, Issue{
+					Path:    path,
+					Message: fmt.Sprintf("%s %v is out of range (want dollars per million tokens, from 0 to %d)", p.key, *v, maxPrice),
+					Source:  loc(path),
+					Level:   LevelError,
+				})
+				continue
+			}
+			*p.v = Value[float64]{*v, loc(path)}
+		}
 		e.Models[pattern] = rule
 	}
 }
 
+// maxPrice bounds a price key, in dollars per million tokens: far above any model's,
+// and low enough that a slip of the keyboard is caught.
+const maxPrice = 10000
+
 // checkModels rejects a table whose reply wouldn't fit in its window, which would
-// have a session compacting before every request.
+// have a session compacting before every request, and a price with no input or no
+// output rate, which would price a call at less than it cost.
 func checkModels(e *Effective) {
 	for _, pattern := range slices.Sorted(maps.Keys(e.Models)) {
 		r := e.Models[pattern]
+		if r.pricesSome() {
+			for _, p := range r.prices()[:2] {
+				if p.v.Source != "" {
+					continue
+				}
+				e.checkIssues = append(e.checkIssues, Issue{
+					Path:    "models." + pattern + "." + p.key,
+					Message: fmt.Sprintf("a price for %q needs both price_input and price_output, and has no %s, so omni's own price stands", pattern, p.key),
+					Source:  r.source(),
+					Level:   LevelError,
+				})
+			}
+		}
 		if r.ContextWindow.V == 0 || int64(r.MaxOutputTokens.V) < r.ContextWindow.V {
 			continue
 		}

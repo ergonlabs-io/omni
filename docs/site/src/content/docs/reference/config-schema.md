@@ -121,6 +121,14 @@ model's name. Set it in `omni.conf`, with `omni serve -c`, or in
 | `reasoning_effort` | string | the model's own | `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`, as far as the model's API takes it |
 | `thinking` | bool | `true` | Whether a Claude model that takes adaptive thinking (Claude 4.6 and later, Fable, and the same names through a gateway, such as `anthropic/claude-haiku-5.5`) is asked for it, with `thinking: {type: "adaptive"}`. Older Claude models, which think only on a token budget, are asked for none either way. `false` stops omni asking: Claude 4.6 to 4.8 then don't think, but the Claude 5 models and Fable think whatever omni sends, so lower `reasoning_effort` for those instead. `max_output_tokens` covers the thinking and the answer together. Fixed when a session starts |
 | `images` | bool | by the model's name | Whether it takes images |
+| `price_input` | number, 0 to 10000 | omni's own price | Dollars per million uncached input tokens. Set it with `price_output`: a table with one and not the other is an error. See [Model prices](../../configuration/configuration-file/#model-prices) |
+| `price_output` | number, 0 to 10000 | omni's own price | Dollars per million output tokens |
+| `price_cache_read` | number, 0 to 10000 | none | Dollars per million cached input tokens read. Unset means the model sells none, so a cost with any is a floor |
+| `price_cache_write` | number, 0 to 10000 | none | Dollars per million input tokens written to the cache |
+
+The `price_*` keys are set in `omni.conf` or with `omni serve -c`, never in project
+settings: what a model costs is the same in every project. They go together, from the
+most specific glob that sets both `price_input` and `price_output`.
 
 ## `[sandbox.env]`
 

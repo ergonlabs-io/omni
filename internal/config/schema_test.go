@@ -60,6 +60,10 @@ var modelProbes = map[string]string{
 	"reasoning_effort":  "high",
 	"thinking":          "false",
 	"images":            "true",
+	"price_input":       "2.5",
+	"price_output":      "12.5",
+	"price_cache_read":  "0.25",
+	"price_cache_write": "3.125",
 }
 
 // backendProbes are probes for what -c can set of a [backends.<name>] table. Every

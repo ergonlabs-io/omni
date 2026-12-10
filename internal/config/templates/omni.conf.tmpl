@@ -95,6 +95,18 @@ redact = true
 #                              # for none; Claude 5 and Fable think anyway
 # images            = true     # whether it takes images. Unset goes by the name, and a
 #                              # name omni doesn't know gets text only
+#
+# A price, in dollars per million tokens, for a model omni has none for or to replace
+# its own: budgets and `omni report` use it. omni prices a gateway's name for a model
+# it knows (anthropic/claude-opus-4.6, a Bedrock ID) as the model's maker does; set one
+# if your gateway charges otherwise. price_input and price_output go together, and
+# the most specific glob that has both is the price. Only omni.conf sets these.
+#
+# [models."qwen/qwen3-coder*"]
+# price_input       = 0.3      # uncached input
+# price_output      = 1.2
+# price_cache_read  = 0.03     # unset: cache reads aren't sold, so a cost with any is a floor
+# price_cache_write = 0.375    # unset: likewise for cache writes
 
 # --- budget ----------------------------------------------------------------
 #

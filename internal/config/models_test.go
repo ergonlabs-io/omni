@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -393,5 +394,68 @@ func TestThinkingIsOnUnlessATableTurnsItOff(t *testing.T) {
 	}
 	if r := rows[`models.claude-*.thinking`]; r.Value != "false" || !strings.HasSuffix(r.Source, "omni.conf:2") {
 		t.Errorf("row = %+v", r)
+	}
+}
+
+func TestModelPrices(t *testing.T) {
+	e := loadNative(t, `
+[models."qwen/*"]
+price_input = 0.5
+price_output = 2
+
+[models."qwen/qwen3-coder*"]
+price_input = 0.3
+price_output = 1.2
+price_cache_read = 0.03
+price_cache_write = 0.375
+
+[models."anthropic/*"]
+context_window = 200000
+`)
+	if e.HasErrors() {
+		t.Fatalf("%+v", e.Check())
+	}
+	ps := e.ModelPrices()
+	if len(ps) != 2 || ps[0].Glob != "qwen/qwen3-coder*" || ps[1].Glob != "qwen/*" {
+		t.Fatalf("prices = %+v, want the most specific glob first", ps)
+	}
+	p := ps[0]
+	if p.Input != 0.3 || p.Output != 1.2 || p.CacheRead == nil || *p.CacheRead != 0.03 || p.CacheWrite == nil || *p.CacheWrite != 0.375 {
+		t.Errorf("price = %+v", p)
+	}
+	if ps[1].CacheRead != nil || ps[1].CacheWrite != nil {
+		t.Errorf("a cache rate nothing set: %+v", ps[1])
+	}
+	var shown []string
+	for _, r := range e.Rows() {
+		if strings.Contains(r.Path, "price_") {
+			shown = append(shown, r.Path+"="+r.Value)
+		}
+	}
+	if !slices.Contains(shown, "models.qwen/qwen3-coder*.price_cache_write=0.375") {
+		t.Errorf("config show = %v", shown)
+	}
+}
+
+func TestBadPricesAreRefused(t *testing.T) {
+	for text, path := range map[string]string{
+		"[models.m]\nprice_input = -1\nprice_output = 2\n":    "models.m.price_input",
+		"[models.m]\nprice_input = 1\nprice_output = nan\n":   "models.m.price_output",
+		"[models.m]\nprice_input = 1\nprice_output = inf\n":   "models.m.price_output",
+		"[models.m]\nprice_input = 1\nprice_output = 50000\n": "models.m.price_output",
+		"[models.m]\nprice_input = 1\n":                       "models.m.price_output",
+		"[models.m]\nprice_cache_read = 1\n":                  "models.m.price_input",
+	} {
+		e := loadNative(t, text)
+		if !hasIssue(e, path, "") || !e.HasErrors() {
+			t.Errorf("%q: %s went unnoticed: %+v", text, path, e.Check())
+		}
+		if ps := e.ModelPrices(); len(ps) != 0 {
+			t.Errorf("%q: a bad price was kept: %+v", text, ps)
+		}
+	}
+	// A free model is a price of zero.
+	if ps := loadNative(t, "[models.m]\nprice_input = 0\nprice_output = 0\n").ModelPrices(); len(ps) != 1 {
+		t.Errorf("a free model: %+v", ps)
 	}
 }

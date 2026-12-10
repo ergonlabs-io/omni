@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/ledger"
 )
 
@@ -500,5 +501,60 @@ func TestGatewayNamesArePricedAsTheirModels(t *testing.T) {
 		if got := cost(model); got != nil {
 			t.Errorf("%s: priced at %v", model, *got)
 		}
+	}
+}
+
+// A price omni.conf sets is a model's on every date, before omni's own, and the most
+// specific glob comes first.
+func TestConfigPrices(t *testing.T) {
+	read, write := 0.03, 0.375
+	table := ledger.WithConfigPrices(ledger.DefaultPrices(), []config.ModelPrice{
+		{Glob: "qwen/qwen3-coder*", Input: 0.3, Output: 1.2, CacheRead: &read, CacheWrite: &write},
+		{Glob: "qwen/*", Input: 0.5, Output: 2},
+		{Glob: "anthropic/claude-opus-4.6", Input: 1, Output: 2},
+		{Glob: "free/*", Input: 0, Output: 0},
+	})
+	const m = 1_000_000
+	cost := func(model string, tokens ledger.Tokens) ledger.Cost {
+		return table.Cost(ledger.Row{Model: model, Time: time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC), Tokens: tokens})
+	}
+	all := ledger.Tokens{Uncached: n(m), CacheRead: n(m), CacheWrite: n(m), Output: n(m)}
+	got := cost("qwen/qwen3-coder-next", all)
+	// 0.3 + 0.03 + 0.375 + 1.2
+	wantUSD(t, "the specific glob", got.Effective, 1.905)
+	if got.PriceDate != "omni.conf" {
+		t.Errorf("price date = %q", got.PriceDate)
+	}
+	plain := ledger.Tokens{Uncached: n(m), CacheRead: n(0), CacheWrite: n(0), Output: n(m)}
+	wantUSD(t, "the broad glob", cost("qwen/qwen3-max", plain).Effective, 2.5)
+	wantUSD(t, "over omni's own", cost("anthropic/claude-opus-4.6", plain).Effective, 3)
+	wantUSD(t, "a free model", cost("free/x", plain).Effective, 0)
+	// A cache read on a price that sells none is a floor.
+	if c := cost("qwen/qwen3-max", all); !slices.Contains(c.Flags, ledger.CostPartial) {
+		t.Errorf("flags = %v", c.Flags)
+	}
+	if !table.Priced("qwen/anything", after) || table.Priced("deepseek/x", after) {
+		t.Error("Priced doesn't go by the globs")
+	}
+	if table.Version == ledger.DefaultPrices().Version {
+		t.Error("the version didn't change with the prices")
+	}
+	same := ledger.WithConfigPrices(ledger.DefaultPrices(), []config.ModelPrice{{Glob: "qwen/*", Input: 0.5, Output: 2}})
+	other := ledger.WithConfigPrices(ledger.DefaultPrices(), []config.ModelPrice{{Glob: "qwen/*", Input: 0.5, Output: 3}})
+	if same.Version == other.Version {
+		t.Error("two sets of prices have one version")
+	}
+}
+
+func TestUseConfigPrices(t *testing.T) {
+	builtin := ledger.DefaultPrices()
+	t.Cleanup(func() { ledger.UseConfigPrices(nil) })
+	ledger.UseConfigPrices([]config.ModelPrice{{Glob: "qwen/*", Input: 0.5, Output: 2}})
+	if !ledger.DefaultPrices().Priced("qwen/qwen3-coder", after) {
+		t.Fatal("DefaultPrices doesn't have omni.conf's price")
+	}
+	ledger.UseConfigPrices(nil)
+	if ledger.DefaultPrices() != builtin {
+		t.Fatal("taking the prices away didn't restore omni's own table")
 	}
 }

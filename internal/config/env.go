@@ -335,6 +335,17 @@ func setRawModelField(m *rawModel, path, v string) (known bool, err error) {
 			return true, e
 		}
 		m.Images = &b
+	case "price_input", "price_output", "price_cache_read", "price_cache_write":
+		f, e := strconv.ParseFloat(v, 64)
+		if e != nil {
+			return true, e
+		}
+		*map[string]**float64{
+			"price_input":       &m.PriceInput,
+			"price_output":      &m.PriceOutput,
+			"price_cache_read":  &m.PriceCacheRead,
+			"price_cache_write": &m.PriceCacheWrite,
+		}[path] = &f
 	default:
 		return false, nil
 	}

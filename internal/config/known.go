@@ -64,6 +64,10 @@ var knownModelPaths = map[string]bool{
 	"reasoning_effort":  true,
 	"thinking":          true,
 	"images":            true,
+	"price_input":       true,
+	"price_output":      true,
+	"price_cache_read":  true,
+	"price_cache_write": true,
 }
 
 // knownBackendModelPaths are the recognized keys of a [backends.<name>.models.<glob>]

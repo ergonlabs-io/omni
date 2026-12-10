@@ -18,6 +18,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/docs"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/keyhelper"
+	"github.com/ergonlabs-io/omni/internal/ledger"
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/policy/org"
 	"github.com/ergonlabs-io/omni/internal/project"
@@ -179,6 +180,9 @@ func (m Models) read(id event.ProjectID) (*config.Effective, error) {
 	if err := eff.OrgError(); err != nil {
 		return nil, err
 	}
+	// What a model costs is omni.conf's to say, the same for every project: a
+	// project's settings can't set a price.
+	ledger.UseConfigPrices(eff.ModelPrices())
 	return eff, nil
 }
 

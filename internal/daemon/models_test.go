@@ -5,10 +5,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/ledger"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
@@ -178,5 +180,31 @@ func TestAPIStyleIsWhatConfigSays(t *testing.T) {
 	}
 	if _, ok := modelsIn(t, "[native]\nbackend = \"gone\"\n").APIStyle("m"); ok {
 		t.Error("a missing backend placed a model")
+	}
+}
+
+// A price omni.conf sets is the one a dollar budget goes by, from the next read of it,
+// so a model omni has no price for can run under a cap.
+func TestAPriceInConfigIsTheBudgetsPrice(t *testing.T) {
+	t.Cleanup(func() { ledger.UseConfigPrices(nil) })
+	m := modelsIn(t, "[models.\"qwen/*\"]\nprice_input = 0.5\nprice_output = 2\n")
+	now := time.Now()
+	if ledger.DefaultPrices().Priced("qwen/qwen3-coder", now) {
+		t.Fatal("priced before config was read")
+	}
+	if _, err := m.Budget(); err != nil {
+		t.Fatal(err)
+	}
+	if !ledger.DefaultPrices().Priced("qwen/qwen3-coder", now) {
+		t.Fatal("omni.conf's price isn't the ledger's")
+	}
+	if err := os.WriteFile(config.GlobalConfigPath(m.Home), []byte("[native]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Budget(); err != nil {
+		t.Fatal(err)
+	}
+	if ledger.DefaultPrices().Priced("qwen/qwen3-coder", now) {
+		t.Fatal("a price taken out of omni.conf stayed")
 	}
 }

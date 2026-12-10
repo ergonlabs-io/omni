@@ -210,6 +210,7 @@ func TestParseProjectSettingsRefuses(t *testing.T) {
 		{"[sandbox]\nwritable = [\"relative/path\"]\n", "not an absolute path"},
 		{"[schedule]\non_missed = \"later\"\n", "run or skip"},
 		{"nonsense = 1\n", "unknown config key"},
+		{"[models.m]\nprice_input = 1\nprice_output = 2\n", "same in every project"},
 	} {
 		_, err := ParseProjectSettings(c.text)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -287,6 +288,9 @@ func TestSetAndUnsetProjectSetting(t *testing.T) {
 	}
 	if _, err := SetProjectSetting(text, "native.max_inflight", "3"); err == nil {
 		t.Error("set a key that stays global")
+	}
+	if _, err := SetProjectSetting(text, "models.m.price_input", "3"); err == nil {
+		t.Error("set a price for one project")
 	}
 	if text, err = UnsetProjectSetting(text, "models.gpt-5.1*.context_window"); err != nil {
 		t.Fatal(err)

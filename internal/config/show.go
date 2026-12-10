@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/policy/org"
@@ -166,6 +167,11 @@ func (e *Effective) Rows() []Row {
 		}
 		if r.Images.Source != "" {
 			add(base+"images", fmt.Sprintf("%t", r.Images.V), r.Images.Source)
+		}
+		for _, p := range r.prices() {
+			if p.v.Source != "" {
+				add(base+p.key, strconv.FormatFloat(p.v.V, 'g', -1, 64), p.v.Source)
+			}
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(e.MCP)) {

@@ -1,16 +1,21 @@
 package ledger
 
 import (
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/glob"
 	"github.com/ergonlabs-io/omni/internal/modelname"
 )
 
@@ -37,14 +42,77 @@ const (
 //go:embed prices.json
 var pricesJSON []byte
 
-// DefaultPrices returns the price table built into omni.
-var DefaultPrices = sync.OnceValue(func() *PriceTable {
+// builtinPrices is the price table built into omni.
+var builtinPrices = sync.OnceValue(func() *PriceTable {
 	t, err := LoadPrices(pricesJSON)
 	if err != nil {
 		panic(err) // the embedded table is checked by the package's tests
 	}
 	return t
 })
+
+// configured is the built-in table with the prices omni.conf sets over it, or nil if
+// it sets none.
+var configured atomic.Pointer[PriceTable]
+
+// DefaultPrices returns the price table: the one built into omni, with the prices the
+// latest UseConfigPrices was given over it.
+func DefaultPrices() *PriceTable {
+	if t := configured.Load(); t != nil {
+		return t
+	}
+	return builtinPrices()
+}
+
+// UseConfigPrices puts the prices omni.conf's [models] tables set over the built-in
+// table, for every DefaultPrices after it, in place of any it was given before. Whoever
+// reads omni.conf calls it, so a price a person changes applies from the next read.
+// The table's Version changes with the prices, so what was worked out by the old ones
+// is worked out again.
+func UseConfigPrices(prices []config.ModelPrice) {
+	if len(prices) == 0 {
+		configured.Store(nil)
+		return
+	}
+	t := WithConfigPrices(builtinPrices(), prices)
+	if old := configured.Load(); old == nil || old.Version != t.Version {
+		configured.Store(t)
+	}
+}
+
+// WithConfigPrices is t with prices over it, in their order: the first whose glob
+// matches a model's name, as written, is its price on every date.
+func WithConfigPrices(t *PriceTable, prices []config.ModelPrice) *PriceTable {
+	out := *t
+	out.custom = nil
+	h := sha256.New()
+	for _, p := range prices {
+		rates := &Rates{Input: p.Input, Output: p.Output, CacheRead: p.CacheRead, CacheWrite5m: p.CacheWrite}
+		out.custom = append(out.custom, customPrice{glob: p.Glob, price: &Price{
+			Model: p.Glob, Effective: configEffective, Source: p.Source, Standard: rates,
+		}})
+		fmt.Fprintf(h, "%q %v %v %s %s\n", p.Glob, p.Input, p.Output, rateText(p.CacheRead), rateText(p.CacheWrite))
+	}
+	out.Version = t.Version + "+conf." + hex.EncodeToString(h.Sum(nil))[:12]
+	return &out
+}
+
+// rateText writes a rate for a hash, with none apart from a rate of zero.
+func rateText(f *float64) string {
+	if f == nil {
+		return "-"
+	}
+	return fmt.Sprint(*f)
+}
+
+// configEffective is what a price from omni.conf has for its date: it holds on every one.
+const configEffective = "omni.conf"
+
+// customPrice is a price omni.conf sets for the models a glob matches.
+type customPrice struct {
+	glob  string
+	price *Price
+}
 
 // Rates are one tier's prices in dollars per million tokens. A nil rate means
 // the provider doesn't sell that class on this model, which is not a price of
@@ -110,6 +178,7 @@ type PriceTable struct {
 	Prices                  []*Price           `json:"prices"`
 
 	byModel map[string][]*Price // newest first
+	custom  []customPrice       // omni.conf's, which come first
 }
 
 // LoadPrices parses a price table, rejecting one that could misprice a row.
@@ -168,7 +237,8 @@ func (p *Price) load() error {
 	return nil
 }
 
-// lookup finds the price of a model on a date. The name as given wins, then the
+// lookup finds the price of a model on a date. A price omni.conf sets comes first.
+// Then the name as given wins, then the
 // model's own name, by modelname.Parse: a gateway's anthropic/claude-opus-4.6, Vertex's
 // claude-haiku-4-5@20251001 and Bedrock's us.anthropic.claude-opus-5-5-v1:0 are priced
 // as their makers price them, dated name first. Only whole names match, since model
@@ -176,6 +246,11 @@ func (p *Price) load() error {
 // with a gateway's tag, such as :free, is priced by its whole name only, since the
 // tag can change the price. A date before the model's first entry finds nothing.
 func (t *PriceTable) lookup(model string, at time.Time) *Price {
+	for _, c := range t.custom {
+		if glob.Match(c.glob, model) {
+			return c.price
+		}
+	}
 	names := []string{model}
 	if id := modelname.Parse(model); id.Variant == "" || id.Route == modelname.RouteBedrock {
 		names = append(names, id.Dated(), id.Base)

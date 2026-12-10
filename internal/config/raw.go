@@ -98,6 +98,11 @@ type rawModel struct {
 	ReasoningEffort *string `toml:"reasoning_effort"`
 	Thinking        *bool   `toml:"thinking"`
 	Images          *bool   `toml:"images"`
+	// The price keys are dollars per million tokens. See ModelPrice.
+	PriceInput      *float64 `toml:"price_input"`
+	PriceOutput     *float64 `toml:"price_output"`
+	PriceCacheRead  *float64 `toml:"price_cache_read"`
+	PriceCacheWrite *float64 `toml:"price_cache_write"`
 }
 
 // rawNative mirrors omni.conf's [native] table. It is global only, for the same
