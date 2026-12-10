@@ -607,6 +607,13 @@ async function betteroffice(req, bytes) {
   if (fmt === 'xlsx') return xlsx(req, bytes);
   if (req.op === 'render' && fmt === 'docx') return renderDocx(req, bytes);
   if (req.op === 'render' && fmt === 'pptx') return renderPptx(req, bytes);
+  // A chart's data is changed in the deck's parts before the rest of the batch.
+  const input = bytes;
+  let charts = null;
+  if (req.op === 'edit' && fmt === 'pptx' && (req.edits ?? []).some((e) => e.op === 'set_chart')) {
+    charts = await chartEdits(bytes, req.edits);
+    bytes = charts.bytes;
+  }
   const doc = await openBO(fmt, bytes);
   const out = {};
   try {
@@ -645,8 +652,11 @@ async function betteroffice(req, bytes) {
         // ordinal or a slide number names. Each edit then goes to the place found.
         const edits = resolveBatch(doc, fmt, req.edits ?? []);
         out.applied = new Array(edits.length);
-        for (const i of applyOrder(edits)) out.applied[i] = await editBO(doc, fmt, edits[i]);
-        await writeFile(`${req.out}/document.${fmt}`, await doc.export());
+        for (const i of applyOrder(edits)) out.applied[i] = charts?.applied.get(i) ?? await editBO(doc, fmt, edits[i]);
+        let saved = await doc.export();
+        if (fmt === 'docx' && trackedInserts.length) saved = await markInsertions(saved);
+        if (fmt === 'pptx' && edits.some((e) => e.op === 'add_slide')) saved = await fillNewSlides(input, saved);
+        await writeFile(`${req.out}/document.${fmt}`, saved);
         out.saved = true;
         break;
       }
@@ -707,7 +717,7 @@ function resolveBatch(doc, fmt, edits) {
   let slides = null;
   return edits.map((e) => {
     // Slide numbers come from the view, anchored or not ("delete-slide s3").
-    if (!['replace_text', 'add_slide', 'delete_slide', 'move_slide'].includes(e.op)) return e;
+    if (!['replace_text', 'set_text', 'add_slide', 'delete_slide', 'move_slide'].includes(e.op)) return e;
     if (e.op === 'replace_text' && !e.at) return e;
     slides ??= slidesOf(doc);
     return resolveSlides(doc, slides, e);
@@ -792,7 +802,12 @@ async function anchoredDocx(doc, e) {
   }
   if (e.op === 'insert_paragraph') {
     const version = doc.overview({ limit: 1 }).version;
-    const para = { text: e.text ?? '' };
+    let text = e.text ?? '';
+    if (e.tracked) {
+      trackedInserts.push({ author: e.author || 'omni', date: isoNow() });
+      text = insMark(trackedInserts.length - 1) + text;
+    }
+    const para = { text };
     if (e.style) para.style = e.style;
     await doc.edit({ version, edits: [{ op: 'insert_paragraphs', after: p.ref, paragraphs: [para], runFormat: e.style ? 'style' : 'anchor' }] });
     return { op: e.op, changes: 1 };
@@ -821,7 +836,7 @@ async function anchoredDocx(doc, e) {
 function resolveSlides(doc, slides, e) {
   const at = (n) => { if (!(n >= 1 && n <= slides.length)) fail('SLIDE_OUT_OF_RANGE'); return slides[n - 1]; };
   const r = { ...e };
-  if (e.op === 'replace_text') {
+  if (e.op === 'replace_text' || e.op === 'set_text') {
     const slide = at(e.slide);
     const whole = new Map();
     const textOf = (x) => { if (!whole.has(x)) whole.set(x, shapeText(doc, slide, x)); return whole.get(x); };
@@ -835,7 +850,7 @@ function resolveSlides(doc, slides, e) {
     }
     if (!shapes.length) fail('NOT_FOUND');
     if (shapes.length > 1) fail('AMBIGUOUS_MATCH');
-    onceIn(textOf(shapes[0]), e.find);
+    if (e.op === 'replace_text') onceIn(textOf(shapes[0]), e.find);
     r.slideId = slide.id;
     r.shapeId = shapes[0].id;
     r.shapeText = textOf(shapes[0]);
@@ -843,7 +858,8 @@ function resolveSlides(doc, slides, e) {
     const to = e.to ?? 0;
     if (!(to >= 0 && to <= slides.length)) fail('SLIDE_OUT_OF_RANGE');
     if (to > 0) r.afterId = slides[to - 1].id;
-    if (!e.layout && to > 0 && slides[to - 1].layoutId) r.layout = slides[to - 1].layoutId;
+    if (e.layout) r.layout = layoutId(doc, e.layout);
+    else if (to > 0 && slides[to - 1].layoutId) r.layout = slides[to - 1].layoutId;
   } else {
     r.slideId = at(e.slide).id;
     if (e.op === 'move_slide' && e.to) r.afterId = at(e.to).id;
@@ -859,15 +875,20 @@ function slideEdit(doc, e) {
   // A slide an earlier edit of the batch deleted can't be edited, moved or added after.
   const live = (id) => slides.find((s) => s.id === id) ?? fail('OVERLAPPING_EDITS');
   let edit;
-  if (e.op === 'replace_text') {
+  if (e.op === 'replace_text' || e.op === 'set_text') {
     const slide = live(e.slideId);
     const shape = slide.shapes.find((x) => x.id === e.shapeId) ?? fail('OVERLAPPING_EDITS');
     // The shape holds the text it held when the anchor was read, or an earlier
     // edit changed it. Before any edit, it is the text resolveSlides read.
     const text = editedDecks.has(doc) ? shapeText(doc, slide, shape) : e.shapeText;
     if (letters(text) !== letters(e.shapeText)) fail('OVERLAPPING_EDITS');
-    onceIn(text, e.find);
-    edit = { op: 'find_replace', query: e.find, replacement: e.replace ?? '', caseSensitive: true, slide: slide.id, shape: shape.id };
+    if (e.op === 'set_text') {
+      // A line a paragraph, each taking the shape's own formatting.
+      edit = { op: 'set_paragraphs', slide: slide.id, shape: shape.id, paragraphs: (e.text ?? '').split('\n').map((t) => ({ runs: [{ text: t }] })) };
+    } else {
+      onceIn(text, e.find);
+      edit = { op: 'find_replace', query: e.find, replacement: e.replace ?? '', caseSensitive: true, slide: slide.id, shape: shape.id };
+    }
   } else if (e.op === 'add_slide') {
     edit = { op: 'add_slide', index: e.afterId ? slides.indexOf(live(e.afterId)) + 2 : 1 };
     if (e.layout) edit.layout = e.layout;
@@ -918,6 +939,8 @@ async function editBO(doc, fmt, e) {
       return { op: e.op, changes: r.changes };
     }
     if (e.op === 'insert_paragraph') {
+      // A tracked insertion is made only at an anchor (anchoredDocx).
+      if (e.tracked) fail('UNSUPPORTED');
       const hits = doc.grep({ query: e.after, caseSensitive: true, limit: 1 }).matches;
       if (!hits.length) fail('NOT_FOUND');
       const version = doc.overview().version;
@@ -933,6 +956,251 @@ async function editBO(doc, fmt, e) {
     return { op: e.op, changes: pptxChanges(r, edit) };
   }
   fail('UNSUPPORTED');
+}
+
+// ---- what we own: edits the packages can't make, on the package's own parts ----
+// The packages can't make an inserted paragraph a tracked change, give a new
+// slide its layout's placeholders, or change a chart's data. These edits do,
+// in the parts themselves: jszip and @xmldom/xmldom are the packages' own
+// dependencies, pinned with them in the engine's bundle.
+async function zipOf(bytes) {
+  const { default: JSZip } = await import('jszip');
+  return JSZip.loadAsync(bytes);
+}
+const zipBytes = (z) => z.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+async function xmlOf(z, name) {
+  const f = z.file(name);
+  if (!f) return null;
+  const { DOMParser } = await import('@xmldom/xmldom');
+  return new DOMParser({ onError: () => fail('INVALID_XML') }).parseFromString(await f.async('string'), 'text/xml');
+}
+async function xmlText(doc) {
+  const { XMLSerializer } = await import('@xmldom/xmldom');
+  return new XMLSerializer().serializeToString(doc);
+}
+const esc = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+// relsOf is a part's relationships by id, each with its target resolved against
+// the part's folder.
+async function relsOf(z, part) {
+  const dir = part.slice(0, part.lastIndexOf('/') + 1);
+  const doc = await xmlOf(z, `${dir}_rels/${part.slice(dir.length)}.rels`);
+  const out = new Map();
+  if (!doc) return out;
+  for (const r of [...doc.getElementsByTagName('Relationship')]) {
+    const external = /^external$/i.test(r.getAttribute('TargetMode') || '');
+    const t = r.getAttribute('Target') || '';
+    let target = t;
+    if (!external) {
+      const kept = [];
+      for (const x of (t.startsWith('/') ? t.slice(1) : dir + t).split('/')) {
+        if (x === '..') kept.pop();
+        else if (x !== '.') kept.push(x);
+      }
+      target = kept.join('/');
+    }
+    out.set(r.getAttribute('Id'), { type: (r.getAttribute('Type') || '').split('/').pop(), target, external });
+  }
+  return out;
+}
+
+// A tracked insertion: the paragraph goes in with a marker the packages keep
+// as text, and once the document is saved, the marked paragraph's runs and its
+// mark are wrapped as an insertion by its author. Rejecting it removes the
+// paragraph whole. The marker is two private-use characters around a number;
+// the worker refuses those characters in any edit's text.
+const trackedInserts = [];
+const insMark = (k) => `${k}`;
+async function markInsertions(bytes) {
+  const z = await zipOf(bytes);
+  const name = 'word/document.xml';
+  let s = await z.file(name).async('string');
+  let id = 0;
+  for (const n of Object.keys(z.files)) {
+    if (!/^word\/[^/]+\.xml$/.test(n)) continue;
+    for (const m of (await z.file(n).async('string')).matchAll(/w:id="(\d+)"/g)) id = Math.max(id, +m[1]);
+  }
+  for (const [k, t] of trackedInserts.entries()) {
+    const at = s.indexOf(insMark(k));
+    if (at < 0 || s.indexOf(insMark(k), at + 1) >= 0) fail('ENGINE_FAILED');
+    let start = -1;
+    for (const m of s.slice(0, at).matchAll(/<w:p[\s>]/g)) start = m.index;
+    const end = s.indexOf('</w:p>', at) + '</w:p>'.length;
+    if (start < 0 || end < at) fail('ENGINE_FAILED');
+    const sign = () => `w:id="${++id}" w:author="${esc(t.author)}" w:date="${t.date}"`;
+    let p = s.slice(start, end).replace(insMark(k), '');
+    p = p.replace(/<w:r[\s>][\s\S]*?<\/w:r>/g, (r) => `<w:ins ${sign()}>${r}</w:ins>`);
+    const mark = `<w:ins ${sign()}/>`;
+    const ppr = /<w:pPr\/>|<w:pPr>[\s\S]*?<\/w:pPr>/.exec(p);
+    if (!ppr) {
+      p = p.replace(/^<w:p(\s[^>]*)?>/, (open) => `${open}<w:pPr><w:rPr>${mark}</w:rPr></w:pPr>`);
+    } else {
+      let q = ppr[0] === '<w:pPr/>' ? '<w:pPr></w:pPr>' : ppr[0];
+      if (q.includes('<w:rPr/>')) q = q.replace('<w:rPr/>', `<w:rPr>${mark}</w:rPr>`);
+      else if (q.includes('<w:rPr>')) q = q.replace('<w:rPr>', `<w:rPr>${mark}`);
+      else q = q.replace('</w:pPr>', `<w:rPr>${mark}</w:rPr></w:pPr>`);
+      p = p.slice(0, ppr.index) + q + p.slice(ppr.index + ppr[0].length);
+    }
+    s = s.slice(0, start) + p + s.slice(end);
+  }
+  z.file(name, s, { createFolders: false });
+  return zipBytes(z);
+}
+
+// layoutId is the id the package names a layout by, from the name PowerPoint
+// shows it under.
+function layoutId(doc, name) {
+  let offset = 0;
+  for (let pages = 0; offset != null && pages < 100; pages++) {
+    const o = doc.outline({ limit: 1, layoutOffset: offset });
+    const hit = (o.layouts ?? []).find((l) => l.name === name || l.id === name);
+    if (hit) return hit.id;
+    offset = o.nextLayoutOffset;
+  }
+  fail('UNKNOWN_LAYOUT');
+}
+
+const PML = 'http://schemas.openxmlformats.org/presentationml/2006/main';
+const CML = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
+
+// fillNewSlides gives each slide the batch added its layout's placeholders, as
+// PowerPoint does: the package adds a slide with none, which shows nothing to
+// type in and nothing set-text can name. A new slide is one the saved deck has
+// with no shapes that the deck as opened didn't have as it is. The date, footer,
+// slide number and header placeholders are left out, as PowerPoint leaves them.
+async function fillNewSlides(before, bytes) {
+  // A deck saved as something other than a package (the tests' stand-in for
+  // the package saves JSON) has no slide parts to fill.
+  if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) return bytes;
+  const z0 = await zipOf(before);
+  const z = await zipOf(bytes);
+  for (const name of Object.keys(z.files)) {
+    if (!/^ppt\/slides\/slide\d+\.xml$/.test(name)) continue;
+    let s = await z.file(name).async('string');
+    if (/<p:(sp|pic|graphicFrame|grpSp|cxnSp|contentPart)[\s>]/.test(s)) continue;
+    if (z0.file(name) && (await z0.file(name).async('string')) === s) continue;
+    const layout = [...(await relsOf(z, name)).values()].find((r) => r.type === 'slideLayout' && !r.external);
+    const lay = layout && await xmlOf(z, layout.target);
+    if (!lay) continue;
+    let id = 1;
+    const shapes = [];
+    for (const sp of [...lay.getElementsByTagNameNS(PML, 'sp')]) {
+      const ph = sp.getElementsByTagNameNS(PML, 'ph')[0];
+      if (!ph || ['dt', 'ftr', 'sldNum', 'hdr'].includes(ph.getAttribute('type'))) continue;
+      const attrs = ['type', 'orient', 'sz', 'idx'].filter((a) => ph.getAttribute(a)).map((a) => ` ${a}="${esc(ph.getAttribute(a))}"`).join('');
+      const nm = sp.getElementsByTagNameNS(PML, 'cNvPr')[0]?.getAttribute('name') || 'Placeholder';
+      shapes.push(`<p:sp><p:nvSpPr><p:cNvPr id="${++id}" name="${esc(nm)}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph${attrs}/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr/></a:p></p:txBody></p:sp>`);
+    }
+    if (!shapes.length) continue;
+    if (!s.includes('</p:spTree>') || !s.includes('xmlns:a=')) fail('ENGINE_FAILED');
+    s = s.replace('</p:spTree>', shapes.join('') + '</p:spTree>');
+    z.file(name, s, { createFolders: false });
+  }
+  return zipBytes(z);
+}
+
+// chartEdits gives charts new data before the deck is opened for the rest of
+// the batch: in the values the chart keeps with it, which are what a viewer
+// draws, and in its embedded workbook, which PowerPoint edits them from. Each
+// series' values, its labels and its name must each be one column of that
+// workbook (or the chart has no workbook and keeps its data in itself), and the
+// edit gives every series the chart has, in its order.
+async function chartEdits(bytes, edits) {
+  const z = await zipOf(bytes);
+  const applied = new Map();
+  for (const [i, e] of edits.entries()) if (e.op === 'set_chart') applied.set(i, { op: e.op, changes: await setChart(z, e) });
+  return { bytes: await zipBytes(z), applied };
+}
+
+// ref is a chart's reference to workbook cells, one column: Sheet1!$B$2:$B$4.
+function ref(f) {
+  const m = /^(?:'((?:[^']|'')+)'|([^!'"]+))!\$?([A-Z]{1,3})\$?([1-9]\d*)(?::\$?([A-Z]{1,3})\$?([1-9]\d*))?$/.exec((f || '').trim());
+  if (!m || (m[5] && m[5] !== m[3])) fail('UNSUPPORTED_CHART');
+  return { sheet: m[1] ? m[1].replaceAll("''", "'") : m[2], quoted: !!m[1], col: m[3], first: +m[4], last: +(m[6] ?? m[4]) };
+}
+const refText = (r, first, last) => `${r.quoted ? `'${r.sheet.replaceAll("'", "''")}'` : r.sheet}!$${r.col}$${first}${last > first ? `:$${r.col}$${last}` : ''}`;
+
+async function setChart(z, e) {
+  const doc = (await xmlOf(z, e.part)) ?? fail('UNKNOWN_TARGET');
+  const C = (el, name) => [...el.childNodes].find((k) => k.namespaceURI === CML && k.localName === name);
+  const make = (like, name) => doc.createElementNS(CML, (like.prefix ? like.prefix + ':' : '') + name);
+  const sers = [...doc.getElementsByTagNameNS(CML, 'ser')];
+  if (sers.some((s) => !C(s, 'val') || C(s, 'xVal') || C(s, 'yVal'))) fail('UNSUPPORTED_CHART');
+  if (sers.length !== e.series.length) fail('CHART_SERIES');
+  const rels = await relsOf(z, e.part);
+  const book = [...rels.values()].find((r) => r.type === 'package' && !r.external);
+  if (!book && [...rels.values()].some((r) => r.type === 'oleObject' || r.external)) fail('UNSUPPORTED_CHART');
+  const n = e.categories.length;
+  const cells = []; // [sheet, col, row, value]: what the workbook's cells become
+  // cache gives one of a series' references (its name, labels or values) the
+  // values, and the cells under it.
+  const cache = (holder, values, isNum) => {
+    const refEl = C(holder, 'numRef') ?? C(holder, 'strRef');
+    const lit = C(holder, 'strLit') ?? C(holder, 'numLit');
+    if (C(holder, 'multiLvlStrRef') || (!refEl && !lit) || (refEl && !book)) fail('UNSUPPORTED_CHART');
+    const old = refEl ? C(refEl, 'numCache') ?? C(refEl, 'strCache') : lit;
+    const format = old && C(old, 'formatCode') ? C(old, 'formatCode').textContent : 'General';
+    const fresh = make(holder, refEl ? (isNum ? 'numRef' : 'strRef') : (isNum ? 'numLit' : 'strLit'));
+    let body = fresh;
+    if (refEl) {
+      const r = ref(C(refEl, 'f')?.textContent);
+      const f = make(holder, 'f');
+      f.appendChild(doc.createTextNode(refText(r, r.first, r.first + values.length - 1)));
+      fresh.appendChild(f);
+      body = make(holder, isNum ? 'numCache' : 'strCache');
+      fresh.appendChild(body);
+      for (let row = r.first; row <= Math.max(r.last, r.first + values.length - 1); row++) {
+        cells.push([r.sheet, r.col, row, row - r.first < values.length ? values[row - r.first] : null]);
+      }
+    }
+    if (isNum) {
+      const fc = make(holder, 'formatCode');
+      fc.appendChild(doc.createTextNode(format));
+      body.appendChild(fc);
+    }
+    const count = make(holder, 'ptCount');
+    count.setAttribute('val', String(values.length));
+    body.appendChild(count);
+    values.forEach((v, i) => {
+      const pt = make(holder, 'pt');
+      pt.setAttribute('idx', String(i));
+      const ve = make(holder, 'v');
+      ve.appendChild(doc.createTextNode(String(v)));
+      pt.appendChild(ve);
+      body.appendChild(pt);
+    });
+    for (const k of [...holder.childNodes]) holder.removeChild(k);
+    holder.appendChild(fresh);
+  };
+  sers.forEach((ser, k) => {
+    const s = e.series[k];
+    if (s.name) cache(C(ser, 'tx') ?? fail('UNSUPPORTED_CHART'), [s.name], false);
+    let cat = C(ser, 'cat');
+    if (!cat) {
+      cat = make(ser, 'cat');
+      cat.appendChild(make(ser, 'strLit'));
+      ser.insertBefore(cat, C(ser, 'val'));
+    }
+    cache(cat, e.categories, false);
+    cache(C(ser, 'val'), s.values, true);
+    // A point formatted or labelled on its own past the new last one goes.
+    for (const name of ['dPt', 'dLbl']) {
+      for (const el of [...ser.getElementsByTagNameNS(CML, name)]) {
+        const idx = [...el.childNodes].find((x) => x.localName === 'idx');
+        if (idx && +idx.getAttribute('val') >= n) el.parentNode.removeChild(el);
+      }
+    }
+  });
+  z.file(e.part, await xmlText(doc), { createFolders: false });
+  if (book && cells.length) {
+    const h = await open(await z.file(book.target).async('uint8array'));
+    try {
+      for (const [sheet, col, row, v] of cells) write(h, sheet, `${col}${row}`, [[v]], 'values');
+      z.file(book.target, h.save(), { createFolders: false });
+    } finally {
+      h.dispose();
+    }
+  }
+  return sers.length;
 }
 
 async function docxCore(req, bytes) {
@@ -960,6 +1228,7 @@ async function docxCore(req, bytes) {
           if (!p) fail('NOT_FOUND');
           doc.replaceText({ targetParagraphId: id(p), findText: e.find, replaceText: e.replace });
         } else if (e.op === 'insert_paragraph') {
+          if (e.tracked) fail('UNSUPPORTED');
           const p = paragraphs.find((q) => norm(q.text).includes(norm(e.after)));
           if (!p) fail('NOT_FOUND');
           doc.insertParagraph({ positionalAnchorNodeId: id(p), relativePosition: 'AFTER', newText: e.text, styleSourceId: id(p) });

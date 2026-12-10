@@ -105,7 +105,11 @@ const pptx = () => {
   const outline = (o = {}) => {
     const off = o.offset ?? 0, lim = o.limit ?? 10, so = o.shapeOffset ?? 0, sl = o.shapeLimit ?? 10;
     const items = slides.slice(off, off + lim).map((s, k) => { const sel = flat(s).slice(so, so + sl).map(sum); return { index: off + k + 1, id: s.id, layoutId: 'L', title: s.title.slice(0, 160), titleTruncated: s.title.length > 160, shapes: sel, shapeCount: flat(s).length, nextShapeOffset: so + sel.length < flat(s).length ? so + sel.length : null }; });
-    return { version: 'dv1', size: { points: { width: 720, height: 540 } }, slides: items, total: slides.length, nextOffset: off + items.length < slides.length ? off + items.length : null };
+    // Layouts come two a page, as the package pages them.
+    const lo = o.layoutOffset ?? 0, all = ['A', 'B', 'C', 'L'];
+    const layouts = all.slice(lo, lo + 2).map((id) => ({ id, name: id }));
+    return { version: 'dv1', size: { points: { width: 720, height: 540 } }, slides: items, total: slides.length, nextOffset: off + items.length < slides.length ? off + items.length : null,
+      layouts, nextLayoutOffset: lo + layouts.length < all.length ? lo + layouts.length : null };
   };
   // The paragraphs of the deck, as the package lists them: every shape's every
   // story's every paragraph, with the first 120 characters.

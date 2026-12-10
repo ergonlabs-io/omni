@@ -120,6 +120,7 @@ const (
 	// slide (PowerPoint). Tracked makes it a tracked change, in Word.
 	ReplaceText EditOp = "replace_text"
 	// InsertParagraph adds Text, in Style, after the first paragraph holding After.
+	// Tracked makes the new paragraph a tracked insertion, signed by Author.
 	InsertParagraph EditOp = "insert_paragraph"
 	// SetCells writes Values, or Formulas, to Range on Sheet.
 	SetCells EditOp = "set_cells"
@@ -132,9 +133,16 @@ const (
 	MoveSlide EditOp = "move_slide"
 	// AddComment comments on Find in the paragraph At names (Word), with Text.
 	AddComment EditOp = "add_comment"
-	// AddSlide adds an empty slide after slide number To, or first with To 0, in
-	// the layout of the slide it follows, or Layout.
+	// AddSlide adds a slide after slide number To, or first with To 0, in the
+	// layout of the slide it follows, or the layout named Layout, with that
+	// layout's placeholders and no text.
 	AddSlide EditOp = "add_slide"
+	// SetText replaces all of the text of the shape At names on a slide with
+	// Text, a paragraph a line. An empty placeholder takes text this way.
+	SetText EditOp = "set_text"
+	// SetChart gives the chart At names on a slide new Categories and the
+	// values of each of its Series, in the chart and in its embedded workbook.
+	SetChart EditOp = "set_chart"
 	// AddSheet adds an empty sheet named Sheet to a workbook: after the sheet
 	// named After, first with First, or last with neither.
 	AddSheet EditOp = "add_sheet"
@@ -169,6 +177,10 @@ type Edit struct {
 	Author string `json:"author,omitempty"`
 	// Layout is the layout an added slide takes, by name.
 	Layout string `json:"layout,omitempty"`
+	// Categories and Series are a chart's new data: a label each, and each
+	// series' values, one a category, with a new name where it has one.
+	Categories []string      `json:"categories,omitempty"`
+	Series     []ChartSeries `json:"series,omitempty"`
 
 	// What the worker found At to be, for the engine to find the same place
 	// and check it is the same: the engine's own paragraph number in the body,
@@ -177,6 +189,15 @@ type Edit struct {
 	Para      int    `json:"para,omitempty"`
 	Shape     string `json:"shape,omitempty"`
 	PlaceText string `json:"placeText,omitempty"`
+	// Part is the package part of the chart a SetChart changes.
+	Part string `json:"part,omitempty"`
+}
+
+// ChartSeries is one series of a chart's new data. An empty Name keeps the
+// series' own.
+type ChartSeries struct {
+	Name   string    `json:"name,omitempty"`
+	Values []float64 `json:"values"`
 }
 
 // CellRange names cells on a sheet, as A1 or A1:C9.
@@ -407,6 +428,12 @@ func engineSentence(op Op, code string) *Error {
 		e.Sentence = "The text to change is there more than once, so nothing was changed. Give more of it, so that it is there once."
 	case code == "NOT_FOUND" || code == "UNKNOWN_MATCH":
 		e.Sentence = "The text to change isn't in the document."
+	case code == "UNKNOWN_LAYOUT":
+		e.Sentence = "The deck has no layout of that name. A layout's name is as PowerPoint shows it, such as Title and Content."
+	case code == "CHART_SERIES":
+		e.Sentence = "The chart has a different number of series from the edit, so nothing was changed. Give values for each of its series, in its order."
+	case code == "UNSUPPORTED_CHART":
+		e.Sentence = "That chart's data isn't a single column of its embedded workbook for each series and its labels, so omni can't change it."
 	case strings.HasSuffix(code, "_OUT_OF_RANGE") || strings.HasPrefix(code, "UNKNOWN_"):
 		e.Sentence = "That page, slide, sheet or cell isn't in the document."
 	case code == "UNSUPPORTED_FORMAT":

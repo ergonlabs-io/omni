@@ -72,7 +72,7 @@ EDITS
     {"op":"replace","at":"p12","find":"old","with":"new"}       Word: keeps the text's formatting
         add "tracked":true to make it a tracked change, and "author" to sign it
     {"op":"insert","after":"p12","text":"...","style":"Heading2"} Word: a paragraph after p12;
-        with no style it takes p12's
+        with no style it takes p12's; "tracked":true and "author" make it a tracked insertion
     {"op":"comment","at":"p12","find":"words","text":"..."}     Word: a comment on those words
         add "author" to sign it
     {"op":"set","at":"Sheet1!B2","value":42}                     a workbook's cells; also
@@ -84,8 +84,12 @@ EDITS
     {"op":"recalculate"}                                         a workbook: calculate every formula
     {"op":"replace","at":"s3.sp5","find":"old","with":"new"}     a deck: text in one shape, or
         "at":"s3" for whichever shape on the slide holds it
+    {"op":"set-text","at":"s3.sp5","text":"line\nline"}          a deck: all of a shape's text, a line
+        a paragraph; fills a new slide's empty placeholders
+    {"op":"chart","at":"s3.sp6","categories":["Jul","Aug"],"series":[{"name":"Signups","values":[1,2]}]}
+        a deck: a chart's data, every series in order; "name" is optional
     {"op":"add-slide","after":"s3","layout":"Title Only"}        a deck; "after":"start" for first.
-        With no layout it takes s3's
+        With no layout it takes s3's. It comes with its layout's placeholders
     {"op":"delete-slide","at":"s3"}
     {"op":"move-slide","at":"s1","after":"s5"}
 

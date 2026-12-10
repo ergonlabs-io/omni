@@ -133,21 +133,31 @@ func resolveAnchors(format Format, parts *partReader, edits []Edit) ([]Edit, err
 				}
 			}
 		case PowerPoint:
-			if m := slideAnchor.FindStringSubmatch(e.At); m != nil {
+			if m := slideAnchor.FindStringSubmatch(e.At); m != nil && e.Op != SetText && e.Op != SetChart {
 				e.Slide, _ = strconv.Atoi(m[1])
 				continue
 			}
 			m := shapeAnchor.FindStringSubmatch(e.At)
-			if m == nil || e.Op != ReplaceText {
-				return nil, errorf(Invalid, "%s isn't a slide (s3) or, for a replace, a shape on one (s3.sp5).", quote(e.At, 40))
+			if m == nil || e.Op != ReplaceText && e.Op != SetText && e.Op != SetChart {
+				return nil, errorf(Invalid, "%s isn't a slide (s3) or, for a replace, set-text or chart, a shape on one (s3.sp5).", quote(e.At, 40))
 			}
 			slide, _ := strconv.Atoi(m[1])
-			name, text, err := deckShape(parts, slide, m[2])
+			if e.Op == SetChart {
+				part, err := deckChart(parts, slide, m[2])
+				if err != nil {
+					return nil, err
+				}
+				e.Slide, e.Part = slide, part
+				continue
+			}
+			name, text, err := deckShape(parts, slide, m[2], e.Op == ReplaceText)
 			if err != nil {
 				return nil, err
 			}
-			if err := once(e.Find, text, e.At); err != nil {
-				return nil, err
+			if e.Op == ReplaceText {
+				if err := once(e.Find, text, e.At); err != nil {
+					return nil, err
+				}
 			}
 			e.Slide, e.Shape, e.PlaceText = slide, name, text
 		case Excel:
@@ -430,25 +440,71 @@ func wordParagraphs(parts *partReader) ([]*wordPara, error) {
 	return paras, nil
 }
 
-// deckShape is the name and text of the shape with id on slide number n, as the
-// view counts slides: the presentation's list, in order.
-func deckShape(parts *partReader, n int, id string) (name, text string, err error) {
+// slideNumbered is slide number n's part and its root, as the view counts slides:
+// the presentation's list, in order.
+func slideNumbered(parts *partReader, n int) (string, *node, error) {
 	const main = "ppt/presentation.xml"
 	pres, err := parts.dom(main)
 	if err != nil || pres == nil {
-		return "", "", errorf(Unreadable, "This deck's main part can't be read.")
+		return "", nil, errorf(Unreadable, "This deck's main part can't be read.")
 	}
 	slides := pres.path("sldIdLst").children("sldId")
 	if n > len(slides) {
-		return "", "", errorf(Invalid, "The deck has %d slides, so there is no slide %d. Read it again.", len(slides), n)
+		return "", nil, errorf(Invalid, "The deck has %d slides, so there is no slide %d. Read it again.", len(slides), n)
 	}
 	r, ok := parts.rel(main, slides[n-1].rid())
 	if !ok || r.External {
-		return "", "", errorf(Invalid, "Slide %d can't be read.", n)
+		return "", nil, errorf(Invalid, "Slide %d can't be read.", n)
 	}
 	slide, err := parts.dom(r.Target)
 	if err != nil || slide == nil {
-		return "", "", errorf(Invalid, "Slide %d can't be read.", n)
+		return "", nil, errorf(Invalid, "Slide %d can't be read.", n)
+	}
+	return r.Target, slide, nil
+}
+
+// deckChart is the chart part of the chart with id on slide number n.
+func deckChart(parts *partReader, n int, id string) (string, error) {
+	part, slide, err := slideNumbered(parts, n)
+	if err != nil {
+		return "", err
+	}
+	var frame *node
+	shape := false
+	slide.walk(func(k *node) bool {
+		if frame != nil {
+			return false
+		}
+		if k.name == "cNvPr" && k.attr("id") == id {
+			shape = true
+		}
+		if k.name == "graphicFrame" && firstDesc(k, "cNvPr").attr("id") == id {
+			frame = k
+		}
+		return true
+	})
+	if frame == nil && !shape {
+		return "", errorf(Invalid, "Slide %d has no shape sp%s. Read the document again.", n, id)
+	}
+	if frame == nil {
+		return "", errorf(Invalid, "s%d.sp%s isn't a chart.", n, id)
+	}
+	r, ok := parts.rel(part, firstDesc(frame, "chart").rid())
+	if !ok || r.External || !strings.EqualFold(r.Type, "chart") {
+		return "", errorf(Invalid, "s%d.sp%s isn't a chart.", n, id)
+	}
+	return r.Target, nil
+}
+
+// deckShape is the name and text of the shape with id on slide number n.
+//
+// A table is a shape for a replace, its text every cell's, a cell to a line, as
+// the engine reads it: the view gives a table an anchor of its own. Its text
+// can't be set whole, so tables is false for set-text.
+func deckShape(parts *partReader, n int, id string, tables bool) (name, text string, err error) {
+	_, slide, err := slideNumbered(parts, n)
+	if err != nil {
+		return "", "", err
 	}
 	var found *node
 	slide.walk(func(k *node) bool {
@@ -476,12 +532,35 @@ func deckShape(parts *partReader, n int, id string) (name, text string, err erro
 		}
 		return true
 	})
-	if shape == nil || shape.child("txBody") == nil {
-		return "", "", errorf(Invalid, "s%d.sp%s holds no text that can be replaced this way.", n, id)
+	table := func(k *node) *node {
+		if k.name != "graphicFrame" {
+			return nil
+		}
+		return firstDesc(k, "tbl")
+	}
+	if shape == nil || shape.child("txBody") == nil && (!tables || table(shape) == nil) {
+		if shape != nil && table(shape) != nil {
+			return "", "", errorf(Invalid, "s%d.sp%s is a table, whose text set-text can't set whole. Use a replace at s%d.sp%s for a cell's text.", n, id, n, id)
+		}
+		return "", "", errorf(Invalid, "s%d.sp%s holds no text of its own to change this way.", n, id)
 	}
 	textOf := func(shape *node) string {
+		var bodies []*node
+		if t := table(shape); t != nil {
+			t.walk(func(k *node) bool {
+				if k.name == "tc" {
+					if b := k.child("txBody"); b != nil {
+						bodies = append(bodies, b)
+					}
+					return false
+				}
+				return true
+			})
+		} else {
+			bodies = []*node{shape.child("txBody")}
+		}
 		var paras []string
-		for _, p := range shape.child("txBody").children("p") {
+		for _, p := range concatChildren(bodies, "p") {
 			var b strings.Builder
 			p.walk(func(x *node) bool {
 				switch x.name {
@@ -501,7 +580,7 @@ func deckShape(parts *partReader, n int, id string) (name, text string, err erro
 	// same can't be told from this one, and an edit could land on either.
 	twins := 0
 	slide.walk(func(k *node) bool {
-		if (k.name == "sp" || k.name == "graphicFrame") && k.child("txBody") != nil {
+		if (k.name == "sp" || k.name == "graphicFrame") && (k.child("txBody") != nil || tables && table(k) != nil) {
 			if nv := firstDesc(k, "cNvPr"); nv != nil && nv.attr("name") == found.attr("name") && letters(textOf(k)) == letters(mine) {
 				twins++
 			}
@@ -513,4 +592,13 @@ func deckShape(parts *partReader, n int, id string) (name, text string, err erro
 	}
 	paras := mine
 	return found.attr("name"), paras, nil
+}
+
+// concatChildren is the children named name of each of nodes, in order.
+func concatChildren(nodes []*node, name string) []*node {
+	var out []*node
+	for _, n := range nodes {
+		out = append(out, n.children(name)...)
+	}
+	return out
 }

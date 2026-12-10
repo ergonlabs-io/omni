@@ -512,6 +512,7 @@ type (
 var editNames = map[EditOp]string{
 	ReplaceText: "replace", InsertParagraph: "insert", AddComment: "comment", SetCells: "set",
 	SetNumberFormat: "format", AddSheet: "add-sheet", Recalculate: "recalculate", AddSlide: "add-slide", DeleteSlide: "delete-slide", MoveSlide: "move-slide",
+	SetText: "set-text", SetChart: "chart",
 }
 
 // editName is an edit the worker made, as the command names it.
@@ -528,7 +529,7 @@ func editName(op EditOp) string {
 // than passed over, so a misspelt or misplaced one can't look as if it did something.
 var editKeys = map[string][]string{
 	"replace":      {"at", "find", "with", "tracked", "author"},
-	"insert":       {"after", "text", "style"},
+	"insert":       {"after", "text", "style", "tracked", "author"},
 	"comment":      {"at", "find", "text", "author"},
 	"set":          {"at", "value", "values", "formula", "formulas"},
 	"format":       {"at", "number"},
@@ -537,6 +538,8 @@ var editKeys = map[string][]string{
 	"add-slide":    {"after", "layout"},
 	"delete-slide": {"at"},
 	"move-slide":   {"at", "after"},
+	"set-text":     {"at", "text"},
+	"chart":        {"at", "categories", "series"},
 }
 
 // EditKeys is the edits `omni doc edit` takes and the keys of each, for what
@@ -567,6 +570,9 @@ type cliEdit struct {
 	Formulas [][]string      `json:"formulas"`
 	Number   *string         `json:"number"`
 	Name     *string         `json:"name"`
+	// Categories and Series are a chart's new data.
+	Categories []string      `json:"categories"`
+	Series     []ChartSeries `json:"series"`
 }
 
 // toEdits turns what the command gave into the worker's edits.
@@ -608,6 +614,13 @@ func toEdits(format Format, raw []json.RawMessage) ([]Edit, bool, error) {
 			return nil, false, usage("edit %d isn't an edit omni doc knows: %v", i+1, err)
 		}
 		e := Edit{Op: "", At: c.At, Find: c.Find, Tracked: c.Tracked, Author: c.Author, Style: c.Style, Layout: c.Layout}
+		// The engine marks a paragraph it inserts as a tracked change with these
+		// two private-use characters, so no edit's text holds them.
+		for _, t := range []*string{c.With, c.Text, &c.Find} {
+			if t != nil && strings.ContainsAny(*t, "\uE000\uE001") {
+				return nil, false, bad("edit %d's text holds U+E000 or U+E001, which omni doc keeps for itself", i+1)
+			}
+		}
 		switch c.Op {
 		case "replace":
 			if c.At == "" || c.Find == "" || c.With == nil {
@@ -625,6 +638,9 @@ func toEdits(format Format, raw []json.RawMessage) ([]Edit, bool, error) {
 				return nil, false, bad(`insert adds a paragraph to a Word document, and takes "after" and "text"`)
 			}
 			e.Op, e.At, e.Text = InsertParagraph, c.After, *c.Text
+			if c.Author != "" && !c.Tracked {
+				return nil, false, bad(`insert takes "author" only with "tracked":true`)
+			}
 		case "comment":
 			if format != Word || c.At == "" || c.Find == "" || c.Text == nil {
 				return nil, false, bad(`comment is for a Word document, and takes "at", "find" and "text"`)
@@ -738,6 +754,28 @@ func toEdits(format Format, raw []json.RawMessage) ([]Edit, bool, error) {
 				}
 				e.Op, e.To = MoveSlide, to
 			}
+		case "set-text":
+			if format != PowerPoint || c.At == "" || c.Text == nil {
+				return nil, false, bad(`set-text replaces the text of a shape on a slide, and takes "at": a shape such as s3.sp5, and "text", a line a paragraph`)
+			}
+			if !shapeAnchor.MatchString(c.At) {
+				return nil, false, bad("set-text names a shape such as s3.sp5, and %s isn't one", quote(c.At, 40))
+			}
+			if strings.ContainsFunc(*c.Text, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' }) {
+				return nil, false, bad("set-text's text can't hold control characters other than a line break between paragraphs and a tab")
+			}
+			e.Op, e.Text = SetText, *c.Text
+		case "chart":
+			if format != PowerPoint || c.At == "" || c.Categories == nil || c.Series == nil {
+				return nil, false, bad(`chart gives a chart on a slide new data, and takes "at": the chart such as s3.sp5, "categories": its labels, and "series": [{"name":"...","values":[...]}], one for each of its series in order`)
+			}
+			if !shapeAnchor.MatchString(c.At) {
+				return nil, false, bad("chart names a chart such as s3.sp5, and %s isn't one", quote(c.At, 40))
+			}
+			if err := chartData(c.Categories, c.Series); err != nil {
+				return nil, false, bad("%v", err)
+			}
+			e.Op, e.Categories, e.Series = SetChart, c.Categories, c.Series
 		case "recalculate":
 			if format != Excel || len(raw) != 1 {
 				return nil, false, bad("recalculate is for a workbook, on its own")
@@ -749,6 +787,37 @@ func toEdits(format Format, raw []json.RawMessage) ([]Edit, bool, error) {
 		out = append(out, e)
 	}
 	return out, recalc, nil
+}
+
+// maxChartPoints is the most categories a chart edit gives.
+const maxChartPoints = 1000
+
+// chartData checks a chart edit's data: at least one category and one series,
+// a value for each category in every series, and labels and names that fit a
+// cell.
+func chartData(cats []string, series []ChartSeries) error {
+	switch {
+	case len(cats) == 0:
+		return errors.New(`"categories" are the chart's labels, at least one`)
+	case len(cats) > maxChartPoints:
+		return fmt.Errorf("a chart edit takes at most %d categories", maxChartPoints)
+	case len(series) == 0:
+		return errors.New(`"series" are the chart's series, each {"name":"...","values":[...]}`)
+	}
+	for _, c := range cats {
+		if !utf8.ValidString(c) || strings.ContainsFunc(c, unicode.IsControl) || utf8.RuneCountInString(c) > 255 {
+			return fmt.Errorf("%s isn't a label a chart can take: at most 255 characters and no control characters", quote(c, 40))
+		}
+	}
+	for i, s := range series {
+		if len(s.Values) != len(cats) {
+			return fmt.Errorf("series %d has %d values for %d categories", i+1, len(s.Values), len(cats))
+		}
+		if !utf8.ValidString(s.Name) || strings.ContainsFunc(s.Name, unicode.IsControl) || utf8.RuneCountInString(s.Name) > 255 {
+			return fmt.Errorf("series %d's name isn't one a chart can take: at most 255 characters and no control characters", i+1)
+		}
+	}
+	return nil
 }
 
 // sheetName checks a new sheet's name as Excel does: 1 to 31 characters, none of

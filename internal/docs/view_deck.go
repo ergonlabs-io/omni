@@ -75,6 +75,8 @@ type deck struct {
 	parts  *partReader
 	w, h   int64
 	themes map[string]theme
+	// part is the slide being read.
+	part string
 }
 
 func viewDeck(d *document, parts *partReader) error {
@@ -195,6 +197,7 @@ func (dk *deck) slide(num, total int, part string, authors map[string]string) er
 	}
 	anchor := fmt.Sprintf("s%d", num)
 	dk.d.items = append(dk.d.items, ViewItem{Anchor: anchor, Kind: "slide", Spans: []Span{{Text: fmt.Sprintf("slide %d of %d", num, total), Labels: labels}}})
+	dk.part = part
 	cx := dk.context(part, n)
 	cx.bg = dk.background(part, cx)
 	dk.shapes(anchor, n.path("cSld", "spTree"), labels, cx, true)
@@ -302,14 +305,103 @@ func (dk *deck) shapes(slide string, tree *node, labels []string, cx *drawCtx, t
 		if tbl := firstDesc(k, "tbl"); tbl != nil {
 			spans = append(spans, tableText(tbl, ls, &scx)...)
 		}
+		kind, style := "shape", nv.attr("name")
+		if k.name == "graphicFrame" {
+			if c := dk.chart(k, ls); c != nil {
+				kind, spans = "chart", append(c, spans...)
+			}
+		}
 		if alt := strings.TrimSpace(nv.attr("descr") + " " + nv.attr("title")); alt != "" {
 			spans = append(spans, altSpans(alt, ls))
 		}
 		if !hasText(spans) {
+			// An empty placeholder is listed, so that set-text can name it.
+			if k.name != "sp" || firstDesc(k, "ph") == nil || k.child("txBody") == nil {
+				continue
+			}
+			kind, style = "placeholder", style+", empty placeholder"
+		}
+		dk.d.items = append(dk.d.items, ViewItem{Anchor: slide + ".sp" + nv.attr("id"), Kind: kind, Style: style, Spans: spans})
+	}
+}
+
+// maxChartView is the most of a chart's categories the view shows.
+const maxChartView = 200
+
+// chart is a chart frame's data as a person sees it drawn, from the values the
+// chart keeps with it: its type, its title, its categories, and each series'
+// name and values. Nil when the frame isn't a chart that can be read.
+func (dk *deck) chart(frame *node, labels []string) []Span {
+	r, ok := dk.parts.rel(dk.part, firstDesc(frame, "chart").rid())
+	if !ok || r.External || !strings.EqualFold(r.Type, "chart") {
+		return nil
+	}
+	c, err := dk.parts.dom(r.Target)
+	if err != nil || c == nil {
+		return nil
+	}
+	plot := firstDesc(c, "plotArea")
+	if plot == nil {
+		return nil
+	}
+	points := func(n *node) []string {
+		cache := firstDesc(n, "strCache")
+		if cache == nil {
+			cache = firstDesc(n, "numCache")
+		}
+		if cache == nil {
+			cache = n.child("strLit")
+		}
+		if cache == nil {
+			cache = n.child("numLit")
+		}
+		count, _ := strconv.Atoi(cache.child("ptCount").attr("val"))
+		count = min(max(count, 0), maxChartView)
+		out := make([]string, count)
+		for _, pt := range cache.children("pt") {
+			if i, err := strconv.Atoi(pt.attr("idx")); err == nil && i >= 0 && i < count {
+				out[i] = pt.child("v").text
+			}
+		}
+		return out
+	}
+	var types []string
+	var lines []string
+	for _, k := range plot.kids {
+		if !strings.HasSuffix(k.name, "Chart") {
 			continue
 		}
-		dk.d.items = append(dk.d.items, ViewItem{Anchor: slide + ".sp" + nv.attr("id"), Kind: "shape", Style: nv.attr("name"), Spans: spans})
+		types = append(types, strings.TrimSuffix(k.name, "Chart"))
+		if k.name == "barChart" || k.name == "bar3DChart" {
+			if k.child("barDir").attr("val") == "col" {
+				types[len(types)-1] = "column"
+			}
+		}
+		for i, ser := range k.children("ser") {
+			if len(lines) == 0 {
+				if cat := ser.child("cat"); cat != nil {
+					lines = append(lines, "categories: "+strings.Join(points(cat), " | "))
+				}
+			}
+			name := strings.Join(points(ser.child("tx")), "")
+			if name == "" {
+				name = fmt.Sprintf("series %d", i+1)
+			}
+			vals := ser.child("val")
+			if vals == nil {
+				vals = ser.child("yVal")
+			}
+			lines = append(lines, name+": "+strings.Join(points(vals), " | "))
+		}
 	}
+	if len(types) == 0 {
+		return nil
+	}
+	head := strings.Join(types, " and ") + " chart"
+	if t := firstDesc(c.child("chart").child("title"), "rich"); t != nil {
+		head += ", titled " + strconv.Quote(strings.TrimSpace(textOf(t)))
+	}
+	return []Span{{Text: head + "\n" + strings.Join(lines, "\n"), Labels: labels}}
 }
 
 // shapeFill is a shape's own fill, from its properties or its style.

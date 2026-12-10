@@ -35,13 +35,15 @@ are lower case, and `Op` or `FIND` is refused.
 | `op` | Keys | For |
 | --- | --- | --- |
 | `replace` | `at`, `find`, `with`, `tracked`, `author` | Word paragraphs, or deck shapes (`s3.sp5`, or `s3` for whichever shape holds the text) |
-| `insert` | `after`, `text`, `style` | Word: a paragraph after the one `after` names |
+| `insert` | `after`, `text`, `style`, `tracked`, `author` | Word: a paragraph after the one `after` names. With `tracked`, the paragraph is a tracked insertion, signed by `author`: rejecting it removes it whole |
 | `comment` | `at`, `find`, `text`, `author` | Word: a comment on those words |
 | `set` | `at`, `value`, `values`, `formula`, `formulas` | Workbook cells, such as `Sheet1!B2`, or a range |
 | `format` | `at`, `number` | Workbook cells' number format: `number` is a pattern such as `#,##0.00`, `0.0%`, `yyyy-mm-dd`, or `General`. Values and the rest of each cell's style stay as they are; up to 100,000 cells at a time |
 | `add-sheet` | `name`, `after` | A workbook: an empty sheet named `name`, after the sheet `after` names, first with `"start"`, or last with no `after`. A name the workbook has already (in any case), or one Excel can't keep, is refused, and so is a workbook whose structure is protected. Cells of the new sheet can be set later in the same call |
 | `recalculate` | none | A workbook: calculate every formula |
-| `add-slide` | `after`, `layout` | A deck: `after` is a slide such as `s3`, or `"start"`. With no `layout` the slide takes the layout of the one it follows |
+| `set-text` | `at`, `text` | A deck: all the text of the shape `at` names, such as `s3.sp5`, one paragraph a line, in the shape's own formatting. A new slide's empty placeholders are filled this way |
+| `chart` | `at`, `categories`, `series` | A deck: the data of the chart `at` names. `series` is every series the chart has, in order, each `{"name": ..., "values": [...]}` with a value for each category; `name` can be left out. The chart's own values and its embedded workbook both change. A chart whose data isn't one column a series is refused |
+| `add-slide` | `after`, `layout` | A deck: `after` is a slide such as `s3`, or `"start"`. `layout` is a layout's name as PowerPoint shows it; with none the slide takes the layout of the one it follows. The slide comes with its layout's placeholders, empty |
 | `delete-slide` | `at` | A deck |
 | `move-slide` | `at`, `after` | A deck: `after` is a slide, or `"start"` |
 
