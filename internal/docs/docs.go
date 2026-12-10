@@ -123,6 +123,9 @@ const (
 	InsertParagraph EditOp = "insert_paragraph"
 	// SetCells writes Values, or Formulas, to Range on Sheet.
 	SetCells EditOp = "set_cells"
+	// SetNumberFormat gives the cells of Range on Sheet the number format
+	// NumberFormat, a pattern such as #,##0.00; "General" is a cell's own.
+	SetNumberFormat EditOp = "set_number_format"
 	// DeleteSlide removes slide number Slide.
 	DeleteSlide EditOp = "delete_slide"
 	// MoveSlide moves slide number Slide after slide number To.
@@ -149,8 +152,10 @@ type Edit struct {
 	Range    string     `json:"range,omitempty"`
 	Values   [][]any    `json:"values,omitempty"`
 	Formulas [][]string `json:"formulas,omitempty"`
-	Slide    int        `json:"slide,omitempty"`
-	To       int        `json:"to,omitempty"`
+	// NumberFormat is the pattern a SetNumberFormat gives its cells.
+	NumberFormat string `json:"numberFormat,omitempty"`
+	Slide        int    `json:"slide,omitempty"`
+	To           int    `json:"to,omitempty"`
 	// At is the anchor of a view the edit is scoped to: a paragraph (p12), a
 	// shape (s3.sp5) or slide (s3), or cells (Sheet1!B2:C3). An edit that names
 	// one changes nothing outside it. See resolveAnchors.

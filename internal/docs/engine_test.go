@@ -171,10 +171,61 @@ func TestRealEngine(t *testing.T) {
 			t.Fatalf("read %+v %+v", res.Sheets, res.Cells)
 		}
 		res = run(t, docs.Request{Op: docs.OpEdit, Input: doc, Edits: []docs.Edit{{Op: docs.SetCells, Sheet: "Sheet1", Range: "A2", Values: [][]any{{21}}}}})
-		res = run(t, docs.Request{Op: docs.OpRecalculate, Input: r.write(t, "edited.xlsx", mustRead(t, res.Saved)), Cells: []docs.CellRange{{Sheet: "Sheet1", Range: "A3"}}})
+		edited := r.write(t, "edited.xlsx", mustRead(t, res.Saved))
+		res = run(t, docs.Request{Op: docs.OpRecalculate, Input: edited, Cells: []docs.CellRange{{Sheet: "Sheet1", Range: "A3"}}})
 		if len(res.Cells) != 1 || res.Cells[0].Value == nil || res.Cells[0].Value.Value != float64(42) {
 			t.Fatalf("A3 after A2=21: %+v", res.Cells)
 		}
+
+		// A number format, on a value, a formula and an empty cell: the values and
+		// the formula stay, and the engine shows each as its format says.
+		res = run(t, docs.Request{Op: docs.OpEdit, Input: edited, Edits: []docs.Edit{
+			{Op: docs.SetCells, Sheet: "Sheet1", Range: "B1:B2", Values: [][]any{{1234.5}, {45000}}},
+			{Op: docs.SetNumberFormat, Sheet: "Sheet1", Range: "A2:A4", NumberFormat: "#,##0.00"},
+			{Op: docs.SetNumberFormat, Sheet: "Sheet1", Range: "B2", NumberFormat: "yyyy-mm-dd"},
+			{Op: docs.SetNumberFormat, Sheet: "Sheet1", Range: "B1", NumberFormat: "0"},
+		}})
+		if want := []int{1, 3, 1, 1}; len(res.Applied) != len(want) {
+			t.Fatalf("applied %+v", res.Applied)
+		} else {
+			for i, a := range res.Applied {
+				if a.Changes != want[i] {
+					t.Errorf("edit %d changed %d cells, want %d", i+1, a.Changes, want[i])
+				}
+			}
+		}
+		formatted := r.write(t, "formatted.xlsx", mustRead(t, res.Saved))
+		res = run(t, docs.Request{Op: docs.OpRead, Input: formatted, Sheet: "Sheet1", Range: "A1:B3"})
+		got := map[string]string{}
+		for _, c := range res.Cells {
+			got[c.Cell] = c.Text + " " + c.Formula
+		}
+		for cell, want := range map[string]string{"A2": "21.00 ", "A3": "42.00 A2*2", "B1": "1235 ", "B2": "2023-03-15 "} {
+			if got[cell] != want {
+				t.Errorf("%s reads %q, want %q", cell, got[cell], want)
+			}
+		}
+		// The same format again changes nothing; "General" is a cell's own format.
+		res = run(t, docs.Request{Op: docs.OpEdit, Input: formatted, Edits: []docs.Edit{
+			{Op: docs.SetNumberFormat, Sheet: "Sheet1", Range: "A2", NumberFormat: "#,##0.00"},
+			{Op: docs.SetNumberFormat, Sheet: "Sheet1", Range: "B2", NumberFormat: "General"},
+		}})
+		if len(res.Applied) != 2 || res.Applied[0].Changes != 0 || res.Applied[1].Changes != 1 {
+			t.Fatalf("applied %+v", res.Applied)
+		}
+		res = run(t, docs.Request{Op: docs.OpRead, Input: r.write(t, "general.xlsx", mustRead(t, res.Saved)), Sheet: "Sheet1", Range: "B2"})
+		if len(res.Cells) != 1 || res.Cells[0].Text != "45000" {
+			t.Fatalf("B2 in General: %+v", res.Cells)
+		}
+
+		// A protected sheet that doesn't allow formatting cells refuses a format,
+		// and a range past the engine's limit is refused before it is tried.
+		p := base("xlsx")
+		locked := r.write(t, "locked.xlsx", p.set("xl/worksheets/sheet1.xml", []byte(strings.Replace(string(p.get("xl/worksheets/sheet1.xml")), "</sheetData>", `</sheetData><sheetProtection sheet="1"/>`, 1))).zip(t))
+		_, err := c.Do(ctx, docs.Request{Op: docs.OpEdit, Input: locked, Hash: fileHash(t, locked), Edits: []docs.Edit{{Op: docs.SetNumberFormat, Sheet: "Sheet1", Range: "A2", NumberFormat: "0.00"}}})
+		wantCode(t, err, docs.Invalid, "LOCKED_TARGET")
+		_, err = c.Do(ctx, docs.Request{Op: docs.OpEdit, Input: doc, Hash: fileHash(t, doc), Edits: []docs.Edit{{Op: docs.SetNumberFormat, Sheet: "Sheet1", Range: "A1:B50001", NumberFormat: "0.00"}}})
+		wantCode(t, err, docs.Limit, "RANGE_LIMIT")
 	})
 
 	t.Run("pptx", func(t *testing.T) {

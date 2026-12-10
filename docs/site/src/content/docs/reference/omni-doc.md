@@ -38,6 +38,7 @@ are lower case, and `Op` or `FIND` is refused.
 | `insert` | `after`, `text`, `style` | Word: a paragraph after the one `after` names |
 | `comment` | `at`, `find`, `text`, `author` | Word: a comment on those words |
 | `set` | `at`, `value`, `values`, `formula`, `formulas` | Workbook cells, such as `Sheet1!B2`, or a range |
+| `format` | `at`, `number` | Workbook cells' number format: `number` is a pattern such as `#,##0.00`, `0.0%`, `yyyy-mm-dd`, or `General`. Values and the rest of each cell's style stay as they are; up to 100,000 cells at a time |
 | `recalculate` | none | A workbook: calculate every formula |
 | `add-slide` | `after`, `layout` | A deck: `after` is a slide such as `s3`, or `"start"`. With no `layout` the slide takes the layout of the one it follows |
 | `delete-slide` | `at` | A deck |

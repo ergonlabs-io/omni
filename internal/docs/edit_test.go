@@ -396,6 +396,105 @@ func TestEditWritesValuesAndFormulasAndRecalculates(t *testing.T) {
 	}
 }
 
+// cellFormat is the number format a cell's style gives it, by the style's
+// numFmtId: a pattern of the workbook's own, or the id of a built-in one.
+func cellFormat(t *testing.T, p map[string][]byte, sheet, ref string) (format, font string) {
+	t.Helper()
+	s := "0"
+	if m := regexp.MustCompile(` s="(\d+)"`).FindStringSubmatch(cellXML(t, p[sheet], ref)); m != nil {
+		s = m[1]
+	}
+	styles := string(p["xl/styles.xml"])
+	xfs := regexp.MustCompile(`(?s)<cellXfs[^>]*>(.*?)</cellXfs>`).FindStringSubmatch(styles)
+	if xfs == nil {
+		t.Fatalf("no cellXfs: %s", styles)
+	}
+	all := regexp.MustCompile(`<xf [^>]*`).FindAllString(xfs[1], -1)
+	var n int
+	fmt.Sscan(s, &n)
+	if n >= len(all) {
+		t.Fatalf("%s has style %d of %d", ref, n, len(all))
+	}
+	attr := func(name string) string {
+		m := regexp.MustCompile(` ` + name + `="(\d+)"`).FindStringSubmatch(all[n])
+		if m == nil {
+			return "0"
+		}
+		return m[1]
+	}
+	id := attr("numFmtId")
+	if m := regexp.MustCompile(`<numFmt numFmtId="` + id + `" formatCode="([^"]*)"`).FindStringSubmatch(styles); m != nil {
+		return strings.ReplaceAll(m[1], "&quot;", `"`), attr("fontId")
+	}
+	return "builtin " + id, attr("fontId")
+}
+
+// format gives cells a number format and nothing else: the values, the formulas,
+// the rest of each cell's style and every other sheet stay as they were. This is
+// what a model reached for openpyxl for, which drops a workbook's formats.
+func TestEditSetsANumberFormat(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the document engine")
+	}
+	e := editDoc(t, "model.xlsx", richXlsx().zip(t),
+		`{"op":"set","at":"Inputs!C1:C2","values":[[1234.5],[45000]]}`,
+		`{"op":"format","at":"Inputs!C1","number":"#,##0.00"}`,
+		`{"op":"format","at":"Inputs!C2","number":"yyyy-mm-dd"}`,
+		`{"op":"format","at":"Inputs!b1:b4","number":"\"$\"#,##0"}`,
+		`{"op":"format","at":"Inputs!D1:D3","number":"0.0%"}`)
+	for _, want := range []string{"format at Inputs!C1: 1 change\n", "format at Inputs!B1:B4: 4 changes\n", "format at Inputs!D1:D3: 3 changes\n"} {
+		if !strings.Contains(e.reply.Stdout, want) {
+			t.Errorf("the reply doesn't say %q: %s", want, e.reply.Stdout)
+		}
+	}
+	const sheet = "xl/worksheets/sheet1.xml"
+	for ref, want := range map[string][2]string{
+		"C1": {"#,##0.00", "0"}, "C2": {"yyyy-mm-dd", "0"}, "D1": {"0.0%", "0"},
+		// B1:B4 keep their bold font, the one part of their style not asked about.
+		"B1": {`"$"#,##0`, "1"}, "B4": {`"$"#,##0`, "1"},
+		// B5 wasn't named.
+		"B5": {"builtin 0", "0"},
+	} {
+		if f, font := cellFormat(t, e.partsAft, sheet, ref); f != want[0] || font != want[1] {
+			t.Errorf("Inputs!%s has format %q and font %s, want %q and %s", ref, f, font, want[0], want[1])
+		}
+	}
+	// The values and formulas are the ones there were.
+	for ref, want := range map[string]string{"B1": "10", "B4": "60", "B5": "120", "C1": "1234.5", "C2": "45000"} {
+		if got := cached(t, e.partsAft[sheet], ref); got != want {
+			t.Errorf("Inputs!%s is %s, want %s", ref, got, want)
+		}
+	}
+	if c := cellXML(t, e.partsAft[sheet], "B4"); !strings.Contains(c, "<f>SUM(B1:B3)</f>") {
+		t.Errorf("B4 lost its formula: %s", c)
+	}
+	everyFormulaCached(t, e.partsAft)
+	if string(e.partsAft["xl/worksheets/sheet2.xml"]) != string(e.partsBefore["xl/worksheets/sheet2.xml"]) {
+		t.Errorf("Notes changed:\n%s\n%s", e.partsBefore["xl/worksheets/sheet2.xml"], e.partsAft["xl/worksheets/sheet2.xml"])
+	}
+}
+
+// A sheet protected against formatting cells refuses a format, and says so.
+func TestEditRefusesToFormatAProtectedSheet(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the document engine")
+	}
+	r := newRig(t)
+	svc, s := newService(t, r, true)
+	wb := richXlsx()
+	wb = wb.set("xl/worksheets/sheet1.xml", []byte(strings.Replace(string(wb.get("xl/worksheets/sheet1.xml")), "</sheetData>", `</sheetData><sheetProtection sheet="1"/>`, 1)))
+	data := wb.zip(t)
+	path := put(t, r.project, "locked.xlsx", data)
+	v := view(t, svc, s, path)
+	reply := call(t, svc, s, docwire.CLIRequest{Verb: "edit", Files: []string{path}, Hash: v.Hash, Edits: []json.RawMessage{json.RawMessage(`{"op":"format","at":"Inputs!B1","number":"0"}`)}})
+	if reply.Exit != docwire.ExitFailed || !strings.Contains(reply.Error, "protected") {
+		t.Fatalf("exit %d, %q", reply.Exit, reply.Error)
+	}
+	if got := parts(t, path); string(got["xl/worksheets/sheet1.xml"]) != string(wb.get("xl/worksheets/sheet1.xml")) {
+		t.Fatal("the refused edit changed the file")
+	}
+}
+
 // A workbook saved by a tool that leaves formula values empty, as openpyxl does,
 // gets every value back from {"op":"recalculate"}, and omni doc check says so
 // before and not after.

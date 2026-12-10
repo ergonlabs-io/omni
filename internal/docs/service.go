@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ergonlabs-io/omni/internal/docs/docwire"
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -509,7 +511,7 @@ type (
 // editNames are the worker's edits by the names `omni doc edit` takes them under.
 var editNames = map[EditOp]string{
 	ReplaceText: "replace", InsertParagraph: "insert", AddComment: "comment", SetCells: "set",
-	Recalculate: "recalculate", AddSlide: "add-slide", DeleteSlide: "delete-slide", MoveSlide: "move-slide",
+	SetNumberFormat: "format", Recalculate: "recalculate", AddSlide: "add-slide", DeleteSlide: "delete-slide", MoveSlide: "move-slide",
 }
 
 // editName is an edit the worker made, as the command names it.
@@ -529,6 +531,7 @@ var editKeys = map[string][]string{
 	"insert":       {"after", "text", "style"},
 	"comment":      {"at", "find", "text", "author"},
 	"set":          {"at", "value", "values", "formula", "formulas"},
+	"format":       {"at", "number"},
 	"recalculate":  {},
 	"add-slide":    {"after", "layout"},
 	"delete-slide": {"at"},
@@ -561,6 +564,7 @@ type cliEdit struct {
 	Values   [][]any         `json:"values"`
 	Formula  string          `json:"formula"`
 	Formulas [][]string      `json:"formulas"`
+	Number   *string         `json:"number"`
 }
 
 // toEdits turns what the command gave into the worker's edits.
@@ -678,6 +682,21 @@ func toEdits(format Format, raw []json.RawMessage) ([]Edit, bool, error) {
 			if got != rows || width != cols {
 				return nil, false, bad("%s is %d by %d cells, and the edit gives %d by %d", c.At, rows, cols, got, width)
 			}
+		case "format":
+			if format != Excel || c.At == "" || c.Number == nil {
+				return nil, false, bad(`format sets a workbook's number format, and takes "at" and "number": a pattern such as "#,##0.00", "0%%" or "yyyy-mm-dd"`)
+			}
+			sheet, rng, err := splitCells(c.At)
+			if err != nil {
+				return nil, false, bad("%v", err)
+			}
+			if err := numberPattern(*c.Number); err != nil {
+				return nil, false, bad("%v", err)
+			}
+			if rows, cols := rangeSize(rng); rows*cols > maxFormatCells {
+				return nil, false, bad("%s is %d cells, and format takes at most %d at a time", c.At, rows*cols, maxFormatCells)
+			}
+			e.Op, e.Sheet, e.Range, e.At, e.NumberFormat = SetNumberFormat, sheet, rng, "", *c.Number
 		case "add-slide":
 			if format != PowerPoint || c.After == "" {
 				return nil, false, bad(`add-slide is for a deck, and takes "after": a slide such as s3, or "start"`)
@@ -717,6 +736,45 @@ func toEdits(format Format, raw []json.RawMessage) ([]Edit, bool, error) {
 		out = append(out, e)
 	}
 	return out, recalc, nil
+}
+
+// maxFormatCells is the most cells one format edit takes: the engine's own limit.
+const maxFormatCells = 100000
+
+// numberPattern checks a number format's pattern as far as a workbook would be
+// damaged by it: Excel takes at most 255 characters, and a quoted literal or a
+// [colour], [condition] or [$-locale] part left open makes it repair the file.
+// Whether the pattern formats as the model meant is for it to read back.
+func numberPattern(p string) error {
+	switch {
+	case p == "":
+		return errors.New(`"number" is a pattern such as "#,##0.00" or "yyyy-mm-dd", or "General"`)
+	case !utf8.ValidString(p) || strings.ContainsFunc(p, unicode.IsControl):
+		return errors.New("a number format can't hold control characters")
+	case utf8.RuneCountInString(p) > 255:
+		return errors.New("a number format is at most 255 characters")
+	}
+	quoted, bracket, escaped := false, false, false
+	for _, ch := range p {
+		switch {
+		case escaped:
+			escaped = false
+		case quoted:
+			quoted = ch != '"'
+		case ch == '\\':
+			escaped = true
+		case ch == '"':
+			quoted = true
+		case ch == '[' && bracket, ch == ']' && !bracket:
+			return fmt.Errorf("%s has a [ or ] out of place", quote(p, 60))
+		case ch == '[' || ch == ']':
+			bracket = ch == '['
+		}
+	}
+	if quoted || bracket || escaped {
+		return fmt.Errorf("%s leaves a quote, a [ or a \\ open", quote(p, 60))
+	}
+	return nil
 }
 
 // slideNumber is a slide's number from its anchor, or 0 for "start".

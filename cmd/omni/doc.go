@@ -77,6 +77,8 @@ EDITS
         add "author" to sign it
     {"op":"set","at":"Sheet1!B2","value":42}                     a workbook's cells; also
         "values":[[1,2],[3,4]] for a range, "formula":"=B2*2", "formulas":[["=A1"]]
+    {"op":"format","at":"Sheet1!B2:B9","number":"#,##0.00"}      a workbook's number format;
+        also "0", "0.0%", "yyyy-mm-dd" or "General". Values and other styling stay
     {"op":"recalculate"}                                         a workbook: calculate every formula
     {"op":"replace","at":"s3.sp5","find":"old","with":"new"}     a deck: text in one shape, or
         "at":"s3" for whichever shape on the slide holds it

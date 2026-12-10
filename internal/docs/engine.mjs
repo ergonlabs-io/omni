@@ -245,6 +245,25 @@ function write(h, sheetName, range, matrix, kind) {
   return ok(h.applyEdits({ expectVersion: h.version(), source: 'agent', steps: [step] }));
 }
 
+// numberFormat gives every cell of a range a number format, by its pattern: the
+// cells keep their values, formulas and the rest of their style. "General" is the
+// format a cell has with none. A range takes up to the package's own limit of
+// 100000 cells, past which it refuses the whole batch; a protected sheet that
+// doesn't allow formatting cells refuses it too (locked-target). It returns how
+// many cells' formats changed.
+const FORMAT_CELLS = 100000;
+function numberFormat(h, sheetName, range, pattern) {
+  plain(pattern);
+  // Characters, as the worker counts them, not UTF-16 units.
+  if (!pattern.length || [...pattern].length > 255) fail('INVALID_FORMAT');
+  const sheet = sheetNamed(h, sheetName);
+  const b = corners(range);
+  if (b.rows * b.cols > FORMAT_CELLS) fail('RANGE_LIMIT');
+  const format = /^general$/i.test(pattern) ? 'automatic' : { type: 'custom', pattern };
+  const r = ok(h.applyEdits({ expectVersion: h.version(), source: 'agent', steps: [{ op: 'setNumberFormat', target: { sheetId: sheet.id, range: { kind: 'a1', a1: range } }, format }] }));
+  return r.receipts[0].changedCells.length;
+}
+
 // recalculate: one formula per sheet changed and put back makes the sheet write
 // every formula's value; the formula comes back whole, as the raw read gives it.
 function recalculate(h) {
@@ -353,7 +372,8 @@ async function xlsx(req, bytes) {
           else if (e.op === 'set_cells') {
             const r = write(h, e.sheet, e.range, e.formulas ?? e.values, e.formulas ? 'formulas' : 'values');
             res.applied.push({ op: e.op, changes: r.applied ? 1 : 0 });
-          } else fail('UNSUPPORTED');
+          } else if (e.op === 'set_number_format') res.applied.push({ op: e.op, changes: numberFormat(h, e.sheet, e.range, e.numberFormat) });
+          else fail('UNSUPPORTED');
         }
         await writeFile(`${req.out}/document.xlsx`, h.save());
         res.saved = true;

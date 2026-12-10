@@ -55,6 +55,41 @@ func TestAnEditRefusesAKeyItDoesntTake(t *testing.T) {
 	}
 }
 
+// A format names cells and a pattern a workbook can keep; anything else is refused
+// as usage, before the workbook is opened.
+func TestAFormatEditIsCheckedFirst(t *testing.T) {
+	sr := newServiceRig(t)
+	put(t, sr.r.project, "model.xlsx", []byte("not opened: the edits are checked first"))
+	put(t, sr.r.project, "deck.pptx", []byte("not opened: the edits are checked first"))
+	long := strings.Repeat("0", 256)
+	for edit, want := range map[string]string{
+		`{"op":"format","at":"Sheet1!A1","number":"0","value":1}`:  `format doesn't take "value"`,
+		`{"op":"format","at":"Sheet1!A1"}`:                         `format sets a workbook's number format, and takes "at" and "number"`,
+		`{"op":"format","number":"0"}`:                             `takes "at" and "number"`,
+		`{"op":"format","at":"A1","number":"0"}`:                   `isn't cells on a sheet`,
+		`{"op":"format","at":"Sheet1!A:A","number":"0"}`:           `isn't a cell or a range of cells`,
+		`{"op":"format","at":"Sheet1!A1","number":""}`:             `"number" is a pattern such as`,
+		`{"op":"format","at":"Sheet1!A1","number":"` + long + `"}`: "at most 255 characters",
+		`{"op":"format","at":"Sheet1!A1","number":"0\n0"}`:         "control characters",
+		`{"op":"format","at":"Sheet1!A1","number":"0.00\"x"}`:      "leaves a quote, a [ or a \\ open",
+		`{"op":"format","at":"Sheet1!A1","number":"[Red0.00"}`:     "leaves a quote, a [ or a \\ open",
+		`{"op":"format","at":"Sheet1!A1","number":"0\\"}`:          "leaves a quote, a [ or a \\ open",
+		`{"op":"format","at":"Sheet1!A1","number":"0]"}`:           "out of place",
+		`{"op":"format","at":"Sheet1!A1:B50001","number":"0"}`:     "Sheet1!A1:B50001 is 100002 cells, and format takes at most 100000",
+	} {
+		reply := call(t, sr.svc, sr.s, docwire.CLIRequest{Verb: "edit", Files: []string{"model.xlsx"},
+			Hash: "sha256:" + strings.Repeat("0", 64), Edits: rawEdits(edit)})
+		if reply.Exit != docwire.ExitUsage || !strings.Contains(reply.Error, want) {
+			t.Errorf("%s: %d %q", edit, reply.Exit, reply.Error)
+		}
+	}
+	reply := call(t, sr.svc, sr.s, docwire.CLIRequest{Verb: "edit", Files: []string{"deck.pptx"},
+		Hash: "sha256:" + strings.Repeat("0", 64), Edits: rawEdits(`{"op":"format","at":"Sheet1!A1","number":"0"}`)})
+	if reply.Exit != docwire.ExitUsage || !strings.Contains(reply.Error, "format sets a workbook's number format") {
+		t.Errorf("a format on a deck: %d %q", reply.Exit, reply.Error)
+	}
+}
+
 // Every --json answer is the same envelope, versioned.
 func TestJSONAnswersShareAnEnvelope(t *testing.T) {
 	if err := docwire.DecodeJSON(`{"version":2,"verb":"read","result":{}}`, &struct{}{}); err == nil {
