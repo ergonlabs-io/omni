@@ -120,7 +120,10 @@ the pass. Run them like the drills, with `--tasks internal/benchharness/workflow
 
 `sheets/` holds workbook tasks for the document engine. They are built on the document eval's
 image (`DocImage`) and run through its arms as harnesses of `run`: `omni-doc-shell`,
-`omni-doc-python`, `omni-doc` and `omni-doc-guard`. All four arms use the same session and
+`omni-doc-python`, `omni-doc` and `omni-doc-guard`. `x01` adds variance formulas to a budget,
+`x02` rolls three months up by account code, `x03` finds and fixes the errors in a forecast,
+`x04` ages receivables against a named as-of date, and `x05` answers a question that turns
+on a cell comment, without changing the workbook. All four arms use the same session and
 model; only the session's tools for Office files differ. `omni-doc` arms install the engine
 from `dist/document-engine/`, so run `make document-engine` first. Each task's check compares
 the workbook with the untouched input in `/logs/original`, and also runs the eval's
