@@ -308,6 +308,37 @@ func TestRunClearsWhatADeadDaemonLaunched(t *testing.T) {
 	}
 }
 
+// What a stopped daemon's document calls left is removed as the next one starts: the
+// engine it staged under the home's run folder, and its copies of documents in the
+// temp folder. What a process still running made is kept.
+func TestRunClearsWhatAStoppedDaemonsDocumentsLeft(t *testing.T) {
+	home := testHome(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	dead := 1 << 30 // no process has this pid
+	stage := filepath.Join(home, "run", fmt.Sprintf("docs-%d-engine", dead))
+	live := filepath.Join(home, "run", fmt.Sprintf("docs-%d-engine", os.Getppid()))
+	copies := filepath.Join(tmp, fmt.Sprintf("omni-doc-%d-1", dead))
+	liveCopies := filepath.Join(tmp, fmt.Sprintf("omni-doc-%d-1", os.Getppid()))
+	for _, d := range []string{stage, live, copies, liveCopies} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stop := start(t, home)
+	defer stop()
+	waitFor(t, func() bool {
+		_, a := os.Lstat(stage)
+		_, b := os.Lstat(copies)
+		return os.IsNotExist(a) && os.IsNotExist(b)
+	})
+	for _, d := range []string{live, liveCopies} {
+		if _, err := os.Lstat(d); err != nil {
+			t.Errorf("a running process's folder went: %v", err)
+		}
+	}
+}
+
 // An older daemon kept a fold of every session under roster/. The summaries cover the
 // same, so nothing reads it, and a start removes it.
 func TestAnOldRosterIsRemoved(t *testing.T) {
