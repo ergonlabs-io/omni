@@ -260,17 +260,55 @@ func useSearchEngine(t *testing.T) {
 	}
 }
 
-// hideRipgrep takes rg off PATH for the test: the directories left are those with no rg.
+// hideRipgrep takes rg off PATH for the test. A directory that holds rg is replaced
+// by one with a link to everything else in it, as rg can share a directory with
+// what a command needs: on Ubuntu it is /usr/bin, with sleep and the rest.
 func hideRipgrep(t *testing.T) {
 	t.Helper()
-	var keep []string
+	var path []string
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
 		if _, err := os.Stat(filepath.Join(dir, "rg")); err != nil {
-			keep = append(keep, dir)
+			path = append(path, dir)
+			continue
 		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		without := t.TempDir()
+		for _, e := range entries {
+			if e.Name() == "rg" {
+				continue
+			}
+			if err := os.Symlink(filepath.Join(dir, e.Name()), filepath.Join(without, e.Name())); err != nil {
+				t.Fatal(err)
+			}
+		}
+		path = append(path, without)
 	}
-	t.Setenv("PATH", strings.Join(keep, string(os.PathListSeparator)))
+	t.Setenv("PATH", strings.Join(path, string(os.PathListSeparator)))
 	if _, err := exec.LookPath("rg"); err == nil {
 		t.Fatal("rg is still on PATH")
+	}
+}
+
+// On Ubuntu rg sits in /usr/bin with everything else, so hiding it can't take the
+// directory off PATH: the search tests' own commands need sleep from there.
+func TestHidingRipgrepKeepsItsNeighbours(t *testing.T) {
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "rg"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sleep, filepath.Join(bin, "sleep")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	hideRipgrep(t)
+	if _, err := exec.LookPath("sleep"); err != nil {
+		t.Errorf("sleep went with rg: %v", err)
 	}
 }
