@@ -1142,7 +1142,7 @@ func (c *call) sessionFork(p ForkParams) (ForkResult, error) {
 	if p.Model != "" && family != "" && c.s.cfg.APIStyle != nil {
 		// The history is in its API's own shape and isn't translated. Said here, a fork
 		// that can't run costs nothing, and it isn't first found out by its first run.
-		if style, ok := c.s.cfg.APIStyle(p.Model); ok && style != family {
+		if style, ok := c.s.cfg.APIStyle(source.ProjectID, p.Model); ok && style != family {
 			return ForkResult{}, invalidParams("%v", loop.StyleChange(p.SessionID, family, style))
 		}
 	}

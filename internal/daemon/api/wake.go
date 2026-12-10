@@ -218,7 +218,7 @@ func (s *Server) wakeFork(ctx context.Context, owner *live, target event.Session
 		return nil, event.SessionMeta{}, errors.New("the woken session has no project folder")
 	}
 	meta := event.SessionMeta{ID: wake.Fork, Kind: nativeKind, ProjectID: target.ProjectID, Folders: folders,
-		Model: target.Model, ForkOf: target.ID, Role: event.RoleWake, Request: request, Wake: &wake}
+		Model: s.modelNow(ctx, target), ForkOf: target.ID, Role: event.RoleWake, Request: request, Wake: &wake}
 	var fork *live
 	got, err := s.cfg.Sessions.Get(ctx, meta.ID)
 	switch {

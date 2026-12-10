@@ -152,13 +152,17 @@ func (s *Settings) find(name string) api.AgentStatus {
 // its last refresh and what config names, and the agents a person linked. It reads
 // config and what refreshes kept, and never reaches a provider, so opening a picker
 // costs nothing and sends no key. A provider's state is daemon.status's.
-func (s *Settings) Models() api.ModelListResult {
+func (s *Settings) Models() api.ModelListResult { return s.ModelsIn("") }
+
+// ModelsIn implements api.ProjectModels: Models as a session in project sees them,
+// with its own settings' backend and default.
+func (s *Settings) ModelsIn(id event.ProjectID) api.ModelListResult {
 	got := api.ModelListResult{Models: []api.ModelInfo{}, Providers: []api.ModelProvider{}, Agents: s.modelAgents()}
-	eff, err := s.Readiness.Models.load()
+	eff, err := s.Readiness.Models.loadIn(id)
 	if err != nil {
 		return got
 	}
-	got.Default = s.Readiness.Models.Default()
+	got.Default, _ = s.Readiness.Models.DefaultIn(id)
 	got.Backend = eff.NativeBackend.V
 	got.Destination = destination(eff, got.Default)
 	set := eff.NativeModel
@@ -383,4 +387,7 @@ func (s *Settings) EffortFor(id event.ProjectID, model string) string {
 	return s.Readiness.Models.SettingsIn(id, model).ReasoningEffort
 }
 
-var _ api.ModelEffort = (*Settings)(nil)
+var (
+	_ api.ModelEffort   = (*Settings)(nil)
+	_ api.ProjectModels = (*Settings)(nil)
+)

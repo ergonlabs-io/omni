@@ -963,6 +963,9 @@ func (e *scheduler) open(ctx context.Context, sch schedule.Schedule, id event.Se
 			return nil, err
 		}
 		meta.Folders, meta.Inherited, meta.Model = project.WithGrants(source.Folders, entries), project.Inherit(source, entries), source.Model
+		if to := loop.SwitchedIn(entries); to != "" {
+			meta.Model = to // the model a person chose for it since, which it runs on now
+		}
 	} else {
 		var err error
 		if meta, ignored, err = s.cfg.Projects.PlanSession(meta, ""); err != nil {

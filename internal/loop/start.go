@@ -46,7 +46,10 @@ func (s *Session) prepare(ctx context.Context, o *opening) error {
 		// peer, not a route. Before then nothing has been built on it, so setting
 		// a model still mends a session that couldn't run; and a fork's copy ends with
 		// its forked notice, so a fork may name a model its source didn't.
-		if o.answered {
+		// A person's switch is the exception: the model they chose since the latest fork
+		// goes on, however much the old one answered, before the switch or after it in a
+		// turn that was already running.
+		if o.answered && o.switched != s.model {
 			return ModelPinned(s.cfg.Meta.ID, prefix.Model, s.model)
 		}
 		s.tools = s.build()

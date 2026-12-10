@@ -146,13 +146,9 @@ func (s *Server) admit(ctx context.Context, meta event.SessionMeta, asked admiss
 	if err != nil {
 		return err
 	}
-	if asked == admitSwitch {
-		if (budget.SessionDollars > 0 || budget.DayDollars > 0) && !ledger.DefaultPrices().Priced(meta.Model, s.now()) {
-			if budget.SessionDollars > 0 {
-				return unpricedModel(meta.Model, breaker.CapSessionDollars, budget.SessionDollars)
-			}
-			return unpricedModel(meta.Model, breaker.CapDayDollars, budget.DayDollars)
-		}
+	// A switch is refused only for a model a dollar cap can't price; with no such cap,
+	// or a priced model, there is nothing more to look at.
+	if asked == admitSwitch && (budget.SessionDollars == 0 && budget.DayDollars == 0 || ledger.DefaultPrices().Priced(meta.Model, s.now())) {
 		return nil
 	}
 	if asked == admitGenerate {
@@ -195,9 +191,11 @@ func (s *Server) admit(ctx context.Context, meta event.SessionMeta, asked admiss
 	if asked == admitSpawn && depth >= limits.MaxDepth {
 		return &loop.LimitError{Limit: "depth", Text: fmt.Sprintf("this session is %d levels down, and sessions can only go %d: do this work yourself", depth, limits.MaxDepth)}
 	}
-	use, err := s.treeUse(ctx, root.ID)
-	if err != nil {
-		return err
+	var use treeUse
+	if asked != admitSwitch {
+		if use, err = s.treeUse(ctx, root.ID); err != nil {
+			return err
+		}
 	}
 	if asked == admitCommand {
 		if use.tasks() >= limits.MaxTasks {
@@ -220,6 +218,9 @@ func (s *Server) admit(ctx context.Context, meta event.SessionMeta, asked admiss
 			return unpricedModel(meta.Model, breaker.CapSessionDollars, budget.SessionDollars)
 		}
 		return unpricedModel(meta.Model, breaker.CapDayDollars, budget.DayDollars)
+	}
+	if asked == admitSwitch {
+		return nil
 	}
 	if err := overBudget(scopeSession, use.whole, budget.SessionTokens, budget.SessionDollars); err != nil {
 		return err

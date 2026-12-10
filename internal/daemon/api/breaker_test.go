@@ -137,3 +137,23 @@ func TestANativeTripIsKeptAndAPersonClearsIt(t *testing.T) {
 		t.Errorf("kid: %v", err)
 	}
 }
+
+// A switch to a model with no price is refused under a dollar cap, unless a person
+// has since lifted that cap for the tree, as a call would be let through.
+func TestASwitchGoesByWhatAPersonCleared(t *testing.T) {
+	h, meta, set, _, store := breakerSessions(t)
+	ctx := context.Background()
+	set(Budget{SessionDollars: 5})
+	switched := meta
+	switched.Model = "claude-nobody-prices-this"
+	if err := h.srv.admit(ctx, switched, admitSwitch); err == nil {
+		t.Fatal("an unpriced model was let in under a dollar cap")
+	}
+	none := 0.0
+	if err := store.Clear(breaker.Clearance{ID: "1", Session: string(meta.ID), Cap: breaker.CapSessionDollars, Limit: &none, At: time.Now(), By: "pat"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.srv.admit(ctx, switched, admitSwitch); err != nil {
+		t.Fatalf("after the cap was lifted: %v", err)
+	}
+}

@@ -247,7 +247,7 @@ type Config struct {
 	// APIStyle says which API style a model speaks as config has it now, and false if
 	// that can't be told. session.fork asks it, so a fork to a model of another style
 	// is refused at the call. Nil means no fork is refused for its model.
-	APIStyle func(model string) (string, bool)
+	APIStyle func(project event.ProjectID, model string) (string, bool)
 	// ModelAllowed says why a session in a project can't run on a model, or nil if it
 	// can: the organization's allow-list, read as it is now. session.create and
 	// session.fork ask it, so a model the org doesn't allow is refused at the call,

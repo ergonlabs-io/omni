@@ -229,10 +229,6 @@ func (o *opening) add(e event.Entry) {
 func (o *opening) notice(e event.Entry, n event.Notice) {
 	o.switched = SwitchedBy(o.switched, n)
 	switch n.Code {
-	case NoticeModelSwitched:
-		// What the old model built on is no reason to keep it: the next run freezes a
-		// prefix for the new one, as a fork's does.
-		o.answered = false
 	case NoticeCancelled:
 		o.over = true
 	case NoticeResumed:

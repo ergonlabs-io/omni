@@ -34,7 +34,7 @@ func (menuSettings) EffortFor(_ event.ProjectID, model string) string {
 	return ""
 }
 
-func styleByName(model string) (string, bool) {
+func styleByName(_ event.ProjectID, model string) (string, bool) {
 	switch {
 	case strings.HasPrefix(model, "claude-"):
 		return "anthropic", true
@@ -206,5 +206,60 @@ func TestSetModelRefusesAnUnpricedModelUnderADollarCap(t *testing.T) {
 	}
 	if sw := switches(logged(t, h, s.ID)); len(sw) != 0 {
 		t.Fatalf("switches %+v", sw)
+	}
+}
+
+// projectSettings answers for the project a session is in: its own backend, where
+// only claude-p runs.
+type projectSettings struct{ menuSettings }
+
+func (projectSettings) ModelsIn(project event.ProjectID) ModelListResult {
+	backend := "proj:" + string(project)
+	return ModelListResult{Default: "claude-p", Backend: backend,
+		Models:    []ModelInfo{{Model: "claude-p", Backend: backend, Provider: "p"}, {Model: "claude-a", Backend: "gw", Provider: "gw"}},
+		Providers: []ModelProvider{{Name: "p"}, {Name: "gw"}}}
+}
+
+func TestTheMenuAndTheSwitchGoByTheSessionsProject(t *testing.T) {
+	var asked []event.ProjectID
+	h := unstartedHarness(t, nil)
+	h.tune = func(s *Server) {
+		s.cfg.Settings = projectSettings{}
+		s.cfg.APIStyle = func(p event.ProjectID, model string) (string, bool) {
+			asked = append(asked, p)
+			return styleByName(p, model)
+		}
+	}
+	h.start()
+	c := h.client("a")
+	s := h.session(c, "a")
+	menu := rpc[SessionModelsResult](t, c, "session.models", SessionRef{SessionID: s.ID})
+	if menu.Backend != "proj:"+string(s.ProjectID) || menu.Current != "claude-p" || len(menu.Models) != 1 || menu.Models[0].Model != "claude-p" {
+		t.Fatalf("menu %+v", menu)
+	}
+	rpc[SessionResult](t, c, "session.setModel", SetSessionModelParams{SessionID: s.ID, Model: "claude-q", ClientMsgID: "m"})
+	if len(asked) == 0 || asked[len(asked)-1] != s.ProjectID {
+		t.Fatalf("API style asked in %v, want %q", asked, s.ProjectID)
+	}
+	if sw := switches(logged(t, h, s.ID)); len(sw) != 1 || sw[0].From != "claude-p" {
+		t.Fatalf("switches %+v", sw)
+	}
+}
+
+// A switch goes in only on the model its caller saw, so its From is never stale, and
+// never on a session that has ended.
+func TestASwitchGoesInOnlyOnTheModelItSaw(t *testing.T) {
+	item := event.Item{Body: event.Notice{Code: loop.NoticeModelSwitched}}
+	if err := switchGuard("").check(&fold{}, item); err != nil {
+		t.Fatalf("first switch: %v", err)
+	}
+	if err := switchGuard("").check(&fold{switched: "claude-b"}, item); err == nil {
+		t.Fatal("a switch went in over one it didn't see")
+	}
+	if err := switchGuard("claude-b").check(&fold{switched: "claude-b"}, item); err != nil {
+		t.Fatalf("switch on what it saw: %v", err)
+	}
+	if err := switchGuard("").check(&fold{ended: true}, item); err == nil {
+		t.Fatal("a switch went in on an ended session")
 	}
 }

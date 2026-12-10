@@ -19,8 +19,11 @@ import (
 
 // Server holds only connection-scoped transport state and log cursors.
 type Server struct {
-	Backend     Backend
-	Version     string
+	Backend Backend
+	Version string
+	// Logf, if set, is told what went wrong that the editor isn't: stdout is the
+	// protocol's, so it writes elsewhere (omni acp: stderr).
+	Logf        func(format string, args ...any)
 	out         io.Writer
 	writeMu     sync.Mutex
 	mu          sync.Mutex
@@ -203,11 +206,7 @@ func (s *Server) handle(m message) (any, error) {
 		if err = s.load(result.Session.ID, result.Session.LastSeq); err != nil {
 			return nil, err
 		}
-		opts, err := s.configOptions(result.Session.ID)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"sessionId": result.Session.ID, "configOptions": opts}, nil
+		return map[string]any{"sessionId": result.Session.ID, "configOptions": s.optionsOrNone(result.Session.ID)}, nil
 	case "session/list":
 		q, err := params[struct {
 			CWD    string `json:"cwd"`
@@ -253,11 +252,7 @@ func (s *Server) handle(m message) (any, error) {
 		if err = s.load(p.SessionID, p.Meta.Cursor); err != nil {
 			return nil, err
 		}
-		opts, err := s.configOptions(p.SessionID)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"configOptions": opts}, nil
+		return map[string]any{"configOptions": s.optionsOrNone(p.SessionID)}, nil
 	case "session/prompt":
 		return s.prompt(p)
 	case "session/cancel":
@@ -508,6 +503,7 @@ func (s *Server) follow(id event.SessionID, ss *session, stream Stream, caught c
 		}
 		if b, ok := e.Item.Body.(event.Notice); ok && ready && b.Code == event.NoticeModelSwitched {
 			// A switch from anywhere, this editor's own included, is the editor's to show.
+			// One that can't be read now is no reason to stop following the log.
 			if s.notifyConfig(id) != nil {
 				return
 			}

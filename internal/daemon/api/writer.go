@@ -130,13 +130,29 @@ const (
 	// On a tainted session it goes in only if no folder grant has come since, as one
 	// that narrowed could make it give something after all.
 	guardCleanFolderGrant guard = "clean-folder-grant:"
+	// guardSwitchFrom, with the model a person last chose as the caller read it (""
+	// for none), is a model switch: it goes in only on a session that hasn't ended and
+	// whose model no other switch has changed since, so its From is the model it
+	// replaces.
+	guardSwitchFrom guard = "switch-from:"
 )
+
+func switchGuard(switched string) guard { return guardSwitchFrom + guard(switched) }
 
 func folderGrantGuard(after uint64) guard {
 	return guardCleanFolderGrant + guard(strconv.FormatUint(after, 10))
 }
 
 func (g guard) check(f *fold, item event.Item) error {
+	if was, ok := strings.CutPrefix(string(g), string(guardSwitchFrom)); ok {
+		if f.ended {
+			return fail(rpcServerError, CodeSessionBusy, "the session has ended; session.resume reopens it")
+		}
+		if f.switched != was {
+			return fail(rpcServerError, CodeSessionBusy, "the session's model changed while this switch was asked: look again and choose")
+		}
+		return nil
+	}
 	if after, ok := strings.CutPrefix(string(g), string(guardCleanFolderGrant)); ok {
 		seq, err := strconv.ParseUint(after, 10, 64)
 		if err != nil {

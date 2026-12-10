@@ -288,12 +288,12 @@ func (m Models) DefaultIn(id event.ProjectID) (string, bool) {
 	return eff.Backends.V[eff.NativeBackend.V].Model, config.IsProjectSource(eff.NativeBackend.Source)
 }
 
-// APIStyle says which API style a model speaks, as config has it now: its backend's,
+// APIStyle says which API style a model speaks in a project, as config has it now: its backend's,
 // if native.backend names one, or else its name's. False means it can't be told, and
 // is for whoever runs the session to say. It reads config only, so it costs no
 // credential.
-func (m Models) APIStyle(model string) (string, bool) {
-	eff, err := m.load()
+func (m Models) APIStyle(id event.ProjectID, model string) (string, bool) {
+	eff, err := m.loadIn(id)
 	if err != nil {
 		return "", false
 	}

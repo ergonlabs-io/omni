@@ -3,6 +3,7 @@ package acp
 import (
 	"crypto/rand"
 	"encoding/json"
+	"slices"
 
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -49,37 +50,39 @@ func (s *Server) configOptions(id event.SessionID) ([]ConfigOption, error) {
 	return []ConfigOption{modelOption(menu)}, nil
 }
 
-// modelOption is the model select: grouped by provider when there is more than one,
-// with the session's model always among them, so currentValue is one of its values.
+// modelOption is the model select: grouped by provider, in the daemon's order, when
+// there is more than one group. The session's model is always among the options, so
+// currentValue is one of them: one the list doesn't have is a group of its own.
 func modelOption(menu api.SessionModelsResult) ConfigOption {
 	o := ConfigOption{ID: modelConfigID, Name: "Model", Category: "model", Type: "select", CurrentValue: menu.Current,
 		Description: "Applies from the next turn. The prompt cache starts over on the new model."}
 	byProvider := map[string][]SelectOption{}
+	var order []string // providers in the order the daemon lists them, then any it doesn't
+	for _, p := range menu.Providers {
+		order = append(order, p.Name)
+	}
 	have := false
 	for _, m := range menu.Models {
+		if _, seen := byProvider[m.Provider]; !seen && !slices.Contains(order, m.Provider) {
+			order = append(order, m.Provider)
+		}
 		byProvider[m.Provider] = append(byProvider[m.Provider], SelectOption{Value: m.Model, Name: m.Model})
 		have = have || m.Model == menu.Current
 	}
 	var groups []SelectGroup
-	for _, p := range menu.Providers {
-		if opts := byProvider[p.Name]; len(opts) > 0 {
-			name := p.Label
-			if name == "" {
-				name = p.Name
-			}
-			groups = append(groups, SelectGroup{Group: p.Name, Name: name, Options: opts})
-			delete(byProvider, p.Name)
-		}
-	}
-	for name, opts := range byProvider { // a model whose provider isn't listed
-		groups = append(groups, SelectGroup{Group: name, Name: name, Options: opts})
-	}
 	if !have {
-		current := SelectOption{Value: menu.Current, Name: menu.Current}
-		if len(groups) == 0 {
-			groups = []SelectGroup{{Group: "current", Name: "Current", Options: nil}}
+		groups = append(groups, SelectGroup{Group: "current", Name: "This session's model", Options: []SelectOption{{Value: menu.Current, Name: menu.Current}}})
+	}
+	for _, name := range order {
+		opts := byProvider[name]
+		if len(opts) == 0 {
+			continue
 		}
-		groups[0].Options = append([]SelectOption{current}, groups[0].Options...)
+		label := name
+		if i := slices.IndexFunc(menu.Providers, func(p api.ModelProvider) bool { return p.Name == name }); i >= 0 && menu.Providers[i].Label != "" {
+			label = menu.Providers[i].Label
+		}
+		groups = append(groups, SelectGroup{Group: name, Name: label, Options: opts})
 	}
 	if len(groups) == 1 {
 		o.Options = groups[0].Options
@@ -121,12 +124,32 @@ func (s *Server) setConfigOption(raw json.RawMessage) (any, error) {
 }
 
 // notifyConfig tells the editor a session's options changed, as a switch from
-// another client does.
+// another client does. Its error is only the editor's connection: options the
+// daemon can't list now are logged and skipped, as the next switch says them again.
 func (s *Server) notifyConfig(id event.SessionID) error {
 	opts, err := s.configOptions(id)
 	if err != nil {
-		return err
+		s.logf("session %s: the model menu after a switch: %v", id, err)
+		return nil
 	}
 	raw, _ := json.Marshal(map[string]any{"sessionId": id, "update": map[string]any{"sessionUpdate": "config_option_update", "configOptions": opts}})
 	return s.send(message{Method: "session/update", Params: raw})
+}
+
+// optionsOrNone is configOptions for a session already loaded: one the daemon can't
+// list models for now offers none, rather than fail a load that worked and leave
+// the editor told it didn't.
+func (s *Server) optionsOrNone(id event.SessionID) []ConfigOption {
+	opts, err := s.configOptions(id)
+	if err != nil {
+		s.logf("session %s: its model menu: %v", id, err)
+		return []ConfigOption{}
+	}
+	return opts
+}
+
+func (s *Server) logf(format string, args ...any) {
+	if s.Logf != nil {
+		s.Logf(format, args...)
+	}
 }

@@ -1332,3 +1332,24 @@ func TestResumeClosesAFiringTheStartCouldNot(t *testing.T) {
 	h.settled()
 	h.wantTurns(1)
 }
+
+func TestANewSessionRunsOnTheModelItsSourceWasSwitchedTo(t *testing.T) {
+	h := schedulingHarness(t)
+	s := h.session(h.c, "s")
+	rpc[SessionResult](t, h.c, "session.setModel", SetSessionModelParams{SessionID: s.ID, Model: "claude-b", ClientMsgID: "sw"})
+	sch := h.create(schedule.Spec{Prompt: "p", In: "10m"}, s.ID, true)
+	h.clock.go2(scheduleStart.Add(11 * time.Minute))
+	h.pass()
+	id := firingSession(sch.ID, time.UnixMilli(sch.NextAtMs))
+	if n := len(h.firings(id)); n != 1 {
+		t.Fatalf("%d firings", n)
+	}
+	h.settled()
+	meta, err := h.store.Get(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.Model != "claude-b" {
+		t.Fatalf("the firing's session is on %q", meta.Model)
+	}
+}

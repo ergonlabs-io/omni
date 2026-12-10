@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -13,6 +14,20 @@ import (
 // menu to show beside it. An interface because the daemon owns config.
 type ModelEffort interface {
 	EffortFor(project event.ProjectID, model string) string
+}
+
+// ProjectModels is model.list as a session in a project sees it: a project's settings
+// can name their own backend and default.
+type ProjectModels interface {
+	ModelsIn(project event.ProjectID) ModelListResult
+}
+
+// modelsIn is what model.list would say in project.
+func modelsIn(s Settings, project event.ProjectID) ModelListResult {
+	if p, ok := s.(ProjectModels); ok {
+		return p.ModelsIn(project)
+	}
+	return s.Models()
 }
 
 // sessionModels says what a session's model menu shows: its model, and the models
@@ -37,7 +52,7 @@ func (c *call) sessionModels(p SessionRef) (SessionModelsResult, error) {
 	if err != nil {
 		return out, err
 	}
-	list := s.Models()
+	list := modelsIn(s, meta.ProjectID)
 	out.Backend = list.Backend
 	if out.Current == "" {
 		out.Current = list.Default
@@ -47,7 +62,7 @@ func (c *call) sessionModels(p SessionRef) (SessionModelsResult, error) {
 	}
 	used := map[string]bool{}
 	for _, m := range list.Models {
-		if m.Backend != list.Backend || !c.speaks(m.Model, sum.fold.family) {
+		if m.Backend != list.Backend || !c.speaks(meta.ProjectID, m.Model, sum.fold.family) {
 			continue
 		}
 		m.Default = m.Model == out.Current
@@ -65,11 +80,11 @@ func (c *call) sessionModels(p SessionRef) (SessionModelsResult, error) {
 
 // speaks says whether model takes a history in family's API style, as config has
 // it now. A session with no history yet takes any.
-func (c *call) speaks(model, family string) bool {
+func (c *call) speaks(project event.ProjectID, model, family string) bool {
 	if c.s.cfg.APIStyle == nil {
 		return true
 	}
-	style, ok := c.s.cfg.APIStyle(model)
+	style, ok := c.s.cfg.APIStyle(project, model)
 	return ok && (family == "" || style == family)
 }
 
@@ -115,14 +130,14 @@ func (c *call) sessionSetModel(p SetSessionModelParams) (SessionResult, error) {
 	}
 	current := sum.fold.model(meta)
 	if current == "" && c.s.cfg.Settings != nil {
-		current = c.s.cfg.Settings.Models().Default
+		current = modelsIn(c.s.cfg.Settings, meta.ProjectID).Default
 	}
 	if model == current {
 		s, err := c.sessionByID(p.SessionID)
 		return SessionResult{s}, err
 	}
 	if c.s.cfg.APIStyle != nil {
-		style, ok := c.s.cfg.APIStyle(model)
+		style, ok := c.s.cfg.APIStyle(meta.ProjectID, model)
 		if !ok {
 			return SessionResult{}, invalidParams("omni can't tell which API serves %s on the backend sessions use now", model)
 		}
@@ -149,7 +164,7 @@ func (c *call) sessionSetModel(p SetSessionModelParams) (SessionResult, error) {
 	text := fmt.Sprintf("model switched from %s to %s, from the next turn", orNone(current), model)
 	item := event.Item{ID: itemIDFor(key), Body: event.Notice{Level: "info", Code: loop.NoticeModelSwitched, Text: text,
 		Switch: &event.ModelSwitch{From: current, To: model}}}
-	if _, err := l.w.once(c.ctx, item, guardNone); err != nil {
+	if _, err := l.w.once(c.ctx, item, switchGuard(sum.fold.switched)); err != nil {
 		return SessionResult{}, err
 	}
 	s, err := c.sessionByID(p.SessionID)
@@ -161,4 +176,14 @@ func orNone(model string) string {
 		return "none"
 	}
 	return model
+}
+
+// modelNow is what a session runs on now: the model a person last chose for it, or
+// the one on its record. Whatever starts work from a session's settings (a peer's
+// answer, a schedule) goes by this, not the record.
+func (s *Server) modelNow(ctx context.Context, meta event.SessionMeta) string {
+	if sum, err := s.sums.latest(ctx, meta.ID); err == nil {
+		return sum.fold.model(meta)
+	}
+	return meta.Model
 }

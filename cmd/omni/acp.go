@@ -48,7 +48,8 @@ func runACP(inv *Invocation) int {
 	defer d.close()
 	hello := d.hello
 	hello.Client.Name = "omni-acp"
-	server := acp.Server{Backend: &acp.Daemon{Socket: d.socket, Hello: hello}, Version: version}
+	server := acp.Server{Backend: &acp.Daemon{Socket: d.socket, Hello: hello}, Version: version,
+		Logf: func(format string, args ...any) { fmt.Fprintf(os.Stderr, "omni acp: "+format+"\n", args...) }}
 	if err = server.Serve(ctx, os.Stdin, os.Stdout); err != nil {
 		return report(err)
 	}

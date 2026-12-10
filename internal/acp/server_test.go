@@ -37,6 +37,7 @@ type fakeBackend struct {
 	decision  chan struct{}
 	cancel    bool
 	model     string // the session's model, "claude-a" until session.setModel
+	modelsErr error  // what session.models fails with, if set
 }
 
 func fake(t *testing.T) *fakeBackend {
@@ -98,6 +99,9 @@ func (b *fakeBackend) Call(ctx context.Context, method string, p, out any) error
 			}
 		}()
 	case "session.models":
+		if b.modelsErr != nil {
+			return b.modelsErr
+		}
 		if b.kind != api.NativeKind {
 			copyResult(out, api.SessionModelsResult{Reason: "picks its own model", Agent: string(b.kind)})
 			break
@@ -892,14 +896,66 @@ func TestSetModelFromTheEditor(t *testing.T) {
 }
 
 func TestModelOptionGroupsProvidersAndKeepsTheCurrent(t *testing.T) {
-	o := modelOption(api.SessionModelsResult{Current: "old", Switchable: true,
-		Models:    []api.ModelInfo{{Model: "a", Provider: "p1"}, {Model: "b", Provider: "p2"}},
-		Providers: []api.ModelProvider{{Name: "p1", Label: "One"}, {Name: "p2"}}})
-	groups, ok := o.Options.([]SelectGroup)
-	if !ok || len(groups) != 2 || groups[0].Name != "One" || groups[1].Name != "p2" {
-		t.Fatalf("%+v", o.Options)
+	menu := api.SessionModelsResult{Current: "old", Switchable: true,
+		Models:    []api.ModelInfo{{Model: "z", Provider: "zz"}, {Model: "a", Provider: "p1"}, {Model: "b", Provider: "p2"}, {Model: "y", Provider: "yy"}},
+		Providers: []api.ModelProvider{{Name: "p1", Label: "One"}, {Name: "p2"}}}
+	for range 20 { // the order never depends on a map's
+		o := modelOption(menu)
+		groups, ok := o.Options.([]SelectGroup)
+		if !ok {
+			t.Fatalf("%+v", o.Options)
+		}
+		var names []string
+		for _, g := range groups {
+			names = append(names, g.Name)
+		}
+		if strings.Join(names, ",") != "This session's model,One,p2,zz,yy" {
+			t.Fatalf("groups %v", names)
+		}
+		if groups[0].Options[0].Value != "old" || len(groups[0].Options) != 1 {
+			t.Fatalf("the current model isn't on its own: %+v", groups[0])
+		}
 	}
-	if groups[0].Options[0].Value != "old" {
-		t.Fatalf("the current model isn't offered: %+v", groups[0].Options)
+	// One provider and the current among its models: a flat list.
+	flat := modelOption(api.SessionModelsResult{Current: "a", Models: []api.ModelInfo{{Model: "a", Provider: "p1"}}, Providers: []api.ModelProvider{{Name: "p1"}}})
+	if opts, ok := flat.Options.([]SelectOption); !ok || len(opts) != 1 {
+		t.Fatalf("%+v", flat.Options)
+	}
+}
+
+// A load that worked isn't failed, or left half-done, by a menu the daemon can't give.
+func TestALoadSurvivesAMenuThatCantBeRead(t *testing.T) {
+	b := fake(t)
+	b.modelsErr = errors.New("daemon busy")
+	c := start(t, b)
+	c.init()
+	c.send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/project","mcpServers":[]}}`)
+	m := c.next()
+	r, ok := m["result"].(map[string]any)
+	if !ok || r["sessionId"] != "s" {
+		t.Fatal(m)
+	}
+	if opts, _ := r["configOptions"].([]any); len(opts) != 0 {
+		t.Fatalf("options %v", r["configOptions"])
+	}
+}
+
+// A switch the menu can't be read for afterwards doesn't stop the session's updates.
+func TestASwitchWhoseMenuFailsKeepsFollowing(t *testing.T) {
+	b := fake(t)
+	c := start(t, b)
+	c.init()
+	c.send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/project","mcpServers":[]}}`)
+	c.next()
+	b.mu.Lock()
+	b.modelsErr = errors.New("daemon busy")
+	b.mu.Unlock()
+	b.append(event.Entry{Item: event.Item{ID: "sw", Body: event.Notice{Level: "info", Code: event.NoticeModelSwitched, Text: "t", Switch: &event.ModelSwitch{From: "a", To: "b"}}}})
+	b.append(event.Entry{Item: event.Item{ID: "msg", Body: event.AssistantMessage{Content: []event.Part{{Type: event.PartText, Text: "still here"}}}}})
+	for {
+		m := c.next()
+		if u, ok := m["params"].(map[string]any)["update"].(map[string]any); ok && u["sessionUpdate"] == "agent_message_chunk" {
+			return
+		}
 	}
 }

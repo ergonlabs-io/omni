@@ -6,6 +6,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
 )
@@ -59,14 +60,18 @@ func (c *call) artifactTarget(session event.SessionID, model string) (artifacts.
 	if err != nil {
 		return artifacts.Target{}, err
 	}
-	target := artifacts.Target{Kind: meta.Kind, Model: meta.Model}
 	entries, err := c.history(meta)
 	if err != nil {
 		return artifacts.Target{}, err
 	}
+	model = meta.Model // the session's, not the client's
+	if to := loop.SwitchedIn(entries); to != "" {
+		model = to // what its next turn runs on
+	}
+	target := artifacts.Target{Kind: meta.Kind, Model: model}
 	// A session that hasn't started has no prefix yet, and will be frozen at this
 	// build's version.
-	target.Images = project.ShowsImages(entries) || (!project.Frozen(entries) && c.takesImages(meta.Model))
+	target.Images = project.ShowsImages(entries) || (!project.Frozen(entries) && c.takesImages(model))
 	return target, nil
 }
 

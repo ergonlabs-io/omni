@@ -2755,7 +2755,7 @@ func TestAGatewayNameTakenIsNameTaken(t *testing.T) {
 func TestForkRefusesAModelOfAnotherAPIStyle(t *testing.T) {
 	h := unstartedHarness(t, nil)
 	h.tune = func(s *Server) {
-		s.cfg.APIStyle = func(model string) (string, bool) {
+		s.cfg.APIStyle = func(_ event.ProjectID, model string) (string, bool) {
 			switch model {
 			case "gpt-test":
 				return "openai", true
