@@ -1,8 +1,11 @@
-# Only the Go sources go into the build.
+# Only the Go sources go into the build, with the notices script it runs and the
+# licence the image ships.
 *
 !go.mod
 !go.sum
 !cmd/
 !internal/
+!scripts/notices/
+!LICENSE
 **/*_test.go
 **/testdata
