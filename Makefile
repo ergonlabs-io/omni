@@ -18,7 +18,7 @@ LDFLAGS := -s -w \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(DATE)
 
-.PHONY: all bench-fixtures bench-scale bench-scale-linux browser-driver build check check-bundles check-test-sleeps clean client-check dist dist-bundles docs-build docs-dev document-engine fmt fmt-check gate install notices relay relay-chart-check relay-image release-smoke release-verify smoke test test-cover test-linux test-linux-gate test-linux-pkgs test-linux-quick test-live test-mcp-real test-race test-realagent test-sandbox test-sandbox-linux test-search vet
+.PHONY: all bench-fixtures bench-scale bench-scale-linux browser-driver build check check-built-bundles check-bundles check-test-sleeps clean client-check dist dist-bundles docs-build docs-dev document-engine fmt fmt-check gate install node-check notices relay relay-chart-check relay-image release-smoke release-verify smoke test test-cover test-linux test-linux-gate test-linux-pkgs test-linux-quick test-live test-mcp-real test-race test-realagent test-sandbox test-sandbox-linux test-search vet
 
 # The default ten minutes per package isn't enough on a machine that's busy, and a
 # gate lost to it costs a full rerun. It's a flag rather than GOFLAGS because the
@@ -85,8 +85,9 @@ check-test-sleeps:
 	@go run ./scripts/checksleeps
 
 # The gate a change passes before it merges: every step of check, the client,
-# vet for Linux, the race runs, the live browser and document tests and the Linux
-# container, each with a wall-clock limit. The steps are in scripts/gate.sh.
+# the built bundles in dist/ against their pins, vet for Linux, the race runs, the
+# live browser and document tests and the Linux container, each with a wall-clock
+# limit. The steps are in scripts/gate.sh.
 # GATE_OUT=dir keeps the logs there; GATE_STEPS="race-1 linux" runs only those,
 # GATE_SKIP="linux" all but those. Without Docker running the Linux step is skipped
 # and the summary says so.
@@ -191,8 +192,33 @@ test-mcp-real:
 # omni must never print a banner. Guard it in the build, not just in review.
 # NPM_CI_FLAGS=--offline installs from npm's cache alone, as the gate does.
 NPM_CI_FLAGS ?=
-client-check:
-	cd clients/ts && npm ci $(NPM_CI_FLAGS) && npm run check
+client-check: node-check
+	cd clients/ts && PATH="$$(dirname "$(NODE)"):$$PATH" npm ci $(NPM_CI_FLAGS) && \
+		PATH="$$(dirname "$(NODE)"):$$PATH" npm run check
+
+# The Node the client check runs on, and npm's scripts with it: its folder goes first
+# on PATH for them. It is whichever node is first on PATH unless NODE=path says
+# otherwise, so node-check makes sure a change to PATH can't swap it unnoticed.
+NODE ?= $(shell command -v node)
+NODE_PINS := internal/mcp/firstparty/driver/pins.json
+
+# NODE runs the major version of the Node pins.json pins for the bundles. Only the
+# major has to match, not the exact version: Node keeps a major's APIs stable, which
+# is what the client check and its tests depend on, CI's setup-node asks for the
+# major alone, and the exact pin moves with every security release (the bundles'
+# own Node, which the live tests run, is checked against it byte for byte). A
+# different major, such as the 23 Homebrew puts ahead of an nvm 19 on PATH, fails.
+node-check:
+	@node="$(NODE)"; \
+	if [ -z "$$node" ] || [ ! -x "$$node" ]; then \
+		echo "node-check: no Node at '$$node': put a Node of the major version $(NODE_PINS) pins first on PATH, or set NODE=/path/to/node" >&2; exit 1; \
+	fi; \
+	want=$$("$$node" -p 'require("./$(NODE_PINS)").node.version') || exit 1; \
+	have=$$("$$node" -p 'process.versions.node') || exit 1; \
+	if [ "$${have%%.*}" != "$${want%%.*}" ]; then \
+		echo "node-check: $$node is Node v$$have, and $(NODE_PINS) pins Node v$$want: the major version must match. Put Node $${want%%.*} first on PATH, or set NODE=/path/to/node" >&2; exit 1; \
+	fi; \
+	echo "node-check: $$node is Node v$$have (pinned v$$want)"
 
 smoke: build
 	@test "$$(./bin/$(BIN) 2>/dev/null | wc -c | tr -d ' ')" = "0" \
@@ -316,6 +342,14 @@ dist-bundles:
 # pins.json pins, and checksums.txt agrees.
 check-bundles:
 	go run ./internal/mcp/firstparty/bundles/cmd/checkbundles "$(DIST)"
+
+# The archives make browser-driver and make document-engine left under dist/, and
+# the Node runtime beside each, are for every release platform byte for byte the
+# ones pins.json pins. Unlike check-bundles it needs no make dist or checksums.txt,
+# so the gate runs it on a checkout's own dist/, to catch a bundle built before its
+# pins last changed. No network.
+check-built-bundles:
+	go run ./internal/mcp/firstparty/bundles/cmd/checkbundles -built dist
 
 # --------------------------------------------------------------- docs site --
 # The Astro + Starlight site at docs/site/. `npm install` is not run by these

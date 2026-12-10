@@ -9,7 +9,10 @@
 # GATE_STEPS="race-1 linux" runs only those steps, and the summary calls that a
 # partial gate. GATE_SKIP="linux" runs all but those, and the summary names them.
 # The gate never starts Docker: with Docker down the Linux step fails, unless
-# GATE_SKIP names it.
+# GATE_SKIP names it. The client step runs on the node first on PATH, or NODE=path,
+# and fails unless its major version is the one pinned for the bundles. The bundles
+# step checks dist/'s built bundles against their pins, and is skipped, as the
+# summary says, in a checkout that has no dist/browser-driver.
 set -u
 
 # A Mac that sleeps mid-gate stops every clock the tests and go test's -timeout go
@@ -151,6 +154,7 @@ steps=(
 	"fmt-vet|10|make fmt-check vet check-test-sleeps"
 	"vet-linux|10|GOOS=linux go vet ./..."
 	"client|10|make client-check NPM_CI_FLAGS='--offline --no-audit --no-fund'"
+	"bundles|5|make check-built-bundles"
 	"test|30|step_test"
 	"race-1|30|step_race"
 	"race-2|30|step_race"
@@ -225,6 +229,14 @@ for s in "${steps[@]}"; do
 	fi
 	if [[ " ${GATE_SKIP:-} " == *" $name "* ]]; then
 		printf '%s %-15s SKIPPED   (GATE_SKIP)\n' "$(date +%T)" "$name" | tee -a "$out/summary"
+		skipped="$skipped $name"
+		continue
+	fi
+	# The bundles step checks the archives the bundle builds left in dist/ against
+	# the pins, so a checkout that has none has nothing for it to check. The summary
+	# says so, and so does the verdict, rather than passing a check that ran on nothing.
+	if [ "$name" = bundles ] && [ ! -d dist/browser-driver ]; then
+		printf '%s %-15s SKIPPED   (no dist/browser-driver; make browser-driver and make document-engine build it)\n' "$(date +%T)" "$name" | tee -a "$out/summary"
 		skipped="$skipped $name"
 		continue
 	fi
