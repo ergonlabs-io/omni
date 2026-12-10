@@ -103,6 +103,9 @@ const (
 	// and only the day's limits, which every session's spending counts towards, can
 	// have anything to count. meta carries the project and the model.
 	admitGenerate
+	// admitSwitch is a model a person is giving a session, before it is logged: only
+	// whether a cap in dollars can be kept to on it. meta carries the new model.
+	admitSwitch
 )
 
 // admit is every limit on a tree of sessions, in one place, so that nothing that
@@ -142,6 +145,15 @@ func (s *Server) admit(ctx context.Context, meta event.SessionMeta, asked admiss
 	budget, err := s.budget(meta.ProjectID)
 	if err != nil {
 		return err
+	}
+	if asked == admitSwitch {
+		if (budget.SessionDollars > 0 || budget.DayDollars > 0) && !ledger.DefaultPrices().Priced(meta.Model, s.now()) {
+			if budget.SessionDollars > 0 {
+				return unpricedModel(meta.Model, breaker.CapSessionDollars, budget.SessionDollars)
+			}
+			return unpricedModel(meta.Model, breaker.CapDayDollars, budget.DayDollars)
+		}
+		return nil
 	}
 	if asked == admitGenerate {
 		if budget.DayDollars > 0 && !ledger.DefaultPrices().Priced(meta.Model, s.now()) {

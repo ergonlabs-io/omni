@@ -4,9 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/ergonlabs-io/omni/internal/breaker"
 	"github.com/ergonlabs-io/omni/internal/event"
-	"github.com/ergonlabs-io/omni/internal/ledger"
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/modelname"
 )
@@ -137,15 +135,10 @@ func (c *call) sessionSetModel(p SetSessionModelParams) (SessionResult, error) {
 	}
 	// A cap in dollars can't be kept to on a model with no price, and every call on it
 	// would be refused: said here, before anything changes.
-	budget, err := c.s.budget(meta.ProjectID)
-	if err != nil {
-		return SessionResult{}, err
-	}
-	if (budget.SessionDollars > 0 || budget.DayDollars > 0) && !ledger.DefaultPrices().Priced(model, c.s.now()) {
-		if budget.SessionDollars > 0 {
-			return SessionResult{}, unpricedModel(model, breaker.CapSessionDollars, budget.SessionDollars)
-		}
-		return SessionResult{}, unpricedModel(model, breaker.CapDayDollars, budget.DayDollars)
+	switched := meta
+	switched.Model = model
+	if err := c.s.admit(c.ctx, switched, admitSwitch); err != nil {
+		return SessionResult{}, fail(rpcServerError, CodeNotPermitted, "%v", err)
 	}
 
 	l, err := c.s.hub.use(c.ctx, p.SessionID)

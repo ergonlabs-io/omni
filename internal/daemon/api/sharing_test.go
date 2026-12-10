@@ -211,12 +211,12 @@ func TestSharingLevelsAgainstEveryMethodGrant(t *testing.T) {
 			}
 			raw, _ := json.Marshal(map[string]any{"sessionId": s.ID, "projectId": s.ProjectID})
 			err := conn.sharingAuthorize(m, raw)
-			allowedNames := []string{"session.list", "session.resolve", "session.get", "session.read", "session.subscribe", "session.unsubscribe", "session.todo", "session.checkpoints", "daemon.watch", "daemon.unwatch", "daemon.methods"}
+			allowedNames := []string{"session.list", "session.resolve", "session.get", "session.read", "session.subscribe", "session.unsubscribe", "session.todo", "session.checkpoints", "daemon.watch", "daemon.unwatch", "daemon.methods", "session.models"}
 			if level == "chat" || level == "control" {
 				allowedNames = append(allowedNames, "session.submit")
 			}
 			if level == "control" {
-				allowedNames = append(allowedNames, "session.create", "session.fork", "session.revert", "session.killWriter", "session.resume", "session.cancel", "session.rename", "session.interrupt", "session.compact", "session.stop", "approval.list", "approval.decide")
+				allowedNames = append(allowedNames, "session.create", "session.fork", "session.revert", "session.killWriter", "session.resume", "session.cancel", "session.rename", "session.interrupt", "session.compact", "session.stop", "approval.list", "approval.decide", "session.setModel")
 			}
 			allowed := slices.Contains(allowedNames, name)
 			if (err == nil) != allowed {

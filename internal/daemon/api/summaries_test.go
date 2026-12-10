@@ -354,6 +354,8 @@ func TestSummaryIsTheFoldOfTheLog(t *testing.T) {
 		event.FolderGrant{Path: "/a", Access: event.AccessRO},
 		event.NetworkGrant{Allow: true},
 		event.GitWriteGrant{Allow: true},
+		event.ContextPrefix{Family: "anthropic", Model: "m"},
+		event.Notice{Level: "info", Code: loop.NoticeModelSwitched, Text: "t", Switch: &event.ModelSwitch{From: "m", To: "n"}},
 		event.Usage{Scope: "model_call", Models: []event.ModelUsage{{InputTokens: &used}}, Context: &event.ContextUsage{Used: &used}},
 		event.Notice{Level: "info", Code: noticeCancelled, Text: "t"},
 		event.Notice{Level: "info", Code: loop.NoticeTurnStarted, Text: "t"},

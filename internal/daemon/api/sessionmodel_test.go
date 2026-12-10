@@ -188,3 +188,23 @@ func refusedRPC(t *testing.T, c *Client, method string, params any, code int) *E
 	}
 	return e
 }
+
+func TestSetModelRefusesAnUnpricedModelUnderADollarCap(t *testing.T) {
+	h := unstartedHarness(t, nil)
+	h.tune = func(s *Server) {
+		s.cfg.Settings = menuSettings{}
+		s.cfg.Budget = func(event.ProjectID) (Budget, error) { return Budget{DayDollars: 5}, nil }
+	}
+	h.start()
+	c := h.client("a")
+	s := h.session(c, "a")
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	err := c.Call(ctx, "session.setModel", SetSessionModelParams{SessionID: s.ID, Model: "claude-nobody-prices-this", ClientMsgID: "x"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "no price") {
+		t.Fatalf("got %v", err)
+	}
+	if sw := switches(logged(t, h, s.ID)); len(sw) != 0 {
+		t.Fatalf("switches %+v", sw)
+	}
+}
