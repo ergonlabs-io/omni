@@ -325,7 +325,7 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	guard, err := reach.guard(ctx, taint.host.Load(), binPath, env, inv.AgentArgs)
 	if err != nil {
 		errorf("%v", err)
-		errorf("  the bridge is on for this project, and omni doesn't start a session with it and no gate")
+		errorf("  %s", reach.withoutGate(p.Name))
 		return exitUnavailable
 	}
 	defer guard.close()

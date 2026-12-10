@@ -386,6 +386,20 @@ func (b *bridgeLaunch) guard(ctx context.Context, host *api.Host, binPath string
 	return g, nil
 }
 
+// withoutGate says, when the gate can't be put in front of a launch's tools, why omni
+// won't start it, and how a person can start it without the gate if they may.
+func (b *bridgeLaunch) withoutGate(agent string) string {
+	switch {
+	case b.bridge == "" && b.browser:
+		return "omni's browser is on for this session, and omni doesn't start one with it and no gate: drop what it names, or leave --browser off"
+	case b.bridge == bridgeFromOrg:
+		return "the organization's policy keeps the bridge on, and omni doesn't start a session with it and no gate"
+	case b.bridge == bridgeFromSession:
+		return fmt.Sprintf("the bridge is on for this session, and omni doesn't start one with it and no gate: drop what it names, or give --no-bridge in place of --bridge to start %s without the bridge and omni's taint gate", agent)
+	}
+	return fmt.Sprintf("the bridge is on for this session, and omni doesn't start one with it and no gate: drop what it names, or add --no-bridge to start %s without the bridge and omni's taint gate", agent)
+}
+
 func (g *guarded) flags() []string {
 	if g == nil {
 		return nil

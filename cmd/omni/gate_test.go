@@ -245,7 +245,10 @@ func TestAClaudeLaunchThatCantBeGatedDoesntStart(t *testing.T) {
 	for _, v := range []string{"2.1.269", "2.1.295", "unknown"} {
 		t.Run(v, func(t *testing.T) {
 			t.Setenv("FAKE_CLAUDE_VERSION", v)
-			refusedLaunch(t, "claude", nil)
+			// Says how to start it anyway, without the bridge.
+			if stderr := refusedLaunch(t, "claude", nil); !strings.Contains(stderr, "add --no-bridge to start claude without the bridge") {
+				t.Fatalf("%s", stderr)
+			}
 		})
 	}
 }
