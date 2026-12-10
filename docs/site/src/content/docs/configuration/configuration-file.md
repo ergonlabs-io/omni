@@ -99,6 +99,21 @@ api_style   = "anthropic"
 model       = "minimax/minimax-m3:free"
 ```
 
+`api_style` is the wire format the backend speaks. omni speaks three:
+
+| `api_style` | Wire format |
+|---|---|
+| `anthropic` (the default) | Anthropic Messages, `/v1/messages` |
+| `openai` | OpenAI Responses, `/v1/responses` |
+| `anthropic-vertex` | Anthropic Messages on Google Vertex AI. See [Claude on Vertex AI](#claude-on-vertex-ai) |
+
+Most servers that call themselves "OpenAI-compatible" (vLLM, llama.cpp, Ollama, LM
+Studio and many gateways) speak OpenAI's Chat Completions, `/v1/chat/completions`, which
+omni doesn't speak yet; `openai` is Responses only. `chat-completions` and `bedrock`
+(Amazon Bedrock's own API) are the names those formats will take, and a config that
+uses one now is told it isn't supported yet. A gateway that also serves Responses or
+Messages, as OpenRouter does, works with `openai` or `anthropic`.
+
 `api_key_env` names a variable. omni looks it up in its own environment and,
 failing that, in `~/.omni/credentials` — a `0600` file that is the one place
 a key may be written down. See

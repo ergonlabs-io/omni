@@ -238,7 +238,7 @@ Global only. A backend is a destination a routing rule can target.
 | `base_url` | string | required | `https`, or `http` on loopback only. Optional for `anthropic-vertex`, where the location gives the address. |
 | `auth_scheme` | string | `x-api-key` | How a native session sends the key to an Anthropic-style backend: `x-api-key` or `bearer`. |
 | `api_key_env` | string | — | Name of the variable holding the credential. |
-| `api_style` | `anthropic` \| `openai` \| `anthropic-vertex` | `anthropic` | The backend's default. Must match the agent's. A model can override it: see below. `anthropic-vertex` is Claude on Google Vertex AI, for native sessions only. |
+| `api_style` | `anthropic` \| `openai` \| `anthropic-vertex` | `anthropic` | The wire format the backend speaks, and the backend's default: Anthropic Messages, OpenAI Responses, or Anthropic Messages on Google Vertex AI (native sessions only). Must match the agent's. A model can override it: see below. Chat Completions, which most "OpenAI-compatible" servers speak, isn't supported yet; `chat-completions` and `bedrock` are kept for it and for Amazon Bedrock, and are refused as not supported yet. See [Backends](../../configuration/configuration-file/#backends). |
 | `models.<glob>.api_style` | `anthropic` \| `openai` \| `anthropic-vertex` | the backend's | The API style one model speaks on this backend. A backend can't mix `anthropic-vertex` with another style. |
 | `vertex_project` | string | required for `anthropic-vertex` | The Google Cloud project ID that Claude is called in. |
 | `vertex_location` | string | `global` | `global`, `us`, `eu`, or a region such as `us-east5`. |

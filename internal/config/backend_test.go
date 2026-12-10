@@ -655,3 +655,24 @@ func TestListenPortRangeRejected(t *testing.T) {
 		})
 	}
 }
+
+// The wire formats omni doesn't speak yet keep their names, and a config that names one
+// is told it isn't supported, not that it's a typo.
+func TestPlannedAPIStylesAreNotYetSupported(t *testing.T) {
+	for _, style := range []string{"chat-completions", "chat_completions", "bedrock"} {
+		e := loadWithGlobal(t, "[backends.b]\nbase_url = \"https://x.example\"\napi_key_env = \"K\"\napi_style = \""+style+"\"\n")
+		is := issueFor(e, "backends.b.api_style")
+		if is == nil || is.Level != LevelError || !strings.Contains(is.Message, "isn't supported yet") || !strings.Contains(is.Message, "OpenAI Responses") {
+			t.Errorf("%s: %v", style, is)
+		}
+	}
+	for _, style := range []string{APIStyleAnthropic, APIStyleOpenAI, APIStyleAnthropicVertex} {
+		if _, planned := plannedAPIStyles[style]; planned || !validAPIStyle(style) {
+			t.Errorf("%s is both spoken and planned", style)
+		}
+	}
+	e := loadWithGlobal(t, "[backends.b]\nbase_url = \"https://x.example\"\napi_key_env = \"K\"\napi_style = \"cohere\"\n")
+	if is := issueFor(e, "backends.b.api_style"); is == nil || !strings.Contains(is.Message, "invalid api_style") {
+		t.Errorf("cohere: %v", is)
+	}
+}

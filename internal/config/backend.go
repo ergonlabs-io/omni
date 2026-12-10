@@ -254,14 +254,14 @@ func applyBackends(e *Effective, raw map[string]rawBackend, loc locator, issues 
 
 		// The style comes first: a Vertex backend's address follows from its location,
 		// so its base_url is optional.
-		b.APIStyle = "anthropic"
+		b.APIStyle = APIStyleAnthropic
 		if rb.APIStyle != nil {
 			b.APIStyle = *rb.APIStyle
 		}
 		if !validAPIStyle(b.APIStyle) {
 			*issues = append(*issues, Issue{
 				Path:    path + ".api_style",
-				Message: fmt.Sprintf("invalid api_style %q (want %s)", b.APIStyle, apiStyleWords),
+				Message: invalidAPIStyle(b.APIStyle),
 				Source:  source,
 				Level:   LevelError,
 			})
@@ -350,7 +350,7 @@ func applyBackendModels(b *Backend, raw map[string]rawBackendModel, path string,
 			continue
 		}
 		if !validAPIStyle(*style) {
-			bad(".api_style", fmt.Sprintf("invalid api_style %q (want %s)", *style, apiStyleWords))
+			bad(".api_style", invalidAPIStyle(*style))
 			continue
 		}
 		if b.Models == nil {
@@ -471,15 +471,40 @@ var modelGlobRe = regexp.MustCompile(`^[A-Za-z0-9*?][A-Za-z0-9._:/@+*?-]{0,127}$
 // ValidModelGlob reports whether s can name a model or a pattern of them.
 func ValidModelGlob(s string) bool { return modelGlobRe.MatchString(s) && !looksLikeCredential(s) }
 
-// APIStyleAnthropicVertex is Claude on Google Vertex AI: the Messages API, reached at a
-// project and a location, and signed in with a token from api_key_helper.
-const APIStyleAnthropicVertex = "anthropic-vertex"
+// The api_style values: each names a wire format, which is what a backend speaks,
+// not who made the models behind it. A format omni comes to speak gets a value of its
+// own, and these keep their meaning: see plannedAPIStyles.
+const (
+	// APIStyleAnthropic is Anthropic's Messages API, /v1/messages.
+	APIStyleAnthropic = "anthropic"
+	// APIStyleOpenAI is OpenAI's Responses API, /v1/responses. It is not Chat
+	// Completions, which most "OpenAI-compatible" servers speak.
+	APIStyleOpenAI = "openai"
+	// APIStyleAnthropicVertex is Claude on Google Vertex AI: the Messages API, reached
+	// at a project and a location, and signed in with a token from api_key_helper.
+	APIStyleAnthropicVertex = "anthropic-vertex"
+)
+
+// plannedAPIStyles are the values kept for wire formats omni doesn't speak yet, and
+// what each is, so a config that names one is told so rather than that it's a typo.
+var plannedAPIStyles = map[string]string{
+	"chat-completions": "OpenAI's Chat Completions, which most OpenAI-compatible servers speak",
+	"bedrock":          "Amazon Bedrock's Converse API",
+}
 
 // apiStyleWords says which styles a backend can have, for an error.
-const apiStyleWords = `"anthropic", "openai" or "anthropic-vertex"`
+const apiStyleWords = `"anthropic" (Anthropic Messages), "openai" (OpenAI Responses) or "anthropic-vertex" (Claude on Vertex AI)`
 
 func validAPIStyle(s string) bool {
-	return s == "anthropic" || s == "openai" || s == APIStyleAnthropicVertex
+	return s == APIStyleAnthropic || s == APIStyleOpenAI || s == APIStyleAnthropicVertex
+}
+
+// invalidAPIStyle says why s can't be an api_style.
+func invalidAPIStyle(s string) string {
+	if what, ok := plannedAPIStyles[strings.ReplaceAll(strings.ToLower(s), "_", "-")]; ok {
+		return fmt.Sprintf("api_style %q isn't supported yet: omni doesn't speak %s. It speaks %s", s, what, apiStyleWords)
+	}
+	return fmt.Sprintf("invalid api_style %q (want %s)", s, apiStyleWords)
 }
 
 // validateBaseURL rejects a URL omni cannot safely forward to: a backend's
