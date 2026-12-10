@@ -43,7 +43,7 @@ func TestWhoamiBeforeAndAfterTheDeviceIsNamed(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &w); err != nil {
 		t.Fatal(err)
 	}
-	if w.Device != "priya-mac" || !w.Named || w.Algorithm != "ed25519" || w.Fingerprint != key.Fingerprint() ||
+	if w.SchemaVersion != 1 || w.Device != "priya-mac" || !w.Named || w.Algorithm != "ed25519" || w.Fingerprint != key.Fingerprint() ||
 		w.PublicKey == "" || w.Previous == nil || len(w.Previous) != 0 {
 		t.Errorf("got %s", out)
 	}

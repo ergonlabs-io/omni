@@ -146,13 +146,14 @@ func TestStatusCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got struct {
-		Status   api.StatusResult   `json:"status"`
-		Settings api.SettingsResult `json:"settings"`
+		SchemaVersion int                `json:"schema_version"`
+		Status        api.StatusResult   `json:"status"`
+		Settings      api.SettingsResult `json:"settings"`
 	}
 	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Status.Ready || got.Settings.Data.Home == "" || len(got.Settings.Sandbox.Rules) == 0 {
+	if got.SchemaVersion != 1 || got.Status.Ready || got.Settings.Data.Home == "" || len(got.Settings.Sandbox.Rules) == 0 {
 		t.Fatalf("%+v", got)
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/keychain"
 	"github.com/ergonlabs-io/omni/internal/keychain/keychaintest"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
@@ -393,3 +394,28 @@ func TestASandboxedCommandCantReadAnAddedKey(t *testing.T) {
 type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// With no keyring a key goes in a file, and the list says so in words a person can
+// act on: where the file is, that it isn't encrypted, and who else can read it.
+func TestAKeyKeptInAFileIsListedWithAWarning(t *testing.T) {
+	s, _, _ := keySettings(t, "")
+	if list := s.ListKeys(); list.Problem != "" {
+		t.Fatalf("no key yet, and the list warns: %q", list.Problem)
+	}
+	store := s.Readiness.Models.Keys
+	store.K = keychain.None()
+	secrets := filepath.Join(store.Home, apikeys.SecretsFileName)
+	store.Fallback = keychain.File(secrets)
+	if _, err := s.AddKey(api.KeyAddParams{Provider: apikeys.Anthropic, Key: addedKey, AllProjects: true}); err != nil {
+		t.Fatal(err)
+	}
+	problem := s.ListKeys().Problem
+	for _, want := range []string{"warning: ", "no keyring", secrets, "unencrypted", "0600", "outside a session's sandbox"} {
+		if !strings.Contains(problem, want) {
+			t.Errorf("the list's warning %q doesn't say %q", problem, want)
+		}
+	}
+	if strings.Contains(problem, addedKey) {
+		t.Error("the warning quotes the key")
+	}
+}
