@@ -16,6 +16,9 @@ import (
 // folder once, asks the session's write check about the folder it really
 // opened, and makes or replaces each file in it by name, never through a link.
 
+// errRefused is a folder the session's write check refused.
+var errRefused = errors.New("the session can't write there")
+
 // fileID is a file as the system knows it, whatever its name.
 type fileID struct {
 	dev, ino uint64

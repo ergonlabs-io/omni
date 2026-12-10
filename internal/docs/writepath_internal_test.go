@@ -111,6 +111,39 @@ func TestRenderDoesNotFollowALinkedFolderOut(t *testing.T) {
 	}
 }
 
+// The folder --out names, and any missing above it, are made where the write check
+// says yes: never through a link a command left on the way out of the project.
+func TestRenderMakesNoFolderThroughALinkedFolderOut(t *testing.T) {
+	r := newWriteRig(t)
+	if err := os.Symlink(r.outside, filepath.Join(r.project, "out")); err != nil {
+		t.Fatal(err)
+	}
+	if err := makeFolder(filepath.Join(r.project, "out", "pages", "drawn"), r.check); !errors.Is(err, errRefused) {
+		t.Fatalf("a folder was made through the link: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(r.outside, "pages")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a folder was made outside the project: %v", err)
+	}
+	// Where the session may write, every missing folder is made, and one that is
+	// there already is taken as it is.
+	inside := filepath.Join(r.project, "renders", "doc", "pages")
+	for range 2 {
+		if err := makeFolder(inside, r.check); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if info, err := os.Lstat(inside); err != nil || !info.IsDir() {
+		t.Fatalf("%v %v", info, err)
+	}
+	// A file where a folder should be isn't made into one.
+	if err := os.WriteFile(filepath.Join(r.project, "file"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := makeFolder(filepath.Join(r.project, "file", "pages"), r.check); err == nil {
+		t.Fatal("made a folder below a file")
+	}
+}
+
 func TestRenderRefusesAPageNameThatLeavesItsFolder(t *testing.T) {
 	r := newWriteRig(t)
 	out := filepath.Join(r.project, "out")

@@ -15,6 +15,7 @@ var errNoFolders = errors.New("this system can't write a session's documents saf
 type folder struct{ path string }
 
 func openFolder(string) (*folder, error)                       { return nil, errNoFolders }
+func makeFolder(string, func(string) error) error              { return errNoFolders }
 func (d *folder) Close()                                       {}
 func (d *folder) create(string, os.FileMode) (*os.File, error) { return nil, errNoFolders }
 func (d *folder) open(string) (*os.File, error)                { return nil, errNoFolders }

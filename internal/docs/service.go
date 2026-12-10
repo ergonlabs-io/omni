@@ -1013,7 +1013,11 @@ func (s *Service) render(ctx context.Context, req docwire.CLIRequest, env tools.
 	if err := env.Sandbox.CheckWrite(filepath.Join(dir, "page.png")); err != nil {
 		return "", errorf(Invalid, "%s isn't somewhere this session can write.", dir)
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	// Made by the daemon, outside the sandbox, so each new folder is checked where it
+	// really goes and made there, never through a link a command left on the way.
+	if err := makeFolder(dir, env.Sandbox.CheckWrite); errors.Is(err, errRefused) {
+		return "", errorf(Invalid, "%s isn't somewhere this session can write.", dir)
+	} else if err != nil {
 		return "", errorf(Failed, "%s couldn't be made.", dir)
 	}
 	var b strings.Builder

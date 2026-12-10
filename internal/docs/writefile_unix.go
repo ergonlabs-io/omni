@@ -3,6 +3,8 @@
 package docs
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -192,4 +194,48 @@ func getXattr(fd int, name string) ([]byte, error) {
 		return nil, err
 	}
 	return buf[:n], nil
+}
+
+// makeFolder makes the folder path names for a session, and any missing above it.
+// Each new folder is made in the one above it as that is really opened, never through
+// a link, and check is asked first about where it really goes. A folder check refuses
+// is errRefused.
+func makeFolder(path string, check func(string) error) error {
+	base, rest := filepath.Clean(path), []string(nil)
+	for {
+		if _, err := os.Stat(base); err == nil {
+			break
+		}
+		parent := filepath.Dir(base)
+		if parent == base {
+			return os.ErrNotExist
+		}
+		rest = append([]string{filepath.Base(base)}, rest...)
+		base = parent
+	}
+	d, err := openFolder(base)
+	if err != nil {
+		return err
+	}
+	defer func() { d.Close() }()
+	for _, name := range rest {
+		if err := check(filepath.Join(d.path, name)); err != nil {
+			return fmt.Errorf("%w: %w", errRefused, err)
+		}
+		if err := unix.Mkdirat(d.fd, name, 0o755); err != nil && !errors.Is(err, unix.EEXIST) {
+			return &os.PathError{Op: "mkdir", Path: filepath.Join(d.path, name), Err: err}
+		}
+		next, err := unix.Openat(d.fd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return &os.PathError{Op: "open", Path: filepath.Join(d.path, name), Err: err}
+		}
+		at, err := fdPath(next)
+		if err != nil {
+			unix.Close(next)
+			return err
+		}
+		d.Close()
+		d = &folder{fd: next, path: at}
+	}
+	return nil
 }
