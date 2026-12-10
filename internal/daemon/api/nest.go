@@ -350,6 +350,10 @@ func (n *nest) Admit(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// A model a person chose since is the one the call is on, and the budget's.
+	if sum, err := n.s.sums.latest(ctx, n.id); err == nil {
+		meta.Model = sum.fold.model(meta)
+	}
 	if err := n.s.inherit(ctx, meta); err != nil {
 		return err
 	}

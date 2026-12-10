@@ -100,6 +100,8 @@ type fold struct {
 	grants    []event.Entry
 	network   bool                // the latest network_grant's, which no session starts with
 	gitWrite  bool                // the latest git_write_grant's
+	switched  string              // the model a person chose since the fork, if any (loop.SwitchedBy)
+	family    string              // the API style of the latest prefix, which the history is in
 	context   *int64              // the latest usage's context size, if any said
 	spent     int64               // what its model calls have cost, as loop.Spend counts it
 	spentAt   *int64              // what spent was at its first child, which is where a tree begins
@@ -125,7 +127,7 @@ type fold struct {
 
 // checkpointVersion marks what a saved fold means. Change it whenever fold.apply
 // starts reading a log differently, because a saved fold holds the old reading.
-const checkpointVersion = 13
+const checkpointVersion = 14
 
 // titleLength is how long a title taken from a prompt can be, in characters.
 const titleLength = 80
@@ -144,7 +146,7 @@ func (f *fold) wants(k event.Kind) bool {
 	switch k {
 	case event.KindSharing, event.KindApprovalRequest, event.KindApprovalDecision, event.KindTodo, event.KindTask,
 		event.KindChildSession, event.KindTaint, event.KindFolderGrant, event.KindNetworkGrant, event.KindGitWriteGrant,
-		event.KindUsage, event.KindNotice, event.KindPeerMessage, event.KindUserMessage, event.KindAssistantMessage:
+		event.KindUsage, event.KindNotice, event.KindContextPrefix, event.KindPeerMessage, event.KindUserMessage, event.KindAssistantMessage:
 		return true
 	case event.KindResult:
 		return !f.resulted
@@ -226,6 +228,8 @@ func (f *fold) apply(e event.Entry) {
 		f.network = b.Allow
 	case event.GitWriteGrant:
 		f.gitWrite = b.Allow
+	case event.ContextPrefix:
+		f.family = b.Family
 	case event.Usage:
 		if b.Context != nil && b.Context.Used != nil {
 			f.context = b.Context.Used
@@ -235,6 +239,7 @@ func (f *fold) apply(e event.Entry) {
 	case event.ModelCall:
 		f.waiting = false
 	case event.Notice:
+		f.switched = loop.SwitchedBy(f.switched, b)
 		switch b.Code {
 		case loop.NoticeWaiting:
 			f.waiting = true
@@ -356,6 +361,8 @@ type foldFile struct {
 	Grants     []event.Entry                               `json:"grants,omitempty"`
 	Network    bool                                        `json:"network,omitempty"`
 	GitWrite   bool                                        `json:"gitWrite,omitempty"`
+	Switched   string                                      `json:"switched,omitempty"`
+	Family     string                                      `json:"family,omitempty"`
 	Context    *int64                                      `json:"context,omitempty"`
 	Spent      int64                                       `json:"spent,omitempty"`
 	SpentAt    *int64                                      `json:"spentAt,omitempty"`
@@ -387,7 +394,7 @@ func (f *fold) file() foldFile {
 	return foldFile{
 		Sharing: f.sharing, LastSeq: f.lastSeq, Tainted: f.tainted, TaintedBy: f.taintedBy, Ended: f.ended, Running: f.running, Waiting: f.waiting,
 		Pending: f.pending, Decided: f.decided, InTurn: f.inTurn, Todo: f.todo, Stale: f.stale, Tasks: f.tasks,
-		Children: children, ForkedAt: f.forkedAt, Grants: f.grants, Network: f.network, GitWrite: f.gitWrite, Context: f.context,
+		Children: children, ForkedAt: f.forkedAt, Grants: f.grants, Network: f.network, GitWrite: f.gitWrite, Switched: f.switched, Family: f.family, Context: f.context,
 		Spent: f.spent, SpentAt: f.spentAt, Days: f.days,
 		ActivityMs: f.activityMs, Prompt: f.prompt, LastTurn: f.lastTurn,
 		TurnOpen: f.turnOpen, CutShort: f.cutShort,
@@ -400,7 +407,7 @@ func (s foldFile) fold() *fold {
 	f := &fold{
 		sharing: s.Sharing, lastSeq: s.LastSeq, tainted: s.Tainted, taintedBy: s.TaintedBy, ended: s.Ended, running: s.Running, waiting: s.Waiting,
 		pending: s.Pending, decided: s.Decided, inTurn: s.InTurn, todo: s.Todo, stale: s.Stale, tasks: s.Tasks,
-		forkedAt: s.ForkedAt, grants: s.Grants, network: s.Network, gitWrite: s.GitWrite, context: s.Context,
+		forkedAt: s.ForkedAt, grants: s.Grants, network: s.Network, gitWrite: s.GitWrite, switched: s.Switched, family: s.Family, context: s.Context,
 		spent: s.Spent, spentAt: s.SpentAt, days: s.Days,
 		activityMs: s.ActivityMs, prompt: s.Prompt, lastTurn: s.LastTurn,
 		turnOpen: s.TurnOpen, cutShort: s.CutShort,
@@ -420,6 +427,15 @@ func (s foldFile) fold() *fold {
 }
 
 // view is a copy of a fold that outlives the writer's lock.
+// model is what a session runs on: the one a person last chose for it, or else the
+// one on its record.
+func (f *fold) model(meta event.SessionMeta) string {
+	if f.switched != "" {
+		return f.switched
+	}
+	return meta.Model
+}
+
 func (f *fold) view() *fold {
 	v := *f
 	v.decided = maps.Clone(f.decided)
@@ -466,7 +482,7 @@ func (f *fold) session(meta event.SessionMeta, live bool) Session {
 		Kind:              meta.Kind,
 		State:             state,
 		Parent:            meta.Parent,
-		Model:             meta.Model,
+		Model:             f.model(meta),
 		Tainted:           f.tainted,
 		CreatedAtMs:       meta.CreatedAtMs,
 		LastSeq:           f.lastSeq,

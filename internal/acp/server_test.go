@@ -36,6 +36,7 @@ type fakeBackend struct {
 	gapUsed   bool
 	decision  chan struct{}
 	cancel    bool
+	model     string // the session's model, "claude-a" until session.setModel
 }
 
 func fake(t *testing.T) *fakeBackend {
@@ -96,6 +97,28 @@ func (b *fakeBackend) Call(ctx context.Context, method string, p, out any) error
 				}
 			}
 		}()
+	case "session.models":
+		if b.kind != api.NativeKind {
+			copyResult(out, api.SessionModelsResult{Reason: "picks its own model", Agent: string(b.kind)})
+			break
+		}
+		current := b.model
+		if current == "" {
+			current = "claude-a"
+		}
+		copyResult(out, api.SessionModelsResult{Current: current, Switchable: true, Backend: "gw",
+			Models:    []api.ModelInfo{{Model: "claude-a", Provider: "gw"}, {Model: "claude-b", Provider: "gw"}},
+			Providers: []api.ModelProvider{{Name: "gw", Label: "gw"}}})
+	case "session.setModel":
+		q := p.(api.SetSessionModelParams)
+		if q.Model == "claude-banned" {
+			return errors.New("not_permitted: the organization's policy doesn't allow the model claude-banned")
+		}
+		from := b.model
+		b.model = q.Model
+		copyResult(out, api.SessionResult{Session: b.meta()})
+		go b.append(event.Entry{Item: event.Item{ID: "switch", Body: event.Notice{Level: "info", Code: event.NoticeModelSwitched, Text: "switched",
+			Switch: &event.ModelSwitch{From: from, To: q.Model}}}})
 	case "session.interrupt":
 		b.cancel = true
 		go b.append(event.Entry{Item: event.Item{ID: "interrupted", Body: event.Notice{Level: "info", Code: api.NoticeTurnInterrupted, Text: "interrupted"}}})
@@ -588,13 +611,17 @@ func TestWrappedReadOnly(t *testing.T) {
 			if m := c.next(); m["error"] == nil {
 				t.Fatal(m)
 			}
+			c.send(`{"jsonrpc":"2.0","id":6,"method":"session/set_config_option","params":{"sessionId":"s","configId":"model","value":"claude-b"}}`)
+			if m := c.next(); m["error"] == nil {
+				t.Fatal(m)
+			}
 			c.send(`{"jsonrpc":"2.0","id":5,"method":"session/list","params":{}}`)
 			if m := c.next(); len(m["result"].(map[string]any)["sessions"].([]any)) != 1 {
 				t.Fatal(m)
 			}
 			b.mu.Lock()
 			defer b.mu.Unlock()
-			for _, method := range []string{"session.submit", "session.interrupt", "approval.decide", "approval.authenticate"} {
+			for _, method := range []string{"session.submit", "session.interrupt", "approval.decide", "approval.authenticate", "session.setModel"} {
 				if slicesIndex(b.calls, method) >= 0 {
 					t.Fatal(b.calls)
 				}
@@ -807,5 +834,72 @@ func TestMultipartCursorCommitsAfterLastChunk(t *testing.T) {
 	c2.load(1)
 	if m := c2.next(); m["id"] != float64(2) {
 		t.Fatal("entry replayed after its cursor", m)
+	}
+}
+
+func modelOptionOf(t *testing.T, opts any) map[string]any {
+	t.Helper()
+	list, ok := opts.([]any)
+	if !ok || len(list) != 1 {
+		t.Fatalf("configOptions %v", opts)
+	}
+	o := list[0].(map[string]any)
+	if o["id"] != "model" || o["category"] != "model" || o["type"] != "select" {
+		t.Fatalf("option %v", o)
+	}
+	return o
+}
+
+func TestSetModelFromTheEditor(t *testing.T) {
+	b := fake(t)
+	c := start(t, b)
+	c.init()
+	c.send(`{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/project","mcpServers":[]}}`)
+	if o := modelOptionOf(t, c.next()["result"].(map[string]any)["configOptions"]); o["currentValue"] != "claude-a" {
+		t.Fatal(o)
+	}
+	c.send(`{"jsonrpc":"2.0","id":3,"method":"session/set_config_option","params":{"sessionId":"s","configId":"effort","value":"high"}}`)
+	if m := c.next(); m["error"] == nil {
+		t.Fatal(m)
+	}
+	c.send(`{"jsonrpc":"2.0","id":4,"method":"session/set_config_option","params":{"sessionId":"s","configId":"model","value":"claude-banned"}}`)
+	if m := c.next(); m["error"] == nil {
+		t.Fatal(m)
+	}
+	c.send(`{"jsonrpc":"2.0","id":5,"method":"session/set_config_option","params":{"sessionId":"s","configId":"model","value":"claude-b"}}`)
+	gotResult, gotUpdate := false, false
+	for !gotResult || !gotUpdate {
+		m := c.next()
+		switch {
+		case m["id"] == float64(5):
+			if o := modelOptionOf(t, m["result"].(map[string]any)["configOptions"]); o["currentValue"] != "claude-b" {
+				t.Fatal(o)
+			}
+			gotResult = true
+		case m["method"] == "session/update":
+			u := m["params"].(map[string]any)["update"].(map[string]any)
+			if u["sessionUpdate"] != "config_option_update" {
+				t.Fatal(u)
+			}
+			if o := modelOptionOf(t, u["configOptions"]); o["currentValue"] != "claude-b" {
+				t.Fatal(o)
+			}
+			gotUpdate = true
+		default:
+			t.Fatal(m)
+		}
+	}
+}
+
+func TestModelOptionGroupsProvidersAndKeepsTheCurrent(t *testing.T) {
+	o := modelOption(api.SessionModelsResult{Current: "old", Switchable: true,
+		Models:    []api.ModelInfo{{Model: "a", Provider: "p1"}, {Model: "b", Provider: "p2"}},
+		Providers: []api.ModelProvider{{Name: "p1", Label: "One"}, {Name: "p2"}}})
+	groups, ok := o.Options.([]SelectGroup)
+	if !ok || len(groups) != 2 || groups[0].Name != "One" || groups[1].Name != "p2" {
+		t.Fatalf("%+v", o.Options)
+	}
+	if groups[0].Options[0].Value != "old" {
+		t.Fatalf("the current model isn't offered: %+v", groups[0].Options)
 	}
 }

@@ -2,7 +2,7 @@
 title: Native sessions
 summary: Run omni's own agent on your API key, answer what it asks, and undo
   what it changed.
-last_updated: 2026-12-07
+last_updated: 2026-12-10
 related:
   - ../../configuration/credentials/
   - ../../configuration/permissions/
@@ -56,6 +56,27 @@ Type a line and press Enter. Add `--model <model>` to use another model for this
 or `--attach <file>` to give it a file. Ctrl-C leaves, and the session carries on.
 
 If something is missing, `omni status` says whether a session would run, and why not.
+
+## Change a session's model
+
+The model menu in the desktop app's composer, or the model option in an
+[ACP editor](../editors-acp/), switches an open session to another model. Clients use
+the daemon's `session.setModel` call, and `session.models` for the list.
+
+- It applies from the session's next turn. A turn in progress finishes on the model it
+  started with.
+- The menu offers the models of the backend sessions run on now, in the same API style
+  as the session's history. omni doesn't translate a history between Anthropic's and
+  OpenAI's formats, so a model of the other style needs a new session.
+- The new model starts its own prompt cache, so the next turn costs more than usual. Its
+  thinking or reasoning from the old model isn't passed on, as only that model reads it.
+- Reasoning effort follows the new model's settings under `[models]` in omni.conf.
+- Your organization's model allow-list applies, and a dollar cap needs a model omni
+  has a price for.
+- The switch is a line in the session's history. A fork taken after it runs on the
+  new model, and a fork from before it on the old one.
+- Claude Code and Codex sessions choose their own model. Change it in their own
+  interface.
 
 ## Follow it, answer it, stop it
 

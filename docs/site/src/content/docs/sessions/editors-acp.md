@@ -1,7 +1,7 @@
 ---
 title: Editors with ACP
 summary: Drive native omni sessions from Zed and other ACP editors.
-last_updated: 2026-12-07
+last_updated: 2026-12-10
 ---
 
 Install `omni` on your PATH and run `omni init` once. Set up
@@ -23,6 +23,14 @@ Open a project and select **omni** in the agent panel. Send a text prompt, watch
 messages, thinking, tool progress and the plan, then try cancelling a running
 turn. The daemon keeps the session when the editor closes. ACP v1 session loading
 replays its durable log; the session list includes wrapped sessions too.
+
+Each native session offers a **Model** option (an ACP session config option in the
+`model` category). Zed shows it as the model picker in the agent panel. Choosing a model
+switches the session from its next turn, as the
+[desktop app's menu](../native-sessions/#change-a-sessions-model) does. The list is the
+models of the backend sessions run on, in the API style of the session's history. A
+switch made in the desktop app or another editor updates the picker while the session is
+open.
 
 Wrapped Claude Code and Codex sessions are read-only here, including headless
 sessions. Use their own interface for prompts and permissions. Native permissions

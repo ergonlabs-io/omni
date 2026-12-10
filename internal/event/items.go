@@ -1040,6 +1040,9 @@ type Notice struct {
 	// Route is set on a child's NoticeRouted: the model it would have run on, the one a
 	// route sent it to, and the receipt that route stood on.
 	Route *Route `json:"route,omitempty"`
+	// Switch is set on a NoticeModelSwitched: the model the session ran on, and the
+	// one it runs on from its next turn.
+	Switch *ModelSwitch `json:"switch,omitempty"`
 	// Tainted says Text holds words a peer chose (a question's topic or first
 	// words), so a client shows them as quoted data, not as omni's.
 	Tainted bool `json:"tainted,omitempty"`
@@ -1057,6 +1060,17 @@ type Route struct {
 	// Receipt is the receipt's ID, and Evidence what it showed, in a line.
 	Receipt  string `json:"receipt"`
 	Evidence string `json:"evidence,omitempty"`
+}
+
+// NoticeModelSwitched is a person choosing another model for a native session, from
+// its next turn on. Its Switch says which.
+const NoticeModelSwitched = "model_switched"
+
+// ModelSwitch is a session's change of model: From is what it ran on, To what it
+// runs on from its next turn.
+type ModelSwitch struct {
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 // NoticeDocumentPassword is a PDF a session read that needs a password, which only

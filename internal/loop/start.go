@@ -50,7 +50,17 @@ func (s *Session) prepare(ctx context.Context, o *opening) error {
 			return ModelPinned(s.cfg.Meta.ID, prefix.Model, s.model)
 		}
 		s.tools = s.build()
-		if err := s.freeze(ctx, promptFor(s.model), prefix.Params, "forked to "+s.model); err != nil {
+		params, reason := prefix.Params, "forked to "+s.model
+		if o.switched == s.model {
+			// A person chose this model for the session: it is asked as its own
+			// settings say, as a new session on it would be.
+			var err error
+			if params, err = s.params(); err != nil {
+				return err
+			}
+			reason = "switched to " + s.model
+		}
+		if err := s.freeze(ctx, promptFor(s.model), params, reason); err != nil {
 			return err
 		}
 		return o.catchUp(ctx, s.cfg.Log)

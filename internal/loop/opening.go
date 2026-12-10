@@ -82,6 +82,8 @@ type opening struct {
 	// answered says the latest prefix's model has answered since that prefix, and since
 	// the latest fork's copy: the session's model is pinned then (see prepare).
 	answered bool
+	// switched is the model a person last chose since the latest fork, if any.
+	switched string
 	turn     *startedTurn // openTurn
 	compact  bool         // CompactionWanted
 
@@ -225,7 +227,12 @@ func (o *opening) add(e event.Entry) {
 }
 
 func (o *opening) notice(e event.Entry, n event.Notice) {
+	o.switched = SwitchedBy(o.switched, n)
 	switch n.Code {
+	case NoticeModelSwitched:
+		// What the old model built on is no reason to keep it: the next run freezes a
+		// prefix for the new one, as a fork's does.
+		o.answered = false
 	case NoticeCancelled:
 		o.over = true
 	case NoticeResumed:

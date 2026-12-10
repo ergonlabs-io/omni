@@ -2052,6 +2052,21 @@
       ],
       "type": "object"
     },
+    "ModelSwitch": {
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
     "ModelUsage": {
       "properties": {
         "cacheReadTokens": {
@@ -2243,6 +2258,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/Route"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "switch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelSwitch"
             },
             {
               "type": "null"

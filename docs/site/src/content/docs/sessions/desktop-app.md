@@ -46,6 +46,12 @@ session started in one shows in the other.
 2. Choose **New session** and pick a folder.
 3. Type what you want done.
 
+The model menu beside the message box shows the session's model and the others it can
+switch to, grouped by provider, with the reasoning effort omni.conf sets for it. A new
+model applies from your next message. See
+[Change a session's model](../native-sessions/#change-a-sessions-model). For a Claude Code
+or Codex session the menu only says which agent chooses its model.
+
 The home screen lists sessions that need you first. Approvals appear in the session, where
 you can say yes or no. The side panes show what changed, documents and the browser.
 

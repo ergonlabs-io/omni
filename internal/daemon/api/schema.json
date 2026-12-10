@@ -7613,6 +7613,21 @@
       ],
       "type": "object"
     },
+    "ModelSwitch": {
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
     "ModelUsage": {
       "properties": {
         "cacheReadTokens": {
@@ -7823,6 +7838,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/Route"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "switch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelSwitch"
             },
             {
               "type": "null"
@@ -10684,6 +10709,95 @@
       ],
       "type": "object"
     },
+    "SessionModelsResult": {
+      "properties": {
+        "agent": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "backend": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "current": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "effort": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "models": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ModelInfo"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "providers": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ModelProvider"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "switchable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "switchable",
+        "models",
+        "providers"
+      ],
+      "type": "object"
+    },
     "SessionRef": {
       "properties": {
         "sessionId": {
@@ -10843,6 +10957,25 @@
       },
       "required": [
         "model"
+      ],
+      "type": "object"
+    },
+    "SetSessionModelParams": {
+      "properties": {
+        "clientMsgId": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "model",
+        "clientMsgId"
       ],
       "type": "object"
     },
@@ -15762,6 +15895,15 @@
       },
       "x-grant": "session.observe"
     },
+    "session.models": {
+      "params": {
+        "$ref": "#/$defs/SessionRef"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionModelsResult"
+      },
+      "x-grant": "session.observe"
+    },
     "session.read": {
       "params": {
         "$ref": "#/$defs/ReadParams"
@@ -15822,6 +15964,15 @@
       },
       "result": {
         "$ref": "#/$defs/ScrubResult"
+      },
+      "x-grant": "session.manage"
+    },
+    "session.setModel": {
+      "params": {
+        "$ref": "#/$defs/SetSessionModelParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionResult"
       },
       "x-grant": "session.manage"
     },

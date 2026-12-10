@@ -376,3 +376,11 @@ func (s *Settings) dataUse() api.DataSettings {
 	s.data, s.dataAsked = got, time.Now()
 	return got
 }
+
+// EffortFor implements api.ModelEffort: the reasoning effort [models] in config asks
+// of model in project, or "" for the API's own default.
+func (s *Settings) EffortFor(id event.ProjectID, model string) string {
+	return s.Readiness.Models.SettingsIn(id, model).ReasoningEffort
+}
+
+var _ api.ModelEffort = (*Settings)(nil)

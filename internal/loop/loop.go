@@ -49,12 +49,13 @@ import (
 // Notice codes. Commands are notices, so the log says what was asked and when,
 // and turns are notices, so what a session is doing is a fold of its log.
 const (
-	NoticeInterrupt    = "session_interrupt"
-	NoticeCancelled    = "session_cancelled"
-	NoticeResumed      = "session_resumed"
-	NoticeForked       = event.NoticeForked // a fork starts live, whatever it copied
-	NoticeRouted       = event.NoticeRouted // a child runs on another model by a route
-	NoticeRouteRefused = "route_refused"    // a route for a child was refused, so it stays on its parent's model
+	NoticeInterrupt     = "session_interrupt"
+	NoticeCancelled     = "session_cancelled"
+	NoticeResumed       = "session_resumed"
+	NoticeForked        = event.NoticeForked        // a fork starts live, whatever it copied
+	NoticeModelSwitched = event.NoticeModelSwitched // a person chose another model, from the next turn
+	NoticeRouted        = event.NoticeRouted        // a child runs on another model by a route
+	NoticeRouteRefused  = "route_refused"           // a route for a child was refused, so it stays on its parent's model
 
 	NoticeTurnStarted     = "turn_started"
 	NoticeTurnCompleted   = "turn_completed"
@@ -835,6 +836,13 @@ func (s *Session) drive(ctx context.Context, resume *startedTurn) error {
 				continue
 			}
 		}
+		if resume == nil && unseenInput(entries) {
+			// A model chosen since this run started is the next turn's, and only a run
+			// that starts on it has its API: this one ends, and the daemon starts that.
+			if to := SwitchedIn(entries); to != "" && to != s.model {
+				return nil
+			}
+		}
 		if resume != nil || unseenInput(entries) {
 			turn := resume
 			resume = nil
@@ -1178,6 +1186,42 @@ func ended(entries []event.Entry) bool {
 // the session itself never starts anything. Nor does input an interrupt was
 // honoured against: a turn stopped before its first slot leaves none, and starting
 // another for the same input would undo the interrupt.
+// SwitchedIn is the model the latest switch in entries chose, or "" if none has
+// since the session's fork, if it is one: a fork's own model is on its record.
+func SwitchedIn(entries []event.Entry) string {
+	to := ""
+	for _, e := range entries {
+		if n, ok := e.Item.Body.(event.Notice); ok {
+			to = SwitchedBy(to, n)
+		}
+	}
+	return to
+}
+
+// SwitchedBy is the model chosen as of n, given the one chosen before it.
+func SwitchedBy(to string, n event.Notice) string {
+	switch {
+	case n.Code == NoticeForked:
+		return ""
+	case n.Code == NoticeModelSwitched && n.Switch != nil:
+		return n.Switch.To
+	}
+	return to
+}
+
+// Switched says which model a person last chose for a session, if one has been
+// since its fork. It reads the whole log once.
+func Switched(ctx context.Context, log project.Log) (string, error) {
+	to := ""
+	_, err := Stream(ctx, log, 0, func(e event.Entry) error {
+		if n, ok := e.Item.Body.(event.Notice); ok {
+			to = SwitchedBy(to, n)
+		}
+		return nil
+	})
+	return to, err
+}
+
 func unseenInput(entries []event.Entry) bool {
 	var w Work
 	for _, e := range entries {

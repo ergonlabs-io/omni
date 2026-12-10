@@ -29,6 +29,26 @@
     "id": 2,
     "jsonrpc": "2.0",
     "result": {
+      "configOptions": [
+        {
+          "category": "model",
+          "currentValue": "claude-a",
+          "description": "Applies from the next turn. The prompt cache starts over on the new model.",
+          "id": "model",
+          "name": "Model",
+          "options": [
+            {
+              "name": "claude-a",
+              "value": "claude-a"
+            },
+            {
+              "name": "claude-b",
+              "value": "claude-b"
+            }
+          ],
+          "type": "select"
+        }
+      ],
       "sessionId": "s"
     }
   },

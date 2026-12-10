@@ -86,13 +86,13 @@ func (s *server) settled(t *testing.T) {
 	}
 }
 
-func startServer(t *testing.T, home, url string, pick func(event.SessionMeta, string) (provider.Provider, error)) *server {
+func startServer(t *testing.T, home, url string, pick func(event.SessionMeta, string) (provider.Provider, error), opts ...func(*api.Config)) *server {
 	t.Helper()
 	root := filepath.Join(home, "sessions")
 	store := sessionlog.NewStore(root)
 	var srv *api.Server
 	projects := NewProjects(home, func(id event.SessionID) sessionlog.Writer { return srv.Live(id) })
-	srv = api.New(api.Config{
+	cfg := api.Config{
 		Sessions: store,
 		Projects: projects,
 		Native: &Native{
@@ -107,7 +107,11 @@ func startServer(t *testing.T, home, url string, pick func(event.SessionMeta, st
 		},
 		Version: "test",
 		Logger:  log.New(io.Discard, "", 0),
-	})
+	}
+	for _, o := range opts {
+		o(&cfg)
+	}
+	srv = api.New(cfg)
 	socket := filepath.Join(home, "s.sock")
 	os.Remove(socket) // the last server's, if there was one
 	ln, err := net.Listen("unix", socket)

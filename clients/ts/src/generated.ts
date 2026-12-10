@@ -195,6 +195,7 @@ ModelOutput?: ModelOutput
 ModelProvider?: ModelProvider
 ModelRefreshParams?: ModelRefreshParams
 ModelStatus?: ModelStatus
+ModelSwitch?: ModelSwitch
 ModelUsage?: ModelUsage
 NetworkGrant?: NetworkGrant
 Note?: Note
@@ -274,11 +275,13 @@ ScrubVersion?: ScrubVersion
 SeqRange?: SeqRange
 SeqResult?: SeqResult
 Session?: Session
+SessionModelsResult?: SessionModelsResult
 SessionRef?: SessionRef
 SessionResult?: SessionResult
 SessionSharingParams?: SessionSharingParams
 SessionState?: SessionState
 SetModelParams?: SetModelParams
+SetSessionModelParams?: SetSessionModelParams
 SettingsResult?: SettingsResult
 Sharing?: Sharing
 SharingEntry?: SharingEntry
@@ -1793,6 +1796,10 @@ problem?: (string | null)
 ready: boolean
 reasonCode?: (string | null)
 }
+export interface ModelSwitch {
+from: string
+to: string
+}
 export interface ModelUsage {
 cacheReadTokens?: (number | null)
 cacheWrite12hTokens?: (number | null)
@@ -1824,6 +1831,7 @@ code: string
 documentAsk?: (DocumentAsk | null)
 level: string
 route?: (Route | null)
+switch?: (ModelSwitch | null)
 tainted?: (boolean | null)
 text: string
 }
@@ -2173,6 +2181,16 @@ ref: string
 export interface SeqResult {
 seq: number
 }
+export interface SessionModelsResult {
+agent?: (string | null)
+backend?: (string | null)
+current?: (string | null)
+effort?: (string | null)
+models: (ModelInfo[] | null)
+providers: (ModelProvider[] | null)
+reason?: (string | null)
+switchable: boolean
+}
 export interface SessionRef {
 sessionId: string
 }
@@ -2206,6 +2224,11 @@ text: string
 export interface SetModelParams {
 backend?: (string | null)
 model: string
+}
+export interface SetSessionModelParams {
+clientMsgId: string
+model: string
+sessionId: string
 }
 export interface SettingsResult {
 data: DataSettings
@@ -2775,6 +2798,7 @@ export interface Methods {
   'session.interrupt': { params: InterruptParams; result: Empty }
   'session.killWriter': { params: KillWriterParams; result: KillWriterResult }
   'session.list': { params: ListSessionsParams; result: ListSessionsResult }
+  'session.models': { params: SessionRef; result: SessionModelsResult }
   'session.read': { params: ReadParams; result: ReadResult }
   'session.readCapture': { params: ReadCaptureParams; result: ReadCaptureResult }
   'session.rename': { params: RenameSessionParams; result: SessionResult }
@@ -2782,6 +2806,7 @@ export interface Methods {
   'session.resume': { params: ResumeParams; result: SessionResult }
   'session.revert': { params: RevertParams; result: Outcome }
   'session.scrub': { params: ScrubParams; result: ScrubResult }
+  'session.setModel': { params: SetSessionModelParams; result: SessionResult }
   'session.sharing': { params: SessionSharingParams; result: SeqResult }
   'session.stop': { params: StopParams; result: StopResult }
   'session.submit': { params: SubmitParams; result: SubmitResult }

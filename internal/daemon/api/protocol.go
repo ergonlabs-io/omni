@@ -1079,6 +1079,31 @@ type (
 		DryRun      bool            `json:"dryRun,omitempty"`
 	}
 
+	// SetSessionModelParams gives a native session another model from its next turn.
+	// The model runs on the backend sessions use now, and has to speak the API the
+	// session's history is in.
+	SetSessionModelParams struct {
+		SessionID   event.SessionID `json:"sessionId"`
+		Model       string          `json:"model"`
+		ClientMsgID string          `json:"clientMsgId"`
+	}
+
+	// SessionModelsResult is what a session's model menu shows. Models are the ones it
+	// could go on with, grouped by Providers, with its own marked default. Switchable
+	// false says why in Reason: a wrapped agent (Agent) picks its own model.
+	SessionModelsResult struct {
+		Current    string `json:"current,omitempty"`
+		Switchable bool   `json:"switchable"`
+		Reason     string `json:"reason,omitempty"`
+		Agent      string `json:"agent,omitempty"`
+		Backend    string `json:"backend,omitempty"`
+		// Effort is the reasoning effort config asks of Current, which a switch
+		// takes from config for the new model. Read-only here.
+		Effort    string          `json:"effort,omitempty"`
+		Models    []ModelInfo     `json:"models"`
+		Providers []ModelProvider `json:"providers"`
+	}
+
 	// RenameSessionParams gives a session a name. The one it had stays as an alias,
 	// and so does its address.
 	RenameSessionParams struct {

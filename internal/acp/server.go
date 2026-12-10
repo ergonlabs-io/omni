@@ -179,6 +179,8 @@ func (s *Server) handle(m message) (any, error) {
 	}
 	switch m.Method {
 	case "session/new", "session/load", "session/list", "session/prompt", "session/cancel":
+	case "session/set_config_option":
+		return s.setConfigOption(m.Params)
 	default:
 		return nil, &rpcError{-32601, "method not found: " + m.Method}
 	}
@@ -201,7 +203,11 @@ func (s *Server) handle(m message) (any, error) {
 		if err = s.load(result.Session.ID, result.Session.LastSeq); err != nil {
 			return nil, err
 		}
-		return map[string]any{"sessionId": result.Session.ID}, nil
+		opts, err := s.configOptions(result.Session.ID)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"sessionId": result.Session.ID, "configOptions": opts}, nil
 	case "session/list":
 		q, err := params[struct {
 			CWD    string `json:"cwd"`
@@ -247,7 +253,11 @@ func (s *Server) handle(m message) (any, error) {
 		if err = s.load(p.SessionID, p.Meta.Cursor); err != nil {
 			return nil, err
 		}
-		return struct{}{}, nil
+		opts, err := s.configOptions(p.SessionID)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"configOptions": opts}, nil
 	case "session/prompt":
 		return s.prompt(p)
 	case "session/cancel":
@@ -493,6 +503,12 @@ func (s *Server) follow(id event.SessionID, ss *session, stream Stream, caught c
 				checkpoint = e.Seq
 			}
 			if s.notifyUpdate(id, checkpoint, u) != nil {
+				return
+			}
+		}
+		if b, ok := e.Item.Body.(event.Notice); ok && ready && b.Code == event.NoticeModelSwitched {
+			// A switch from anywhere, this editor's own included, is the editor's to show.
+			if s.notifyConfig(id) != nil {
 				return
 			}
 		}

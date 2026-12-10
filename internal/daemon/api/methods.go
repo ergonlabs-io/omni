@@ -237,6 +237,8 @@ var methodTable = func() map[string]method {
 		shared(def("session.checkpoints", grantObserve, (*call).sessionCheckpoints)),
 		shared(def("session.revert", grantManage, (*call).sessionRevert)),
 		shared(def("session.rename", grantManage, (*call).sessionRename)),
+		shared(def("session.models", grantObserve, (*call).sessionModels)),
+		sharedToControl(def("session.setModel", grantManage, (*call).sessionSetModel)),
 		def("session.delete", grantManage, (*call).sessionDelete),
 		def("session.scrub", grantManage, (*call).sessionScrub),
 		def("session.gc", grantManage, (*call).sessionsGC),
@@ -1103,6 +1105,7 @@ func (c *call) sessionFork(p ForkParams) (ForkResult, error) {
 	var used *int64            // the context the copy's latest usage says it took
 	var family string          // the API style the copied history is in
 	var network, gitWrite bool // what the copy's own grants leave on
+	var switched string        // the model a person chose for the source as of the copy
 	err = c.historyFrom(source, 0, func(e event.Entry) error {
 		last = e.Seq
 		switch b := e.Item.Body.(type) {
@@ -1119,6 +1122,10 @@ func (c *call) sessionFork(p ForkParams) (ForkResult, error) {
 		case event.GitWriteGrant:
 			if p.FromSeq == nil || e.Seq <= *p.FromSeq {
 				gitWrite = b.Allow
+			}
+		case event.Notice:
+			if p.FromSeq == nil || e.Seq <= *p.FromSeq {
+				switched = loop.SwitchedBy(switched, b)
 			}
 		case event.Usage:
 			if p.FromSeq == nil || e.Seq <= *p.FromSeq {
@@ -1138,6 +1145,11 @@ func (c *call) sessionFork(p ForkParams) (ForkResult, error) {
 		if style, ok := c.s.cfg.APIStyle(p.Model); ok && style != family {
 			return ForkResult{}, invalidParams("%v", loop.StyleChange(p.SessionID, family, style))
 		}
+	}
+	if switched != "" {
+		// A fork goes on with what its source ran on where it was copied, and the
+		// switch it copies is the source's: the fork's notice ends it.
+		source.Model = switched
 	}
 	forkModel := p.Model
 	if forkModel == "" {

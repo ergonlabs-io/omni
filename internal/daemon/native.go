@@ -808,6 +808,18 @@ func (n *Native) followProject(s api.NativeSession) (api.NativeSession, error) {
 }
 
 func (n *Native) followProjectWith(rc runConfig, s api.NativeSession) (api.NativeSession, error) {
+	if s.Log != nil {
+		// A model a person chose for the session is its model from then on, whatever
+		// chose the one it started with.
+		to, err := loop.Switched(context.Background(), s.Log)
+		if err != nil {
+			return s, err
+		}
+		if to != "" {
+			s.Meta.Model, s.Meta.ModelFrom = to, ""
+			return s, nil
+		}
+	}
 	follows := s.Meta.ModelFrom == event.ModelFromProject && rc.ProjectModel != nil
 	if !follows && s.Meta.Model != "" {
 		return s, nil
