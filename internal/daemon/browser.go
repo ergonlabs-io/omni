@@ -129,7 +129,7 @@ func atRest(level enablement.Level) ([]string, error) {
 	if level <= enablement.Mock {
 		return nil, nil
 	}
-	if runtime.GOOS == "linux" {
+	if goos == "linux" {
 		if err := keyring(); err != nil {
 			return nil, fmt.Errorf("%w (%v)", errNoKeyring, err)
 		}
