@@ -543,6 +543,8 @@ func runsOutside(o jsonObject) []string {
 //     as relative to the file's directory and to where the session runs, with links
 //     followed as far as the path exists. Anything past a wildcard is left off, so a
 //     rule counts if what it could match might;
+//   - this machine in sandbox.network.allowedDomains, and a proxy of the person's own
+//     (httpProxyPort, socksProxyPort), which commands reach on this machine;
 //   - a file that is there and can't be read.
 //
 // It is what the files say as the launch starts. Claude Code reads them again as the
@@ -593,6 +595,15 @@ func claudeSandboxHoles(r Reach) string {
 		for _, d := range sb.obj("network").strs("allowedDomains") {
 			if claudeDomainIsLoopback(d) {
 				holes = append(holes, fmt.Sprintf("%s lets its commands reach %s, where omni's gate and model proxy listen", path, d))
+				break
+			}
+		}
+		// A proxy of the person's own takes the place of Claude Code's, so allowedDomains
+		// no longer decides what commands reach, and the sandbox lets them connect to
+		// its port on this machine. omni can't pin these away, only say so.
+		for _, key := range []string{"httpProxyPort", "socksProxyPort"} {
+			if sb.obj("network").set(key) {
+				holes = append(holes, fmt.Sprintf("%s sets sandbox.network.%s, so its commands go through a proxy omni can't see, on this machine", path, key))
 				break
 			}
 		}

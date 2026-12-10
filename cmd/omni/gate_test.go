@@ -91,7 +91,8 @@ func TestClaudeGateWorksWithTheSandboxOn(t *testing.T) {
 	if !strings.Contains(string(sandbox), `"enabled":true`) {
 		t.Fatalf("the sandbox is on: %s", sandbox)
 	}
-	for _, open := range []string{"127.0.0.1", "localhost", "::1", "allowLocalBinding", "allowedDomains"} {
+	// allowLocalBinding is pinned false; true would let commands connect to loopback.
+	for _, open := range []string{"127.0.0.1", "localhost", "::1", `"allowLocalBinding":true`, "allowedDomains"} {
 		if strings.Contains(string(sandbox), open) {
 			t.Fatalf("the sandbox was opened (%s) for the gate, so commands could reach it too: %s", open, sandbox)
 		}

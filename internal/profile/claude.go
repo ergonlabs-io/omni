@@ -162,6 +162,9 @@ var claudePinned = []struct {
 	{[]string{"allowNestedUserNamespaces"}, false},
 	{[]string{"filesystem", "disabled"}, false},
 	{[]string{"network", "allowAllUnixSockets"}, false},
+	// On macOS it lets commands connect to this machine too, not only listen on it,
+	// so they would reach omni's gate and model proxy.
+	{[]string{"network", "allowLocalBinding"}, false},
 }
 
 // Claude Code's permission rules for a path: tool(//abs), as Claude spells an absolute

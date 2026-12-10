@@ -69,7 +69,7 @@ held to the same limits as its file tools:
 - `allowUnsandboxedCommands` is off: a command that fails in the sandbox
   isn't offered again outside it. The switches that would weaken it
   (`filesystem.disabled`, `network.allowAllUnixSockets`,
-  `enableWeakerNestedSandbox`, `enableWeakerNetworkIsolation`,
+  `network.allowLocalBinding`, `enableWeakerNestedSandbox`, `enableWeakerNetworkIsolation`,
   `allowNestedUserNamespaces`) are pinned off.
 
 Claude Code itself runs outside the sandbox. So do the MCP servers it starts,
@@ -159,6 +159,9 @@ can therefore open a way round the sandbox:
 - this machine in `sandbox.network.allowedDomains`: `localhost`, `127.0.0.1`,
   `::1` or any other loopback spelling, with or without a port, or a wildcard
   that could match one. omni's gate and model proxy listen there.
+- `sandbox.network.httpProxyPort` or `socksProxyPort`: your own proxy takes
+  the place of Claude Code's, so `allowedDomains` no longer decides where
+  commands go, and they can connect to that port on this machine.
 
 omni reads those files by exact key, as Claude Code does. A file it can't
 read, one that isn't valid JSON or a pipe in a file's place, is reported too.

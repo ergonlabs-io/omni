@@ -386,6 +386,9 @@ func TestClaudesSandboxHolesAreSaid(t *testing.T) {
 		{"loopback in allowedDomains", "project", `{"sandbox":{"network":{"allowedDomains":["github.com","127.0.0.1"]}}}`, "127.0.0.1"},
 		{"localhost with a port", "local", `{"sandbox":{"network":{"allowedDomains":["localhost:8080"]}}}`, "localhost:8080"},
 		{"IPv6 loopback", "user", `{"sandbox":{"network":{"allowedDomains":["[::1]:443"]}}}`, "::1"},
+		{"an HTTP proxy of its own", "user", `{"sandbox":{"network":{"httpProxyPort":8888}}}`, "httpProxyPort"},
+		{"a SOCKS proxy of its own", "local", `{"sandbox":{"network":{"socksProxyPort":1080}}}`, "socksProxyPort"},
+		{"no proxy of its own", "user", `{"sandbox":{"network":{"httpProxyPort":null,"socksProxyPort":0}}}`, ""},
 		{"other domains", "project", `{"sandbox":{"network":{"allowedDomains":["github.com","*.npmjs.org"]}}}`, ""},
 		{"nothing near it", "project", `{"sandbox":{"filesystem":{"allowWrite":["/opt/build"]}},"permissions":{"allow":["Edit(//opt/**)","Bash(ls)"]}}`, ""},
 	}
@@ -477,6 +480,7 @@ func TestClaudesManagedSwitchesAreRead(t *testing.T) {
 		{`{"sandbox":{"filesystem":{"disabled":true}}}`, "filesystem.disabled"},
 		{`{"sandbox":{"network":{"allowAllUnixSockets":true}}}`, "allowAllUnixSockets"},
 		{`{"sandbox":{"enableWeakerNestedSandbox":true}}`, "enableWeakerNestedSandbox"},
+		{`{"sandbox":{"network":{"allowLocalBinding":true}}}`, "allowLocalBinding"},
 	} {
 		if err := os.WriteFile(managed, []byte(c.settings), 0o600); err != nil {
 			t.Fatal(err)
@@ -562,7 +566,8 @@ func TestClaudesManagedDropInsAndPreferences(t *testing.T) {
 }
 
 // The booleans that would loosen the sandbox are pinned in omni's settings, which come
-// before the user's and the project's.
+// before the user's and the project's. allowLocalBinding is among them: on macOS it
+// lets commands connect to this machine, where omni's gate and model proxy listen.
 func TestClaudesSandboxPinsItsLooseningSwitches(t *testing.T) {
 	l, _ := claudeLimits(t, Reach{Deny: []string{"/h/.omni/run"}})
 	var raw struct {
@@ -578,7 +583,7 @@ func TestClaudesSandboxPinsItsLooseningSwitches(t *testing.T) {
 	}
 	fs, _ := raw.Sandbox["filesystem"].(map[string]any)
 	net, _ := raw.Sandbox["network"].(map[string]any)
-	if fs["disabled"] != false || net["allowAllUnixSockets"] != false {
+	if fs["disabled"] != false || net["allowAllUnixSockets"] != false || net["allowLocalBinding"] != false {
 		t.Errorf("filesystem %v, network %v", fs, net)
 	}
 }

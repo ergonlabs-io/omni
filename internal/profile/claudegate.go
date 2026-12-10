@@ -138,6 +138,11 @@ func clipLine(s string) string {
 //
 // The variables are refused rather than taken out of the agent's environment: whoever
 // set one meant Claude Code to start without hooks, and is told why it won't.
+//
+// Not refused, as they leave hooks from --settings running (Claude Code 2.1.318):
+// --restricted and CLAUDE_CODE_RESTRICTED, which take tools such as Bash away, and
+// CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG and CLAUDE_CODE_PERSONAL_HOOKS_OFF, which keep
+// out the user's own files and hooks, not those of the program that started it.
 func claudeHooksBlocked(args, env []string, hooks string) string {
 	for _, f := range []struct{ flag, what string }{
 		{"--bare", "--bare starts Claude Code without hooks"},
