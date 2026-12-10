@@ -79,7 +79,7 @@ func TestRegisteredPromptsShareSafety(t *testing.T) {
 
 func TestPromptForQualifiedModels(t *testing.T) {
 	claude := registerTestPrompt(t, "claude", "Test Claude prompt.")
-	opus := registerTestPrompt(t, "claude-opus-5-5-v1", "Test Opus version prompt.")
+	opus := registerTestPrompt(t, "claude-opus-5-5", "Test Opus version prompt.")
 	gpt := registerTestPrompt(t, "gpt", "Test GPT prompt.")
 	nemotron := registerTestPrompt(t, "nemotron", "Test Nemotron prompt.")
 	for _, c := range []struct{ model, want string }{
@@ -89,7 +89,8 @@ func TestPromptForQualifiedModels(t *testing.T) {
 		{"eu.anthropic.claude-sonnet-5-5-v1:0", claude},
 		{"apac.anthropic.claude-sonnet-5-5-v1:0", claude},
 		{"global.anthropic.claude-sonnet-5-5-v1:0", claude},
-		{"claude-opus-5-5@20261101", claude},
+		{"claude-opus-5-5@20261101", opus},
+		{"anthropic/claude-opus-5.5", opus},
 		{"  OpenAI/GPT-6.1:free  ", gpt},
 		{"openrouter/nvidia/nemotron-3-ultra-550b-a55b:free", nemotron},
 		{"unknown", systemPrompt},
