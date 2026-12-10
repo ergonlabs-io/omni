@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -132,9 +134,15 @@ func TestThePaneWatchesNavigatesAndTakesOver(t *testing.T) {
 	other.servers.Close()
 
 	// The person types a password into the page and sends it, and nothing keeps it.
+	// The field has a value already, so they select it first, with the key that does
+	// that where Chrome runs: Command on a Mac, Control elsewhere.
 	const typed = "pane-typed-secret-4417"
+	selectKey := "Control"
+	if runtime.GOOS == "darwin" {
+		selectKey = "Meta"
+	}
 	if _, err := paneDo(t, v, map[string]any{"op": "input", "events": []map[string]any{
-		{"type": "keydown", "key": "Meta"}, {"type": "keydown", "key": "a"}, {"type": "keyup", "key": "a"}, {"type": "keyup", "key": "Meta"},
+		{"type": "keydown", "key": selectKey}, {"type": "keydown", "key": "a"}, {"type": "keyup", "key": "a"}, {"type": "keyup", "key": selectKey},
 		{"type": "text", "text": typed},
 		{"type": "keydown", "key": "Enter"}, {"type": "keyup", "key": "Enter"},
 	}}); err != nil {
@@ -142,7 +150,7 @@ func TestThePaneWatchesNavigatesAndTakesOver(t *testing.T) {
 	}
 	waitFor(t, "the person's own submit reaches the site", func() bool {
 		for _, hit := range site.hits() {
-			if strings.Contains(hit, "password="+typed) {
+			if form, err := url.ParseQuery(hit); err == nil && form.Get("password") == typed {
 				return true
 			}
 		}
