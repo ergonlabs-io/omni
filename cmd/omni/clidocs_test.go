@@ -1,7 +1,9 @@
 package main
 
 import (
+	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -41,5 +43,38 @@ func TestCLIReferenceHasEveryHelpCommand(t *testing.T) {
 		if !documented[c[1]] {
 			t.Errorf("omni --help lists %q, and %s has no row for it under Subcommands", c[1], page)
 		}
+	}
+}
+
+// The docs site is served under a base path, which Astro doesn't add to links written
+// in a page, so a link from the site's root 404s. Pages link relatively instead.
+func TestDocsSiteLinksAreRelative(t *testing.T) {
+	const root = "../../docs/site/src/content/docs"
+	link := regexp.MustCompile(`(\]\(|\]:\s*|href=["']|src=["'])/[^/]`)
+	pages := 0
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if ext := filepath.Ext(path); ext != ".md" && ext != ".mdx" {
+			return nil
+		}
+		pages++
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for i, line := range strings.Split(string(raw), "\n") {
+			if link.MatchString(line) {
+				t.Errorf("%s:%d links from the site's root, which 404s under the base path: %s", path, i+1, strings.TrimSpace(line))
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pages < 10 {
+		t.Fatalf("found only %d pages under %s", pages, root)
 	}
 }

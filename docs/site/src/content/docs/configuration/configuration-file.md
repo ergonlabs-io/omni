@@ -340,7 +340,7 @@ omni then sets `HOME`, `TMPDIR`, `XDG_CACHE_HOME`, `GOCACHE`, `npm_config_cache`
 session's scratch directory. A command with network also gets `HTTP_PROXY`,
 `HTTPS_PROXY` and `ALL_PROXY`, in upper and lower case, pointing at the session's
 proxy, and any other proxy setting is taken away: see
-[Network for commands](/configuration/permissions/#network-for-commands). A list
+[Network for commands](../permissions/#network-for-commands). A list
 says what to keep, rather than what to drop, because
 no pattern catches every name a credential goes by. `[sandbox.env]` changes the list:
 
