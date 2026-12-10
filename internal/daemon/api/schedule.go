@@ -123,6 +123,10 @@ type scheduler struct {
 	interrupted map[event.SessionID]bool
 	// checks is the watches with a check going, or one whose result no look has taken.
 	checks map[string]*checkRun
+
+	// betweenReads, for tests, runs in over between reading whether a firing's run
+	// has stopped and reading its log, where a run can end.
+	betweenReads func(*firing)
 }
 
 // checkRun is a watch's check. A check runs apart from the look that started it, as it
@@ -1037,6 +1041,19 @@ func (e *scheduler) over(ctx context.Context, f *firing) (over bool, failure str
 	if err != nil {
 		return false, "", false
 	}
+	// Whether the run has stopped is read before the log. A run writes how its turn
+	// went and only then says it has stopped, so a stop seen here has its turn's end
+	// in what is read next. The other way round, a run ending between the two reads
+	// looked like one that stopped before its turn ended, and the turn's own failure
+	// was lost.
+	running := s.runningNow(f.session)
+	e.mu.Lock()
+	stopped, why := f.stopped && !running, f.why
+	between := e.betweenReads
+	e.mu.Unlock()
+	if between != nil {
+		between(f)
+	}
 	entries, err := w.Read(ctx, f.from+1, 0)
 	if err != nil {
 		return false, "", false
@@ -1062,10 +1079,6 @@ func (e *scheduler) over(ctx context.Context, f *firing) (over bool, failure str
 			}
 		}
 	}
-	running := s.runningNow(f.session)
-	e.mu.Lock()
-	stopped, why := f.stopped && !running, f.why
-	e.mu.Unlock()
 	if !turned && !stopped {
 		return false, "", delivered
 	}

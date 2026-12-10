@@ -647,6 +647,42 @@ func TestThreeFailuresInARowPause(t *testing.T) {
 	h.wantTurns(3)
 }
 
+// A run that ends while settle is part way through reading how its firing went is
+// still read for the turn it finished: the turn's own failure is what is kept, not
+// "the session stopped before its turn ended".
+func TestARunEndingMidReadKeepsItsTurnsFailure(t *testing.T) {
+	h := schedulingHarness(t)
+	hold := make(chan struct{})
+	h.native.mu.Lock()
+	h.native.fail, h.native.hold = errors.New("the model isn't there"), hold
+	h.native.mu.Unlock()
+	e := h.srv.sched
+	var release sync.Once
+	e.mu.Lock()
+	e.betweenReads = func(f *firing) {
+		// The turn ends and the run stops here, between settle's two reads.
+		release.Do(func() { close(hold) })
+		for deadline := time.Now().Add(testTimeout); time.Now().Before(deadline); {
+			e.mu.Lock()
+			stopped := f.stopped
+			e.mu.Unlock()
+			if stopped {
+				return
+			}
+			// sleep: poll interval of a deadline-bounded poll; the run's end has no event to wait on here
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	e.mu.Unlock()
+	s := h.session(h.c, "s")
+	sch := h.create(schedule.Spec{Prompt: "p", Cron: "0 * * * *", TimeZone: "UTC"}, s.ID, false)
+	h.clock.go2(scheduleStart.Add(time.Hour + time.Minute))
+	h.settled()
+	if got := h.get(sch.ID); got.Failures != 1 || got.LastError != "the model isn't there" {
+		t.Fatalf("%+v", got)
+	}
+}
+
 func TestASuccessClearsFailures(t *testing.T) {
 	h := schedulingHarness(t)
 	h.native.fail = errors.New("no")
