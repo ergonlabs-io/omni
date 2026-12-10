@@ -76,7 +76,7 @@ func (c *call) takesImages(model string) bool {
 	if model == "" && c.s.cfg.Status != nil {
 		model = c.s.cfg.Status().Model.Default
 	}
-	return provider.ModelTakesImages(model)
+	return provider.TakesImages(model)
 }
 
 func (c *call) artifactCheck(p ArtifactCheckParams) (ArtifactCheckResult, error) {

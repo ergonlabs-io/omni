@@ -51,7 +51,7 @@ type ProviderModel struct {
 func (m ProviderModel) Name() string { return m.Model }
 
 // TakesImages is whether the model is known to take images.
-func (m ProviderModel) TakesImages() bool { return provider.TakesImages(m.P.Family(), m.Model) }
+func (m ProviderModel) TakesImages() bool { return provider.TakesImages(m.Model) }
 
 // Body is the request body the call sends, exactly.
 func (m ProviderModel) Body(req Request) ([]byte, error) {

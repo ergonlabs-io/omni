@@ -118,7 +118,7 @@ func TestPromptRegistryIsWellFormed(t *testing.T) {
 			t.Errorf("prefix %q registered twice: the later entry would never be chosen", p.prefix)
 		}
 		seen[p.prefix] = true
-		if p.prefix != modelname.Base(p.prefix) {
+		if p.prefix != modelname.Parse(p.prefix).Base {
 			t.Errorf("prefix %q must be a normalized base model name, or no model name matches it", p.prefix)
 		}
 	}

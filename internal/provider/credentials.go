@@ -2,10 +2,10 @@ package provider
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/keyhelper"
+	"github.com/ergonlabs-io/omni/internal/modelname"
 )
 
 // The variables a family's own API key is looked up under, in the environment
@@ -16,16 +16,16 @@ const (
 	OpenAIKeyEnv      = "OPENAI_API_KEY"
 )
 
-// FamilyOf says whose API serves a model, going by its name.
+// FamilyOf says whose own API serves a model, going by its name: the maker's, for a
+// name that API takes as it is. A gateway's name or a Bedrock ID has no family here,
+// even for a model omni knows, since sending it to the maker's API would fail: a
+// backend serves it.
 func FamilyOf(model string) (string, bool) {
-	switch {
-	case strings.HasPrefix(model, "claude"):
-		return FamilyAnthropic, true
-	case strings.HasPrefix(model, "gpt"), strings.HasPrefix(model, "codex"),
-		strings.HasPrefix(model, "o1"), strings.HasPrefix(model, "o3"), strings.HasPrefix(model, "o4"):
-		return FamilyOpenAI, true
+	id := modelname.Parse(model)
+	if !id.Direct() || id.Family == "" {
+		return "", false
 	}
-	return "", false
+	return id.Family, true
 }
 
 // ForModel builds the adapter a native session of this model calls: native.backend

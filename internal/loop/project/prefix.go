@@ -93,7 +93,7 @@ func takesImages(p event.ContextPrefix) bool {
 	if p.Images != nil {
 		return *p.Images
 	}
-	return provider.TakesImages(p.Family, p.Model)
+	return provider.TakesImages(p.Model)
 }
 
 // checkPrefix refuses a prefix no request could be built from.

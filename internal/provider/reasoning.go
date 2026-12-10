@@ -4,23 +4,25 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/config"
+	"github.com/ergonlabs-io/omni/internal/modelname"
 )
 
-// reasoningModels are the OpenAI names known to reason: the o series, gpt-5 and later,
-// and the codex models. The chat variants of a generation don't. A name that isn't here,
-// such as a gateway's own, isn't asked for its reasoning, and what comes back with no
-// content is left out of the next request.
+// reasoningModels are the OpenAI models known to reason, by their own names: the o
+// series, gpt-5 and later, and the codex models. The chat variants of a generation
+// don't. A model that isn't here isn't asked for its reasoning, and what comes back
+// with no content is left out of the next request.
 var (
 	reasoningModels = regexp.MustCompile(`^(o[1-9]|gpt-([5-9]|[1-9][0-9])|codex-)`)
 	chatModels      = regexp.MustCompile(`^gpt-[0-9.]+-chat`)
 )
 
-// Reasons reports whether an OpenAI model is known to reason.
+// Reasons reports whether an OpenAI model is known to reason, by its own name or a
+// gateway's.
 func Reasons(model string) bool {
-	return reasoningModels.MatchString(model) && !chatModels.MatchString(model)
+	id := modelname.Parse(model)
+	return id.Family == modelname.OpenAI && reasoningModels.MatchString(id.Base) && !chatModels.MatchString(id.Base)
 }
 
 // ReasoningEfforts are the values a family's API takes for a reasoning effort.
@@ -34,30 +36,33 @@ func ReasoningEfforts(family string) []string {
 	return nil
 }
 
-// breakpointModels are the OpenAI models known to take prompt_cache_breakpoint: gpt-6 and
-// later, with or without a gateway's prefix such as "openai/". Older ones (o3, gpt-5.x)
-// refuse it with a 400.
-var breakpointModels = regexp.MustCompile(`^(?:[a-z0-9_.-]+/)*gpt-(?:[6-9]|[1-9][0-9])(?:[.-]|$)`)
+// breakpointModels are the OpenAI models known to take prompt_cache_breakpoint, by
+// their own names: gpt-6 and later. Older ones (o3, gpt-5.x) refuse it with a 400.
+var breakpointModels = regexp.MustCompile(`^gpt-(?:[6-9]|[1-9][0-9])(?:[.-]|$)`)
 
 // TakesCacheBreakpoint reports whether an OpenAI model is known to accept an explicit
 // cache breakpoint. A name that isn't known to is sent none.
 func TakesCacheBreakpoint(model string) bool {
-	return breakpointModels.MatchString(strings.ToLower(model))
+	id := modelname.Parse(model)
+	return id.Family == modelname.OpenAI && breakpointModels.MatchString(id.Base)
 }
 
-// claudeModels picks the line and version out of a Claude model's name, with or
-// without a gateway's prefix such as "anthropic/", in the API's spelling
-// ("claude-opus-4-6") or a gateway's ("claude-opus-4.6"), with or without a date or a
-// Vertex "@" version after it. A name with no minor version, such as claude-opus-5 or
+// claudeModels picks the line and version out of a Claude model's own name, which
+// modelname.Parse gives with no gateway's prefix, date or Vertex @date, and in the API's
+// spelling. A name with no minor version, such as claude-opus-5, or claude-opus-4 for
 // claude-opus-4-20250514, is version N.0.
-var claudeModels = regexp.MustCompile(`^(?:[a-z0-9_.-]+/)*claude-(opus|sonnet|haiku|fable|mythos)(?:-(\d+)(?:[.-](\d{1,2}))?)?(?:[-.@:]|$)`)
+var claudeModels = regexp.MustCompile(`^claude-(opus|sonnet|haiku|fable|mythos)(?:-(\d+)(?:-(\d{1,2}))?)?(?:-|$)`)
 
 // TakesAdaptiveThinking reports whether an Anthropic model is known to take
 // thinking: {type: "adaptive"}: Claude 4.6 and later, and every Fable and Mythos.
 // Older models think only on a token budget, which the newer ones refuse, so a name
 // that isn't known to take it is sent no thinking at all.
 func TakesAdaptiveThinking(model string) bool {
-	m := claudeModels.FindStringSubmatch(strings.ToLower(model))
+	id := modelname.Parse(model)
+	if id.Family != modelname.Anthropic {
+		return false
+	}
+	m := claudeModels.FindStringSubmatch(id.Base)
 	if m == nil {
 		return false
 	}

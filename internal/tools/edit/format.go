@@ -37,7 +37,7 @@ var familyFormats = []struct {
 
 // FormatFor picks the format for a model family or model name.
 func FormatFor(family string) Format {
-	f := modelname.Base(family)
+	f := modelname.Parse(family).Base
 	for _, e := range familyFormats {
 		if strings.HasPrefix(f, e.prefix) {
 			return e.format

@@ -39,7 +39,7 @@ var modelPrompts = []modelPrompt{{instructions: sharedInstructions}}
 // wire family: different model makers can share the same protocol. It is used
 // only when freezing a prefix; resumed sessions keep the text in their log.
 func promptFor(model string) string {
-	model = modelname.Base(model)
+	model = modelname.Parse(model).Base
 	text, longest := systemPrompt, -1
 	for _, p := range modelPrompts {
 		if len(p.prefix) > longest && strings.HasPrefix(model, p.prefix) {

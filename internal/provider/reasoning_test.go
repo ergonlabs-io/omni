@@ -25,3 +25,19 @@ func TestAdaptiveThinkingModels(t *testing.T) {
 		}
 	}
 }
+
+func TestReasoningModels(t *testing.T) {
+	for model, want := range map[string]bool{
+		"o3": true, "o4-mini": true, "gpt-5": true, "gpt-5.5": true, "gpt-6.1-sol": true, "codex-mini-latest": true,
+		"gpt-5-2025-08-07": true, "gpt-5.1-chat-latest": false, "gpt-4.1": false, "gpt-4o": false,
+		// A gateway's name for an OpenAI model reasons as the model does.
+		"openai/gpt-5.5": true, "openai/o3": true, "OpenAI/GPT-6.1-sol": true, "router/openai/gpt-5": true,
+		"openai/gpt-5-chat": false, "openai/gpt-4o": false,
+		// Not OpenAI's.
+		"claude-opus-5-5": false, "anthropic/claude-opus-4.6": false, "qwen/qwen3-coder": false, "": false,
+	} {
+		if got := Reasons(model); got != want {
+			t.Errorf("%s: %v, want %v", model, got, want)
+		}
+	}
+}

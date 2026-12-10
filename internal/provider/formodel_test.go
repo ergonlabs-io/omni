@@ -14,6 +14,13 @@ func TestFamilyOf(t *testing.T) {
 		"codex-mini":      FamilyOpenAI,
 		"qwen2.5-coder":   "",
 		"":                "",
+		// Vertex takes the first party's name with an @date.
+		"claude-haiku-4-5@20251001": FamilyAnthropic,
+		// A gateway's name, or Bedrock's, isn't one the maker's own API takes.
+		"anthropic/claude-opus-4.6":                 "",
+		"openai/gpt-5.5":                            "",
+		"us.anthropic.claude-opus-5-5-v1:0":         "",
+		"anthropic.claude-sonnet-4-5-20250929-v1:0": "",
 	} {
 		got, ok := FamilyOf(model)
 		if got != want || ok != (want != "") {
