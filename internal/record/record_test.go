@@ -992,3 +992,34 @@ func TestCacheCausesMatchRebuiltRows(t *testing.T) {
 		t.Fatalf("capacity=%+v row=%+v", ev, rows[3])
 	}
 }
+
+// The summary is replaced whole, so a reader that opened it before a rewrite still
+// reads the old one in full and never a truncated file.
+func TestTheSummaryIsReplacedNotRewrittenInPlace(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ledger.SummaryFile)
+	if err := writeJSONFile(path, map[string]any{"format": 1, "agent": "first"}); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if err := writeJSONFile(path, map[string]any{"format": 1, "agent": "second"}); err != nil {
+		t.Fatal(err)
+	}
+	old, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(old), `"first"`) {
+		t.Fatalf("a reader that opened the summary first read %q: it was rewritten in place", old)
+	}
+	now, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(now), `"second"`) {
+		t.Fatalf("summary now: %q, %v", now, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".*")); len(left) != 0 {
+		t.Fatalf("left behind: %v", left)
+	}
+}

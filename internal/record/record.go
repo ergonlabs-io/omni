@@ -821,7 +821,23 @@ func writeJSONFile(path string, v any) error {
 		return err
 	}
 	b = append(b, '\n')
-	return os.WriteFile(path, b, 0o600)
+	// Through a temporary file and a rename, so a reader never sees the summary
+	// half written: an unreadable summary then means a damaged one, not one being
+	// rewritten. A folder that takes no new file still has its summary rewritten
+	// in place, as recording never stops for the disk.
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return os.WriteFile(path, b, 0o600)
+	}
+	defer os.Remove(tmp.Name()) // gone after the rename; left only by a failure
+	if _, err := tmp.Write(b); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 func warnf(format string, args ...any) {

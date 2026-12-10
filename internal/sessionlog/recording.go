@@ -23,8 +23,11 @@ const RecordingFile = "recording.json"
 const RecordingFormat = 1
 
 // CheckRecording refuses a recording a newer omni wrote. One with no recording.json,
-// or one from before the format was named, is this format. A summary that doesn't
-// parse is left to the reader, which has always taken what it can from a recording.
+// or one from before the format was named, is this format. So is a summary that
+// isn't JSON at all: omni writes it whole, through a rename, so that is a damaged
+// file, and the reader has always taken what it can from a recording. A summary that
+// is JSON but names its format as anything other than a whole number is a format
+// this omni doesn't know, and is refused.
 func CheckRecording(dir string) error {
 	data, err := os.ReadFile(filepath.Join(dir, RecordingFile))
 	if errors.Is(err, os.ErrNotExist) {
@@ -33,14 +36,21 @@ func CheckRecording(dir string) error {
 	if err != nil {
 		return err
 	}
-	var head struct {
-		Format int `json:"format"`
-	}
+	var head map[string]json.RawMessage
 	if json.Unmarshal(data, &head) != nil {
 		return nil
 	}
-	if head.Format > RecordingFormat {
-		return &NewerFormatError{What: fmt.Sprintf("the recording in %s", dir), Format: head.Format, Reads: RecordingFormat}
+	raw, named := head["format"]
+	if !named || string(raw) == "null" {
+		return nil
+	}
+	var format int
+	if json.Unmarshal(raw, &format) != nil || format < 0 {
+		return fmt.Errorf("the recording in %s names a format this omni can't read (%s): update omni to read it: %w",
+			dir, raw, ErrNewerFormat)
+	}
+	if format > RecordingFormat {
+		return &NewerFormatError{What: fmt.Sprintf("the recording in %s", dir), Format: format, Reads: RecordingFormat}
 	}
 	return nil
 }

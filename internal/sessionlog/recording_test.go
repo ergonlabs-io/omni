@@ -13,11 +13,14 @@ func TestARecordingFromANewerOmniIsRefused(t *testing.T) {
 		summary string
 		newer   bool
 	}{
-		"none":         {"", false},
-		"unnamed":      {`{"agent":"claude","exchanges":1}`, false},
-		"this format":  {`{"format":1,"agent":"claude"}`, false},
-		"unreadable":   {`{"format":`, false},
-		"newer format": {`{"format":2,"agent":"claude","later":{}}`, true},
+		"none":                 {"", false},
+		"unnamed":              {`{"agent":"claude","exchanges":1}`, false},
+		"this format":          {`{"format":1,"agent":"claude"}`, false},
+		"unreadable":           {`{"format":`, false},
+		"newer format":         {`{"format":2,"agent":"claude","later":{}}`, true},
+		"format as a string":   {`{"format":"2","agent":"claude"}`, true},
+		"format as a fraction": {`{"format":2.5}`, true},
+		"format as an object":  {`{"format":{"major":2}}`, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -33,7 +36,7 @@ func TestARecordingFromANewerOmniIsRefused(t *testing.T) {
 				}
 				return
 			}
-			if !errors.Is(err, ErrNewerFormat) || !strings.Contains(err.Error(), "format 2") || !strings.Contains(err.Error(), "update omni") {
+			if !errors.Is(err, ErrNewerFormat) || !strings.Contains(err.Error(), "format") || !strings.Contains(err.Error(), "2") || !strings.Contains(err.Error(), "update omni") {
 				t.Fatalf("CheckRecording: %v", err)
 			}
 		})
