@@ -264,6 +264,25 @@ function numberFormat(h, sheetName, range, pattern) {
   return r.receipts[0].changedCells.length;
 }
 
+// addSheet adds an empty sheet: after the sheet named after, first, or last. The
+// package's documented edits have no step for it, so it goes through the handle's
+// raw op list, the one it keeps for structural changes. That op takes a name it has
+// already (in any case) or one Excel can't keep as an error with no code, so the
+// name is checked here first: omni's side checked its form, and this checks it
+// against the workbook's sheets. Sheet-scoped names and print areas follow their
+// sheets. A workbook whose structure is protected never gets here: the worker
+// refuses it, as the package doesn't.
+function addSheet(h, name, after, first) {
+  const sheets = sheetsOf(h);
+  const fold = (s) => s.normalize('NFC').toLocaleUpperCase('en-US');
+  if (sheets.some((s) => fold(s.name) === fold(name))) fail('SHEET_EXISTS');
+  const index = first ? 0 : after ? sheetNamed(h, after).index + 1 : sheets.length;
+  let r;
+  try { r = h.applyOps([{ type: 'addSheet', index, name }]); } catch { fail('INVALID_SHEET_NAME'); }
+  if (!r?.applied || !sheetsOf(h).some((s) => s.name === name)) fail(r?.failure?.code ?? 'INVALID_SHEET_NAME');
+  return 1;
+}
+
 // recalculate: one formula per sheet changed and put back makes the sheet write
 // every formula's value; the formula comes back whole, as the raw read gives it.
 function recalculate(h) {
@@ -373,6 +392,7 @@ async function xlsx(req, bytes) {
             const r = write(h, e.sheet, e.range, e.formulas ?? e.values, e.formulas ? 'formulas' : 'values');
             res.applied.push({ op: e.op, changes: r.applied ? 1 : 0 });
           } else if (e.op === 'set_number_format') res.applied.push({ op: e.op, changes: numberFormat(h, e.sheet, e.range, e.numberFormat) });
+          else if (e.op === 'add_sheet') res.applied.push({ op: e.op, changes: addSheet(h, e.sheet, e.after, e.first) });
           else fail('UNSUPPORTED');
         }
         await writeFile(`${req.out}/document.xlsx`, h.save());

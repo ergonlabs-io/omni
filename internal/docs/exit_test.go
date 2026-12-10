@@ -90,6 +90,36 @@ func TestAFormatEditIsCheckedFirst(t *testing.T) {
 	}
 }
 
+// An added sheet's name is one Excel can keep; anything else is refused as usage,
+// before the workbook is opened.
+func TestAnAddSheetEditIsCheckedFirst(t *testing.T) {
+	sr := newServiceRig(t)
+	put(t, sr.r.project, "model.xlsx", []byte("not opened: the edits are checked first"))
+	put(t, sr.r.project, "deck.pptx", []byte("not opened: the edits are checked first"))
+	for edit, want := range map[string]string{
+		`{"op":"add-sheet","name":"A","at":"Sheet1!A1"}`:              `add-sheet doesn't take "at"`,
+		`{"op":"add-sheet","after":"Sheet1"}`:                         `add-sheet adds a sheet to a workbook, and takes "name"`,
+		`{"op":"add-sheet","name":""}`:                                `"name" is the new sheet's name`,
+		`{"op":"add-sheet","name":"` + strings.Repeat("x", 32) + `"}`: "31 characters",
+		`{"op":"add-sheet","name":"Q1/Q2"}`:                           "has a character a sheet's name can't",
+		`{"op":"add-sheet","name":"[x]"}`:                             "has a character a sheet's name can't",
+		`{"op":"add-sheet","name":"'x"}`:                              "apostrophe",
+		`{"op":"add-sheet","name":"a\tb"}`:                            "control characters",
+		`{"op":"add-sheet","name":"history"}`:                         "History",
+	} {
+		reply := call(t, sr.svc, sr.s, docwire.CLIRequest{Verb: "edit", Files: []string{"model.xlsx"},
+			Hash: "sha256:" + strings.Repeat("0", 64), Edits: rawEdits(edit)})
+		if reply.Exit != docwire.ExitUsage || !strings.Contains(reply.Error, want) {
+			t.Errorf("%s: %d %q", edit, reply.Exit, reply.Error)
+		}
+	}
+	reply := call(t, sr.svc, sr.s, docwire.CLIRequest{Verb: "edit", Files: []string{"deck.pptx"},
+		Hash: "sha256:" + strings.Repeat("0", 64), Edits: rawEdits(`{"op":"add-sheet","name":"A"}`)})
+	if reply.Exit != docwire.ExitUsage || !strings.Contains(reply.Error, "add-sheet adds a sheet to a workbook") {
+		t.Errorf("an add-sheet on a deck: %d %q", reply.Exit, reply.Error)
+	}
+}
+
 // Every --json answer is the same envelope, versioned.
 func TestJSONAnswersShareAnEnvelope(t *testing.T) {
 	if err := docwire.DecodeJSON(`{"version":2,"verb":"read","result":{}}`, &struct{}{}); err == nil {

@@ -653,3 +653,50 @@ func TestEditAddsDeletesAndMovesSlides(t *testing.T) {
 		}
 	}
 }
+
+// add-sheet adds a sheet where it is asked for, and the cells of the same call
+// fill it: every other sheet, and what the workbook had, stays. This is what a
+// model wrote a sheet's XML by hand for, or reached for openpyxl.
+func TestEditAddsASheet(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the document engine")
+	}
+	e := editDoc(t, "model.xlsx", richXlsx().zip(t),
+		`{"op":"add-sheet","name":"Summary","after":"Inputs"}`,
+		`{"op":"set","at":"Summary!A1:B1","values":[["Total",null]]}`,
+		`{"op":"set","at":"Summary!B1","formula":"=Inputs!B4*2"}`,
+		`{"op":"format","at":"Summary!B1","number":"#,##0.00"}`)
+	if !strings.Contains(e.reply.Stdout, "  add-sheet at Summary: 1 change\n") {
+		t.Errorf("the reply doesn't name the add-sheet: %s", e.reply.Stdout)
+	}
+	names := regexp.MustCompile(`<sheet [^>]*name="([^"]+)"`).FindAllStringSubmatch(string(e.partsAft["xl/workbook.xml"]), -1)
+	var order []string
+	for _, n := range names {
+		order = append(order, n[1])
+	}
+	if strings.Join(order, ",") != "Inputs,Summary,Notes" {
+		t.Fatalf("sheets %v", order)
+	}
+	// The new sheet holds the cells, with the formula's value saved.
+	var summary []byte
+	for name, data := range e.partsAft {
+		if strings.HasPrefix(name, "xl/worksheets/") && strings.Contains(string(data), "Inputs!B4*2") {
+			summary = data
+		}
+	}
+	if summary == nil {
+		t.Fatal("no sheet holds the formula")
+	}
+	if got := cached(t, summary, "B1"); got != "120" {
+		t.Errorf("Summary!B1 is %s, want 120", got)
+	}
+	everyFormulaCached(t, e.partsAft)
+	// The sheets that were there hold what they did. (With more than one sheet the
+	// engine marks the first as the selected tab, which changes no cell.)
+	data := regexp.MustCompile(`(?s)<sheetData.*</sheetData>`)
+	for _, part := range []string{"xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml"} {
+		if a, b := data.Find(e.partsAft[part]), data.Find(e.partsBefore[part]); a == nil || string(a) != string(b) {
+			t.Errorf("%s changed:\n%s\n%s", part, e.partsBefore[part], e.partsAft[part])
+		}
+	}
+}

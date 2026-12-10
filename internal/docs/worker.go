@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"io"
 	"os"
@@ -173,6 +174,9 @@ func work(stdin io.Reader) (*Result, error) {
 			return nil, err
 		}
 		if j.Request.Edits, err = resolveAnchors(j.Format, parts, j.Request.Edits); err != nil {
+			return nil, err
+		}
+		if err := structureLocked(j.Format, parts, j.Request.Edits); err != nil {
 			return nil, err
 		}
 	}
@@ -352,3 +356,25 @@ func (c *capped) Write(p []byte) (int, error) {
 }
 
 func (c *capped) Bytes() []byte { return c.buf.Bytes() }
+
+// structureLocked refuses to add a sheet to a workbook whose structure is
+// protected, as Excel does. The engine's package would add it anyway.
+func structureLocked(format Format, parts *partReader, edits []Edit) error {
+	if format != Excel || !slices.ContainsFunc(edits, func(e Edit) bool { return e.Op == AddSheet }) {
+		return nil
+	}
+	locked := false
+	err := stream(parts, "xl/workbook.xml", func(_ []string, se xml.StartElement) {
+		if se.Name.Local == "workbookProtection" {
+			v := attr(se, "lockStructure")
+			locked = locked || v == "1" || strings.EqualFold(v, "true")
+		}
+	}, nil, nil)
+	if err != nil {
+		return err
+	}
+	if locked {
+		return &Error{Kind: Invalid, Code: "LOCKED_TARGET", Sentence: "The workbook's structure is protected, so a sheet can't be added. Nothing was changed."}
+	}
+	return nil
+}

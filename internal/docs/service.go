@@ -511,7 +511,7 @@ type (
 // editNames are the worker's edits by the names `omni doc edit` takes them under.
 var editNames = map[EditOp]string{
 	ReplaceText: "replace", InsertParagraph: "insert", AddComment: "comment", SetCells: "set",
-	SetNumberFormat: "format", Recalculate: "recalculate", AddSlide: "add-slide", DeleteSlide: "delete-slide", MoveSlide: "move-slide",
+	SetNumberFormat: "format", AddSheet: "add-sheet", Recalculate: "recalculate", AddSlide: "add-slide", DeleteSlide: "delete-slide", MoveSlide: "move-slide",
 }
 
 // editName is an edit the worker made, as the command names it.
@@ -532,6 +532,7 @@ var editKeys = map[string][]string{
 	"comment":      {"at", "find", "text", "author"},
 	"set":          {"at", "value", "values", "formula", "formulas"},
 	"format":       {"at", "number"},
+	"add-sheet":    {"name", "after"},
 	"recalculate":  {},
 	"add-slide":    {"after", "layout"},
 	"delete-slide": {"at"},
@@ -565,6 +566,7 @@ type cliEdit struct {
 	Formula  string          `json:"formula"`
 	Formulas [][]string      `json:"formulas"`
 	Number   *string         `json:"number"`
+	Name     *string         `json:"name"`
 }
 
 // toEdits turns what the command gave into the worker's edits.
@@ -697,6 +699,17 @@ func toEdits(format Format, raw []json.RawMessage) ([]Edit, bool, error) {
 				return nil, false, bad("%s is %d cells, and format takes at most %d at a time", c.At, rows*cols, maxFormatCells)
 			}
 			e.Op, e.Sheet, e.Range, e.At, e.NumberFormat = SetNumberFormat, sheet, rng, "", *c.Number
+		case "add-sheet":
+			if format != Excel || c.Name == nil {
+				return nil, false, bad(`add-sheet adds a sheet to a workbook, and takes "name", and "after": a sheet, or "start"; with no "after" it goes last`)
+			}
+			if err := sheetName(*c.Name); err != nil {
+				return nil, false, bad("%v", err)
+			}
+			e.Op, e.At, e.Sheet, e.First = AddSheet, "", *c.Name, c.After == "start"
+			if c.After != "start" {
+				e.After = c.After
+			}
 		case "add-slide":
 			if format != PowerPoint || c.After == "" {
 				return nil, false, bad(`add-slide is for a deck, and takes "after": a slide such as s3, or "start"`)
@@ -736,6 +749,28 @@ func toEdits(format Format, raw []json.RawMessage) ([]Edit, bool, error) {
 		out = append(out, e)
 	}
 	return out, recalc, nil
+}
+
+// sheetName checks a new sheet's name as Excel does: 1 to 31 characters, none of
+// : \ / ? * [ ] or a control character, not starting or ending with an apostrophe,
+// and not History, which Excel keeps for itself. Whether a sheet already has it is
+// for the engine, which sees the workbook.
+func sheetName(n string) error {
+	switch {
+	case n == "":
+		return errors.New(`"name" is the new sheet's name`)
+	case !utf8.ValidString(n) || strings.ContainsFunc(n, unicode.IsControl):
+		return errors.New("a sheet's name can't hold control characters")
+	case utf8.RuneCountInString(n) > 31:
+		return fmt.Errorf("%s is longer than a sheet's name can be: 31 characters", quote(n, 40))
+	case strings.ContainsAny(n, `:\/?*[]`):
+		return fmt.Errorf(`%s has a character a sheet's name can't: : \ / ? * [ or ]`, quote(n, 40))
+	case strings.HasPrefix(n, "'") || strings.HasSuffix(n, "'"):
+		return fmt.Errorf("%s starts or ends with an apostrophe, which a sheet's name can't", quote(n, 40))
+	case strings.EqualFold(n, "History"):
+		return errors.New("Excel keeps the sheet name History for itself")
+	}
+	return nil
 }
 
 // maxFormatCells is the most cells one format edit takes: the engine's own limit.
@@ -915,6 +950,8 @@ func (j *editJob) reply() (string, error) {
 		place := edits[i].At
 		if place == "" {
 			switch {
+			case edits[i].Op == AddSheet:
+				place = sheetRef(edits[i].Sheet)
 			case edits[i].Sheet != "":
 				place = sheetRef(edits[i].Sheet) + "!" + edits[i].Range
 			case edits[i].Slide > 0:

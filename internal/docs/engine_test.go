@@ -226,6 +226,43 @@ func TestRealEngine(t *testing.T) {
 		wantCode(t, err, docs.Invalid, "LOCKED_TARGET")
 		_, err = c.Do(ctx, docs.Request{Op: docs.OpEdit, Input: doc, Hash: fileHash(t, doc), Edits: []docs.Edit{{Op: docs.SetNumberFormat, Sheet: "Sheet1", Range: "A1:B50001", NumberFormat: "0.00"}}})
 		wantCode(t, err, docs.Limit, "RANGE_LIMIT")
+
+		// Sheets added last, first and after another, and filled in the same call:
+		// the cells a set names on a new sheet are there, and a formula on it reads
+		// the sheet it came from.
+		res = run(t, docs.Request{Op: docs.OpEdit, Input: edited, Edits: []docs.Edit{
+			{Op: docs.AddSheet, Sheet: "Summary"},
+			{Op: docs.AddSheet, Sheet: "Cover", First: true},
+			{Op: docs.AddSheet, Sheet: "Notes", After: "Sheet1"},
+			{Op: docs.SetCells, Sheet: "Summary", Range: "A1:B1", Values: [][]any{{"Total", nil}}},
+			{Op: docs.SetCells, Sheet: "Summary", Range: "B1", Formulas: [][]string{{"=Sheet1!A3*10"}}},
+		}})
+		if len(res.Applied) != 5 || res.Applied[0].Changes != 1 || res.Applied[1].Changes != 1 || res.Applied[2].Changes != 1 {
+			t.Fatalf("applied %+v", res.Applied)
+		}
+		added := r.write(t, "added.xlsx", mustRead(t, res.Saved))
+		res = run(t, docs.Request{Op: docs.OpRead, Input: added, Sheet: "Summary", Range: "A1:B1"})
+		var order []string
+		for _, sh := range res.Sheets {
+			order = append(order, sh.Name)
+		}
+		if strings.Join(order, ",") != "Cover,Sheet1,Notes,Summary" {
+			t.Errorf("sheets %v", order)
+		}
+		if len(res.Cells) != 2 || res.Cells[0].Text != "Total" || res.Cells[1].Formula == "" || res.Cells[1].Value == nil || res.Cells[1].Value.Value != float64(420) {
+			t.Errorf("Summary!A1:B1 %+v", res.Cells)
+		}
+
+		// A name the workbook has already, in any case, or a sheet to follow that
+		// isn't there, changes nothing; nor does a workbook whose structure is locked.
+		_, err = c.Do(ctx, docs.Request{Op: docs.OpEdit, Input: added, Hash: fileHash(t, added), Edits: []docs.Edit{{Op: docs.AddSheet, Sheet: "SHEET1"}}})
+		wantCode(t, err, docs.Invalid, "SHEET_EXISTS")
+		_, err = c.Do(ctx, docs.Request{Op: docs.OpEdit, Input: added, Hash: fileHash(t, added), Edits: []docs.Edit{{Op: docs.AddSheet, Sheet: "More", After: "Missing"}}})
+		wantCode(t, err, docs.Invalid, "UNKNOWN_SHEET")
+		wb := base("xlsx")
+		structure := r.write(t, "structure.xlsx", wb.set("xl/workbook.xml", []byte(strings.Replace(string(wb.get("xl/workbook.xml")), "<sheets>", `<workbookProtection lockStructure="1"/><sheets>`, 1))).zip(t))
+		_, err = c.Do(ctx, docs.Request{Op: docs.OpEdit, Input: structure, Hash: fileHash(t, structure), Edits: []docs.Edit{{Op: docs.AddSheet, Sheet: "More"}}})
+		wantCode(t, err, docs.Invalid, "LOCKED_TARGET")
 	})
 
 	t.Run("pptx", func(t *testing.T) {

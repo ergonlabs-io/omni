@@ -79,6 +79,8 @@ EDITS
         "values":[[1,2],[3,4]] for a range, "formula":"=B2*2", "formulas":[["=A1"]]
     {"op":"format","at":"Sheet1!B2:B9","number":"#,##0.00"}      a workbook's number format;
         also "0", "0.0%", "yyyy-mm-dd" or "General". Values and other styling stay
+    {"op":"add-sheet","name":"Summary","after":"Sheet1"}         a workbook: an empty sheet;
+        "after":"start" for first, last with no "after". Set its cells in the same call
     {"op":"recalculate"}                                         a workbook: calculate every formula
     {"op":"replace","at":"s3.sp5","find":"old","with":"new"}     a deck: text in one shape, or
         "at":"s3" for whichever shape on the slide holds it
@@ -88,8 +90,8 @@ EDITS
     {"op":"move-slide","at":"s1","after":"s5"}
 
 Every edit names an anchor from the view, and the find must be there exactly once.
-"after" is a paragraph for insert, and a slide or "start" for add-slide and
-move-slide. A key an edit doesn't take is refused, and so is one spelt in another
+"after" is a paragraph for insert, a sheet or "start" for add-sheet, and a slide
+or "start" for add-slide and move-slide. A key an edit doesn't take is refused, and so is one spelt in another
 case: "op" and every key are lower case.
 Edits apply in order, and all or none of them are saved. Anchors and slide numbers
 all mean the view's places, before any edit of the call: after deleting s2, s3 is

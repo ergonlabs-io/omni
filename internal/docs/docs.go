@@ -135,6 +135,9 @@ const (
 	// AddSlide adds an empty slide after slide number To, or first with To 0, in
 	// the layout of the slide it follows, or Layout.
 	AddSlide EditOp = "add_slide"
+	// AddSheet adds an empty sheet named Sheet to a workbook: after the sheet
+	// named After, first with First, or last with neither.
+	AddSheet EditOp = "add_sheet"
 	// Recalculate calculates every formula in a workbook and saves the values.
 	Recalculate EditOp = "recalculate"
 )
@@ -156,6 +159,8 @@ type Edit struct {
 	NumberFormat string `json:"numberFormat,omitempty"`
 	Slide        int    `json:"slide,omitempty"`
 	To           int    `json:"to,omitempty"`
+	// First puts an added sheet before every other.
+	First bool `json:"first,omitempty"`
 	// At is the anchor of a view the edit is scoped to: a paragraph (p12), a
 	// shape (s3.sp5) or slide (s3), or cells (Sheet1!B2:C3). An edit that names
 	// one changes nothing outside it. See resolveAnchors.
@@ -412,6 +417,8 @@ func engineSentence(op Op, code string) *Error {
 		e.Sentence = "That would leave the document empty, so nothing was changed."
 	case code == "PROTECTED_CONTENT" || code == "LOCKED_SHEET" || code == "LOCKED_TARGET":
 		e.Sentence = "That part of the document is protected, so nothing was changed."
+	case code == "SHEET_EXISTS":
+		e.Sentence = "The workbook has a sheet with that name already (names are compared ignoring case), so nothing was changed."
 	case code == "CELL_LIMIT":
 		// A sheet's used range is more cells than the engine will look through.
 		e.Kind = Limit
