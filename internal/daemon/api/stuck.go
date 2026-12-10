@@ -367,13 +367,17 @@ func (c *call) sessionKillWriter(p KillWriterParams) (KillWriterResult, error) {
 // the kernel saying so. The process being gone counts too, because the sweep can
 // have taken the lease the moment it came free, which would otherwise read as the
 // writer surviving.
+//
+// Clearing up is the sweep's own probe: it takes the lease and marks the session
+// ended, as a killed writer couldn't, before the socket goes. Taking the socket away
+// first would leave the sweep nothing to find, and the session idle for good.
 func (c *call) gone(holder event.Holder, id event.SessionID, wait time.Duration) bool {
 	ctx, cancel := context.WithTimeout(c.ctx, wait)
 	defer cancel()
 	for {
 		_, err := c.s.cfg.Sessions.Holder(ctx, id)
 		if errors.Is(err, sessionlog.ErrNoHolder) || !sessionlog.IsRunning(holder) {
-			c.s.hub.forget(id)
+			c.s.hub.mark(id, c.s.hub.probe(c.ctx, id))
 			return true
 		}
 		select {

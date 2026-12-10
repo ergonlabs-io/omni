@@ -615,6 +615,19 @@ func TestADeadWritersSocketIsClearedOnlyWithTheLease(t *testing.T) {
 	}
 }
 
+// stopSweep stops the server's sweep and waits for a pass under way to finish.
+func (h *harness) stopSweep() {
+	h.t.Helper()
+	h.srv.mu.Lock()
+	stop := h.srv.stopSweep
+	h.srv.mu.Unlock()
+	if stop == nil {
+		h.t.Fatal("no sweep to stop")
+	}
+	stop()
+	h.srv.swept.Wait()
+}
+
 func tuneForStuck(s *Server) {
 	s.sweepEvery = 5 * time.Millisecond
 	s.killGrace = 200 * time.Millisecond
@@ -712,6 +725,10 @@ func TestAStoppedWriterIsReportedAndOnlyTheOwnerCanEndIt(t *testing.T) {
 			}
 			refused(t, c, "session.killWriter", KillWriterParams{SessionID: "held", PID: pid + 1}, CodeWriterNotStuck)
 
+			// From here the kill has to end the session itself. A sweep can get to the
+			// socket first, and did on a fast machine, which hid a kill that left the
+			// session idle when it didn't.
+			h.stopSweep()
 			r := rpc[KillWriterResult](t, c, "session.killWriter", KillWriterParams{SessionID: "held", PID: pid})
 			if r.Signal != tc.signal {
 				t.Fatalf("signal %s, want %s", r.Signal, tc.signal)
