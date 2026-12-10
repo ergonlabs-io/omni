@@ -48,13 +48,47 @@ func PlanWrapped(home, path string) WrappedPlan { return planWrapped(home, path,
 func planWrapped(home, path string, orgStatus func() org.Status) WrappedPlan {
 	s := NewProjects(home, nil)
 	s.Org = orgStatus
-	meta, ignored, err := s.PlanSession(event.SessionMeta{}, path)
+	return s.planWrapped(event.SessionMeta{}, path)
+}
+
+// PreviewWrapped is PlanWrapped for a dry run, and makes nothing: a folder with no
+// project yet is planned as the new project a launch would make, which has nothing
+// set.
+func PreviewWrapped(home, path string) WrappedPlan { return previewWrapped(home, path, nil) }
+
+func previewWrapped(home, path string, orgStatus func() org.Status) WrappedPlan {
+	s := NewProjects(home, nil)
+	s.Org = orgStatus
+	p, found, err := s.projects.Resolve(path)
+	if err == nil && found {
+		return s.planWrapped(event.SessionMeta{ProjectID: p.ID}, path)
+	}
+	if err == nil {
+		err = s.projects.CheckNew(path)
+	}
+	if err == nil {
+		_, err = s.orgPolicy() // as PlanSession reads it for a new project too
+	}
 	if err != nil {
-		w := WrappedPlan{Warning: noProject(err, path), BridgeOff: s.bridgeForbidden()}
-		w.BridgeOrg = s.bridgeOrgSet()
-		w.Bridge, w.BridgeDefault = !w.BridgeOff, !w.BridgeOff && !w.BridgeOrg
-		w.Notice("no_project", w.Warning)
-		return w
+		return s.noProjectPlan(err, path)
+	}
+	w := WrappedPlan{BridgeOff: s.bridgeForbidden(), BridgeOrg: s.bridgeOrgSet()}
+	w.Bridge, w.BridgeDefault = s.bridgeOn("")
+	return w
+}
+
+func (s *Projects) noProjectPlan(err error, path string) WrappedPlan {
+	w := WrappedPlan{Warning: noProject(err, path), BridgeOff: s.bridgeForbidden()}
+	w.BridgeOrg = s.bridgeOrgSet()
+	w.Bridge, w.BridgeDefault = !w.BridgeOff, !w.BridgeOff && !w.BridgeOrg
+	w.Notice("no_project", w.Warning)
+	return w
+}
+
+func (s *Projects) planWrapped(in event.SessionMeta, path string) WrappedPlan {
+	meta, ignored, err := s.PlanSession(in, path)
+	if err != nil {
+		return s.noProjectPlan(err, path)
 	}
 	w := WrappedPlan{projectID: meta.ProjectID, folders: meta.Folders, Nudge: s.nudgeOn(meta.ProjectID), BridgeOff: s.bridgeForbidden()}
 	w.Bridge, w.BridgeDefault = s.bridgeOn(meta.ProjectID)

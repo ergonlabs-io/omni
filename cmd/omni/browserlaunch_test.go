@@ -301,3 +301,19 @@ func TestALaunchTheDaemonCantReachIsRefusedNotDowngraded(t *testing.T) {
 		}
 	}
 }
+
+// A dry run says what a launch would do and does none of it: the project a launch in
+// a new folder would make isn't made.
+func TestADryRunMakesNoProject(t *testing.T) {
+	home := socketHome(t)
+	dir, userHome := agentHome(t, home)
+	out, err := runOmni(t, home, t.TempDir(), dir, userHome, "--dry-run", "claude")
+	if err != nil || !strings.Contains(out, "bridge: on, on by default") {
+		t.Fatalf("%v: %s", err, out)
+	}
+	for _, made := range []string{"projects", "projects.lock"} {
+		if _, err := os.Stat(filepath.Join(home, made)); !os.IsNotExist(err) {
+			t.Errorf("the dry run made %s: %v", made, err)
+		}
+	}
+}

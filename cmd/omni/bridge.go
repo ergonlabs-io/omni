@@ -203,7 +203,7 @@ func printBridge(out io.Writer, inv *Invocation, p *profile.Profile, eff *config
 		return
 	}
 	cwd, _ := os.Getwd()
-	plan := daemon.PlanWrapped(home, cwd)
+	plan := daemon.PreviewWrapped(home, cwd) // a dry run makes no project
 	source := bridgeFor(inv, plan, p)
 	browser := browserAsked(inv)
 	_, err = planBridge(home, p, &plan, inv, eff, false)

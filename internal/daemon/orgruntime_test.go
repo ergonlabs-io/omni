@@ -446,3 +446,36 @@ func TestOrgBindsTheDocumentWorker(t *testing.T) {
 		t.Fatalf("the document worker read %v under an org policy that can't be trusted", got)
 	}
 }
+
+// A dry run's plan is the launch's, without making the project a launch would.
+func TestADryRunPlansAsALaunchAndMakesNoProject(t *testing.T) {
+	same := func(t *testing.T, s *Projects, path string) {
+		t.Helper()
+		before, err := s.projects.List()
+		if err != nil {
+			t.Fatal(err)
+		}
+		preview := previewWrapped(s.home, path, s.Org)
+		after, err := s.projects.List()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(after) != len(before) {
+			t.Fatalf("the preview of %s made a project: %d, then %d", path, len(before), len(after))
+		}
+		plan := planWrapped(s.home, path, s.Org)
+		if preview.Bridge != plan.Bridge || preview.BridgeDefault != plan.BridgeDefault || preview.BridgeOff != plan.BridgeOff ||
+			preview.BridgeOrg != plan.BridgeOrg || preview.Nudge != plan.Nudge || (preview.Warning == "") != (plan.Warning == "") {
+			t.Errorf("%s: preview %+v, launch %+v", path, preview, plan)
+		}
+	}
+	s, _, dir := projectWith(t, "", "bridge = false\nnudge = true\n")
+	same(t, s, dir)
+	same(t, s, folder(t)) // no project there yet
+	same(t, s, "/")       // too broad to be one
+	s.Org = orgIs(&org.Policy{Set: map[string]bool{"bridge": true}})
+	same(t, s, dir)
+	same(t, s, folder(t))
+	s.Org = orgUntrusted
+	same(t, s, folder(t))
+}
