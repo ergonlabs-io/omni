@@ -52,6 +52,10 @@ This stops the daemon, removes the launchd agent or systemd unit that
 - Your keychain: API keys and MCP sign-ins you added, under `omni-provider-keys`,
   `omni-mcp-auth` and `omni-skill-identity`. Remove them first with
   `omni key remove <provider>` and `omni mcp logout <server>`.
+- On macOS, the Keychain item `Chromium Safe Storage`: the key omni's Chrome for
+  Testing kept browser cookies under. Other Chromium-based browsers use the same item,
+  so delete it only if you run none of them
+  (`security delete-generic-password -s 'Chromium Safe Storage'`).
 - The `omni` binary, by default `~/.local/bin/omni`.
 
 Run it last: any later omni command that talks to the daemon starts one again.

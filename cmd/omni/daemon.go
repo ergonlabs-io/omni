@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
 )
 
 const daemonHelp = `omni daemon — see, restart, stop or uninstall the daemon
@@ -290,12 +292,12 @@ func (c daemonCommand) uninstall(ctx context.Context, force bool) error {
 	} else {
 		fmt.Fprintln(c.out, "no service was installed for this home")
 	}
-	fmt.Fprint(c.out, leftBehind(c.home, c.exe))
+	fmt.Fprint(c.out, leftBehind(c.home, c.exe, runtime.GOOS))
 	return nil
 }
 
-// leftBehind is what uninstall doesn't delete, and how a person does.
-func leftBehind(home, exe string) string {
+// leftBehind is what uninstall doesn't delete, and how a person does, on goos.
+func leftBehind(home, exe, goos string) string {
 	var b strings.Builder
 	b.WriteString("\nLeft for you to delete, if you want them gone:\n")
 	fmt.Fprintf(&b, "  %s\n      sessions, settings and what omni downloaded: rm -rf %s\n", home, shellWord(home))
@@ -304,6 +306,13 @@ func leftBehind(home, exe string) string {
       and omni-skill-identity. ` + "`omni key remove`" + ` and ` + "`omni mcp logout`" + ` remove
       them; run ` + "`omni daemon stop`" + ` again afterwards.
 `)
+	if goos == "darwin" {
+		// Chrome for Testing makes it the first time omni's browser keeps cookies under
+		// an OS key. Any Chromium build uses the same name, so it may not be omni's alone.
+		fmt.Fprintf(&b, "  the Keychain item %q\n      the key omni's Chrome for Testing kept browser cookies under. Other Chromium-based\n"+
+			"      browsers use the same item: delete it only if you run none, with\n      security delete-generic-password -s %s\n",
+			driver.KeychainItem, shellWord(driver.KeychainItem))
+	}
 	fmt.Fprintf(&b, "  %s\n      the program: rm %s\n", exe, shellWord(exe))
 	b.WriteString("\nAny other omni command starts a daemon again.\n")
 	return b.String()

@@ -302,3 +302,17 @@ func TestAnUpgradeKeepsARunningWrappedSession(t *testing.T) {
 		t.Errorf("%d calls reached the upstream", r.calls.Load())
 	}
 }
+
+// On macOS uninstall names the Keychain item omni's Chrome for Testing kept cookies
+// under, and how to delete it, warning that other Chromium browsers share it.
+func TestUninstallNamesTheBrowsersKeychainItemOnMacOS(t *testing.T) {
+	mac := leftBehind("/h", "/bin/omni", "darwin")
+	for _, want := range []string{`"Chromium Safe Storage"`, "Other Chromium-based", "security delete-generic-password -s 'Chromium Safe Storage'"} {
+		if !strings.Contains(mac, want) {
+			t.Errorf("%q is missing %q", mac, want)
+		}
+	}
+	if linux := leftBehind("/h", "/bin/omni", "linux"); strings.Contains(linux, "Safe Storage") {
+		t.Errorf("Linux has no such item: %q", linux)
+	}
+}
