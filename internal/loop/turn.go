@@ -501,6 +501,11 @@ func (s *Session) settle(ctx context.Context, turn event.TurnID, id event.ItemID
 	body := event.Usage{Scope: ModelCallScope, Models: []event.ModelUsage{model}}
 	if usage.ContextTokens != nil {
 		body.Context = &event.ContextUsage{Used: usage.ContextTokens}
+		// A window [models] gives the model, under whatever name a gateway has for it.
+		// The loop's own default is a guess, which shows as unknown.
+		if w := s.cfg.Limits.ContextWindow; w > 0 {
+			body.Context.Size = &w
+		}
 	}
 	if _, err = s.add(turn, event.UsageItemID(id), body); err != nil {
 		return err
