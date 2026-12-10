@@ -2,7 +2,7 @@
 title: Upgrade and uninstall
 summary: What happens to a running daemon when you upgrade, and how to remove
   omni.
-last_updated: 2026-12-07
+last_updated: 2026-12-10
 related:
   - ../installation/
   - ../../sessions/desktop-app/
@@ -62,9 +62,13 @@ Run it last: any later omni command that talks to the daemon starts one again.
 
 ## The desktop app
 
-The app updates itself: it downloads a new release and installs it when you say yes. It
-restarts an older daemon once nothing is working, and asks first if the command line
-started it.
+Updates are manual for now: quit the app, download the new `.dmg` from
+[omni-desktop's releases](https://github.com/ergonlabs-io/omni-desktop/releases), and drag
+omni to **Applications**, replacing the old one. You only need to quit the app first: the
+daemon keeps your sessions, and the new app restarts its older daemon once nothing is
+working, asking first if the command line started it. A signed build that updates itself
+is coming. See [Install](../../sessions/desktop-app/#install) for the one-time
+**Open Anyway** step.
 
 Moving omni to the Trash doesn't stop its daemon. To remove it, quit the app, run
 `omni daemon stop` (or end the `omni serve` process in Activity Monitor), move omni to the

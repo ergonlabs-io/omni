@@ -1,7 +1,7 @@
 ---
 title: The desktop app
 summary: Install omni's macOS app, start a session and answer what needs you.
-last_updated: 2026-12-07
+last_updated: 2026-12-10
 related:
   - ../native-sessions/
   - ../../getting-started/upgrade-uninstall/
@@ -18,6 +18,20 @@ only**, on Apple silicon and Intel. On Linux, use the command line.
    [omni-desktop's releases](https://github.com/ergonlabs-io/omni-desktop/releases).
 2. Open it and drag omni to **Applications**.
 3. Open omni from Applications, not from the disk image.
+
+The app is not yet signed with an Apple Developer ID or notarized, so the first time you
+open it macOS says it can't check it for malicious software and won't open it. Allow it
+once:
+
+1. Click **Done** in that message.
+2. Open **System Settings > Privacy & Security**, scroll down to Security, and click
+   **Open Anyway** beside the line about omni. The button is there for about an hour
+   after you tried to open the app.
+3. Confirm when macOS asks, with your password or Touch ID.
+
+After that, omni opens like any other app. To check the download first, compare it with
+the `SHA256SUMS` file on the same release page:
+`shasum -a 256 -c SHA256SUMS --ignore-missing`, run in the folder that holds both.
 
 You don't need the command line. The app carries its own omni daemon, and installs the
 document engine and the browser driver itself.
@@ -46,5 +60,11 @@ app too, and keep their own interface in your terminal.
 
 ## Updates and removal
 
-The app checks its GitHub releases for updates, downloads one, and installs it only when
-you say yes. To remove it, see [Upgrade and uninstall](../../getting-started/upgrade-uninstall/#the-desktop-app).
+Updates are manual for now. The app doesn't check for updates, and makes no update
+request: **omni > Check for Updates…** says updates are off and why. To update, quit the
+app, download the new `.dmg` from
+[omni-desktop's releases](https://github.com/ergonlabs-io/omni-desktop/releases), and drag
+omni to **Applications** again, replacing the old one. Your sessions and settings stay in
+`~/.omni`. A signed build that updates itself is coming.
+
+To remove it, see [Upgrade and uninstall](../../getting-started/upgrade-uninstall/#the-desktop-app).
