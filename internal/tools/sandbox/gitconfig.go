@@ -164,7 +164,7 @@ func undoConfig(before configSnap, folders []string) (note, alert string) {
 				return "", ""
 			}
 			data := gitconfig.Undo(was, now, changes)
-			if err := asOwner(before.path, folders, func() error { return replaceFile(before.path, data, after.mode) }); err != nil {
+			if err := asOwner(before.path, folders, func(dir int, name string) error { return replaceAt(dir, name, data, after.mode) }); err != nil {
 				return fmt.Sprintf("%s in %s makes git run a program or read a file outside the sandbox, and putting it back failed: %v. The person has been told", names(changes), before.path, err),
 					fmt.Sprintf("A command set %s in %s, which makes git run a program or read a file, and omni couldn't put it back: %v. Remove it with git config --unset before running git there", names(changes), before.path, err)
 			}
@@ -176,11 +176,11 @@ func undoConfig(before configSnap, folders []string) (note, alert string) {
 		return fmt.Sprintf("%s changed and can't be checked for settings that make git run something, and what it was before is unknown, so it was left as it is. The person has been told", before.path),
 			fmt.Sprintf("A command changed %s so that omni can't check it for git settings that run a program, and what it was before is unknown, so it was left as it is. Look at it before running git there", before.path)
 	}
-	err := asOwner(before.path, folders, func() error {
+	err := asOwner(before.path, folders, func(dir int, name string) error {
 		if before.exists {
-			return replaceFile(before.path, before.data, before.mode)
+			return replaceAt(dir, name, before.data, before.mode)
 		}
-		return removeMade(before.path)
+		return removeMade(dir, name, before.path)
 	})
 	if err != nil {
 		return fmt.Sprintf("%s changed in a way that can't be checked for settings that make git run something, and putting it back failed: %v. The person has been told", before.path, err),
@@ -199,28 +199,4 @@ func names(changes []gitconfig.Change) string {
 		out = append(out, name)
 	}
 	return strings.Join(out, ", ")
-}
-
-// replaceFile writes a file by renaming a new one over it, so that a link a
-// command put at path is replaced and not followed.
-func replaceFile(path string, data []byte, mode fs.FileMode) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".omni-config-")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	_, err = f.Write(data)
-	if err == nil {
-		err = f.Chmod(mode)
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp, path)
-	}
-	if err != nil {
-		os.Remove(tmp)
-	}
-	return err
 }

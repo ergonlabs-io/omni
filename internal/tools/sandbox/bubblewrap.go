@@ -484,7 +484,7 @@ func sweep(paths, folders []string) (notes, stuck []string) {
 		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			continue
 		}
-		err := asOwner(path, folders, func() error { return removeMade(path) })
+		err := asOwner(path, folders, func(dir int, name string) error { return removeMade(dir, name, path) })
 		if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
 			notes = append(notes, fmt.Sprintf("the command made %s, which git or a hook manager would obey later, outside the sandbox, and removing it failed: %v. The person has been told", path, err))
 			stuck = append(stuck, fmt.Sprintf("A command made %s, which git or a hook manager would obey the next time you run git there, and omni couldn't remove it: %v. Remove it yourself before running git in that folder", path, err))
