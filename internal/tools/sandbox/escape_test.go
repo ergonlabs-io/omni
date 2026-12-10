@@ -1237,7 +1237,7 @@ func TestABackgroundTaskStaysConfinedAndReachable(t *testing.T) {
 		echo x > %s/from-a-task || echo refused
 		sleep 300 & echo $! > child
 		echo ready
-		while :; do if read -t 0.05 part; then echo "got $line$part"; line=; else line=$line$part; fi; done`, b.outside)
+		while :; do if read -t 1 part; then echo "got $line$part"; line=; else line=$line$part; fi; done`, b.outside)
 	out := taskCall(t, bt, env, "c1", map[string]any{"command": script, "background": true})
 	id := event.TaskID(out["taskId"].(string))
 	if text := waitOutput(t, bt, id, "ready\n"); !strings.Contains(text, "refused") {

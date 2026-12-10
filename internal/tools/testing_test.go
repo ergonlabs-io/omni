@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,7 +39,37 @@ func TestMain(m *testing.M) {
 		time.Sleep(time.Minute) // sleep: helper process outlives the test until killed
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	os.Exit(runWithStockBash(m))
+}
+
+// runWithStockBash runs the tests with the bash a Mac comes with first on PATH, as
+// on a Mac without Homebrew's and on GitHub's macOS runners: bash 3.2, which has no
+// $BASHPID and no fractional read -t. A Mac with a newer bash would otherwise pass
+// tests that can't pass there.
+func runWithStockBash(m *testing.M) int {
+	const stock = "/bin/bash"
+	if runtime.GOOS != "darwin" {
+		return m.Run()
+	}
+	if _, err := os.Stat(stock); err != nil {
+		fmt.Fprintln(os.Stderr, "tools tests: a Mac without", stock+":", err)
+		return 1
+	}
+	dir, err := os.MkdirTemp("", "stock-bash")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "tools tests:", err)
+		return 1
+	}
+	defer os.RemoveAll(dir)
+	if err := os.Symlink(stock, filepath.Join(dir, "bash")); err != nil {
+		fmt.Fprintln(os.Stderr, "tools tests:", err)
+		return 1
+	}
+	if err := os.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
+		fmt.Fprintln(os.Stderr, "tools tests:", err)
+		return 1
+	}
+	return m.Run()
 }
 
 // recordingSink keeps what tools report.

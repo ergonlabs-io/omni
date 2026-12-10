@@ -307,7 +307,7 @@ func TestBashCancelEscalatesToKill(t *testing.T) {
 	defer cancel()
 
 	finished := make(chan struct{})
-	input := bashInput{Command: `trap '' TERM; (trap '' TERM; echo $BASHPID > child; sleep 300) & echo $$ > shell; wait`}
+	input := bashInput{Command: `trap '' TERM; (trap '' TERM; exec sh -c 'echo $$ > child; exec sleep 300') & echo $$ > shell; wait`}
 	go func() {
 		defer close(finished)
 		_, _ = b.Run(ctx, newCall(t, "bash", input), env)
@@ -349,7 +349,7 @@ func TestBashStopsWhatACommandLeavesBehind(t *testing.T) {
 		command string
 	}{
 		{"plain", "sleep 300 & echo $! > child"},
-		{"ignores SIGTERM", "(trap '' TERM; echo $BASHPID > child; exec sleep 300) & until [ -s child ]; do sleep 0.01; done"},
+		{"ignores SIGTERM", "(trap '' TERM; exec sh -c 'echo $$ > child; exec sleep 300') & until [ -s child ]; do sleep 0.01; done"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -634,7 +634,7 @@ func TestProcessesShutdownKillsBackgroundCommands(t *testing.T) {
 	procs := &Processes{Grace: 200 * time.Millisecond}
 	b := &Bash{Processes: procs}
 
-	out, _ := runBash(t, b, env, bashInput{Command: "echo $$ > shell; (echo $BASHPID > child; sleep 300) & wait", TimeoutMs: 100})
+	out, _ := runBash(t, b, env, bashInput{Command: "echo $$ > shell; sh -c 'echo $$ > child; exec sleep 300' & wait", TimeoutMs: 100})
 	if out.TaskID == "" {
 		t.Fatalf("not moved: %+v", out)
 	}
