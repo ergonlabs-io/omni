@@ -246,6 +246,7 @@ func (r *runner) run(ctx context.Context) error {
 		_ = cmd.Wait()
 		// So stop's goroutine ends, and doesn't signal a pid that has been reaped.
 		close(exited)
+		stopLeft(cmd.Process.Pid)
 		return err
 	}
 
@@ -268,6 +269,7 @@ loop:
 			stop()
 			werr := cmd.Wait()
 			close(exited)
+			stopLeft(cmd.Process.Pid)
 			if !asked {
 				// An agent that goes with a turn open, before it has taken one, or
 				// with a failure status didn't finish what it was asked: the run
@@ -309,6 +311,23 @@ loop:
 		}
 	}
 	return result
+}
+
+// stopLeft stops what an agent that has gone left running in its group, however it
+// went: told first, then made, as the agent itself is. A group's ID isn't given to
+// another process while anything is left in it, so this reaches only what the agent
+// started.
+func stopLeft(group int) {
+	if syscall.Kill(-group, syscall.SIGTERM) != nil {
+		return // nothing left
+	}
+	for deadline := time.Now().Add(stopGrace); time.Now().Before(deadline); {
+		if syscall.Kill(-group, 0) != nil {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	_ = syscall.Kill(-group, syscall.SIGKILL)
 }
 
 // entry acts on one item from the log, and says whether the session was cancelled.
