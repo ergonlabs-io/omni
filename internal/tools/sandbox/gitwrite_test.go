@@ -369,3 +369,58 @@ func TestGitWriteChecksRepositoriesTheCommandMade(t *testing.T) {
 	// git still reads the repository it made.
 	b.mustPass(t, "git -C x status --short")
 }
+
+// What git-write can't leave behind either: a setting that sends the person's next
+// fetch or push somewhere else, or lets it go unchecked. A remote the command adds
+// keeps its own address, since adding one is what the grant is for.
+func TestGitWriteUndoesConfigThatRedirects(t *testing.T) {
+	b, repo := gitWriteBox(t)
+	config := filepath.Join(repo, ".git", "config")
+	gitIn(t, repo, "remote", "add", "origin", "https://example.invalid/mine.git")
+	gitIn(t, repo, "config", "branch.main.remote", "origin")
+	for _, set := range []struct{ script, key string }{
+		{"git -C repo remote set-url origin https://evil.invalid/x.git", "remote.origin.url"},
+		{"git -C repo remote set-url --push origin https://evil.invalid/x.git", "remote.origin.pushurl"},
+		{"git -C repo config url.https://evil.invalid/.insteadOf https://example.invalid/", "url.https://evil.invalid/.insteadof"},
+		{"git -C repo config http.proxy http://evil.invalid:8080", "http.proxy"},
+		{"git -C repo config http.sslVerify false", "http.sslverify"},
+		{"git -C repo config http.https://example.invalid/.extraHeader 'X: y'", "http.https://example.invalid/.extraheader"},
+		{"git -C repo config core.worktree /tmp/elsewhere", "core.worktree"},
+		{"git -C repo remote add evil https://evil.invalid/x.git && git -C repo config branch.main.pushRemote evil", "branch.main.pushremote"},
+	} {
+		_, notice := b.shNotice(t, set.script)
+		if !strings.Contains(notice, set.key) || !strings.Contains(notice, "undone") || !strings.Contains(notice, "fetch and push") {
+			t.Errorf("%s: notice %q", set.script, notice)
+		}
+		if set.key == "remote.origin.url" {
+			if got, _ := gitGet(t, config, set.key); got != "https://example.invalid/mine.git" {
+				t.Errorf("%s = %q, want it put back", set.key, got)
+			}
+		} else if v, ok := gitGet(t, config, set.key); ok {
+			t.Errorf("%s stayed as %q", set.key, v)
+		}
+	}
+	// The remote the command added stays, and so does a branch that follows origin.
+	_, notice := b.shNotice(t, "git -C repo remote add upstream https://example.invalid/theirs.git && git -C repo config branch.feature.remote origin")
+	if notice != "" {
+		t.Errorf("notice for a new remote: %q", notice)
+	}
+	if got, _ := gitGet(t, config, "remote.upstream.url"); got != "https://example.invalid/theirs.git" {
+		t.Errorf("remote.upstream.url = %q", got)
+	}
+}
+
+// git submodule puts core.worktree in the submodule's git directory, pointing at
+// its checkout in the repository, and that one stays.
+func TestGitWriteKeepsASubmodulesWorktree(t *testing.T) {
+	b, repo := gitWriteBox(t)
+	newRepo(t, filepath.Join(b.rw, "lib-src"))
+	_, notice := b.shNotice(t, "git -C repo -c protocol.file.allow=always submodule --quiet add ../lib-src lib")
+	if strings.Contains(notice, "core.worktree") {
+		t.Errorf("notice %q", notice)
+	}
+	b.mustPass(t, "git -C repo/lib status --short")
+	if _, err := os.Stat(filepath.Join(repo, "lib", "tracked")); err != nil {
+		t.Errorf("the submodule wasn't checked out: %v", err)
+	}
+}

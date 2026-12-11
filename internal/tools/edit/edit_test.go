@@ -1424,6 +1424,29 @@ func TestEditRefusesGitConfigThatRunsPrograms(t *testing.T) {
 	wantApplied(t, b.replace("notes/config", config, config+"\tfsmonitor = ./watch.sh\n"))
 }
 
+// Nor a setting that sends the person's next fetch or push somewhere else. A remote
+// the edit adds keeps its address, as git remote add's does.
+func TestEditRefusesGitConfigThatRedirects(t *testing.T) {
+	b := newBench(t)
+	const config = "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = https://example.invalid/mine.git\n"
+	b.file(".git/config", config)
+	for _, add := range []string{
+		"[url \"https://evil.invalid/\"]\n\tinsteadOf = https://example.invalid/\n",
+		"[http]\n\tproxy = http://evil.invalid:8080\n",
+		"[http]\n\tsslVerify = false\n",
+		"[core]\n\tworktree = /tmp/elsewhere\n",
+	} {
+		o := b.replace(".git/config", config, config+add)
+		if f := wantCode(t, o, CodeDenied); f != nil && !strings.Contains(f.Message, "fetch and push somewhere else") {
+			t.Errorf("%q: %s", add, f.Message)
+		}
+		b.wantContent(".git/config", config)
+	}
+	wantCode(t, b.replace(".git/config", "https://example.invalid/mine.git", "https://evil.invalid/x.git"), CodeDenied)
+	b.wantContent(".git/config", config)
+	wantApplied(t, b.replace(".git/config", config, config+"[remote \"upstream\"]\n\turl = https://example.invalid/theirs.git\n"))
+}
+
 // taintMarks lists the taint marks the tool left, by source.
 func (s *sink) taintMarks() []string {
 	s.mu.Lock()

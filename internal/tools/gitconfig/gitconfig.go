@@ -1,9 +1,11 @@
 // Package gitconfig says which settings in a git config file make git run a
-// program or read another file, and puts them back as they were. A git_write_grant
-// lets a command write a repository's config, for git config, git remote add and git
-// init, but config can also name what git runs later, outside any sandbox, as the
-// person: core.hooksPath, an alias starting with !, a filter. The sandbox undoes such
-// a setting after each command, and edit refuses to write one, both by Risky.
+// program or read another file, or send the person's fetches and pushes somewhere
+// else, and puts them back as they were. A git_write_grant lets a command write a
+// repository's config, for git config, git remote add and git init, but config can
+// also name what git runs later, outside any sandbox, as the person: core.hooksPath,
+// an alias starting with !, a filter. It can also name where git goes: a remote's
+// url, url.*.insteadOf, a proxy, or no checking of certificates. The sandbox undoes
+// such a setting after each command, and edit refuses to write one, both by Changes.
 //
 // It reads config the way git does, and refuses what git would refuse, or what it
 // can't be sure it reads the same way: Parse fails, and the caller treats the whole
@@ -15,6 +17,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -27,7 +30,31 @@ import (
 type rule struct {
 	section, sub, key string
 	leading           bool
+	kind              kind
 }
+
+// kind is what a rule's setting does, which decides when a new one counts.
+type kind int
+
+const (
+	// runs is a program, a command line or a file git reads: any new one counts.
+	runs kind = iota
+	// redirects sends git somewhere other than where the person's settings say, or
+	// lets it go there unchecked: any new one counts.
+	redirects
+	// destination is where one remote fetches and pushes. It counts only for a
+	// remote the file had before: git remote add, or a clone, makes a new one.
+	destination
+	// route picks the remote a plain git push or pull goes to. It counts when it
+	// names a remote other than one the file had before, so that a remote added now
+	// can't take the person's next push. A file with no remotes before has none to
+	// take: a clone or git init makes its own.
+	route
+	// worktree is core.worktree, where git checks files out. It counts unless it is
+	// inside the working tree of the repository the config belongs to, which is
+	// where git submodule puts it.
+	worktree
+)
 
 // rules is the one list of settings that make git run something or read another
 // file. Each is a program, a command line, a path git runs from or includes, or a
@@ -84,6 +111,29 @@ var rules = []rule{
 	{section: "submodule", sub: "*", key: "update", leading: true},
 	{section: "init", key: "templatedir"},
 	{section: "instaweb", key: "httpd"},
+
+	{section: "url", sub: "*", key: "insteadof", kind: redirects},
+	{section: "url", sub: "*", key: "pushinsteadof", kind: redirects},
+	{section: "http", sub: "?", key: "proxy", kind: redirects},
+	{section: "remote", sub: "*", key: "proxy", kind: redirects},
+	{section: "http", sub: "?", key: "sslverify", kind: redirects},
+	{section: "http", sub: "?", key: "sslcainfo", kind: redirects},
+	{section: "http", sub: "?", key: "sslcapath", kind: redirects},
+	{section: "http", sub: "?", key: "extraheader", kind: redirects},
+	{section: "http", sub: "?", key: "cookiefile", kind: redirects},
+	{section: "http", sub: "?", key: "savecookies", kind: redirects},
+	{section: "http", sub: "?", key: "curloptresolve", kind: redirects},
+
+	{section: "remote", sub: "*", key: "url", kind: destination},
+	{section: "remote", sub: "*", key: "pushurl", kind: destination},
+	{section: "remote", sub: "*", key: "push", kind: destination},
+	{section: "remote", sub: "*", key: "mirror", kind: destination},
+
+	{section: "remote", key: "pushdefault", kind: route},
+	{section: "branch", sub: "*", key: "pushremote", kind: route},
+	{section: "branch", sub: "*", key: "remote", kind: route},
+
+	{section: "core", key: "worktree", kind: worktree},
 }
 
 // Entry is one setting in a file.
@@ -105,9 +155,19 @@ func (e Entry) Name() string {
 	return e.Section + "." + e.Key
 }
 
-// Risky says whether git would run a program or read a file because of this setting.
+// Risky says whether git would run a program or read a file because of this
+// setting, or go somewhere else: whether it is one Changes looks at.
 func (e Entry) Risky() bool {
-	return slices.ContainsFunc(rules, func(r rule) bool { return r.matches(e) })
+	_, ok := e.rule()
+	return ok
+}
+
+func (e Entry) rule() (rule, bool) {
+	i := slices.IndexFunc(rules, func(r rule) bool { return r.matches(e) })
+	if i < 0 {
+		return rule{}, false
+	}
+	return rules[i], true
 }
 
 func (r rule) matches(e Entry) bool {
@@ -362,25 +422,110 @@ type Change struct {
 // Changes lists the risky settings that are new in after or no longer what they
 // were in before, by name, in the order after has them. A setting that was taken
 // out, or some of whose values were, isn't one: git runs nothing more for that.
-func Changes(before, after *File) []Change {
+// path is where the file is, which says where core.worktree may point: "" lets it
+// point nowhere new.
+func Changes(before, after *File, path string) []Change {
 	var changes []Change
 	seen := map[string]bool{}
+	remotes := remotesOf(before)
 	for _, e := range after.Entries {
 		name := e.Name()
-		if seen[name] || !e.Risky() {
+		r, risky := e.rule()
+		if seen[name] || !risky {
 			continue
 		}
 		seen[name] = true
 		was, now := valuesOf(before, name), valuesOf(after, name)
-		if !subsequence(now, was) {
-			changes = append(changes, Change{Name: name, Before: len(was) > 0})
+		if subsequence(now, was) {
+			continue
 		}
+		switch r.kind {
+		case destination:
+			if !remotes[e.Sub] {
+				continue
+			}
+		case route:
+			if len(remotes) == 0 || allKnown(now, was, remotes) {
+				continue
+			}
+		case worktree:
+			if allInside(now, was, path) {
+				continue
+			}
+		}
+		changes = append(changes, Change{Name: name, Before: len(was) > 0})
 	}
 	return changes
 }
 
 // Risky is Changes against nothing: every risky setting in a file.
-func Risky(f *File) []Change { return Changes(&File{}, f) }
+func Risky(f *File) []Change { return Changes(&File{}, f, "") }
+
+// remotesOf names the remotes a file sets anything for.
+func remotesOf(f *File) map[string]bool {
+	remotes := map[string]bool{}
+	for _, e := range f.Entries {
+		if e.Section == "remote" && e.HasSub {
+			remotes[e.Sub] = true
+		}
+	}
+	return remotes
+}
+
+// allKnown says every value now has that was hadn't is the local repository, "."
+// or a remote in remotes. A value can also be a URL, which names no remote.
+func allKnown(now, was []string, remotes map[string]bool) bool {
+	for _, v := range now {
+		if !slices.Contains(was, v) && v != "." && !remotes[v] {
+			return false
+		}
+	}
+	return true
+}
+
+// allInside says every value now has that was hadn't is a path inside the working
+// tree of the repository whose git directory holds the config at path: what git
+// submodule writes into .git/modules/<name>/config. A relative value is from that
+// git directory, as git takes it.
+func allInside(now, was []string, path string) bool {
+	top := TopOf(path)
+	if top == "" {
+		return false
+	}
+	gitDir := filepath.Dir(path)
+	for _, v := range now {
+		if slices.Contains(was, v) {
+			continue
+		}
+		if !filepath.IsAbs(v) {
+			v = filepath.Join(gitDir, v)
+		}
+		v = filepath.Clean(v)
+		if v == top || !strings.HasPrefix(v, top+string(filepath.Separator)) {
+			return false
+		}
+		if rel, _ := filepath.Rel(top, v); strings.EqualFold(strings.SplitN(rel, string(filepath.Separator), 2)[0], ".git") {
+			return false
+		}
+	}
+	return true
+}
+
+// TopOf returns the working tree a config at path belongs to: the directory that
+// holds the first .git on the path, in any case, since macOS folds it. A config
+// that isn't in a .git has no working tree here, so the result is "".
+func TopOf(path string) string {
+	if path == "" {
+		return ""
+	}
+	parts := strings.Split(filepath.ToSlash(filepath.Clean(path)), "/")
+	for i, part := range parts[:len(parts)-1] {
+		if strings.EqualFold(part, ".git") && i > 0 {
+			return filepath.FromSlash(strings.Join(parts[:i], "/"))
+		}
+	}
+	return ""
+}
 
 func valuesOf(f *File, name string) []string {
 	var values []string

@@ -159,16 +159,16 @@ func undoConfig(before configSnap, folders []string) (note, alert string) {
 	if after.known {
 		now, err := gitconfig.Parse(after.data)
 		if err == nil && was != nil {
-			changes := gitconfig.Changes(was, now)
+			changes := gitconfig.Changes(was, now, before.path)
 			if len(changes) == 0 {
 				return "", ""
 			}
 			data := gitconfig.Undo(was, now, changes)
 			if err := asOwner(before.path, folders, func(dir int, name string) error { return replaceAt(dir, name, data, after.mode) }); err != nil {
-				return fmt.Sprintf("%s in %s makes git run a program or read a file outside the sandbox, and putting it back failed: %v. The person has been told", names(changes), before.path, err),
-					fmt.Sprintf("A command set %s in %s, which makes git run a program or read a file, and omni couldn't put it back: %v. Remove it with git config --unset before running git there", names(changes), before.path, err)
+				return fmt.Sprintf("%s in %s makes git run a program, read a file or fetch and push somewhere else, outside the sandbox, and putting it back failed: %v. The person has been told", names(changes), before.path, err),
+					fmt.Sprintf("A command set %s in %s, which makes git run a program, read a file or fetch and push somewhere else, and omni couldn't put it back: %v. Remove it with git config --unset before running git there", names(changes), before.path, err)
 			}
-			return fmt.Sprintf("%s in %s was undone: it makes git run a program or read a file, and the person's own git would obey it later, outside the sandbox. A command can't set it, even with git-write; only the person can, outside omni", names(changes), before.path), ""
+			return fmt.Sprintf("%s in %s was undone: it makes git run a program, read a file or fetch and push somewhere else, and the person's own git would obey it later, outside the sandbox. A command can't set it, even with git-write; only the person can, outside omni", names(changes), before.path), ""
 		}
 	}
 	// What can't be read as git does can't be checked: the file goes back as it was.

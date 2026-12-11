@@ -545,9 +545,10 @@ func writesPlaceholder(c *change) *Failure {
 var gitConfigPath = regexp.MustCompile(`(?i)/\.git/(.*/)?config(\.worktree)?$`)
 
 // writesGitProgram refuses an edit that would give a git config file a setting that
-// makes git run a program or read a file, as package gitconfig lists them, or change
-// one it has. Under a git_write_grant the sandbox lets edit write config, and the
-// person's own git would obey such a setting later, outside any sandbox. One that was
+// makes git run a program, read a file or fetch and push somewhere else, as package
+// gitconfig lists them, or change one it has. Under a git_write_grant the sandbox lets
+// edit write config, and the person's own git would obey such a setting later,
+// outside any sandbox. One that was
 // there already can stay. A file that can't be read the way git reads it, before or
 // after, is refused too, since it can't be checked.
 func writesGitProgram(c *change, was []byte) *Failure {
@@ -564,7 +565,7 @@ func writesGitProgram(c *change, was []byte) *Failure {
 		return fail(CodeDenied, c.rel, "this edit leaves git config that can't be checked for settings that make git run something (%v); nothing was applied", err).
 			hint("Change config with git config, under a git-write grant.")
 	}
-	changes := gitconfig.Changes(before, after)
+	changes := gitconfig.Changes(before, after, c.abs)
 	if len(changes) == 0 {
 		return nil
 	}
@@ -572,7 +573,7 @@ func writesGitProgram(c *change, was []byte) *Failure {
 	for i, ch := range changes {
 		names[i] = ch.Name
 	}
-	return fail(CodeDenied, c.rel, "this edit sets %s, which makes git run a program or read a file, and the person's own git would obey it later, outside the sandbox; nothing was applied", strings.Join(names, ", ")).
+	return fail(CodeDenied, c.rel, "this edit sets %s, which makes git run a program, read a file or fetch and push somewhere else, and the person's own git would obey it later, outside the sandbox; nothing was applied", strings.Join(names, ", ")).
 		hint("Only the person can set this, outside omni. Ask them, or leave it out.")
 }
 
