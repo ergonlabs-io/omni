@@ -70,19 +70,22 @@ type plan struct {
 	gpu       bool     // Metal: the GPU's driver and the shader compiler
 	anchors   []string // must not be renamed or removed
 	unmade    []string // must not come to exist: they lead to a read-only path
-	repoRoots []string // folders to look for repositories in
-	gitDirs   []string // the .git of each repository found there
-	walkFull  bool     // the look for them got through every folder
-	gitKids   []string // the git directories of their worktrees and submodules
-	hooks     []string // the directories core.hooksPath names
-	includes  []string // the files config includes: see includeFiles
-	buses     []string // where the session bus and systemd's socket may be
-	home      string
-	cleanup   func()
-	unplaced  []string // locked, missing, and nothing to mount over: see sweep
-	swept     []string // what sweep had to say, once the command ended
-	held      []string // folders given to write that are too broad to: see project.KeepFromWriting
-	stuck     []string // what sweep couldn't take back, for the person
+	// includeNames are the files config includes as git names them, .. and all:
+	// the system takes them after any link, where includes says they lead.
+	includeNames []string
+	repoRoots    []string // folders to look for repositories in
+	gitDirs      []string // the .git of each repository found there
+	walkFull     bool     // the look for them got through every folder
+	gitKids      []string // the git directories of their worktrees and submodules
+	hooks        []string // the directories core.hooksPath names
+	includes     []string // the files config includes: see includeFiles
+	buses        []string // where the session bus and systemd's socket may be
+	home         string
+	cleanup      func()
+	unplaced     []string // locked, missing, and nothing to mount over: see sweep
+	swept        []string // what sweep had to say, once the command ended
+	held         []string // folders given to write that are too broad to: see project.KeepFromWriting
+	stuck        []string // what sweep couldn't take back, for the person
 }
 
 // plan builds the plan for a command. It runs every time, because grants and
@@ -305,6 +308,48 @@ func (p *plan) holdName(h *nameHolder, name string) error {
 	return nil
 }
 
+// includeToMake says a file config includes isn't there, and a command could make it.
+func (p *plan) includeToMake() bool {
+	return slices.ContainsFunc(p.includes, func(inc string) bool {
+		writable, _ := p.writable(filepath.Dir(inc))
+		return writable && !exists(inc)
+	})
+}
+
+// holdIncludes locks the files config includes, as git names them and where the
+// system takes that, and holds the way there: see holdPath.
+func (p *plan) holdIncludes(includes []string) {
+	p.includeNames = append(p.includeNames, includes...)
+	for _, inc := range includes {
+		p.includes = appendBoth(p.includes, filepath.Clean(inc))
+		if end := p.holdPath(inc); end != "" {
+			p.includes = appendBoth(p.includes, end)
+		}
+	}
+	slices.Sort(p.includes)
+	p.includes = slices.Compact(p.includes)
+}
+
+// holdPath keeps the way to path what it is, as holdName does: every name on the
+// way in a folder the session can write can't be removed, renamed or replaced, and
+// the first that isn't there can't come to be, made or moved there, since the
+// rules go by path and a rename brings what it moves whole. It returns where path
+// ends, or "" for nowhere yet.
+func (p *plan) holdPath(path string) string {
+	steps, end, missing := kernelWalk(path)
+	for _, step := range steps {
+		if writable, _ := p.writable(filepath.Dir(step)); writable {
+			p.anchors = append(p.anchors, step)
+		}
+	}
+	if missing != "" {
+		if writable, _ := p.writable(filepath.Dir(missing)); writable {
+			p.unmade = appendBoth(p.unmade, missing)
+		}
+	}
+	return end
+}
+
 func (p *plan) lockFolder(folder string) {
 	p.addLocks(folderLocks(folder))
 	p.repoRoots = append(p.repoRoots, folder)
@@ -315,8 +360,9 @@ func (p *plan) lockFolder(folder string) {
 
 // lockRepos finds the repositories in the read-write folders and keeps their
 // paths from being renamed. Each backend locks gitDirs and gitKids in its own way.
-// It is the slow part of a plan, so only a command pays for it: CheckWrite has
-// isGitLocked and isHookDir.
+// It is the slow part of a plan, so a command pays for it, and CheckWrite only once
+// its cheap checks, isGitLocked, isHookDir and isInclude, have passed, and then no
+// more than once in includesFresh.
 func (p *plan) lockRepos() {
 	var configs []string
 	p.walkFull = true
@@ -338,7 +384,10 @@ func (p *plan) lockRepos() {
 		configs = append(configs, gitDirsAround(folder)...)
 	}
 	p.hooks = hookDirs(slices.Concat(p.gitDirs, configs), p.home)
-	p.includes = includeFiles(slices.Concat(p.gitDirs, p.gitKids, configs), p.home)
+	p.holdIncludes(includeFiles(slices.Concat(p.gitDirs, p.gitKids, configs), p.home))
+	for _, dir := range p.hooks {
+		p.holdPath(dir)
+	}
 	p.anchorFloor()
 	slices.Sort(p.anchors)
 	p.anchors = slices.Compact(p.anchors)
@@ -495,11 +544,12 @@ func (p *plan) isGitLocked(path string) bool {
 	return isGitLocked(path)
 }
 
-// isInclude says path is a file the config of a repository includes: one around
-// path, or one lockRepos found.
+// isInclude says path is a file the config of a repository around path includes,
+// or one of p.includes, which lockRepos fills.
 func (p *plan) isInclude(path string) bool {
-	includes := slices.Concat(p.includes, includeFiles(gitDirsAround(path), p.home))
-	return slices.ContainsFunc(includes, func(inc string) bool { return sameFile(inc, path) })
+	q := &plan{folders: p.folders}
+	q.holdIncludes(includeFiles(gitDirsAround(path), p.home))
+	return slices.ContainsFunc(slices.Concat(p.includes, q.includes), func(inc string) bool { return sameFile(inc, path) })
 }
 
 // isHookDir reads the config of each repository around path, so it needs no scan
@@ -595,10 +645,20 @@ func (s *Sandbox) CheckWrite(path string) error {
 	if err != nil {
 		return err
 	}
-	// The files config includes can be anywhere in the folders, as a command's
-	// locks find them.
-	p.lockRepos()
-	return p.checkWrite(path)
+	if err := p.checkWrite(path); err != nil {
+		return err
+	}
+	// The files config includes can be anywhere in the folders, as a command's locks
+	// find them: that walk is dear, so it comes last, and is kept a moment for the
+	// next check, as edit makes several for one write.
+	if slices.ContainsFunc(s.includesNow(p), func(inc string) bool { return sameFile(inc, path) }) {
+		return fmt.Errorf("%s is %w", path, ErrProtected)
+	}
+	real, err := project.Canonical(path)
+	if err == nil && real != path && slices.ContainsFunc(s.includesNow(p), func(inc string) bool { return sameFile(inc, real) }) {
+		return fmt.Errorf("%s is %w", path, ErrProtected)
+	}
+	return nil
 }
 
 // Held lists the paths this session can't change or mustn't reach, as of now: the

@@ -225,6 +225,10 @@ type Sandbox struct {
 	ownedDir  bool
 	readRoots []string // beyond the system, which readableSystem covers
 	gitConfig string
+	incMu     sync.Mutex
+	incAt     time.Time
+	incList   []string
+	incKey    string // the folders incList was found in
 	env       config.SandboxEnv
 	buses     []string // see sessionbus.Reach.Paths
 
@@ -406,7 +410,10 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 	// Config a git_write_grant opens can name what git runs later, as the person:
 	// what the command adds of that is undone when it ends. See package gitconfig.
 	var configs *configWatch
-	if p.gitWrite && !s.External() {
+	// Without the grant config is locked, but a file it includes that isn't there
+	// yet can be made where the locks can't stand in for it, as on Linux, and git
+	// outside would obey it until the command ends: so that is watched too.
+	if (p.gitWrite || p.includeToMake()) && !s.External() {
 		configs = p.watchConfigs(s.omniHome)
 	}
 	argv, files, err := s.backend.wrap(s, p, cmd.Argv, cmd.Dir)
@@ -494,6 +501,23 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 		out.Refused = func() bool { return len(p.swept) > 0 }
 	}
 	return out, nil
+}
+
+// includesFresh is how long CheckWrite keeps the files config includes that it
+// found in the folders before it looks again.
+const includesFresh = 2 * time.Second
+
+// includesNow is the files config includes, as lockRepos finds them in p's folders,
+// looked for again once includesFresh has passed. A command makes its own look.
+func (s *Sandbox) includesNow(p *plan) []string {
+	s.incMu.Lock()
+	defer s.incMu.Unlock()
+	key := fmt.Sprint(p.folders, p.home)
+	if s.incList == nil || s.incKey != key || time.Since(s.incAt) > includesFresh {
+		p.lockRepos()
+		s.incList, s.incAt, s.incKey = append([]string{}, p.includes...), time.Now(), key
+	}
+	return s.incList
 }
 
 // gitTick is how often a command in the background under a git_write_grant has

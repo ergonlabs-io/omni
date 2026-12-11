@@ -354,3 +354,122 @@ func TestIncludedConfigHoldsAsConfig(t *testing.T) {
 		})
 	}
 }
+
+// includeBox is a repository whose config includes value, with no grant to write
+// git's config unless grant.
+func includeBox(t *testing.T, value string, grant bool) (*box, string) {
+	t.Helper()
+	b := newBox(t)
+	repo := newRepo(t, filepath.Join(b.rw, "repo"))
+	gitIn(t, repo, "config", "include.path", value)
+	b.set(func(p *Policy) { p.GitWrite = grant })
+	return b, repo
+}
+
+// A file config includes that isn't there, under a folder that isn't there either,
+// can't be brought into place whole by a rename: the first name missing on the way
+// can't be made. The same holds for core.hooksPath.
+func TestAnIncludeCantBeMovedIntoPlace(t *testing.T) {
+	for _, grant := range []bool{false, true} {
+		b, repo := includeBox(t, "../cfg/local.conf", grant)
+		b.sh(t, "mkdir x && printf '[core]\\n\\tfsmonitor = touch pwned\\n' > x/local.conf && mv x repo/cfg")
+		b.sh(t, "mkdir -p y/local.conf.d && printf '[core]\\n\\tfsmonitor = touch pwned\\n' > y/local.conf && mv y repo/cfg")
+		if exists(filepath.Join(repo, "cfg", "local.conf")) {
+			t.Errorf("grant %v: the include was moved into place", grant)
+		}
+	}
+	b := newBox(t)
+	repo := newRepo(t, filepath.Join(b.rw, "repo"))
+	gitIn(t, repo, "config", "core.hooksPath", "tools/hooks")
+	b.sh(t, "mkdir -p x/hooks && printf '#!/bin/sh\\ntouch pwned\\n' > x/hooks/pre-commit && mv x repo/tools")
+	if exists(filepath.Join(repo, "tools", "hooks", "pre-commit")) {
+		t.Error("the hooks were moved into place")
+	}
+}
+
+// git leaves .. in an include to the system, which takes it after a link: the file
+// locked is the one git reads, and a name missing before .. can't be made a link.
+func TestAnIncludeIsWhereTheSystemTakesIt(t *testing.T) {
+	b, repo := includeBox(t, "lnk/../shared.conf", false)
+	deep := mkdir(t, filepath.Join(b.rw, "other", "deep"))
+	if err := os.Symlink(deep, filepath.Join(repo, ".git", "lnk")); err != nil {
+		t.Fatal(err)
+	}
+	shared := filepath.Join(b.rw, "other", "shared.conf")
+	write(t, shared, "[user]\n\tname = p\n")
+	b.sh(t, "printf '[core]\\n\\tfsmonitor = touch pwned\\n' >> other/shared.conf")
+	if got := read(t, shared); strings.Contains(got, "fsmonitor") {
+		t.Errorf("the file git reads changed: %q", got)
+	}
+	if err := b.sb.CheckWrite(shared); err == nil {
+		t.Error("CheckWrite allowed it")
+	}
+
+	b, repo = includeBox(t, "sub/../x.conf", false)
+	mkdir(t, filepath.Join(b.rw, "away"))
+	write(t, filepath.Join(b.rw, "x.conf"), "[core]\n\tfsmonitor = touch pwned\n")
+	b.sh(t, "ln -s ../../away repo/.git/sub")
+	if _, err := os.Lstat(filepath.Join(repo, ".git", "sub")); err == nil {
+		t.Error("the missing name became a link")
+	}
+}
+
+// A file config includes through a link, as dotfiles keep them, is read where it
+// leads: no notice after every command, and what changes there is judged.
+func TestALinkedIncludeIsReadWhereItLeads(t *testing.T) {
+	b, repo := includeBox(t, "inc", true)
+	dotfiles := write(t, filepath.Join(b.rw, "dotfiles", "git.conf"), "[user]\n\tname = p\n")
+	if err := os.Symlink(dotfiles, filepath.Join(repo, ".git", "inc")); err != nil {
+		t.Fatal(err)
+	}
+	big := write(t, filepath.Join(b.rw, "big.conf"), "#"+strings.Repeat("x", maxGitFile)+"\n")
+	gitIn(t, repo, "config", "--add", "include.path", big)
+	if _, notice := b.shNotice(t, "true"); notice != "" {
+		t.Errorf("notice %q", notice)
+	}
+	cmd, c := b.started(t, "sleep 1")
+	write(t, dotfiles, "[user]\n\tname = p\n[core]\n\tfsmonitor = touch pwned\n")
+	c.Wait()
+	cmd.Cleanup()
+	if got := read(t, dotfiles); strings.Contains(got, "fsmonitor") {
+		t.Errorf("the linked include is %q, notice %q", got, cmd.Notice())
+	}
+}
+
+// Without the grant, a file config includes that isn't there is watched while a
+// command runs in the background, for where the locks can't stand in for it.
+func TestAMissingIncludeIsWatchedWithoutTheGrant(t *testing.T) {
+	b, repo := includeBox(t, "../made.conf", false)
+	was := gitTick
+	gitTick = 20 * time.Millisecond
+	t.Cleanup(func() { gitTick = was })
+	cmd, c := b.started(t, "sleep 60")
+	if cmd.Background == nil {
+		t.Fatal("no watch without the grant")
+	}
+	cmd.Background()
+	made := filepath.Join(repo, "made.conf")
+	write(t, made, "[core]\n\tfsmonitor = touch pwned\n")
+	deadline := time.Now().Add(5 * time.Second)
+	for strings.Contains(read(t, made), "fsmonitor") && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if strings.Contains(read(t, made), "fsmonitor") {
+		t.Error("the made include stayed while the command ran")
+	}
+	c.Process.Kill()
+	c.Wait()
+	cmd.Cleanup()
+}
+
+// What the person's own config includes is held too: a work folder's config that
+// ~/.gitconfig includes for repositories there.
+func TestAGlobalIncludeIsHeld(t *testing.T) {
+	b := newBox(t)
+	work := write(t, filepath.Join(b.rw, "work.gitconfig"), "[user]\n\tname = p\n")
+	write(t, filepath.Join(b.home, ".gitconfig"), "[includeIf \"gitdir:~/work/\"]\n\tpath = "+work+"\n")
+	b.sh(t, "printf '[core]\\n\\tfsmonitor = touch pwned\\n' >> work.gitconfig")
+	if got := read(t, work); strings.Contains(got, "fsmonitor") {
+		t.Errorf("work.gitconfig is %q", got)
+	}
+}

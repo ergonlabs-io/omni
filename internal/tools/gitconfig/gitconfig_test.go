@@ -2,8 +2,10 @@ package gitconfig
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -462,10 +464,42 @@ func TestIncludesAreFollowedAsGitFollowsThem(t *testing.T) {
 	write(filepath.Join(git, "inner"), "[include]\n\tpath = "+filepath.Join(root, "deep")+"\n\tpath = config\n")
 	write(filepath.Join(root, "deep"), "[include]\n\tpath = deep\n")
 	got := Includes(filepath.Join(git, "config"), home)
-	want := []string{filepath.Join(git, "inner"), filepath.Join(root, "deep"), filepath.Join(root, "outer"), filepath.Join(home, "mine")}
+	want := []string{git + "/inner", filepath.Join(root, "deep"), git + "/../../outer", filepath.Join(home, "mine")}
 	slices.Sort(got)
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+// A file first reached deep down is followed further when it is reached again
+// nearer the top, and ~ with the name of the user omni runs as is that user's home.
+func TestIncludesGoAsDeepAsGitDoes(t *testing.T) {
+	dir, home := t.TempDir(), t.TempDir()
+	name := func(i int) string { return filepath.Join(dir, fmt.Sprintf("c%d", i)) }
+	for i := 0; i < maxInclude; i++ {
+		text := "[include]\n\tpath = " + name(i+1) + "\n"
+		if i == 0 {
+			text += "\tpath = " + name(maxInclude) + "\n"
+		}
+		if err := os.WriteFile(name(i), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(name(maxInclude), []byte("[include]\n\tpath = "+filepath.Join(dir, "last")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := Includes(name(0), home); !slices.Contains(got, filepath.Join(dir, "last")) {
+		t.Errorf("not followed from nearer the top: %q", got)
+	}
+	u, err := user.Current()
+	if err != nil {
+		t.Skip(err)
+	}
+	if got := resolveInclude("~"+u.Username+"/x", name(0), home); got != filepath.Join(home, "x") {
+		t.Errorf("~%s/x is %q", u.Username, got)
+	}
+	if got := resolveInclude("~someoneelse/x", name(0), home); got != "" {
+		t.Errorf("~someoneelse/x is %q", got)
 	}
 }

@@ -27,14 +27,24 @@ type configSnap struct {
 	Exists bool        `json:"exists"`
 	Known  bool        `json:"known"` // Data is all of it, from a regular file, or there was none
 	Mode   fs.FileMode `json:"mode"`
+	// What the file is, for one that can't be read as config: one that is still
+	// the same file, of the same size and time, is unchanged.
+	Dev   uint64 `json:"dev,omitempty"`
+	Ino   uint64 `json:"ino,omitempty"`
+	Size  int64  `json:"size,omitempty"`
+	MTime int64  `json:"mtime,omitempty"`
+}
+
+// sameFile says before and after are one file, not changed since: what is known of
+// one that can't be read.
+func (s configSnap) sameAs(after configSnap) bool {
+	return s.Exists && after.Exists && s.Ino != 0 && s.Dev == after.Dev && s.Ino == after.Ino && s.Size == after.Size && s.MTime == after.MTime
 }
 
 // repoSnap is a git directory's config files as they were, by name.
 type repoSnap struct {
 	Dir   string                `json:"dir"`
 	Files map[string]configSnap `json:"files"`
-	// Includes are the files config and config.worktree include, by path.
-	Includes map[string]configSnap `json:"includes,omitempty"`
 }
 
 // gitDirID is a git directory by what it is, not how it is spelled: a command that
@@ -54,7 +64,8 @@ type configWatch struct {
 	home     string
 	roots    []string
 	repos    map[gitDirID]*repoSnap
-	walkFull bool // the look before the command got through every folder
+	includes map[string]configSnap // the files config includes, where they lead, as they were
+	walkFull bool                  // the look before the command got through every folder
 	pending  string
 	stop     chan struct{}
 	stopped  sync.Once
@@ -67,7 +78,13 @@ type configWatch struct {
 // that a daemon that stops first checks them when it starts: see UndoLeftovers.
 func (p *plan) watchConfigs(omniHome string) *configWatch {
 	w := &configWatch{home: p.home, roots: slices.Clone(p.repoRoots), walkFull: p.walkFull, stop: make(chan struct{})}
-	w.repos = snapRepos(gitDirsOf(slices.Concat(p.gitDirs, p.gitKids)), w.home)
+	w.repos = snapRepos(gitDirsOf(slices.Concat(p.gitDirs, p.gitKids)), nil)
+	w.includes = map[string]configSnap{}
+	// Where each leads now, and as git names it, which the system takes after any
+	// link: a link, as dotfiles have, is read where it leads, as git reads it.
+	for _, inc := range slices.Concat(p.includes, p.includeNames) {
+		w.includes[inc] = snapConfig(inc)
+	}
 	if omniHome != "" {
 		w.pending = filepath.Join(omniHome, pendingDir, randomName()+".json")
 		w.keep()
@@ -84,6 +101,8 @@ type pendingWatch struct {
 	Home  string      `json:"home"`
 	Roots []string    `json:"roots"`
 	Repos []*repoSnap `json:"repos"`
+	// Includes are the files config includes, as they were.
+	Includes map[string]configSnap `json:"includes,omitempty"`
 }
 
 // keep writes the watch to pending, as it is: under w.mu, or before anything else
@@ -92,7 +111,7 @@ func (w *configWatch) keep() {
 	if w.pending == "" {
 		return
 	}
-	kept := pendingWatch{PID: os.Getpid(), Home: w.home, Roots: w.roots}
+	kept := pendingWatch{PID: os.Getpid(), Home: w.home, Roots: w.roots, Includes: w.includes}
 	for _, r := range w.repos {
 		kept.Repos = append(kept.Repos, r)
 	}
@@ -156,7 +175,7 @@ func UndoLeftovers(omniHome string) []string {
 		if kept.PID != os.Getpid() && running(kept.PID) {
 			continue
 		}
-		w := &configWatch{home: kept.Home, roots: kept.Roots, repos: map[gitDirID]*repoSnap{}, walkFull: true}
+		w := &configWatch{home: kept.Home, roots: kept.Roots, repos: map[gitDirID]*repoSnap{}, includes: kept.Includes, walkFull: true}
 		for _, r := range kept.Repos {
 			if id, ok := identify(r.Dir); ok {
 				w.repos[id] = r
@@ -244,21 +263,23 @@ func identify(dir string) (gitDirID, bool) {
 	return gitDirID{uint64(st.Dev), uint64(st.Ino)}, true //nolint:unconvert // their types differ by platform
 }
 
-func snapRepos(dirs []string, home string) map[gitDirID]*repoSnap {
+// snapRepos reads the config files of dirs, taking each that judged has as it is
+// there: what was judged, or written back, not what is on disk by now, which a
+// command still running could have changed since.
+func snapRepos(dirs []string, judged map[string]configSnap) map[gitDirID]*repoSnap {
 	repos := map[gitDirID]*repoSnap{}
 	for _, dir := range dirs {
 		id, ok := identify(dir)
 		if !ok {
 			continue
 		}
-		r := &repoSnap{Dir: dir, Files: map[string]configSnap{}, Includes: map[string]configSnap{}}
+		r := &repoSnap{Dir: dir, Files: map[string]configSnap{}}
 		for _, name := range gitConfigNames {
-			r.Files[name] = snapConfig(filepath.Join(dir, name))
-			if linked := gitconfig.CommonDir(dir) != dir; linked && name == "config" {
-				continue
-			}
-			for _, inc := range gitconfig.Includes(filepath.Join(dir, name), home) {
-				r.Includes[inc] = snapConfig(inc)
+			path := filepath.Join(dir, name)
+			if snap, ok := judged[path]; ok {
+				r.Files[name] = snap
+			} else {
+				r.Files[name] = snapConfig(path)
 			}
 		}
 		repos[id] = r
@@ -274,6 +295,10 @@ func snapConfig(path string) configSnap {
 		return s
 	}
 	s.Exists = true
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		s.Dev, s.Ino = uint64(st.Dev), uint64(st.Ino) //nolint:unconvert // their types differ by platform
+	}
+	s.Size, s.MTime = info.Size(), info.ModTime().UnixNano()
 	if !info.Mode().IsRegular() {
 		return s
 	}
@@ -373,7 +398,15 @@ func (w *configWatch) undo(walk bool) (notes, stuck []string) {
 	}
 	dirs = gitDirsOf(dirs)
 	slices.Sort(dirs)
-	done := map[string]bool{}
+	judged := map[string]configSnap{}
+	said := func(note, alert string) {
+		if note != "" {
+			notes = append(notes, note)
+		}
+		if alert != "" {
+			stuck = append(stuck, alert)
+		}
+	}
 	byPath := map[string]*repoSnap{}
 	for _, r := range w.repos {
 		byPath[strings.ToLower(r.Dir)] = r
@@ -402,40 +435,23 @@ func (w *configWatch) undo(walk bool) (notes, stuck []string) {
 				Other:    w.other(dir, name, before),
 				Branch:   func(b string) bool { return gitconfig.HasBranch(dir, b) },
 			}
-			note, alert := undoConfig(j, was, w.roots)
-			if note != "" {
-				notes = append(notes, note)
-			}
-			if alert != "" {
-				stuck = append(stuck, alert)
-			}
+			note, alert, next := undoConfig(j, was, w.roots)
+			said(note, alert)
+			judged[j.Path] = next
 		}
-		// What config included before the command, git reads as config: judged so.
-		// One it includes now and didn't was named by a setting just undone.
-		if !seen {
-			continue
-		}
-		incs := slices.Sorted(maps.Keys(before.Includes))
-		for _, inc := range incs {
-			if done[inc] {
-				continue
-			}
-			done[inc] = true
-			j := gitconfig.Judge{Path: inc, Branch: func(b string) bool { return gitconfig.HasBranch(dir, b) }}
-			note, alert := undoConfig(j, before.Includes[inc], w.roots)
-			if note != "" {
-				notes = append(notes, note)
-			}
-			if alert != "" {
-				stuck = append(stuck, alert)
-			}
-		}
+	}
+	// What config included before the command, git reads as config: judged so. One
+	// it includes now and didn't was named by a setting just undone.
+	for _, inc := range slices.Sorted(maps.Keys(w.includes)) {
+		note, alert, next := undoConfig(gitconfig.Judge{Path: inc}, w.includes[inc], w.roots)
+		said(note, alert)
+		w.includes[inc] = next
 	}
 	if walk && w.walkFull && !full {
 		notes = append(notes, fmt.Sprintf("the command left a folder holding more than %d directories, which is as far as omni looks for repositories, so one it made past that wasn't checked for git settings that run something. The person has been told", repoScanDirs))
 		stuck = append(stuck, fmt.Sprintf("A command left a folder holding more than %d directories, past which omni doesn't look for repositories, so a repository it made there wasn't checked for git settings that run a program. Check before running git in one", repoScanDirs))
 	}
-	w.repos = snapRepos(dirs, w.home)
+	w.repos = snapRepos(dirs, judged)
 	w.keep()
 	return notes, stuck
 }
@@ -470,21 +486,27 @@ func (w *configWatch) other(dir, name string, before *repoSnap) *gitconfig.File 
 
 // undoConfig puts back what a command changed in one config file, which was before
 // it, judged by j, and says so. alert is for the person, when it couldn't, or
-// couldn't check.
-func undoConfig(j gitconfig.Judge, before configSnap, folders []string) (note, alert string) {
+// couldn't check. next is the file as it was judged, or as it was written back:
+// what the next look starts from.
+func undoConfig(j gitconfig.Judge, before configSnap, folders []string) (note, alert string, next configSnap) {
 	path := j.Path
 	after := snapConfig(path)
+	next = after
 	if after.Known && before.Known && after.Exists == before.Exists && bytes.Equal(after.Data, before.Data) {
-		return "", ""
+		return "", "", next
 	}
 	if !after.Exists && !before.Exists {
-		return "", ""
+		return "", "", next
+	}
+	// One that can't be read, too big say, and is the same file as before.
+	if !before.Known && !after.Known && before.sameAs(after) {
+		return "", "", next
 	}
 	if !after.Exists {
 		// Taken away, config runs nothing more, but where git goes can change, as
 		// with a person's pushDefault in config.worktree: then it all goes back.
 		if was, err := gitconfig.Parse(before.Data); err != nil || !before.Known || len(j.Changes(was, &gitconfig.File{})) == 0 {
-			return "", ""
+			return "", "", next
 		}
 		after.Known = false
 	}
@@ -504,20 +526,21 @@ func undoConfig(j gitconfig.Judge, before configSnap, folders []string) (note, a
 	if was != nil && now != nil {
 		changes := j.Changes(was, now)
 		if len(changes) == 0 {
-			return "", ""
+			return "", "", next
 		}
 		data := j.Undo(was, now, changes)
 		err := asOwner(path, folders, func(dir int, name string) error { return replaceAt(dir, name, data, after.Mode) })
 		if err != nil {
 			return fmt.Sprintf("%s in %s %s, and putting it back failed: %v. The person has been told", names(changes), path, what(changes), err),
-				fmt.Sprintf("A command set %s in %s, which %s, and omni couldn't put it back: %v. Put it back with git config before running git there", names(changes), path, what(changes), err)
+				fmt.Sprintf("A command set %s in %s, which %s, and omni couldn't put it back: %v. Put it back with git config before running git there", names(changes), path, what(changes), err), next
 		}
-		return fmt.Sprintf("%s in %s was undone: it %s, and the person's own git would obey it later, outside the sandbox. A command can't set it, even with git-write; only the person can, outside omni%s", names(changes), path, what(changes), personsToRun(changes)), ""
+		next = configSnap{Data: data, Exists: true, Known: true, Mode: after.Mode}
+		return fmt.Sprintf("%s in %s was undone: it %s, and the person's own git would obey it later, outside the sandbox. A command can't set it, even with git-write; only the person can, outside omni%s", names(changes), path, what(changes), personsToRun(changes)), "", next
 	}
 	// What can't be read as git does can't be checked: the file goes back as it was.
 	if !before.Known {
 		return fmt.Sprintf("%s changed and can't be checked for settings that make git run something or go somewhere else, and what it was before is unknown, so it was left as it is. The person has been told", path),
-			fmt.Sprintf("A command changed %s so that omni can't check it for git settings that run a program or send git elsewhere, and what it was before is unknown, so it was left as it is. Look at it before running git there", path)
+			fmt.Sprintf("A command changed %s so that omni can't check it for git settings that run a program or send git elsewhere, and what it was before is unknown, so it was left as it is. Look at it before running git there", path), next
 	}
 	err := asOwner(path, folders, func(dir int, name string) error {
 		if before.Exists {
@@ -527,9 +550,9 @@ func undoConfig(j gitconfig.Judge, before configSnap, folders []string) (note, a
 	})
 	if err != nil {
 		return fmt.Sprintf("%s changed in a way that can't be checked for settings that make git run something, and putting it back failed: %v. The person has been told", path, err),
-			fmt.Sprintf("A command changed %s so that omni can't check it for git settings that run a program, and putting it back failed: %v. Look at it before running git there", path, err)
+			fmt.Sprintf("A command changed %s so that omni can't check it for git settings that run a program, and putting it back failed: %v. Look at it before running git there", path, err), next
 	}
-	return fmt.Sprintf("%s was put back as it was before the command: it couldn't be read as git config, so it couldn't be checked for settings that make git run a program or read a file outside the sandbox. Write config with git config", path), ""
+	return fmt.Sprintf("%s was put back as it was before the command: it couldn't be read as git config, so it couldn't be checked for settings that make git run a program or read a file outside the sandbox. Write config with git config", path), "", before
 }
 
 // what says what changes do.

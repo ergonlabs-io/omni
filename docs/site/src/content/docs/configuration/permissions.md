@@ -478,7 +478,17 @@ that, and tells the session which settings went; edit refuses to write them.
 
 A file that config includes, through `include.path` or `includeIf.*.path`, inside
 `.git` or anywhere else, counts as config: commands and edit can't write it, with or
-without the grant, and what a command changes in it is put back the same way.
+without the grant, and what a command changes in it is put back the same way. That
+goes for what a repository's config includes and for what your own does, in
+`~/.gitconfig`, `~/.config/git/config` and the system's `gitconfig`, such as an
+`includeIf "gitdir:~/work/"` for a work folder. It is the file the system reaches, `..`
+taken after any link as git leaves it to, and one that isn't there yet can't be made,
+or moved into place under a new folder. omni can't know what `GIT_CONFIG_GLOBAL`,
+`GIT_CONFIG_SYSTEM` or `XDG_CONFIG_HOME` say in your own shell, so it looks where git
+does by default. On Linux, a missing one a command makes is removed while it runs, within
+two seconds, and when it ends; and a link to an include held in `.git` or the
+repository's folder holds that folder's list of names while a command runs, so git
+there can't make `index.lock` until it ends.
 
 `git remote add`, `git remote set-url` and `gh repo fork --remote` are yours to run;
 the session is told to ask you. What still works with nothing said: `git clone`, and

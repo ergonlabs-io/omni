@@ -531,28 +531,80 @@ func hookDirs(gitDirs []string, home string) []string {
 	return dirs
 }
 
-// includeFiles lists the files git reads with these repositories' config and
-// config.worktree through include.path and includeIf.*.path, followed as git
-// follows them, in both spellings. Git obeys them as it does config, and a command
-// could write one where config can't be written, so each is locked as config is,
-// whether or not it is there yet.
+// includeFiles lists the files git reads through include.path and includeIf.*.path
+// with these repositories' config and config.worktree, and with the person's own
+// config, ~/.gitconfig, ~/.config/git/config and the system's: git obeys them as it
+// does config, and a command could write one where config can't be written. Each is
+// as git names it, joined but not resolved: see holdIncludes.
 func includeFiles(gitDirs []string, home string) []string {
-	var files []string
+	configs := globalConfigs(home)
 	for _, dir := range gitDirsOf(gitDirs) {
-		configs := []string{filepath.Join(dir, "config.worktree")}
+		configs = append(configs, filepath.Join(dir, "config.worktree"))
 		if common := gitconfig.CommonDir(dir); common == dir {
 			configs = append(configs, filepath.Join(dir, "config"))
 		} else {
 			configs = append(configs, filepath.Join(common, "config"))
 		}
-		for _, config := range configs {
-			for _, inc := range gitconfig.Includes(config, home) {
-				files = appendBoth(files, inc)
-			}
-		}
+	}
+	var files []string
+	for _, config := range configs {
+		files = append(files, gitconfig.Includes(config, home)...)
 	}
 	slices.Sort(files)
 	return slices.Compact(files)
+}
+
+// globalConfigs are the config files git reads for everyone or for the person,
+// where git looks by default. What GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM or
+// XDG_CONFIG_HOME say in the person's own shell can't be known here.
+func globalConfigs(home string) []string {
+	configs := []string{"/etc/gitconfig", "/opt/homebrew/etc/gitconfig", "/usr/local/etc/gitconfig"}
+	if home != "" {
+		configs = append(configs, filepath.Join(home, ".gitconfig"), filepath.Join(home, ".config", "git", "config"))
+	}
+	return configs
+}
+
+// kernelWalk follows path a name at a time, the way the system does, links and ..
+// after them included, and returns each name it went through as it found it, where
+// it ends, and the first name that isn't there, after which nothing can be
+// followed: then end is "".
+func kernelWalk(path string) (steps []string, end, missing string) {
+	dir, links := "/", 0
+	queue := strings.Split(path, string(filepath.Separator))
+	for len(queue) > 0 {
+		part := queue[0]
+		queue = queue[1:]
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			dir = filepath.Dir(dir)
+			continue
+		}
+		next := filepath.Join(dir, part)
+		info, err := os.Lstat(next)
+		if err != nil {
+			return steps, "", next
+		}
+		steps = append(steps, next)
+		if info.Mode()&os.ModeSymlink == 0 {
+			dir = next
+			continue
+		}
+		if links++; links > maxNameLinks {
+			return steps, "", next
+		}
+		target, err := os.Readlink(next)
+		if err != nil {
+			return steps, "", next
+		}
+		if filepath.IsAbs(target) {
+			dir = "/"
+		}
+		queue = slices.Concat(strings.Split(target, string(filepath.Separator)), queue)
+	}
+	return steps, dir, ""
 }
 
 // sameFile says a and b are the same path, as this system folds case.

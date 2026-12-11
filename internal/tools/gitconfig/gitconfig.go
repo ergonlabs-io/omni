@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -541,14 +542,17 @@ const maxInclude = 10
 
 // Includes lists the files git reads with the config file at path, through
 // include.path and includeIf.*.path, whatever the condition, followed as deep as git
-// goes: a relative path is from the file that names it, and ~ is home. A file that
-// isn't there, or can't be read, is listed all the same, since it can be made.
+// goes: a relative path is from the directory of the file that names it, and ~ is
+// home. A relative one is joined as written, not cleaned, since the system resolves
+// .. after any link before it, as git leaves it to: see the sandbox's kernelWalk. A
+// file that isn't there, or can't be read, is listed all the same, since it can be
+// made.
 func Includes(path, home string) []string {
 	var out []string
-	seen := map[string]bool{path: true}
-	var follow func(file string, depth int)
-	follow = func(file string, depth int) {
-		if depth > maxInclude {
+	depth := map[string]int{path: 0}
+	var follow func(file string, d int)
+	follow = func(file string, d int) {
+		if d >= maxInclude {
 			return
 		}
 		data, err := readSmall(file)
@@ -564,33 +568,50 @@ func Includes(path, home string) []string {
 				continue
 			}
 			to := resolveInclude(e.Value, file, home)
-			if to == "" || seen[to] {
+			if to == "" {
 				continue
 			}
-			seen[to] = true
-			out = append(out, to)
-			follow(to, depth+1)
+			// Reached again nearer the top, it is followed deeper this time.
+			if was, ok := depth[to]; ok && was <= d+1 {
+				continue
+			}
+			if _, ok := depth[to]; !ok {
+				out = append(out, to)
+			}
+			depth[to] = d + 1
+			follow(to, d+1)
 		}
 	}
-	follow(path, 1)
+	follow(path, 0)
 	return out
 }
 
-// resolveInclude is where git looks for an include's value in file. ~user isn't
-// followed: git reads that user's home, which isn't the person's to judge here.
+// resolveInclude is where git looks for an include's value in file. ~user is
+// followed only for the user omni runs as, whose home is home.
 func resolveInclude(value, file, home string) string {
-	switch {
-	case value == "~" || strings.HasPrefix(value, "~/"):
+	if strings.HasPrefix(value, "~") {
+		name, rest, _ := strings.Cut(value[1:], "/")
+		if name != "" && (currentUser() == "" || name != currentUser()) {
+			return ""
+		}
 		if home == "" {
 			return ""
 		}
-		return filepath.Join(home, value[1:])
-	case strings.HasPrefix(value, "~"):
-		return ""
-	case filepath.IsAbs(value):
-		return filepath.Clean(value)
+		return filepath.Join(home, rest)
 	}
-	return filepath.Join(filepath.Dir(file), value)
+	if filepath.IsAbs(value) {
+		return value
+	}
+	return filepath.Dir(file) + string(filepath.Separator) + value
+}
+
+// currentUser is the name omni runs as.
+func currentUser() string {
+	u, err := user.Current()
+	if err != nil {
+		return ""
+	}
+	return u.Username
 }
 
 // readSmall reads a file a command may have put anything at: not a FIFO, and no
