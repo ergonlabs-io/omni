@@ -75,6 +75,7 @@ type plan struct {
 	walkFull  bool     // the look for them got through every folder
 	gitKids   []string // the git directories of their worktrees and submodules
 	hooks     []string // the directories core.hooksPath names
+	includes  []string // the files config includes: see includeFiles
 	buses     []string // where the session bus and systemd's socket may be
 	home      string
 	cleanup   func()
@@ -337,6 +338,7 @@ func (p *plan) lockRepos() {
 		configs = append(configs, gitDirsAround(folder)...)
 	}
 	p.hooks = hookDirs(slices.Concat(p.gitDirs, configs), p.home)
+	p.includes = includeFiles(slices.Concat(p.gitDirs, p.gitKids, configs), p.home)
 	p.anchorFloor()
 	slices.Sort(p.anchors)
 	p.anchors = slices.Compact(p.anchors)
@@ -346,7 +348,7 @@ func (p *plan) lockRepos() {
 // mounts go by path, so a directory moved away would take a hidden file out of
 // their reach, and leave a place to make a locked one again.
 func (p *plan) anchorFloor() {
-	floor := slices.Concat(p.hidden, p.locked, p.hooks)
+	floor := slices.Concat(p.hidden, p.locked, p.hooks, p.includes)
 	for _, f := range p.folders {
 		if !f.write {
 			continue
@@ -467,7 +469,7 @@ func (p *plan) checkWrite(path string) error {
 	if err != nil {
 		return err
 	}
-	if p.isHidden(real) || p.isHidden(path) || p.isLocked(real) || p.isGitLocked(real) || p.isHookDir(real) {
+	if p.isHidden(real) || p.isHidden(path) || p.isLocked(real) || p.isGitLocked(real) || p.isHookDir(real) || p.isInclude(real) {
 		return fmt.Errorf("%s is %w", path, ErrProtected)
 	}
 	switch writable, found := p.writable(real); {
@@ -491,6 +493,13 @@ func (p *plan) isGitLocked(path string) bool {
 		return gitLockedPathConfigOpen.MatchString(path)
 	}
 	return isGitLocked(path)
+}
+
+// isInclude says path is a file the config of a repository includes: one around
+// path, or one lockRepos found.
+func (p *plan) isInclude(path string) bool {
+	includes := slices.Concat(p.includes, includeFiles(gitDirsAround(path), p.home))
+	return slices.ContainsFunc(includes, func(inc string) bool { return sameFile(inc, path) })
 }
 
 // isHookDir reads the config of each repository around path, so it needs no scan
@@ -586,6 +595,9 @@ func (s *Sandbox) CheckWrite(path string) error {
 	if err != nil {
 		return err
 	}
+	// The files config includes can be anywhere in the folders, as a command's
+	// locks find them.
+	p.lockRepos()
 	return p.checkWrite(path)
 }
 

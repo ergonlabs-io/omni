@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -32,6 +33,8 @@ type configSnap struct {
 type repoSnap struct {
 	Dir   string                `json:"dir"`
 	Files map[string]configSnap `json:"files"`
+	// Includes are the files config and config.worktree include, by path.
+	Includes map[string]configSnap `json:"includes,omitempty"`
 }
 
 // gitDirID is a git directory by what it is, not how it is spelled: a command that
@@ -48,6 +51,7 @@ type gitDirID struct{ dev, ino uint64 }
 // either, since no command can add a remote for the next to route a push to.
 type configWatch struct {
 	mu       sync.Mutex
+	home     string
 	roots    []string
 	repos    map[gitDirID]*repoSnap
 	walkFull bool // the look before the command got through every folder
@@ -62,8 +66,8 @@ type configWatch struct {
 // them in omni's home too, under pendingDir, until the command has been checked, so
 // that a daemon that stops first checks them when it starts: see UndoLeftovers.
 func (p *plan) watchConfigs(omniHome string) *configWatch {
-	w := &configWatch{roots: slices.Clone(p.repoRoots), walkFull: p.walkFull, stop: make(chan struct{})}
-	w.repos = snapRepos(gitDirsOf(slices.Concat(p.gitDirs, p.gitKids)))
+	w := &configWatch{home: p.home, roots: slices.Clone(p.repoRoots), walkFull: p.walkFull, stop: make(chan struct{})}
+	w.repos = snapRepos(gitDirsOf(slices.Concat(p.gitDirs, p.gitKids)), w.home)
 	if omniHome != "" {
 		w.pending = filepath.Join(omniHome, pendingDir, randomName()+".json")
 		w.keep()
@@ -77,6 +81,7 @@ const pendingDir = "git-pending"
 // pendingWatch is a watch as kept in pendingDir.
 type pendingWatch struct {
 	PID   int         `json:"pid"`
+	Home  string      `json:"home"`
 	Roots []string    `json:"roots"`
 	Repos []*repoSnap `json:"repos"`
 }
@@ -87,7 +92,7 @@ func (w *configWatch) keep() {
 	if w.pending == "" {
 		return
 	}
-	kept := pendingWatch{PID: os.Getpid(), Roots: w.roots}
+	kept := pendingWatch{PID: os.Getpid(), Home: w.home, Roots: w.roots}
 	for _, r := range w.repos {
 		kept.Repos = append(kept.Repos, r)
 	}
@@ -151,7 +156,7 @@ func UndoLeftovers(omniHome string) []string {
 		if kept.PID != os.Getpid() && running(kept.PID) {
 			continue
 		}
-		w := &configWatch{roots: kept.Roots, repos: map[gitDirID]*repoSnap{}, walkFull: true}
+		w := &configWatch{home: kept.Home, roots: kept.Roots, repos: map[gitDirID]*repoSnap{}, walkFull: true}
 		for _, r := range kept.Repos {
 			if id, ok := identify(r.Dir); ok {
 				w.repos[id] = r
@@ -239,16 +244,22 @@ func identify(dir string) (gitDirID, bool) {
 	return gitDirID{uint64(st.Dev), uint64(st.Ino)}, true //nolint:unconvert // their types differ by platform
 }
 
-func snapRepos(dirs []string) map[gitDirID]*repoSnap {
+func snapRepos(dirs []string, home string) map[gitDirID]*repoSnap {
 	repos := map[gitDirID]*repoSnap{}
 	for _, dir := range dirs {
 		id, ok := identify(dir)
 		if !ok {
 			continue
 		}
-		r := &repoSnap{Dir: dir, Files: map[string]configSnap{}}
+		r := &repoSnap{Dir: dir, Files: map[string]configSnap{}, Includes: map[string]configSnap{}}
 		for _, name := range gitConfigNames {
 			r.Files[name] = snapConfig(filepath.Join(dir, name))
+			if linked := gitconfig.CommonDir(dir) != dir; linked && name == "config" {
+				continue
+			}
+			for _, inc := range gitconfig.Includes(filepath.Join(dir, name), home) {
+				r.Includes[inc] = snapConfig(inc)
+			}
 		}
 		repos[id] = r
 	}
@@ -362,6 +373,7 @@ func (w *configWatch) undo(walk bool) (notes, stuck []string) {
 	}
 	dirs = gitDirsOf(dirs)
 	slices.Sort(dirs)
+	done := map[string]bool{}
 	byPath := map[string]*repoSnap{}
 	for _, r := range w.repos {
 		byPath[strings.ToLower(r.Dir)] = r
@@ -398,12 +410,32 @@ func (w *configWatch) undo(walk bool) (notes, stuck []string) {
 				stuck = append(stuck, alert)
 			}
 		}
+		// What config included before the command, git reads as config: judged so.
+		// One it includes now and didn't was named by a setting just undone.
+		if !seen {
+			continue
+		}
+		incs := slices.Sorted(maps.Keys(before.Includes))
+		for _, inc := range incs {
+			if done[inc] {
+				continue
+			}
+			done[inc] = true
+			j := gitconfig.Judge{Path: inc, Branch: func(b string) bool { return gitconfig.HasBranch(dir, b) }}
+			note, alert := undoConfig(j, before.Includes[inc], w.roots)
+			if note != "" {
+				notes = append(notes, note)
+			}
+			if alert != "" {
+				stuck = append(stuck, alert)
+			}
+		}
 	}
 	if walk && w.walkFull && !full {
 		notes = append(notes, fmt.Sprintf("the command left a folder holding more than %d directories, which is as far as omni looks for repositories, so one it made past that wasn't checked for git settings that run something. The person has been told", repoScanDirs))
 		stuck = append(stuck, fmt.Sprintf("A command left a folder holding more than %d directories, past which omni doesn't look for repositories, so a repository it made there wasn't checked for git settings that run a program. Check before running git in one", repoScanDirs))
 	}
-	w.repos = snapRepos(dirs)
+	w.repos = snapRepos(dirs, w.home)
 	w.keep()
 	return notes, stuck
 }

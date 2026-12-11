@@ -444,3 +444,28 @@ func TestWorktreeIsNotForTheRepositoryItself(t *testing.T) {
 		t.Errorf("the submodule's checkout: %q", got)
 	}
 }
+
+// Includes follows include.path and includeIf.*.path as git does: from the file that
+// names it, ~ as home, every condition, as deep as git goes, and once each.
+func TestIncludesAreFollowedAsGitFollowsThem(t *testing.T) {
+	root, home := t.TempDir(), t.TempDir()
+	git := filepath.Join(root, "repo", ".git")
+	if err := os.MkdirAll(git, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, text string) {
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(git, "config"), "[include]\n\tpath = inner\n[includeIf \"onbranch:main\"]\n\tpath = ../../outer\n[include]\n\tpath = ~/mine\n\tpath = ~other/x\n")
+	write(filepath.Join(git, "inner"), "[include]\n\tpath = "+filepath.Join(root, "deep")+"\n\tpath = config\n")
+	write(filepath.Join(root, "deep"), "[include]\n\tpath = deep\n")
+	got := Includes(filepath.Join(git, "config"), home)
+	want := []string{filepath.Join(git, "inner"), filepath.Join(root, "deep"), filepath.Join(root, "outer"), filepath.Join(home, "mine")}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}

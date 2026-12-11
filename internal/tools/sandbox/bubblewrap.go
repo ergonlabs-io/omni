@@ -306,6 +306,18 @@ func (p *plan) freeze(dir string) ([]mount, error) {
 	return mounts, nil
 }
 
+// includeLocks locks the files config includes that are there; unplaced watches
+// the rest.
+func includeLocks(includes []string) []lockedName {
+	var locks []lockedName
+	for _, inc := range includes {
+		if exists(inc) {
+			locks = append(locks, lockedName{inc, false})
+		}
+	}
+	return locks
+}
+
 func isLink(path string) bool {
 	info, err := os.Lstat(path)
 	return err == nil && info.Mode()&os.ModeSymlink != 0
@@ -318,6 +330,7 @@ func isLink(path string) bool {
 func bubblewrapArgs(p *plan, dir string, hold holdFunc) ([]string, []string, error) {
 	p.addLocks(gitLocks(p.gitDirs, p.gitKids, p.gitWrite))
 	p.addLocks(repoLocks(p.gitDirs, p.hooks))
+	p.addLocks(includeLocks(p.includes))
 	p.anchors = append(p.anchors, p.gitDirs...)
 	var base []string
 	for _, line := range strings.Split(bubblewrapBase, "\n") {
@@ -469,6 +482,10 @@ func unplaced(p *plan, rw []string) []string {
 		if slices.Contains(noStandIn, filepath.Base(l.name)) {
 			add(l.name)
 		}
+	}
+	// git would read one a command made, and git add could commit a placeholder.
+	for _, inc := range p.includes {
+		add(inc)
 	}
 	return paths
 }

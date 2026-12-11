@@ -182,6 +182,7 @@ func renderSeatbelt(p *plan) (string, []string) {
 	b.oneRule("GITWT", fmt.Sprintf(`(allow file-write-unlink (require-all (regex #"%s") (require-any`, foldCase(gitWorktreePattern)), ")))", p.emptiable(), "(subpath %s)")
 	b.oneRule("REPO", fmt.Sprintf(`(deny file-write* (require-all (regex #"%s") (require-any`, foldCase(repoPattern)), ")))", reposOf(p.gitDirs), "(subpath %s)")
 	b.oneRule("HOOKS", "(deny file-write*", ")", p.hooks, "(literal %s) (subpath %s)")
+	b.oneRule("INCLUDES", "(deny file-write*", ")", p.includes, "(literal %s)")
 	// A rename moves a tree out from under the rules on its paths, and this also
 	// stops a directory being removed: Seatbelt has one operation for the two.
 	b.oneRule("ANCHOR", "(deny file-write-unlink", ")", p.anchors, "(literal %s)")

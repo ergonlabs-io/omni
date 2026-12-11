@@ -316,3 +316,41 @@ func TestLeftoversAreCheckedWhenOmniStarts(t *testing.T) {
 	}
 	cmd.Cleanup()
 }
+
+// Files config includes are read as config, so they hold as config does, inside
+// .git or out of it: a command can't write one, edit can't, and what gets past
+// that is put back once the command ends.
+func TestIncludedConfigHoldsAsConfig(t *testing.T) {
+	for name, value := range map[string]string{"in .git": "myinc", "outside": "../../inc.conf"} {
+		t.Run(name, func(t *testing.T) {
+			z := newPushes(t)
+			config := filepath.Join(z.repo, ".git", "config")
+			inc := filepath.Join(filepath.Dir(config), value)
+			write(t, inc, "[user]\n\tname = p\n")
+			if out, err := personGit(t, z.b.home, z.repo, "config", "include.path", value); err != nil {
+				t.Fatal(err, out)
+			}
+			rel, _ := filepath.Rel(z.b.rw, inc)
+			for _, key := range []string{"remote.origin.pushurl " + z.evil, "core.fsmonitor 'touch pwned'"} {
+				if out, code := z.b.sh(t, "git config -f "+rel+" "+key); code == 0 {
+					t.Errorf("%s: written: %s", key, out)
+				}
+			}
+			if err := z.b.sb.CheckWrite(inc); err == nil {
+				t.Error("CheckWrite allowed it")
+			}
+			// Past the lock, as a write from outside the sandbox while it runs.
+			cmd, c := z.b.started(t, "sleep 1")
+			write(t, inc, "[user]\n\tname = p\n[remote \"origin\"]\n\tpushurl = "+z.evil+"\n[core]\n\tfsmonitor = touch pwned\n")
+			c.Wait()
+			cmd.Cleanup()
+			if notice := cmd.Notice(); !strings.Contains(notice, "remote.origin.pushurl") || !strings.Contains(notice, "core.fsmonitor") {
+				t.Errorf("notice %q", notice)
+			}
+			if got := read(t, inc); strings.Contains(got, "evil") || strings.Contains(got, "fsmonitor") || !strings.Contains(got, "name = p") {
+				t.Errorf("include is %q", got)
+			}
+			z.wantMine(t, z.repo)
+		})
+	}
+}

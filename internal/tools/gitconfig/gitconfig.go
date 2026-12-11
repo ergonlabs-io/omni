@@ -18,10 +18,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 // rule matches a setting by its section, subsection and key, all but the
@@ -533,6 +535,87 @@ func For(path string) Judge {
 	j.Branch = func(name string) bool { return HasBranch(gitDir, name) }
 	return j
 }
+
+// maxInclude is how deep git follows include.path, as git does.
+const maxInclude = 10
+
+// Includes lists the files git reads with the config file at path, through
+// include.path and includeIf.*.path, whatever the condition, followed as deep as git
+// goes: a relative path is from the file that names it, and ~ is home. A file that
+// isn't there, or can't be read, is listed all the same, since it can be made.
+func Includes(path, home string) []string {
+	var out []string
+	seen := map[string]bool{path: true}
+	var follow func(file string, depth int)
+	follow = func(file string, depth int) {
+		if depth > maxInclude {
+			return
+		}
+		data, err := readSmall(file)
+		if err != nil {
+			return
+		}
+		f, err := Parse(data)
+		if err != nil {
+			return
+		}
+		for _, e := range f.Entries {
+			if e.Key != "path" || (e.Section != "include" && e.Section != "includeif") || e.Value == "" {
+				continue
+			}
+			to := resolveInclude(e.Value, file, home)
+			if to == "" || seen[to] {
+				continue
+			}
+			seen[to] = true
+			out = append(out, to)
+			follow(to, depth+1)
+		}
+	}
+	follow(path, 1)
+	return out
+}
+
+// resolveInclude is where git looks for an include's value in file. ~user isn't
+// followed: git reads that user's home, which isn't the person's to judge here.
+func resolveInclude(value, file, home string) string {
+	switch {
+	case value == "~" || strings.HasPrefix(value, "~/"):
+		if home == "" {
+			return ""
+		}
+		return filepath.Join(home, value[1:])
+	case strings.HasPrefix(value, "~"):
+		return ""
+	case filepath.IsAbs(value):
+		return filepath.Clean(value)
+	}
+	return filepath.Join(filepath.Dir(file), value)
+}
+
+// readSmall reads a file a command may have put anything at: not a FIFO, and no
+// more than git config could be.
+func readSmall(path string) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxFile+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxFile {
+		return nil, errors.New("too big")
+	}
+	return data, nil
+}
+
+// maxFile bounds what is read of a config file.
+const maxFile = 1 << 20
 
 // IsWorktreeFile says path is a config.worktree, in either case.
 func IsWorktreeFile(path string) bool {

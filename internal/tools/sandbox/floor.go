@@ -11,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+
+	"github.com/ergonlabs-io/omni/internal/tools/gitconfig"
 )
 
 // The floor is what a session never gets, whatever its folders or grants say.
@@ -527,6 +529,38 @@ func hookDirs(gitDirs []string, home string) []string {
 		}
 	}
 	return dirs
+}
+
+// includeFiles lists the files git reads with these repositories' config and
+// config.worktree through include.path and includeIf.*.path, followed as git
+// follows them, in both spellings. Git obeys them as it does config, and a command
+// could write one where config can't be written, so each is locked as config is,
+// whether or not it is there yet.
+func includeFiles(gitDirs []string, home string) []string {
+	var files []string
+	for _, dir := range gitDirsOf(gitDirs) {
+		configs := []string{filepath.Join(dir, "config.worktree")}
+		if common := gitconfig.CommonDir(dir); common == dir {
+			configs = append(configs, filepath.Join(dir, "config"))
+		} else {
+			configs = append(configs, filepath.Join(common, "config"))
+		}
+		for _, config := range configs {
+			for _, inc := range gitconfig.Includes(config, home) {
+				files = appendBoth(files, inc)
+			}
+		}
+	}
+	slices.Sort(files)
+	return slices.Compact(files)
+}
+
+// sameFile says a and b are the same path, as this system folds case.
+func sameFile(a, b string) bool {
+	if a == b {
+		return true
+	}
+	return runtime.GOOS == "darwin" && strings.EqualFold(a, b)
 }
 
 // hookDir resolves a value of core.hooksPath. git takes a relative one from the
