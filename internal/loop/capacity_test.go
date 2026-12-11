@@ -388,7 +388,11 @@ func TestPriorityOfATurn(t *testing.T) {
 			if c.parent {
 				s.cfg.Meta.Parent = &event.ParentRef{Session: "ses_parent"}
 			}
-			if got := s.priorityOf(c.entries); got != c.want {
+			var f turnFold
+			for _, e := range c.entries {
+				f.add(e)
+			}
+			if got := s.priorityOf(&f); got != c.want {
 				t.Fatalf("got %d, want %d", got, c.want)
 			}
 		})

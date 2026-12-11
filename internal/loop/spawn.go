@@ -202,7 +202,86 @@ func CloseForkedTurn(kept []event.Entry) (event.Item, bool) {
 	if t == nil {
 		return event.Item{}, false
 	}
-	return event.Item{ID: forkedTurnItem, TurnID: t.id, Body: event.Notice{Level: "info", Code: NoticeTurnCompleted, Text: "the rest of this turn is the parent's"}}, true
+	return closeForked(t), true
+}
+
+// ForkCut is ForkPoint and CloseForkedTurn of a log taken an entry at a time, for a
+// parent whose log is too long to hold. Add takes its entries in order until it says
+// it has what it needs. A response's first entry is taken to be a response, as the
+// loop writes them.
+type ForkCut struct {
+	call  event.ToolCallID
+	found bool
+	n     uint64       // the entries taken
+	turn  *startedTurn // openTurn of the entries taken
+	// slots are each response's first entry and the turn open before it, and last
+	// the latest response before the call.
+	slots   map[event.ItemID]forkSlot
+	last    event.ItemID
+	hasLast bool
+}
+
+type forkSlot struct {
+	at   uint64
+	turn *startedTurn
+}
+
+// NewForkCut cuts a fork for call.
+func NewForkCut(call event.ToolCallID) *ForkCut {
+	return &ForkCut{call: call, slots: map[event.ItemID]forkSlot{}}
+}
+
+// Add takes the next entry, and says whether the cut is settled: nothing after the
+// call changes it.
+func (c *ForkCut) Add(e event.Entry) bool {
+	if c.found {
+		return true
+	}
+	switch b := e.Item.Body.(type) {
+	case event.ToolCall:
+		if b.ToolCallID == c.call {
+			c.found = true
+			return true
+		}
+	case event.ModelOutput:
+		if _, ok := c.slots[e.Item.ID]; !ok {
+			c.slots[e.Item.ID] = forkSlot{at: c.n, turn: c.turn}
+		}
+		c.last, c.hasLast = e.Item.ID, true
+	case event.Notice:
+		switch b.Code {
+		case NoticeTurnStarted:
+			c.turn = &startedTurn{id: e.TurnID, seq: e.Seq}
+		case NoticeTurnCompleted, NoticeTurnInterrupted, NoticeTurnFailed:
+			c.turn = nil
+		}
+	}
+	c.n++
+	return false
+}
+
+// Through is how many entries the fork keeps: ForkPoint of the log.
+func (c *ForkCut) Through() uint64 {
+	if c.hasLast {
+		return c.slots[c.last].at
+	}
+	return c.n
+}
+
+// Close is CloseForkedTurn of the entries the fork keeps.
+func (c *ForkCut) Close() (event.Item, bool) {
+	t := c.turn
+	if c.hasLast {
+		t = c.slots[c.last].turn
+	}
+	if t == nil {
+		return event.Item{}, false
+	}
+	return closeForked(t), true
+}
+
+func closeForked(t *startedTurn) event.Item {
+	return event.Item{ID: forkedTurnItem, TurnID: t.id, Body: event.Notice{Level: "info", Code: NoticeTurnCompleted, Text: "the rest of this turn is the parent's"}}
 }
 
 // forkedTurnItem closes the parent's turn in a forked child's copy.

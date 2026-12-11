@@ -206,11 +206,11 @@ func TestABackgroundChildComesBeforeASubagent(t *testing.T) {
 	b := newBench(t)
 	s := b.session()
 	s.cfg.Meta.Parent = &event.ParentRef{Session: "ses_parent", Wake: event.WakeOnResult}
-	if got := s.priorityOf(nil); got != capacity.Background {
+	if got := s.priorityOf(&turnFold{}); got != capacity.Background {
 		t.Fatalf("priority = %v", got)
 	}
 	s.cfg.Meta.Parent.Wake = ""
-	if got := s.priorityOf(nil); got != capacity.Subagent {
+	if got := s.priorityOf(&turnFold{}); got != capacity.Subagent {
 		t.Fatalf("priority = %v", got)
 	}
 }

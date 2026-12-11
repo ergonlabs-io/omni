@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
@@ -29,11 +30,13 @@ type steps struct {
 	// waitingAt is the latest notice of waiting mail.
 	waitingAt uint64
 	todo      todoFold
+	turns     turnFold
 }
 
 func (s *steps) add(e event.Entry) {
 	s.mail.Add(e)
 	s.todo.add(e)
+	s.turns.add(e)
 	if _, ok := e.Item.Body.(event.UserMessage); ok && strings.HasPrefix(string(e.Item.ID), waitingItem) {
 		s.waitingAt = e.Seq
 	}
@@ -72,18 +75,113 @@ func (t *todoFold) add(e event.Entry) {
 
 func (t *todoFold) stale() bool { return t.listed && !t.noted && t.calls >= staleAfter && t.unfinished }
 
-// catchUp takes in what the log has past what the view has seen. The caller holds mu.
-func (v *view) catchUp(ctx context.Context, log project.Log) error {
-	entries, err := log.Read(ctx, v.seq+1, 0)
-	if err != nil {
-		return err
+// turnFold is what a turn asks of the log as it starts and ends, and the todo tool
+// of its tasks, an entry at a time: each used to read the whole log.
+type turnFold struct {
+	// sinceEnd is what interruptWaiting looks at, since the latest turn's end, past
+	// which it never looks: interrupts, turn starts and the messages of anyone but
+	// omni, with nothing of a message but its source.
+	sinceEnd []event.Entry
+	// prompt is the latest message of anyone but omni, with nothing but its source,
+	// and scheduled the deliveries of scheduled messages, which priority reads.
+	prompt    *event.Entry
+	scheduled map[event.ItemID]bool
+	// stepsOf and slots are the latest turn's model calls, by item ID: stepsTaken
+	// of that turn. Turns don't overlap, so an earlier one has no more.
+	stepsOf event.TurnID
+	slots   map[event.ItemID]bool
+	// requests are the approvals still waiting, and tasks every task on the log.
+	requests unanswered
+	tasks    map[event.TaskID]bool
+}
+
+func (t *turnFold) add(e event.Entry) {
+	t.requests.add(e)
+	switch b := e.Item.Body.(type) {
+	case event.Notice:
+		switch b.Code {
+		case NoticeTurnCompleted, NoticeTurnInterrupted, NoticeTurnFailed:
+			t.sinceEnd = append(t.sinceEnd[:0], cutDown(e))
+		case NoticeInterrupt, NoticeTurnStarted:
+			t.sinceEnd = append(t.sinceEnd, cutDown(e))
+		}
+	case event.UserMessage:
+		if b.Source != event.SourceSystem {
+			c := cutDown(e)
+			t.sinceEnd = append(t.sinceEnd, c)
+			t.prompt = &c
+		}
+	case event.PeerMessage:
+		if b.Schedule != nil {
+			if t.scheduled == nil {
+				t.scheduled = map[event.ItemID]bool{}
+			}
+			t.scheduled[inbox.DeliveryID(e.Item.ID)] = true
+		}
+	case event.ModelOutput:
+		if e.TurnID == "" {
+			break
+		}
+		if e.TurnID != t.stepsOf || t.slots == nil {
+			t.stepsOf, t.slots = e.TurnID, map[event.ItemID]bool{}
+		}
+		t.slots[e.Item.ID] = true
+	case event.Task:
+		if t.tasks == nil {
+			t.tasks = map[event.TaskID]bool{}
+		}
+		t.tasks[b.TaskID] = true
 	}
-	for _, e := range entries {
+}
+
+// cutDown is an entry as turnFold keeps it: a message's text can be long, and
+// nothing here reads it.
+func cutDown(e event.Entry) event.Entry {
+	if m, ok := e.Item.Body.(event.UserMessage); ok {
+		e.Item.Body = event.UserMessage{Source: m.Source}
+	}
+	return e
+}
+
+// interrupted is interruptWaiting of the log.
+func (t *turnFold) interrupted(turn event.TurnID) bool { return interruptWaiting(t.sinceEnd, turn) }
+
+// stepsTaken is stepsTaken of the log.
+func (t *turnFold) stepsTaken(turn event.TurnID) int {
+	if turn != t.stepsOf {
+		return 0
+	}
+	return len(t.slots)
+}
+
+// priority says how soon a turn's requests go, for a session nothing else started.
+// A person is waiting on a turn their own message started.
+func (t *turnFold) priority() capacity.Priority {
+	switch {
+	case t.prompt == nil:
+		return capacity.Background
+	case t.prompt.Item.Body.(event.UserMessage).Source == event.SourceHuman:
+		return capacity.Active
+	case t.scheduled[t.prompt.Item.ID]:
+		return capacity.Scheduled
+	}
+	return capacity.Background
+}
+
+// unanswered is Unanswered of the log.
+func (t *turnFold) unanswered() []event.ApprovalRequest { return slices.Clone(t.requests.open) }
+
+// catchUp takes in what the log has past what the view has seen, a page at a time,
+// so the first look at a long log holds a page of it and not all of it. The caller
+// holds mu.
+func (v *view) catchUp(ctx context.Context, log project.Log) error {
+	_, err := Stream(ctx, log, v.seq+1, func(e event.Entry) error {
 		v.work.Add(e)
 		v.steps.add(e)
 		v.seq = e.Seq
-	}
-	return nil
+		return nil
+	})
+	return err
 }
 
 // look catches the view up and answers from it.

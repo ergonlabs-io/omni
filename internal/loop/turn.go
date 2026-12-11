@@ -13,7 +13,6 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/event"
-	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
 )
@@ -46,22 +45,28 @@ func (s *Session) runTurn(ctx context.Context, resumed *startedTurn) error {
 		s.mu.Unlock()
 	}()
 
-	// From here follow delivers anything new, so whatever this read misses is
-	// follow's, and an interrupt can't fall between the two.
-	entries, err := s.cfg.Log.Read(s.logCtx, 0, 0)
-	if err != nil {
+	// From here follow delivers anything new, so whatever this look misses is
+	// follow's, and an interrupt can't fall between the two. The view has read the
+	// log before, so it reads only what came since.
+	var stop bool
+	var priority capacity.Priority
+	var taken int
+	if err := s.look(func(v *view) {
+		// An urgent message that drive didn't deliver came in after it looked.
+		stop = v.turns.interrupted(id) || urgentWaiting(v.mail.Pending())
+		priority, taken = s.priorityOf(&v.turns), v.turns.stepsTaken(id)
+	}); err != nil {
 		return err
 	}
-	// An urgent message that drive didn't deliver came in after it looked.
-	if interruptWaiting(entries, id) || urgentWaiting(inbox.Pending(entries)) {
+	if stop {
 		cancel()
 	}
-	s.priority = s.priorityOf(entries)
+	s.priority = priority
 	// What the last turn's document checks found is the model's before this turn's
 	// first step, so it never works on a file whose check it hasn't seen.
 	s.waitDocuments(turnCtx)
 
-	end := s.steps(turnCtx, id, stepsTaken(entries, id)+1)
+	end := s.steps(turnCtx, id, taken+1)
 	if err := s.failure(); err != nil {
 		return err
 	}
@@ -94,18 +99,18 @@ func (s *Session) runTurn(ctx context.Context, resumed *startedTurn) error {
 	}
 	// Everything the turn did is on the log by now, and each write was fsynced, so
 	// a client told it's over can rely on what it reads.
-	_, err = s.notify(id, end.level, end.code, end.text)
+	_, err := s.notify(id, end.level, end.code, end.text)
 	return err
 }
 
 // endRequests ends every request still waiting, as a turn's end or a new run finds
 // them. Turns don't overlap, so whatever is waiting belongs to the one that's over.
 func (s *Session) endRequests(turn event.TurnID, why event.ApprovalReason) error {
-	entries, err := s.cfg.Log.Read(s.logCtx, 0, 0)
-	if err != nil {
+	var open []event.ApprovalRequest
+	if err := s.look(func(v *view) { open = v.turns.unanswered() }); err != nil {
 		return s.fail(fmt.Errorf("loop: read the log: %w", err))
 	}
-	for _, r := range Unanswered(entries) {
+	for _, r := range open {
 		if err := s.endRequest(turn, r, why); err != nil {
 			return err
 		}
@@ -121,37 +126,14 @@ func (s *Session) stopping() bool {
 
 // priorityOf says how soon a turn's requests go. A person is waiting on a turn their
 // own message started, in a session nothing else started.
-func (s *Session) priorityOf(entries []event.Entry) capacity.Priority {
+func (s *Session) priorityOf(t *turnFold) capacity.Priority {
 	if p := s.cfg.Meta.Parent; p != nil {
 		if p.Wake != "" {
 			return capacity.Background
 		}
 		return capacity.Subagent
 	}
-	for i := len(entries) - 1; i >= 0; i-- {
-		if m, ok := entries[i].Item.Body.(event.UserMessage); ok && m.Source != event.SourceSystem {
-			if m.Source == event.SourceHuman {
-				return capacity.Active
-			}
-			if inbox.Scheduled(entries, entries[i].Item.ID) {
-				return capacity.Scheduled
-			}
-			break
-		}
-	}
-	return capacity.Background
-}
-
-// stepsTaken counts a turn's model calls so far. Each step takes one slot, and the
-// IDs of a step are built from its number, so a resumed turn has to count on.
-func stepsTaken(entries []event.Entry, turn event.TurnID) int {
-	slots := map[event.ItemID]bool{}
-	for _, e := range entries {
-		if _, ok := e.Item.Body.(event.ModelOutput); ok && e.TurnID == turn {
-			slots[e.Item.ID] = true
-		}
-	}
-	return len(slots)
+	return t.priority()
 }
 
 // ending is how a turn finished.

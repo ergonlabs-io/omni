@@ -56,29 +56,45 @@ func (g Gate) Wait(ctx context.Context, req event.ApprovalRequest) (event.Approv
 // raised in a turn goes no further than the turn, so a log from before turns ended
 // their requests reads the same as one from after.
 func Unanswered(entries []event.Entry) []event.ApprovalRequest {
-	var open []event.ApprovalRequest
-	decided := map[event.ApprovalID]bool{}
-	inTurn := map[event.ApprovalID]bool{}
+	var u unanswered
 	for _, e := range entries {
-		switch b := e.Item.Body.(type) {
-		case event.ApprovalRequest:
-			if !decided[b.ApprovalID] {
-				open = append(open, b)
-				inTurn[b.ApprovalID] = e.TurnID != ""
+		u.add(e)
+	}
+	return u.open
+}
+
+// unanswered is Unanswered an entry at a time.
+type unanswered struct {
+	open    []event.ApprovalRequest
+	decided map[event.ApprovalID]bool
+	inTurn  map[event.ApprovalID]bool
+}
+
+func (u *unanswered) add(e event.Entry) {
+	switch b := e.Item.Body.(type) {
+	case event.ApprovalRequest:
+		if !u.decided[b.ApprovalID] {
+			u.open = append(u.open, b)
+			if u.inTurn == nil {
+				u.inTurn = map[event.ApprovalID]bool{}
 			}
-		case event.ApprovalDecision:
-			decided[b.ApprovalID] = true
-			open = slices.DeleteFunc(open, func(r event.ApprovalRequest) bool { return r.ApprovalID == b.ApprovalID })
-		case event.Notice:
-			switch {
-			case b.Code == NoticeForked:
-				open = nil // a fork isn't waiting on a question asked of its source
-			case EndsTurn(b.Code):
-				open = slices.DeleteFunc(open, func(r event.ApprovalRequest) bool { return inTurn[r.ApprovalID] })
-			}
+			u.inTurn[b.ApprovalID] = e.TurnID != ""
+		}
+	case event.ApprovalDecision:
+		if u.decided == nil {
+			u.decided = map[event.ApprovalID]bool{}
+		}
+		u.decided[b.ApprovalID] = true
+		delete(u.inTurn, b.ApprovalID)
+		u.open = slices.DeleteFunc(u.open, func(r event.ApprovalRequest) bool { return r.ApprovalID == b.ApprovalID })
+	case event.Notice:
+		switch {
+		case b.Code == NoticeForked:
+			u.open = nil // a fork isn't waiting on a question asked of its source
+		case EndsTurn(b.Code):
+			u.open = slices.DeleteFunc(u.open, func(r event.ApprovalRequest) bool { return u.inTurn[r.ApprovalID] })
 		}
 	}
-	return open
 }
 
 // EndsTurn reports whether a notice means no earlier turn is still going. One that

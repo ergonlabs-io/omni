@@ -102,14 +102,9 @@ const staleAfter = 20
 
 // knownTask says whether a background task is on this session's log.
 func (s *Session) knownTask(id event.TaskID) (bool, error) {
-	entries, err := s.cfg.Log.Read(s.logCtx, 0, 0)
-	if err != nil {
-		return false, err
-	}
-	return slices.ContainsFunc(entries, func(e event.Entry) bool {
-		t, ok := e.Item.Body.(event.Task)
-		return ok && t.TaskID == id
-	}), nil
+	var known bool
+	err := s.look(func(v *view) { known = v.turns.tasks[id] })
+	return known, err
 }
 
 // noteStale tells clients once that the todo list has fallen behind. It is a notice
