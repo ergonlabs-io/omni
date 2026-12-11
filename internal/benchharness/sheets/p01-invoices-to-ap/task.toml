@@ -1,0 +1,22 @@
+[metadata]
+difficulty = "hard"
+category = "spreadsheet"
+# Made-up suppliers and figures: safe to send to a hosted model.
+visibility = "public"
+split = "dev"
+source = "accounts payable task written for this set; made-up content"
+
+[agent]
+timeout_sec = 1200.0
+
+[verifier]
+timeout_sec = 300.0
+
+[environment]
+cpus = 2
+memory_mb = 3072
+gpus = 0
+
+[drill]
+par = 14
+writes = ["ap.xlsx", "ap_summary.json"]

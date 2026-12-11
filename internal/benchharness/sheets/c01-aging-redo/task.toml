@@ -1,0 +1,26 @@
+[metadata]
+difficulty = "hard"
+category = "spreadsheet"
+# Made-up company and figures: safe to send to a hosted model.
+visibility = "public"
+split = "dev"
+source = "finance spreadsheet task written for this set; made-up content. x04 with a second turn that changes the rule"
+
+[agent]
+timeout_sec = 1200.0
+# Sent after the first turn, before the follow-up every document task gets.
+follow_up = """
+Actually, credit control ages by invoice date, not due date. Redo it: count the days from the Invoice date to the as-of date, and call the column `Days outstanding` instead of `Days overdue`. Everything else I asked for stays the same.
+"""
+
+[verifier]
+timeout_sec = 300.0
+
+[environment]
+cpus = 2
+memory_mb = 3072
+gpus = 0
+
+[drill]
+par = 18
+writes = ["receivables.xlsx", "aging.json"]

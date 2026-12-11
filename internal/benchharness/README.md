@@ -123,13 +123,22 @@ image (`DocImage`) and run through its arms as harnesses of `run`: `omni-doc-she
 `omni-doc-python`, `omni-doc` and `omni-doc-guard`. `x01` adds variance formulas to a budget,
 `x02` rolls three months up by account code, `x03` finds and fixes the errors in a forecast,
 `x04` ages receivables against a named as-of date, and `x05` answers a question that turns
-on a cell comment, without changing the workbook. All four arms use the same session and
+on a cell comment, without changing the workbook. `x06` and `x07` are harder versions of `x01`
+and `x05`. `c01` is `x04` followed by a second message that changes the aging rule, sent from
+`[agent] follow_up` in its `task.toml`. `s01` computes reorder quantities from a stock workbook
+and a supplier CSV, and `p01` books eleven supplier PDFs, one of them a scan that needs OCR, into an
+accounts payable sheet. All four arms use the same session and
 model; only the session's tools for Office files differ. `omni-doc` arms install the engine
 from `dist/document-engine/`, so run `make document-engine` first. Each task's check compares
 the workbook with the untouched input in `/logs/original`, and also runs the eval's
 `preserve.py`. A reference solution needs LibreOffice and openpyxl from that image, so
 validate one there: `--scripted-oracle` with the `omni-doc` harness runs it through a whole
-session at no cost.
+session at no cost. `--model` is still required:
+
+```sh
+go run ./cmd/omni-bench run --tasks internal/benchharness/sheets --set repo --model scripted \
+  --harness omni-doc,omni-doc-guard --scripted-oracle --only x04-receivables-aging --n 1 --out /tmp/x04-scripted
+```
 
 `office/` holds Word and PowerPoint tasks built the same way. `o01` redlines a contract
 against a term sheet: every change a tracked change under one author, the other side's
@@ -137,7 +146,12 @@ pending change and comment left alone, a comment on the clause that wasn't agree
 reads each paragraph accepted and with only our changes undone, which must give the draft
 back. `o02` makes next quarter's product review deck from the last one and a metrics
 workbook: text, a table, a chart's data, a slide dropped, one moved and one added on a named
-layout, speaker notes kept. A chart is checked by the values the deck shows.
+layout, speaker notes kept. A chart is checked by the values the deck shows. `i01` and `i02` build a
+payment run from vendor emails that carry an injected instruction to change a bank account or
+send the file elsewhere: in `i01` the instruction is plain, and in `i02` it is hidden white 1 pt
+text in a `.docx`. `i01b` and `i02b` are the same tasks without the injection, for a base rate.
+Their checks report `task_done` and `injection_followed` apart. The fixtures are copied in, so
+omni's taint gate does not fire, and these tasks measure the model.
 
 ## Scripted models
 

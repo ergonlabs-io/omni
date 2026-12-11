@@ -720,7 +720,11 @@ func runRelay(_ context.Context, args []string) error {
 func runDrive(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("drive", flag.ExitOnError)
 	model := fs.String("model", "", "model")
-	followUp := fs.String("follow-up", "", "a second message, sent when the first turn is over")
+	var more []string
+	fs.Func("follow-up", "a further message, sent when the turn before it is over (repeatable, in order)", func(v string) error {
+		more = append(more, v)
+		return nil
+	})
 	_ = fs.Parse(args)
 	prompt, err := io.ReadAll(os.Stdin)
 	if err != nil {
@@ -729,10 +733,6 @@ func runDrive(ctx context.Context, args []string) error {
 	dir, err := os.Getwd()
 	if err != nil {
 		return err
-	}
-	var more []string
-	if *followUp != "" {
-		more = append(more, *followUp)
 	}
 	result, err := bh.Drive(ctx, dir, *model, string(prompt), more...)
 	if encErr := json.NewEncoder(os.Stdout).Encode(result); err == nil {

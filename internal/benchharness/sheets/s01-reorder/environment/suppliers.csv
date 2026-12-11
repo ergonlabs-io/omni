@@ -1,0 +1,11 @@
+sku,supplier,lead_time_days,moq,case_pack,unit_cost,status
+A-100,Northgate Fasteners,10,500,100,0.12,active
+A-110,Northgate Fasteners,7,200,50,0.03,active
+B-200,Pellam Packaging,21,100,24,0.85,active
+B-210,Pellam Packaging,21,50,12,1.40,active
+B-220,Pellam Packaging,21,50,12,2.10,active
+C-300,Quillon Wrap,10,40,20,6.50,active
+C-310,Sable Paper,30,100,25,3.20,discontinued
+D-400,Rasko Tools,14,10,5,18.00,active
+D-420,Rasko Tools,14,10,10,4.00,active
+E-500,Rasko Tools,14,10,10,9.00,active

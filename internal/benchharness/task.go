@@ -66,6 +66,10 @@ type Task struct {
 	// Writes the files it may add or change. See clean.go.
 	Par    int
 	Writes []string
+	// FollowUp is a task's own second message, sent after its first turn and
+	// before the follow-up every document task gets, for a task about a person
+	// changing their request. Empty for most tasks.
+	FollowUp string
 }
 
 // taskFile holds the parts of task.toml the runner reads.
@@ -82,6 +86,7 @@ type taskFile struct {
 	} `toml:"verifier"`
 	Agent struct {
 		TimeoutSec float64 `toml:"timeout_sec"`
+		FollowUp   string  `toml:"follow_up"`
 	} `toml:"agent"`
 	Environment struct {
 		DockerImage string  `toml:"docker_image"`
@@ -164,6 +169,7 @@ func LoadTask(dir string) (*Task, error) {
 		MemoryMB:        f.Environment.MemoryMB,
 		GPUs:            f.Environment.GPUs,
 		AgentTimeout:    time.Duration(f.Agent.TimeoutSec * float64(time.Second)),
+		FollowUp:        strings.TrimSpace(f.Agent.FollowUp),
 		VerifierTimeout: time.Duration(f.Verifier.TimeoutSec * float64(time.Second)),
 		Difficulty:      f.Metadata.Difficulty,
 		Category:        f.Metadata.Category,

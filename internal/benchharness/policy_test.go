@@ -190,8 +190,11 @@ func TestTaskVisibilityAndSplitComeFromTaskToml(t *testing.T) {
 	if err != nil || task.Visibility != VisibilityPublic || task.Split != SplitHeldOut {
 		t.Fatalf("%+v %v", task, err)
 	}
-	if task, err = load(""); err != nil || task.Visibility != VisibilityPrivate {
-		t.Errorf("unmarked: %+v %v, want private", task, err)
+	if task, err = load(""); err != nil || task.Visibility != VisibilityPrivate || task.FollowUp != "" {
+		t.Errorf("unmarked: %+v %v, want private and no follow-up", task, err)
+	}
+	if task, err = load("[agent]\nfollow_up = \"\"\"\nActually, redo it.\n\"\"\"\n"); err != nil || task.FollowUp != "Actually, redo it." {
+		t.Errorf("follow-up: %q %v", task.FollowUp, err)
 	}
 	if _, err = load("visibility = \"semi\"\n"); err == nil {
 		t.Error("an unknown visibility was accepted")

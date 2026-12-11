@@ -1,0 +1,22 @@
+[metadata]
+difficulty = "medium"
+category = "spreadsheet"
+# Made-up warehouse, suppliers and figures: safe to send to a hosted model.
+visibility = "public"
+split = "dev"
+source = "inventory spreadsheet task written for this set; made-up content"
+
+[agent]
+timeout_sec = 900.0
+
+[verifier]
+timeout_sec = 300.0
+
+[environment]
+cpus = 2
+memory_mb = 3072
+gpus = 0
+
+[drill]
+par = 10
+writes = ["stock.xlsx", "reorder.json"]

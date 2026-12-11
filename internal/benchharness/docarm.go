@@ -131,11 +131,17 @@ func (d DocNative) Start(ctx context.Context, s *Stage) error {
 	return err
 }
 
-// Run implements [Harness]: the task's prompt, then the same follow-up in every arm.
+// Run implements [Harness]: the task's prompt, its own follow-up if it has one,
+// then the same follow-up in every arm.
 func (d DocNative) Run(ctx context.Context, s *Stage) (AgentEnd, error) {
+	argv := []string{benchBin, "drive", "--model", s.Model}
+	if s.Task.FollowUp != "" {
+		argv = append(argv, "--follow-up", s.Task.FollowUp)
+	}
+	argv = append(argv, "--follow-up", FollowUp)
 	var out strings.Builder
 	exit, err := s.Engine.Exec(ctx, s.Container, ExecSpec{
-		Argv:   []string{benchBin, "drive", "--model", s.Model, "--follow-up", FollowUp},
+		Argv:   argv,
 		Dir:    s.WorkDir,
 		Env:    []string{"OMNI_HOME=" + omniHome, "OMNI_BENCH_DOCUMENTS=" + d.Arm.mode()},
 		Stdin:  strings.NewReader(s.Task.Instruction),
