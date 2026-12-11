@@ -82,6 +82,7 @@ diff.changes[].oldHash
 diff.changes[].omitted
 diff.changes[].removed
 document_check (entire kind)
+document_check.added[]
 document_check.files[].findings[].count
 document_check.files[].findings[].feature
 document_check.files[].findings[].items[]
