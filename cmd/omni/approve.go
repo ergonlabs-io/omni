@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -141,7 +142,12 @@ func runApprove(inv *Invocation) int {
 		return report(err)
 	}
 	if a.id == "" {
-		return listApprovals(os.Stdout, pending.Approvals, a.json)
+		read := func(session event.SessionID, ref event.Capture) ([]byte, bool, error) {
+			var got api.ReadCaptureResult
+			err := d.call(ctx, "session.readCapture", api.ReadCaptureParams{SessionID: session, SHA256: ref.SHA256}, &got)
+			return got.Data, got.Gone, err
+		}
+		return listApprovals(os.Stdout, pending.Approvals, a.json, read)
 	}
 	if err := decide(ctx, d, a, session, pending.Approvals); err != nil {
 		return report(err)
@@ -149,9 +155,13 @@ func runApprove(inv *Invocation) int {
 	return exitOK
 }
 
+// readCapture reads a capture a session's log names. gone says it is no longer kept.
+type readCapture func(session event.SessionID, ref event.Capture) (data []byte, gone bool, err error)
+
 // listApprovals shows what's waiting. Item.Text keeps omni's statements apart from
-// the model's words, which is the difference this list exists to show.
-func listApprovals(w io.Writer, pending []api.PendingApproval, asJSON bool) int {
+// the model's words, which is the difference this list exists to show. read, which
+// may be nil, fetches a step's exact values, which the log keeps only as a capture.
+func listApprovals(w io.Writer, pending []api.PendingApproval, asJSON bool, read readCapture) int {
 	if len(pending) == 0 && !asJSON {
 		fmt.Fprintln(os.Stderr, "nothing is waiting")
 		return exitOK
@@ -173,6 +183,13 @@ func listApprovals(w io.Writer, pending []api.PendingApproval, asJSON bool) int 
 		if s.Command != "" && s.Consequence == nil {
 			fmt.Fprintf(w, "  %s: %s\n", cell(s.Tool), strconv.Quote(event.Clean(s.Command)))
 		}
+		if c := s.Consequence; c != nil && c.Detail != nil {
+			session := c.Detail.Session
+			if session == "" {
+				session = p.SessionID
+			}
+			wholeAddresses(w, session, *c.Detail, read)
+		}
 		if s.Document != nil {
 			documentPreview(w, *s.Document)
 		}
@@ -185,6 +202,54 @@ func listApprovals(w io.Writer, pending []api.PendingApproval, asJSON bool) int 
 		fmt.Fprintln(os.Stderr, "to answer one: omni approve <approval-id> [--reject | --always]")
 	}
 	return exitOK
+}
+
+// maxWholeAddress is how much of a whole address the list shows, in characters. A
+// query can carry pages of data; this is enough to see what it carries, and the cut
+// is said in omni's words.
+const maxWholeAddress = 2000
+
+// wholeAddresses shows the addresses a step goes to with their query and fragment,
+// which the log leaves out and keeps for the person as a capture. Data a navigation
+// carries out is in the query, so a person can't judge one without it. A typed text
+// stays withheld, as a terminal's scrollback keeps what it is shown.
+//
+// An address is the model's words, and may be a page's: it is quoted, so a control
+// character or a terminal escape in it is shown escaped and never acts, and it can't
+// start a line of omni's.
+func wholeAddresses(w io.Writer, session event.SessionID, ref event.Capture, read readCapture) {
+	if read == nil {
+		return
+	}
+	data, gone, err := read(session, ref)
+	var kept struct {
+		Values []event.ConsequenceValue `json:"values"`
+	}
+	switch {
+	case err != nil:
+		fmt.Fprintf(w, "  whole address: couldn't be read: %s\n", cell(err.Error()))
+		return
+	case gone:
+		fmt.Fprintln(w, "  whole address: no longer kept")
+		return
+	case json.Unmarshal(data, &kept) != nil:
+		fmt.Fprintln(w, "  whole address: couldn't be read")
+		return
+	}
+	for _, v := range kept.Values {
+		if v.Label != event.ValueAddress {
+			continue
+		}
+		shown := []rune(strings.ToValidUTF8(v.Value, string(utf8.RuneError)))
+		total := len(shown)
+		if total > maxWholeAddress {
+			shown = shown[:maxWholeAddress]
+		}
+		fmt.Fprintf(w, "  whole address: %s\n", strconv.Quote(string(shown)))
+		if total > maxWholeAddress {
+			fmt.Fprintf(w, "  the whole address is cut short: %d of its %d characters are shown\n", maxWholeAddress, total)
+		}
+	}
 }
 
 // documentPreview shows what a document edit would change. The patch is the
