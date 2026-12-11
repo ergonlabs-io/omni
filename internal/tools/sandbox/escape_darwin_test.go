@@ -171,3 +171,43 @@ func TestCaseDoesNotHelpSwapAWorktree(t *testing.T) {
 		t.Error("the worktree's entry moved")
 	}
 }
+
+// Homebrew's etc holds the settings of the person's services, passwords among them,
+// and /Library the device-management, network and VPN settings anyone can read. The
+// rest of Homebrew's etc, which builds read, stays open.
+func TestSystemSecretsOnMacAreHidden(t *testing.T) {
+	b := newBox(t)
+	var paths []string
+	for _, etc := range []string{"/opt/homebrew/etc", "/usr/local/etc"} {
+		for _, name := range []string{"my.cnf", "odbc.ini", "wgetrc", "npmrc", "redis.conf", "redis-sentinel.conf",
+			"pgbouncer.ini", "userlist.txt", "nginx/cert.key", "httpd/httpd.conf", "php/8.3/php-fpm.conf",
+			"unbound/unbound_server.key", "openldap/slapd.conf", "mosquitto/passwd", "rabbitmq/rabbitmq.conf"} {
+			paths = append(paths, filepath.Join(etc, name))
+		}
+	}
+	paths = append(paths,
+		"/Library/Managed Preferences/me/com.example.plist",
+		"/Library/Preferences/SystemConfiguration/preferences.plist",
+		"/Library/Preferences/com.apple.networkextension.plist",
+		"/Library/Preferences/com.apple.networkextension.control.plist",
+		"/Library/Preferences/com.apple.networkextension.necp.plist",
+	)
+	for _, path := range paths {
+		if err := b.sb.CheckRead(path); !errorsIs(err, ErrProtected) {
+			t.Errorf("CheckRead(%s): %v", path, err)
+		}
+		if exists(path) {
+			b.mustFail(t, "cat '"+path+"' > /dev/null")
+		}
+	}
+	for _, path := range []string{"/opt/homebrew/etc/openssl@3/cert.pem", "/opt/homebrew/etc/gitconfig", "/Library/Preferences/.GlobalPreferences.plist"} {
+		if err := b.sb.CheckRead(path); errorsIs(err, ErrProtected) {
+			t.Errorf("CheckRead(%s): %v", path, err)
+		}
+		if exists(path) {
+			if out, code := b.sh(t, "cat '"+path+"' > /dev/null"); code != 0 {
+				t.Errorf("%s couldn't be read: %s", path, out)
+			}
+		}
+	}
+}

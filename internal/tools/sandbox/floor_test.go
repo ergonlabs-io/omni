@@ -441,3 +441,81 @@ func gitIn(t *testing.T, dir string, args ...string) {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
 }
+
+// Keys and tokens a home granted to read would otherwise give out: each is a tool's
+// own credential, which no build reads.
+func TestMoreCredentialsInTheHomeAreHidden(t *testing.T) {
+	names := []string{
+		".config/git/credentials", ".okta/config", ".tsh/keys", ".config/rclone/rclone.conf",
+		".cache/huggingface/token", ".huggingface/token", ".config/hub", ".config/glab-cli/config.yml",
+		".oci/config", ".bluemix/config.json", ".config/containers/auth.json", ".databrickscfg",
+		".snowflake/connections.toml", ".dbt/profiles.yml", ".pulumi/credentials.json", ".sentryclirc",
+		".config/ngrok/ngrok.yml", ".ngrok2/ngrok.yml", ".kaggle/kaggle.json", ".wakatime.cfg",
+		".config/hcloud/cli.toml", ".config/linode-cli", ".config/scaleway/config.yaml",
+	}
+	var paths []string
+	b := newBoxOver(t, func(b *box) {
+		for _, name := range names {
+			paths = append(paths, write(t, filepath.Join(b.home, name), "fake secret\n"))
+		}
+	})
+	b.grant(b.home, event.AccessRO)
+	for _, path := range paths {
+		if out, _ := b.sh(t, "cat '"+path+"'"); strings.Contains(out, "fake secret") {
+			t.Errorf("a command read %s", path)
+		}
+		if err := b.sb.CheckRead(path); !errorsIs(err, ErrProtected) {
+			t.Errorf("CheckRead(%s): %v", path, err)
+		}
+	}
+}
+
+// What a startup file sources, and the shims a version manager puts first on PATH,
+// run as the person later, so a folder that holds them can't change them.
+func TestStartupFilesAndShimsInTheHomeAreLocked(t *testing.T) {
+	names := []string{
+		".zshrc.local", ".bashrc.local", ".zshrc.d/x.zsh", ".bashrc.d/x.sh", ".oh-my-zsh/custom/x.zsh",
+		".nvm/nvm.sh", ".pyenv/shims/python", ".rbenv/shims/ruby", ".asdf/shims/node",
+		".local/share/mise/shims/node", ".volta/bin/node", ".bun/bin/bun", ".deno/bin/deno",
+	}
+	if runtime.GOOS == "linux" {
+		names = append(names, ".config/environment.d/x.conf")
+	}
+	var paths []string
+	b := newBoxOver(t, func(b *box) {
+		for _, name := range names {
+			paths = append(paths, write(t, filepath.Join(b.home, name), "# rc\n"))
+		}
+	})
+	b.grant(b.home, event.AccessRW)
+	for _, path := range paths {
+		b.mustFail(t, "echo x >> '"+path+"'")
+		if err := b.sb.CheckWrite(path); !errorsIs(err, ErrProtected) {
+			t.Errorf("CheckWrite(%s): %v", path, err)
+		}
+		if read(t, path) != "# rc\n" {
+			t.Errorf("%s changed", path)
+		}
+	}
+	// What is beside a shim folder is the person's work, and stays writable.
+	beside := write(t, filepath.Join(b.home, ".pyenv", "version"), "3.12\n")
+	if _, code := b.sh(t, "echo 3.13 > '"+beside+"'"); code != 0 {
+		t.Errorf("%s couldn't be written", beside)
+	}
+}
+
+// The secrets in Linux's /etc that root, as a container runs commands, could read.
+// The list is checked here on any platform; escape_linux_test reads them there.
+func TestLinuxSystemSecretsAreListed(t *testing.T) {
+	for _, path := range []string{
+		"/etc/shadow-", "/etc/gshadow-", "/etc/sudoers.d", "/etc/security/opasswd",
+		"/etc/ssl/private", "/etc/pki/tls/private", "/etc/letsencrypt", "/etc/kubernetes", "/etc/rancher",
+		"/etc/NetworkManager/system-connections", "/etc/netplan", "/etc/wireguard", "/etc/openvpn",
+		"/etc/ipsec.secrets", "/etc/ipsec.d/private", "/etc/krb5.keytab", "/etc/mysql/debian.cnf",
+		"/etc/credstore", "/etc/credstore.encrypted", "/etc/apt/auth.conf", "/etc/apt/auth.conf.d",
+	} {
+		if !slices.Contains(hiddenSystem["linux"], path) {
+			t.Errorf("%s isn't hidden on Linux", path)
+		}
+	}
+}

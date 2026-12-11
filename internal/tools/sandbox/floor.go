@@ -110,6 +110,31 @@ var hiddenInHome = []string{
 	".orbstack",
 	".colima",
 	".lima",
+
+	// More keys and tokens no build reads, for a home granted to read.
+	".config/git/credentials",
+	".okta",
+	".tsh",
+	".config/rclone",
+	".cache/huggingface/token",
+	".huggingface/token",
+	".config/hub",
+	".config/glab-cli",
+	".oci",
+	".bluemix",
+	".config/containers/auth.json",
+	".databrickscfg",
+	".snowflake",
+	".dbt/profiles.yml",
+	".pulumi/credentials.json",
+	".sentryclirc",
+	".config/ngrok",
+	".ngrok2",
+	".kaggle",
+	".wakatime.cfg",
+	".config/hcloud",
+	".config/linode-cli",
+	".config/scaleway",
 }
 
 // hiddenInHomeOn is what only one platform keeps in the home: browser profiles,
@@ -144,12 +169,53 @@ var hiddenInHomeOn = map[string][]string{
 	},
 }
 
-// hiddenSystem matters on Linux for a command running as root, which is the usual
-// case in a container. On macOS these are the data of Homebrew's databases, which
-// would otherwise be readable as part of /opt, and where an Intel Mac keeps them.
+// hiddenSystem is what the system folders a command reads hold of secrets. On
+// Linux it matters for a command running as root, which is the usual case in a
+// container: keys, VPN and network passwords, and the credentials of services. On
+// macOS it is the data of Homebrew's databases and the settings of the person's
+// Homebrew services, which would otherwise be readable as part of /opt, where an
+// Intel Mac keeps them too, and the device-management, network and VPN
+// files in /Library, which anyone can read. The rest of Homebrew's etc stays open:
+// openssl, CA certificates and git's own config are read by builds.
 var hiddenSystem = map[string][]string{
-	"linux":  {"/etc/shadow", "/etc/gshadow", "/etc/sudoers", "/etc/ssh"},
-	"darwin": {"/opt/homebrew/var", "/usr/local/var"},
+	"linux": {
+		"/etc/shadow", "/etc/gshadow", "/etc/sudoers", "/etc/ssh",
+		"/etc/shadow-", "/etc/gshadow-", "/etc/sudoers.d", "/etc/security/opasswd",
+		"/etc/ssl/private", "/etc/pki/tls/private", "/etc/letsencrypt",
+		"/etc/kubernetes", "/etc/rancher",
+		"/etc/NetworkManager/system-connections", "/etc/netplan",
+		"/etc/wireguard", "/etc/openvpn", "/etc/ipsec.secrets", "/etc/ipsec.d/private",
+		"/etc/krb5.keytab", "/etc/mysql/debian.cnf",
+		"/etc/credstore", "/etc/credstore.encrypted",
+		"/etc/apt/auth.conf", "/etc/apt/auth.conf.d",
+	},
+	"darwin": slices.Concat(
+		[]string{"/opt/homebrew/var", "/usr/local/var"},
+		homebrewServices("/opt/homebrew/etc"),
+		homebrewServices("/usr/local/etc"),
+		[]string{
+			"/Library/Managed Preferences",
+			"/Library/Preferences/SystemConfiguration",
+			"/Library/Preferences/com.apple.networkextension.plist",
+			"/Library/Preferences/com.apple.networkextension.control.plist",
+			"/Library/Preferences/com.apple.networkextension.necp.plist",
+		},
+	),
+}
+
+// homebrewServices names what in a Homebrew etc holds a service's passwords, keys
+// or tokens.
+func homebrewServices(etc string) []string {
+	var paths []string
+	for _, name := range []string{
+		"my.cnf", "odbc.ini", "wgetrc", "npmrc",
+		"redis.conf", "redis-sentinel.conf",
+		"pgbouncer.ini", "userlist.txt",
+		"nginx", "httpd", "php", "unbound", "openldap", "mosquitto", "rabbitmq",
+	} {
+		paths = append(paths, filepath.Join(etc, name))
+	}
+	return paths
 }
 
 // lockedInHome is relative to the user's home, and matters once a session has
@@ -184,12 +250,28 @@ var lockedInHome = []lockedName{
 	{"bin", true},
 	{".ssh/rc", false},
 	{"Library/LaunchAgents", true},
+
+	// What a startup file above sources, and the shims a version manager puts first
+	// on PATH.
+	{".zshrc.local", false},
+	{".bashrc.local", false},
+	{".zshrc.d", true},
+	{".bashrc.d", true},
+	{".oh-my-zsh/custom", true},
+	{".nvm/nvm.sh", false},
+	{".pyenv/shims", true},
+	{".rbenv/shims", true},
+	{".asdf/shims", true},
+	{".local/share/mise/shims", true},
+	{".volta/bin", true},
+	{".bun/bin", true},
+	{".deno/bin", true},
 }
 
 // lockedInHomeOn is the same for what one platform's desktop starts by itself.
 var lockedInHomeOn = map[string][]lockedName{
 	"darwin": {{"Library/Preferences/com.apple.Terminal.plist", false}},
-	"linux":  {{".config/autostart", true}, {".config/systemd/user", true}},
+	"linux":  {{".config/autostart", true}, {".config/systemd/user", true}, {".config/environment.d", true}},
 }
 
 // lockedInFolder is relative to each read-write folder. Each is protected even

@@ -292,3 +292,26 @@ func TestSessionBusIsOutOfReachLinux(t *testing.T) {
 		c.Close()
 	}
 }
+
+// What root, as a container runs commands, could read in /etc: keys, VPN and network
+// passwords, and services' credentials.
+func TestSystemSecretsOnLinuxAreHidden(t *testing.T) {
+	b := newBox(t)
+	for _, path := range hiddenSystem["linux"] {
+		if err := b.sb.CheckRead(filepath.Join(path, "x")); !errorsIs(err, ErrProtected) {
+			t.Errorf("CheckRead in %s: %v", path, err)
+		}
+		// A mask shows an empty file or folder in its place.
+		if exists(path) {
+			if out, _ := b.sh(t, "cat '"+path+"' 2>/dev/null; find '"+path+"' -mindepth 1 2>/dev/null"); out != "" {
+				t.Errorf("%s shows through: %q", path, out)
+			}
+		}
+	}
+	// What a build reads there stays open.
+	for _, path := range []string{"/etc/passwd", "/etc/hosts", "/etc/ssl/certs"} {
+		if err := b.sb.CheckRead(path); errorsIs(err, ErrProtected) {
+			t.Errorf("CheckRead(%s): %v", path, err)
+		}
+	}
+}
