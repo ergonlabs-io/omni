@@ -581,24 +581,28 @@ const egressReach = "network for this command, through omni's egress proxy, with
 // so it has to be what the sandbox does there. Linux binds / under full, which
 // brings every Unix socket on the machine with it but the session bus, which the
 // sandbox covers, since the keychain answers there. busOpen says the bus has an
-// address no mount can cover. macOS keeps every socket shut.
+// address no mount can cover. macOS keeps every socket shut. Full has no egress
+// proxy, so it reaches what this computer does: its own services on loopback, omni's
+// among them, the local network, and a cloud machine's metadata address.
 func escalationReach(goos string, esc Escalation, busOpen bool) string {
 	const floor = "Protected paths stay closed."
+	const network = "network to anything this computer can reach, including services running on it " +
+		"(such as omni's model proxy, databases and docker), your local network and cloud metadata addresses, "
 	switch {
 	case esc == EscalateNetwork && goos == "linux":
 		return egressReach + "Unix sockets outside the session's folders stay closed. " + floor
 	case esc == EscalateNetwork:
 		return egressReach + "Unix sockets stay closed. " + floor
 	case esc == EscalateFull && goos == "linux" && busOpen:
-		return "network, write access to the whole machine, and every Unix socket, " +
+		return network + "write access to the whole machine, and every Unix socket, " +
 			"such as docker.sock, which can mean root, and the session bus, " +
 			"which can read the keychain and MCP sign-ins. " + floor
 	case esc == EscalateFull && goos == "linux":
-		return "network, write access to the whole machine, and every Unix socket, " +
+		return network + "write access to the whole machine, and every Unix socket, " +
 			"such as docker.sock, which can mean root. The session bus, where the keychain answers, " +
 			"stays closed. " + floor
 	case esc == EscalateFull:
-		return "network and write access to the whole machine. Unix sockets stay closed. " + floor
+		return network + "and write access to the whole machine. Unix sockets stay closed. " + floor
 	}
 	return ""
 }
