@@ -542,3 +542,16 @@ func TestOldRequestsReasonIsNotADaemonCode(t *testing.T) {
 		t.Fatalf("%+v", req)
 	}
 }
+
+// An address in an approval is escaped down to printable ASCII, so nothing that
+// draws as nothing can stand in it unseen; the mark for a query left out stays as it
+// reads, and a literal escape in the address isn't taken for one.
+func TestAnApprovalsAddressShowsEveryCharacter(t *testing.T) {
+	c := Consequence{Summary: "Open a page", Site: "https://c.example", Browser: "b", UndoText: "u",
+		Values: []ConsequenceValue{{Label: ValueAddress, Value: "https://c.example/n\ufe0f\u3164\\u2026\x1b?" + ScrubbedQuery}}}
+	text := ApprovalRequest{Subject: Subject{Consequence: &c}}.text()
+	want := `address: "https://c.example/n\ufe0f\u3164\\u2026\x1b?` + ScrubbedQuery + `"`
+	if !strings.Contains(text, want) {
+		t.Errorf("no %s in:\n%s", want, text)
+	}
+}

@@ -63,6 +63,16 @@ describe('formatCommand', () => {
     ['E01F0', 'an unassigned variation-selector-block code point'],
     ['E0FFF', 'the last of the default-ignorable plane 14 range'],
     ['2800', 'the braille blank'],
+    ['00A0', 'a no-break space'],
+    ['1680', 'the Ogham space mark'],
+    ['2000', 'an en quad'],
+    ['2003', 'an em space'],
+    ['200A', 'a hair space'],
+    ['202F', 'a narrow no-break space'],
+    ['205F', 'a medium mathematical space'],
+    ['3000', 'the ideographic space'],
+    ['FFFC', 'the object replacement character'],
+    ['1D159', 'a null notehead'],
   ]
   it.each(SMUGGLERS)('shows U+%s, %s, as a hidden part', (hex, _what) => {
     const ch = String.fromCodePoint(Number.parseInt(hex, 16))

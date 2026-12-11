@@ -20,7 +20,7 @@ import (
 const approveHelp = `omni approve — list what sessions are waiting on, and answer it
 
 USAGE
-    omni approve [--session <session>] [--json]
+    omni approve [--session <session>] [--json | --whole]
     omni approve <approval-id> [--reject | --always] [--response <json>] [--session <session>]
 
 With no ID, approve lists the approvals waiting on someone. With one, it answers
@@ -31,7 +31,10 @@ Words after "the agent says" are the model's. They prove nothing.
 
 A browser step is shown by what it would do: where, what it sends, in which
 browser, and whether it can be undone. omni words all of it; a quoted value is
-the exact text the step uses, which the model may have written.
+the exact text the step uses, which the model may have written. A step that goes
+to an address shows it whole, query and all, as what the query carries is what
+it sends. Anything in it that isn't printable ASCII is shown escaped, and a long
+one is shown by its two ends unless --whole is given.
 
 A yes to a tainted session's approval can only come from a terminal of your own, in
 the foreground, and not from inside a session. Anything can say no.
@@ -41,7 +44,10 @@ FLAGS
     --always             say yes, for as long as the approval says that lasts
     --response <json>    the answer to a question from an MCP server
     --session <session>  only this session: an ID, the start of one, or a name
-    --json               one approval per line, as the daemon sent it
+    --whole              show each whole address in full, however long
+    --json               one approval per line, as the daemon sent it: an
+                         address in it is cut, and session.readCapture reads
+                         the whole one its consequence's detail names
 `
 
 // approveArgs is the command line of approve.
@@ -51,6 +57,7 @@ type approveArgs struct {
 	decision event.ApprovalOption
 	response json.RawMessage
 	json     bool
+	whole    bool
 }
 
 // parseApprove reads approve's arguments. A nil result means it has dealt with them,
@@ -73,6 +80,8 @@ func parseApprove(args []string) (*approveArgs, int) {
 			return nil, exitOK
 		case arg == "--json":
 			a.json = true
+		case arg == "--whole":
+			a.whole = true
 		case arg == "--reject":
 			reject = true
 		case arg == "--always":
@@ -110,6 +119,8 @@ func parseApprove(args []string) (*approveArgs, int) {
 		return nil, usageErr(approveHelp, "which approval? omni approve lists them")
 	case a.id != "" && a.json:
 		return nil, usageErr(approveHelp, "--json is for the list")
+	case a.whole && (a.id != "" || a.json):
+		return nil, usageErr(approveHelp, "--whole is for the list as it reads")
 	case reject:
 		a.decision = event.RejectOnce
 	case always:
@@ -147,7 +158,7 @@ func runApprove(inv *Invocation) int {
 			err := d.call(ctx, "session.readCapture", api.ReadCaptureParams{SessionID: session, SHA256: ref.SHA256}, &got)
 			return got.Data, got.Gone, err
 		}
-		return listApprovals(os.Stdout, pending.Approvals, a.json, read)
+		return listApprovals(os.Stdout, pending.Approvals, a.json, read, a.whole)
 	}
 	if err := decide(ctx, d, a, session, pending.Approvals); err != nil {
 		return report(err)
@@ -161,7 +172,7 @@ type readCapture func(session event.SessionID, ref event.Capture) (data []byte, 
 // listApprovals shows what's waiting. Item.Text keeps omni's statements apart from
 // the model's words, which is the difference this list exists to show. read, which
 // may be nil, fetches a step's exact values, which the log keeps only as a capture.
-func listApprovals(w io.Writer, pending []api.PendingApproval, asJSON bool, read readCapture) int {
+func listApprovals(w io.Writer, pending []api.PendingApproval, asJSON bool, read readCapture, whole bool) int {
 	if len(pending) == 0 && !asJSON {
 		fmt.Fprintln(os.Stderr, "nothing is waiting")
 		return exitOK
@@ -183,12 +194,8 @@ func listApprovals(w io.Writer, pending []api.PendingApproval, asJSON bool, read
 		if s.Command != "" && s.Consequence == nil {
 			fmt.Fprintf(w, "  %s: %s\n", cell(s.Tool), strconv.Quote(event.Clean(s.Command)))
 		}
-		if c := s.Consequence; c != nil && c.Detail != nil {
-			session := c.Detail.Session
-			if session == "" {
-				session = p.SessionID
-			}
-			wholeAddresses(w, session, *c.Detail, read)
+		if c := s.Consequence; c != nil {
+			wholeAddresses(w, *c, read, whole)
 		}
 		if s.Document != nil {
 			documentPreview(w, *s.Document)
@@ -204,51 +211,76 @@ func listApprovals(w io.Writer, pending []api.PendingApproval, asJSON bool, read
 	return exitOK
 }
 
-// maxWholeAddress is how much of a whole address the list shows, in characters. A
-// query can carry pages of data; this is enough to see what it carries, and the cut
-// is said in omni's words.
-const maxWholeAddress = 2000
+// wholeEnds is how much of each end of a whole address the list shows, in
+// characters, unless --whole asks for all of it. Data can sit anywhere in a query,
+// padded out to push it past a bound, so the cut is in the middle and said in
+// omni's words, with how to see the rest.
+const wholeEnds = 1000
 
 // wholeAddresses shows the addresses a step goes to with their query and fragment,
 // which the log leaves out and keeps for the person as a capture. Data a navigation
 // carries out is in the query, so a person can't judge one without it. A typed text
 // stays withheld, as a terminal's scrollback keeps what it is shown.
 //
-// An address is the model's words, and may be a page's: it is quoted, so a control
-// character or a terminal escape in it is shown escaped and never acts, and it can't
-// start a line of omni's.
-func wholeAddresses(w io.Writer, session event.SessionID, ref event.Capture, read readCapture) {
-	if read == nil {
+// An address is the model's words, and may be a page's: it is quoted with every
+// character that isn't printable ASCII escaped (strconv.QuoteToASCII), so a control
+// character or terminal escape never acts, a line of omni's can't start in it, and a
+// character that draws as nothing, such as a variation selector, still shows.
+//
+// Where the consequence names an address and no whole one can be shown, it says so,
+// so a person never takes the cut address for all of it.
+func wholeAddresses(w io.Writer, c event.Consequence, read readCapture, all bool) {
+	expects := slices.ContainsFunc(c.Values, func(v event.ConsequenceValue) bool { return v.Label == event.ValueAddress })
+	if c.Detail == nil || read == nil {
+		if expects {
+			fmt.Fprintln(w, "  whole address: isn't available to this client, so what its query sends isn't shown")
+		}
 		return
 	}
-	data, gone, err := read(session, ref)
+	unread := func(why string) {
+		if expects {
+			fmt.Fprintf(w, "  whole address: couldn't be read: %s, so what its query sends isn't shown\n", why)
+		}
+	}
+	if c.Detail.Session == "" {
+		unread("the approval names no session that keeps it")
+		return
+	}
+	data, gone, err := read(c.Detail.Session, *c.Detail)
 	var kept struct {
 		Values []event.ConsequenceValue `json:"values"`
 	}
 	switch {
 	case err != nil:
-		fmt.Fprintf(w, "  whole address: couldn't be read: %s\n", cell(err.Error()))
+		unread(cell(err.Error()))
 		return
 	case gone:
-		fmt.Fprintln(w, "  whole address: no longer kept")
+		if expects {
+			fmt.Fprintln(w, "  whole address: no longer kept, so what its query sends isn't shown")
+		}
 		return
 	case json.Unmarshal(data, &kept) != nil:
-		fmt.Fprintln(w, "  whole address: couldn't be read")
+		unread("what is kept isn't omni's list of values")
 		return
 	}
+	shown := 0
 	for _, v := range kept.Values {
 		if v.Label != event.ValueAddress {
 			continue
 		}
-		shown := []rune(strings.ToValidUTF8(v.Value, string(utf8.RuneError)))
-		total := len(shown)
-		if total > maxWholeAddress {
-			shown = shown[:maxWholeAddress]
+		shown++
+		chars := []rune(strings.ToValidUTF8(v.Value, string(utf8.RuneError)))
+		if all || len(chars) <= 2*wholeEnds {
+			fmt.Fprintf(w, "  whole address: %s\n", strconv.QuoteToASCII(string(chars)))
+			continue
 		}
-		fmt.Fprintf(w, "  whole address: %s\n", strconv.Quote(string(shown)))
-		if total > maxWholeAddress {
-			fmt.Fprintf(w, "  the whole address is cut short: %d of its %d characters are shown\n", maxWholeAddress, total)
-		}
+		fmt.Fprintf(w, "  whole address, start: %s\n", strconv.QuoteToASCII(string(chars[:wholeEnds])))
+		fmt.Fprintf(w, "  whole address, end: %s\n", strconv.QuoteToASCII(string(chars[len(chars)-wholeEnds:])))
+		fmt.Fprintf(w, "  whole address: %d characters between them are not shown, which may carry data; omni approve --whole shows them\n",
+			len(chars)-2*wholeEnds)
+	}
+	if shown == 0 {
+		unread("what is kept holds no address")
 	}
 }
 

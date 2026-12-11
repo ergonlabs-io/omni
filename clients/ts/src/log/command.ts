@@ -11,9 +11,13 @@ const MAX_BLANK_RUN = 2
 // selectors, joiners, fillers, the Mongolian vowel separator and so on. The Hangul
 // fillers are listed too, as some fonts draw them. U+2028 and U+2029 are line
 // breaks to a reader. U+2800, the braille blank, draws as a space that trim() keeps.
+// Every space but the plain one is marked too (no-break, ideographic, en, em, thin and
+// the rest), as each passes for an ordinary space or for the end of a line, and so are
+// U+FFFC, the object replacement, and U+1D159, a null notehead, which draw as nothing
+// in many fonts.
 // The u flag matters: without it an astral character is two surrogates no range names.
 const INVISIBLE =
-  /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800\u115f\u1160\u3164\uffa0]/u
+  /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800\u115f\u1160\u3164\uffa0\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\ufffc\u{1d159}]/u
 
 function name(ch: string): string {
   if (ch === '\t') return '⇥'
