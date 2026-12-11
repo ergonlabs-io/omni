@@ -24,6 +24,45 @@ func Canonical(path string) (string, error) {
 	return newSpeller().canonical(path)
 }
 
+// ErrByNumber refuses a path through /.vol, which macOS reaches any file through
+// by its volume's and its own number, so that no rule about where it is applies to
+// it. Nothing a person gives omni needs it.
+var ErrByNumber = errors.New("project: a path through /.vol names a file by number; give its own path")
+
+// volfs is where macOS names files by number.
+const volfs = "/.vol"
+
+// byNumber says path is through /.vol, on macOS.
+func byNumber(path string) bool {
+	return runtime.GOOS == "darwin" && (path == volfs || strings.HasPrefix(path, volfs+"/"))
+}
+
+// linksByNumber says path is a link that leads, link by link, into /.vol.
+func linksByNumber(path string) (string, bool) {
+	for range 40 {
+		if !isLink(path) {
+			return "", false
+		}
+		to, err := os.Readlink(path)
+		if err != nil {
+			return "", false
+		}
+		if !filepath.IsAbs(to) {
+			to = filepath.Join(filepath.Dir(path), to)
+		}
+		path = filepath.Clean(to)
+		if byNumber(path) {
+			return path, true
+		}
+	}
+	return "", false
+}
+
+func isLink(path string) bool {
+	fi, err := os.Lstat(path)
+	return err == nil && fi.Mode()&os.ModeSymlink != 0
+}
+
 // dataVolume is where macOS keeps what a person can change. The system volume
 // reaches its folders through firmlinks, /Users and /private among them, so each is
 // also under here by another name.
@@ -62,9 +101,14 @@ func (sp *speller) moved(path string) (string, bool, error) {
 	if real == path {
 		return real, false, nil
 	}
-	// Spelling alone can differ, on a volume that folds names, but so can a link.
+	// Spelling alone can differ, on a volume that folds names, or through macOS's
+	// data volume, but so can a link.
 	_, link := linkOn(string(filepath.Separator), path)
-	return real, link || !sameName(real, path), nil
+	short := path
+	if strings.HasPrefix(path, dataVolume+"/") {
+		short = path[len(dataVolume):]
+	}
+	return real, link || !sameName(real, short), nil
 }
 
 // speller finds how paths are spelled on disk. Where the kernel can't say, only a
@@ -83,10 +127,16 @@ func (sp *speller) canonical(path string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("project: %w", err)
 	}
+	if byNumber(abs) {
+		return "", fmt.Errorf("%w: %s", ErrByNumber, abs)
+	}
 	tail := ""
 	for dir := abs; ; dir = filepath.Dir(dir) {
 		resolved, err := filepath.EvalSymlinks(dir)
 		if err == nil {
+			if byNumber(resolved) {
+				return "", fmt.Errorf("%w: %s leads to %s", ErrByNumber, abs, resolved)
+			}
 			resolved = offDataVolume(resolved)
 			spelled, err := sp.spell(resolved)
 			if err != nil {
@@ -96,6 +146,11 @@ func (sp *speller) canonical(path string) (string, error) {
 		}
 		if !errors.Is(err, os.ErrNotExist) || dir == filepath.Dir(dir) {
 			return "", fmt.Errorf("project: %w", err)
+		}
+		// A link into /.vol can't be followed here, as /.vol/<volume> can't be looked
+		// at, so it looks like nothing; whatever opens it later still gets there.
+		if to, ok := linksByNumber(dir); ok {
+			return "", fmt.Errorf("%w: %s leads to %s", ErrByNumber, abs, to)
 		}
 		tail = filepath.Join(filepath.Base(dir), tail)
 	}

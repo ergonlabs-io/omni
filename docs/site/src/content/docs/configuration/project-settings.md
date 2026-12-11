@@ -92,7 +92,8 @@ own home are refused: under any of those, every startup file and tool setting wo
 writable. A folder inside one of them is fine. The same refusal holds for a project's
 folders and for a folder granted to write while a session runs; any of them can still be
 given to read. These are matched however they are spelled: through a link, in another
-case on macOS, or through `/System/Volumes/Data`. omni started in one of them makes no
+case on macOS, or through `/System/Volumes/Data`. A path through `/.vol`, which names a
+file by number, is refused wherever omni takes one. omni started in one of them makes no
 project there. A project or session from before this rule keeps such a folder, read-only,
 and says so when it starts.
 

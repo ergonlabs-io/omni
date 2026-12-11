@@ -3,6 +3,7 @@ package project
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -834,5 +836,34 @@ func TestAHeldLockDoesntStopARead(t *testing.T) {
 	got, err := s.Get(p.ID)
 	if err != nil || got.ID != p.ID {
 		t.Fatalf("%+v, %v", got, err)
+	}
+}
+
+// macOS reaches any file by number through /.vol, where no rule about where it is
+// would apply. Nothing is taken that way, given or reached through a link.
+func TestNothingIsReachedByNumber(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS volfs")
+	}
+	home := tempDir(t)
+	var st syscall.Stat_t
+	if err := syscall.Stat(home, &st); err != nil {
+		t.Fatal(err)
+	}
+	vol := fmt.Sprintf("/.vol/%d/%d", st.Dev, st.Ino)
+	if _, err := os.Stat(vol); err != nil {
+		t.Skipf("no volfs: %v", err)
+	}
+	link := filepath.Join(tempDir(t), "link")
+	if err := os.Symlink(vol, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{vol, vol + "/.config", "/.vol", link, link + "/x"} {
+		if _, err := Canonical(path); !errors.Is(err, ErrByNumber) {
+			t.Errorf("Canonical(%s): %v", path, err)
+		}
+	}
+	if err := TooBroadToWrite(vol, home); !errors.Is(err, ErrTooBroadToWrite) {
+		t.Errorf("TooBroadToWrite(%s): %v", vol, err)
 	}
 }

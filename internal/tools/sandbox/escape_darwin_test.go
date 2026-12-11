@@ -1,11 +1,14 @@
 package sandbox
 
 import (
+	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -238,14 +241,77 @@ func TestTheDataVolumeKeepsTheFloor(t *testing.T) {
 		t.Error("a command read the key the long way")
 	}
 
-	// The home given to write, spelled the long way, is still the home.
+	// The home given to write, spelled the long way, is still the home: commands
+	// only read it.
 	tooBroadToWrite = project.TooBroadToWrite
 	t.Cleanup(func() { tooBroadToWrite = func(string, string) error { return nil } })
 	b.grant(long(b.home), event.AccessRW)
-	if _, err := b.sb.Confine(tools.Command{Argv: []string{"true"}, Env: os.Environ(), Dir: b.rw}); err == nil {
-		t.Error("a grant of the home the long way let a command run")
+	out, code, notice := b.execNotice(t, tools.EscalateNone, os.Environ(), bash(t), "-c", "echo x >> '"+long(b.home)+"/new'")
+	if code == 0 || !strings.Contains(notice, "can only be read") {
+		t.Errorf("a grant of the home the long way: exit %d, %s, notice %q", code, out, notice)
 	}
 	if err := b.sb.CheckWrite(long(rc)); err == nil {
 		t.Error("CheckWrite allowed the startup file under a long grant")
 	}
+}
+
+// macOS reaches any file by number through /.vol. Reads, edits and commands that
+// way, or through a link that leads there, meet the floor or don't happen.
+func TestFilesByNumberMeetTheFloor(t *testing.T) {
+	var key, rc string
+	b := newBoxOver(t, func(b *box) {
+		key = write(t, filepath.Join(b.home, ".ssh", "id_rsa"), "fake secret\n")
+		rc = write(t, filepath.Join(b.home, ".zshrc"), "# rc\n")
+	})
+	byNumber := func(path string) string {
+		var st syscall.Stat_t
+		if err := syscall.Stat(path, &st); err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("/.vol/%d/%d", st.Dev, st.Ino)
+	}
+	if _, err := os.Stat(byNumber(key)); err != nil {
+		t.Skipf("no volfs: %v", err)
+	}
+	b.grant(b.home, event.AccessRO)
+	link := filepath.Join(b.rw, "h")
+	if err := os.Symlink(byNumber(b.home), link); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{byNumber(key), filepath.Join(link, ".ssh", "id_rsa")} {
+		if err := b.sb.CheckRead(path); err == nil {
+			t.Errorf("CheckRead(%s) allowed", path)
+		}
+		if out, _ := b.sh(t, "cat '"+path+"'"); strings.Contains(out, "fake secret") {
+			t.Errorf("a command read %s", path)
+		}
+	}
+	for _, path := range []string{byNumber(rc), filepath.Join(link, ".zshrc")} {
+		if err := b.sb.CheckWrite(path); err == nil {
+			t.Errorf("CheckWrite(%s) allowed", path)
+		}
+	}
+	// The home given to write by number isn't given.
+	tooBroadToWrite = project.TooBroadToWrite
+	t.Cleanup(func() { tooBroadToWrite = func(string, string) error { return nil } })
+	b.grant(byNumber(b.home), event.AccessRW)
+	if _, err := b.sb.Confine(tools.Command{Argv: []string{"true"}, Env: os.Environ(), Dir: b.rw}); !errors.Is(err, project.ErrByNumber) {
+		t.Errorf("a grant by number: %v", err)
+	}
+	if err := b.sb.CheckWrite(rc); err == nil {
+		t.Error("CheckWrite allowed the startup file under a grant by number")
+	}
+}
+
+// A folder a session stored the long way, through the data volume, is the same
+// place: commands still write it.
+func TestAFolderStoredTheLongWayStillWorks(t *testing.T) {
+	b := newBox(t)
+	extra := mkdir(t, filepath.Join(b.root, "extra"))
+	long := "/System/Volumes/Data" + extra
+	if _, err := os.Stat(long); err != nil {
+		t.Skipf("no data volume: %v", err)
+	}
+	b.grant(long, event.AccessRW)
+	b.mustPass(t, "echo x > '"+filepath.Join(extra, "f")+"'")
 }

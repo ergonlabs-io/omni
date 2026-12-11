@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -874,6 +875,12 @@ func TestMoved(t *testing.T) {
 	if got, moved, err := Moved(via); !moved || got != real || err != nil {
 		t.Fatalf("%q, %v, %v", got, moved, err)
 	}
+	// macOS's data volume is another spelling of the same place.
+	if long := "/System/Volumes/Data" + real; runtime.GOOS == "darwin" && dirExists(long) {
+		if got, moved, err := Moved(long); moved || got != real || err != nil {
+			t.Fatalf("through the data volume: %q, %v, %v", got, moved, err)
+		}
+	}
 	// One name in two cases is one place or two links' worth of trouble, by volume.
 	upper := filepath.Join(dir, "REAL")
 	if _, err := os.Lstat(upper); err == nil {
@@ -1022,4 +1029,9 @@ func TestWidens(t *testing.T) {
 			t.Errorf("%s %s: widens %v, want %v", c.access, c.path, got, c.want)
 		}
 	}
+}
+
+func dirExists(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.IsDir()
 }

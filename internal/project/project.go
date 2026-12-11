@@ -315,6 +315,9 @@ func TooBroadToWrite(path, home string) error {
 	if path == filepath.Dir(path) {
 		return fmt.Errorf("%w: %s is the root of the filesystem", ErrTooBroadToWrite, path)
 	}
+	if byNumber(path) || !filepath.IsAbs(path) {
+		return fmt.Errorf("%w: %s can't be checked: give the folder's own path", ErrTooBroadToWrite, path)
+	}
 	if home == "" {
 		return fmt.Errorf("%w: %s can't be checked, as there's no home folder to check it against",
 			ErrTooBroadToWrite, path)
