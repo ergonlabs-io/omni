@@ -34,11 +34,17 @@ func TestTypedValuesAreWithheldUnlessKnownSafe(t *testing.T) {
 		pane.push(step(seq, KindType, "/x", map[string]any{"class": "type", "target": field, "under": true, "secret": c.secret, "value": c.value, "value_hmac": hmac}))
 		pane.frames[seq] = frame(t, 20, 20, Rect{X: 2, Y: 2, W: 10, H: 10})
 	}
+	// A value the browser held back, from a field it didn't call secret, as on a
+	// sign-in page: no keyframe either.
+	seq++
+	heldSeq := seq
+	pane.push(step(seq, KindType, "/x", map[string]any{"class": "type", "target": field, "under": true, "value": nil}))
+	pane.frames[seq] = frame(t, 20, 20, Rect{X: 2, Y: 2, W: 10, H: 10})
 	seq++
 	selectSeq := seq
 	pane.push(step(seq, KindSelect, "/x", map[string]any{"class": "type", "target": map[string]any{"role": "combobox", "name": "Expiry month", "matches": 1}, "under": true, "secret": true, "option": "07 - July"}))
 	pane.frames[seq] = frame(t, 20, 20, Rect{X: 2, Y: 2, W: 10, H: 10})
-	kept := []string{"hello there", "London", "O'Brien", "2026-11-14", "250", "pat-the-user"}
+	kept := []string{"hello there", "London", "O'Brien", "2026-11-14", "$250", "pat-the-user"}
 	firstKept := seq + 1
 	for _, v := range kept {
 		seq++
@@ -58,6 +64,9 @@ func TestTypedValuesAreWithheldUnlessKnownSafe(t *testing.T) {
 		if e.ValueRef != "" || e.ValueHMAC != "" || e.FrameRef != "" || (!e.Secret && !e.ValueWithheld) || e.Secret != c.secret {
 			t.Errorf("%s kept something: %+v", c.name, e)
 		}
+	}
+	if e := tr.Events[heldSeq-1]; e.ValueRef != "" || e.FrameRef != "" {
+		t.Errorf("a value the browser held back: %+v", e)
 	}
 	if e := tr.Events[selectSeq-1]; !e.Secret || e.OptionRef != "" || e.FrameRef != "" {
 		t.Errorf("a secret <select>: %+v", e)
@@ -92,14 +101,31 @@ func TestTypedValuesAreWithheldUnlessKnownSafe(t *testing.T) {
 }
 
 func TestPlainValue(t *testing.T) {
-	for v, want := range map[string]bool{
-		"hello there": true, "London": true, "Saint-Denis": true, "St.": true, "2026-11-14": true, "11/14/2026": true,
-		"250": true, "$1,200.50": true, "AAPL": true,
-		"": false, "  ": false, "hunter2": false, "Tr0ub4dor&3": false, "P@ssw0rd": false, "abc_def": false,
-		"493817": false, "4111 1111 1111 1111": false, "pat@example.com": false, "sk-abcdef0123456789abcdef0123456789": false,
-	} {
-		if got := plainValue(v); got != want {
-			t.Errorf("plainValue(%q) = %v, want %v", v, got, want)
+	kept := []string{
+		"hello there", "London", "Saint-Denis", "St.", "O'Brien", "2026-11-14", "11/14/2026", "AAPL", "New York, NY",
+		"$1,200.50", "€ 30", "15%", "12 kg", "250 USD", "Meet me at noon.", "pat-the-user",
+	}
+	withheld := []string{
+		"", "  ", "hunter2", "Tr0ub4dor&3", "P@ssw0rd", "abc_def",
+		"493817", "4111 1111 1111 1111", "pat@example.com", "sk-abcdef0123456789abcdef0123456789",
+		// Two words or more, each of which has to be plain on its own.
+		"hunter2 hunter2", "Tr0ub4dor &3", "p@ss word", "a1b2 c3d4", "code 493817", "user: admin pass: hunter2", "12 / 27",
+		// Digits with letters stuck on, which a unit only follows after a space.
+		"12345qwe", "1234abc", "7up",
+		// Bare numbers, and codes split by a separator.
+		"123", "12", "123.456", "123,456", "250", "3 apples",
+		// Letters that don't make a word.
+		"qWxZpLmNoKjIhUgYfTdRsEaW", "deadbeefcafe", "abcd-efgh-ijkl-mnop", "eyJhbGciOi.eyJzdWIi.sig",
+		"xkcdq", "ABCDEFGH", "aaaaaaaaaaaaaaaaaaaaaaaaa", "-abc", "abc-", "a--b",
+	}
+	for _, v := range kept {
+		if !plainValue(v) {
+			t.Errorf("plainValue(%q) withheld it", v)
+		}
+	}
+	for _, v := range withheld {
+		if plainValue(v) {
+			t.Errorf("plainValue(%q) kept it", v)
 		}
 	}
 }

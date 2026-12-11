@@ -368,8 +368,9 @@ func (rec *Recorder) take(w wire) error {
 	case KindType:
 		if w.Secret || w.Value == nil {
 			e.Secret = w.Secret
-			// A secret field's keyframe would show what was typed into it.
-			rec.noFrame[w.Seq] = rec.noFrame[w.Seq] || w.Secret
+			// The browser held the value back, as a secret's or a sign-in page's: the
+			// keyframe would show what was typed into the field.
+			rec.noFrame[w.Seq] = true
 			break
 		}
 		// The browser's detection is best-effort, so the daemon decides too: a value is
