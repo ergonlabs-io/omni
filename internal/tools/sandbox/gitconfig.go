@@ -34,6 +34,9 @@ type configSnap struct {
 	Size  int64  `json:"size,omitempty"`
 	MTime int64  `json:"mtime,omitempty"`
 	CTime int64  `json:"ctime,omitempty"` // which, unlike mtime, a command can't set back
+	// Via are the links on the way to the file, for one config includes: one that
+	// is on the way now and wasn't could lead anywhere, and nothing there is touched.
+	Via []string `json:"via,omitempty"`
 }
 
 // sameFile says before and after are one file, not changed since: what is known of
@@ -63,7 +66,8 @@ type gitDirID struct{ dev, ino uint64 }
 type configWatch struct {
 	mu       sync.Mutex
 	home     string
-	roots    []string
+	roots    []string // to look in again for repositories the command made
+	folders  []string // the session's read-write folders, which asOwner keeps to
 	repos    map[gitDirID]*repoSnap
 	includes map[string]configSnap // the files config includes, where they lead, as they were
 	walkFull bool                  // the look before the command got through every folder
@@ -78,7 +82,7 @@ type configWatch struct {
 // them in omni's home too, under pendingDir, until the command has been checked, so
 // that a daemon that stops first checks them when it starts: see UndoLeftovers.
 func (p *plan) watchConfigs(omniHome string) *configWatch {
-	w := &configWatch{home: p.home, roots: slices.Clone(p.repoRoots), walkFull: p.walkFull, stop: make(chan struct{})}
+	w := &configWatch{home: p.home, roots: slices.Clone(p.repoRoots), folders: slices.Clone(p.repoRoots), walkFull: p.walkFull, stop: make(chan struct{})}
 	w.repos = snapRepos(gitDirsOf(slices.Concat(p.gitDirs, p.gitKids)), nil)
 	w.includes = map[string]configSnap{}
 	// Where each leads now: a link, as dotfiles have, is read where it leads, as
@@ -86,7 +90,7 @@ func (p *plan) watchConfigs(omniHome string) *configWatch {
 	// change while it runs, and the locks hold the rest.
 	for _, inc := range p.includes {
 		if writable, _ := p.writable(filepath.Dir(inc)); writable {
-			w.includes[inc] = snapConfig(inc)
+			w.includes[inc] = snapInclude(inc)
 		}
 	}
 	if omniHome != "" {
@@ -101,10 +105,10 @@ func (p *plan) watchConfigs(omniHome string) *configWatch {
 // whose config is locked, and not what it makes, whose config is the person's to
 // judge then.
 func (p *plan) watchMissingIncludes(omniHome string) *configWatch {
-	w := &configWatch{home: p.home, repos: map[gitDirID]*repoSnap{}, includes: map[string]configSnap{}, walkFull: true, stop: make(chan struct{})}
+	w := &configWatch{home: p.home, folders: slices.Clone(p.repoRoots), repos: map[gitDirID]*repoSnap{}, includes: map[string]configSnap{}, walkFull: true, stop: make(chan struct{})}
 	for _, inc := range p.includes {
 		if writable, _ := p.writable(filepath.Dir(inc)); writable && !exists(inc) {
-			w.includes[inc] = snapConfig(inc)
+			w.includes[inc] = snapInclude(inc)
 		}
 	}
 	if omniHome != "" {
@@ -119,10 +123,12 @@ const pendingDir = "git-pending"
 
 // pendingWatch is a watch as kept in pendingDir.
 type pendingWatch struct {
-	PID   int         `json:"pid"`
-	Home  string      `json:"home"`
-	Roots []string    `json:"roots"`
-	Repos []*repoSnap `json:"repos"`
+	PID   int      `json:"pid"`
+	Home  string   `json:"home"`
+	Roots []string `json:"roots"`
+	// Folders are the session's read-write folders, which Roots are too when set.
+	Folders []string    `json:"folders,omitempty"`
+	Repos   []*repoSnap `json:"repos"`
 	// Includes are the files config includes, as they were.
 	Includes map[string]configSnap `json:"includes,omitempty"`
 }
@@ -133,7 +139,7 @@ func (w *configWatch) keep() {
 	if w.pending == "" {
 		return
 	}
-	kept := pendingWatch{PID: os.Getpid(), Home: w.home, Roots: w.roots, Includes: w.includes}
+	kept := pendingWatch{PID: os.Getpid(), Home: w.home, Roots: w.roots, Folders: w.folders, Includes: w.includes}
 	for _, r := range w.repos {
 		kept.Repos = append(kept.Repos, r)
 	}
@@ -197,7 +203,10 @@ func UndoLeftovers(omniHome string) []string {
 		if kept.PID != os.Getpid() && running(kept.PID) {
 			continue
 		}
-		w := &configWatch{home: kept.Home, roots: kept.Roots, repos: map[gitDirID]*repoSnap{}, includes: kept.Includes, walkFull: true}
+		w := &configWatch{home: kept.Home, roots: kept.Roots, folders: kept.Folders, repos: map[gitDirID]*repoSnap{}, includes: kept.Includes, walkFull: true}
+		if w.folders == nil {
+			w.folders = kept.Roots
+		}
 		for _, r := range kept.Repos {
 			if id, ok := identify(r.Dir); ok {
 				w.repos[id] = r
@@ -307,6 +316,30 @@ func snapRepos(dirs []string, judged map[string]configSnap) map[gitDirID]*repoSn
 		repos[id] = r
 	}
 	return repos
+}
+
+// snapInclude reads a file config includes, and the links on the way to it.
+func snapInclude(path string) configSnap {
+	s := snapConfig(path)
+	s.Via = linksTo(path)
+	return s
+}
+
+// linksTo lists the links on the way to path, the folders it is in: not path
+// itself, which a command can make a link, and which is then removed, not followed.
+func linksTo(path string) []string {
+	steps, _, _ := kernelWalk(filepath.Dir(path))
+	return slices.DeleteFunc(steps, func(step string) bool { return !isLink(step) })
+}
+
+// newLink is a link on the way to path that via doesn't have, or "".
+func newLink(path string, via []string) string {
+	for _, link := range linksTo(path) {
+		if !slices.Contains(via, link) {
+			return link
+		}
+	}
+	return ""
 }
 
 func snapConfig(path string) configSnap {
@@ -458,7 +491,7 @@ func (w *configWatch) undo(walk bool) (notes, stuck []string) {
 				Other:    w.other(dir, name, before),
 				Branch:   func(b string) bool { return gitconfig.HasBranch(dir, b) },
 			}
-			note, alert, next := undoConfig(j, was, w.roots)
+			note, alert, next := undoConfig(j, was, w.folders)
 			said(note, alert)
 			judged[j.Path] = next
 		}
@@ -466,8 +499,15 @@ func (w *configWatch) undo(walk bool) (notes, stuck []string) {
 	// What config included before the command, git reads as config: judged so. One
 	// it includes now and didn't was named by a setting just undone.
 	for _, inc := range slices.Sorted(maps.Keys(w.includes)) {
-		note, alert, next := undoConfig(gitconfig.Judge{Path: inc}, w.includes[inc], w.roots)
+		before := w.includes[inc]
+		if link := newLink(inc, before.Via); link != "" {
+			said(fmt.Sprintf("%s now leads through %s, a link that wasn't there before the command, so what it leads to was left alone. The person has been told", inc, link),
+				fmt.Sprintf("A command made %s a link, so that %s, which git reads as config, now leads somewhere else. omni left what it leads to alone: remove the link before running git there", link, inc))
+			continue
+		}
+		note, alert, next := undoConfig(gitconfig.Judge{Path: inc}, before, w.folders)
 		said(note, alert)
+		next.Via = before.Via
 		w.includes[inc] = next
 	}
 	if walk && w.walkFull && !full {

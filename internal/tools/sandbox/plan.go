@@ -70,19 +70,19 @@ type plan struct {
 	gpu       bool     // Metal: the GPU's driver and the shader compiler
 	anchors   []string // must not be renamed or removed
 	unmade    []string // must not come to exist: they lead to a read-only path
-	repoRoots    []string // folders to look for repositories in
-	gitDirs      []string // the .git of each repository found there
-	walkFull     bool     // the look for them got through every folder
-	gitKids      []string // the git directories of their worktrees and submodules
-	hooks        []string // the directories core.hooksPath names
-	includes     []string // the files config includes: see includeFiles
-	buses        []string // where the session bus and systemd's socket may be
-	home         string
-	cleanup      func()
-	unplaced     []string // locked, missing, and nothing to mount over: see sweep
-	swept        []string // what sweep had to say, once the command ended
-	held         []string // folders given to write that are too broad to: see project.KeepFromWriting
-	stuck        []string // what sweep couldn't take back, for the person
+	repoRoots []string // folders to look for repositories in
+	gitDirs   []string // the .git of each repository found there
+	walkFull  bool     // the look for them got through every folder
+	gitKids   []string // the git directories of their worktrees and submodules
+	hooks     []string // the directories core.hooksPath names
+	includes  []string // the files config includes: see includeFiles
+	buses     []string // where the session bus and systemd's socket may be
+	home      string
+	cleanup   func()
+	unplaced  []string // locked, missing, and nothing to mount over: see sweep
+	swept     []string // what sweep had to say, once the command ended
+	held      []string // folders given to write that are too broad to: see project.KeepFromWriting
+	stuck     []string // what sweep couldn't take back, for the person
 }
 
 // plan builds the plan for a command. It runs every time, because grants and

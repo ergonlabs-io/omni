@@ -493,3 +493,50 @@ func TestAGlobalIncludeIsHeld(t *testing.T) {
 		t.Errorf("work.gitconfig is %q", got)
 	}
 }
+
+// homeLink is a repository whose config includes ../cfg/.gitconfig, which isn't
+// there, and the person's own ~/.gitconfig, with what a command must not strip.
+func homeLink(t *testing.T) (b *box, repo, own string) {
+	t.Helper()
+	b, repo = includeBox(t, "../cfg/.gitconfig", false)
+	own = write(t, filepath.Join(b.home, ".gitconfig"), "[credential]\n\thelper = store\n[alias]\n\tsh = !sh\n")
+	return b, repo, own
+}
+
+// What watches a missing include writes back only within the session's folders,
+// never through a link a command made on the way: one to the home would have it
+// strip the person's own ~/.gitconfig. Linux watches missing includes; this is
+// that watch, run directly.
+func TestAMissingIncludeIsNotFollowedThroughANewLink(t *testing.T) {
+	b, repo, own := homeLink(t)
+	p, err := b.sb.plan(tools.EscalateNone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.lockRepos()
+	w, old := p.watchMissingIncludes(""), p.watchMissingIncludes("")
+	if len(w.includes) == 0 {
+		t.Fatal("nothing watched")
+	}
+	if err := os.Symlink(b.home, filepath.Join(repo, "cfg")); err != nil {
+		t.Fatal(err)
+	}
+	notes, stuck := w.undo(true)
+	if got := read(t, own); !strings.Contains(got, "helper = store") || !strings.Contains(got, "!sh") {
+		t.Errorf("~/.gitconfig is %q, notes %q", got, notes)
+	}
+	// Nothing is tried through it: the person hears of the link, not of a failure.
+	if said := strings.Join(stuck, "\n"); !strings.Contains(said, "remove the link") {
+		t.Errorf("the person was told %q", said)
+	}
+
+	// Were the link taken for one that was there all along, what is written back
+	// still keeps to the session's folders, which the home isn't in.
+	for inc, snap := range old.includes {
+		snap.Via = linksTo(inc)
+		old.includes[inc] = snap
+	}
+	if notes, _ := old.undo(true); !strings.Contains(read(t, own), "helper = store") {
+		t.Errorf("~/.gitconfig was stripped through a link taken as old: %q", notes)
+	}
+}
