@@ -248,6 +248,34 @@ func TestWorkbookViewLabelsHiddenSheetsRowsColumnsAndCells(t *testing.T) {
 	wantLabel(t, v, "'Deep Secret'!1:1", "ON A VERY HIDDEN SHEET", docs.LabelVeryHidden)
 }
 
+func TestWorkbookViewShowsDatesAsDates(t *testing.T) {
+	styles := `<numFmts count="4"><numFmt numFmtId="164" formatCode="yyyy-mm-dd hh:mm"/><numFmt numFmtId="165" formatCode="[h]:mm"/>` +
+		`<numFmt numFmtId="166" formatCode="0 &quot;days&quot;"/><numFmt numFmtId="167" formatCode="[Red]d mmm;[Blue]0"/></numFmts>` +
+		`<fonts count="1"><font><sz val="11"/></font></fonts><fills count="1"><fill><patternFill patternType="none"/></fill></fills>` +
+		`<cellXfs count="7"><xf numFmtId="0" fontId="0" fillId="0"/><xf numFmtId="14" fontId="0" fillId="0"/><xf numFmtId="164" fontId="0" fillId="0"/>` +
+		`<xf numFmtId="165" fontId="0" fillId="0"/><xf numFmtId="166" fontId="0" fillId="0"/><xf numFmtId="20" fontId="0" fillId="0"/><xf numFmtId="167" fontId="0" fillId="0"/></cellXfs>`
+	body := `<sheetData><row r="1"><c r="A1" s="1"><v>46461</v></c><c r="B1" s="2"><v>46568.979166666664</v></c>` +
+		`<c r="C1" s="1"><f>A1+30</f><v>46491</v></c><c r="D1" s="3"><v>1.5</v></c><c r="E1" s="4"><v>16</v></c>` +
+		`<c r="F1"><v>46461</v></c><c r="G1" s="5"><v>0.75</v></c><c r="H1" s="6"><v>46461</v></c><c r="I1" s="1" t="inlineStr"><is><t>soon</t></is></c></row></sheetData>`
+	v := viewOf(t, "dates.xlsx", xlsxWith([]xlSheet{{name: "Main", body: body}}, styles, "").zip(t))
+	wantVisible(t, v, "Main!1:1", "A1 2027-03-15 (46461)")
+	wantVisible(t, v, "Main!1:1", "B1 2027-06-30 23:30 (46568.979166666664)")
+	wantVisible(t, v, "Main!1:1", "C1 =A1+30 → 2027-04-14 (46491)")
+	// A duration, a count with a unit and an unformatted number stay numbers.
+	wantVisible(t, v, "Main!1:1", "D1 1.5")
+	wantVisible(t, v, "Main!1:1", "E1 16")
+	wantVisible(t, v, "Main!1:1", "F1 46461")
+	wantVisible(t, v, "Main!1:1", "G1 18:00 (0.75)")
+	// A colour in brackets is not an elapsed time.
+	wantVisible(t, v, "Main!1:1", "H1 2027-03-15 (46461)")
+	wantVisible(t, v, "Main!1:1", "I1 soon")
+
+	old := xlsxWith([]xlSheet{{name: "Main", body: body}}, styles, "")
+	old = old.set("xl/workbook.xml", []byte(strings.Replace(string(old.get("xl/workbook.xml")), "<sheets>", `<workbookPr date1904="1"/><sheets>`, 1)))
+	v = viewOf(t, "dates1904.xlsx", old.zip(t))
+	wantVisible(t, v, "Main!1:1", "A1 2031-03-16 (46461)")
+}
+
 const nsP = `xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="` + nsRel + `" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"`
 
 func psp(id int, name, spPr, attrs, paras string) string {

@@ -5,9 +5,11 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // A workbook's view: for each sheet in order, an item naming it, then one item
@@ -27,6 +29,8 @@ type workbook struct {
 	theme   theme
 	strings []string
 	styles  []xlStyle
+	// date1904 is a workbook that counts its dates from 1904, as old Mac Excel did.
+	date1904 bool
 }
 
 func viewExcel(d *document, parts *partReader) error {
@@ -35,6 +39,9 @@ func viewExcel(d *document, parts *partReader) error {
 	n, err := parts.dom(main)
 	if err != nil || n == nil {
 		return errorf(Unreadable, "This workbook's main part can't be read.")
+	}
+	if v := n.child("workbookPr").attr("date1904"); v == "1" || v == "true" {
+		wb.date1904 = true
 	}
 	if t := parts.relOfType(main, "theme"); len(t) > 0 {
 		if tn, err := parts.dom(t[0].Target); err == nil && tn != nil {
@@ -147,7 +154,10 @@ func (wb *workbook) readStrings(name string) error {
 	}
 }
 
-var builtinFormats = map[string]string{"0": "General", "49": "@"}
+var builtinFormats = map[string]string{"0": "General", "49": "@",
+	// The built-in date and time formats, which a file names by id alone.
+	"14": "mm-dd-yy", "15": "d-mmm-yy", "16": "d-mmm", "17": "mmm-yy", "18": "h:mm AM/PM", "19": "h:mm:ss AM/PM",
+	"20": "h:mm", "21": "h:mm:ss", "22": "m/d/yy h:mm", "45": "mm:ss", "47": "mmss.0"}
 
 func (wb *workbook) readStyles(name string) error {
 	n, err := wb.parts.dom(name)
@@ -377,6 +387,11 @@ func (wb *workbook) cellText(c *cell) (string, bool) {
 		v = c.inline.String()
 	case "b":
 		v = map[string]string{"1": "TRUE", "0": "FALSE"}[strings.TrimSpace(c.value)]
+	case "", "n":
+		v = c.value
+		if d := wb.dateText(c); d != "" {
+			v = d + " (" + strings.TrimSpace(c.value) + ")"
+		}
 	default:
 		v = c.value
 	}
@@ -400,6 +415,79 @@ func (wb *workbook) cellText(c *cell) (string, bool) {
 		return v, true
 	}
 	return "", false
+}
+
+// dateText is a number with a date or time format as a date a person reads,
+// 2027-03-15 or 2027-06-30 23:30, so a model need not turn day numbers into dates
+// itself: testing caught one comparing them wrongly. Empty for any other cell.
+func (wb *workbook) dateText(c *cell) string {
+	i, err := strconv.Atoi(c.style)
+	if err != nil || i < 0 || i >= len(wb.styles) || !isDateFormat(wb.styles[i].numFmt) {
+		return ""
+	}
+	n, err := strconv.ParseFloat(strings.TrimSpace(c.value), 64)
+	if err != nil || n < 0 || n >= 2958466 || math.IsNaN(n) {
+		return ""
+	}
+	day := math.Floor(n)
+	secs := int(math.Round((n - day) * 86400))
+	if secs == 86400 {
+		day, secs = day+1, 0
+	}
+	clock := fmt.Sprintf("%02d:%02d", secs/3600, secs/60%60)
+	if secs%60 != 0 {
+		clock += fmt.Sprintf(":%02d", secs%60)
+	}
+	if day == 0 && !wb.date1904 {
+		return clock // a time with no date
+	}
+	var t time.Time
+	switch {
+	case wb.date1904:
+		t = time.Date(1904, 1, 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, int(day))
+	case day < 60:
+		t = time.Date(1899, 12, 31, 0, 0, 0, 0, time.UTC).AddDate(0, 0, int(day))
+	case day == 60:
+		return "" // 29 February 1900, a day Excel counts that never was
+	default:
+		t = time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC).AddDate(0, 0, int(day))
+	}
+	if secs == 0 {
+		return t.Format("2006-01-02")
+	}
+	return t.Format("2006-01-02") + " " + clock
+}
+
+var elapsed = regexp.MustCompile(`(?i)\[(h+|m+|s+)\]`)
+
+// isDateFormat reports whether a number format's first section draws a date or a
+// time. Quoted text, escaped characters, fills, padding and bracketed parts are
+// skipped; an elapsed time such as [h]:mm is a duration, not a date.
+func isDateFormat(code string) bool {
+	section := splitFormat(code)[0]
+	if elapsed.MatchString(section) {
+		return false
+	}
+	quoted, bracket, skip := false, false, false
+	for _, r := range section {
+		switch {
+		case skip:
+			skip = false
+		case quoted:
+			quoted = r != '"'
+		case bracket:
+			bracket = r != ']'
+		case r == '"':
+			quoted = true
+		case r == '[':
+			bracket = true
+		case r == '\\' || r == '_' || r == '*':
+			skip = true
+		case strings.ContainsRune("yYdDhHsSmM", r):
+			return true
+		}
+	}
+	return false
 }
 
 // cellHidden is what about a cell's style hides it: a number format with
