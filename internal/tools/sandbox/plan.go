@@ -498,6 +498,11 @@ func (p *plan) writable(path string) (writable, found bool) {
 
 // checkRead says whether a canonical or to-be-canonicalised path can be read.
 func (p *plan) checkRead(path string) error {
+	// Hidden as named, whatever is there: a secret that is a file has nothing
+	// under it to resolve, and one that is shut can't be looked into.
+	if p.isHidden(filepath.Clean(path)) {
+		return fmt.Errorf("%s is %w", path, ErrProtected)
+	}
 	real, err := project.Canonical(path)
 	if err != nil {
 		return err
@@ -514,6 +519,9 @@ func (p *plan) checkRead(path string) error {
 }
 
 func (p *plan) checkWrite(path string) error {
+	if p.isHidden(filepath.Clean(path)) {
+		return fmt.Errorf("%s is %w", path, ErrProtected)
+	}
 	real, err := project.Canonical(path)
 	if err != nil {
 		return err
