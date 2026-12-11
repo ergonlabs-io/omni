@@ -108,6 +108,7 @@ var layers = map[string]layer{
 
 	"internal/acp":          layerRuntime, // editor client of the daemon API
 	"internal/benchharness": layerRuntime,
+	"internal/benchbrowser": layerRuntime, // a bench build's browser launcher, over mcp/firstparty
 	"internal/bridge":       layerRuntime,
 	"internal/daemon":       layerRuntime,
 	"internal/pdfeval":      layerRuntime, // reads PDFs through the document service
