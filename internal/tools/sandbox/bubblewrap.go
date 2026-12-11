@@ -402,6 +402,15 @@ func bubblewrapArgs(p *plan, dir string, hold holdFunc) ([]string, []string, err
 		if missing && (!withinAny(rw, path) || systemSecret(path)) {
 			continue
 		}
+		// A file stands where a folder on the way would be, so nothing can be
+		// there while it does: it is held in place instead, as a mount can't be
+		// removed or renamed.
+		if errors.Is(err, syscall.ENOTDIR) {
+			if file := fileOnTheWay(path); file != "" && withinAny(rw, file) {
+				args = append(args, "--ro-bind", file, file)
+			}
+			continue
+		}
 		ok, err := hold(lockedName{path, true})
 		if err != nil {
 			return nil, held, fmt.Errorf("sandbox: can't hide %s, so the command didn't run: %w", path, err)
@@ -518,6 +527,20 @@ func sweep(paths, folders []string) (notes, stuck []string) {
 		notes = append(notes, fmt.Sprintf("%s was removed and the command failed: git or a hook manager would obey it later, outside the sandbox, as the person. A command can't make it; only the person can, outside omni", strings.Join(removed, ", ")))
 	}
 	return notes, stuck
+}
+
+// fileOnTheWay is the nearest name above path that is there and isn't a folder, or
+// "".
+func fileOnTheWay(path string) string {
+	for dir := filepath.Dir(path); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if info, err := os.Lstat(dir); err == nil {
+			if info.IsDir() {
+				return ""
+			}
+			return dir
+		}
+	}
+	return ""
 }
 
 // way is the first name missing on the way to an include or the hooks, and the
