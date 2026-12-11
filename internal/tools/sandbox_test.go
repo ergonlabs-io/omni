@@ -296,7 +296,7 @@ func TestEscalationReachOnEachPlatform(t *testing.T) {
 		{"darwin", EscalateNetwork, false, []string{"egress proxy", "registries", "Unix sockets stay closed", "Protected paths"}, []string{"docker.sock"}},
 		{"linux", EscalateFull, false, []string{"network", "services running on it", "omni's model proxy", "local network", "cloud metadata", "whole machine", "every Unix socket", "docker.sock", "root", "session bus", "stays closed", "Protected paths"}, []string{"Unix sockets stay closed", "MCP sign-ins"}},
 		{"linux", EscalateFull, true, []string{"network", "services running on it", "omni's model proxy", "local network", "cloud metadata", "whole machine", "every Unix socket", "docker.sock", "session bus", "keychain and MCP sign-ins", "Protected paths"}, []string{"stays closed"}},
-		{"darwin", EscalateFull, false, []string{"network", "services running on it", "omni's model proxy", "local network", "cloud metadata", "whole machine", "Unix sockets stay closed", "Protected paths"}, []string{"docker.sock"}},
+		{"darwin", EscalateFull, false, []string{"network", "services running on it", "omni's model proxy", "local network", "cloud metadata", "whole machine", "Unix sockets stay closed", "Protected paths"}, []string{"docker"}},
 	} {
 		got := escalationReach(c.goos, c.esc, c.busOpen)
 		for _, want := range c.want {

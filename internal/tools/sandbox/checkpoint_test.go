@@ -136,7 +136,22 @@ func TestTheFloorStaysOutOfStores(t *testing.T) {
 			missing = append(missing, name)
 		}
 	}
+	// A name that means a secret only in the home is kept out by its path there,
+	// which Held gives, and only there.
+	held, err := newBox(t).sb.Held()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range hiddenInHome {
+		if slices.Contains(homeOnly, name) {
+			if !slices.ContainsFunc(held, func(p string) bool { return strings.HasSuffix(p, "/home/"+name) }) {
+				missing = append(missing, name+" (not held in the home)")
+			}
+			if covered(name) {
+				t.Errorf("%s is kept out of every checkpoint, not just the home's", name)
+			}
+			continue
+		}
 		if !covered(name) {
 			missing = append(missing, name)
 		}

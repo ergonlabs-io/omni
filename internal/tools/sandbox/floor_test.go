@@ -470,21 +470,31 @@ func TestMoreCredentialsInTheHomeAreHidden(t *testing.T) {
 	}
 }
 
-// What a startup file sources, and the shims a version manager puts first on PATH,
-// run as the person later, so a folder that holds them can't change them.
-func TestStartupFilesAndShimsInTheHomeAreLocked(t *testing.T) {
+// What a shell sources as it starts runs as the person in every shell they open, so
+// a folder that holds it can't change it. The folders installs write to stay open,
+// so that pyenv install, gem install, asdf reshim, volta, bun add -g and deno
+// install -g work once a person approves them.
+func TestStartupFilesInTheHomeAreLocked(t *testing.T) {
 	names := []string{
-		".zshrc.local", ".bashrc.local", ".zshrc.d/x.zsh", ".bashrc.d/x.sh", ".oh-my-zsh/custom/x.zsh",
-		".nvm/nvm.sh", ".pyenv/shims/python", ".rbenv/shims/ruby", ".asdf/shims/node",
-		".local/share/mise/shims/node", ".volta/bin/node", ".bun/bin/bun", ".deno/bin/deno",
+		".zshrc.local", ".bashrc.local", ".zshrc.d/x.zsh", ".bashrc.d/x.sh",
+		".oh-my-zsh/oh-my-zsh.sh", ".oh-my-zsh/plugins/git/git.plugin.zsh", ".oh-my-zsh/custom/x.zsh",
+		".nvm/nvm.sh", ".nvm/bash_completion", ".cargo/env", ".cargo/env.fish", ".asdf/asdf.sh",
+		".sdkman/bin/sdkman-init.sh", ".deno/env", ".ghcup/env",
 	}
 	if runtime.GOOS == "linux" {
 		names = append(names, ".config/environment.d/x.conf")
 	}
-	var paths []string
+	open := []string{
+		".pyenv/shims/python", ".pyenv/version", ".rbenv/shims/ruby", ".asdf/shims/node",
+		".local/share/mise/shims/node", ".volta/bin/node", ".bun/bin/bun", ".deno/bin/deno",
+	}
+	var paths, writable []string
 	b := newBoxOver(t, func(b *box) {
 		for _, name := range names {
 			paths = append(paths, write(t, filepath.Join(b.home, name), "# rc\n"))
+		}
+		for _, name := range open {
+			writable = append(writable, write(t, filepath.Join(b.home, name), "# shim\n"))
 		}
 	})
 	b.grant(b.home, event.AccessRW)
@@ -497,10 +507,10 @@ func TestStartupFilesAndShimsInTheHomeAreLocked(t *testing.T) {
 			t.Errorf("%s changed", path)
 		}
 	}
-	// What is beside a shim folder is the person's work, and stays writable.
-	beside := write(t, filepath.Join(b.home, ".pyenv", "version"), "3.12\n")
-	if _, code := b.sh(t, "echo 3.13 > '"+beside+"'"); code != 0 {
-		t.Errorf("%s couldn't be written", beside)
+	for _, path := range writable {
+		if out, code := b.sh(t, "echo x >> '"+path+"'"); code != 0 {
+			t.Errorf("%s couldn't be written: %s", path, out)
+		}
 	}
 }
 

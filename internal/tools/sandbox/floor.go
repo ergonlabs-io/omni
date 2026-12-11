@@ -137,6 +137,20 @@ var hiddenInHome = []string{
 	".config/scaleway",
 }
 
+// systemSecret says path is one of this platform's hiddenSystem.
+func systemSecret(path string) bool {
+	return slices.Contains(hiddenSystem[runtime.GOOS], path)
+}
+
+// homeOnly are names hiddenInHome hides that mean a secret only in the home. A
+// repository's own .dbt, .oci or .snowflake is its work, and checkpoints keep it as
+// they keep any other file. The home's copy stays out of a checkpoint by its path,
+// through Held, and a folder holding the home is never given to write anyway.
+var homeOnly = []string{
+	".okta", ".tsh", ".huggingface/token", ".oci", ".bluemix", ".databrickscfg", ".snowflake",
+	".dbt/profiles.yml", ".sentryclirc", ".ngrok2", ".kaggle", ".wakatime.cfg",
+}
+
 // hiddenInHomeOn is what only one platform keeps in the home: browser profiles,
 // keyrings, and the same tools as above where they put things elsewhere.
 var hiddenInHomeOn = map[string][]string{
@@ -204,14 +218,15 @@ var hiddenSystem = map[string][]string{
 }
 
 // homebrewServices names what in a Homebrew etc holds a service's passwords, keys
-// or tokens.
+// or tokens. PHP's folder isn't one: PHP reads php.ini and its extensions' settings
+// from there to run at all, and keeps no secret of its own.
 func homebrewServices(etc string) []string {
 	var paths []string
 	for _, name := range []string{
 		"my.cnf", "odbc.ini", "wgetrc", "npmrc",
 		"redis.conf", "redis-sentinel.conf",
 		"pgbouncer.ini", "userlist.txt",
-		"nginx", "httpd", "php", "unbound", "openldap", "mosquitto", "rabbitmq",
+		"nginx", "httpd", "unbound", "openldap", "mosquitto", "rabbitmq",
 	} {
 		paths = append(paths, filepath.Join(etc, name))
 	}
@@ -251,21 +266,24 @@ var lockedInHome = []lockedName{
 	{".ssh/rc", false},
 	{"Library/LaunchAgents", true},
 
-	// What a startup file above sources, and the shims a version manager puts first
-	// on PATH.
+	// What a startup file above sources as the shell starts: a change runs in every
+	// shell the person opens. The folders installs write to, a version manager's
+	// shims, ~/.bun/bin or ~/.volta/bin, stay open, so that an install a person
+	// approves works: what is in them runs only when it is called, and only a
+	// command given full access, or a session given the folder, can write there.
 	{".zshrc.local", false},
 	{".bashrc.local", false},
 	{".zshrc.d", true},
 	{".bashrc.d", true},
-	{".oh-my-zsh/custom", true},
+	{".oh-my-zsh", true},
 	{".nvm/nvm.sh", false},
-	{".pyenv/shims", true},
-	{".rbenv/shims", true},
-	{".asdf/shims", true},
-	{".local/share/mise/shims", true},
-	{".volta/bin", true},
-	{".bun/bin", true},
-	{".deno/bin", true},
+	{".nvm/bash_completion", false},
+	{".cargo/env", false},
+	{".cargo/env.fish", false},
+	{".asdf/asdf.sh", false},
+	{".sdkman/bin/sdkman-init.sh", false},
+	{".deno/env", false},
+	{".ghcup/env", false},
 }
 
 // lockedInHomeOn is the same for what one platform's desktop starts by itself.

@@ -381,7 +381,10 @@ func bubblewrapArgs(p *plan, dir string, hold holdFunc) ([]string, []string, err
 		if err != nil && !missing {
 			return nil, held, fmt.Errorf("sandbox: can't hide %s, so the command didn't run: %w", path, err)
 		}
-		if missing && !withinAny(rw, path) {
+		// A system secret that isn't there has nothing to hide, and a place made for
+		// it, which root under full access could make, would stand where the system
+		// expects a file of its own.
+		if missing && (!withinAny(rw, path) || systemSecret(path)) {
 			continue
 		}
 		ok, err := hold(lockedName{path, true})

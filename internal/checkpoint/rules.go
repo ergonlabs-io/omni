@@ -25,19 +25,18 @@ var keptOutDirs = []string{
 // repository's own settings: a test keeps the names on it in this list too.
 var (
 	secretDirs = []string{
-		".agents", ".aws", ".azure", ".bluemix", ".bundle", ".claude", ".codex", ".colima", ".composer",
-		".config", ".copilot", ".cursor", ".dbt", ".docker", ".fly", ".gcloud", ".gem", ".gemini",
-		".gnupg", ".huggingface", ".husky", ".idea", ".kaggle", ".kube", ".lima", ".m2", ".mcp.json",
-		".ngrok2", ".nuget", ".oci", ".okta", ".omni", ".omni.conf",
-		".op", ".openai", ".orbstack", ".password-store", ".secrets", ".snowflake", ".ssh", ".supabase",
-		".terraform.d", ".tsh", ".vercel", ".vscode", ".wrangler", "secrets",
+		".agents", ".aws", ".azure", ".bundle", ".claude", ".codex", ".colima", ".composer",
+		".config", ".copilot", ".cursor", ".docker", ".fly", ".gcloud", ".gem", ".gemini",
+		".gnupg", ".husky", ".idea", ".kube", ".lima", ".m2", ".mcp.json", ".nuget", ".omni", ".omni.conf",
+		".op", ".openai", ".orbstack", ".password-store", ".secrets", ".ssh", ".supabase",
+		".terraform.d", ".vercel", ".vscode", ".wrangler", "secrets",
 	}
 	secretFiles = []string{
-		".bash_history", ".boto", ".claude.json", ".cursorrules", ".databrickscfg", ".dockercfg", ".envrc", ".git-credentials", ".git-askpass",
+		".bash_history", ".boto", ".claude.json", ".cursorrules", ".dockercfg", ".envrc", ".git-credentials", ".git-askpass",
 		".htpasswd", ".lesshst", ".lefthook.json", ".lefthook.toml", ".lefthook.yaml", ".lefthook.yml",
 		".my.cnf", ".mysql_history", ".netrc", ".node_repl_history", ".npmrc", ".pgpass",
-		".pre-commit-config.yaml", ".psql_history", ".pypirc", ".python_history", ".s3cfg", ".sentryclirc",
-		".terraformrc", ".vault-token", ".wakatime.cfg", ".yarnrc", ".yarnrc.yml", ".zsh_history",
+		".pre-commit-config.yaml", ".psql_history", ".pypirc", ".python_history", ".s3cfg",
+		".terraformrc", ".vault-token", ".yarnrc", ".yarnrc.yml", ".zsh_history",
 		"credentials", "credentials.json", "credentials.toml", "credentials.yaml", "credentials.yml",
 		"lefthook.json", "lefthook.toml", "lefthook.yaml", "lefthook.yml",
 		"secrets.json", "secrets.toml", "secrets.yaml", "secrets.yml",

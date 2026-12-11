@@ -181,7 +181,7 @@ func TestSystemSecretsOnMacAreHidden(t *testing.T) {
 	var paths []string
 	for _, etc := range []string{"/opt/homebrew/etc", "/usr/local/etc"} {
 		for _, name := range []string{"my.cnf", "odbc.ini", "wgetrc", "npmrc", "redis.conf", "redis-sentinel.conf",
-			"pgbouncer.ini", "userlist.txt", "nginx/cert.key", "httpd/httpd.conf", "php/8.3/php-fpm.conf",
+			"pgbouncer.ini", "userlist.txt", "nginx/cert.key", "httpd/httpd.conf",
 			"unbound/unbound_server.key", "openldap/slapd.conf", "mosquitto/passwd", "rabbitmq/rabbitmq.conf"} {
 			paths = append(paths, filepath.Join(etc, name))
 		}
@@ -201,7 +201,9 @@ func TestSystemSecretsOnMacAreHidden(t *testing.T) {
 			b.mustFail(t, "cat '"+path+"' > /dev/null")
 		}
 	}
-	for _, path := range []string{"/opt/homebrew/etc/openssl@3/cert.pem", "/opt/homebrew/etc/gitconfig", "/Library/Preferences/.GlobalPreferences.plist"} {
+	// PHP reads php.ini from its folder to run at all.
+	for _, path := range []string{"/opt/homebrew/etc/openssl@3/cert.pem", "/opt/homebrew/etc/gitconfig",
+		"/opt/homebrew/etc/php/8.3/php.ini", "/usr/local/etc/php/8.3/php.ini", "/Library/Preferences/.GlobalPreferences.plist"} {
 		if err := b.sb.CheckRead(path); errorsIs(err, ErrProtected) {
 			t.Errorf("CheckRead(%s): %v", path, err)
 		}

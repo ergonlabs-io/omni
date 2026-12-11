@@ -587,7 +587,7 @@ const egressReach = "network for this command, through omni's egress proxy, with
 func escalationReach(goos string, esc Escalation, busOpen bool) string {
 	const floor = "Protected paths stay closed."
 	const network = "network to anything this computer can reach, including services running on it " +
-		"(such as omni's model proxy, databases and docker), your local network and cloud metadata addresses, "
+		"(such as omni's model proxy, databases and dev servers), your local network and cloud metadata addresses, "
 	switch {
 	case esc == EscalateNetwork && goos == "linux":
 		return egressReach + "Unix sockets outside the session's folders stay closed. " + floor

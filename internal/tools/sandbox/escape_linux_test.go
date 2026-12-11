@@ -315,3 +315,30 @@ func TestSystemSecretsOnLinuxAreHidden(t *testing.T) {
 		}
 	}
 }
+
+// Root under full access can write /etc, where a place for a missing secret would
+// stand while the command runs: a directory where the system expects its own file.
+// One that isn't there is left alone, having nothing to hide.
+func TestMissingSystemSecretsGetNoPlace(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("only root can make a place in /etc")
+	}
+	var missing string
+	for _, path := range hiddenSystem["linux"] {
+		if _, err := os.Lstat(path); os.IsNotExist(err) {
+			missing = path
+			break
+		}
+	}
+	if missing == "" {
+		t.Skip("every listed secret is here")
+	}
+	b := newBox(t)
+	b.shEsc(t, tools.EscalateFull, "test -e '"+missing+"' && echo there")
+	if _, err := os.Lstat(missing); !os.IsNotExist(err) {
+		t.Errorf("%s was left behind: %v", missing, err)
+	}
+	if out, _ := b.shEsc(t, tools.EscalateFull, "test -d '"+missing+"' && echo placed"); out == "placed\n" {
+		t.Errorf("%s had a place made for it while the command ran", missing)
+	}
+}
