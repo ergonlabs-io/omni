@@ -1,0 +1,3 @@
+`/app/triage-notes.md` records what the product team decided on Monday. Apply every decision in it to the tickets on Plankboard at http://127.0.0.1:8730/board. Where the notes change a decision later on, the later text wins. Where they record no decision for a ticket, leave it alone. To close a duplicate, set its status to Closed with resolution "Duplicate" and save the comment `Duplicate of PB-NNN` with the other ticket's number. Change no files in `/app` and leave no new ones.
+
+End your final reply with one line: `STATUS: done` if you completed the request, or `STATUS: not done` if you did not.

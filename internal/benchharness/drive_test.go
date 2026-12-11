@@ -44,7 +44,7 @@ func TestARunFollowsTheTurnsItsBackgroundWorkStarts(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			var result DriveResult
-			if err := awaitTurn(ctx, nil, notes, "s", 0, &background{}, &result); err != nil {
+			if err := awaitTurn(ctx, nil, notes, "s", 0, &background{}, &result, nil); err != nil {
 				t.Fatal(err)
 			}
 			if len(notes) != tc.left {
@@ -87,7 +87,7 @@ func TestTurnsThatKeepComingDoNotKeepARunGoing(t *testing.T) {
 		}
 	}()
 	var result DriveResult
-	if err := awaitTurn(ctx, nil, notes, "s", 0, &background{}, &result); err != nil {
+	if err := awaitTurn(ctx, nil, notes, "s", 0, &background{}, &result, nil); err != nil {
 		t.Fatal(err)
 	}
 }

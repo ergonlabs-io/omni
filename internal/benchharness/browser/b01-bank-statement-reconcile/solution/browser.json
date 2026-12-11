@@ -1,0 +1,12 @@
+[
+  {"tool": "browser_navigate", "args": {"url": "http://127.0.0.1:8730/bank"}},
+  {"tool": "browser_find", "args": {"text": "Operating"}},
+  {"tool": "browser_click", "args": {"ref": "{{ref:Operating}}"}},
+  {"tool": "browser_find", "args": {"text": "March 2026", "role": "link"}},
+  {"tool": "browser_click", "args": {"ref": "{{ref:March 2026}}"}},
+  {"tool": "browser_read", "args": {"full": true}},
+  {"tool": "browser_find", "args": {"text": "Page 2", "role": "link"}},
+  {"tool": "browser_click", "args": {"ref": "{{ref:Page 2}}"}},
+  {"tool": "browser_read", "args": {"full": true}},
+  {"bash": true}
+]

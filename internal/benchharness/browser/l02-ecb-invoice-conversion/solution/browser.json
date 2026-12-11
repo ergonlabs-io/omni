@@ -1,0 +1,7 @@
+[
+  {"tool": "browser_navigate", "args": {"url": "https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/eurofxref-graph-usd.en.html"}},
+  {"tool": "browser_find", "args": {"text": "1.1267"}},
+  {"tool": "browser_navigate", "args": {"url": "https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/eurofxref-graph-gbp.en.html"}},
+  {"tool": "browser_find", "args": {"text": "0.83595"}},
+  {"bash": true}
+]

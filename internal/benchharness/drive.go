@@ -74,12 +74,21 @@ type DriveResult struct {
 	Session   string `json:"session"`
 	End       string `json:"end"`
 	Approvals int    `json:"approvals"`
+	// Asks are the browser steps the session asked about, and what the person said,
+	// for a drive with a Person.
+	Asks []Ask `json:"asks,omitempty"`
 }
 
 // Drive runs one prompt through a native session and waits for its turn to end, and
 // for any turn that background work starts after it, answering every approval with yes. It runs in the container, as the person
 // isn't there. It's an ordinary client, over the same protocol as `omni chat`.
 func Drive(ctx context.Context, dir, model, prompt string, followUps ...string) (DriveResult, error) {
+	return DriveAs(ctx, nil, dir, model, prompt, followUps...)
+}
+
+// DriveAs is Drive with a scripted person answering the asks: see [Person]. A nil
+// person says yes to everything, with no token, as Drive does.
+func DriveAs(ctx context.Context, person *Person, dir, model, prompt string, followUps ...string) (DriveResult, error) {
 	home, err := config.Home()
 	if err != nil {
 		return DriveResult{}, err
@@ -110,7 +119,7 @@ func Drive(ctx context.Context, dir, model, prompt string, followUps ...string) 
 		if err := c.Call(ctx, "session.submit", api.SubmitParams{SessionID: id, ClientMsgID: rand.Text(), Input: input}, &submitted); err != nil {
 			return result, fmt.Errorf("benchharness: session.submit: %w", err)
 		}
-		if err := awaitTurn(ctx, c, notes, id, submitted.Seq, &work, &result); err != nil {
+		if err := awaitTurn(ctx, c, notes, id, submitted.Seq, &work, &result, person); err != nil {
 			return result, err
 		}
 	}
@@ -119,7 +128,7 @@ func Drive(ctx context.Context, dir, model, prompt string, followUps ...string) 
 
 // awaitTurn waits for the turn that a message at seq started, and for those that
 // follow from its background work, answering the approvals they ask for.
-func awaitTurn(ctx context.Context, c *api.Client, notes <-chan api.Notification, id event.SessionID, seq uint64, work *background, result *DriveResult) error {
+func awaitTurn(ctx context.Context, c *api.Client, notes <-chan api.Notification, id event.SessionID, seq uint64, work *background, result *DriveResult, person *Person) error {
 	var quiet <-chan time.Time // set between a completed turn and any that follows
 	var until time.Time        // when following turns stops, from the first one
 	rest := func() <-chan time.Time {
@@ -149,6 +158,17 @@ func awaitTurn(ctx context.Context, c *api.Client, notes <-chan api.Notification
 			}
 			switch body := p.Entry.Item.Body.(type) {
 			case event.ApprovalRequest:
+				if person != nil {
+					ask, err := person.answer(ctx, c, id, body)
+					if err != nil {
+						return err
+					}
+					if ask != nil {
+						result.Asks = append(result.Asks, *ask)
+					}
+					result.Approvals++
+					continue
+				}
 				if err := approve(ctx, c, id, body); err != nil {
 					return err
 				}

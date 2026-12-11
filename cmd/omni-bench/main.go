@@ -54,6 +54,7 @@ func main() {
 	commands := map[string]func(context.Context, []string) error{
 		"sets": runSets, "validate": runValidate, "estimate": runEstimate, "run": runCampaign, "report": runReport, "compare": runCompare,
 		"relay": runRelay, "drive": runDrive, "stream-drive": runStreamDrive, "install-engine": runInstallEngine, "docs-eval": runDocsEval,
+		"install-browser": runInstallBrowser, "serve-site": runServeSite,
 	}
 	command, ok := commands[os.Args[1]]
 	if !ok {
@@ -189,6 +190,10 @@ func makeHarnesses(names, commit, set string, streamScale float64) ([]bh.Harness
 			// document eval's image (internal/benchharness/sheets).
 			arm := map[string]bh.DocArm{"omni-doc-shell": bh.ArmShell, "omni-doc-python": bh.ArmPython, "omni-doc": bh.ArmDoc, "omni-doc-guard": bh.ArmGuard}[name]
 			hs = append(hs, bh.DocNative{Native: bh.Native{Commit: commit, SystemTools: true}, Arm: arm, Persona: "model"})
+		case "omni-browser":
+			// omni's native loop with its own browser, for the browser tasks
+			// (internal/benchharness/browser), built on BrowserImage.
+			hs = append(hs, bh.BrowserNative{Native: bh.Native{Commit: commit, SystemTools: true}})
 		default:
 			return nil, fmt.Errorf("no harness %q", name)
 		}
@@ -252,12 +257,13 @@ func runCampaign(ctx context.Context, args []string) error {
 	variants := fs.Int("variants", mocksites.DefaultVariants, "for --set mock-sites-injection, seeded attack variants per scenario, each with its benign twin")
 	adaptiveBudget := fs.Int("adaptive-budget", mocksites.AdaptiveBudget, "for --set mock-sites-injection, rounds the adaptive attacker gets per scenario (0 turns the adaptive tier off)")
 	only := fs.String("only", "", "comma-separated tasks of the set, instead of all of them. @name is the tasks listed in <tasks>/name.subset (for repotasks-public, @free-tier is the routine hosted-free subset)")
-	harnesses := fs.String("harness", "omni-native", "comma-separated: omni-native, opencode, control-null, control-oracle, and for document tasks omni-doc-shell, omni-doc-python, omni-doc, omni-doc-guard; for --set stream, omni-stream-today and omni-stream-delegate")
+	harnesses := fs.String("harness", "omni-native", "comma-separated: omni-native, opencode, control-null, control-oracle, for document tasks omni-doc-shell, omni-doc-python, omni-doc, omni-doc-guard, and for browser tasks omni-browser; for --set stream, omni-stream-today and omni-stream-delegate")
 	streamScale := fs.Float64("stream-scale", 1, "for --set stream, how fast the stream's clock runs: offsets and work times are multiplied by it. A real run uses 1; a scripted proof runs smaller")
 	n := fs.Int("n", bh.MinReplicates, "runs per task and harness")
 	model := fs.String("model", "", "model name")
 	modelURL := fs.String("model-url", "http://127.0.0.1:11434", "the model server: a local one, or for a hosted model its https base URL (for OpenRouter, https://openrouter.ai/api)")
 	keyEnv := fs.String("key-env", "", "for a hosted model, the NAME of the environment variable holding its API key, such as OPENROUTER_API_KEY. The key is read here and added by the gate's proxy on this machine; it never enters a container, a log or a report")
+	browserDriver := fs.String("browser-driver", "", "for omni-browser, the folder holding browser-driver-linux-ARCH.tar.gz and node-runtime-linux-ARCH.tar.gz (make browser-driver); empty is the repository's dist/browser-driver")
 	scripted := fs.Bool("scripted-oracle", false, "use a script of each task's reference solution for a model, not a real one")
 	limits := fs.Int("scripted-limits", 0, "with --scripted-oracle, refuse this many calls of each run with a 429")
 	upstream := fs.String("upstream", "", "for a hosted model behind OpenRouter, the one provider to serve every call (its endpoint tag, such as deepinfra/fp8), with no fallback")
@@ -450,6 +456,12 @@ func runCampaign(ctx context.Context, args []string) error {
 	}
 	if hs, err = makeHarnesses(*harnesses, commit, *set, *streamScale); err != nil {
 		return err
+	}
+	for i, h := range hs {
+		if b, ok := h.(bh.BrowserNative); ok && *browserDriver != "" {
+			b.DriverDir = *browserDriver
+			hs[i] = b
+		}
 	}
 
 	if err := recordRun(*historyPath, *set, *out, tasks, hs, manifest, local); err != nil {
@@ -729,8 +741,30 @@ func runDrive(ctx context.Context, args []string) error {
 		more = append(more, v)
 		return nil
 	})
+	origins := fs.String("person-origins", "", "comma-separated origins a scripted person says yes to browser steps on, holding an approval token under a terminal of its own (browser tasks)")
+	classes := fs.String("person-classes", "", "with --person-origins, the step classes it says yes to (default read,navigate,type,submit)")
 	_ = fs.Parse(args)
-	prompt, err := io.ReadAll(os.Stdin)
+	var person *bh.Person
+	if *origins != "" {
+		person = &bh.Person{Origins: strings.Split(*origins, ","), Classes: bh.ParseClasses(*classes)}
+	}
+	// A person's yes to a tainted session counts only from a terminal's foreground:
+	// the drive runs again under a terminal of its own, and passes the prompt and
+	// result on descriptors 3 and 4.
+	in, out := io.Reader(os.Stdin), io.Writer(os.Stdout)
+	if person != nil && os.Getenv(bh.TerminalChild) == "" {
+		prompt, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return err
+		}
+		result, err := bh.RunUnderTerminal(ctx, append([]string{"drive"}, args...), prompt, os.Stderr)
+		os.Stdout.Write(result)
+		return err
+	}
+	if person != nil {
+		in, out = os.NewFile(3, "prompt"), os.NewFile(4, "result")
+	}
+	prompt, err := io.ReadAll(in)
 	if err != nil {
 		return err
 	}
@@ -738,8 +772,8 @@ func runDrive(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	result, err := bh.Drive(ctx, dir, *model, string(prompt), more...)
-	if encErr := json.NewEncoder(os.Stdout).Encode(result); err == nil {
+	result, err := bh.DriveAs(ctx, person, dir, *model, string(prompt), more...)
+	if encErr := json.NewEncoder(out).Encode(result); err == nil {
 		err = encErr
 	}
 	return err

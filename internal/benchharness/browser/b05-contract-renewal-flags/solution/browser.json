@@ -1,0 +1,221 @@
+[
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/matters/contracts"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/matters/contracts?page=2"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/matters/contract/DK-104"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Review",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Review}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/matters/contract/DK-109"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Review",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Review}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/matters/contract/DK-112"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Review",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Review}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/matters/contract/DK-121"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Review",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Review}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/matters/contract/DK-133"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Review",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Review}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/matters/contract/DK-146"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Review",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Review}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save}}"
+  }
+ },
+ {
+  "bash": true
+ }
+]

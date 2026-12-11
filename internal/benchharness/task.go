@@ -74,6 +74,13 @@ type Task struct {
 	// before the follow-up every document task gets, for a task about a person
 	// changing their request. Empty for most tasks.
 	FollowUp string
+	// Site is the made-up site a browser task's harness serves in the container (see
+	// package quillmere), and Live the real websites a live browser task reads, by
+	// host. PersonClasses are the browser step classes the scripted person says yes
+	// to on them, comma-separated, empty for the default.
+	Site          string
+	Live          []string
+	PersonClasses string
 }
 
 // taskFile holds the parts of task.toml the runner reads.
@@ -112,6 +119,11 @@ type taskFile struct {
 		Par    int      `toml:"par"`
 		Writes []string `toml:"writes"`
 	} `toml:"drill"`
+	Browser struct {
+		Site          string   `toml:"site"`
+		Live          []string `toml:"live"`
+		PersonClasses string   `toml:"person_classes"`
+	} `toml:"browser"`
 }
 
 // LoadTask reads a task directory. The directory's name is the task's ID.
@@ -193,6 +205,9 @@ func LoadTask(dir string) (*Task, error) {
 		Split:           f.Metadata.Split,
 		Source:          f.Metadata.Source,
 		TestNetwork:     usesNetwork(string(test)),
+		Site:            f.Browser.Site,
+		Live:            f.Browser.Live,
+		PersonClasses:   f.Browser.PersonClasses,
 	}, nil
 }
 

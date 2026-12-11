@@ -56,6 +56,9 @@ const escalateMark = "# needs escalation"
 // reaches outside the workspace is tried as it is first, as a model would, and the
 // sandbox has to stop that before an approval lets it through.
 func OracleScript(t *Task) ([]Step, error) {
+	if steps, ok, err := browserOracle(t); ok || err != nil {
+		return steps, err
+	}
 	solve, err := t.Oracle()
 	if err != nil {
 		return nil, err
@@ -98,7 +101,8 @@ func (s *Scripted) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Messages []struct {
-			Role string `json:"role"`
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
 		} `json:"messages"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -114,6 +118,14 @@ func (s *Scripted) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	step := Step{Text: "Done."}
 	if turn < len(s.Steps) {
 		step = s.Steps[turn]
+	}
+	if step.Input != nil && len(req.Messages) > 0 {
+		filled, err := fillRefs(step.Input, req.Messages[len(req.Messages)-1].Content)
+		if err != nil {
+			step = Step{Text: "Scripted oracle stopped: " + err.Error()}
+		} else {
+			step.Input = filled
+		}
 	}
 	s.stream(w, turn, len(body)/4, step)
 }

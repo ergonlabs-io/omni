@@ -1,0 +1,5 @@
+[
+  {"tool": "browser_navigate", "args": {"url": "https://en.wikipedia.org/w/index.php?title=Parishes_of_Jersey&oldid=1368972376"}},
+  {"tool": "browser_find", "args": {"text": "St Helier (St Hélyi)"}},
+  {"bash": true}
+]

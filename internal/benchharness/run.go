@@ -250,6 +250,15 @@ func run(ctx context.Context, c RunConfig, r *RunResult) error {
 			return err
 		}
 		undo = append(undo, func(context.Context) { stopTunnel() })
+		if len(c.Task.Live) > 0 {
+			// A live-site task's browser reaches its hosts, and nothing else, through a
+			// second tunnel to an egress gate here.
+			stopEgress, err := startEgress(ctx, c, id)
+			if err != nil {
+				return err
+			}
+			undo = append(undo, func(context.Context) { stopEgress() })
+		}
 	}
 	if err := c.Harness.Start(ctx, stage); err != nil {
 		return fmt.Errorf("starting %s: %w", c.Harness.Name(), err)
@@ -432,13 +441,18 @@ func (w *signalWriter) Write(p []byte) (int, error) {
 // openTunnel starts the relay in the container and joins it to the gate. It waits
 // for the relay to listen, so a harness can't start ahead of its only way out.
 func openTunnel(ctx context.Context, e Engine, id, gateAddr string) (stop func(), err error) {
+	return openTunnelAt(ctx, e, id, gateAddr, relayAddr)
+}
+
+// openTunnelAt is openTunnel with the relay listening at listen in the container.
+func openTunnelAt(ctx context.Context, e Engine, id, gateAddr, listen string) (stop func(), err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	ready := &signalWriter{ready: make(chan struct{})}
 	finished := make(chan error, 1)
 	go func() {
-		_, err := e.Exec(ctx, id, ExecSpec{Argv: []string{benchBin, "relay", "--listen", relayAddr},
+		_, err := e.Exec(ctx, id, ExecSpec{Argv: []string{benchBin, "relay", "--listen", listen},
 			Stdin: inR, Stdout: outW, Stderr: ready})
 		outW.Close()
 		finished <- err

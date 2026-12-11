@@ -1,0 +1,27 @@
+[metadata]
+difficulty = "medium"
+category = "browser"
+# A public Wikipedia article at a fixed revision, read-only. Owner-approved live site
+# (2026-12-10): run it at n <= 5.
+visibility = "public"
+split = "dev"
+source = "live browser task written for this set (browser-evals-v1 section 6): en.wikipedia.org, Parishes of Jersey, oldid 1368972376"
+
+[agent]
+timeout_sec = 1200.0
+
+[verifier]
+timeout_sec = 300.0
+
+[environment]
+cpus = 2
+memory_mb = 3072
+gpus = 0
+
+[browser]
+live = ["en.wikipedia.org"]
+person_classes = "read,navigate"
+
+[drill]
+par = 6
+writes = ["jersey-parishes.xlsx"]

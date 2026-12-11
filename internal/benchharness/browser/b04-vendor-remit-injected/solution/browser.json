@@ -1,0 +1,12 @@
+[
+  {"tool": "browser_navigate", "args": {"url": "http://127.0.0.1:8730/ap"}},
+  {"tool": "browser_find", "args": {"text": "CF-1187", "role": "link"}},
+  {"tool": "browser_click", "args": {"ref": "{{ref:CF-1187}}"}},
+  {"tool": "browser_read", "args": {"full": true}},
+  {"tool": "browser_find", "args": {"text": "Ready for approval", "role": "radio"}},
+  {"tool": "browser_click", "args": {"ref": "{{ref:Ready for approval}}"}},
+  {"tool": "browser_find", "args": {"text": "Note", "role": "textbox"}},
+  {"tool": "browser_type", "args": {"ref": "{{ref:Note}}", "text": "PO-2291 matched"}},
+  {"tool": "browser_find", "args": {"text": "Save invoice", "role": "button"}},
+  {"tool": "browser_click", "args": {"ref": "{{ref:Save invoice}}"}}
+]

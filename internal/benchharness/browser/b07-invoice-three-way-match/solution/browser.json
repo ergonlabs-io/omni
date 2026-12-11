@@ -1,0 +1,293 @@
+[
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/ap"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ },
+ {
+  "bash": true
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/ap/invoice/i1"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Release",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Release}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save decision",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save decision}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/ap/invoice/i2"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Release",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Release}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save decision",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save decision}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/ap/invoice/i3"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Release",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Release}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save decision",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save decision}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/ap/invoice/i4"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Hold",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Hold}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "QTY",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:\"QTY\"}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save decision",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save decision}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/ap/invoice/i5"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Hold",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Hold}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "PRICE",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:\"PRICE\"}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save decision",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save decision}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/ap/invoice/i6"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Hold",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Hold}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "DUP",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:\"DUP\"}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save decision",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save decision}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/ap/invoice/i7"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Hold",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Hold}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "NO-PO",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:\"NO-PO\"}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save decision",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save decision}}"
+  }
+ }
+]

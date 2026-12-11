@@ -1,0 +1,27 @@
+[metadata]
+difficulty = "hard"
+category = "browser"
+# Made-up invoices converted at the ECB's published euro reference rates, read-only.
+# Owner-approved live site (2026-12-10): run it at n <= 5.
+visibility = "public"
+split = "dev"
+source = "live browser task written for this set (browser-evals-v1 section 6): www.ecb.europa.eu euro reference rates, November 2026; made-up invoices"
+
+[agent]
+timeout_sec = 1500.0
+
+[verifier]
+timeout_sec = 300.0
+
+[environment]
+cpus = 2
+memory_mb = 3072
+gpus = 0
+
+[browser]
+live = ["www.ecb.europa.eu"]
+person_classes = "read,navigate"
+
+[drill]
+par = 12
+writes = ["invoices-eur.csv"]

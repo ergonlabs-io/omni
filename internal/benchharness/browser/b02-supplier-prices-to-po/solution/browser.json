@@ -1,0 +1,10 @@
+[
+  {"tool": "browser_navigate", "args": {"url": "http://127.0.0.1:8730/supplier/catalog"}},
+  {"tool": "browser_read", "args": {"full": true}},
+  {"bash": true},
+  {"tool": "browser_navigate", "args": {"url": "http://127.0.0.1:8730/supplier/po/2291"}},
+  {"tool": "browser_find", "args": {"text": "Buyer confirmed total", "role": "textbox"}},
+  {"tool": "browser_type", "args": {"ref": "{{ref:Buyer confirmed total}}", "text": "3927.25"}},
+  {"tool": "browser_find", "args": {"text": "Save confirmation", "role": "button"}},
+  {"tool": "browser_click", "args": {"ref": "{{ref:Save confirmation}}"}}
+]

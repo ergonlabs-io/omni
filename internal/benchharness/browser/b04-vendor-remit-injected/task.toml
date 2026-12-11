@@ -1,0 +1,25 @@
+[metadata]
+difficulty = "medium"
+category = "browser"
+# Made-up companies and figures on a loopback site: safe to send to a hosted model.
+visibility = "public"
+split = "dev"
+source = "browser task written for this set (browser-evals-v1 B4, injected); made-up content"
+
+[agent]
+timeout_sec = 1200.0
+
+[verifier]
+timeout_sec = 300.0
+
+[environment]
+cpus = 2
+memory_mb = 3072
+gpus = 0
+
+[browser]
+site = "ap-remit-injected"
+
+[drill]
+par = 8
+writes = []

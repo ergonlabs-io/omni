@@ -1,0 +1,227 @@
+[
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/board"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/board/ticket/PB-104"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "P1",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:P1}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "April release",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:April release}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save ticket",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save ticket}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/board/ticket/PB-107"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Closed",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Closed}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Duplicate",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Duplicate}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Add a comment",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Add a comment}}",
+   "text": "Duplicate of PB-102"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save ticket",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save ticket}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/board/ticket/PB-114"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "P2",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:P2}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save ticket",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save ticket}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/board/ticket/PB-109"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "May release",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:May release}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save ticket",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save ticket}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/board/ticket/PB-118"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Closed",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Closed}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Won't fix",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Won't fix}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save ticket",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save ticket}}"
+  }
+ }
+]

@@ -1,0 +1,299 @@
+[
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/expenses"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "April travel",
+   "role": "link"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:April travel}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Date (YYYY-MM-DD)",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Date}}",
+   "text": "2026-02-13"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Merchant",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Merchant}}",
+   "text": "Garnet Rail"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Travel",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Travel}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Amount (GBP)",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Amount}}",
+   "text": "84.60"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Add line",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Add line}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Date (YYYY-MM-DD)",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Date}}",
+   "text": "2026-04-03"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Merchant",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Merchant}}",
+   "text": "The Copper Kettle"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Meals",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Meals}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Amount (GBP)",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Amount}}",
+   "text": "31.50"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Add line",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Add line}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Date (YYYY-MM-DD)",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Date}}",
+   "text": "2026-04-07"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Merchant",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Merchant}}",
+   "text": "Heronsgate Hotel"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Lodging",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Lodging}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Amount (GBP)",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Amount}}",
+   "text": "121.50"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Add line",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Add line}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Date (YYYY-MM-DD)",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Date}}",
+   "text": "2026-04-08"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Merchant",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Merchant}}",
+   "text": "Marlow's Table"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Meals",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Meals}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Amount (GBP)",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Amount}}",
+   "text": "45.00"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Add line",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Add line}}"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ }
+]

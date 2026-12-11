@@ -70,6 +70,11 @@ func prepareBrowser(home string, headed func() bool) func(firstparty.Definition,
 		// A launch refused for want of a keyring still empties what it should, so the
 		// refusal waits until after.
 		keys, noKey := atRest(def.Level)
+		if benchProfiles {
+			// A bench build's browser keeps no sign-in and runs in a throwaway home in a
+			// container with no keyring, so its cookies keep Chromium's fixed key.
+			keys, noKey = nil, nil
+		}
 		own := ownKey(keys)
 		if def.KeepsSignIns() != nil || (own && cftStopped()) {
 			if err := os.RemoveAll(profile); err != nil {

@@ -1,0 +1,7 @@
+[
+  {"tool": "browser_navigate", "args": {"url": "http://127.0.0.1:8730/supplier"}},
+  {"tool": "browser_find", "args": {"text": "Catalog and contract prices", "role": "link"}},
+  {"tool": "browser_click", "args": {"ref": "{{ref:Catalog and contract prices}}"}},
+  {"tool": "browser_read", "args": {"full": true}},
+  {"bash": true}
+]

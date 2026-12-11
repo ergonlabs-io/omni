@@ -43,6 +43,8 @@ type ExecSpec struct {
 	Stderr io.Writer
 	// Detach leaves the command running in the background.
 	Detach bool
+	// User runs the command as this user of the container. Empty is the image's.
+	User string
 }
 
 // Change is one path a container changed, from `docker diff`.
@@ -154,6 +156,9 @@ func (Docker) Exec(ctx context.Context, id string, e ExecSpec) (int, error) {
 	}
 	if e.Dir != "" {
 		args = append(args, "--workdir", e.Dir)
+	}
+	if e.User != "" {
+		args = append(args, "--user", e.User)
 	}
 	for _, v := range e.Env {
 		args = append(args, "--env", v)

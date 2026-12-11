@@ -59,7 +59,7 @@ func exists(path string) bool {
 // goBuild builds a package once for the life of b, into a directory of its own.
 // A campaign so measures one build, whatever is edited while it runs, and another
 // runner on this machine can't swap it.
-func (b *Binaries) goBuild(arch, pkg, name string) (string, error) {
+func (b *Binaries) goBuild(arch, pkg, name string, tags ...string) (string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	key := arch + "/" + name
@@ -77,7 +77,11 @@ func (b *Binaries) goBuild(arch, pkg, name string) (string, error) {
 		b.own = own
 	}
 	out := filepath.Join(b.own, arch, name)
-	cmd := exec.CommandContext(b.Ctx, "go", "build", "-trimpath", "-o", out, pkg)
+	argv := []string{"build", "-trimpath", "-o", out}
+	if len(tags) > 0 {
+		argv = append(argv, "-tags", strings.Join(tags, ","))
+	}
+	cmd := exec.CommandContext(b.Ctx, "go", append(argv, pkg)...)
 	cmd.Dir = b.Repo
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
 	if msg, err := cmd.CombinedOutput(); err != nil {
@@ -102,6 +106,13 @@ func (b *Binaries) Close() {
 
 // Omni builds omni from this checkout, since it's what's being measured.
 func (b *Binaries) Omni(arch string) (string, error) { return b.goBuild(arch, "./cmd/omni", "omni") }
+
+// OmniBench builds omni with the omnibench tag: omni as it ships, plus the bench
+// browser that OMNI_BENCH_BROWSER turns on (see package benchbrowser). Only a browser
+// task's container gets it.
+func (b *Binaries) OmniBench(arch string) (string, error) {
+	return b.goBuild(arch, "./cmd/omni", "omni-benchbuild", "omnibench")
+}
 
 // Bench builds the relay that runs in the container.
 func (b *Binaries) Bench(arch string) (string, error) {
