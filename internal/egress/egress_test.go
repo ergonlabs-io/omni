@@ -279,12 +279,13 @@ func TestPrivateAndReservedRangesAreNeverPublic(t *testing.T) {
 		"::", "::1", "fe80::1", "fc00::1", "fd00:ec2::254", "fec0::1", "ff02::1",
 		"::ffff:127.0.0.1", "::ffff:10.0.0.1", "::ffff:8.8.8.8", "::127.0.0.1",
 		"64:ff9b::a00:1", "64:ff9b::808:808", "2002:a00:1::", "2001::1", "2001:db8::1", "100::1",
+		"168.63.129.16", "::ffff:168.63.129.16",
 	} {
 		if egress.Public(netip.MustParseAddr(a)) {
 			t.Errorf("%s is public", a)
 		}
 	}
-	for _, a := range []string{"8.8.8.8", "1.1.1.1", "198.41.0.4", "2606:4700::1111", "2001:4860:4860::8888"} {
+	for _, a := range []string{"8.8.8.8", "1.1.1.1", "198.41.0.4", "168.63.129.15", "168.63.129.17", "2606:4700::1111", "2001:4860:4860::8888"} {
 		if !egress.Public(netip.MustParseAddr(a)) {
 			t.Errorf("%s isn't public", a)
 		}

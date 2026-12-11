@@ -20,7 +20,8 @@
 //     lookup can't rebind the name in between. A failed lookup is a refusal.
 //   - Ranges. At public reach, loopback, private, link-local (cloud metadata is
 //     169.254.169.254 and fd00:ec2::254), shared, reserved, documentation, multicast
-//     and every IPv6 form that embeds an IPv4 address are refused.
+//     and every IPv6 form that embeds an IPv4 address are refused, as is Azure's host
+//     endpoint 168.63.129.16, a public address that only a VM's host answers on.
 //   - Ports. At public reach, 80 and 443 only.
 //
 // It never follows a redirect: the browser does, and the next hop is a new request.
@@ -202,6 +203,10 @@ var blocked = func() []netip.Prefix {
 		"192.168.0.0/16",  // private
 		"224.0.0.0/4",     // multicast
 		"ff00::/8",        // multicast
+
+		// Azure's host endpoint (WireServer): a public address that only the VM's own
+		// host answers on, and that gives a VM its configuration.
+		"168.63.129.16/32",
 	} {
 		out = append(out, netip.MustParsePrefix(s))
 	}
