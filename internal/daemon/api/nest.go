@@ -592,18 +592,24 @@ func (n *nest) start(ctx context.Context, req loop.Spawn) (event.SessionID, *chi
 	if parent.Kind != nativeKind && (req.Fork || req.Worktree || req.Browser) {
 		return "", nil, errors.New("a wrapped session's child starts fresh in its parent's folders: it can't be a fork, a worktree or a browser")
 	}
-	// A fork copies its parent's history, which means reading it. Any other child
-	// needs only the parent's grants and how far its mail has come, which the
-	// parent's fold has.
-	var history, grants []event.Entry
+	// A child needs the parent's grants and how far its mail has come, which the
+	// parent's fold has. A fork copies its parent's history as well: a page at a
+	// time, once it knows where its copy stops.
+	var grants []event.Entry
 	var hop int64
+	pl.w.look(func(f *fold) { grants, hop = slices.Clone(f.grants), f.hop.hop })
+	var cut *loop.ForkCut
 	if req.Fork {
-		if history, err = entriesOf(ctx, pl.w); err != nil {
+		cut = loop.NewForkCut(req.Call)
+		err := eachEntry(ctx, pl.w, 1, func(e event.Entry) error {
+			if cut.Add(e) {
+				return errFound
+			}
+			return nil
+		})
+		if err != nil && !errors.Is(err, errFound) {
 			return "", nil, err
 		}
-		grants, hop = history, deliveryHop(history, "")
-	} else {
-		pl.w.look(func(f *fold) { grants, hop = slices.Clone(f.grants), f.hop.hop })
 	}
 
 	id := childID(n.id, req.Call)
@@ -671,7 +677,7 @@ func (n *nest) start(ctx context.Context, req loop.Spawn) (event.SessionID, *chi
 		_, _ = l.w.once(s.runs, noticeItem("unlinked", noticeCancelled, "its parent ended before it could start"), guardNone)
 		return "", nil, err
 	}
-	if err := s.startChild(ctx, l, pl.w, meta, req, history, hop, ignored); err != nil {
+	if err := s.startChild(ctx, l, pl.w, meta, req, cut, hop, ignored); err != nil {
 		s.childEnded(l, meta, err)
 		return "", nil, err
 	}
@@ -787,19 +793,19 @@ func (n *nest) TurnStopped(ctx context.Context) error {
 }
 
 // startChild gives a linked child its context and its task.
-func (s *Server) startChild(ctx context.Context, l *live, parent sessionWriter, meta event.SessionMeta, req loop.Spawn, history []event.Entry, hop int64, ignored string) error {
+func (s *Server) startChild(ctx context.Context, l *live, parent sessionWriter, meta event.SessionMeta, req loop.Spawn, cut *loop.ForkCut, hop int64, ignored string) error {
 	w, err := localWriter(ctx, l.w)
 	if err != nil {
 		return err
 	}
 	task := req.Task
 	if req.Fork {
-		kept := history[:loop.ForkPoint(history, req.Call)]
-		text := fmt.Sprintf("forked from %s at seq %d", meta.ForkOf, len(kept))
-		if err := w.copyIn(ctx, withoutGrants(kept), nil, noticeItem("forked", noticeForked, text)); err != nil {
+		through := cut.Through()
+		text := fmt.Sprintf("forked from %s at seq %d", meta.ForkOf, through)
+		if err := copyHistory(ctx, w, parent, through, noticeItem("forked", noticeForked, text)); err != nil {
 			return err
 		}
-		if end, open := loop.CloseForkedTurn(kept); open {
+		if end, open := cut.Close(); open {
 			if _, err := l.w.once(ctx, end, guardNone); err != nil {
 				return err
 			}
@@ -859,12 +865,18 @@ func (s *Server) startChild(ctx context.Context, l *live, parent sessionWriter, 
 func withoutGrants(entries []event.Entry) []event.Entry {
 	out := slices.Clone(entries)
 	for i, e := range out {
-		switch e.Item.Body.(type) {
-		case event.FolderGrant, event.NetworkGrant, event.GitWriteGrant:
-			out[i].Item.Body = event.Notice{Level: "info", Code: noticeGrantLeft, Text: "a grant made to the session this was forked from"}
-		}
+		out[i] = withoutGrant(e)
 	}
 	return out
+}
+
+// withoutGrant is withoutGrants of one entry.
+func withoutGrant(e event.Entry) event.Entry {
+	switch e.Item.Body.(type) {
+	case event.FolderGrant, event.NetworkGrant, event.GitWriteGrant:
+		e.Item.Body = event.Notice{Level: "info", Code: noticeGrantLeft, Text: "a grant made to the session this was forked from"}
+	}
+	return e
 }
 
 // Abandon implements loop.Nest.
@@ -1169,16 +1181,60 @@ func (s *Server) setChildState(w sessionWriter, call event.ToolCallID, child eve
 	return err
 }
 
-// entriesOf reads a session's log, from whichever process writes it.
-func entriesOf(ctx context.Context, w sessionWriter) ([]event.Entry, error) {
+// eachEntry calls fn on a session's entries from seq from on, oldest first, from
+// whichever process writes it. It holds a page of the log at a time, not all of it.
+func eachEntry(ctx context.Context, w sessionWriter, from uint64, fn func(event.Entry) error) error {
 	if r, ok := w.(*remote); ok {
-		return r.entries(ctx)
+		return r.each(ctx, from, fn)
 	}
 	lw, err := localWriter(ctx, w)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return lw.Read(ctx, 0, 0)
+	_, err = loop.Stream(ctx, lw, from, fn)
+	return err
+}
+
+// errFound stops reading a log once what was looked for is found.
+var errFound = errors.New("api: found")
+
+// entryWithID is the first entry of a session's log under id. A session this daemon
+// writes finds a client's item by the writer's index of them, and reads that one
+// entry; anything else is looked for a page at a time.
+func entryWithID(ctx context.Context, w sessionWriter, id event.ItemID) (event.Entry, bool, error) {
+	if lw, err := localWriter(ctx, w); err == nil {
+		if seq, ok := lw.seqOf(id); ok {
+			entries, err := lw.Read(ctx, seq, 1)
+			if err != nil {
+				return event.Entry{}, false, err
+			}
+			if len(entries) == 1 && entries[0].Seq == seq && entries[0].Item.ID == id {
+				return entries[0], true, nil
+			}
+		}
+	}
+	var found event.Entry
+	err := eachEntry(ctx, w, 1, func(e event.Entry) error {
+		if e.Item.ID == id {
+			found = e
+			return errFound
+		}
+		return nil
+	})
+	if errors.Is(err, errFound) {
+		return found, true, nil
+	}
+	return event.Entry{}, false, err
+}
+
+// copyHistory copies the first through entries of a source's log into a fork, a
+// page at a time, each grant left as a notice in its place (withoutGrants), and
+// then done.
+func copyHistory(ctx context.Context, to *writer, from sessionWriter, through uint64, done event.Item) error {
+	read := func(at uint64, fn func(event.Entry) error) error {
+		return eachEntry(ctx, from, at, func(e event.Entry) error { return fn(withoutGrant(e)) })
+	}
+	return to.copyFrom(ctx, through, read, nil, done)
 }
 
 // entriesAfter reads a session's log from seq from on, from whichever process

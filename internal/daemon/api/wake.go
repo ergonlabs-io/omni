@@ -247,14 +247,12 @@ func (s *Server) wakeFork(ctx context.Context, owner *live, target event.Session
 		return fail(err)
 	}
 	if !w.has(wakeBoundary) {
-		history, err := entriesOf(ctx, owner.w)
-		if err != nil {
-			return fail(err)
-		}
+		// The owner's history, up to the question, a page at a time.
+		through := owner.w.view().lastSeq
 		if before > 0 {
-			history = slices.DeleteFunc(history, func(e event.Entry) bool { return e.Seq >= before })
+			through = min(through, before-1)
 		}
-		if err := w.copyIn(ctx, withoutGrants(history), nil, noticeItem(wakeBoundary, noticeForked, "forked to answer a peer; copied history is not a fresh read")); err != nil {
+		if err := copyHistory(ctx, w, owner.w, through, noticeItem(wakeBoundary, noticeForked, "forked to answer a peer; copied history is not a fresh read")); err != nil {
 			return fail(err)
 		}
 	}
@@ -517,15 +515,14 @@ func (s *Server) writeWakeDecision(ctx context.Context, owner *live, item event.
 	if err != nil {
 		return 0, err
 	}
-	entries, err := entriesOf(ctx, owner.w)
+	asked, found, err := entryWithID(ctx, owner.w, wake.Item)
 	if err != nil {
 		return 0, err
 	}
-	at := slices.IndexFunc(entries, func(e event.Entry) bool { return e.Item.ID == wake.Item })
-	if at < 0 {
+	if !found {
 		return 0, errors.New("the question this approval is for isn't on the session's log")
 	}
-	question, ok := entries[at].Item.Body.(event.PeerMessage)
+	question, ok := asked.Item.Body.(event.PeerMessage)
 	if !ok {
 		return 0, errors.New("the approval names something other than a question")
 	}
@@ -537,7 +534,7 @@ func (s *Server) writeWakeDecision(ctx context.Context, owner *live, item event.
 	if err != nil {
 		return 0, err
 	}
-	fork, meta, err := s.wakeFork(ctx, owner, target, wake, question, request, entries[at].Seq)
+	fork, meta, err := s.wakeFork(ctx, owner, target, wake, question, request, asked.Seq)
 	if err != nil {
 		return seq, err
 	}
