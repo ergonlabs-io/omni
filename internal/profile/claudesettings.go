@@ -146,34 +146,46 @@ var (
 	claudeUserRiskyDirs  = []string{"jobs", "agent-memory", "agent-memory-local"}
 )
 
-// claudeFlag is every value the person gave a flag of Claude Code's: --flag=v, and the
-// tokens after a bare --flag, which for a variadic flag (--add-dir <directories...>) is
-// every one up to the next that starts with "-", as Claude Code's parser takes them.
-// A "--" ends its flags.
+// claudeFlag is every value the person gave a flag of Claude Code's, read as Claude
+// Code's parser (commander) reads them, and where omni can't tell, read so that more
+// is found rather than less:
+//
+//   - --flag=v is one value;
+//   - a bare --flag takes the next token whatever it is, as a flag that needs a value
+//     does, and a variadic one (--add-dir <directories...>) then every token up to one
+//     longer than a character that starts with "-";
+//   - "--" ends the flags, unless it follows something that looks like a flag, whose
+//     value it may be: omni doesn't know which of Claude Code's flags take one.
 func claudeFlag(args []string, flag string, variadic bool) []string {
 	var out []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		if a == "--" {
+		if a == "--" && (i == 0 || !flagLike(args[i-1])) {
 			break
 		}
 		if v, ok := strings.CutPrefix(a, flag+"="); ok {
 			out = append(out, v)
 			continue
 		}
-		if a != flag {
+		if a != flag || i+1 >= len(args) {
 			continue
 		}
-		for i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+		i++
+		out = append(out, args[i])
+		for variadic && i+1 < len(args) && !optionLike(args[i+1]) {
 			i++
 			out = append(out, args[i])
-			if !variadic {
-				break
-			}
 		}
 	}
 	return out
 }
+
+// optionLike is a token commander takes for an option: longer than a character, and
+// starting with "-".
+func optionLike(a string) bool { return len(a) > 1 && a[0] == '-' }
+
+// flagLike is a token that may be a flag still waiting for its value.
+func flagLike(a string) bool { return optionLike(a) && a != "--" && !strings.Contains(a, "=") }
 
 // claudeProjectDirs is every folder Claude Code takes as a project for this session:
 // where it runs, each session folder omni passes it with --add-dir, each the person
@@ -606,8 +618,8 @@ func claudeSandboxHoles(r Reach) string {
 	// Claude Code reads a path in a sandbox or permission rule as a pattern, so in a
 	// path with a pattern's characters in it the rule may not match what omni meant.
 	for _, p := range slices.Concat(dirs, r.Deny, []string{claudeUserDir(r.Env)}) {
-		if strings.ContainsAny(p, "[?*") {
-			holes = append(holes, fmt.Sprintf("%s has [, ? or * in it, which Claude Code reads as a pattern, so omni's denies there may not hold", p))
+		if strings.ContainsAny(p, claudePatternChars) {
+			holes = append(holes, fmt.Sprintf("%s has one of %s in it, which Claude Code reads as a pattern, so omni's denies there may not hold", p, claudePatternChars))
 		}
 	}
 	projectMCP := false
@@ -763,6 +775,13 @@ func withAncestors(dirs []string) []string {
 // maxDefinitions bounds how many skills, agents and commands are read in one .claude.
 const maxDefinitions = 2000
 
+// maxDefinitionDepth bounds how deep agents and commands are looked for.
+const maxDefinitionDepth = 32
+
+// claudePatternChars are what a path may hold that Claude Code's rules read as a
+// pattern: globs, character classes, braces and escapes.
+const claudePatternChars = `[]?*{}\`
+
 // hookedDefinitions says which skills, agents and commands, the user's and each project
 // folder's and the ones above it, carry hooks in their front matter, which Claude Code
 // registers and runs outside its sandbox. Agents and commands are looked for in
@@ -777,29 +796,14 @@ func hookedDefinitions(r Reach) []string {
 	}
 	var out []string
 	for _, root := range roots {
-		paths, _ := filepath.Glob(filepath.Join(root, "skills", "*", "SKILL.md"))
-		capped := len(paths) > maxDefinitions
-		paths = paths[:min(len(paths), maxDefinitions)]
+		d := definitions{}
+		d.skills(filepath.Join(root, "skills"))
 		for _, sub := range []string{"agents", "commands"} {
-			_ = filepath.WalkDir(filepath.Join(root, sub), func(path string, d fs.DirEntry, err error) error {
-				if err != nil {
-					if d != nil && d.IsDir() {
-						return filepath.SkipDir
-					}
-					return nil
-				}
-				if d.IsDir() || !strings.HasSuffix(path, ".md") {
-					return nil
-				}
-				if len(paths) >= maxDefinitions {
-					capped = true
-					return filepath.SkipAll
-				}
-				paths = append(paths, path)
-				return nil
-			})
+			d.walk(filepath.Join(root, sub), 0, map[string]bool{})
 		}
-		if capped {
+		out = append(out, d.notes...)
+		paths := d.paths
+		if d.capped {
 			// Report, don't pass: what wasn't read may have hooks.
 			out = append(out, fmt.Sprintf("%s has more than %d skills, agents and commands, and omni read only that many, so it can't say whether the rest have hooks", root, maxDefinitions))
 		}
@@ -818,6 +822,95 @@ func hookedDefinitions(r Reach) []string {
 		}
 	}
 	return out
+}
+
+// definitions finds the skill, agent and command files in one .claude, as Claude Code
+// does: a skill is skills/<name>/SKILL.md (on a file system that ignores case, any
+// spelling of it, as opening the path finds), and agents and commands are every .md
+// below their folder, hidden ones too, through links (it lists them with ripgrep's
+// --follow). A folder it can't read is noted, as what is in it may have hooks.
+type definitions struct {
+	paths  []string
+	notes  []string
+	capped bool
+}
+
+func (d *definitions) add(path string) bool {
+	if len(d.paths) >= maxDefinitions {
+		d.capped = true
+		return false
+	}
+	d.paths = append(d.paths, path)
+	return true
+}
+
+func (d *definitions) unreadable(dir string, err error) {
+	d.notes = append(d.notes, fmt.Sprintf("omni couldn't read %s (%v), so it can't say whether what is in it has hooks", dir, err))
+}
+
+func (d *definitions) skills(dir string) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		d.unreadable(dir, err)
+		return
+	}
+	for _, e := range entries {
+		// A link to a folder is a skill too: the path through it is read.
+		if fi, err := os.Stat(filepath.Join(dir, e.Name())); err != nil || !fi.IsDir() {
+			continue
+		}
+		if !d.add(filepath.Join(dir, e.Name(), "SKILL.md")) {
+			return
+		}
+	}
+}
+
+// walk adds every .md below dir, following links, each real folder once, as deep as
+// maxDefinitionDepth.
+func (d *definitions) walk(dir string, depth int, seen map[string]bool) {
+	real, err := filepath.EvalSymlinks(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		d.unreadable(dir, err)
+		return
+	}
+	if seen[real] || d.capped {
+		return
+	}
+	seen[real] = true
+	if depth > maxDefinitionDepth {
+		d.notes = append(d.notes, fmt.Sprintf("%s is more than %d folders deep, and omni didn't look further, so it can't say whether what is below has hooks", dir, maxDefinitionDepth))
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		d.unreadable(dir, err)
+		return
+	}
+	for _, e := range entries {
+		path := filepath.Join(dir, e.Name())
+		fi, err := os.Stat(path)
+		if err != nil {
+			if e.Type()&fs.ModeSymlink != 0 && errors.Is(err, os.ErrNotExist) {
+				continue // a link to nothing, which Claude Code can't read either
+			}
+			d.unreadable(path, err)
+			continue
+		}
+		if fi.IsDir() {
+			d.walk(path, depth+1, seen)
+		} else if strings.HasSuffix(e.Name(), ".md") && !d.add(path) {
+			return
+		}
+		if d.capped {
+			return
+		}
+	}
 }
 
 // frontMatterHas says whether a markdown file's front matter has key at its top level,

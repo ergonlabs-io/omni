@@ -1289,15 +1289,106 @@ func TestClaudesVariadicAddDirAndConfigRootAreKept(t *testing.T) {
 }
 
 func TestClaudeFlag(t *testing.T) {
-	args := []string{"--add-dir", "/a", "/b", "--add-dir=/c", "/p", "-v", "--add-dir", "--x", "--", "--add-dir", "/z"}
-	if got := claudeFlag(args, "--add-dir", true); !slices.Equal(got, []string{"/a", "/b", "/c"}) {
-		t.Errorf("variadic: %q", got)
+	for _, c := range []struct {
+		args     []string
+		flag     string
+		variadic bool
+		want     []string
+	}{
+		{[]string{"--add-dir", "/a", "/b", "--model", "x", "/c"}, "--add-dir", true, []string{"/a", "/b"}},
+		{[]string{"--add-dir=/a", "/b"}, "--add-dir", true, []string{"/a"}},
+		// A lone "-" is a value; a first value is taken whatever it looks like.
+		{[]string{"--add-dir", "/a", "-", "/b"}, "--add-dir", true, []string{"/a", "-", "/b"}},
+		{[]string{"--add-dir", "-x", "/b"}, "--add-dir", true, []string{"-x", "/b"}},
+		{[]string{"--plugin-dir", "-p"}, "--plugin-dir", false, []string{"-p"}},
+		{[]string{"--add-dir", "/a", "/b"}, "--add-dir", false, []string{"/a"}},
+		// "--" ends the flags, unless it may be a flag's value.
+		{[]string{"--model", "--", "--add-dir", "/z"}, "--add-dir", true, []string{"/z"}},
+		{[]string{"--add-dir", "/a", "--", "/b"}, "--add-dir", true, []string{"/a"}},
+		{[]string{"x", "--", "--add-dir", "/z"}, "--add-dir", true, nil},
+		{[]string{"--plugin-dir-no-mcp", "/p"}, "--plugin-dir", false, nil},
+		{[]string{"--add-dir"}, "--add-dir", true, nil},
+	} {
+		if got := claudeFlag(c.args, c.flag, c.variadic); !slices.Equal(got, c.want) {
+			t.Errorf("%q: got %q, want %q", c.args, got, c.want)
+		}
 	}
-	if got := claudeFlag(args, "--add-dir", false); !slices.Equal(got, []string{"/a", "/c"}) {
-		t.Errorf("single: %q", got)
+}
+
+// Agents and commands are read as Claude Code finds them, which follows links and
+// takes hidden files; skills are found by reading the folder, not as a pattern, so a
+// folder with [ in its path still has its skills read; a folder omni can't read is
+// said rather than passed.
+func TestDefinitionsAreFoundAsClaudeFindsThem(t *testing.T) {
+	hooked := []byte("---\nhooks: {}\n---\n")
+	dir := filepath.Join(t.TempDir(), "w[1]")
+	elsewhere := t.TempDir()
+	write := func(path string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, hooked, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if got := claudeFlag([]string{"--plugin-dir-no-mcp", "/p"}, "--plugin-dir", false); len(got) != 0 {
-		t.Errorf("a longer flag matched: %q", got)
+	claude := filepath.Join(dir, ".claude")
+	write(filepath.Join(claude, "skills", "x", "SKILL.md"))
+	write(filepath.Join(elsewhere, "linked-agents", "a.md"))
+	write(filepath.Join(elsewhere, "linked-sub", "b.md"))
+	write(filepath.Join(elsewhere, "linked-skill", "SKILL.md"))
+	write(filepath.Join(claude, "commands", ".hidden.md"))
+	if err := os.Symlink(filepath.Join(elsewhere, "linked-agents"), filepath.Join(claude, "agents")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(elsewhere, "linked-sub"), filepath.Join(claude, "commands", "sub")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(elsewhere, "linked-skill"), filepath.Join(claude, "skills", "y")); err != nil {
+		t.Fatal(err)
+	}
+	// A loop is read once.
+	if err := os.Symlink(filepath.Join(claude, "commands"), filepath.Join(claude, "commands", "loop")); err != nil {
+		t.Fatal(err)
+	}
+	locked := filepath.Join(claude, "commands", "locked")
+	if err := os.Mkdir(locked, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o700) })
+	got := strings.Join(hookedDefinitions(Reach{Dir: dir}), "\n")
+	for _, want := range []string{
+		filepath.Join(claude, "skills", "x", "SKILL.md") + " has hooks",
+		filepath.Join(claude, "skills", "y", "SKILL.md") + " has hooks",
+		filepath.Join(claude, "agents", "a.md") + " has hooks",
+		filepath.Join(claude, "commands", "sub", "b.md") + " has hooks",
+		filepath.Join(claude, "commands", ".hidden.md") + " has hooks",
+		"omni couldn't read " + locked,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in:\n%s", want, got)
+		}
+	}
+	if n := strings.Count(got, "b.md has hooks"); n != 1 {
+		t.Errorf("read through the loop %d times:\n%s", n, got)
+	}
+}
+
+// On a file system that ignores case, Claude Code opening SKILL.md finds skill.md.
+func TestALowerCaseSkillFileIsReadWhereCaseIsIgnored(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".claude", "skills", "x", "skill.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("---\nhooks: {}\n---\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(path), "SKILL.md")); err != nil {
+		t.Skip("this file system minds case, and Claude Code wouldn't read skill.md either")
+	}
+	if got := strings.Join(hookedDefinitions(Reach{Dir: dir}), "\n"); !strings.Contains(got, "has hooks") {
+		t.Errorf("skill.md wasn't read: %q", got)
 	}
 }
 
@@ -1324,7 +1415,7 @@ func TestAFolderClaudeReadsAsAPatternIsSaid(t *testing.T) {
 		t.Fatal(err)
 	}
 	l, _ := claudeLimits(t, Reach{Dir: dir, Deny: []string{"/h/.omni/run"}})
-	if len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], dir+" has [, ? or *") {
+	if len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], dir+" has one of") {
 		t.Errorf("reachable %q", l.Reachable)
 	}
 }
