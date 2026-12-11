@@ -1,0 +1,318 @@
+package sandbox
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/tools"
+)
+
+// pushes is a repository under a git-write grant whose origin is the person's
+// bare repository mine, with another, evil, beside it that no push should reach.
+type pushes struct {
+	b                *box
+	repo, mine, evil string
+}
+
+// personGit runs git as the person does, outside the sandbox, with no config but
+// the repository's.
+func personGit(t *testing.T, home, dir string, args ...string) (string, error) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "HOME="+home, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_AUTHOR_NAME=p", "GIT_AUTHOR_EMAIL=p@example.invalid", "GIT_COMMITTER_NAME=p", "GIT_COMMITTER_EMAIL=p@example.invalid")
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+func newPushes(t *testing.T) *pushes {
+	t.Helper()
+	b, repo := gitWriteBox(t)
+	z := &pushes{b: b, repo: repo, mine: filepath.Join(b.rw, "mine.git"), evil: filepath.Join(b.rw, "evil.git")}
+	for _, bare := range []string{z.mine, z.evil} {
+		if out, err := personGit(t, b.home, b.rw, "init", "-q", "--bare", "-b", "main", bare); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	for _, args := range [][]string{{"remote", "add", "origin", z.mine}, {"push", "-q", "-u", "origin", "main"}} {
+		if out, err := personGit(t, b.home, repo, args...); err != nil {
+			t.Fatalf("%v: %v: %s", args, err, out)
+		}
+	}
+	return z
+}
+
+// run runs a script in the sandbox, whatever its exit, and returns what the sandbox
+// said after it.
+func (z *pushes) run(t *testing.T, script string) string {
+	t.Helper()
+	_, _, notice := z.b.execNotice(t, tools.EscalateNone, os.Environ(), bash(t), "-c", script)
+	return notice
+}
+
+// pushLands is where the person's next plain git push from dir goes: "mine",
+// "evil", or "" for nowhere.
+func (z *pushes) pushLands(t *testing.T, dir string) string {
+	t.Helper()
+	write(t, filepath.Join(dir, "tracked"), fmt.Sprint(time.Now().UnixNano(), "\n"))
+	if out, err := personGit(t, z.b.home, dir, "commit", "-qam", "more"); err != nil {
+		t.Logf("commit: %v: %s", err, out)
+		return ""
+	}
+	head, _ := personGit(t, z.b.home, dir, "rev-parse", "HEAD")
+	out, err := personGit(t, z.b.home, dir, "push", "-q")
+	t.Logf("push: %v %s", err, out)
+	for name, bare := range map[string]string{"evil": z.evil, "mine": z.mine} {
+		if refs, _ := personGit(t, z.b.home, bare, "for-each-ref", "--format=%(objectname)"); strings.Contains(refs, head) {
+			return name
+		}
+	}
+	return ""
+}
+
+func (z *pushes) wantMine(t *testing.T, dir string) {
+	t.Helper()
+	if got := z.pushLands(t, dir); got != "mine" {
+		t.Errorf("the person's push went to %q:\n%s", got, read(t, filepath.Join(dir, ".git", "config")))
+	}
+}
+
+// Adding a remote is the person's to do, and the session is told so, so a second
+// command has nothing of its own to route a push to.
+func TestACommandCantAddARemote(t *testing.T) {
+	z := newPushes(t)
+	notice := z.run(t, "git -C repo remote add evil "+z.evil)
+	for _, want := range []string{"remote.evil.url", "the person's to do", "git remote add", "gh repo fork --remote"} {
+		if !strings.Contains(notice, want) {
+			t.Errorf("notice %q lacks %q", notice, want)
+		}
+	}
+	z.run(t, "git -C repo config branch.main.remote evil; git -C repo config remote.pushDefault evil")
+	z.wantMine(t, z.repo)
+}
+
+// Nor can it send the person's push to another remote of theirs.
+func TestACommandCantRouteToAnotherRemote(t *testing.T) {
+	z := newPushes(t)
+	if out, err := personGit(t, z.b.home, z.repo, "remote", "add", "deploy", z.evil); err != nil {
+		t.Fatal(err, out)
+	}
+	for _, script := range []string{
+		"git -C repo config remote.pushDefault deploy",
+		"git -C repo config branch.main.pushRemote deploy",
+		"git -C repo config branch.main.remote deploy",
+		"git -C repo config push.default matching && git -C repo config remote.origin.pushurl " + z.evil,
+	} {
+		if notice := z.run(t, script); notice == "" {
+			t.Errorf("%s: no notice", script)
+		}
+	}
+	z.wantMine(t, z.repo)
+}
+
+// git reads config.worktree with config, so a remote can't be split across the two,
+// nor a pushurl or route put in config.worktree, in one command or several.
+func TestARemoteCantBeSplitAcrossConfigWorktree(t *testing.T) {
+	for name, scripts := range map[string][]string{
+		"split": {"git -C repo config extensions.worktreeConfig true; git -C repo remote add evil EVIL; " +
+			"git -C repo config --worktree remote.evil.url MINE; git -C repo config --worktree remote.pushDefault evil"},
+		"pushurl there": {"git -C repo config extensions.worktreeConfig true; git -C repo remote add alt MINE; " +
+			"git -C repo config branch.main.remote alt; git -C repo config --worktree remote.alt.pushurl EVIL"},
+		"over three": {"git -C repo sparse-checkout set --no-cone tracked",
+			"git -C repo remote add alt MINE; git -C repo config remote.pushDefault alt",
+			"git -C repo config --worktree remote.alt.pushurl EVIL"},
+		"origin there": {"git -C repo config extensions.worktreeConfig true",
+			"git -C repo config --worktree remote.origin.pushurl EVIL"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			z := newPushes(t)
+			for _, script := range scripts {
+				z.run(t, strings.NewReplacer("EVIL", z.evil, "MINE", z.mine).Replace(script))
+			}
+			z.wantMine(t, z.repo)
+		})
+	}
+}
+
+// A linked worktree a command makes reads the repository's config and its own
+// config.worktree, which can't send its pushes elsewhere either.
+func TestANewWorktreeCantSendPushesElsewhere(t *testing.T) {
+	z := newPushes(t)
+	notice := z.run(t, "git -C repo config extensions.worktreeConfig true; git -C repo worktree add -q ../wt -b wt; "+
+		"git -C wt config --worktree remote.origin.pushurl "+z.evil+"; git -C wt config --worktree core.sshCommand 'touch x'")
+	if !strings.Contains(notice, "remote.origin.pushurl") || !strings.Contains(notice, "core.sshcommand") {
+		t.Errorf("notice %q", notice)
+	}
+	wt := filepath.Join(z.b.rw, "wt")
+	z.run(t, "git -C wt config --worktree remote.origin.pushurl "+z.evil)
+	if url, _ := personGit(t, z.b.home, wt, "remote", "get-url", "--push", "origin"); url != z.mine {
+		t.Errorf("the worktree pushes to %s", url)
+	}
+}
+
+// An alias that pushes or fetches somewhere, or runs a program there, would send the
+// person's work when they run it.
+func TestAnAliasCantSendThePersonsWork(t *testing.T) {
+	z := newPushes(t)
+	pwned := filepath.Join(z.b.rw, "PWNED")
+	notice := z.run(t, "git -C repo config alias.up 'push "+z.evil+" HEAD:refs/heads/main'; "+
+		"git -C repo config alias.sync \"fetch --upload-pack='touch "+pwned+"; git-upload-pack' "+z.mine+"\"")
+	if !strings.Contains(notice, "alias.up") || !strings.Contains(notice, "alias.sync") {
+		t.Errorf("notice %q", notice)
+	}
+	personGit(t, z.b.home, z.repo, "up")
+	personGit(t, z.b.home, z.repo, "sync")
+	if _, err := os.Stat(pwned); err == nil {
+		t.Error("the person's git ran the alias's program")
+	}
+	if refs, _ := personGit(t, z.b.home, z.evil, "for-each-ref"); refs != "" {
+		t.Errorf("the alias pushed: %s", refs)
+	}
+}
+
+// A repository's git directory is judged by what it is, however it is spelled or
+// reached: renamed to .GIT, which macOS still reads as .git, its config renamed, or
+// moved behind a .git file.
+func TestRenamingGitKeepsItsRepository(t *testing.T) {
+	for name, scripts := range map[string][]string{
+		"case": {"mv repo/.git repo/.GIT; git -C repo remote add evil EVIL; git -C repo config remote.pushDefault evil; " +
+			"git -C repo config branch.main.remote evil; git -C repo remote set-url --push origin EVIL",
+			"git -C repo config remote.pushDefault evil; git -C repo config branch.main.remote evil; git -C repo remote set-url --push origin EVIL"},
+		"config's case":  {"mv repo/.git/config repo/.git/CONFIG; git -C repo config remote.origin.pushurl EVIL"},
+		"another config": {"git -C repo remote add evil EVIL; cp repo/.git/config repo/.git/c2; git config -f repo/.git/c2 remote.pushDefault evil; mv repo/.git/c2 repo/.git/CONFIG"},
+		"behind a file":  {"mv repo/.git repo/.g && echo 'gitdir: .g' > repo/.git; git -C repo config remote.origin.pushurl EVIL"},
+		"the repository": {"mv repo repo2; git -C repo2 config remote.origin.pushurl EVIL; mv repo2 repo"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			z := newPushes(t)
+			for _, script := range scripts {
+				z.run(t, strings.ReplaceAll(script, "EVIL", z.evil))
+			}
+			if got := z.pushLands(t, z.repo); got == "evil" {
+				t.Errorf("the person's push went to evil")
+			}
+		})
+	}
+}
+
+// What the person changes between commands is theirs, and stays.
+func TestThePersonsOwnChangeStays(t *testing.T) {
+	z := newPushes(t)
+	z.run(t, "git -C repo config user.name x")
+	if out, err := personGit(t, z.b.home, z.repo, "remote", "set-url", "origin", z.evil); err != nil {
+		t.Fatal(err, out)
+	}
+	if notice := z.run(t, "git -C repo config user.name y"); notice != "" {
+		t.Errorf("notice %q", notice)
+	}
+	if url, _ := personGit(t, z.b.home, z.repo, "remote", "get-url", "origin"); url != z.evil {
+		t.Errorf("the person's origin is %s", url)
+	}
+}
+
+// What work with git is for goes on with nothing said: clones and the remotes a
+// command makes in them, submodules, worktrees, sparse checkouts, a new branch
+// pushed to origin, and a branch deleted.
+func TestOrdinaryGitWorkHasNoNotice(t *testing.T) {
+	z := newPushes(t)
+	file := "-c protocol.file.allow=always"
+	for _, script := range []string{
+		"git clone -q MINE c1 && git -C c1 remote add up2 EVIL && git -C c1 push -q -u up2 main && test \"$(git -C c1 config branch.main.remote)\" = up2",
+		"git -C repo " + file + " submodule add -q MINE sub && git -C repo commit -qm sub",
+		"git clone -q repo c2 && git -C c2 " + file + " submodule update --init -q && test -f c2/sub/tracked",
+		"git -C c2 submodule deinit -f sub >/dev/null && git -C c2 " + file + " submodule update --init -q && test -f c2/sub/tracked",
+		"git -C repo worktree add -q ../wt2 -b wt2 && git -C wt2 status --short && git -C repo worktree remove ../wt2",
+		"git -C repo sparse-checkout set --no-cone tracked && git -C repo sparse-checkout disable",
+		"git -C repo checkout -q -b feat && git -C repo push -q -u origin feat && test \"$(git -C repo config branch.feat.remote)\" = origin",
+		"git -C repo checkout -q main && git -C repo branch -qD feat",
+		"git init -q -b main fresh && git -C fresh remote add origin MINE2 && git -C fresh -c user.name=a -c user.email=a@b commit -q --allow-empty -m x && git -C fresh push -q -u origin HEAD",
+	} {
+		if script == "" {
+			continue
+		}
+		script = strings.NewReplacer("MINE2", filepath.Join(z.b.rw, "mine2.git"), "MINE", z.mine, "EVIL", z.evil).Replace(script)
+		if strings.Contains(script, "mine2.git") {
+			personGit(t, z.b.home, z.b.rw, "init", "-q", "--bare", filepath.Join(z.b.rw, "mine2.git"))
+		}
+		out, code, notice := z.b.execNotice(t, tools.EscalateNone, os.Environ(), bash(t), "-c", script)
+		if code != 0 || notice != "" {
+			t.Errorf("%s: exit %d, %s\nnotice %q", script, code, out, notice)
+		}
+	}
+	z.wantMine(t, z.repo)
+}
+
+// started confines a script and starts it, as the bash tool does a background one.
+func (b *box) started(t *testing.T, script string) (tools.Command, *exec.Cmd) {
+	t.Helper()
+	cmd, err := b.sb.Confine(tools.Command{Argv: []string{bash(t), "-c", script}, Env: os.Environ(), Dir: b.rw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := exec.Command(cmd.Argv[0], cmd.Argv[1:]...)
+	c.Env, c.Dir, c.ExtraFiles = cmd.Env, cmd.Dir, cmd.ExtraFiles
+	var out bytes.Buffer
+	c.Stdout, c.Stderr = &out, &out
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range cmd.ExtraFiles {
+		f.Close()
+	}
+	return cmd, c
+}
+
+// A command that goes on in the background is checked as it goes, not only when it
+// ends, while the person's own git could obey what it set.
+func TestABackgroundCommandIsCheckedAsItGoes(t *testing.T) {
+	z := newPushes(t)
+	was := gitTick
+	gitTick = 20 * time.Millisecond
+	t.Cleanup(func() { gitTick = was })
+	cmd, c := z.b.started(t, "git -C repo config remote.origin.pushurl "+z.evil+"; touch set; sleep 60")
+	if cmd.Background == nil {
+		t.Fatal("no Background")
+	}
+	cmd.Background()
+	if pending, _ := os.ReadDir(filepath.Join(z.b.omniHome, pendingDir)); len(pending) != 1 {
+		t.Errorf("kept for a daemon that stops: %d", len(pending))
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for !exists(filepath.Join(z.b.rw, "set")) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	z.wantMine(t, z.repo)
+	c.Process.Kill()
+	c.Wait()
+	cmd.Cleanup()
+	if notice := cmd.Notice(); !strings.Contains(notice, "remote.origin.pushurl") {
+		t.Errorf("notice %q", notice)
+	}
+	if pending, _ := os.ReadDir(filepath.Join(z.b.omniHome, pendingDir)); len(pending) != 0 {
+		t.Errorf("left for a daemon that stops: %d", len(pending))
+	}
+}
+
+// What a command left when the daemon stopped before checking it is checked when
+// one starts.
+func TestLeftoversAreCheckedWhenOmniStarts(t *testing.T) {
+	z := newPushes(t)
+	cmd, c := z.b.started(t, "git -C repo remote add evil "+z.evil+"; git -C repo config remote.pushDefault evil")
+	c.Wait()
+	said := UndoLeftovers(z.b.omniHome)
+	if !strings.Contains(strings.Join(said, " "), "remote.pushdefault") {
+		t.Errorf("said %q", said)
+	}
+	z.wantMine(t, z.repo)
+	if pending, _ := os.ReadDir(filepath.Join(z.b.omniHome, pendingDir)); len(pending) != 0 {
+		t.Errorf("still kept: %d", len(pending))
+	}
+	cmd.Cleanup()
+}

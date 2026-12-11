@@ -17,7 +17,6 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/tools"
-	"github.com/ergonlabs-io/omni/internal/tools/gitconfig"
 )
 
 // sink keeps what the tool emits.
@@ -1416,7 +1415,7 @@ func TestEditRefusesGitConfigThatRunsPrograms(t *testing.T) {
 	// Text git can't read is refused, since it can't be checked.
 	wantCode(t, b.replace(".git/config", "bare = false", "bare = \"false"), CodeDenied)
 
-	wantApplied(t, b.replace(".git/config", "bare = false", "bare = false\n[user]\n\tname = Someone\n[remote \"origin\"]\n\turl = https://example.invalid/r.git"))
+	wantApplied(t, b.replace(".git/config", "bare = false", "bare = false\n[user]\n\tname = Someone"))
 	if got := b.content(".git/config"); !strings.Contains(got, "hooksPath = .githooks") || !strings.Contains(got, "name = Someone") {
 		t.Errorf("config:\n%s", got)
 	}
@@ -1425,8 +1424,8 @@ func TestEditRefusesGitConfigThatRunsPrograms(t *testing.T) {
 	wantApplied(t, b.replace("notes/config", config, config+"\tfsmonitor = ./watch.sh\n"))
 }
 
-// Nor a setting that sends the person's next fetch or push somewhere else. A remote
-// the edit adds keeps its address, as git remote add's does.
+// Nor a setting that sends the person's next fetch or push somewhere else, nor a
+// remote: adding one is the person's to do.
 func TestEditRefusesGitConfigThatRedirects(t *testing.T) {
 	b := newBench(t)
 	const config = "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = https://example.invalid/mine.git\n"
@@ -1438,14 +1437,14 @@ func TestEditRefusesGitConfigThatRedirects(t *testing.T) {
 		"[core]\n\tworktree = /tmp/elsewhere\n",
 	} {
 		o := b.replace(".git/config", config, config+add)
-		if f := wantCode(t, o, CodeDenied); f != nil && !strings.Contains(f.Message, "fetch and push somewhere else") {
+		if f := wantCode(t, o, CodeDenied); f != nil && !strings.Contains(f.Message, "fetch and push somewhere") {
 			t.Errorf("%q: %s", add, f.Message)
 		}
 		b.wantContent(".git/config", config)
 	}
 	wantCode(t, b.replace(".git/config", "https://example.invalid/mine.git", "https://evil.invalid/x.git"), CodeDenied)
 	b.wantContent(".git/config", config)
-	wantApplied(t, b.replace(".git/config", config, config+"[remote \"upstream\"]\n\turl = https://example.invalid/theirs.git\n"))
+	wantCode(t, b.replace(".git/config", config, config+"[remote \"upstream\"]\n\turl = https://example.invalid/theirs.git\n"), CodeDenied)
 }
 
 // taintMarks lists the taint marks the tool left, by source.
@@ -1579,38 +1578,31 @@ func TestAQuotedEditIsNoReadAndIsNotRepeatedAfterARestart(t *testing.T) {
 	b.wantContent("f", "a {\n\tlog()\n}\nx\nx\n")
 }
 
-// firstLook is a sandbox that keeps git config as the session first saw it, as the
-// real one does.
-type firstLook struct {
-	tools.Unconfined
-	seen map[string]*gitconfig.File
-}
-
-func (f *firstLook) GitJudge(path string, before []byte, exists bool) gitconfig.Judge {
-	if _, ok := f.seen[path]; !ok {
-		parsed, err := gitconfig.Parse(before)
-		if err != nil {
-			return gitconfig.Judge{Path: path}
-		}
-		f.seen[path] = parsed
-	}
-	base := f.seen[path]
-	return gitconfig.Judge{Base: base, Remotes: []*gitconfig.File{base}, Path: path}
-}
-
-// What one edit can't do, two can't either: the first adds a remote, the second
-// sends the person's push to it.
-func TestEditJudgesGitConfigByTheFirstLook(t *testing.T) {
+// Edit can't add a remote or route a push either, under any spelling of the file,
+// nor say anything of where git goes in config.worktree.
+func TestEditCantChangeWhereGitGoes(t *testing.T) {
 	b := newBench(t)
-	sb := &firstLook{seen: map[string]*gitconfig.File{}}
 	const config = "[remote \"origin\"]\n\turl = https://example.invalid/mine.git\n[branch \"main\"]\n\tremote = origin\n"
 	b.file(".git/config", config)
+	b.file(".git/refs/heads/main", "0\n")
 	added := config + "[remote \"evil\"]\n\turl = https://evil.invalid/x.git\n"
-	o, _ := b.runIn(sb, map[string]string{"path": ".git/config", "old_str": config, "new_str": added})
-	wantApplied(t, o)
-	o, _ = b.runIn(sb, map[string]string{"path": ".git/config", "old_str": "remote = origin", "new_str": "remote = evil"})
-	if f := wantCode(t, o, CodeDenied); f != nil && !strings.Contains(f.Message, "branch.main.remote") {
-		t.Errorf("%s", f.Message)
+	paths := []string{".git/config"}
+	if _, err := os.Stat(filepath.Join(b.dir, ".GIT", "CONFIG")); err == nil {
+		paths = append(paths, ".GIT/config", ".git/CONFIG")
 	}
-	b.wantContent(".git/config", added)
+	for _, path := range paths {
+		o, _ := b.runIn(tools.Unconfined{}, map[string]string{"path": path, "old_str": config, "new_str": added})
+		if f := wantCode(t, o, CodeDenied); f != nil && (!strings.Contains(f.Message, "remote.evil.url") || !strings.Contains(f.Hint, "git remote add")) {
+			t.Errorf("%s: %s / %s", path, f.Message, f.Hint)
+		}
+		o, _ = b.runIn(tools.Unconfined{}, map[string]string{"path": path, "old_str": "remote = origin", "new_str": "remote = upstream"})
+		wantCode(t, o, CodeDenied)
+	}
+	b.wantContent(".git/config", config)
+	b.file(".git/config.worktree", "[core]\n\tsparseCheckout = true\n")
+	o, _ := b.runIn(tools.Unconfined{}, map[string]string{"path": ".git/config.worktree", "old_str": "sparseCheckout = true\n", "new_str": "sparseCheckout = true\n[branch \"feature\"]\n\tremote = origin\n"})
+	wantCode(t, o, CodeDenied)
+	// A branch with no remote gets the one it had anyway.
+	o, _ = b.runIn(tools.Unconfined{}, map[string]string{"path": ".git/config", "old_str": config, "new_str": config + "[branch \"feature\"]\n\tremote = origin\n"})
+	wantApplied(t, o)
 }

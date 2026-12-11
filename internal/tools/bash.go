@@ -324,6 +324,9 @@ wait:
 		if adoptErr == nil {
 			// Read after a command moves, it has no stdin: it ran with none.
 			if adoptErr = b.Processes.adopt(tk, p, out, nil, env.Sink); adoptErr == nil {
+				if cmd.Background != nil {
+					cmd.Background()
+				}
 				return b.moved(id, started)
 			}
 			tk.log.discard()
@@ -436,6 +439,9 @@ func (b *Bash) background(ctx context.Context, call Call, in bashInput, cmd Comm
 	if err := b.Processes.adopt(tk, p, nil, stdin, env.Sink); err != nil {
 		stop()
 		return failure("start command: %v", err)
+	}
+	if cmd.Background != nil {
+		cmd.Background()
 	}
 	note := "started in the background as task " + string(id) + ". Its end arrives as a message once your turn ends; " +
 		"to wait for it now, call bash with task and timeout_ms instead of sleeping."

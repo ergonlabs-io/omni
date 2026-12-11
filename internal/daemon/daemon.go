@@ -47,6 +47,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/scratch"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 	"github.com/ergonlabs-io/omni/internal/tools"
+	"github.com/ergonlabs-io/omni/internal/tools/sandbox"
 )
 
 // ErrRunning reports that another daemon holds the lock for this home.
@@ -323,6 +324,11 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	}
 	helpers := tools.NewHelpers(helperDir)
 	helpers.Logf = logger.Printf
+	// What commands under a git-write grant left in git's config, when a daemon
+	// stopped before it checked, is checked now.
+	for _, said := range sandbox.UndoLeftovers(home) {
+		logger.Printf("git config: %s", said)
+	}
 	documentStage := docs.NewStage(documentEngine, home)
 	defer documentStage.Close()
 	documents := docs.New(docs.Options{Engine: documentEngine, OmniHome: home, Stage: documentStage, Helpers: helpers})

@@ -1,22 +1,24 @@
 // Package gitconfig says which settings in a git config file make git run a
 // program or read another file, or send the person's fetches and pushes somewhere
 // else, and puts them back as they were. A git_write_grant lets a command write a
-// repository's config, for git config, git remote add and git init, but config can
+// repository's config, for git config, git clone and git init, but config can
 // also name what git runs later, outside any sandbox, as the person: core.hooksPath,
 // an alias starting with !, a filter. It can also name where git goes: a remote's
-// url, url.*.insteadOf, a proxy, or no checking of certificates. The sandbox undoes
+// url, which remote a push goes to, url.*.insteadOf, a proxy, or no checking of
+// certificates: where git goes is the person's alone to say. The sandbox undoes
 // such a setting after each command, and edit refuses to write one, both by Changes.
 //
 // It reads config the way git does, and refuses what git would refuse, or what it
 // can't be sure it reads the same way: Parse fails, and the caller treats the whole
-// file as changed. A setting that was there before is left alone, so whatever the
-// person set themselves still works.
+// file as changed. A setting that runs something and was there before is left alone,
+// so whatever the person set themselves still works.
 package gitconfig
 
 import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -30,6 +32,7 @@ import (
 type rule struct {
 	section, sub, key string
 	leading           bool
+	alias             bool // an alias: see sends
 	kind              kind
 }
 
@@ -42,18 +45,13 @@ const (
 	// redirects sends git somewhere other than where the person's settings say, or
 	// lets it go there unchecked: any new one counts.
 	redirects
-	// destination is where one remote, or submodule, fetches and pushes. It counts
-	// only for one the repository had when the session first saw it: git remote
-	// add, a clone or git submodule init makes a new one. A remote taken out and
-	// put back is still that remote, and gets back where it went.
+	// destination is where a remote fetches and pushes, and route picks the remote
+	// a push or pull goes to: see Judge.
 	destination
-	// route picks the remote a plain git push or pull goes to. It counts when it
-	// names a remote the repository didn't have when the session first saw it, so
-	// that a remote added since, in this command or any before, can't take the
-	// person's next push. A remote that goes only where one of those went, as after
-	// git remote rename, is as good as it. A repository with no remotes then has none
-	// to take: a clone or git init makes its own.
 	route
+	// submodule is where a submodule comes from. It counts only for one the
+	// repository had: git submodule init copies a new one in.
+	submodule
 	// worktree is core.worktree, where git checks files out. It counts unless it is
 	// in a submodule's config and inside the working tree of the repository that
 	// holds the submodule, which is where git submodule puts it, links followed.
@@ -75,7 +73,7 @@ var rules = []rule{
 	{section: "sequence", key: "editor"},
 	{section: "include", key: "path"},
 	{section: "includeif", sub: "*", key: "path"},
-	{section: "alias", sub: "?", key: "*", leading: true},
+	{section: "alias", sub: "?", key: "*", alias: true},
 	{section: "pager", key: "*"},
 	{section: "hook", sub: "*", key: "*"},
 	{section: "filter", sub: "*", key: "clean"},
@@ -152,12 +150,12 @@ var rules = []rule{
 	{section: "remote", sub: "*", key: "push", kind: destination},
 	{section: "remote", sub: "*", key: "mirror", kind: destination},
 	{section: "remote", sub: "*", key: "fetch", kind: destination},
-	// git submodule init copies a new one in from .gitmodules, which is fine.
-	{section: "submodule", sub: "*", key: "url", kind: destination},
+	{section: "submodule", sub: "*", key: "url", kind: submodule},
 
 	{section: "remote", key: "pushdefault", kind: route},
 	{section: "branch", sub: "*", key: "pushremote", kind: route},
 	{section: "branch", sub: "*", key: "remote", kind: route},
+	{section: "push", key: "default", kind: route},
 
 	{section: "core", key: "worktree", kind: worktree},
 }
@@ -210,11 +208,49 @@ func (r rule) matches(e Entry) bool {
 			return false
 		}
 	}
-	if r.leading {
-		v := strings.TrimSpace(e.Value)
-		return strings.HasPrefix(v, "!") || strings.HasPrefix(v, "-")
+	v := strings.TrimSpace(e.Value)
+	if r.leading || r.alias {
+		if strings.HasPrefix(v, "!") || strings.HasPrefix(v, "-") {
+			return true
+		}
+		return r.alias && sends(v)
 	}
 	return true
+}
+
+// network is the git commands that fetch or push, or say where to: an alias of one
+// that names where, git up for git push somewhere, sends the person's work there.
+var network = []string{"push", "fetch", "pull", "clone", "ls-remote", "remote", "submodule", "send-pack", "fetch-pack", "archive", "request-pull", "bundle", "config", "branch"}
+
+// sends says an alias, git's words after its name, pushes or fetches somewhere it
+// names, sets where git goes, or runs a program of its own on the other side.
+func sends(v string) bool {
+	words := strings.Fields(strings.NewReplacer(`"`, " ", "'", " ", `\`, " ").Replace(v))
+	if len(words) == 0 {
+		return false
+	}
+	for _, w := range words {
+		for _, opt := range []string{"--upload-pack", "--receive-pack", "--exec", "--set-upstream-to", "--track", "--config"} {
+			if strings.HasPrefix(w, opt) {
+				return true
+			}
+		}
+	}
+	verb := words[0]
+	switch verb {
+	case "clone":
+		if slices.Contains(words, "-u") || slices.Contains(words, "-c") {
+			return true
+		}
+	case "branch", "checkout", "switch":
+		if slices.Contains(words, "-u") || slices.Contains(words, "-t") {
+			return true
+		}
+	}
+	if !slices.Contains(network, verb) || verb == "branch" {
+		return false
+	}
+	return slices.ContainsFunc(words[1:], func(w string) bool { return !strings.HasPrefix(w, "-") })
 }
 
 // File is a parsed config file, line by line, so that one setting can be taken
@@ -446,57 +482,114 @@ type Change struct {
 }
 
 // Changes lists the risky settings that are new in after or no longer what they
-// were in before, by name, in the order after has them. A setting that was taken
-// out, or some of whose values were, isn't one: git runs nothing more for that.
-// path is where the file is, which says where core.worktree may point: "" lets it
-// point nowhere new. Where git fetches and pushes is judged against before alone:
-// Judge has a lasting baseline.
+// were in before, by name, in the order after has them, then those before had. A
+// setting that runs something and was taken out, or some of whose values were, isn't
+// one: git runs nothing more for that. Where git fetches and pushes is another
+// matter: see Judge. path is where the file is, which says where core.worktree may
+// point: "" lets it point nowhere new.
 func Changes(before, after *File, path string) []Change {
 	return Judge{Path: path}.Changes(before, after)
 }
 
-// Judge judges a config file's changes against the file as the session first saw
-// it, for where git fetches and pushes, so that two commands can't do what one
-// can't: one adding a remote, the next sending the person's pushes to it. What runs
-// a program is judged against before alone, so a setting the person made since is
-// theirs.
+// Judge says how a config file's changes are judged. Where a repository fetches and
+// pushes is the person's to say: a remote's url, pushurl, fetch, push and mirror,
+// and which remote a branch, a push or a pull goes to. So in a repository's config
+// any change to those counts, a remote added, changed, renamed or taken out alike,
+// with two exceptions that send nothing anywhere new: a branch that had no remote
+// given the one git takes anyway, origin or the repository itself, as git push -u
+// origin and git checkout -b do; and a deleted branch's settings going with it. In
+// config.worktree, which git reads with config, none of those settings can change at
+// all. A repository a command made, by git clone or git init, is the command's own:
+// its config can say where it goes.
 type Judge struct {
-	// Base is the file as the session first saw it, nil for before.
-	Base *File
-	// Remotes are the files that say which remotes and submodules the repository
-	// had when the session first saw it, Base among them: a config.worktree's own,
-	// and its repository's config, which git reads with it. Nil is Base alone.
-	Remotes []*File
 	// Path is where the file is, for core.worktree.
 	Path string
+	// New says the file is the config of a repository that wasn't there before.
+	New bool
+	// Worktree says the file is a config.worktree.
+	Worktree bool
+	// Other is the file git reads with this one, as it was before: a config.worktree
+	// for config, and the repository's config for a config.worktree. Nil for none.
+	Other *File
+	// Branch says whether the repository has a branch of that name now. Nil says
+	// every branch is there.
+	Branch func(name string) bool
 }
 
-// view is before with where git goes as Base has it: what is judged against, and
-// what Undo puts back.
-func (j Judge) view(before *File) *File {
-	if j.Base == nil {
-		return before
+// For is how the config file at path is judged when it is edited in place: as the
+// config of a repository that is there, read with its other file, as it is now.
+func For(path string) Judge {
+	j := Judge{Path: path, Worktree: IsWorktreeFile(path)}
+	gitDir := filepath.Dir(path)
+	other := filepath.Join(gitDir, "config.worktree")
+	if j.Worktree {
+		other = filepath.Join(CommonDir(gitDir), "config")
 	}
-	v := &File{}
-	for _, e := range before.Entries {
-		if r, ok := e.rule(); !ok || !r.lasting() {
-			v.Entries = append(v.Entries, e)
+	if data, err := os.ReadFile(other); err == nil {
+		if f, err := Parse(data); err == nil {
+			j.Other = f
 		}
 	}
-	for _, e := range j.Base.Entries {
-		if r, ok := e.rule(); ok && r.lasting() {
-			v.Entries = append(v.Entries, e)
+	j.Branch = func(name string) bool { return HasBranch(gitDir, name) }
+	return j
+}
+
+// IsWorktreeFile says path is a config.worktree, in either case.
+func IsWorktreeFile(path string) bool {
+	return strings.EqualFold(filepath.Base(path), "config.worktree")
+}
+
+// CommonDir is the git directory whose config a git directory reads: its own, or for
+// a linked worktree the one its commondir names.
+func CommonDir(gitDir string) string {
+	data, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
+	if err != nil {
+		return gitDir
+	}
+	common := strings.TrimSpace(string(data))
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(gitDir, common)
+	}
+	return filepath.Clean(common)
+}
+
+// HasBranch says the repository whose git directory is gitDir has a branch of that
+// name, loose or packed. Where that can't be told, as with reftable, it says yes.
+func HasBranch(gitDir, name string) bool {
+	common := CommonDir(gitDir)
+	if !filepath.IsLocal(name) {
+		return true
+	}
+	if _, err := os.Lstat(filepath.Join(common, "refs", "heads", name)); err == nil {
+		return true
+	}
+	if _, err := os.Lstat(filepath.Join(common, "reftable")); err == nil {
+		return true
+	}
+	packed, err := os.ReadFile(filepath.Join(common, "packed-refs"))
+	if err != nil {
+		return !errors.Is(err, os.ErrNotExist)
+	}
+	for _, line := range strings.Split(string(packed), "\n") {
+		if _, ref, ok := strings.Cut(strings.TrimSpace(line), " "); ok && ref == "refs/heads/"+name {
+			return true
 		}
 	}
-	return v
+	return false
+}
+
+// Where says the setting named, as Change names it, is one of where git fetches
+// and pushes: a remote's, or which remote a push or pull goes to.
+func Where(name string) bool {
+	section, sub, key := split(name)
+	r, ok := Entry{Section: section, Sub: sub, HasSub: sub != "", Key: key}.rule()
+	return ok && r.lasting()
 }
 
 func (r rule) lasting() bool { return r.kind == destination || r.kind == route }
 
 // Changes is Changes, judged by j.
 func (j Judge) Changes(before, after *File) []Change {
-	was := j.view(before)
-	known := j.known(before)
 	var changes []Change
 	seen := map[string]bool{}
 	add := func(name string, past []string) {
@@ -511,50 +604,77 @@ func (j Judge) Changes(before, after *File) []Change {
 		if seen[name] || !risky {
 			continue
 		}
-		past, now := valuesOf(was, name), valuesOf(after, name)
-		if subsequence(now, past) {
-			continue
-		}
+		past, now := valuesOf(before, name), valuesOf(after, name)
 		switch r.kind {
-		case destination:
-			if !known.had(e.Section, e.Sub) && !known.takesOrigin(after, e) {
+		case destination, route:
+			if j.free(e, past, now) {
 				continue
 			}
-		case route:
-			if len(known.remotes) == 0 || known.allGo(after, now, past) {
+		case submodule:
+			// git submodule init copies a new one in from .gitmodules, which is fine.
+			if !hasSub(before, "submodule", e.Sub) || subsequence(now, past) {
 				continue
 			}
 		case worktree:
 			if allInside(now, past, j.Path) {
 				continue
 			}
+		default:
+			if subsequence(now, past) {
+				continue
+			}
 		}
 		add(name, past)
 	}
+	// Where git goes taken out counts too: a pushurl gone sends pushes to the url.
+	for _, e := range before.Entries {
+		name := e.Name()
+		if r, risky := e.rule(); seen[name] || !risky || !r.lasting() {
+			continue
+		}
+		if past, now := valuesOf(before, name), valuesOf(after, name); !j.free(e, past, now) {
+			add(name, past)
+		}
+	}
 	// What git push -u writes with a remote goes with it, so a branch isn't left
-	// half set up. A new origin goes whole: it is where git goes with no remote set.
+	// half set up.
 	for _, c := range slices.Clone(changes) {
-		section, sub, key := split(c.Name)
-		switch {
-		case section == "branch" && key == "remote":
+		if section, sub, key := split(c.Name); section == "branch" && key == "remote" {
 			name := "branch." + sub + ".merge"
-			if past := valuesOf(was, name); !subsequence(valuesOf(after, name), past) {
+			if past, now := valuesOf(before, name), valuesOf(after, name); !slices.Equal(now, past) {
 				add(name, past)
-			}
-		case section == "remote" && sub == "origin" && !known.had("remote", "origin"):
-			for _, e := range after.Entries {
-				if e.Section == "remote" && e.HasSub && e.Sub == "origin" {
-					add(e.Name(), valuesOf(was, e.Name()))
-				}
 			}
 		}
 	}
 	return changes
 }
 
-// Undo is Undo, putting back where git goes as j's Base had it.
+// free says a setting of where git goes, which had past and has now, sends nothing
+// anywhere the person didn't send it.
+func (j Judge) free(e Entry, past, now []string) bool {
+	switch {
+	case slices.Equal(now, past):
+		return true
+	case j.Worktree:
+		return false
+	case j.New:
+		return true
+	case e.Section != "branch" || !e.HasSub:
+		return false
+	case e.Key == "remote" && len(past) == 0 && len(now) == 1 && (now[0] == "origin" || now[0] == ".") &&
+		(j.Other == nil || len(valuesOf(j.Other, e.Name())) == 0):
+		// Where a branch with no remote of its own goes anyway.
+		return true
+	case len(now) == 0 && j.Branch != nil && !j.Branch(e.Sub):
+		// git branch -d takes its settings with it.
+		return true
+	}
+	return false
+}
+
+// Undo is Undo.
 func (j Judge) Undo(before, after *File, changes []Change) []byte {
-	return Undo(j.view(before), after, changes)
+	return Undo(before, after, changes)
 }
 
 // split takes a setting's name apart: section, subsection, key.
@@ -566,79 +686,9 @@ func split(name string) (section, sub, key string) {
 	return name[:i], name[i+1 : k], name[k+1:]
 }
 
-// knownSet is what the repository had when the session first saw it: its remotes
-// and submodules by name, and every URL a remote of it fetched or pushed from.
-type knownSet struct {
-	remotes, submodules map[string]bool
-	urls                map[string]bool
-}
-
-func (j Judge) known(before *File) knownSet {
-	files := j.Remotes
-	if files == nil {
-		files = []*File{j.Base}
-		if j.Base == nil {
-			files = []*File{before}
-		}
-	}
-	k := knownSet{remotes: map[string]bool{}, submodules: map[string]bool{}, urls: map[string]bool{}}
-	for _, f := range files {
-		if f == nil {
-			continue
-		}
-		for _, e := range f.Entries {
-			switch {
-			case e.Section == "remote" && e.HasSub:
-				k.remotes[e.Sub] = true
-				if e.Key == "url" || e.Key == "pushurl" {
-					k.urls[e.Value] = true
-				}
-			case e.Section == "submodule" && e.HasSub:
-				k.submodules[e.Sub] = true
-			}
-		}
-	}
-	return k
-}
-
-func (k knownSet) had(section, sub string) bool {
-	if section == "submodule" {
-		return k.submodules[sub]
-	}
-	return k.remotes[sub]
-}
-
-// takesOrigin says a setting is of a new remote called origin, in a repository that
-// had remotes but none of that name, going somewhere none of them went. A branch
-// with no remote of its own fetches from origin, so it would take those.
-func (k knownSet) takesOrigin(f *File, e Entry) bool {
-	return e.Section == "remote" && e.Sub == "origin" && len(k.remotes) > 0 && !k.goesAsKnown(f, "origin")
-}
-
-// allGo says every value now has that past hadn't is the local repository, ".",
-// or a remote that goes only where the repository's remotes went.
-func (k knownSet) allGo(f *File, now, past []string) bool {
-	for _, v := range now {
-		if !slices.Contains(past, v) && v != "." && !k.remotes[v] && !k.goesAsKnown(f, v) {
-			return false
-		}
-	}
-	return true
-}
-
-// goesAsKnown says remote name in f has a url, and fetches and pushes only where a
-// remote the repository had did.
-func (k knownSet) goesAsKnown(f *File, name string) bool {
-	urls := valuesOf(f, "remote."+name+".url")
-	if len(urls) == 0 {
-		return false
-	}
-	for _, u := range append(urls, valuesOf(f, "remote."+name+".pushurl")...) {
-		if !k.urls[u] {
-			return false
-		}
-	}
-	return true
+// hasSub says f has a setting in the section and subsection.
+func hasSub(f *File, section, sub string) bool {
+	return slices.ContainsFunc(f.Entries, func(e Entry) bool { return e.Section == section && e.HasSub && e.Sub == sub })
 }
 
 // Risky is Changes against nothing: every risky setting in a file.

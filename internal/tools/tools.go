@@ -225,6 +225,9 @@ type Command struct {
 	// no command may make, so the call failed whatever the command's exit code. It
 	// is asked after Cleanup has run.
 	Refused func() bool
+	// Background, if set, is called once as the command goes on in the background:
+	// started there, or moved there past its deadline. Not after Cleanup.
+	Background func()
 	// Wrapped says Argv[0] stays around as the sandbox's own process, and that the
 	// command goes down with it. It has no use for a signal meant for the command.
 	Wrapped bool

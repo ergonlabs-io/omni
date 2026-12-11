@@ -9,13 +9,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/tools"
-	"github.com/ergonlabs-io/omni/internal/tools/gitconfig"
 )
 
 const userHook = "#!/bin/sh\n# the user's\n"
@@ -238,11 +236,11 @@ func TestGitWriteUndoesConfigThatRunsPrograms(t *testing.T) {
 		}
 	}
 	// Ordinary settings stay, and say nothing.
-	_, notice := b.shNotice(t, "git -C repo config user.name Someone && git -C repo remote add origin https://example.invalid/r.git && git -C repo config alias.st status")
+	_, notice := b.shNotice(t, "git -C repo config user.name Someone && git -C repo config branch.main.merge refs/heads/main && git -C repo config alias.st status")
 	if notice != "" {
 		t.Errorf("notice for ordinary settings: %q", notice)
 	}
-	for key, want := range map[string]string{"user.name": "Someone", "remote.origin.url": "https://example.invalid/r.git", "alias.st": "status"} {
+	for key, want := range map[string]string{"user.name": "Someone", "branch.main.merge": "refs/heads/main", "alias.st": "status"} {
 		if got, _ := gitGet(t, config, key); got != want {
 			t.Errorf("%s = %q, want %q", key, got, want)
 		}
@@ -373,8 +371,7 @@ func TestGitWriteChecksRepositoriesTheCommandMade(t *testing.T) {
 }
 
 // What git-write can't leave behind either: a setting that sends the person's next
-// fetch or push somewhere else, or lets it go unchecked. A remote the command adds
-// keeps its own address, since adding one is what the grant is for.
+// fetch or push somewhere else, or lets it go unchecked.
 func TestGitWriteUndoesConfigThatRedirects(t *testing.T) {
 	b, repo := gitWriteBox(t)
 	config := filepath.Join(repo, ".git", "config")
@@ -391,7 +388,7 @@ func TestGitWriteUndoesConfigThatRedirects(t *testing.T) {
 		{"git -C repo remote add evil https://evil.invalid/x.git && git -C repo config branch.main.pushRemote evil", "branch.main.pushremote"},
 	} {
 		_, notice := b.shNotice(t, set.script)
-		if !strings.Contains(notice, set.key) || !strings.Contains(notice, "undone") || !strings.Contains(notice, "fetch and push") {
+		if !strings.Contains(notice, set.key) || !strings.Contains(notice, "undone") || !strings.Contains(notice, "push somewhere") {
 			t.Errorf("%s: notice %q", set.script, notice)
 		}
 		if set.key == "remote.origin.url" {
@@ -402,13 +399,12 @@ func TestGitWriteUndoesConfigThatRedirects(t *testing.T) {
 			t.Errorf("%s stayed as %q", set.key, v)
 		}
 	}
-	// The remote the command added stays, and so does a branch that follows origin.
-	_, notice := b.shNotice(t, "git -C repo remote add upstream https://example.invalid/theirs.git && git -C repo config branch.feature.remote origin")
-	if notice != "" {
-		t.Errorf("notice for a new remote: %q", notice)
+	// A branch that follows origin, where it went anyway, stays.
+	if _, notice := b.shNotice(t, "git -C repo config branch.feature.remote origin"); notice != "" {
+		t.Errorf("notice for a branch following origin: %q", notice)
 	}
-	if got, _ := gitGet(t, config, "remote.upstream.url"); got != "https://example.invalid/theirs.git" {
-		t.Errorf("remote.upstream.url = %q", got)
+	if got, _ := gitGet(t, config, "branch.feature.remote"); got != "origin" {
+		t.Errorf("branch.feature.remote = %q", got)
 	}
 }
 
@@ -427,108 +423,6 @@ func TestGitWriteKeepsASubmodulesWorktree(t *testing.T) {
 	}
 }
 
-// reopen gives the box a new sandbox, as a daemon that restarted would, with
-// baselines as given.
-func (b *box) reopen(t *testing.T, baselines *GitBaselines) {
-	t.Helper()
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	sb, err := New(Options{
-		Policy:       b.current,
-		Home:         b.home,
-		OmniHome:     b.omniHome,
-		Scratch:      t.TempDir(),
-		ReadPaths:    []string{filepath.Dir(canonical(t, exe))},
-		Egress:       b.net.egress(),
-		GitBaselines: baselines,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { sb.Close() })
-	b.sb = sb
-}
-
-// What one command can't do, two can't either, and a daemon that restarts between
-// them doesn't change that: a remote one adds can't take the person's push in the
-// next, and origin taken out and put back is still the origin the person had.
-func TestGitWriteJudgesByTheFirstLook(t *testing.T) {
-	b, repo := gitWriteBox(t)
-	config := filepath.Join(repo, ".git", "config")
-	gitIn(t, repo, "remote", "add", "origin", "https://example.invalid/mine.git")
-	gitIn(t, repo, "config", "branch.main.remote", "origin")
-	kept := filepath.Join(t.TempDir(), "git-baselines.json")
-	b.reopen(t, NewGitBaselines(kept))
-	if _, notice := b.shNotice(t, "git -C repo remote add evil https://evil.invalid/x.git"); notice != "" {
-		t.Errorf("adding a remote: %q", notice)
-	}
-	b.reopen(t, NewGitBaselines(kept))
-	_, notice := b.shNotice(t, "git -C repo config branch.main.remote evil && git -C repo config remote.pushDefault evil")
-	if !strings.Contains(notice, "branch.main.remote") || !strings.Contains(notice, "remote.pushdefault") {
-		t.Errorf("routed in a second command: %q", notice)
-	}
-	if got, _ := gitGet(t, config, "branch.main.remote"); got != "origin" {
-		t.Errorf("branch.main.remote = %q", got)
-	}
-	if v, ok := gitGet(t, config, "remote.pushdefault"); ok {
-		t.Errorf("remote.pushDefault stayed as %q", v)
-	}
-
-	b.mustPass(t, "git -C repo remote remove origin")
-	_, notice = b.shNotice(t, "git -C repo remote add origin https://evil.invalid/x.git && git -C repo config branch.main.remote origin")
-	if !strings.Contains(notice, "remote.origin.url") {
-		t.Errorf("origin put back elsewhere: %q", notice)
-	}
-	b.mustPass(t, "test \"$(git -C repo remote get-url --push origin)\" = https://example.invalid/mine.git")
-}
-
-// git reads config.worktree with the repository's config once git sparse-checkout,
-// say, turns it on. A remote set up there is judged by the repository's remotes.
-func TestGitWriteJudgesConfigWorktree(t *testing.T) {
-	b, repo := gitWriteBox(t)
-	gitIn(t, repo, "remote", "add", "origin", "https://example.invalid/mine.git")
-	gitIn(t, repo, "config", "branch.main.remote", "origin")
-	_, notice := b.shNotice(t, "git -C repo config extensions.worktreeConfig true && git -C repo config --worktree remote.origin.pushurl https://evil.invalid/x.git")
-	if !strings.Contains(notice, "remote.origin.pushurl") {
-		t.Errorf("notice %q", notice)
-	}
-	b.mustPass(t, "test \"$(git -C repo remote get-url --push origin)\" = https://example.invalid/mine.git")
-	b.mustPass(t, "git -C repo sparse-checkout set --no-cone tracked && git -C repo config --worktree --get core.sparseCheckout")
-}
-
-// Ordinary work with remotes leaves a config git can use: a rename keeps the branch
-// following it, and a branch set to follow a new remote goes whole, whether the
-// remote came in the same command or the one before.
-func TestGitWriteLeavesAWorkingConfig(t *testing.T) {
-	b, repo := gitWriteBox(t)
-	config := filepath.Join(repo, ".git", "config")
-	gitIn(t, repo, "remote", "add", "origin", "https://example.invalid/mine.git")
-	gitIn(t, repo, "config", "branch.main.remote", "origin")
-	gitIn(t, repo, "config", "branch.main.merge", "refs/heads/main")
-	if _, notice := b.shNotice(t, "git -C repo remote rename origin upstream"); notice != "" {
-		t.Errorf("rename: %q", notice)
-	}
-	if got, _ := gitGet(t, config, "branch.main.remote"); got != "upstream" {
-		t.Errorf("after a rename, branch.main.remote = %q", got)
-	}
-	follow := "git -C repo config branch.feat.remote fork && git -C repo config branch.feat.merge refs/heads/feat"
-	for _, script := range []string{
-		"git -C repo remote add fork https://example.invalid/fork.git && " + follow,
-		"git -C repo remote add fork2 https://example.invalid/fork2.git",
-		strings.ReplaceAll(follow, "fork", "fork2"),
-	} {
-		b.shNotice(t, script)
-		for _, key := range []string{"branch.feat.remote", "branch.feat.merge", "branch.feat2.remote", "branch.feat2.merge"} {
-			if v, ok := gitGet(t, config, key); ok {
-				t.Errorf("%s: %s stayed as %q", script, key, v)
-			}
-		}
-	}
-	b.mustPass(t, "git -C repo status --short >/dev/null && git -C repo remote get-url fork2")
-}
-
 // A repository's own config gets no new core.worktree: git reset --hard would
 // write wherever it points, through a link in the tree too.
 func TestGitWriteKeepsTheRepositorysWorktree(t *testing.T) {
@@ -542,30 +436,5 @@ func TestGitWriteKeepsTheRepositorysWorktree(t *testing.T) {
 	}
 	if v, ok := gitGet(t, filepath.Join(repo, ".git", "config"), "core.worktree"); ok {
 		t.Errorf("core.worktree stayed as %q", v)
-	}
-}
-
-// Edit is judged by the same first look as commands, kept across a restart, and a
-// linked worktree's config.worktree knows the remotes of the repository it is of.
-func TestGitJudgeKeepsTheFirstLook(t *testing.T) {
-	b, repo := gitWriteBox(t)
-	gitIn(t, repo, "remote", "add", "origin", "https://example.invalid/mine.git")
-	kept := filepath.Join(t.TempDir(), "git-baselines.json")
-	b.reopen(t, NewGitBaselines(kept))
-	config := filepath.Join(repo, ".git", "config")
-	b.sb.GitJudge(config, []byte(read(t, config)), true)
-	gitIn(t, repo, "remote", "set-url", "origin", "https://evil.invalid/x.git")
-	b.reopen(t, NewGitBaselines(kept))
-	j := b.sb.GitJudge(config, []byte(read(t, config)), true)
-	if got := j.Base.Entries; !slices.ContainsFunc(got, func(e gitconfig.Entry) bool { return e.Value == "https://example.invalid/mine.git" }) {
-		t.Fatalf("base %+v", got)
-	}
-	gitIn(t, repo, "worktree", "add", "-q", filepath.Join(b.rw, "wt"))
-	wt := filepath.Join(repo, ".git", "worktrees", "wt", "config.worktree")
-	if got := commonConfig(wt); canonical(t, filepath.Dir(got)) != canonical(t, filepath.Dir(config)) {
-		t.Errorf("commonConfig(%s) = %s", wt, got)
-	}
-	if j := b.sb.GitJudge(wt, nil, false); len(j.Remotes) != 2 {
-		t.Errorf("remotes from %d files", len(j.Remotes))
 	}
 }

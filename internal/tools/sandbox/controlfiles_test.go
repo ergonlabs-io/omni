@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/ergonlabs-io/omni/internal/tools/gitconfig"
 )
 
 // gitOutside runs git as the person would, outside any sandbox, with none of the
@@ -298,7 +300,7 @@ func TestUndoConfigInAReadOnlyGitDir(t *testing.T) {
 		os.Remove(f.Name())
 		t.Skip("a read-only folder doesn't stop writing here, as for root, so this test proves nothing")
 	}
-	note, alert := undoConfig(before, true, []string{root}, NewGitBaselines(""))
+	note, alert := undoConfig(gitconfig.Judge{Path: config}, before, []string{root})
 	if alert != "" || !strings.Contains(note, "undone") {
 		t.Errorf("note %q, alert %q", note, alert)
 	}

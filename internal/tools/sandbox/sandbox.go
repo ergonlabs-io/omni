@@ -120,6 +120,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/config"
@@ -210,10 +211,6 @@ type Options struct {
 	// Egress. Nil means a command can have network only by escalating in full, and
 	// one that would have it otherwise doesn't run.
 	Egress *Egress
-	// GitBaselines are the git config files as the session's tree first saw them,
-	// which commands and edits under a git_write_grant are judged against. Every
-	// session of a tree has the same ones. Nil keeps this sandbox's own, in memory.
-	GitBaselines *GitBaselines
 }
 
 // Sandbox confines one session's tools.
@@ -228,7 +225,6 @@ type Sandbox struct {
 	ownedDir  bool
 	readRoots []string // beyond the system, which readableSystem covers
 	gitConfig string
-	baselines *GitBaselines
 	env       config.SandboxEnv
 	buses     []string // see sessionbus.Reach.Paths
 
@@ -336,10 +332,6 @@ func build(opts Options, b backend) (*Sandbox, error) {
 		env:          opts.Env,
 		buses:        sessionbus.Find(os.Getenv, os.Getuid()).Paths,
 		placeholders: places,
-		baselines:    opts.GitBaselines,
-	}
-	if s.baselines == nil {
-		s.baselines = NewGitBaselines("")
 	}
 	if opts.Bare {
 		for _, p := range opts.ReadPaths {
@@ -415,10 +407,13 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 	// what the command adds of that is undone when it ends. See package gitconfig.
 	var configs *configWatch
 	if p.gitWrite && !s.External() {
-		configs = p.watchConfigs(s.baselines)
+		configs = p.watchConfigs(s.omniHome)
 	}
 	argv, files, err := s.backend.wrap(s, p, cmd.Argv, cmd.Dir)
 	if err != nil {
+		if configs != nil {
+			configs.drop()
+		}
 		return tools.Command{}, err
 	}
 	env := s.stripEnv(cmd.Env)
@@ -435,6 +430,9 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 		}
 		if p.cleanup != nil {
 			p.cleanup()
+		}
+		if configs != nil {
+			configs.drop()
 		}
 		return tools.Command{}, err
 	}
@@ -458,27 +456,49 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 	// On Linux, what a command makes of the locks with nothing to mount over is
 	// taken back when it ends: see sweep.
 	if configs != nil || len(p.unplaced) > 0 || len(p.held) > 0 {
+		var mu sync.Mutex
 		var notes, stuck []string
+		said := func(n, s []string) {
+			mu.Lock()
+			defer mu.Unlock()
+			notes, stuck = append(notes, n...), append(stuck, s...)
+		}
 		if held := project.HeldFromWriting(p.held); held != "" {
 			notes = append(notes, held)
 		}
 		out.Cleanup = func() {
 			if configs != nil {
-				undone, left := configs.undo()
-				notes, stuck = append(notes, undone...), append(stuck, left...)
+				configs.end()
+				said(configs.undo(true))
+				configs.drop()
 			}
 			if p.cleanup != nil {
 				p.cleanup()
 			}
-			notes = append(notes, p.swept...)
-			stuck = append(stuck, p.stuck...)
+			said(p.swept, p.stuck)
 		}
-		out.Notice = func() string { return strings.Join(notes, "; ") }
-		out.Alert = func() string { return strings.Join(stuck, " ") }
+		if configs != nil {
+			// Going on in the background, a command is checked as it goes.
+			out.Background = func() { configs.background(gitTick, said) }
+		}
+		out.Notice = func() string {
+			mu.Lock()
+			defer mu.Unlock()
+			return strings.Join(notes, "; ")
+		}
+		out.Alert = func() string {
+			mu.Lock()
+			defer mu.Unlock()
+			return strings.Join(stuck, " ")
+		}
 		out.Refused = func() bool { return len(p.swept) > 0 }
 	}
 	return out, nil
 }
+
+// gitTick is how often a command in the background under a git_write_grant has
+// git's config checked.
+var gitTick = 2 * time.Second
 
 // argSlack is what fits keeps back of a system's limit, for what a system counts on
 // top of the strings themselves.
