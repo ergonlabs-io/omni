@@ -322,6 +322,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		logger.Printf("stopping the helper processes a stopped daemon left: %v", err)
 	}
 	helpers := tools.NewHelpers(helperDir)
+	helpers.Logf = logger.Printf
 	documentStage := docs.NewStage(documentEngine, home)
 	defer documentStage.Close()
 	documents := docs.New(docs.Options{Engine: documentEngine, OmniHome: home, Stage: documentStage, Helpers: helpers})

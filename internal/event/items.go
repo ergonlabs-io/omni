@@ -326,10 +326,13 @@ type Capture struct {
 
 // ProcessRef identifies a process group across a crash. A pid can be reused, so
 // Start, which is opaque and only compared, says whether the leader now holding
-// that pid is the one that was started.
+// that pid is the one that was started. Boot, as opaque, names the boot it was
+// started in: a start time can come round again after a reboot (Linux counts it
+// from boot), so a ref from another boot names nothing now running.
 type ProcessRef struct {
 	PGID  int    `json:"pgid"`
 	Start string `json:"start"`
+	Boot  string `json:"boot,omitempty"`
 }
 
 // Location is a place in the workspace that a tool call touches.

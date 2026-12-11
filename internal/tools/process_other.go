@@ -29,4 +29,8 @@ func groupAlive(int) bool { return false }
 
 func processStart(int) (string, error) { return "", errNoSessions }
 
+const startsRepeat = true
+
+func bootID() (string, error) { return "", errNoSessions }
+
 func processTable() ([]proc, error) { return nil, errNoSessions }

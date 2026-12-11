@@ -39,6 +39,23 @@ func processTable() ([]proc, error) {
 	return table, nil
 }
 
+// startsRepeat says whether processStart's answer can come round again after a
+// reboot. Clock ticks since boot do.
+const startsRepeat = true
+
+// bootID names this boot, as the kernel does.
+func bootID() (string, error) {
+	b, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return "", err
+	}
+	id := strings.TrimSpace(string(b))
+	if id == "" {
+		return "", errors.New("tools: no boot id")
+	}
+	return id, nil
+}
+
 // processStart says when a live process started, in clock ticks since boot, which
 // exec doesn't change. A platform with no /proc gets an error, and so no record.
 func processStart(pid int) (string, error) {

@@ -323,6 +323,9 @@ func escapees(pgid int) []event.ProcessRef {
 // sameProcess reports whether a process is still the one it was: its number could
 // have gone to something of the user's.
 func sameProcess(ref event.ProcessRef) bool {
+	if !thisBootsRef(ref) {
+		return false
+	}
 	start, err := processStart(ref.PGID)
 	return err == nil && start == ref.Start
 }

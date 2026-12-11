@@ -1,6 +1,8 @@
 package tools
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -130,6 +132,148 @@ func rewrite(t *testing.T, dir string, pid int) {
 	}
 	ref := mustIdentify(t, pid)
 	data = []byte(strings.Replace(string(data), `"start":"`+ref.Start+`"`, `"start":"1.000000"`, 1))
+	if err := os.WriteFile(matches[0], data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A ref names its boot, and one from another boot is never signalled, whatever
+// now holds its pid: a start time counted from boot comes round again. A helper's
+// record from another boot goes, and what has its pid is left.
+func TestARefFromAnotherBootIsNeverSignalled(t *testing.T) {
+	cmd, exited := startGroup(t)
+	ref := mustIdentify(t, cmd.Process.Pid)
+	if ref.Boot == "" {
+		t.Fatal("a ref doesn't say which boot it is from")
+	}
+	if !sameProcess(ref) {
+		t.Fatal("a ref of this boot isn't its process")
+	}
+	other := ref
+	other.Boot = "another boot"
+	if sameProcess(other) {
+		t.Error("a ref from another boot was taken for a process of this one")
+	}
+	if got := StopOrphan(other, time.Second); got != OrphanGone {
+		t.Errorf("StopOrphan of another boot's ref: %v", got)
+	}
+
+	dir := filepath.Join(t.TempDir(), "helpers")
+	dead := &Helpers{dir: dir, owner: deadOwner(t)}
+	dead.Record("script runner", cmd.Process.Pid)
+	setBoot(t, dir, cmd.Process.Pid, "another boot")
+	if err := StopHelpersLeft(dir, time.Second, t.Logf); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-exited:
+		t.Fatal("a process holding the pid of another boot's helper was signalled")
+	case <-time.After(300 * time.Millisecond):
+	}
+	if refs, err := dead.Recorded(); err != nil || len(refs) != 0 {
+		t.Fatalf("another boot's record is still there: %v %v", refs, err)
+	}
+}
+
+// A helper whose own process has exited and left a child of its in its group is
+// stopped all the same, child and all, and its record goes.
+func TestWhatAHelperLeftInItsGroupIsStopped(t *testing.T) {
+	leader := exec.Command("sh", "-c", `sleep 60 & echo $!; read x`)
+	leader.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	stdin, err := leader.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := leader.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := leader.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pgid := leader.Process.Pid
+	t.Cleanup(func() { syscall.Kill(-pgid, syscall.SIGKILL) })
+	var child int
+	if _, err := fmt.Fscan(stdout, &child); err != nil || child <= 1 {
+		t.Fatalf("the child's pid: %v", err)
+	}
+	dir := filepath.Join(t.TempDir(), "helpers")
+	dead := &Helpers{dir: dir, owner: deadOwner(t)}
+	dead.Record("script runner", pgid)
+	// The helper itself exits, and is reaped: only its child is left in the group.
+	stdin.Close()
+	leader.Wait()
+	if syscall.Kill(child, 0) != nil {
+		t.Fatal("the child went with its parent, so this test shows nothing")
+	}
+	if got := StopOrphan(mustRecorded(t, dead), time.Second); got != OrphanUnproven {
+		t.Fatalf("a group whose leader has gone is %v to StopOrphan, which this test relies on", got)
+	}
+	if err := StopHelpersLeft(dir, time.Second, t.Logf); err != nil {
+		t.Fatal(err)
+	}
+	if !gone(child) {
+		t.Error("what the helper left in its group is still running")
+	}
+	if refs, err := dead.Recorded(); err != nil || len(refs) != 0 {
+		t.Errorf("records left: %v %v", refs, err)
+	}
+}
+
+// A helper that can't be stopped is tried at a few starts, and then its record
+// goes, so that it doesn't cost every start the wait.
+func TestAStuckHelperIsGivenUpOn(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "helpers")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "1-x.json")
+	r := helperRecord{What: "script runner", Owner: deadOwner(t), Process: event.ProcessRef{PGID: 2}}
+	for try := 1; try <= stopTries; try++ {
+		if keepTrying(path, r) != (try < stopTries) {
+			t.Fatalf("try %d", try)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil && try < stopTries {
+			t.Fatal(err)
+		}
+		if err == nil {
+			json.Unmarshal(data, &r)
+		}
+	}
+	if r.Tries != stopTries-1 {
+		t.Fatalf("%d tries counted", r.Tries)
+	}
+}
+
+func mustRecorded(t *testing.T, h *Helpers) event.ProcessRef {
+	t.Helper()
+	refs, err := h.Recorded()
+	if err != nil || len(refs) != 1 {
+		t.Fatalf("records: %v %v", refs, err)
+	}
+	return refs[0]
+}
+
+// setBoot says a record of pid was made in another boot.
+func setBoot(t *testing.T, dir string, pid int, boot string) {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join(dir, strconv.Itoa(pid)+"-*.json"))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("records of %d: %v %v", pid, matches, err)
+	}
+	data, err := os.ReadFile(matches[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r helperRecord
+	if err := json.Unmarshal(data, &r); err != nil {
+		t.Fatal(err)
+	}
+	r.Process.Boot = boot
+	if data, err = json.Marshal(r); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(matches[0], data, 0o600); err != nil {
 		t.Fatal(err)
 	}

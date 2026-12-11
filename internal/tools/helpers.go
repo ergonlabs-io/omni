@@ -22,6 +22,8 @@ import (
 type Helpers struct {
 	dir   string
 	owner event.ProcessRef
+	// Logf, if set, hears of a helper that couldn't be written down.
+	Logf func(format string, args ...any)
 }
 
 // helperRecord is one file of a Helpers folder.
@@ -29,6 +31,23 @@ type helperRecord struct {
 	What    string           `json:"what"`
 	Owner   event.ProcessRef `json:"owner"`
 	Process event.ProcessRef `json:"process"`
+	// Tries is how many starts have failed to stop it.
+	Tries int `json:"tries,omitempty"`
+}
+
+// stopTries is how many daemon starts try to stop a helper before its record
+// goes: one that may not be signalled, such as a group the system won't let omni
+// signal, would cost every start the wait otherwise.
+const stopTries = 3
+
+// keepTrying counts a failed stop in the record, and says whether to keep it.
+func keepTrying(path string, r helperRecord) bool {
+	r.Tries++
+	if r.Tries >= stopTries {
+		return false
+	}
+	data, err := json.Marshal(r)
+	return err == nil && os.WriteFile(path, data, 0o600) == nil
 }
 
 // NewHelpers writes to dir, which is made if need be, for this process.
@@ -48,28 +67,39 @@ func (h *Helpers) Record(what string, pgid int) (forget func()) {
 	if h == nil {
 		return func() {}
 	}
+	name, err := h.write(what, pgid)
+	if err != nil {
+		if h.Logf != nil {
+			h.Logf("the %s running as process group %d couldn't be written down, so a daemon that starts after this one dies won't stop it: %v", what, pgid, err)
+		}
+		return func() {}
+	}
+	return func() { os.Remove(name) }
+}
+
+func (h *Helpers) write(what string, pgid int) (string, error) {
 	ref, err := Identify(pgid)
 	if err != nil {
-		return func() {}
+		return "", err
 	}
 	data, err := json.Marshal(helperRecord{What: what, Owner: h.owner, Process: ref})
 	if err != nil {
-		return func() {}
+		return "", err
 	}
 	if err := os.MkdirAll(h.dir, 0o700); err != nil {
-		return func() {}
+		return "", err
 	}
 	f, err := os.CreateTemp(h.dir, fmt.Sprintf("%d-*.json", pgid))
 	if err != nil {
-		return func() {}
+		return "", err
 	}
 	name := f.Name()
 	_, err = f.Write(data)
 	if err = errors.Join(err, f.Close()); err != nil {
 		os.Remove(name)
-		return func() {}
+		return "", err
 	}
-	return func() { os.Remove(name) }
+	return name, nil
 }
 
 // StopHelpersLeft stops the processes written down in dir by an omni that has
@@ -107,10 +137,26 @@ func StopHelpersLeft(dir string, grace time.Duration, logf func(string, ...any))
 		case OrphanStopped:
 			logf("stopped the %s a stopped omni left running as process group %d", r.What, r.Process.PGID)
 		case OrphanStuck:
-			logf("the %s a stopped omni left running as process group %d could not be stopped", r.What, r.Process.PGID)
-			continue
+			if keepTrying(path, r) {
+				logf("the %s a stopped omni left running as process group %d could not be stopped", r.What, r.Process.PGID)
+				continue
+			}
+			logf("gave up on the %s a stopped omni left running as process group %d: it could not be stopped in %d tries", r.What, r.Process.PGID, stopTries)
 		case OrphanUnproven:
-			logf("left process group %d alone: the %s a stopped omni started there has gone, and what is left can't be shown to be it", r.Process.PGID, r.What)
+			// Its leader has gone and something is still in its group: a script's
+			// child, or a worker's. A group's ID is its leader's pid, which isn't
+			// given out again while the group has members, and the record is this
+			// boot's. Only a number that came round, was made a group's and was left
+			// by its own leader too could be something else, and helpers run only
+			// for as long as a call does.
+			if !stopGroup(r.Process.PGID, grace) {
+				if keepTrying(path, r) {
+					logf("what is left of the %s a stopped omni left in process group %d could not be stopped", r.What, r.Process.PGID)
+					continue
+				}
+				logf("gave up on what is left of the %s a stopped omni left in process group %d: it could not be stopped in %d tries", r.What, r.Process.PGID, stopTries)
+			}
+			logf("stopped what was left of the %s a stopped omni left in process group %d", r.What, r.Process.PGID)
 		}
 		os.Remove(path)
 	}
@@ -128,6 +174,9 @@ func (h *Helpers) Recorded() ([]event.ProcessRef, error) {
 	}
 	var refs []event.ProcessRef
 	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
 		data, err := os.ReadFile(filepath.Join(h.dir, e.Name()))
 		if err != nil {
 			continue

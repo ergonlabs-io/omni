@@ -40,6 +40,19 @@ func processTable() ([]proc, error) {
 	return table, nil
 }
 
+// startsRepeat says whether processStart's answer can come round again after a
+// reboot. On macOS it is a time of day, which doesn't.
+const startsRepeat = false
+
+// bootID names this boot: when it began.
+func bootID() (string, error) {
+	t, err := unix.SysctlTimeval("kern.boottime")
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%d.%06d", t.Sec, t.Usec), nil
+}
+
 // processStart says when a live process started, which exec doesn't change.
 func processStart(pid int) (string, error) {
 	p, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
