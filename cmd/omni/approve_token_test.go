@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/profile"
 )
 
@@ -264,6 +266,37 @@ func TestLimitRunKeepsTheRunDirectory(t *testing.T) {
 	}
 	if got := limitRun(profileNamed(t, "claude"), "", &plan, nil, nil); len(got) != 0 {
 		t.Fatalf("with no home: %q", got)
+	}
+}
+
+// The plan holds a folder too broad to write to read, and the launch does again,
+// just before the agent is given it: here the home changed between the two.
+func TestLimitRunHoldsTheSettingsToRead(t *testing.T) {
+	user, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(user, ".config")
+	if err := os.Mkdir(config, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	if _, err := daemon.NewProjects(home, nil).CreateProject("c/1", "settings", []event.Folder{{Path: config, Access: event.AccessRW}}); err != nil {
+		t.Fatal(err)
+	}
+	plan := daemon.PlanWrapped(home, config)
+	if f := plan.Folders(); len(f) != 1 || f[0].Access != event.AccessRW {
+		t.Fatalf("planned %+v", f)
+	}
+	t.Setenv("HOME", user)
+	got := limitRun(profileNamed(t, "claude"), home, &plan, nil, nil)
+	// A read-only folder is one Claude Code's file tools may not edit.
+	if len(got) == 0 || !strings.Contains(got[0], "Edit(/"+config+"/**)") || strings.Contains(got[0], "allowWrite") {
+		t.Errorf("claude's settings %q", got)
+	}
+	if !slices.ContainsFunc(plan.Notices, func(i event.Item) bool { return strings.Contains(fmt.Sprint(i.Body), "can only be read") }) {
+		t.Errorf("notices %+v", plan.Notices)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
@@ -209,5 +210,40 @@ func TestSystemSecretsOnMacAreHidden(t *testing.T) {
 				t.Errorf("%s couldn't be read: %s", path, out)
 			}
 		}
+	}
+}
+
+// macOS reaches every home a second way, through the data volume. A grant, a read,
+// an edit and a command spelled that way meet the same floor as the short way.
+func TestTheDataVolumeKeepsTheFloor(t *testing.T) {
+	var key, rc string
+	b := newBoxOver(t, func(b *box) {
+		key = write(t, filepath.Join(b.home, ".ssh", "id_rsa"), "fake secret\n")
+		rc = write(t, filepath.Join(b.home, ".zshrc"), "# rc\n")
+	})
+	long := func(path string) string { return "/System/Volumes/Data" + path }
+	if _, err := os.Stat(long(key)); err != nil {
+		t.Skipf("no data volume: %v", err)
+	}
+	b.grant(b.home, event.AccessRO)
+	if err := b.sb.CheckRead(long(key)); !errorsIs(err, ErrProtected) {
+		t.Errorf("CheckRead: %v", err)
+	}
+	if err := b.sb.CheckWrite(long(rc)); err == nil {
+		t.Error("CheckWrite allowed the long way")
+	}
+	if out, _ := b.sh(t, "cat '"+long(key)+"'"); strings.Contains(out, "fake secret") {
+		t.Error("a command read the key the long way")
+	}
+
+	// The home given to write, spelled the long way, is still the home.
+	tooBroadToWrite = project.TooBroadToWrite
+	t.Cleanup(func() { tooBroadToWrite = func(string, string) error { return nil } })
+	b.grant(long(b.home), event.AccessRW)
+	if _, err := b.sb.Confine(tools.Command{Argv: []string{"true"}, Env: os.Environ(), Dir: b.rw}); err == nil {
+		t.Error("a grant of the home the long way let a command run")
+	}
+	if err := b.sb.CheckWrite(long(rc)); err == nil {
+		t.Error("CheckWrite allowed the startup file under a long grant")
 	}
 }

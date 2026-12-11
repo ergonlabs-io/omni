@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -290,6 +291,38 @@ func TestBroadFoldersAreNotCreatedSilently(t *testing.T) {
 	}
 }
 
+// Starting in one of the home's folders of settings makes no project there, as a
+// project's folder is given to write. A repository that is one, such as ~/.config
+// kept in git, leaves the folder inside it as the project.
+func TestNoProjectIsMadeOfTheSettings(t *testing.T) {
+	s := newStore(t)
+	s.home = tempDir(t)
+	config := mkdir(t, filepath.Join(s.home, ".config"))
+	if _, err := s.ResolveOrCreate(config); !errors.Is(err, ErrTooBroad) {
+		t.Errorf(".config: %v", err)
+	}
+	git(t, config, "init", "-q")
+	nvim := mkdir(t, filepath.Join(config, "nvim"))
+	p, err := s.ResolveOrCreate(nvim)
+	if err != nil || len(p.Folders) != 1 || p.Folders[0].Path != nvim {
+		t.Errorf("inside a .config repo: %+v, %v", p, err)
+	}
+}
+
+// What a project or session had from before the refusal is kept to read, and said.
+func TestKeepFromWriting(t *testing.T) {
+	home := tempDir(t)
+	config, work := filepath.Join(home, ".config"), filepath.Join(home, "work")
+	got, held := KeepFromWriting([]event.Folder{rw(config), rw(work), {Path: home, Access: event.AccessRO}}, home)
+	want := []event.Folder{{Path: config, Access: event.AccessRO}, rw(work), {Path: home, Access: event.AccessRO}}
+	if !slices.Equal(got, want) || !strings.Contains(held, config) || strings.Contains(held, work) {
+		t.Errorf("got %+v, %q", got, held)
+	}
+	if _, held := KeepFromWriting([]event.Folder{rw(work)}, home); held != "" {
+		t.Errorf("nothing held: %q", held)
+	}
+}
+
 // Writing the root, the home, anything above it or one of the home's own folders of
 // settings would leave the floor's lists to name every startup file there is.
 func TestTooBroadToWrite(t *testing.T) {
@@ -326,6 +359,55 @@ func TestTooBroadToWrite(t *testing.T) {
 	}
 	if err := TooBroadToWrite(filepath.Join(home, ".config"), link); !errors.Is(err, ErrTooBroadToWrite) {
 		t.Errorf("home by a link: %v", err)
+	}
+	// A home root reached through a link is the root, wherever it leads.
+	cache := mkdir(t, filepath.Join(home, "dotfiles", "cache"))
+	if err := os.Symlink(cache, filepath.Join(home, ".cache")); err != nil {
+		t.Fatal(err)
+	}
+	if err := TooBroadToWrite(cache, home); !errors.Is(err, ErrTooBroadToWrite) {
+		t.Errorf("a home root through a link: %v", err)
+	}
+	// With no home to check against, nothing is given to write.
+	if err := TooBroadToWrite(filepath.Join(home, "src"), ""); !errors.Is(err, ErrTooBroadToWrite) {
+		t.Errorf("no home: %v", err)
+	}
+}
+
+// macOS ignores case and reaches the home by a second name, on the data volume.
+// Neither gets a home root, the home or what holds it past the check.
+func TestTooBroadToWriteOnMac(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS volumes")
+	}
+	home := mkdir(t, filepath.Join(tempDir(t), "me"))
+	for _, path := range []string{
+		filepath.Join(home, ".CONFIG"), filepath.Join(home, "library"),
+		"/System/Volumes/Data", "/System/Volumes/Data" + home,
+	} {
+		if err := TooBroadToWrite(path, home); !errors.Is(err, ErrTooBroadToWrite) {
+			t.Errorf("%s: %v", path, err)
+		}
+	}
+	// A grant spelled through the data volume comes back as the folder it is.
+	long := "/System/Volumes/Data" + home
+	if _, err := os.Stat(long); err != nil {
+		t.Skipf("no data volume: %v", err)
+	}
+	for _, path := range []string{long, long + "/.config", long + "/missing/tail"} {
+		got, err := Canonical(path)
+		if want := home + strings.TrimPrefix(path, long); err != nil || got != want {
+			t.Errorf("Canonical(%s) = %s, %v; want %s", path, got, err, want)
+		}
+		if strings.HasSuffix(path, ".config") {
+			if err := TooBroadToWrite(got, home); !errors.Is(err, ErrTooBroadToWrite) {
+				t.Errorf("%s: %v", got, err)
+			}
+		}
+	}
+	// The data volume's own root isn't the system's.
+	if got, _ := Canonical("/System/Volumes/Data"); got != "/System/Volumes/Data" {
+		t.Errorf("data volume root: %s", got)
 	}
 }
 

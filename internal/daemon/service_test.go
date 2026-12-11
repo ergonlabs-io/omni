@@ -325,6 +325,30 @@ func TestGrantRefusesTheHomeToWrite(t *testing.T) {
 	}
 }
 
+// A project made before the refusal can hold a folder no session may write. Its
+// sessions get it to read, and say so first, rather than never running a command.
+func TestOldProjectsReadWhatIsTooBroadToWrite(t *testing.T) {
+	user := folder(t)
+	config := filepath.Join(user, ".config")
+	if err := os.Mkdir(config, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", folder(t)) // another home made the project
+	s, home := newProjects(t)
+	p, err := s.CreateProject("c/1", "settings", []event.Folder{rw(config)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", user)
+	meta, notice, err := NewProjects(home, nil).PlanSession(event.SessionMeta{ProjectID: p.ID}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(meta.Folders) != 1 || meta.Folders[0].Access != event.AccessRO || !strings.Contains(notice, "can only be read") {
+		t.Errorf("folders %+v, notice %q", meta.Folders, notice)
+	}
+}
+
 // With no writer to hand it to, a grant can't go around whoever holds the lease.
 func TestGrantWaitsForNoOne(t *testing.T) {
 	s, _ := newProjects(t)

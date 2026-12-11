@@ -30,6 +30,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/launcher"
 	"github.com/ergonlabs-io/omni/internal/ledger"
 	"github.com/ergonlabs-io/omni/internal/profile"
+	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/proxy"
 	"github.com/ergonlabs-io/omni/internal/record"
@@ -397,7 +398,16 @@ func limitRun(p *profile.Profile, home string, plan *daemon.WrappedPlan, userEnv
 	if p.Limit == nil || home == "" {
 		return nil
 	}
-	limits, err := runLimits(p, home, plan.Folders(), userEnv, agentArgs)
+	// The plan has already done this. It is done again here, at the last step before
+	// the agent is given the folders, as the sandbox does before each command.
+	// With no home to judge by, every folder is held to read.
+	userHome, _ := os.UserHomeDir()
+	folders, held := project.KeepFromWriting(plan.Folders(), userHome)
+	if held != "" {
+		errorf("warning: %s", held)
+		plan.Notice("too_broad_to_write", held)
+	}
+	limits, err := runLimits(p, home, folders, userEnv, agentArgs)
 	if err != nil {
 		errorf("warning: %s wasn't given this session's folders, and its tools can reach omni's run directory: %v", p.Name, err)
 		return nil

@@ -80,6 +80,7 @@ type plan struct {
 	cleanup   func()
 	unplaced  []string // locked, missing, and nothing to mount over: see sweep
 	swept     []string // what sweep had to say, once the command ended
+	held      []string // folders given to write that are too broad to: see project.KeepFromWriting
 	stuck     []string // what sweep couldn't take back, for the person
 }
 
@@ -128,11 +129,11 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 		// Anything but rw is read-only at most: the set of levels is open.
 		write := f.Access == event.AccessRW
 		// Every way a folder is given refuses these, so one here came some other way:
-		// an older log, say. The floor's lists can't carry a whole home.
-		if write {
-			if err := tooBroadToWrite(path, s.home); err != nil {
-				return nil, fmt.Errorf("sandbox: %w, so the command didn't run", err)
-			}
+		// an older log, say. The floor's lists can't carry a whole home, so commands
+		// only read it, and are told why.
+		if write && tooBroadToWrite(path, s.home) != nil {
+			write = false
+			p.held = append(p.held, path)
 		}
 		i := slices.IndexFunc(p.folders, func(a access) bool { return a.path == path })
 		if i >= 0 {
@@ -472,6 +473,8 @@ func (p *plan) checkWrite(path string) error {
 	switch writable, found := p.writable(real); {
 	case !found:
 		return fmt.Errorf("%s is %w", path, ErrOutside)
+	case !writable && withinAny(p.held, real):
+		return fmt.Errorf("%s is %w: %s", path, ErrReadOnly, project.HeldFromWriting(p.held))
 	case !writable:
 		return fmt.Errorf("%s is %w", path, ErrReadOnly)
 	}

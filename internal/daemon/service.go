@@ -238,6 +238,13 @@ func (s *Projects) PlanSession(meta event.SessionMeta, path string) (event.Sessi
 	} else if ignoredOrg != "" {
 		ignored += "; " + ignoredOrg
 	}
+	// A project from before the refusal can still hold a folder no session may write.
+	folders, held := s.projects.KeepFromWriting(folders)
+	if ignored == "" {
+		ignored = held
+	} else if held != "" {
+		ignored += "; " + held
+	}
 
 	meta.ProjectID = p.ID
 	meta.Folders = folders

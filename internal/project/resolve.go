@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -21,6 +22,31 @@ import (
 // is moving to, keeps its missing tail, which has no spelling to find.
 func Canonical(path string) (string, error) {
 	return newSpeller().canonical(path)
+}
+
+// dataVolume is where macOS keeps what a person can change. The system volume
+// reaches its folders through firmlinks, /Users and /private among them, so each is
+// also under here by another name.
+const dataVolume = "/System/Volumes/Data"
+
+// offDataVolume spells a resolved path on the data volume the way the system volume
+// reaches it, when that is the same folder, so that /System/Volumes/Data/Users/me
+// is /Users/me. Without it a grant or a check spelled the long way misses every rule
+// about the home. The data volume's root, and anything a firmlink doesn't reach,
+// keep their names.
+func offDataVolume(path string) string {
+	if runtime.GOOS != "darwin" || !strings.HasPrefix(path, dataVolume+"/") {
+		return path
+	}
+	short := path[len(dataVolume):]
+	long, err := os.Stat(path)
+	if err != nil {
+		return path
+	}
+	if same, err := os.Stat(short); err == nil && os.SameFile(long, same) {
+		return short
+	}
+	return path
 }
 
 // Moved returns where a recorded path is now, canonical, and whether that is
@@ -61,6 +87,7 @@ func (sp *speller) canonical(path string) (string, error) {
 	for dir := abs; ; dir = filepath.Dir(dir) {
 		resolved, err := filepath.EvalSymlinks(dir)
 		if err == nil {
+			resolved = offDataVolume(resolved)
 			spelled, err := sp.spell(resolved)
 			if err != nil {
 				return "", fmt.Errorf("project: %w", err)

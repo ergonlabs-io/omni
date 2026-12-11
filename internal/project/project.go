@@ -18,6 +18,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -273,7 +274,12 @@ func (s *Store) newFolder(repo repoInfo, path string) (string, error) {
 	if !repo.none() && !s.tooBroad(repo.main) {
 		folder = repo.main
 	}
-	if s.tooBroad(folder) {
+	// A repository can be a folder no session may write, such as ~/.config kept as
+	// one: the folder itself is the project then, if it isn't one of those too.
+	if folder != path && TooBroadToWrite(folder, s.home) != nil {
+		folder = path
+	}
+	if s.tooBroad(folder) || TooBroadToWrite(folder, s.home) != nil {
 		return "", fmt.Errorf("%w: %s", ErrTooBroad, folder)
 	}
 	return folder, nil
@@ -297,17 +303,34 @@ var homeRoots = []string{".config", ".local", ".cache", "Library"}
 // TooBroadToWrite refuses a read-write folder that is the root, the home folder,
 // one that holds the home folder, or one of the home's own homeRoots. Every startup
 // file, shim and tool setting is under one of those, and no list of names covers
-// them all. path is canonical; home is as the user's environment gives it.
+// them all. path is canonical; home is as the user's environment gives it. With no
+// home to judge by, nothing is given to write.
+//
+// A home root is matched however it is reached: through a link, as when ~/.cache
+// leads into a dotfiles checkout, and on macOS in any case, as the volume ignores it.
+// macOS also reaches the home through the data volume, /System/Volumes/Data/Users,
+// and Canonical takes that spelling back to /Users where it can: the data volume's
+// own root is refused here as holding the home.
 func TooBroadToWrite(path, home string) error {
 	if path == filepath.Dir(path) {
 		return fmt.Errorf("%w: %s is the root of the filesystem", ErrTooBroadToWrite, path)
 	}
 	if home == "" {
-		return nil
+		return fmt.Errorf("%w: %s can't be checked, as there's no home folder to check it against",
+			ErrTooBroadToWrite, path)
 	}
 	homes := []string{filepath.Clean(home)}
 	if canon, err := Canonical(home); err == nil && canon != homes[0] {
 		homes = append(homes, canon)
+	}
+	if runtime.GOOS == "darwin" {
+		for _, h := range slices.Clone(homes) {
+			homes = append(homes, dataVolume+h)
+		}
+	}
+	same := func(a, b string) bool { return a == b }
+	if runtime.GOOS == "darwin" {
+		same = sameName
 	}
 	for _, h := range homes {
 		if contains(path, h) {
@@ -315,7 +338,9 @@ func TooBroadToWrite(path, home string) error {
 				"or approve one command with full access", ErrTooBroadToWrite, path)
 		}
 		for _, r := range homeRoots {
-			if path == filepath.Join(h, r) {
+			root := filepath.Join(h, r)
+			real, err := Canonical(root)
+			if same(path, root) || (err == nil && same(path, real)) {
 				return fmt.Errorf("%w: %s holds programs and settings that run as you; "+
 					"grant a folder inside it instead", ErrTooBroadToWrite, path)
 			}
@@ -326,6 +351,37 @@ func TooBroadToWrite(path, home string) error {
 
 // TooBroadToWrite is TooBroadToWrite with this store's home.
 func (s *Store) TooBroadToWrite(path string) error { return TooBroadToWrite(path, s.home) }
+
+// KeepFromWriting gives read-only each read-write folder that TooBroadToWrite
+// refuses, and says which, or "". A project or session from before the refusal can
+// hold one: it works on, reading what it could, rather than not at all. home is as
+// the user's environment gives it.
+func KeepFromWriting(folders []event.Folder, home string) ([]event.Folder, string) {
+	out := slices.Clone(folders)
+	var held []string
+	for i, f := range out {
+		if f.Access == event.AccessRW && TooBroadToWrite(f.Path, home) != nil {
+			out[i].Access = event.AccessRO
+			held = append(held, f.Path)
+		}
+	}
+	return out, HeldFromWriting(held)
+}
+
+// HeldFromWriting says, for the session, that folders KeepFromWriting made
+// read-only can only be read, and why; "" for none.
+func HeldFromWriting(held []string) string {
+	if len(held) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s can only be read: each is the home, holds it, or holds programs and "+
+		"settings that run as you. Grant a folder inside to write there", strings.Join(held, ", "))
+}
+
+// KeepFromWriting is KeepFromWriting with this store's home.
+func (s *Store) KeepFromWriting(folders []event.Folder) ([]event.Folder, string) {
+	return KeepFromWriting(folders, s.home)
+}
 
 // checkRW refuses a list of folders with one a session may not write.
 func (s *Store) checkRW(folders []event.Folder) error {

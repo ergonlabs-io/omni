@@ -448,11 +448,15 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 	}
 	// On Linux, what a command makes of the locks with nothing to mount over is
 	// taken back when it ends: see sweep.
-	if configs != nil || len(p.unplaced) > 0 {
+	if configs != nil || len(p.unplaced) > 0 || len(p.held) > 0 {
 		var notes, stuck []string
+		if held := project.HeldFromWriting(p.held); held != "" {
+			notes = append(notes, held)
+		}
 		out.Cleanup = func() {
 			if configs != nil {
-				notes, stuck = configs.undo()
+				undone, left := configs.undo()
+				notes, stuck = append(notes, undone...), append(stuck, left...)
 			}
 			if p.cleanup != nil {
 				p.cleanup()

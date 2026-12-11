@@ -820,22 +820,29 @@ func TestLockedLinks(t *testing.T) {
 	}
 }
 
-// A home given to write however it got into the policy stops every command: the
-// floor's lists can't name every startup file a whole home holds. To read, it is a
-// folder like any other.
-func TestAHomeToWriteStopsTheCommand(t *testing.T) {
+// A folder given to write that is the home, or one of its folders of settings, came
+// some way that skipped the refusal, such as a session from before it. Commands only
+// read it, and the session is told why, rather than every command failing.
+func TestAHomeToWriteIsOnlyRead(t *testing.T) {
 	tooBroadToWrite = project.TooBroadToWrite
 	t.Cleanup(func() { tooBroadToWrite = func(string, string) error { return nil } })
 	for _, name := range []string{"", ".config", ".local", ".cache", "Library"} {
 		b := newBox(t)
 		path := mkdir(t, filepath.Join(b.home, name))
 		b.grant(path, event.AccessRW)
-		if _, err := b.sb.Confine(tools.Command{Argv: []string{"true"}, Env: os.Environ(), Dir: b.rw}); !errors.Is(err, project.ErrTooBroadToWrite) {
-			t.Errorf("%q: Confine: %v", name, err)
+		file := filepath.Join(path, "x")
+		out, code, notice := b.execNotice(t, tools.EscalateNone, os.Environ(), bash(t), "-c", "echo hi > '"+file+"'")
+		if code == 0 {
+			t.Errorf("%q: a command wrote it: %s", name, out)
 		}
-		b.set(func(p *Policy) { p.Folders[len(p.Folders)-1].Access = event.AccessRO })
-		if _, err := b.sb.Confine(tools.Command{Argv: []string{"true"}, Env: os.Environ(), Dir: b.rw}); err != nil {
-			t.Errorf("%q to read: %v", name, err)
+		if !strings.Contains(notice, "can only be read") {
+			t.Errorf("%q: notice %q", name, notice)
+		}
+		if err := b.sb.CheckWrite(file); !errors.Is(err, ErrReadOnly) || !strings.Contains(err.Error(), "can only be read") {
+			t.Errorf("%q: CheckWrite: %v", name, err)
+		}
+		if out, code := b.sh(t, "ls '"+path+"' >/dev/null && echo ok"); code != 0 {
+			t.Errorf("%q: can't read it: %s", name, out)
 		}
 	}
 }
