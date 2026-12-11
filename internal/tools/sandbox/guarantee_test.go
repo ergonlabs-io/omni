@@ -819,3 +819,23 @@ func TestLockedLinks(t *testing.T) {
 		t.Errorf("CheckWrite: %v", err)
 	}
 }
+
+// A home given to write however it got into the policy stops every command: the
+// floor's lists can't name every startup file a whole home holds. To read, it is a
+// folder like any other.
+func TestAHomeToWriteStopsTheCommand(t *testing.T) {
+	tooBroadToWrite = project.TooBroadToWrite
+	t.Cleanup(func() { tooBroadToWrite = func(string, string) error { return nil } })
+	for _, name := range []string{"", ".config", ".local", ".cache", "Library"} {
+		b := newBox(t)
+		path := mkdir(t, filepath.Join(b.home, name))
+		b.grant(path, event.AccessRW)
+		if _, err := b.sb.Confine(tools.Command{Argv: []string{"true"}, Env: os.Environ(), Dir: b.rw}); !errors.Is(err, project.ErrTooBroadToWrite) {
+			t.Errorf("%q: Confine: %v", name, err)
+		}
+		b.set(func(p *Policy) { p.Folders[len(p.Folders)-1].Access = event.AccessRO })
+		if _, err := b.sb.Confine(tools.Command{Argv: []string{"true"}, Env: os.Environ(), Dir: b.rw}); err != nil {
+			t.Errorf("%q to read: %v", name, err)
+		}
+	}
+}

@@ -293,6 +293,38 @@ func TestGrantRefusesBadInput(t *testing.T) {
 	}
 }
 
+// A grant to write the home, or one of its folders of settings, is refused however it
+// is asked for. To read, it is a grant like any other.
+func TestGrantRefusesTheHomeToWrite(t *testing.T) {
+	home := folder(t)
+	t.Setenv("HOME", home)
+	s, _ := newProjects(t)
+	ctx := context.Background()
+	startSession(t, s, event.SessionMeta{ID: "ses_1", ProjectID: mustProject(t, s).ID}, "")
+	local := filepath.Join(home, ".local")
+	if err := os.Mkdir(local, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i, path := range []string{home, local, "/"} {
+		if _, err := s.GrantFolder(ctx, "ses_1", fmt.Sprintf("w/%d", i), path, event.AccessRW); !errors.Is(err, project.ErrTooBroadToWrite) {
+			t.Errorf("%s: %v", path, err)
+		}
+	}
+	if got := entries(t, s, "ses_1"); len(got) != 0 {
+		t.Errorf("a refused grant was logged: %+v", got)
+	}
+	if _, err := s.GrantFolder(ctx, "ses_1", "r/1", home, event.AccessRO); err != nil {
+		t.Errorf("home to read: %v", err)
+	}
+	inside := filepath.Join(local, "work")
+	if err := os.Mkdir(inside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GrantFolder(ctx, "ses_1", "w/inside", inside, event.AccessRW); err != nil {
+		t.Errorf("a folder inside .local: %v", err)
+	}
+}
+
 // With no writer to hand it to, a grant can't go around whoever holds the lease.
 func TestGrantWaitsForNoOne(t *testing.T) {
 	s, _ := newProjects(t)

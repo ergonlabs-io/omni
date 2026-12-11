@@ -281,8 +281,68 @@ func TestBroadFoldersAreNotCreatedSilently(t *testing.T) {
 	if err != nil || p.Folders[0].Path != sub {
 		t.Errorf("under a home repo: %+v, %v", p, err)
 	}
-	if _, err := s.Create("", "everything", []event.Folder{rw(s.home)}); err != nil {
-		t.Errorf("asking by name is allowed: %v", err)
+	// Asking by name can have it to read, but never to write.
+	if _, err := s.Create("", "everything", []event.Folder{rw(s.home)}); !errors.Is(err, ErrTooBroadToWrite) {
+		t.Errorf("home to write, by name: %v", err)
+	}
+	if _, err := s.Create("", "everything", []event.Folder{{Path: s.home, Access: event.AccessRO}}); err != nil {
+		t.Errorf("home to read, by name: %v", err)
+	}
+}
+
+// Writing the root, the home, anything above it or one of the home's own folders of
+// settings would leave the floor's lists to name every startup file there is.
+func TestTooBroadToWrite(t *testing.T) {
+	root := tempDir(t)
+	home := mkdir(t, filepath.Join(root, "Users", "me"))
+	for _, c := range []struct {
+		path  string
+		broad bool
+	}{
+		{"/", true},
+		{root, true},
+		{filepath.Join(root, "Users"), true},
+		{home, true},
+		{filepath.Join(home, ".config"), true},
+		{filepath.Join(home, ".local"), true},
+		{filepath.Join(home, ".cache"), true},
+		{filepath.Join(home, "Library"), true},
+		{filepath.Join(home, ".config", "nvim"), false},
+		{filepath.Join(home, ".local", "share", "work"), false},
+		{filepath.Join(home, "Library", "Mobile Documents"), false},
+		{filepath.Join(home, "src"), false},
+		{filepath.Join(home, ".configs"), false},
+		{filepath.Join(root, "Users", "other"), false},
+	} {
+		err := TooBroadToWrite(c.path, home)
+		if broad := errors.Is(err, ErrTooBroadToWrite); broad != c.broad {
+			t.Errorf("%s: %v, want too broad %v", c.path, err, c.broad)
+		}
+	}
+	// $HOME through a link still counts as the home.
+	link := filepath.Join(root, "home-link")
+	if err := os.Symlink(home, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := TooBroadToWrite(filepath.Join(home, ".config"), link); !errors.Is(err, ErrTooBroadToWrite) {
+		t.Errorf("home by a link: %v", err)
+	}
+}
+
+// A project made or changed by name gets the same refusal as a grant.
+func TestProjectsCantWriteTheHome(t *testing.T) {
+	s := newStore(t)
+	s.home = tempDir(t)
+	config := mkdir(t, filepath.Join(s.home, ".config"))
+	if _, err := s.Create("", "settings", []event.Folder{rw(config)}); !errors.Is(err, ErrTooBroadToWrite) {
+		t.Errorf("create: %v", err)
+	}
+	p, err := s.Create("", "work", []event.Folder{rw(mkdir(t, filepath.Join(s.home, "work")))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Update(p.ID, Update{Folders: []event.Folder{rw(s.home)}}); !errors.Is(err, ErrTooBroadToWrite) {
+		t.Errorf("update: %v", err)
 	}
 }
 

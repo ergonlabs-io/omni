@@ -332,6 +332,11 @@ func (s *Projects) PlanFolderGrant(ctx context.Context, id event.SessionID, clie
 	if err != nil {
 		return api.FolderGrantPlan{}, err
 	}
+	if access == event.AccessRW {
+		if err := s.projects.TooBroadToWrite(path); err != nil {
+			return api.FolderGrantPlan{}, err
+		}
+	}
 	// The item ID comes from the key, so a retry can be recognised in the log
 	// however long ago the first attempt was.
 	sum := sha256.Sum256([]byte(clientKey))

@@ -53,6 +53,9 @@ var (
 	// anything above it. It would hold every folder below it, each of which would
 	// then resolve to it instead of getting a project of its own.
 	ErrTooBroad = errors.New("project: folder too broad to create a project for silently")
+	// ErrTooBroadToWrite refuses a folder a session may never write, whoever asks:
+	// see TooBroadToWrite.
+	ErrTooBroadToWrite = errors.New("too broad to write")
 	// ErrHasSessions is a project that can't be removed while sessions belong to it.
 	ErrHasSessions = errors.New("project: has sessions")
 	// ErrInvalid marks a refusal of what the caller passed, as opposed to a
@@ -285,6 +288,58 @@ func (s *Store) tooBroad(dir string) bool {
 	return err == nil && s.home != "" && contains(dir, home)
 }
 
+// homeRoots are the folders in the home that hold what runs at login, on PATH or
+// as a tool's own settings, wherever each tool puts it. A grant of one leaves the
+// floor's short lists to carry everything under it. A folder inside one can still
+// be given.
+var homeRoots = []string{".config", ".local", ".cache", "Library"}
+
+// TooBroadToWrite refuses a read-write folder that is the root, the home folder,
+// one that holds the home folder, or one of the home's own homeRoots. Every startup
+// file, shim and tool setting is under one of those, and no list of names covers
+// them all. path is canonical; home is as the user's environment gives it.
+func TooBroadToWrite(path, home string) error {
+	if path == filepath.Dir(path) {
+		return fmt.Errorf("%w: %s is the root of the filesystem", ErrTooBroadToWrite, path)
+	}
+	if home == "" {
+		return nil
+	}
+	homes := []string{filepath.Clean(home)}
+	if canon, err := Canonical(home); err == nil && canon != homes[0] {
+		homes = append(homes, canon)
+	}
+	for _, h := range homes {
+		if contains(path, h) {
+			return fmt.Errorf("%w: %s holds the home folder; grant the folder the work is in, "+
+				"or approve one command with full access", ErrTooBroadToWrite, path)
+		}
+		for _, r := range homeRoots {
+			if path == filepath.Join(h, r) {
+				return fmt.Errorf("%w: %s holds programs and settings that run as you; "+
+					"grant a folder inside it instead", ErrTooBroadToWrite, path)
+			}
+		}
+	}
+	return nil
+}
+
+// TooBroadToWrite is TooBroadToWrite with this store's home.
+func (s *Store) TooBroadToWrite(path string) error { return TooBroadToWrite(path, s.home) }
+
+// checkRW refuses a list of folders with one a session may not write.
+func (s *Store) checkRW(folders []event.Folder) error {
+	for _, f := range folders {
+		if f.Access != event.AccessRW {
+			continue
+		}
+		if err := TooBroadToWrite(f.Path, s.home); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Create makes a project. Folders are made canonical first, so the list that
 // comes back may not read as it was passed. A repeat of the same non-empty
 // clientKey returns the project the first call made, so a retry after a dropped
@@ -293,6 +348,9 @@ func (s *Store) tooBroad(dir string) bool {
 func (s *Store) Create(clientKey, name string, folders []event.Folder) (Project, error) {
 	folders, err := cleanFolders(folders)
 	if err != nil {
+		return Project{}, err
+	}
+	if err := s.checkRW(folders); err != nil {
 		return Project{}, err
 	}
 	release, err := s.exclusive()
@@ -371,6 +429,9 @@ func (s *Store) Update(id event.ProjectID, u Update) (Project, error) {
 	folders := u.Folders
 	if folders != nil {
 		if folders, err = cleanFolders(folders); err != nil {
+			return Project{}, err
+		}
+		if err := s.checkRW(folders); err != nil {
 			return Project{}, err
 		}
 	}

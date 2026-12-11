@@ -20,6 +20,10 @@ import (
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
+// tooBroadToWrite is project.TooBroadToWrite. The floor's own tests turn it off,
+// to show the floor holds under a grant of a whole home, which this refuses.
+var tooBroadToWrite = project.TooBroadToWrite
+
 // Why a path was refused.
 var (
 	ErrOutside   = errors.New("outside this session's folders")
@@ -123,6 +127,13 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 		}
 		// Anything but rw is read-only at most: the set of levels is open.
 		write := f.Access == event.AccessRW
+		// Every way a folder is given refuses these, so one here came some other way:
+		// an older log, say. The floor's lists can't carry a whole home.
+		if write {
+			if err := tooBroadToWrite(path, s.home); err != nil {
+				return nil, fmt.Errorf("sandbox: %w, so the command didn't run", err)
+			}
+		}
 		i := slices.IndexFunc(p.folders, func(a access) bool { return a.path == path })
 		if i >= 0 {
 			p.folders[i].write = write

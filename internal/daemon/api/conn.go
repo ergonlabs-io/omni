@@ -613,6 +613,7 @@ var errorCodes = []errorCode{
 	{project.ErrNameTaken, rpcServerError, CodeNameTaken, detail},
 	{project.ErrFolderTaken, rpcServerError, CodeFolderTaken, detail},
 	{project.ErrTooBroad, rpcServerError, CodeTooBroad, detail},
+	{project.ErrTooBroadToWrite, rpcServerError, CodeTooBroad, detail},
 	{project.ErrInvalid, rpcInvalidParams, CodeInvalidParams, detail},
 	{project.ErrHasSessions, rpcServerError, CodeProjectNotEmpty, detail},
 	{project.ErrSettingsChanged, rpcServerError, CodeSettingsChanged, detail},

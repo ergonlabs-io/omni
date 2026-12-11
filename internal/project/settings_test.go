@@ -92,7 +92,8 @@ func TestSetSettings(t *testing.T) {
 // A project can't make the home folder, the root or omni's own home writable.
 func TestWritableRefusesTheFloor(t *testing.T) {
 	s := newStore(t)
-	for _, path := range []string{"/", s.home, filepath.Dir(s.dir), filepath.Join(filepath.Dir(s.dir), "sessions")} {
+	config := mkdir(t, filepath.Join(s.home, "Library"))
+	for _, path := range []string{"/", s.home, config, filepath.Dir(s.dir), filepath.Join(filepath.Dir(s.dir), "sessions")} {
 		text := "[sandbox]\nwritable = [\"" + path + "\"]\n"
 		if err := s.CheckSettings(text); !errors.Is(err, ErrSettings) {
 			t.Errorf("%s: %v", path, err)

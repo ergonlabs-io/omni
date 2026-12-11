@@ -170,8 +170,8 @@ func (s *Store) checkWritable(path string) error {
 	if err != nil {
 		return err
 	}
-	if s.tooBroad(canon) {
-		return errors.New("the home folder, the root or a folder holding either is too broad to write")
+	if err := TooBroadToWrite(canon, s.home); err != nil {
+		return err
 	}
 	omniHome, err := Canonical(filepath.Dir(s.dir))
 	if err == nil && (contains(canon, omniHome) || contains(omniHome, canon)) {

@@ -41,6 +41,10 @@ func TestMain(m *testing.M) {
 		fmt.Println("helper: ok")
 		os.Exit(0)
 	}
+	// Most tests here grant a whole home, to show the floor holds even then. The
+	// sandbox refuses such a grant before the floor is reached, and
+	// TestAHomeToWriteStopsTheCommand puts that back.
+	tooBroadToWrite = func(string, string) error { return nil }
 	os.Exit(m.Run())
 }
 
