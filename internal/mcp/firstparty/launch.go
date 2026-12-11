@@ -42,10 +42,15 @@ const (
 	// the daemon can cause by holding the copy's write end for a moment.
 	busyTries = 20
 	busyWait  = 25 * time.Millisecond
+	// socketRoom is what Chrome adds to its temporary directory for the socket its
+	// profile lock listens on (/.com.google.Chrome.XXXXXX/SingletonSocket), with room
+	// to spare.
+	socketRoom = 48
 )
 
 // serverEnv is all of the daemon's environment a server gets. There are credentials
-// in the rest, and what a server starts inherits what it has.
+// in the rest, and what a server starts inherits what it has. Beyond it, a server gets
+// only TMPDIR, a directory of its launch's (privateTemp).
 var serverEnv = []string{"PATH", "TZ", "LANG", "LC_ALL"}
 
 // Options configure a Launcher.
@@ -335,8 +340,13 @@ func (l *Launcher) start(def Definition, dir, socket string) (_ *Process, err er
 	}
 	defer read.Close()
 
+	tmp, err := privateTemp(dir)
+	if err != nil {
+		write.Close()
+		return nil, err
+	}
 	p := &Process{name: def.Name, dir: dir, socket: socket, secret: secret, pipe: write, done: make(chan struct{}), release: l.forget, proxy: proxy}
-	p.cmd, err = startProgram(program, args, []*os.File{read, listener}, &p.stderr)
+	p.cmd, err = startProgram(program, args, tmp, []*os.File{read, listener}, &p.stderr)
 	if err != nil {
 		write.Close()
 		return nil, err
@@ -417,16 +427,37 @@ func copyVerified(from, to, want string) error {
 	return out.Close()
 }
 
+// privateTemp makes the temporary directory a launch's server gets, inside its launch
+// directory, so what Node and the browser keep there (Playwright's artifacts, Chrome's
+// profile lock socket on Linux) is private to the launch, behind the sandbox's deny on
+// the omni home, and goes when the launch does, rather than in /tmp. It is "" when
+// the path would leave Chrome's socket too long to bind, and the server then has the
+// system's, as it would with no TMPDIR.
+func privateTemp(dir string) (string, error) {
+	tmp := filepath.Join(dir, "t")
+	if len(tmp)+socketRoom > maxSocketPath {
+		return "", nil
+	}
+	if err := os.Mkdir(tmp, 0o700); err != nil {
+		return "", err
+	}
+	return tmp, nil
+}
+
 // startProgram runs a verified program, in a process group of its own so that what it
 // starts can be stopped with it. Its working directory is nowhere in particular: a
-// directory under the omni home would be a way to it, through /proc.
-func startProgram(program string, args []string, files []*os.File, stderr io.Writer) (*exec.Cmd, error) {
+// directory under the omni home would be a way to it, through /proc. tmp, if not "",
+// is its TMPDIR.
+func startProgram(program string, args []string, tmp string, files []*os.File, stderr io.Writer) (*exec.Cmd, error) {
 	// Not nil, which would mean all of it.
 	env := []string{}
 	for _, name := range serverEnv {
 		if value, ok := os.LookupEnv(name); ok {
 			env = append(env, name+"="+value)
 		}
+	}
+	if tmp != "" {
+		env = append(env, "TMPDIR="+tmp)
 	}
 	for try := 1; ; try++ {
 		cmd := exec.Command(program, args...)

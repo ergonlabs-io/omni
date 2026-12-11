@@ -213,9 +213,53 @@ func TestASecretOrCredentialIsNotInWhatAServerInherits(t *testing.T) {
 	}
 	for _, v := range got.Env {
 		key, _, _ := strings.Cut(v, "=")
-		if !slices.Contains([]string{"PATH", "TZ", "LANG", "LC_ALL"}, key) {
+		if !slices.Contains([]string{"PATH", "TZ", "LANG", "LC_ALL", "TMPDIR"}, key) {
 			t.Errorf("%s reached the server", key)
 		}
+	}
+}
+
+// A server's temporary files are its launch's: TMPDIR is a private directory in the
+// launch directory, not /tmp, and it goes when the launch does.
+func TestAServersTemporaryDirectoryIsItsLaunchs(t *testing.T) {
+	r := newRig(t)
+	t.Setenv("TMPDIR", "/tmp")
+	l := r.launcher(t, firstpartytest.Install(t, r.root, name))
+	p := r.launch(t, l)
+	got := firstpartytest.Whoami(t, p)
+	var tmp []string
+	for _, v := range got.Env {
+		if value, ok := strings.CutPrefix(v, "TMPDIR="); ok {
+			tmp = append(tmp, value)
+		}
+	}
+	launch := filepath.Dir(p.Socket())
+	if len(tmp) != 1 || filepath.Dir(tmp[0]) != launch {
+		t.Fatalf("TMPDIR %v, want one in %s", tmp, launch)
+	}
+	info, err := os.Stat(tmp[0])
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+		t.Fatalf("%s: %v %v", tmp[0], info, err)
+	}
+	p.Stop()
+	if _, err := os.Stat(tmp[0]); !os.IsNotExist(err) {
+		t.Errorf("%s outlived its launch: %v", tmp[0], err)
+	}
+}
+
+// A launch directory too long for Chrome's profile lock socket under it gets no
+// TMPDIR of its own: the server keeps the system's, rather than a browser that can't
+// start.
+func TestALongLaunchDirectoryKeepsTheSystemsTemp(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), strings.Repeat("d", firstparty.MaxSocketPath))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if tmp, err := firstparty.PrivateTemp(dir); err != nil || tmp != "" {
+		t.Fatalf("got %q, %v", tmp, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "t")); !os.IsNotExist(err) {
+		t.Error("made a directory it doesn't hand out")
 	}
 }
 
@@ -232,8 +276,8 @@ func TestAnEmptyEnvironmentStaysEmpty(t *testing.T) {
 	}
 	l := r.launcher(t, firstpartytest.Install(t, r.root, name))
 	got := firstpartytest.Whoami(t, r.launch(t, l))
-	if len(got.Env) != 0 {
-		t.Errorf("got %v", got.Env)
+	if len(got.Env) != 1 || !strings.HasPrefix(got.Env[0], "TMPDIR=") {
+		t.Errorf("got %v, want only the launch's TMPDIR", got.Env)
 	}
 }
 
