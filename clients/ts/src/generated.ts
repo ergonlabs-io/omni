@@ -1670,6 +1670,7 @@ server: string
 state: string
 }
 export interface ProcessRef {
+boot?: (string | null)
 pgid: number
 start: string
 }
