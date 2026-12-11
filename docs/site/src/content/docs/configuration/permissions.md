@@ -483,7 +483,9 @@ goes for what a repository's config includes and for what your own does, in
 `~/.gitconfig`, `~/.config/git/config` and the system's `gitconfig`, such as an
 `includeIf "gitdir:~/work/"` for a work folder. It is the file the system reaches, `..`
 taken after any link as git leaves it to, and one that isn't there yet can't be made,
-or moved into place under a new folder. omni can't know what `GIT_CONFIG_GLOBAL`,
+or moved into place under a new folder: on macOS the first folder missing on the way
+to it can't be made at all, and the same goes for a `core.hooksPath` that isn't there.
+omni can't know what `GIT_CONFIG_GLOBAL`,
 `GIT_CONFIG_SYSTEM` or `XDG_CONFIG_HOME` say in your own shell, so it looks where git
 does by default. On Linux, a missing one a command makes is removed while it runs, within
 two seconds, and when it ends; and a link to an include held in `.git` or the

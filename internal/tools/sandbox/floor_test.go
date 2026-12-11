@@ -229,8 +229,11 @@ func TestHooksPathThatDoesntExistIsLocked(t *testing.T) {
 	if err := b.sb.CheckWrite(filepath.Join(dir, "pre-commit")); !errorsIs(err, ErrProtected) {
 		t.Errorf("CheckWrite: %v", err)
 	}
-	// What isn't the hooks stays open, including next to them.
-	b.mustPass(t, "mkdir -p repo/ci/other && echo x > repo/ci/other/f")
+	// The first name missing on the way to them can't be made either, or a folder
+	// with hooks in it could be moved there whole. What isn't on the way stays open.
+	b.mustFail(t, "mkdir -p x/hooks && mv x repo/ci")
+	wantAbsent(t, dir)
+	b.mustPass(t, "mkdir -p repo/other && echo x > repo/other/f")
 }
 
 func TestHooksPathOutsideTheRepository(t *testing.T) {
