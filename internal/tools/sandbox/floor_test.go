@@ -224,15 +224,17 @@ func TestHooksPathThatDoesntExistIsLocked(t *testing.T) {
 	b := newBox(t)
 	write(t, filepath.Join(b.rw, "repo", ".git", "config"), "[core]\n\thooksPath = ci/hooks\n")
 	dir := filepath.Join(b.rw, "repo", "ci", "hooks")
+	// A folder with hooks in it can't be moved there whole. On macOS the first
+	// name missing on the way can't be made; on Linux the hooks' place is there
+	// while a command runs, so the folder goes into it, not in its place.
+	b.sh(t, "mkdir -p x/hooks && echo h > x/hooks/pre-commit && mv x repo/ci")
+	wantAbsent(t, filepath.Join(dir, "pre-commit"))
 	b.mustFail(t, "mkdir -p repo/ci/hooks/x")
-	wantAbsent(t, dir)
+	wantAbsent(t, filepath.Join(dir, "x"))
 	if err := b.sb.CheckWrite(filepath.Join(dir, "pre-commit")); !errorsIs(err, ErrProtected) {
 		t.Errorf("CheckWrite: %v", err)
 	}
-	// The first name missing on the way to them can't be made either, or a folder
-	// with hooks in it could be moved there whole. What isn't on the way stays open.
-	b.mustFail(t, "mkdir -p x/hooks && mv x repo/ci")
-	wantAbsent(t, dir)
+	// What isn't on the way stays open.
 	b.mustPass(t, "mkdir -p repo/other && echo x > repo/other/f")
 }
 

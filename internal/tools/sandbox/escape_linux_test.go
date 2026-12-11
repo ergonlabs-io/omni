@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -320,25 +321,28 @@ func TestSystemSecretsOnLinuxAreHidden(t *testing.T) {
 // stand while the command runs: a directory where the system expects its own file.
 // One that isn't there is left alone, having nothing to hide.
 func TestMissingSystemSecretsGetNoPlace(t *testing.T) {
-	if os.Getuid() != 0 {
-		t.Skip("only root can make a place in /etc")
-	}
-	var missing string
-	for _, path := range hiddenSystem["linux"] {
-		if _, err := os.Lstat(path); os.IsNotExist(err) {
-			missing = path
-			break
-		}
-	}
-	if missing == "" {
-		t.Skip("every listed secret is here")
-	}
+	// One that isn't on this machine, so there is always one missing.
+	missing := filepath.Join("/etc", "omni-test-secret-"+filepath.Base(t.TempDir()))
+	was := hiddenSystem["linux"]
+	hiddenSystem["linux"] = append(slices.Clone(was), missing)
+	t.Cleanup(func() { hiddenSystem["linux"] = was })
 	b := newBox(t)
-	b.shEsc(t, tools.EscalateFull, "test -e '"+missing+"' && echo there")
-	if _, err := os.Lstat(missing); !os.IsNotExist(err) {
-		t.Errorf("%s was left behind: %v", missing, err)
+	p, err := b.sb.plan(tools.EscalateFull)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if out, _ := b.shEsc(t, tools.EscalateFull, "test -d '"+missing+"' && echo placed"); out == "placed\n" {
-		t.Errorf("%s had a place made for it while the command ran", missing)
+	if !p.isHidden(missing) {
+		t.Fatalf("%s isn't hidden", missing)
+	}
+	var placed []string
+	args, _, err := bubblewrapArgs(p, b.rw, func(l lockedName) (bool, error) {
+		placed = append(placed, l.name)
+		return false, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(placed, missing) || slices.Contains(args, missing) {
+		t.Errorf("%s had a place made or a mount: placed %q", missing, placed)
 	}
 }
