@@ -213,6 +213,13 @@ func (d DocumentCheck) text() string {
 			}
 		}
 	}
+	if len(d.Added) > 0 {
+		names := make([]string, len(d.Added))
+		for i, a := range d.Added {
+			names[i] = one(a)
+		}
+		b.WriteString("\nnew files: " + strings.Join(names, ", "))
+	}
 	return b.String()
 }
 

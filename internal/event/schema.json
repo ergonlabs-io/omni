@@ -898,6 +898,19 @@
     },
     "DocumentCheck": {
       "properties": {
+        "added": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "files": {
           "anyOf": [
             {

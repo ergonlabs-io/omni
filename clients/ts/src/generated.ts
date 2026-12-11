@@ -1016,6 +1016,7 @@ export interface DocumentAsksResult {
 asks: (DocumentAsk[] | null)
 }
 export interface DocumentCheck {
+added?: (string[] | null)
 files: (DocumentFile[] | null)
 turn: string
 }

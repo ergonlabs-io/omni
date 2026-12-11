@@ -78,3 +78,53 @@ func (s *Store) TurnFiles(ctx context.Context, turn event.TurnID, keep func(rel 
 	}
 	return out, nil
 }
+
+// TurnAdded is the files a turn's calls made that weren't there before it: made by
+// one of its calls, there after its last and not before its first. A file it made
+// and removed again isn't in it, nor one a person made between its calls, nor links
+// or empty directories. Like TurnFiles, it knows only what the store keeps.
+func (s *Store) TurnAdded(ctx context.Context, turn event.TurnID) ([]string, error) {
+	unlock, err := s.lock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	if err := s.load(); err != nil {
+		return nil, err
+	}
+	first, last, made := -1, -1, map[string]bool{}
+	for i, r := range s.records {
+		if r.Kind != KindCall || r.Turn != turn {
+			continue
+		}
+		if first < 0 {
+			first = i
+		}
+		last = i
+		if err := s.diffTrees(s.records[i-1].tree, r.tree, "", func(c change) {
+			if !c.old.exists() && c.new.exists() {
+				made[c.path] = true
+			}
+		}); err != nil {
+			return nil, err
+		}
+	}
+	if len(made) == 0 {
+		return nil, nil
+	}
+	before, err := s.flatten(s.records[first-1].tree)
+	if err != nil {
+		return nil, err
+	}
+	after, err := s.flatten(s.records[last].tree)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, rel := range sortedKeys(made) {
+		if e := after[rel]; e.exists() && !e.isDir() && !e.isLink() && !before[rel].exists() {
+			out = append(out, rel)
+		}
+	}
+	return out, nil
+}

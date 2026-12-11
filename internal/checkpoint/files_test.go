@@ -48,3 +48,32 @@ func TestTurnFilesAreTheTurnsOwnEnds(t *testing.T) {
 		t.Errorf("a turn with no calls: %v %v", none, err)
 	}
 }
+
+func TestTurnAddedIsWhatTheTurnsCallsMade(t *testing.T) {
+	f := newFixture(t)
+	f.write("book.xlsx", "first")
+	f.write("old.txt", "there")
+	turn := f.turn()
+	f.call(func() {
+		f.write("book.xlsx", "second")
+		f.write("_v/check.csv", "scratch")
+		f.write("_v/b.csv", "scratch")
+		f.write("brief.tmp", "made and gone")
+	})
+	f.write("theirs.txt", "a person's") // not the turn's
+	f.call(func() {
+		f.write("answer.json", "{}")
+		f.write("old.txt", "changed")
+		os.Remove(f.path("brief.tmp"))
+	})
+	got, err := f.store.TurnAdded(context.Background(), turn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"_v/b.csv", "_v/check.csv", "answer.json"}; strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("added: %v, want %v", got, want)
+	}
+	if none, err := f.store.TurnAdded(context.Background(), "turn_other"); err != nil || none != nil {
+		t.Errorf("a turn with no calls: %v %v", none, err)
+	}
+}

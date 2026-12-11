@@ -526,6 +526,10 @@ type DocumentCheck struct {
 	// Turn is the turn whose changes were checked.
 	Turn  TurnID         `json:"turn"`
 	Files []DocumentFile `json:"files"`
+	// Added is the files the turn's calls made that weren't there before it, of any
+	// kind, relative to the working tree: what the model is asked to look over for
+	// working copies and scratch it left in the person's folder.
+	Added []string `json:"added,omitempty"`
 }
 
 // DocumentFile is one file's check.
