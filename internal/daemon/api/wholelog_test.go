@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"runtime"
 	"strings"
@@ -276,5 +277,96 @@ func TestAForkedChildReadsNoWholeLog(t *testing.T) {
 	}
 	if !forked {
 		t.Fatal("the child doesn't say it is a fork")
+	}
+}
+
+// A forked child's history is what ForkPoint and CloseForkedTurn make of its
+// parent's whole log: copied a page at a time, from a log longer than a page, up to
+// the response that made the call, grants left as notices, and the parent's turn
+// closed in the copy.
+func TestAForkedChildCopiesWhatTheWholeLogSays(t *testing.T) {
+	n := newHeldNative()
+	h := newNativeHarness(t, n)
+	c := h.client("a")
+	s := h.session(c, "s")
+	say(t, c, s.ID, "m", "go")
+	parent := started(t, &n.fakeNative)
+	ctx := context.Background()
+	l, err := h.srv.hub.use(ctx, parent.Meta.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := localWriter(ctx, l.w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(id string, turn event.TurnID, body event.Body) {
+		t.Helper()
+		if _, err := w.once(ctx, event.Item{ID: event.ItemID(id), TurnID: turn, Version: event.Version, Body: body}, guardUpdate); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const turn = event.TurnID("turn_1")
+	add("started", turn, event.Notice{Level: "info", Code: loop.NoticeTurnStarted, Text: "turn started"})
+	add("grant", turn, event.NetworkGrant{Allow: true})
+	for i := range 2 * 160 {
+		add(fmt.Sprintf("out:%d", i), turn, event.ModelOutput{Family: "anthropic"})
+		add(fmt.Sprintf("said:%d", i), turn, event.AssistantMessage{Content: []event.Part{{Type: event.PartText, Text: "working"}}})
+	}
+	// The response that makes the call starts, a message comes in meanwhile, and
+	// the response is filled in and its call starts.
+	add("out:last", turn, event.ModelOutput{Family: "anthropic"})
+	add("late", "", event.UserMessage{Source: event.SourceHuman, Content: []event.Part{{Type: event.PartText, Text: "and another thing"}}})
+	add("out:last", turn, event.ModelOutput{Family: "anthropic", Items: []json.RawMessage{json.RawMessage(`{"type":"tool_use","id":"c1"}`)}})
+	add("tool:c1", turn, event.ToolCall{ToolCallID: "c1", Tool: "spawn", Status: event.ToolInProgress})
+	h.srv.hub.done(l)
+
+	got := make(chan event.Result, 1)
+	go func() {
+		res, err := parent.Nest.Spawn(ctx, loop.Spawn{Call: "c1", Task: "a task", Model: "m", Fork: true})
+		if err != nil {
+			t.Errorf("spawn: %v", err)
+		}
+		got <- res
+	}()
+	child := started(t, &n.fakeNative)
+	defer func() {
+		n.release(child.Meta.ID)
+		<-got
+		n.release(parent.Meta.ID)
+	}()
+
+	whole := logged(t, h, parent.Meta.ID)
+	kept := whole[:loop.ForkPoint(whole, "c1")]
+	if len(kept) <= 256 || kept[len(kept)-1].Item.ID != "out:319" && kept[len(kept)-1].Item.ID != "said:319" {
+		t.Fatalf("the cut is at %d, after %s: the log doesn't cross a page before the response", len(kept), kept[len(kept)-1].Item.ID)
+	}
+	copied := logged(t, h, child.Meta.ID)
+	if len(copied) < len(kept)+1 {
+		t.Fatalf("the child has %d entries, the copy alone is %d", len(copied), len(kept))
+	}
+	for i, want := range withoutGrants(kept) {
+		have := copied[i]
+		a, _ := json.Marshal(have.Item)
+		b, _ := json.Marshal(want.Item)
+		if have.Seq != want.Seq || have.TurnID != want.TurnID || string(a) != string(b) {
+			t.Fatalf("entry %d: copied %d %s %s, want %d %s %s", i, have.Seq, have.TurnID, a, want.Seq, want.TurnID, b)
+		}
+	}
+	if n, ok := copied[len(kept)].Item.Body.(event.Notice); !ok || n.Code != noticeForked {
+		t.Fatalf("after the copy: %+v", copied[len(kept)])
+	}
+	end, open := loop.CloseForkedTurn(kept)
+	if !open {
+		t.Fatal("the parent's turn was open at the cut, and CloseForkedTurn says not")
+	}
+	closed := false
+	for _, e := range copied[len(kept)+1:] {
+		if e.Item.ID == end.ID && e.TurnID == end.TurnID {
+			closed = true
+		}
+	}
+	if !closed {
+		t.Fatalf("the parent's turn %s isn't closed in the copy", end.TurnID)
 	}
 }

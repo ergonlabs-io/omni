@@ -212,12 +212,25 @@ func TestAKilledDaemonsBackgroundCommandIsStoppedByTheNextOne(t *testing.T) {
 		t.Fatalf("the background command never started: %s", firstLogs.String())
 	}
 	// The command is this test's to end whatever happens, but only while it is still
-	// the sleep the session started.
+	// the sleep the session started. Its group is the bash call's, which the sleep
+	// doesn't lead, so the sleep and its group are each ended.
 	started, err := tools.Identify(pid)
 	if err != nil {
 		t.Fatalf("finding the command: %v", err)
 	}
-	t.Cleanup(func() { tools.StopOrphan(started, time.Second) })
+	group, err := syscall.Getpgid(pid)
+	if err != nil {
+		t.Fatalf("finding the command's group: %v", err)
+	}
+	t.Cleanup(func() {
+		if now, err := tools.Identify(pid); err != nil || now != started {
+			return
+		}
+		if group > 1 && group != syscall.Getpgrp() {
+			syscall.Kill(-group, syscall.SIGKILL)
+		}
+		syscall.Kill(pid, syscall.SIGKILL)
+	})
 	// It was on the log, with its process, before the model was asked again.
 	if !pollUntil(nativeTimeout, 5*time.Millisecond, func() bool { return len(backend.Requests()) == 2 }) {
 		t.Fatalf("the turn never went on: %s", firstLogs.String())

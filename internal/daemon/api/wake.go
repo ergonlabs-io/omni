@@ -248,7 +248,8 @@ func (s *Server) wakeFork(ctx context.Context, owner *live, target event.Session
 	}
 	if !w.has(wakeBoundary) {
 		// The owner's history, up to the question, a page at a time.
-		through := owner.w.view().lastSeq
+		var through uint64
+		owner.w.look(func(f *fold) { through = f.lastSeq })
 		if before > 0 {
 			through = min(through, before-1)
 		}
