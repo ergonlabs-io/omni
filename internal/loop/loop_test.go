@@ -23,6 +23,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
 	"github.com/ergonlabs-io/omni/internal/mcp"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/memory"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/proxy/routing"
@@ -136,10 +137,12 @@ type bench struct {
 	limit     int  // the account's
 	parent    bool // its session has a parent
 	mcpAuth   mcp.Auth
-	mcpLimits func() (map[string]config.MCPLimit, error)
-	secrets   *tools.Secrets
-	sandbox   tools.Sandbox // nil is tools.Unconfined
-	memory    func(context.Context, int) (memory.Block, error)
+	// firstParty is omni's own servers the session has, the browser among them.
+	firstParty *firstparty.Launcher
+	mcpLimits  func() (map[string]config.MCPLimit, error)
+	secrets    *tools.Secrets
+	sandbox    tools.Sandbox // nil is tools.Unconfined
+	memory     func(context.Context, int) (memory.Block, error)
 
 	checkpoints *checkpoint.Store
 	documents   DocumentGuard
@@ -233,21 +236,22 @@ func (b *bench) session() *Session {
 		sb = b.sandbox
 	}
 	s, err := New(Config{
-		Meta:      b.meta(),
-		Log:       log,
-		Lease:     b.lease,
-		Provider:  b.provider(),
-		Capacity:  b.account,
-		Requests:  requests,
-		Sandbox:   sb,
-		ImageRoot: b.imageRoot,
-		Gate:      gate,
-		Limits:    b.limits,
-		Deltas:    b.onDelta,
-		MCPAuth:   b.mcpAuth,
-		MCPLimits: b.mcpLimits,
-		Secrets:   b.secrets,
-		Memory:    b.memory,
+		Meta:       b.meta(),
+		Log:        log,
+		Lease:      b.lease,
+		Provider:   b.provider(),
+		Capacity:   b.account,
+		Requests:   requests,
+		Sandbox:    sb,
+		ImageRoot:  b.imageRoot,
+		Gate:       gate,
+		Limits:     b.limits,
+		Deltas:     b.onDelta,
+		MCPAuth:    b.mcpAuth,
+		FirstParty: b.firstParty,
+		MCPLimits:  b.mcpLimits,
+		Secrets:    b.secrets,
+		Memory:     b.memory,
 
 		ReasoningEffort: b.effort,
 		Thinking:        b.thinking,
