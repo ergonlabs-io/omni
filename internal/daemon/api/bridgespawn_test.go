@@ -397,3 +397,32 @@ func TestASessionWokenToAnswerStartsNoChild(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+// A wrapped session's message answers to the message tool's rules as a native
+// session's does, taint and all: a tainted wrapped session's message waits for a person
+// where a rule says to ask about a tainted one, and goes nowhere on a no.
+func TestATaintedWrappedSessionsMessageAnswersToTheToolsRules(t *testing.T) {
+	b, _ := newBridgedWithPerson(t)
+	a := b.agent("wrapper")
+	b.rules.set("peer laptop/shop/orders * allow", "tool message tainted ask")
+	to := map[string]any{"to": "laptop/shop/orders", "text": "hello"}
+	if r := a.call("send_message", to); r.Result.IsError {
+		t.Fatalf("a clean session's message: %+v", r)
+	}
+	if err := a.host.Mark(context.Background(), "read a page", "https://example.test"); err != nil {
+		t.Fatal(err)
+	}
+	done := a.callLater(t.Context(), "send_message", to)
+	c := b.h.client("person")
+	req := b.question(c, a.id)
+	if req.Subject.Tool != "message" {
+		t.Fatalf("%+v", req)
+	}
+	rpc[SeqResult](t, c, "approval.decide", DecideParams{SessionID: a.id, ApprovalID: req.ApprovalID, ClientMsgID: "no", Decision: event.RejectOnce})
+	if r := ended(t, done); !r.Result.IsError {
+		t.Fatalf("%+v", r)
+	}
+	if got := peerMessages(t, b.native); len(got) != 1 {
+		t.Fatalf("the tainted message went: %+v", got)
+	}
+}

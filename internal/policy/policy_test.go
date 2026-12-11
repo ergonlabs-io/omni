@@ -492,10 +492,13 @@ func TestPageTaintLeavesBashAndEditAtAsk(t *testing.T) {
 	}
 }
 
-// The floor leaves a tainted session's spawn and message to the rules, by choice:
-// the taint goes with them (a child starts tainted, and a tainted session's message
-// taints whoever gets it), so what they could carry still asks there before a bash
-// or an edit. A person who wants them asked too writes it.
+// The floor leaves a tainted session's spawn and message to the rules, by choice, as
+// the taint goes with them, so what they carry still asks before a bash or an edit
+// where it lands. This test holds only the policy's half. The taint travelling is
+// tested in package api: TestABackgroundChildInheritsItsParentsTaint and
+// TestATaintedWrappedParentsChildStartsTainted for children, TestTaintCrossesWithTheMessage
+// for messages, and TestATaintedWrappedSessionsMessageAnswersToTheToolsRules for the
+// rule below holding for a wrapped session too.
 func TestTaintLeavesSpawnAndMessageToTheRules(t *testing.T) {
 	rules, err := Parse("test", "tool spawn tainted ask\ntool message tainted ask\n")
 	if err != nil {

@@ -158,8 +158,10 @@ func (b *bridgeSession) write(ctx context.Context, call event.ToolCallID, body e
 	return err
 }
 
-// Send implements bridge.Session. It takes the steps the message tool does, Find, policy
-// and Post, as this is that handler with a different front. A message the rules ask
+// Send implements bridge.Session. It takes the steps the message tool does, the tool's
+// own rules (tool message, as AuthorizeCall asks them before a native session's message
+// tool runs), then Find, the peer's rules and Post, as this is that handler with a
+// different front. A message the rules ask
 // about, or allow within a budget, is a question on the session's log, and the call
 // waits for the answer: a client answers it through omni, and the message goes only on
 // a yes. The call going first, by the agent giving up or its launch going, ends the
@@ -177,6 +179,9 @@ func (b *bridgeSession) Send(ctx context.Context, id event.ToolCallID, args json
 	mail := b.mail()
 	call := tools.Call{ID: id, Name: "message", Input: args}
 	env := tools.Env{Policy: personSends(check), Sink: lineSink{line: b.line}, Gate: lineGate{line: b.line}}
+	if err := loop.AuthorizeCall(ctx, call, env); err != nil {
+		return "", loop.Posted{}, err
+	}
 	envelope, peer, err := loop.PrepareMessage(ctx, mail, b.id, call, in, env)
 	if err != nil {
 		return "", loop.Posted{}, err
