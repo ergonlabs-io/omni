@@ -296,7 +296,9 @@ gets an approval token.
 | `control` | Chat access plus approvals, create, resume, fork within the project, stop, interrupt, compact, rename, cancel, revert, and kill a stuck writer (`approval.decide`, `session.manage`). Folder, network and git-write grants stay the owner's |
 
 Sharing never grants daemon configuration, project configuration, backend or key
-management, browser captures, or access to other projects. An approval always
+management, browser captures, or access to other projects. It does share the model's
+own words, and those can quote a page the browser showed: see [what the browser may
+do](../../sessions/browser/#what-it-may-do). An approval always
 records the enrolled client's identity. A shared client's message marks the session
 as peer taint, with that client as its source, before the message enters the log.
 Shared clients cannot obtain a terminal approval token. The usual taint gate still

@@ -685,7 +685,9 @@ A native session's checkpoints, the copies of working files kept to undo with, g
 text, snapshots and screenshots, and the stored requests that carried them to the model.
 The daemon removes them once they are older, every hour, whatever you run, even from a
 session that is running or that a client follows, and `omni session gc` does too. A
-request read after that says it was removed with the page. The session itself stays for `retention_days`. With 0, a
+request read after that says it was removed with the page. The session itself stays for `retention_days`,
+and so does anything the model copied from a page into its own replies, reasoning,
+summaries, commands or edits: those aren't captures. With 0, a
 session's captures go as soon as nothing runs it. It's never longer than a
 `retention_days` above 0.
 

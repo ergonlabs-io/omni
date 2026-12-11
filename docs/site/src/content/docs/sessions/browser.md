@@ -188,10 +188,18 @@ Which steps ask you, and the rules you can write about them, are in
 - **Addresses are kept without their data.** Wherever omni writes down an address the
   browser went to, the query string and anything after `#` are left out, as tokens and
   codes travel there. The model's own words keep what it wrote.
-- **Only you see what the browser showed.** A paired phone or any other client that
-  isn't you on this computer gets the steps, never the page: no captures, no
+- **Only you see the browser's captures.** A paired phone or any other client that
+  isn't you on this computer gets the steps, not the captures: no page text, no
   screenshots, and every address in the session without its data. A copy of a session
   doesn't get the browser's captures either.
+- **The model's own words can quote a page.** Its replies, its reasoning, its
+  summaries, and the commands and edits it writes aren't captures. Anything it copied
+  from a page, such as a code or a balance, is shown to whoever the session is shared
+  with, and kept as long as the session (`sessions.retention_days`), not for the
+  capture retention. Share a browsing session only with devices you'd show the page
+  to. Lower `sessions.retention_days` to keep sessions for less time, and use
+  `omni session scrub` to remove a value you know from everything omni keeps of a
+  session.
 - **One session at a time.** Until each project gets a browser of its own, a second
   session that wants the browser is told it's busy.
 
