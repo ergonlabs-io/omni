@@ -427,8 +427,11 @@ everything it asks of an MCP server waits for a person's yes. No rule or organiz
 policy lifts that, and an answer covers one call. That includes `bash` calls that only
 read, write to a running command's stdin, or look at its output, because omni goes by
 the tool and not by what a call says it will do. Reading files, searching, the todo
-list, messages and starting children go on as before, and a child starts out tainted,
-so its calls wait too.
+list, messages and starting children go on as before. The taint goes with them: a
+child starts out tainted, and a message from a tainted session taints the session
+that gets it, so their calls wait too. To have a tainted session ask before it starts
+a child or sends a message as well, add `tool spawn tainted ask` and
+`tool message tainted ask` to your rules.
 
 Commands already running when a session becomes tainted keep running with the access
 they had, except for the network: their next connection follows the tainted rules

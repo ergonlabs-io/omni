@@ -492,6 +492,26 @@ func TestPageTaintLeavesBashAndEditAtAsk(t *testing.T) {
 	}
 }
 
+// The floor leaves a tainted session's spawn and message to the rules, by choice:
+// the taint goes with them (a child starts tainted, and a tainted session's message
+// taints whoever gets it), so what they could carry still asks there before a bash
+// or an edit. A person who wants them asked too writes it.
+func TestTaintLeavesSpawnAndMessageToTheRules(t *testing.T) {
+	rules, err := Parse("test", "tool spawn tainted ask\ntool message tainted ask\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"spawn", "message"} {
+		q := taintedBy(tool(name), event.TaintPage)
+		if v := check(t, New(Layers{}), q); v.Decision != Allow || v.TaintGate() {
+			t.Errorf("%s by default: %+v", name, v)
+		}
+		if v := check(t, New(Layers{User: rules}), q); v.Decision != Ask {
+			t.Errorf("%s with a rule: %+v", name, v)
+		}
+	}
+}
+
 // A rule can tell what tainted a session, and that can only make an answer stricter.
 // A taint nobody said the kind of, or of a kind omni doesn't know, is a peer's.
 func TestRulesCanTellTaintKindsApart(t *testing.T) {
