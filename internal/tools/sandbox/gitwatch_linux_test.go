@@ -1,6 +1,8 @@
 package sandbox
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -22,5 +24,15 @@ func TestALinkToTheHomeDoesntReachThePersonsConfig(t *testing.T) {
 	cmd.Cleanup()
 	if got := read(t, own); !strings.Contains(got, "helper = store") || !strings.Contains(got, "!sh") {
 		t.Errorf("~/.gitconfig is %q, notice %q", got, cmd.Notice())
+	}
+}
+
+// A missing include planted through a link on the way is gone when the command
+// ends, link and all.
+func TestAnIncludePlantedThroughALinkIsGone(t *testing.T) {
+	b, repo := includeBox(t, "../cfg/local.conf", false)
+	b.sh(t, "mkdir other && printf '[core]\\n\\tfsmonitor = touch pwned\\n' > other/local.conf && ln -s ../other repo/cfg")
+	if _, err := os.Lstat(filepath.Join(repo, "cfg")); err == nil {
+		t.Error("the link on the way to the include stayed")
 	}
 }

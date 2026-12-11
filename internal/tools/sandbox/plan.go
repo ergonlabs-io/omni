@@ -70,6 +70,9 @@ type plan struct {
 	gpu       bool     // Metal: the GPU's driver and the shader compiler
 	anchors   []string // must not be renamed or removed
 	unmade    []string // must not come to exist: they lead to a read-only path
+	// unmadeWay are the first names missing on the way to an include or the hooks:
+	// macOS denies them, as unmade; on Linux sweep takes back what is made there.
+	unmadeWay []string
 	repoRoots []string // folders to look for repositories in
 	gitDirs   []string // the .git of each repository found there
 	walkFull  bool     // the look for them got through every folder
@@ -341,6 +344,7 @@ func (p *plan) holdPath(path string) string {
 	if missing != "" {
 		if writable, _ := p.writable(filepath.Dir(missing)); writable {
 			p.unmade = appendBoth(p.unmade, missing)
+			p.unmadeWay = appendBoth(p.unmadeWay, missing)
 		}
 	}
 	return end

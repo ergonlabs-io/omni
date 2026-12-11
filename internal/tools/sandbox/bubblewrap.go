@@ -487,6 +487,10 @@ func unplaced(p *plan, rw []string) []string {
 	for _, inc := range p.includes {
 		add(inc)
 	}
+	// What is made on the way to one, a link or a folder with one in, goes too.
+	for _, way := range p.unmadeWay {
+		add(way)
+	}
 	return paths
 }
 

@@ -540,3 +540,46 @@ func TestAMissingIncludeIsNotFollowedThroughANewLink(t *testing.T) {
 		t.Errorf("~/.gitconfig was stripped through a link taken as old: %q", notes)
 	}
 }
+
+// On Linux, where nothing denies the first name missing on the way to an include,
+// what a command makes there, a link to a folder with the include in it say, is
+// taken back when it ends, not only reported. This is that sweep, run directly.
+func TestWhatIsMadeOnTheWayToAnIncludeIsTakenBack(t *testing.T) {
+	b, repo := includeBox(t, "../cfg/local.conf", false)
+	p, err := b.sb.plan(tools.EscalateNone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.lockRepos()
+	paths := unplaced(p, []string{b.rw})
+	write(t, filepath.Join(b.rw, "other", "local.conf"), "[core]\n\tfsmonitor = touch pwned\n")
+	if err := os.Symlink("../other", filepath.Join(repo, "cfg")); err != nil {
+		t.Fatal(err)
+	}
+	sweep(paths, p.repoRoots)
+	if _, err := os.Lstat(filepath.Join(repo, "cfg")); err == nil {
+		t.Error("the link on the way to the include stayed")
+	}
+	if !exists(filepath.Join(b.rw, "other", "local.conf")) {
+		t.Error("what the link led to was removed, not the link")
+	}
+}
+
+// An include named through the person's own link to a folder outside the
+// session's, as dotfiles are kept, is theirs to change while a command runs: it is
+// watched where it leads, by that folder, and so not at all.
+func TestAnIncludeThroughThePersonsLinkIsTheirs(t *testing.T) {
+	b, repo := includeBox(t, "dots/x.conf", true)
+	dots := mkdir(t, filepath.Join(b.home, "dotfiles", "git"))
+	own := write(t, filepath.Join(dots, "x.conf"), "[user]\n\tname = p\n")
+	if err := os.Symlink(dots, filepath.Join(repo, ".git", "dots")); err != nil {
+		t.Fatal(err)
+	}
+	cmd, c := b.started(t, "sleep 1")
+	write(t, own, "[user]\n\tname = p\n[credential]\n\thelper = store\n")
+	c.Wait()
+	cmd.Cleanup()
+	if got := read(t, own); !strings.Contains(got, "helper") || cmd.Notice() != "" {
+		t.Errorf("the person's include is %q, notice %q", got, cmd.Notice())
+	}
+}

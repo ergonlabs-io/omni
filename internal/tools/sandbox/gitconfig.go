@@ -89,7 +89,7 @@ func (p *plan) watchConfigs(omniHome string) *configWatch {
 	// git reads it. Only those a command could write: the person's own are theirs to
 	// change while it runs, and the locks hold the rest.
 	for _, inc := range p.includes {
-		if writable, _ := p.writable(filepath.Dir(inc)); writable {
+		if watchable(p, inc) {
 			w.includes[inc] = snapInclude(inc)
 		}
 	}
@@ -107,7 +107,7 @@ func (p *plan) watchConfigs(omniHome string) *configWatch {
 func (p *plan) watchMissingIncludes(omniHome string) *configWatch {
 	w := &configWatch{home: p.home, folders: slices.Clone(p.repoRoots), repos: map[gitDirID]*repoSnap{}, includes: map[string]configSnap{}, walkFull: true, stop: make(chan struct{})}
 	for _, inc := range p.includes {
-		if writable, _ := p.writable(filepath.Dir(inc)); writable && !exists(inc) {
+		if watchable(p, inc) && !exists(inc) {
 			w.includes[inc] = snapInclude(inc)
 		}
 	}
@@ -316,6 +316,14 @@ func snapRepos(dirs []string, judged map[string]configSnap) map[gitDirID]*repoSn
 		repos[id] = r
 	}
 	return repos
+}
+
+// watchable says inc is a file config includes that a command could write, named
+// with no link on the way: one named through a link is watched where it leads,
+// which p.includes has too, judged by its own folder, which may be the person's.
+func watchable(p *plan, inc string) bool {
+	writable, _ := p.writable(filepath.Dir(inc))
+	return writable && len(linksTo(inc)) == 0
 }
 
 // snapInclude reads a file config includes, and the links on the way to it.
