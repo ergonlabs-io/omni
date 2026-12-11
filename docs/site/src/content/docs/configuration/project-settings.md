@@ -87,7 +87,11 @@ session, as the global one is. Set it lower to stop this project's sessions soon
 
 `read_only` entries are relative to each of the project's folders, or absolute and
 inside one of them. `sandbox.writable` entries are absolute. The home folder, `/`,
-anything holding either, and omni's own home are refused.
+anything holding either, `~/.config`, `~/.local`, `~/.cache`, `~/Library` and omni's
+own home are refused: under any of those, every startup file and tool setting would be
+writable. A folder inside one of them is fine. The same refusal holds for a project's
+folders and for a folder granted to write while a session runs; any of them can still be
+given to read.
 
 ### What stays global
 

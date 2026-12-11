@@ -510,7 +510,9 @@ server name, the proxy doesn't look inside connections: a host that is open can 
 anything, and a site that answers there for another site's name (domain fronting) could
 pass it on.
 
-`escalate:full` is the whole machine, and goes around the proxy. A stdio MCP server
+`escalate:full` is the whole machine, and goes around the proxy: services running on
+this computer, omni's model proxy among them, your local network and cloud metadata
+addresses are all in reach, and the approval says so. A stdio MCP server
 started with network goes through it, and the hosts it's refused are asked about when
 the session's next `bash` call ends.
 
