@@ -476,11 +476,25 @@ that, and tells the session which settings went; edit refuses to write them.
   names, sets a remote or an upstream, or passes `--upload-pack`, `--receive-pack` or
   `-c`.
 
+A file that config includes, through `include.path` or `includeIf.*.path`, inside
+`.git` or anywhere else, counts as config: commands and edit can't write it, with or
+without the grant, and what a command changes in it is put back the same way.
+
 `git remote add`, `git remote set-url` and `gh repo fork --remote` are yours to run;
 the session is told to ask you. What still works with nothing said: `git clone`, and
 the remotes and pushes in a repository the same command made; `git push -u origin`
 for a new branch; `git checkout -b`; deleting a branch; submodules added, initialised
 and updated; `git worktree add`; `git sparse-checkout`.
+
+Two things this doesn't cover:
+
+- **`.gitmodules`** is a tracked file, and a command can change a submodule's URL in
+  it. That takes effect only when you run `git submodule sync` or
+  `git submodule update --init` yourself, and the change shows in `git status` first.
+- **While a command runs.** A setting is on disk from when the command writes it until
+  it is put back: when a command in the foreground ends, and within two seconds for
+  one in the background. A push or fetch you run from outside omni in that window
+  obeys it.
 
 Each command is judged against the config as it was just before it, so a change you
 make between commands is yours. A repository is known by its git directory itself,
