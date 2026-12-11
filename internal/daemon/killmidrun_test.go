@@ -22,6 +22,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/replaybackend"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 // killChildEnv turns this test binary into a real daemon over the home it names, whose
@@ -61,7 +62,9 @@ func startDaemonChild(t *testing.T, home, upstream string) (*exec.Cmd, *api.Clie
 	cmd := exec.Command(os.Args[0], "-test.run=^$")
 	var logs bytes.Buffer
 	cmd.Stderr = &logs
-	cmd.Env = append(os.Environ(), killChildEnv+"="+home, killUpstreamEnv+"="+upstream)
+	// Its HOME is a temp folder too, so nothing it or its sandbox does reaches the
+	// person's own.
+	cmd.Env = append(os.Environ(), killChildEnv+"="+home, killUpstreamEnv+"="+upstream, "HOME="+t.TempDir())
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -176,6 +179,68 @@ func TestAKilledDaemonLeavesWorkTheNextOneSettles(t *testing.T) {
 	stale := event.Item{ID: "itm_stale", Body: event.Notice{Level: "info", Code: "stale", Text: "from the dead daemon"}}
 	if _, err := l.Append(context.Background(), oldEpoch, stale); !errors.Is(err, sessionlog.ErrStaleEpoch) {
 		t.Errorf("a write from the dead daemon's epoch: %v", err)
+	}
+}
+
+// A command a session left running in the background when its daemon was killed is
+// stopped by the next daemon, as it settles the session: the dead daemon can't, and
+// nothing else knows the command is omni's.
+func TestAKilledDaemonsBackgroundCommandIsStoppedByTheNextOne(t *testing.T) {
+	home := tempHome(t)
+	dir := folder(t)
+	pidFile := filepath.Join(dir, "pid")
+	backend := replaybackend.Script(
+		anthropicToolCall(map[string]string{"command": "echo $$ > " + pidFile + " && exec sleep 300", "background": "true"}),
+		stalledReply(),
+	)
+	upstream := httptest.NewServer(backend)
+	t.Cleanup(upstream.Close)
+
+	first, c1, firstLogs := startDaemonChild(t, home, upstream.URL)
+	input := say("go")
+	created := nativeCall[api.SessionResult](t, c1, "session.create", api.CreateSessionParams{ClientMsgID: "c1", Path: dir, Model: "claude-test", Input: &input}).Session
+	pid := 0
+	if !pollUntil(nativeTimeout, 10*time.Millisecond, func() bool {
+		b, err := os.ReadFile(pidFile)
+		if err != nil {
+			return false
+		}
+		_, err = fmt.Sscan(string(b), &pid)
+		return err == nil && pid > 1
+	}) {
+		t.Fatalf("the background command never started: %s", firstLogs.String())
+	}
+	// The command is this test's to end whatever happens, but only while it is still
+	// the sleep the session started.
+	started, err := tools.Identify(pid)
+	if err != nil {
+		t.Fatalf("finding the command: %v", err)
+	}
+	t.Cleanup(func() { tools.StopOrphan(started, time.Second) })
+	// It was on the log, with its process, before the model was asked again.
+	if !pollUntil(nativeTimeout, 5*time.Millisecond, func() bool { return len(backend.Requests()) == 2 }) {
+		t.Fatalf("the turn never went on: %s", firstLogs.String())
+	}
+
+	if err := first.Process.Signal(syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	first.Wait()
+	c1.Close()
+	// The daemon's death alone doesn't end it: it is in a process group of its own.
+	// sleep: staying alive can't be polled for, so it is given a moment to end.
+	time.Sleep(200 * time.Millisecond)
+	if syscall.Kill(pid, 0) != nil {
+		t.Fatal("the command ended with the daemon, so this test shows nothing")
+	}
+
+	_, c2, nextLogs := startDaemonChild(t, home, upstream.URL)
+	waitForState(t, c2, created.ID, func(s api.Session) bool { return s.State != api.StateRunning })
+	if !pollUntil(nativeTimeout, 10*time.Millisecond, func() bool { return syscall.Kill(pid, 0) != nil }) {
+		t.Fatalf("the command a killed daemon left is still running as %d: %s", pid, nextLogs.String())
+	}
+	if got := len(backend.Requests()); got != 2 {
+		t.Fatalf("%d model requests after the restart", got)
 	}
 }
 
