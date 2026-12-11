@@ -248,6 +248,10 @@ type Config struct {
 	// Documents serves `omni doc` to the session's commands. Nil means they have
 	// none, and `omni doc` in them says so.
 	Documents tools.Documents
+	// NoCheckNote leaves out the documents note's ask to check the figures a second
+	// way. For evals only, to measure what that sentence does; false in a shipped
+	// daemon.
+	NoCheckNote bool
 	// UserSettings is the user's Claude Code settings file, for MCP servers they've
 	// configured for themselves. Empty means there are none.
 	UserSettings string

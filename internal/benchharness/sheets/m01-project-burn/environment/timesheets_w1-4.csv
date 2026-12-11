@@ -1,0 +1,22 @@
+person,week,work_package,days
+Priya Raman,1,Build,4
+Owen Batts,1,Discovery,5
+Lena Kovac,1,Build,2
+Hana Sato,1,Discovery,3
+Priya Raman,2,Build,5
+Owen Batts,2,Discovery,5
+Lena Kovac,2,Build,3
+Marco Ruiz,2,Rollout,1
+Hana Sato,2,Discovery,3
+Priya Raman,3,Build,3.5
+Owen Batts,3,Discovery,5
+Lena Kovac,3,Build,3.5
+Marco Ruiz,3,Rollout,1.5
+Hana Sato,3,Discovery,2.5
+Tom Ellery,3,Rollout,1
+Priya Raman,4,Build,5
+Owen Batts,4,Discovery,3
+Lena Kovac,4,Build,5
+Marco Ruiz,4,Rollout,1
+Hana Sato,4,Discovery,2
+Tom Ellery,4,Rollout,2

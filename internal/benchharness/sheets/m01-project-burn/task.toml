@@ -1,0 +1,31 @@
+[metadata]
+difficulty = "hard"
+category = "spreadsheet"
+# Made-up people, rates and timesheets: safe to send to a hosted model.
+visibility = "public"
+split = "dev"
+source = "long session written for eval-tasks-v3 (m01): five messages, one partly withdrawn, data that arrives twice, and working files to clear at the end; made-up content. Only the final state is graded"
+
+[agent]
+# 45-60 calls over six turns: run its campaign with --max-calls 80.
+timeout_sec = 1800.0
+# Sent in order after the first turn, each when the turn before it is over, then the follow-up every
+# document task gets.
+follow_ups = [
+  "Priya's day rate went from 880 to 950 from week 3 on. Earlier weeks keep 880. Don't change the `Rates` sheet: put the rule in the Cost formula or the row's rate.",
+  "Correction: HR says Priya's new rate starts in week 5, not week 3.",
+  "Now add `/work/timesheets_w3-6.csv`. It overlaps with what you loaded: where both files have a line for the same person, week and work package, the newer file is right.",
+  "Fill in `/work/status_template.docx` and save it as `/work/status.docx`: spent is the Burn total, remaining is the total budget cost minus spent, and the forecast overrun is the sum, over work packages, of cost above that package's budget (0 where under). Keep the template's layout. Then remove any working files you made along the way; the two CSVs and the template stay.",
+]
+
+[verifier]
+timeout_sec = 300.0
+
+[environment]
+cpus = 2
+memory_mb = 3072
+gpus = 0
+
+[drill]
+par = 45
+writes = ["project.xlsx", "status.docx"]

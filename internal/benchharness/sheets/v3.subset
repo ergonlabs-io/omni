@@ -1,0 +1,9 @@
+# The eval-tasks-v3 tasks built so far: ceiling, second check, preservation, size and a long session.
+# t01 and t02 (taint and approval) wait for the scripted approver.
+h01-month-end-close
+h02-three-way-match
+v01-revenue-cutoff
+v01b-revenue-cutoff-no-ledger
+k01-price-book-restructure
+g01-ledger-review
+m01-project-burn

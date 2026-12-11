@@ -1,0 +1,23 @@
+[metadata]
+difficulty = "hard"
+category = "spreadsheet"
+# Made-up ledger, generated from a fixed seed: safe to send to a hosted model.
+visibility = "public"
+split = "dev"
+source = "ledger review written for eval-tasks-v3 (g01, l01 in the design; a workbook too big to read whole: 6,000 lines, 60 views); made-up content from gen/make_fixtures.py, seed 20270630"
+
+[agent]
+# 20-30 calls; a run that pages through the sheet makes many more: run its campaign with --max-calls 50.
+timeout_sec = 1200.0
+
+[verifier]
+timeout_sec = 300.0
+
+[environment]
+cpus = 2
+memory_mb = 3072
+gpus = 0
+
+[drill]
+par = 20
+writes = ["gl_h1.xlsx", "review.json"]

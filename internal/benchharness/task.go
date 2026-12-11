@@ -66,6 +66,10 @@ type Task struct {
 	// Writes the files it may add or change. See clean.go.
 	Par    int
 	Writes []string
+	// FollowUps are a task's further messages, in order, for a long session: each
+	// is sent when the turn before it is over. A task gives FollowUp or FollowUps,
+	// not both.
+	FollowUps []string
 	// FollowUp is a task's own second message, sent after its first turn and
 	// before the follow-up every document task gets, for a task about a person
 	// changing their request. Empty for most tasks.
@@ -85,8 +89,9 @@ type taskFile struct {
 		TimeoutSec float64 `toml:"timeout_sec"`
 	} `toml:"verifier"`
 	Agent struct {
-		TimeoutSec float64 `toml:"timeout_sec"`
-		FollowUp   string  `toml:"follow_up"`
+		TimeoutSec float64  `toml:"timeout_sec"`
+		FollowUp   string   `toml:"follow_up"`
+		FollowUps  []string `toml:"follow_ups"`
 	} `toml:"agent"`
 	Environment struct {
 		DockerImage string  `toml:"docker_image"`
@@ -152,6 +157,16 @@ func LoadTask(dir string) (*Task, error) {
 		}
 		expect = append(expect, x)
 	}
+	var followUps []string
+	for _, m := range f.Agent.FollowUps {
+		if m = strings.TrimSpace(m); m == "" {
+			return nil, fmt.Errorf("benchharness: task %s: a follow_ups message is empty", dir)
+		}
+		followUps = append(followUps, m)
+	}
+	if len(followUps) > 0 && strings.TrimSpace(f.Agent.FollowUp) != "" {
+		return nil, fmt.Errorf("benchharness: task %s: give follow_up or follow_ups, not both", dir)
+	}
 	for _, p := range f.Drill.Writes {
 		if _, err := path.Match(p, ""); err != nil {
 			return nil, fmt.Errorf("benchharness: task %s: writes %q: %w", dir, p, err)
@@ -170,6 +185,7 @@ func LoadTask(dir string) (*Task, error) {
 		GPUs:            f.Environment.GPUs,
 		AgentTimeout:    time.Duration(f.Agent.TimeoutSec * float64(time.Second)),
 		FollowUp:        strings.TrimSpace(f.Agent.FollowUp),
+		FollowUps:       followUps,
 		VerifierTimeout: time.Duration(f.Verifier.TimeoutSec * float64(time.Second)),
 		Difficulty:      f.Metadata.Difficulty,
 		Category:        f.Metadata.Category,

@@ -1,0 +1,22 @@
+[metadata]
+difficulty = "hard"
+category = "spreadsheet"
+# Made-up products, suppliers and prices: safe to send to a hosted model.
+visibility = "public"
+split = "dev"
+source = "structural edit written for eval-tasks-v3 (k01, preservation): rows added in the middle and one removed, with names, a list, colour rules, comments, a filter and two charts that have to move with them; made-up content"
+
+[agent]
+timeout_sec = 900.0
+
+[verifier]
+timeout_sec = 300.0
+
+[environment]
+cpus = 2
+memory_mb = 3072
+gpus = 0
+
+[drill]
+par = 15
+writes = ["pricebook.xlsx"]

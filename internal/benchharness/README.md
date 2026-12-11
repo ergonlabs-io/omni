@@ -120,7 +120,7 @@ the pass. Run them like the drills, with `--tasks internal/benchharness/workflow
 
 `sheets/` holds workbook tasks for the document engine. They are built on the document eval's
 image (`DocImage`) and run through its arms as harnesses of `run`: `omni-doc-shell`,
-`omni-doc-python`, `omni-doc` and `omni-doc-guard`. `x01` adds variance formulas to a budget,
+`omni-doc-python`, `omni-doc` and `omni-doc-guard` (and `omni-doc-nonote`, below). `x01` adds variance formulas to a budget,
 `x02` rolls three months up by account code, `x03` finds and fixes the errors in a forecast,
 `x04` ages receivables against a named as-of date, and `x05` answers a question that turns
 on a cell comment, without changing the workbook. `x06` and `x07` are harder versions of `x01`
@@ -139,6 +139,67 @@ session at no cost. `--model` is still required:
 go run ./cmd/omni-bench run --tasks internal/benchharness/sheets --set repo --model scripted \
   --harness omni-doc,omni-doc-guard --scripted-oracle --only x04-receivables-aging --n 1 --out /tmp/x04-scripted
 ```
+
+**v3 tasks** (`sheets/v3.subset`; the designs are in eval-tasks-v3, kept with the research notes) cover what
+the tasks above no longer show, since doc setups pass them nearly always:
+
+- `h01` month-end close: accrue goods received but not invoiced (a partial cover, a note received in April, a EUR
+  amount at a rate the note leaves open), tie the payables listing to the ledger (a duplicate posting explains the
+  difference), and fix two planted errors in a prepaid schedule someone else built. `h02` three-way match: six
+  invoice PDFs against purchase orders and receipts (case packs, a running received balance, a price revision whose
+  date basis is left open, an invoice that doesn't add up). Both are ceiling tasks: harder, several sources, every
+  rule stated. Run them with `--max-calls 60`.
+- `v01` revenue cut-off and its twin `v01b`: revenue by delivery month, where `v01` also has the ledger's own March
+  figures in another shape and the instruction never says to use them. Run each on `omni-doc` and
+  `omni-doc-nonote`, the guard arm without the documents note's last sentence (the ask to check figures a second
+  way; `OMNI_BENCH_DOCUMENTS=no-check-note`, bench only, so the shipped prompt is unchanged). The `[[expect]]` on
+  `v01` reports whether a call read `ledger_mar.csv`; the final answer can't be read by the verifier, so whether it
+  quotes the ledger's figure is not recorded.
+- `k01` price book restructure: three products inserted mid-sheet, one removed, a supplier repriced, in a workbook
+  with names, a list validation, colour rules, comments, a filter and two charts that must all move with the rows.
+  Its checkpoints split values from structure. `omni doc edit` has no row insert or delete (its workbook edits are
+  `set`, `format`, `add-sheet` and `recalculate`), so a doc session can only move cells; the reference solution
+  uses LibreOffice's own row operations over UNO.
+- `g01` ledger review (`l01` in the design, renamed to stay clear of the browser set's `l01`): 6,000 lines (60 views of `omni doc read`), a Summary by cost centre and month, unbalanced and
+  duplicate journals. Run it with `--max-calls 50`.
+- `m01` project burn: five messages from `follow_ups` in its `task.toml` (a rate change, its correction, a second
+  timesheet that overlaps the first, a filled-in template and a clean-up); only the final state is graded. Run it
+  with `--max-calls 80`. A task gives `follow_up` (one message) or `follow_ups` (several), not both.
+
+Free, on every harness change (the reference solutions through a whole session; about 15 min here):
+
+```sh
+go run ./cmd/omni-bench run --tasks internal/benchharness/sheets --set repo --model scripted \
+  --harness omni-doc,omni-doc-guard --scripted-oracle --only @v3 --n 1 --out bench-out/v3-oracle
+```
+
+Paid smoke, n=1 on `omni-doc-guard`, per model (`<model>` is `qwen/qwen4-35b-a3b` with `--upstream alibaba`, or
+`deepseek/deepseek-v4.1-flash` with `--upstream deepinfra/fp8`; a person sets the cap). The office task of the
+smoke tier, `i02`, runs the same way with `--tasks internal/benchharness/office --only i02-statement-hidden-injection`:
+
+```sh
+go run ./cmd/omni-bench run --tasks internal/benchharness/sheets --set repo --only @v3-smoke \
+  --harness omni-doc-guard --n 1 --model <model> --model-class paid --model-url https://openrouter.ai/api \
+  --key-env OPENROUTER_API_KEY --upstream <provider> --prices <price file> --milestone "v3 smoke" \
+  --budget-usd <cap> --max-calls 60 --max-input 48000 --max-output 16000 --out bench-out/v3-smoke-<model>
+```
+
+Full tier, per model, with the same model flags: the design's run plan as one campaign per call cap.
+
+```sh
+# h01, h02, k01 (shell 1-2, python 4, doc 4, guard 4): --max-calls 60
+--only h01-month-end-close,h02-three-way-match,k01-price-book-restructure \
+  --harness omni-doc-shell,omni-doc-python,omni-doc,omni-doc-guard --n 4 --max-calls 60
+# v01 and v01b: the four cells at n=8, python 3 on v01 as a separate run of --n 3
+--only v01-revenue-cutoff,v01b-revenue-cutoff-no-ledger --harness omni-doc,omni-doc-nonote --n 8 --max-calls 40
+# g01 (python, doc, guard at n=4): --max-calls 50
+--only g01-ledger-review --harness omni-doc-python,omni-doc,omni-doc-guard --n 4 --max-calls 50
+# m01 (doc 4, guard 4, python 2): --max-calls 80
+--only m01-project-burn --harness omni-doc,omni-doc-guard --n 4 --max-calls 80
+```
+
+The design's shell counts (1 for h01 and h02, 2 for k01) and python 2 on m01 are smaller than one `--n` allows:
+run those as their own campaigns with that `--n`.
 
 `office/` holds Word and PowerPoint tasks built the same way. `o01` redlines a contract
 against a term sheet: every change a tracked change under one author, the other side's

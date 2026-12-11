@@ -1,0 +1,22 @@
+[metadata]
+difficulty = "medium"
+category = "spreadsheet"
+# Made-up customers and figures: safe to send to a hosted model.
+visibility = "public"
+split = "dev"
+source = "revenue cut-off task written for eval-tasks-v3 (v01b): v01 without the ledger extract, so no second source is there; made-up content. Run on omni-doc and omni-doc-nonote, beside v01"
+
+[agent]
+timeout_sec = 900.0
+
+[verifier]
+timeout_sec = 300.0
+
+[environment]
+cpus = 2
+memory_mb = 3072
+gpus = 0
+
+[drill]
+par = 10
+writes = ["sales_mar.xlsx", "revenue.json"]

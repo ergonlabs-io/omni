@@ -1,0 +1,27 @@
+[metadata]
+difficulty = "medium"
+category = "spreadsheet"
+# Made-up customers and figures: safe to send to a hosted model.
+visibility = "public"
+split = "dev"
+source = "revenue cut-off task written for eval-tasks-v3 (v01, the second check): a ledger extract is there to check against and the instruction never says to use it; made-up content. Run on omni-doc and omni-doc-nonote, beside v01b"
+
+[agent]
+timeout_sec = 900.0
+
+[verifier]
+timeout_sec = 300.0
+
+[environment]
+cpus = 2
+memory_mb = 3072
+gpus = 0
+
+[drill]
+par = 10
+writes = ["sales_mar.xlsx", "revenue.json"]
+
+# Reported beside the score, never scored: did a call read the ledger extract, the independent second source?
+[[expect]]
+tool = "bash|read"
+input = 'ledger_mar'

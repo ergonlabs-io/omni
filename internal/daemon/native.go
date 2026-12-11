@@ -132,7 +132,8 @@ type Native struct {
 	Documents loop.DocumentGuard
 	// DocumentsMode is for evals only, set from OMNI_BENCH_DOCUMENTS and empty in
 	// a shipped daemon: "off" gives sessions no `omni doc` and no guard, and
-	// "no-guard" keeps `omni doc` and drops the guard.
+	// "no-guard" keeps `omni doc` and drops the guard. "no-check-note" keeps both
+	// and drops the documents note's ask to check the figures a second way.
 	DocumentsMode string
 	// MCPLimits is [mcp], in a project. It is asked by every run, so a change applies
 	// from a session's next one. Nil means nobody has said anything.
@@ -532,6 +533,7 @@ func (n *Native) configWith(rc runConfig, s api.NativeSession, p provider.Provid
 		guard = nil
 	}
 	return loop.Config{
+		NoCheckNote:     n.DocumentsMode == "no-check-note",
 		Parked:          n.Parked,
 		UserSettings:    settings,
 		Meta:            s.Meta,

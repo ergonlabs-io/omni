@@ -25,12 +25,17 @@ const noInstructions = "This project has no instruction files any more."
 // counts. Most projects that have both keep them the same.
 var instructionFiles = []string{"AGENTS.md", "CLAUDE.md"}
 
-func environment(workspace, date, scratch string, documents bool) string {
+// noCheck drops the documents note's ask for a second way to the figures, for an
+// eval that measures what that sentence does (see [Config.NoCheckNote]).
+func environment(workspace, date, scratch string, documents, noCheck bool) string {
 	env := fmt.Sprintf("Date: %s\nWorking directory: %s\nPlatform: %s/%s", date, workspace, runtime.GOOS, runtime.GOARCH)
 	if scratch != "" {
 		env += "\n" + fmt.Sprintf(scratchNote, scratch)
 	}
-	if documents {
+	switch {
+	case documents && noCheck:
+		env += "\n" + documentsToolsNote
+	case documents:
 		env += "\n" + documentsNote
 	}
 	return env
@@ -49,10 +54,14 @@ const scratchNote = "Scratch folder: %s (TMPDIR in bash). Put temporary files th
 // formula's cached value empty. It also asks for a second way to the figures: testing
 // caught a model leave a not-yet-due invoice out of an aging, call the workbook ready
 // and be wrong by its amount, which a total of the open invoices would have shown.
-const documentsNote = "Office files (.docx, .xlsx, .pptx): read, edit, render, diff and check them with `omni doc` in bash (see `omni doc --help`). " +
-	"Don't save them with python-docx, openpyxl or python-pptx: they drop comments, tables and protections and leave formula values empty. " +
-	"Before saying a workbook or report is done, check the figures you produced against the source data, worked out a second way, " +
-	"such as a total against the sum of what it summarizes, and say what you checked."
+const documentsNote = documentsToolsNote + " " + documentsCheckNote
+
+const (
+	documentsToolsNote = "Office files (.docx, .xlsx, .pptx): read, edit, render, diff and check them with `omni doc` in bash (see `omni doc --help`). " +
+		"Don't save them with python-docx, openpyxl or python-pptx: they drop comments, tables and protections and leave formula values empty."
+	documentsCheckNote = "Before saying a workbook or report is done, check the figures you produced against the source data, worked out a second way, " +
+		"such as a total against the sum of what it summarizes, and say what you checked."
+)
 
 type instructions struct {
 	text      string

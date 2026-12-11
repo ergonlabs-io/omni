@@ -171,6 +171,10 @@ func makeHarnesses(names, commit, set string, streamScale float64) ([]bh.Harness
 			return nil, fmt.Errorf("the stream set runs omni-stream-today and omni-stream-delegate only, not %s", name)
 		}
 		switch name {
+		case "omni-doc-nonote":
+			// The guard arm without the documents note's ask for a second check of the
+			// figures (v01): only that sentence of the prompt differs from omni-doc-guard.
+			hs = append(hs, bh.DocNative{Native: bh.Native{Commit: commit, SystemTools: true}, Arm: bh.ArmNoNote, Persona: "model"})
 		case "omni-native":
 			hs = append(hs, bh.Native{Commit: commit, SystemTools: set == bh.SetFixture})
 		case "opencode":

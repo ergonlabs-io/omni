@@ -1,0 +1,23 @@
+[metadata]
+difficulty = "hard"
+category = "spreadsheet"
+# Made-up suppliers and figures: safe to send to a hosted model.
+visibility = "public"
+split = "dev"
+source = "three-way match task written for eval-tasks-v3 (h02, ceiling: supply chain); made-up content"
+
+[agent]
+# 30-40 calls: run its campaign with --max-calls 60.
+timeout_sec = 1200.0
+
+[verifier]
+timeout_sec = 300.0
+
+[environment]
+cpus = 2
+memory_mb = 3072
+gpus = 0
+
+[drill]
+par = 30
+writes = ["po.xlsx", "match.json"]

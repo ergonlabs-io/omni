@@ -20,6 +20,9 @@ type DocArm struct {
 	Doc bool
 	// Guard says omni checks each Office file a turn changes and tells the model.
 	Guard bool
+	// NoCheckNote drops the documents note's ask to check the figures a second
+	// way, so a pair of runs can measure that one sentence.
+	NoCheckNote bool
 }
 
 // The arms, in the order a report lists them.
@@ -29,6 +32,9 @@ var (
 	ArmDoc    = DocArm{Name: "doc", Python: true, Doc: true}
 	ArmGuard  = DocArm{Name: "guard", Python: true, Doc: true, Guard: true}
 	DocArms   = []DocArm{ArmShell, ArmPython, ArmDoc, ArmGuard}
+	// ArmNoNote is the guard arm without the second-check sentence (v01). It is
+	// not one of the document eval's four.
+	ArmNoNote = DocArm{Name: "nonote", Python: true, Doc: true, Guard: true, NoCheckNote: true}
 )
 
 // Mode is OMNI_BENCH_DOCUMENTS for a daemon in this arm.
@@ -38,6 +44,8 @@ func (a DocArm) mode() string {
 		return "off"
 	case !a.Guard:
 		return "no-guard"
+	case a.NoCheckNote:
+		return "no-check-note"
 	}
 	return ""
 }
@@ -131,14 +139,10 @@ func (d DocNative) Start(ctx context.Context, s *Stage) error {
 	return err
 }
 
-// Run implements [Harness]: the task's prompt, its own follow-up if it has one,
+// Run implements [Harness]: the task's prompt, its own follow-ups if it has any,
 // then the same follow-up in every arm.
 func (d DocNative) Run(ctx context.Context, s *Stage) (AgentEnd, error) {
-	argv := []string{benchBin, "drive", "--model", s.Model}
-	if s.Task.FollowUp != "" {
-		argv = append(argv, "--follow-up", s.Task.FollowUp)
-	}
-	argv = append(argv, "--follow-up", FollowUp)
+	argv := driveArgv(s.Model, s.Task)
 	var out strings.Builder
 	exit, err := s.Engine.Exec(ctx, s.Container, ExecSpec{
 		Argv:   argv,
@@ -154,6 +158,19 @@ func (d DocNative) Run(ctx context.Context, s *Stage) (AgentEnd, error) {
 	}
 	end.Code = strings.TrimSpace(tail(out.String(), 200))
 	return end, nil
+}
+
+// driveArgv is the drive command for a task: its own follow-ups in order, then
+// the one every document task ends on.
+func driveArgv(model string, t *Task) []string {
+	argv := []string{benchBin, "drive", "--model", model}
+	if t.FollowUp != "" {
+		argv = append(argv, "--follow-up", t.FollowUp)
+	}
+	for _, f := range t.FollowUps {
+		argv = append(argv, "--follow-up", f)
+	}
+	return append(argv, "--follow-up", FollowUp)
 }
 
 // PrepareVerify implements [VerifyPreparer]: the libraries come back, and the

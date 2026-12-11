@@ -209,7 +209,7 @@ func TestInstructionsTheSandboxRefusesAreSkipped(t *testing.T) {
 // A session whose commands can reach omni doc is steered to it for Office files,
 // in the tail, where it costs the frozen prefix nothing.
 func TestEnvironmentSteersOfficeFilesToOmniDoc(t *testing.T) {
-	with, without := environment("/w", "2026-11-05", "", true), environment("/w", "2026-11-05", "", false)
+	with, without := environment("/w", "2026-11-05", "", true, false), environment("/w", "2026-11-05", "", false, false)
 	for _, want := range []string{"omni doc", "python-docx", "openpyxl", "python-pptx", "worked out a second way"} {
 		if !strings.Contains(with, want) {
 			t.Errorf("the environment doesn't say %q: %s", want, with)
@@ -220,9 +220,24 @@ func TestEnvironmentSteersOfficeFilesToOmniDoc(t *testing.T) {
 	}
 }
 
+// An eval that measures the second-check sentence drops it and keeps the rest of
+// the note word for word.
+func TestEnvironmentWithoutTheCheckNote(t *testing.T) {
+	with, without := environment("/w", "2026-11-05", "", true, false), environment("/w", "2026-11-05", "", true, true)
+	if strings.Contains(without, "second way") || !strings.Contains(without, documentsToolsNote) {
+		t.Errorf("no-check environment: %s", without)
+	}
+	if with != strings.Replace(without, documentsToolsNote, documentsNote, 1) {
+		t.Errorf("the two notes differ by more than the check sentence:\n%s\n%s", with, without)
+	}
+	if environment("/w", "2026-11-05", "", false, true) != environment("/w", "2026-11-05", "", false, false) {
+		t.Error("no-check changes a session with no documents")
+	}
+}
+
 // A session is told where its scratch folder is, and one with none isn't told of one.
 func TestEnvironmentNamesTheScratchFolder(t *testing.T) {
-	with, without := environment("/w", "2026-11-05", "/s/tmp", false), environment("/w", "2026-11-05", "", false)
+	with, without := environment("/w", "2026-11-05", "/s/tmp", false, false), environment("/w", "2026-11-05", "", false, false)
 	if !strings.Contains(with, "Scratch folder: /s/tmp (TMPDIR in bash)") || !strings.Contains(with, "not in the working directory or /tmp") {
 		t.Errorf("the environment doesn't name the scratch folder: %s", with)
 	}
