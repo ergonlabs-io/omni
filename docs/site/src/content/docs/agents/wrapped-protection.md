@@ -44,6 +44,7 @@ these ways:
 | Commands kept from omni's daemon and its keys | omni's sandbox keeps them out. | Only the agent's own sandbox does, where it holds: see the table [this table](../../configuration/permissions/#how-far-sessions-can-reach-omnis-own-files). |
 | A yes only you can give | A command can't reach the daemon to try. | A command that makes a terminal of its own can get a token and say yes to its own session's approvals: see [Answering](../../configuration/permissions/#answering). |
 | omni's browser pane and what the browser showed | A command can't reach the daemon to try. | A command the agent runs, or one still on the agent's terminal, is refused taking the browser over, typing into it, steering it and reading its captures. One that leaves the agent's process tree and its terminal isn't: it looks like the desktop app. |
+| Git config a command writes | What runs a program, and where git fetches and pushes, is put back after each command: see [Git settings under a git-write grant](../../configuration/permissions/#git-settings-under-a-git-write-grant). | Not checked. A command can add a remote, route your next push to it, or set a hook or alias your own git runs later, as far as the agent's sandbox lets it write `.git`. |
 | Network | Only through omni's proxy and its hosts. | Whatever the agent's sandbox allows. Claude Code's asks you before a new host; Codex's is on or off. omni's egress rules don't apply. |
 
 So treat the gate on a wrapped session as a check that catches the common ways in,

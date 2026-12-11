@@ -456,6 +456,42 @@ session, and nor does what a command with no network and nothing outside the pro
 prints. What taints a Claude Code or Codex session is narrower: see
 [What a wrapped session is and isn't protected by](../../agents/wrapped-protection/).
 
+### Git settings under a git-write grant
+
+A git-write grant lets a native session's commands, and its edit tool, write a
+repository's config: `git config`, `git init`, `git clone`, branches, worktrees and
+submodules. Config can also say what your own git runs later, outside any sandbox, and
+where it sends your work. So after each command omni puts back what the command did of
+that, and tells the session which settings went; edit refuses to write them.
+
+- **What runs a program or reads a file**, such as `core.hooksPath`, `core.sshCommand`,
+  a filter, or an alias starting with `!`. One that was there before stays.
+- **Where git fetches and pushes.** A command can't add a remote, change a remote's
+  `url`, `pushurl`, `fetch`, `push` or `mirror`, rename or remove one, or change which
+  remote a push or pull goes to (`branch.*.remote`, `branch.*.pushRemote`,
+  `remote.pushDefault`, `push.default`). Nor can it set `url.*.insteadOf`, a proxy, or
+  turn off certificate checks. In `config.worktree`, which git reads with `config`, none
+  of these can be set at all, in a worktree that was there or one the command made.
+- **An alias that sends your work somewhere**: one that pushes or fetches to a place it
+  names, sets a remote or an upstream, or passes `--upload-pack`, `--receive-pack` or
+  `-c`.
+
+`git remote add`, `git remote set-url` and `gh repo fork --remote` are yours to run;
+the session is told to ask you. What still works with nothing said: `git clone`, and
+the remotes and pushes in a repository the same command made; `git push -u origin`
+for a new branch; `git checkout -b`; deleting a branch; submodules added, initialised
+and updated; `git worktree add`; `git sparse-checkout`.
+
+Each command is judged against the config as it was just before it, so a change you
+make between commands is yours. A repository is known by its git directory itself,
+not by how a path spells it. A command that goes on in the background is checked
+every two seconds while it runs, and when it ends; a change you make to where git goes
+in that repository while it runs is put back too. A command still running when omni
+stops is checked when omni starts again. This holds for native sessions only: Claude
+Code and Codex run commands in their own sandbox, which omni doesn't check, as
+[What a wrapped session is and isn't protected by](../../agents/wrapped-protection/)
+says.
+
 ### Network for commands
 
 A native session's command that has network, from a network grant or an approved
