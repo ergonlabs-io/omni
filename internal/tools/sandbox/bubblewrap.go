@@ -85,6 +85,8 @@ func (b bubblewrap) wrap(s *Sandbox, p *plan, argv []string, dir string) ([]stri
 	p.cleanup = func() {
 		// Before the places go, which can't be what a command made.
 		p.swept, p.stuck = sweep(p.unplaced, p.repoRoots)
+		notes, stuck := sweepWay(p.unmadeWay, p.repoRoots)
+		p.swept, p.stuck = append(p.swept, notes...), append(p.stuck, stuck...)
 		for _, path := range held {
 			s.release(path)
 		}
@@ -487,10 +489,6 @@ func unplaced(p *plan, rw []string) []string {
 	for _, inc := range p.includes {
 		add(inc)
 	}
-	// What is made on the way to one, a link or a folder with one in, goes too.
-	for _, way := range p.unmadeWay {
-		add(way)
-	}
 	return paths
 }
 
@@ -518,6 +516,56 @@ func sweep(paths, folders []string) (notes, stuck []string) {
 	}
 	if len(removed) > 0 {
 		notes = append(notes, fmt.Sprintf("%s was removed and the command failed: git or a hook manager would obey it later, outside the sandbox, as the person. A command can't make it; only the person can, outside omni", strings.Join(removed, ", ")))
+	}
+	return notes, stuck
+}
+
+// way is the first name missing on the way to an include or the hooks, and the
+// names after it, as the system would take them.
+type way struct {
+	missing string
+	rest    []string
+}
+
+// sweepWay takes back, once a command has ended, what leads from the first
+// name missing on the way to an include or the hooks to the file itself: the
+// first link on the way, or the file at the end, and nothing else. What else is
+// there may be the person's, or the command's own work, made where it had every
+// right to. A folder is walked, never removed, and nothing is followed.
+func sweepWay(ways []way, folders []string) (notes, stuck []string) {
+	var removed []string
+	for _, w := range ways {
+		path, rest := w.missing, w.rest
+		for {
+			info, err := os.Lstat(path)
+			if err != nil {
+				break
+			}
+			isLink := info.Mode()&os.ModeSymlink != 0
+			if !isLink && (info.IsDir() || len(rest) > 0) {
+				// Go on down the names, as far as plain ones go.
+				for len(rest) > 0 && (rest[0] == "" || rest[0] == ".") {
+					rest = rest[1:]
+				}
+				if !info.IsDir() || len(rest) == 0 || rest[0] == ".." {
+					break
+				}
+				path, rest = filepath.Join(path, rest[0]), rest[1:]
+				continue
+			}
+			err = asOwner(path, folders, func(dir int, name string) error { return removeEntry(dir, name, path) })
+			switch {
+			case err == nil:
+				removed = append(removed, path)
+			case !errors.Is(err, os.ErrNotExist):
+				notes = append(notes, fmt.Sprintf("the command made %s, on the way to a file git reads as config, and removing it failed: %v. The person has been told", path, err))
+				stuck = append(stuck, fmt.Sprintf("A command made %s, which leads to a file git reads as config, and omni couldn't remove it: %v. Remove it yourself before running git in that folder", path, err))
+			}
+			break
+		}
+	}
+	if len(removed) > 0 {
+		notes = append(notes, fmt.Sprintf("%s was removed and the command failed: it led to a file git reads as config, which git would obey later, outside the sandbox, as the person. Nothing else there was touched", strings.Join(removed, ", ")))
 	}
 	return notes, stuck
 }

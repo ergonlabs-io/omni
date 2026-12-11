@@ -236,6 +236,21 @@ func removeMade(dir int, name, path string) error {
 	return removeTree(dir, name, path, 0)
 }
 
+// removeEntry removes the file or link name in dir, and never a directory.
+func removeEntry(dir int, name, path string) error {
+	var st unix.Stat_t
+	if err := unix.Fstatat(dir, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return &fs.PathError{Op: "remove", Path: path, Err: err}
+	}
+	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
+		return &fs.PathError{Op: "remove", Path: path, Err: unix.EISDIR}
+	}
+	if err := unix.Unlinkat(dir, name, 0); err != nil {
+		return &fs.PathError{Op: "remove", Path: path, Err: err}
+	}
+	return nil
+}
+
 // removeTree removes the directory name in dir and what is in it, making each
 // directory in it the owner's to change first. A link in it is removed, not
 // followed; one where a directory was a moment before is left alone and reported.

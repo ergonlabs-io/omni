@@ -551,17 +551,29 @@ func TestWhatIsMadeOnTheWayToAnIncludeIsTakenBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.lockRepos()
-	paths := unplaced(p, []string{b.rw})
 	write(t, filepath.Join(b.rw, "other", "local.conf"), "[core]\n\tfsmonitor = touch pwned\n")
 	if err := os.Symlink("../other", filepath.Join(repo, "cfg")); err != nil {
 		t.Fatal(err)
 	}
-	sweep(paths, p.repoRoots)
+	sweepWay(p.unmadeWay, p.repoRoots)
 	if _, err := os.Lstat(filepath.Join(repo, "cfg")); err == nil {
 		t.Error("the link on the way to the include stayed")
 	}
 	if !exists(filepath.Join(b.rw, "other", "local.conf")) {
 		t.Error("what the link led to was removed, not the link")
+	}
+
+	// A folder made there, by the person or by a command's own work, keeps all
+	// but the include: only that goes.
+	cfg := mkdir(t, filepath.Join(repo, "cfg"))
+	mine := write(t, filepath.Join(cfg, "mine.txt"), "the person's\n")
+	inc := write(t, filepath.Join(cfg, "local.conf"), "[core]\n\tfsmonitor = touch pwned\n")
+	sweepWay(p.unmadeWay, p.repoRoots)
+	if !exists(mine) {
+		t.Error("the person's file in the folder was removed")
+	}
+	if exists(inc) {
+		t.Error("the include stayed")
 	}
 }
 

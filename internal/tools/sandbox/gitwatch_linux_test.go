@@ -36,3 +36,15 @@ func TestAnIncludePlantedThroughALinkIsGone(t *testing.T) {
 		t.Error("the link on the way to the include stayed")
 	}
 }
+
+// A command that makes the folder on the way to a missing include for its own
+// work keeps that work, and doesn't fail for it.
+func TestAFolderOnTheWayToAnIncludeKeepsItsWork(t *testing.T) {
+	b, repo := includeBox(t, "../cfg/local.conf", false)
+	if out, code := b.sh(t, "mkdir repo/cfg && echo out > repo/cfg/out"); code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	if !exists(filepath.Join(repo, "cfg", "out")) {
+		t.Error("the command's own work was removed")
+	}
+}

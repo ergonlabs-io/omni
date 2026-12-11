@@ -336,7 +336,7 @@ func snapInclude(path string) configSnap {
 // linksTo lists the links on the way to path, the folders it is in: not path
 // itself, which a command can make a link, and which is then removed, not followed.
 func linksTo(path string) []string {
-	steps, _, _ := kernelWalk(filepath.Dir(path))
+	steps, _, _, _ := kernelWalk(filepath.Dir(path))
 	return slices.DeleteFunc(steps, func(step string) bool { return !isLink(step) })
 }
 

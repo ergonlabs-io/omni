@@ -568,8 +568,8 @@ func globalConfigs(home string) []string {
 // kernelWalk follows path a name at a time, the way the system does, links and ..
 // after them included, and returns each name it went through as it found it, where
 // it ends, and the first name that isn't there, after which nothing can be
-// followed: then end is "".
-func kernelWalk(path string) (steps []string, end, missing string) {
+// followed: then end is "", and rest are the names after it, still to be taken.
+func kernelWalk(path string) (steps []string, end, missing string, rest []string) {
 	dir, links := "/", 0
 	queue := strings.Split(path, string(filepath.Separator))
 	for len(queue) > 0 {
@@ -585,7 +585,7 @@ func kernelWalk(path string) (steps []string, end, missing string) {
 		next := filepath.Join(dir, part)
 		info, err := os.Lstat(next)
 		if err != nil {
-			return steps, "", next
+			return steps, "", next, queue
 		}
 		steps = append(steps, next)
 		if info.Mode()&os.ModeSymlink == 0 {
@@ -593,18 +593,18 @@ func kernelWalk(path string) (steps []string, end, missing string) {
 			continue
 		}
 		if links++; links > maxNameLinks {
-			return steps, "", next
+			return steps, "", next, nil
 		}
 		target, err := os.Readlink(next)
 		if err != nil {
-			return steps, "", next
+			return steps, "", next, nil
 		}
 		if filepath.IsAbs(target) {
 			dir = "/"
 		}
 		queue = slices.Concat(strings.Split(target, string(filepath.Separator)), queue)
 	}
-	return steps, dir, ""
+	return steps, dir, "", nil
 }
 
 // sameFile says a and b are the same path, as this system folds case.

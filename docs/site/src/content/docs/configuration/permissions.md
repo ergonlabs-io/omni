@@ -488,7 +488,8 @@ to it can't be made at all, and the same goes for a `core.hooksPath` that isn't 
 omni can't know what `GIT_CONFIG_GLOBAL`,
 `GIT_CONFIG_SYSTEM` or `XDG_CONFIG_HOME` say in your own shell, so it looks where git
 does by default. On Linux, nothing stands in for one that isn't there, so a command can
-make it. It is removed when the command ends. While a command runs in the background,
+make it. It is removed when the command ends, and so is a link on the way to it that a
+command made; a folder on the way stays, with everything in it but the include. While a command runs in the background,
 the settings in it that make git run something or go elsewhere are taken out within two
 seconds; while one runs in the foreground, they stay until it ends. A link to an include held in `.git` or the
 repository's folder holds that folder's list of names while a command runs, so git

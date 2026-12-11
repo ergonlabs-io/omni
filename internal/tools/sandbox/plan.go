@@ -71,8 +71,8 @@ type plan struct {
 	anchors   []string // must not be renamed or removed
 	unmade    []string // must not come to exist: they lead to a read-only path
 	// unmadeWay are the first names missing on the way to an include or the hooks:
-	// macOS denies them, as unmade; on Linux sweep takes back what is made there.
-	unmadeWay []string
+	// macOS denies them, as unmade; on Linux sweepWay takes back what is made there.
+	unmadeWay []way
 	repoRoots []string // folders to look for repositories in
 	gitDirs   []string // the .git of each repository found there
 	walkFull  bool     // the look for them got through every folder
@@ -335,7 +335,7 @@ func (p *plan) holdIncludes(includes []string) {
 // rules go by path and a rename brings what it moves whole. It returns where path
 // ends, or "" for nowhere yet.
 func (p *plan) holdPath(path string) string {
-	steps, end, missing := kernelWalk(path)
+	steps, end, missing, rest := kernelWalk(path)
 	for _, step := range steps {
 		if writable, _ := p.writable(filepath.Dir(step)); writable {
 			p.anchors = append(p.anchors, step)
@@ -344,7 +344,7 @@ func (p *plan) holdPath(path string) string {
 	if missing != "" {
 		if writable, _ := p.writable(filepath.Dir(missing)); writable {
 			p.unmade = appendBoth(p.unmade, missing)
-			p.unmadeWay = appendBoth(p.unmadeWay, missing)
+			p.unmadeWay = append(p.unmadeWay, way{missing, rest})
 		}
 	}
 	return end
