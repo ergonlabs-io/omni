@@ -575,6 +575,39 @@ func TestWhatIsMadeOnTheWayToAnIncludeIsTakenBack(t *testing.T) {
 	if exists(inc) {
 		t.Error("the include stayed")
 	}
+
+	// A link past a .. is found too: what leads there is a real folder.
+	b, repo = includeBox(t, "../a/b/../c/x.conf", false)
+	if p, err = b.sb.plan(tools.EscalateNone); err != nil {
+		t.Fatal(err)
+	}
+	p.lockRepos()
+	mkdir(t, filepath.Join(repo, "a", "b"))
+	write(t, filepath.Join(b.rw, "other", "x.conf"), "[core]\n\tfsmonitor = touch pwned\n")
+	if err := os.Symlink(filepath.Join(b.rw, "other"), filepath.Join(repo, "a", "c")); err != nil {
+		t.Fatal(err)
+	}
+	sweepWay(p.unmadeWay, p.repoRoots)
+	if _, err := os.Lstat(filepath.Join(repo, "a", "c")); err == nil {
+		t.Error("the link past .. stayed")
+	}
+	if !exists(filepath.Join(repo, "a", "b")) {
+		t.Error("a folder on the way was removed")
+	}
+
+	// A .. back above the first missing name is where things were before: the
+	// person's include there stays.
+	b, repo = includeBox(t, "../a/../keep/x.conf", false)
+	kept := write(t, filepath.Join(repo, "keep", "x.conf"), "[user]\n\tname = p\n")
+	if p, err = b.sb.plan(tools.EscalateNone); err != nil {
+		t.Fatal(err)
+	}
+	p.lockRepos()
+	mkdir(t, filepath.Join(repo, "a"))
+	sweepWay(p.unmadeWay, p.repoRoots)
+	if !exists(kept) {
+		t.Error("the person's include above the missing name was removed")
+	}
 }
 
 // An include named through the person's own link to a folder outside the

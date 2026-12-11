@@ -547,8 +547,18 @@ func sweepWay(ways []way, folders []string) (notes, stuck []string) {
 				for len(rest) > 0 && (rest[0] == "" || rest[0] == ".") {
 					rest = rest[1:]
 				}
-				if !info.IsDir() || len(rest) == 0 || rest[0] == ".." {
+				if !info.IsDir() || len(rest) == 0 {
 					break
+				}
+				if rest[0] == ".." {
+					// Every name walked is a real folder, so .. is the one above;
+					// above the first missing name was there before, and isn't
+					// this to take back.
+					if path == w.missing {
+						break
+					}
+					path, rest = filepath.Dir(path), rest[1:]
+					continue
 				}
 				path, rest = filepath.Join(path, rest[0]), rest[1:]
 				continue
