@@ -146,9 +146,41 @@ var (
 	claudeUserRiskyDirs  = []string{"jobs", "agent-memory", "agent-memory-local"}
 )
 
+// claudeFlag is every value the person gave a flag of Claude Code's: --flag=v, and the
+// tokens after a bare --flag, which for a variadic flag (--add-dir <directories...>) is
+// every one up to the next that starts with "-", as Claude Code's parser takes them.
+// A "--" ends its flags.
+func claudeFlag(args []string, flag string, variadic bool) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			break
+		}
+		if v, ok := strings.CutPrefix(a, flag+"="); ok {
+			out = append(out, v)
+			continue
+		}
+		if a != flag {
+			continue
+		}
+		for i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+			i++
+			out = append(out, args[i])
+			if !variadic {
+				break
+			}
+		}
+	}
+	return out
+}
+
 // claudeProjectDirs is every folder Claude Code takes as a project for this session:
-// where it runs, each session folder omni passes it with --add-dir, and each the person
-// passed with their own --add-dir. Claude Code loads each one's skills and settings.
+// where it runs, each session folder omni passes it with --add-dir, each the person
+// passed with their own --add-dir (one flag can name several), and the folder the
+// person's --project-config-root names, where Claude Code then reads the project's
+// settings, .mcp.json and .claude from. Claude Code loads each one's skills and
+// settings.
 func claudeProjectDirs(r Reach) []string {
 	var out []string
 	add := func(dir string) {
@@ -162,12 +194,11 @@ func claudeProjectDirs(r Reach) []string {
 			add(f.Path)
 		}
 	}
-	for i, a := range r.Args {
-		if v, ok := strings.CutPrefix(a, "--add-dir="); ok {
-			add(v)
-		} else if a == "--add-dir" && i+1 < len(r.Args) {
-			add(r.Args[i+1])
-		}
+	for _, v := range claudeFlag(r.Args, "--add-dir", true) {
+		add(v)
+	}
+	for _, v := range claudeFlag(r.Args, "--project-config-root", false) {
+		add(v)
 	}
 	return out
 }
@@ -561,14 +592,22 @@ func claudeSandboxHoles(r Reach) string {
 		deny = append(deny, bothPaths(d)...)
 	}
 	var holes []string
-	for i, a := range r.Args {
-		for _, flag := range []struct{ name, what string }{
-			{"--plugin-dir", "loads plugins, whose hooks and servers run outside it"},
-			{"--mcp-config", "adds MCP servers, which run outside it"},
-		} {
-			if a == flag.name && i+1 < len(r.Args) || strings.HasPrefix(a, flag.name+"=") {
-				holes = append(holes, "your "+flag.name+" "+flag.what)
-			}
+	for _, flag := range []struct{ name, what string }{
+		{"--plugin-dir", "loads plugins, whose hooks and servers run outside it"},
+		{"--plugin-dir-no-mcp", "loads plugins, whose hooks run outside it"},
+		{"--plugin-url", "loads plugins from an address, whose hooks and servers run outside it"},
+		{"--mcp-config", "adds MCP servers, which run outside it"},
+		{"--agents", "adds agents, whose hooks run outside it"},
+	} {
+		if len(claudeFlag(r.Args, flag.name, false)) > 0 {
+			holes = append(holes, "your "+flag.name+" "+flag.what)
+		}
+	}
+	// Claude Code reads a path in a sandbox or permission rule as a pattern, so in a
+	// path with a pattern's characters in it the rule may not match what omni meant.
+	for _, p := range slices.Concat(dirs, r.Deny, []string{claudeUserDir(r.Env)}) {
+		if strings.ContainsAny(p, "[?*") {
+			holes = append(holes, fmt.Sprintf("%s has [, ? or * in it, which Claude Code reads as a pattern, so omni's denies there may not hold", p))
 		}
 	}
 	projectMCP := false
@@ -739,16 +778,30 @@ func hookedDefinitions(r Reach) []string {
 	var out []string
 	for _, root := range roots {
 		paths, _ := filepath.Glob(filepath.Join(root, "skills", "*", "SKILL.md"))
+		capped := len(paths) > maxDefinitions
+		paths = paths[:min(len(paths), maxDefinitions)]
 		for _, sub := range []string{"agents", "commands"} {
 			_ = filepath.WalkDir(filepath.Join(root, sub), func(path string, d fs.DirEntry, err error) error {
-				if err != nil || len(paths) >= maxDefinitions {
-					return filepath.SkipDir
+				if err != nil {
+					if d != nil && d.IsDir() {
+						return filepath.SkipDir
+					}
+					return nil
 				}
-				if !d.IsDir() && strings.HasSuffix(path, ".md") {
-					paths = append(paths, path)
+				if d.IsDir() || !strings.HasSuffix(path, ".md") {
+					return nil
 				}
+				if len(paths) >= maxDefinitions {
+					capped = true
+					return filepath.SkipAll
+				}
+				paths = append(paths, path)
 				return nil
 			})
+		}
+		if capped {
+			// Report, don't pass: what wasn't read may have hooks.
+			out = append(out, fmt.Sprintf("%s has more than %d skills, agents and commands, and omni read only that many, so it can't say whether the rest have hooks", root, maxDefinitions))
 		}
 		for _, path := range paths {
 			data, err := readOwnFile(path, maxSettingsFile)

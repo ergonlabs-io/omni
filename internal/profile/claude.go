@@ -94,15 +94,15 @@ func claudeLimit(r Reach) (Limits, error) {
 		// Claude Code finds skills in .claude directories below where it runs as the
 		// session reaches them, and registers their hooks. On macOS its sandbox enforces
 		// the glob deny omni adds for them (claudeNestedDeny), but a tree made elsewhere
-		// and moved in with one rename lands all the same; on Linux it drops glob write
-		// denies altogether. So it is said, and closing it is the person's call.
-		guarded, gap := "file tools and commands", ""
+		// and moved or linked in with one call lands all the same; on Linux it drops glob
+		// write denies altogether. So it is said, and closing it is the person's call.
+		guarded, gap := "file tools and commands", "; its commands, git's among them, can't write files in such a .claude either, tracked ones included"
 		if !claudeNestedDeny {
 			guarded, gap = "file tools", "; Claude Code's sandbox here drops glob write denies, so nothing stops its commands"
 		}
 		l.Notes = append(l.Notes, "omni can't fully keep this agent from making a skill in a .claude directory deeper in a folder it may write "+
 			"(such as src/.claude/skills/x/SKILL.md), whose hooks Claude Code would run outside its sandbox. "+
-			"omni keeps Claude Code's "+guarded+" from any such .claude, but a folder made elsewhere and moved in whole still lands, "+
+			"omni keeps Claude Code's "+guarded+" from any such .claude, but a folder made elsewhere and moved in whole, or a link to one, still lands, "+
 			"and so does one made after launch beside the way down from a session folder above this one"+gap+". "+
 			"To close that, set disableAllHooks to true in your Claude Code settings, which turns off your own hooks too. "+
 			"omni also denies EnterWorktree, which would load a worktree's own settings and skills without asking: enter one yourself.")

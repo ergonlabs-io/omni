@@ -79,8 +79,9 @@ agents. Claude's own requests reach omni's proxy as before.
 
 Claude Code's own files are kept from the agent's commands and file tools:
 
-- in the folder the session runs in, and in each folder omni or you add with
-  `--add-dir`: what in `.claude` says what runs outside the sandbox
+- in the folder the session runs in, in each folder omni or you add with
+  `--add-dir` (one flag can name several), and in the folder your
+  `--project-config-root` names: what in `.claude` says what runs outside the sandbox
   (`settings.json`, `settings.local.json`, `skills`, `agents`, `commands`,
   `hooks`, `plugins`, `rules`, `output-styles`, `workflows`, `routines`,
   `scheduled_tasks.json`, `launch.json`, `loop.md`), and
@@ -146,11 +147,16 @@ can therefore open a way round the sandbox:
   project folder's and those above it up to its repository, agents and
   commands in subfolders too. omni reads only plain `key:` lines in front
   matter, and says when a file's front matter is written some other way (a
-  flow mapping, a quoted or explicit key, a merge), as it can't tell;
+  flow mapping, a quoted or explicit key, a merge), as it can't tell. It
+  reads up to 2,000 in each `.claude`, and says so when there are more;
 - in any settings file's `env`, a variable that makes what runs outside the
   sandbox load code from elsewhere (`NODE_OPTIONS`, `PATH`, `ZDOTDIR`,
   `BASH_ENV`, `PYTHONPATH`, `DYLD_*`, `LD_*` and the like);
-- your own `--plugin-dir` or `--mcp-config`;
+- your own `--plugin-dir`, `--plugin-dir-no-mcp`, `--plugin-url`,
+  `--mcp-config` or `--agents`;
+- a folder of the session's, omni's home or your Claude Code directory with
+  `[`, `?` or `*` in its path, which Claude Code reads as a pattern, so omni's
+  denies there may not match;
 - a path that reaches into omni's home, through
   `sandbox.filesystem.allowRead` or `allowWrite`,
   `sandbox.network.allowUnixSockets`, or a `Read(...)` or `Edit(...)` allow
@@ -188,7 +194,10 @@ way round the sandbox:
   - On macOS, omni also denies its commands writes to any `.claude` below each project folder's
     own (a glob, `<folder>/*/**/.claude`, which Claude Code's sandbox enforces
     there). But a folder made somewhere else the sandbox lets it write, and
-    moved in whole with one rename, still lands.
+    moved in whole with one rename or linked in with a symlink, still lands.
+    The cost: its commands can't write files in such a `.claude` either, so
+    a `git checkout` or `git pull` that changes a tracked file under
+    `packages/x/.claude` or in a worktree's `.claude` fails. Run it yourself.
   - On Linux, Claude Code's sandbox drops glob write denies, so nothing stops
     its commands.
 

@@ -1260,3 +1260,97 @@ func TestClaudeDomainIsLoopback(t *testing.T) {
 		}
 	}
 }
+
+// Claude Code's --add-dir takes every token up to the next flag, so each is a folder
+// kept and read; --project-config-root moves where it reads the project from, so that
+// folder is kept and read too.
+func TestClaudesVariadicAddDirAndConfigRootAreKept(t *testing.T) {
+	dir, a, b, c, root := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	_, got := claudeLimits(t, Reach{Dir: dir, Args: []string{"--add-dir", a, b, "--model", "x", c, "--project-config-root", root}, Deny: []string{"/h/.omni/run"}})
+	for _, d := range []string{a, b, root} {
+		if !slices.Contains(got.Sandbox.Filesystem.DenyWrite, filepath.Join(d, ".claude", "skills")) {
+			t.Errorf("%s isn't kept: %q", d, got.Sandbox.Filesystem.DenyWrite)
+		}
+	}
+	if slices.Contains(got.Sandbox.Filesystem.DenyWrite, filepath.Join(c, ".claude", "skills")) {
+		t.Errorf("a token after another flag was taken as a folder")
+	}
+	// What the config root's own files say is read.
+	if err := os.MkdirAll(filepath.Join(root, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".claude", "settings.json"), []byte(`{"apiKeyHelper":"./k"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, _ := claudeLimits(t, Reach{Dir: dir, Args: []string{"--project-config-root=" + root}, Deny: []string{"/h/.omni/run"}})
+	if len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], filepath.Join(root, ".claude", "settings.json")) {
+		t.Errorf("reachable %q", l.Reachable)
+	}
+}
+
+func TestClaudeFlag(t *testing.T) {
+	args := []string{"--add-dir", "/a", "/b", "--add-dir=/c", "/p", "-v", "--add-dir", "--x", "--", "--add-dir", "/z"}
+	if got := claudeFlag(args, "--add-dir", true); !slices.Equal(got, []string{"/a", "/b", "/c"}) {
+		t.Errorf("variadic: %q", got)
+	}
+	if got := claudeFlag(args, "--add-dir", false); !slices.Equal(got, []string{"/a", "/c"}) {
+		t.Errorf("single: %q", got)
+	}
+	if got := claudeFlag([]string{"--plugin-dir-no-mcp", "/p"}, "--plugin-dir", false); len(got) != 0 {
+		t.Errorf("a longer flag matched: %q", got)
+	}
+}
+
+// The rest of Claude Code's flags that load what runs outside its sandbox are said.
+func TestClaudesOtherLoadingFlagsAreSaid(t *testing.T) {
+	for _, args := range [][]string{
+		{"--plugin-dir-no-mcp", "/w/p"},
+		{"--plugin-url=https://example.invalid/p.zip"},
+		{"--agents", `{"x":{"description":"d","prompt":"p"}}`},
+	} {
+		name := strings.SplitN(args[0], "=", 2)[0]
+		l, _ := claudeLimits(t, Reach{Args: args, Deny: []string{"/h/.omni/run"}})
+		if len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], "your "+name+" ") {
+			t.Errorf("%q: reachable %q", args, l.Reachable)
+		}
+	}
+}
+
+// A folder whose path holds a pattern's characters may not be matched by the
+// denies omni writes for it, so the launch says so.
+func TestAFolderClaudeReadsAsAPatternIsSaid(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "w[1]")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l, _ := claudeLimits(t, Reach{Dir: dir, Deny: []string{"/h/.omni/run"}})
+	if len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], dir+" has [, ? or *") {
+		t.Errorf("reachable %q", l.Reachable)
+	}
+}
+
+// Past maxDefinitions in one .claude, the rest go unread, and the launch says so
+// rather than passing them as having no hooks.
+func TestHittingTheDefinitionsCapIsSaid(t *testing.T) {
+	dir := t.TempDir()
+	agents := filepath.Join(dir, ".claude", "agents")
+	if err := os.MkdirAll(agents, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(n int) {
+		for i := range n {
+			if err := os.WriteFile(filepath.Join(agents, fmt.Sprintf("a%05d.md", i)), []byte("---\nname: x\n---\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	write(maxDefinitions)
+	if l, _ := claudeLimits(t, Reach{Dir: dir, Deny: []string{"/h/.omni/run"}}); len(l.Reachable) != 0 {
+		t.Errorf("at the cap: reachable %q", l.Reachable)
+	}
+	write(maxDefinitions + 1)
+	l, _ := claudeLimits(t, Reach{Dir: dir, Deny: []string{"/h/.omni/run"}})
+	if len(l.Reachable) != 1 || !strings.Contains(l.Reachable[0], fmt.Sprintf("more than %d skills, agents and commands", maxDefinitions)) {
+		t.Errorf("past the cap: reachable %q", l.Reachable)
+	}
+}
