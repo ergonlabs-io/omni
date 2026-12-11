@@ -163,9 +163,11 @@ func (l *Launcher) OnRealModel() *Launcher {
 	return &view
 }
 
-// ErrBrowserOff is a browser a session isn't given, whatever any setting says: one in a
-// session with the bridge on, or one woken by a peer, where what a page says could
-// reach a session that has a shell or the owner's trust.
+// ErrBrowserOff is a browser a session isn't given, whatever any setting says. The
+// daemon's browserOff decides which: a session a peer's wake started, where what a
+// page says could reach what answers to a peer, and a wrapped session unless the
+// person launched it at a terminal with omni --browser (bridge on or not). This error
+// only carries that decision; it isn't the control itself.
 var ErrBrowserOff = errors.New("a browser isn't available to this session")
 
 type browserOffError string
