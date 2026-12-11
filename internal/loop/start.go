@@ -224,7 +224,7 @@ func (s *Session) refreshFrom(ctx context.Context, turn event.TurnID, o *opening
 	// A turn can't name these: one that is resumed refreshes twice.
 	suffix := strconv.FormatUint(o.last, 10)
 	date := s.cfg.Now().UTC().Format(time.DateOnly)
-	if err := s.block(turn, o.blocks[environmentItem], environmentItem, suffix, environment(s.workspace, date, s.cfg.Documents != nil)); err != nil {
+	if err := s.block(turn, o.blocks[environmentItem], environmentItem, suffix, environment(s.workspace, date, s.cfg.Scratch, s.cfg.Documents != nil)); err != nil {
 		return err
 	}
 

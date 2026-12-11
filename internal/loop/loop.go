@@ -234,6 +234,11 @@ type Config struct {
 	// OutputDir keeps the full output of commands too long for their result. It
 	// has to be somewhere the sandbox lets read reach.
 	OutputDir string
+	// Scratch is the folder the session's commands get as TMPDIR, which they can
+	// write and read and which reading doesn't taint. The model is told of it, so
+	// what it unpacks, renders or copies stays out of the person's folders and it
+	// doesn't ask to leave the sandbox to use /tmp. Empty means it isn't told.
+	Scratch string
 	// ImageRoot is the sessions directory, where the images tools show a model are
 	// kept. Empty means a session's tools show none.
 	ImageRoot string

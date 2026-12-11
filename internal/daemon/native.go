@@ -192,6 +192,21 @@ type Confinement interface {
 	Close() error
 }
 
+// scratchFor is the folder a session's commands get as TMPDIR, to tell the model of.
+// Commands run with no sandbox of omni's keep their own TMPDIR, so it is none there.
+func scratchFor(sb Confinement) string {
+	if sb == nil {
+		return ""
+	}
+	if e, ok := sb.(interface{ External() bool }); ok && e.External() {
+		return ""
+	}
+	if sb.Scratch() == "" {
+		return ""
+	}
+	return filepath.Join(sb.Scratch(), "tmp")
+}
+
 // tasksDir is where a session's background tasks keep their output, under its
 // directory in omni's home. That's on the sandbox's floor: a copy in reach of the
 // session's own tools would get round the redaction the output has been through.
@@ -527,6 +542,7 @@ func (n *Native) configWith(rc runConfig, s api.NativeSession, p provider.Provid
 		Capacity:        n.Capacity.Account(account, limit),
 		Requests:        requests,
 		OutputDir:       outputDir,
+		Scratch:         scratchFor(sb),
 		Secrets:         secrets,
 		ImageRoot:       n.Root,
 		Sandbox:         sb,

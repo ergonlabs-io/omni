@@ -209,14 +209,25 @@ func TestInstructionsTheSandboxRefusesAreSkipped(t *testing.T) {
 // A session whose commands can reach omni doc is steered to it for Office files,
 // in the tail, where it costs the frozen prefix nothing.
 func TestEnvironmentSteersOfficeFilesToOmniDoc(t *testing.T) {
-	with, without := environment("/w", "2026-11-05", true), environment("/w", "2026-11-05", false)
-	for _, want := range []string{"omni doc", "python-docx", "openpyxl", "python-pptx"} {
+	with, without := environment("/w", "2026-11-05", "", true), environment("/w", "2026-11-05", "", false)
+	for _, want := range []string{"omni doc", "python-docx", "openpyxl", "python-pptx", "worked out a second way"} {
 		if !strings.Contains(with, want) {
 			t.Errorf("the environment doesn't say %q: %s", want, with)
 		}
 	}
 	if strings.Contains(without, "omni doc") {
 		t.Errorf("a session with no documents is told of omni doc: %s", without)
+	}
+}
+
+// A session is told where its scratch folder is, and one with none isn't told of one.
+func TestEnvironmentNamesTheScratchFolder(t *testing.T) {
+	with, without := environment("/w", "2026-11-05", "/s/tmp", false), environment("/w", "2026-11-05", "", false)
+	if !strings.Contains(with, "Scratch folder: /s/tmp (TMPDIR in bash)") || !strings.Contains(with, "not in the working directory or /tmp") {
+		t.Errorf("the environment doesn't name the scratch folder: %s", with)
+	}
+	if strings.Contains(without, "Scratch") {
+		t.Errorf("a session with no scratch folder is told of one: %s", without)
 	}
 }
 

@@ -25,21 +25,34 @@ const noInstructions = "This project has no instruction files any more."
 // counts. Most projects that have both keep them the same.
 var instructionFiles = []string{"AGENTS.md", "CLAUDE.md"}
 
-func environment(workspace, date string, documents bool) string {
+func environment(workspace, date, scratch string, documents bool) string {
 	env := fmt.Sprintf("Date: %s\nWorking directory: %s\nPlatform: %s/%s", date, workspace, runtime.GOOS, runtime.GOARCH)
+	if scratch != "" {
+		env += "\n" + fmt.Sprintf(scratchNote, scratch)
+	}
 	if documents {
 		env += "\n" + documentsNote
 	}
 	return env
 }
 
+// scratchNote names the session's scratch folder. Testing caught models leaving what
+// they unpacked, rendered or copied in the person's folder, and asking to leave the
+// sandbox to write to /tmp, which it refuses: running outside it taints the session,
+// and a tainted session's next request for access stops it.
+const scratchNote = "Scratch folder: %s (TMPDIR in bash). Put temporary files there, such as unpacked or rendered documents and working copies, not in the working directory or /tmp."
+
 // documentsNote steers the model to `omni doc` for Office files. It sits in the
 // tail with the environment, so it costs the frozen prefix nothing, and it is
 // there only for a session whose commands can reach `omni doc`. Testing caught the
 // python libraries dropping comments, tables and protections, and leaving every
-// formula's cached value empty.
+// formula's cached value empty. It also asks for a second way to the figures: testing
+// caught a model leave a not-yet-due invoice out of an aging, call the workbook ready
+// and be wrong by its amount, which a total of the open invoices would have shown.
 const documentsNote = "Office files (.docx, .xlsx, .pptx): read, edit, render, diff and check them with `omni doc` in bash (see `omni doc --help`). " +
-	"Don't save them with python-docx, openpyxl or python-pptx: they drop comments, tables and protections and leave formula values empty."
+	"Don't save them with python-docx, openpyxl or python-pptx: they drop comments, tables and protections and leave formula values empty. " +
+	"Before saying a workbook or report is done, check the figures you produced against the source data, worked out a second way, " +
+	"such as a total against the sum of what it summarizes, and say what you checked."
 
 type instructions struct {
 	text      string
