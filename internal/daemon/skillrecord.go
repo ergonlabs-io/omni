@@ -76,7 +76,7 @@ func newRecordings(home, runDir string, models Models, drv driver.Bundle, rules 
 	if err := os.MkdirAll(filepath.Join(runDir, "skills"), 0o700); err != nil {
 		logf("a folder for recordings' browsers: %v", err)
 	}
-	host := skillrun.NewHost(skillrun.HostOptions{Enabled: models.RecordedSkills, Dir: filepath.Join(runDir, "skills"), Root: filepath.Join(home, shippedServers), Driver: drv, Fixtures: fixtures, Rules: rules})
+	host := skillrun.NewHost(skillrun.HostOptions{Enabled: models.RecordedSkills, Dir: filepath.Join(runDir, "skills"), Temp: PathsFor(home).Temp, Logf: logf, Root: filepath.Join(home, shippedServers), Driver: drv, Fixtures: fixtures, Rules: rules})
 	r := &Recordings{On: models.RecordedSkills, Store: store, Fixtures: fixtures, Keys: skillKeys(), Home: home, ModelFor: generatorModel(models),
 		Service: &skillrec.Service{Store: store, Host: host, Headed: true, Now: time.Now, Zone: time.Local}}
 	r.Service.Practice = r.startPractice

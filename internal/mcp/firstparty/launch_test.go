@@ -64,8 +64,8 @@ func orphan(args []string) {
 
 // rig is a fake omni home.
 type rig struct {
-	home, dir, root string
-	on              atomic.Pointer[[]string]
+	home, dir, temp, root string
+	on                    atomic.Pointer[[]string]
 }
 
 func newRig(t *testing.T) *rig {
@@ -79,8 +79,8 @@ func newRig(t *testing.T) *rig {
 	if home, err = filepath.EvalSymlinks(home); err != nil {
 		t.Fatal(err)
 	}
-	r := &rig{home: home, dir: filepath.Join(home, "run", "mcp"), root: filepath.Join(home, "servers")}
-	for _, dir := range []string{r.dir, r.root} {
+	r := &rig{home: home, dir: filepath.Join(home, "run", "mcp"), temp: filepath.Join(home, "t"), root: filepath.Join(home, "servers")}
+	for _, dir := range []string{r.dir, r.temp, r.root} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -91,7 +91,7 @@ func newRig(t *testing.T) *rig {
 
 func (r *rig) launcher(t *testing.T, defs ...firstparty.Definition) *firstparty.Launcher {
 	t.Helper()
-	l := firstparty.New(firstparty.Options{Dir: r.dir, Root: r.root, Catalog: defs, Enabled: func() []string { return *r.on.Load() }})
+	l := firstparty.New(firstparty.Options{Dir: r.dir, Temp: r.temp, Root: r.root, Catalog: defs, Enabled: func() []string { return *r.on.Load() }})
 	t.Cleanup(l.Close)
 	return l
 }
@@ -115,6 +115,9 @@ func (r *rig) empty(t *testing.T) {
 	}
 	if len(left) != 0 {
 		t.Errorf("left in %s: %v", r.dir, left)
+	}
+	if left, _ := os.ReadDir(r.temp); len(left) != 0 {
+		t.Errorf("left in %s: %v", r.temp, left)
 	}
 }
 
@@ -219,47 +222,76 @@ func TestASecretOrCredentialIsNotInWhatAServerInherits(t *testing.T) {
 	}
 }
 
-// A server's temporary files are its launch's: TMPDIR is a private directory in the
-// launch directory, not /tmp, and it goes when the launch does.
+// tmpdirOf is the TMPDIR a server was given, or "".
+func tmpdirOf(t *testing.T, p *firstparty.Process) string {
+	t.Helper()
+	var tmp []string
+	for _, v := range firstpartytest.Whoami(t, p).Env {
+		if value, ok := strings.CutPrefix(v, "TMPDIR="); ok {
+			tmp = append(tmp, value)
+		}
+	}
+	if len(tmp) > 1 {
+		t.Fatalf("TMPDIR %v", tmp)
+	}
+	if len(tmp) == 0 {
+		return ""
+	}
+	return tmp[0]
+}
+
+// A server's temporary files are its launch's: TMPDIR is a private directory under
+// the short folder the caller gave, not /tmp, and it goes when the launch does.
 func TestAServersTemporaryDirectoryIsItsLaunchs(t *testing.T) {
 	r := newRig(t)
 	t.Setenv("TMPDIR", "/tmp")
 	l := r.launcher(t, firstpartytest.Install(t, r.root, name))
 	p := r.launch(t, l)
-	got := firstpartytest.Whoami(t, p)
-	var tmp []string
-	for _, v := range got.Env {
-		if value, ok := strings.CutPrefix(v, "TMPDIR="); ok {
-			tmp = append(tmp, value)
-		}
+	tmp := tmpdirOf(t, p)
+	if tmp == "" || filepath.Dir(tmp) != r.temp {
+		t.Fatalf("TMPDIR %q, want one in %s", tmp, r.temp)
 	}
-	launch := filepath.Dir(p.Socket())
-	if len(tmp) != 1 || filepath.Dir(tmp[0]) != launch {
-		t.Fatalf("TMPDIR %v, want one in %s", tmp, launch)
-	}
-	info, err := os.Stat(tmp[0])
+	info, err := os.Stat(tmp)
 	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
-		t.Fatalf("%s: %v %v", tmp[0], info, err)
+		t.Fatalf("%s: %v %v", tmp, info, err)
 	}
 	p.Stop()
-	if _, err := os.Stat(tmp[0]); !os.IsNotExist(err) {
-		t.Errorf("%s outlived its launch: %v", tmp[0], err)
+	if _, err := os.Stat(tmp); !os.IsNotExist(err) {
+		t.Errorf("%s outlived its launch: %v", tmp, err)
 	}
 }
 
-// A launch directory too long for Chrome's profile lock socket under it gets no
-// TMPDIR of its own: the server keeps the system's, rather than a browser that can't
-// start.
-func TestALongLaunchDirectoryKeepsTheSystemsTemp(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), strings.Repeat("d", firstparty.MaxSocketPath))
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+// A temporary directory too long for Chrome's profile lock socket under it isn't
+// given: the server keeps the system's, rather than a browser that can't start, and
+// the launcher says so.
+func TestATooLongTempKeepsTheSystemsAndSaysSo(t *testing.T) {
+	r := newRig(t)
+	long := filepath.Join(r.home, strings.Repeat("d", firstparty.MaxSocketPath))
+	if err := os.Mkdir(long, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if tmp, err := firstparty.PrivateTemp(dir); err != nil || tmp != "" {
-		t.Fatalf("got %q, %v", tmp, err)
+	var said atomic.Int32
+	l := firstparty.New(firstparty.Options{Dir: r.dir, Temp: long, Root: r.root, Catalog: []firstparty.Definition{firstpartytest.Install(t, r.root, name)},
+		Enabled: func() []string { return *r.on.Load() }, Logf: func(string, ...any) { said.Add(1) }})
+	t.Cleanup(l.Close)
+	p := r.launch(t, l)
+	if tmp := tmpdirOf(t, p); tmp != "" {
+		t.Errorf("TMPDIR %q", tmp)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "t")); !os.IsNotExist(err) {
-		t.Error("made a directory it doesn't hand out")
+	if said.Load() != 1 {
+		t.Errorf("said %d times", said.Load())
+	}
+	if left, _ := os.ReadDir(long); len(left) != 0 {
+		t.Errorf("made a directory it doesn't hand out: %v", left)
+	}
+}
+
+// Chrome for Testing's lock socket under the omni home's default launch temp fits.
+func TestTheDefaultTempLeavesRoomForChromesSocket(t *testing.T) {
+	temp := "/Users/" + strings.Repeat("u", 12) + "/.omni/run/t/01234567"
+	socket := temp + "/." + driver.CfTBundleID + ".XXXXXX/SingletonSocket"
+	if len(socket) > firstparty.MaxSocketPath || len(temp)+firstparty.SocketRoom != len(socket) {
+		t.Errorf("%s is %d bytes; room %d", socket, len(socket), firstparty.SocketRoom)
 	}
 }
 

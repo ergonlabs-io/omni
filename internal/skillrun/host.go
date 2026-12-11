@@ -103,6 +103,10 @@ type HostOptions struct {
 	// Dir is a private directory for runs: each gets a folder with its launches, its
 	// browser's fresh profile and its journal, removed when it closes.
 	Dir string
+	// Temp and Logf are the launcher's (firstparty.Options): a short private folder
+	// for each launch's TMPDIR, and where a fallback is said. "" and nil are none.
+	Temp string
+	Logf func(format string, args ...any)
 	// Root and Driver are where shipped servers are kept and the browser driver bundle,
 	// as for the daemon's own launcher.
 	Root   string
@@ -206,7 +210,7 @@ func (h *Host) Start(ctx context.Context, r RunOptions) (*HostRun, error) {
 	}
 	def := firstparty.Practice()
 	launcher := firstparty.New(firstparty.Options{
-		Dir: launches, Root: h.o.Root, Catalog: []firstparty.Definition{def}, Driver: h.o.Driver,
+		Dir: launches, Temp: h.o.Temp, Logf: h.o.Logf, Root: h.o.Root, Catalog: []firstparty.Definition{def}, Driver: h.o.Driver,
 		Enabled: func() []string {
 			if h.o.Enabled == nil || !h.o.Enabled() {
 				return nil

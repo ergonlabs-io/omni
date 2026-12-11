@@ -106,6 +106,9 @@ type Paths struct {
 
 	Writers string // the launch processes' sockets, one per running session, 0700
 	Servers string // first-party MCP server launches, each in a directory of its own, 0700
+	// Temp holds each launch's TMPDIR, short so a browser's lock socket fits under it,
+	// 0700. Its own folder, as a launch's directory under Servers is too long.
+	Temp    string
 	Bridge  string // the socket wrapped agents reach the bridge on, 0600
 	Tickets string // each launch's way to the bridge, in a directory of its own, 0700
 
@@ -133,6 +136,7 @@ func PathsFor(home string) Paths {
 
 		Writers: filepath.Join(dir, "writers"),
 		Servers: filepath.Join(dir, "mcp"),
+		Temp:    filepath.Join(dir, "t"),
 		Bridge:  filepath.Join(dir, "bridge.sock"),
 		Tickets: filepath.Join(dir, "bridge"),
 
@@ -280,7 +284,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	}()
 	defer func() { <-settled }()
 	launchOpts := firstparty.Options{Dir: p.Servers, Root: filepath.Join(home, shippedServers), Catalog: firstparty.Catalog(), Enabled: models.FirstParty, Driver: browserDriver, DocumentEngine: documentEngine,
-		Prepare: prepareBrowser(home, models.BrowserHeaded)}
+		Prepare: prepareBrowser(home, models.BrowserHeaded), Temp: p.Temp, Logf: logger.Printf}
 	// Only a bench build (the omnibench tag) changes anything here: see benchbrowser_on.go.
 	if err := benchLauncher(&launchOpts, logger.Printf); err != nil {
 		return err
@@ -630,6 +634,16 @@ func prepareServers(p Paths) error {
 	for _, entry := range stale {
 		if err := os.RemoveAll(filepath.Join(p.Servers, entry.Name())); err != nil {
 			return err
+		}
+	}
+	// Launches' temporary directories go the same way, but one that won't go doesn't
+	// stop the daemon: each launch makes a new one of its own.
+	if err := prepareDir(p.Temp); err != nil {
+		return err
+	}
+	if stale, err := os.ReadDir(p.Temp); err == nil {
+		for _, entry := range stale {
+			_ = os.RemoveAll(filepath.Join(p.Temp, entry.Name()))
 		}
 	}
 	return nil

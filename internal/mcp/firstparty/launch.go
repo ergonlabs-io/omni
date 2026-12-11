@@ -43,9 +43,11 @@ const (
 	busyTries = 20
 	busyWait  = 25 * time.Millisecond
 	// socketRoom is what Chrome adds to its temporary directory for the socket its
-	// profile lock listens on (/.com.google.Chrome.XXXXXX/SingletonSocket), with room
-	// to spare.
-	socketRoom = 48
+	// profile lock listens on: /.<name>.XXXXXX/SingletonSocket. Linux Chrome makes it
+	// under TMPDIR. macOS Chrome was seen to use the per-user temporary directory
+	// whatever TMPDIR says, but the room is kept for the longest name omni drives
+	// there, Chrome for Testing's bundle ID, in case that changes.
+	socketRoom = len("/." + driver.CfTBundleID + ".XXXXXX/SingletonSocket")
 )
 
 // serverEnv is all of the daemon's environment a server gets. There are credentials
@@ -57,6 +59,12 @@ var serverEnv = []string{"PATH", "TZ", "LANG", "LC_ALL"}
 type Options struct {
 	// Dir is a private directory for launches, which the caller has made and cleared.
 	Dir string
+	// Temp is a private directory, made and cleared by the caller and kept short, that
+	// each launch's TMPDIR is made in (privateTemp). "" makes it in the launch's own
+	// directory.
+	Temp string
+	// Logf says what a launch falls back on. Nil says nothing.
+	Logf func(format string, args ...any)
 	// Root is the directory shipped servers are kept in.
 	Root string
 	// Catalog is what can be launched. The daemon passes Catalog().
@@ -340,15 +348,18 @@ func (l *Launcher) start(def Definition, dir, socket string) (_ *Process, err er
 	}
 	defer read.Close()
 
-	tmp, err := privateTemp(dir)
+	tmp, err := l.privateTemp(def, dir)
 	if err != nil {
 		write.Close()
 		return nil, err
 	}
-	p := &Process{name: def.Name, dir: dir, socket: socket, secret: secret, pipe: write, done: make(chan struct{}), release: l.forget, proxy: proxy}
+	p := &Process{name: def.Name, dir: dir, tmp: tmp, socket: socket, secret: secret, pipe: write, done: make(chan struct{}), release: l.forget, proxy: proxy}
 	p.cmd, err = startProgram(program, args, tmp, []*os.File{read, listener}, &p.stderr)
 	if err != nil {
 		write.Close()
+		if tmp != "" {
+			os.RemoveAll(tmp)
+		}
 		return nil, err
 	}
 	go p.wait()
@@ -427,15 +438,26 @@ func copyVerified(from, to, want string) error {
 	return out.Close()
 }
 
-// privateTemp makes the temporary directory a launch's server gets, inside its launch
-// directory, so what Node and the browser keep there (Playwright's artifacts, Chrome's
-// profile lock socket on Linux) is private to the launch, behind the sandbox's deny on
-// the omni home, and goes when the launch does, rather than in /tmp. It is "" when
-// the path would leave Chrome's socket too long to bind, and the server then has the
-// system's, as it would with no TMPDIR.
-func privateTemp(dir string) (string, error) {
+// privateTemp makes the temporary directory a launch's server gets: a folder of its own
+// under Options.Temp, or in its launch directory dir when there is none. So what Node
+// and the browser keep there (Playwright's artifacts, Chrome's profile lock socket) is
+// private to the launch, behind the sandbox's deny on the omni home, and goes when the
+// launch does, rather than in /tmp. It is "" when the path would leave Chrome's socket
+// too long to bind, and the server then has the system's, as it would with no TMPDIR;
+// that is logged.
+func (l *Launcher) privateTemp(def Definition, dir string) (string, error) {
 	tmp := filepath.Join(dir, "t")
+	if l.opts.Temp != "" {
+		id, err := random(4)
+		if err != nil {
+			return "", err
+		}
+		tmp = filepath.Join(l.opts.Temp, id)
+	}
 	if len(tmp)+socketRoom > maxSocketPath {
+		if l.opts.Logf != nil {
+			l.opts.Logf("%s: %s is too long a temporary directory for the browser's lock socket, so it uses the system's; set OMNI_HOME to a shorter path", def.Name, tmp)
+		}
 		return "", nil
 	}
 	if err := os.Mkdir(tmp, 0o700); err != nil {
@@ -519,6 +541,7 @@ func (l *Launcher) Close() {
 type Process struct {
 	name    string
 	dir     string
+	tmp     string // its TMPDIR, if it has its own
 	socket  string
 	secret  string
 	pipe    *os.File
@@ -615,6 +638,9 @@ func (p *Process) Stop() {
 			p.proxy.Close()
 		}
 		os.RemoveAll(p.dir)
+		if p.tmp != "" {
+			os.RemoveAll(p.tmp)
+		}
 		p.release(p)
 	})
 }

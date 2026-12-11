@@ -811,3 +811,29 @@ func TestRunMarksTheHomeAndRefusesANewerOne(t *testing.T) {
 		t.Errorf("the daemon wrote into a newer home: %v", entries)
 	}
 }
+
+// A launch's temporary directory that a dead daemon left goes at the next start, and
+// one that won't go doesn't stop the daemon starting.
+func TestALeftoverLaunchTempDoesntStopAStart(t *testing.T) {
+	home := testHome(t)
+	p := PathsFor(home)
+	gone, stuck := filepath.Join(p.Temp, "aaaa0000"), filepath.Join(p.Temp, "bbbb1111")
+	for _, d := range []string{filepath.Join(gone, "x"), filepath.Join(stuck, "x")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, "f"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(filepath.Join(stuck, "x"), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(filepath.Join(stuck, "x"), 0o700) })
+	if err := prepareServers(p); err != nil {
+		t.Fatalf("a stuck leftover stopped the start: %v", err)
+	}
+	if _, err := os.Stat(gone); !os.IsNotExist(err) {
+		t.Errorf("%s is still there: %v", gone, err)
+	}
+}
