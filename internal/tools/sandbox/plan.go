@@ -70,9 +70,6 @@ type plan struct {
 	gpu       bool     // Metal: the GPU's driver and the shader compiler
 	anchors   []string // must not be renamed or removed
 	unmade    []string // must not come to exist: they lead to a read-only path
-	// includeNames are the files config includes as git names them, .. and all:
-	// the system takes them after any link, where includes says they lead.
-	includeNames []string
 	repoRoots    []string // folders to look for repositories in
 	gitDirs      []string // the .git of each repository found there
 	walkFull     bool     // the look for them got through every folder
@@ -319,7 +316,6 @@ func (p *plan) includeToMake() bool {
 // holdIncludes locks the files config includes, as git names them and where the
 // system takes that, and holds the way there: see holdPath.
 func (p *plan) holdIncludes(includes []string) {
-	p.includeNames = append(p.includeNames, includes...)
 	for _, inc := range includes {
 		p.includes = appendBoth(p.includes, filepath.Clean(inc))
 		if end := p.holdPath(inc); end != "" {

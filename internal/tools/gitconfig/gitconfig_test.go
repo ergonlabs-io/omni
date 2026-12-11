@@ -503,3 +503,33 @@ func TestIncludesGoAsDeepAsGitDoes(t *testing.T) {
 		t.Errorf("~someoneelse/x is %q", got)
 	}
 }
+
+// An include reached through a link and .. names the next from where the system
+// found it, not from its name cleaned, as git does.
+func TestASecondIncludeIsFromWhereTheFirstWasFound(t *testing.T) {
+	root, home := t.TempDir(), t.TempDir()
+	git, deep := filepath.Join(root, "repo", ".git"), filepath.Join(root, "other", "deep")
+	for _, dir := range []string{git, deep} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(deep, filepath.Join(git, "lnk")); err != nil {
+		t.Fatal(err)
+	}
+	for path, text := range map[string]string{
+		filepath.Join(git, "config"):                "[include]\n\tpath = lnk/../shared.conf\n",
+		filepath.Join(root, "other", "shared.conf"): "[include]\n\tpath = second.conf\n",
+	} {
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := Includes(filepath.Join(git, "config"), home)
+	if want := git + "/lnk/../second.conf"; !slices.Contains(got, want) {
+		t.Errorf("got %q, want %s, which is other/second.conf", got, want)
+	}
+	if got := resolveInclude("~/lnk/../x", "", home); got != home+"/lnk/../x" {
+		t.Errorf("~/lnk/../x is %q", got)
+	}
+}

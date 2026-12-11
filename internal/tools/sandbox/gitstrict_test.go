@@ -440,9 +440,9 @@ func TestALinkedIncludeIsReadWhereItLeads(t *testing.T) {
 // command runs in the background, for where the locks can't stand in for it.
 func TestAMissingIncludeIsWatchedWithoutTheGrant(t *testing.T) {
 	b, repo := includeBox(t, "../made.conf", false)
-	was := gitTick
-	gitTick = 20 * time.Millisecond
-	t.Cleanup(func() { gitTick = was })
+	was, watched := gitTick, watchMissingIncludes
+	gitTick, watchMissingIncludes = 20*time.Millisecond, true
+	t.Cleanup(func() { gitTick, watchMissingIncludes = was, watched })
 	cmd, c := b.started(t, "sleep 60")
 	if cmd.Background == nil {
 		t.Fatal("no watch without the grant")
@@ -457,9 +457,29 @@ func TestAMissingIncludeIsWatchedWithoutTheGrant(t *testing.T) {
 	if strings.Contains(read(t, made), "fsmonitor") {
 		t.Error("the made include stayed while the command ran")
 	}
+	// What the person does meanwhile is theirs: only the include is watched.
+	gitIn(t, repo, "remote", "add", "mine", "https://example.com/mine.git")
 	c.Process.Kill()
 	c.Wait()
 	cmd.Cleanup()
+	if out, _ := personGit(t, b.home, repo, "remote"); !strings.Contains(out, "mine") {
+		t.Errorf("the person's remote was undone: %q, notice %q", out, cmd.Notice())
+	}
+}
+
+// Under the grant, the person's own include, which no command can write, is theirs
+// to change while one runs: it isn't put back.
+func TestThePersonsOwnIncludeIsTheirs(t *testing.T) {
+	b, _ := includeBox(t, "inc.conf", true)
+	own := write(t, filepath.Join(b.home, ".gitconfig-work"), "[user]\n\tname = p\n")
+	write(t, filepath.Join(b.home, ".gitconfig"), "[include]\n\tpath = ~/.gitconfig-work\n")
+	cmd, c := b.started(t, "sleep 1")
+	write(t, own, "[user]\n\tname = p\n[credential]\n\thelper = store\n")
+	c.Wait()
+	cmd.Cleanup()
+	if got := read(t, own); !strings.Contains(got, "helper") {
+		t.Errorf("the person's own include was put back: %q, notice %q", got, cmd.Notice())
+	}
 }
 
 // What the person's own config includes is held too: a work folder's config that

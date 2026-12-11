@@ -33,12 +33,13 @@ type configSnap struct {
 	Ino   uint64 `json:"ino,omitempty"`
 	Size  int64  `json:"size,omitempty"`
 	MTime int64  `json:"mtime,omitempty"`
+	CTime int64  `json:"ctime,omitempty"` // which, unlike mtime, a command can't set back
 }
 
 // sameFile says before and after are one file, not changed since: what is known of
 // one that can't be read.
 func (s configSnap) sameAs(after configSnap) bool {
-	return s.Exists && after.Exists && s.Ino != 0 && s.Dev == after.Dev && s.Ino == after.Ino && s.Size == after.Size && s.MTime == after.MTime
+	return s.Exists && after.Exists && s.Ino != 0 && s.Dev == after.Dev && s.Ino == after.Ino && s.Size == after.Size && s.MTime == after.MTime && s.CTime == after.CTime
 }
 
 // repoSnap is a git directory's config files as they were, by name.
@@ -80,10 +81,31 @@ func (p *plan) watchConfigs(omniHome string) *configWatch {
 	w := &configWatch{home: p.home, roots: slices.Clone(p.repoRoots), walkFull: p.walkFull, stop: make(chan struct{})}
 	w.repos = snapRepos(gitDirsOf(slices.Concat(p.gitDirs, p.gitKids)), nil)
 	w.includes = map[string]configSnap{}
-	// Where each leads now, and as git names it, which the system takes after any
-	// link: a link, as dotfiles have, is read where it leads, as git reads it.
-	for _, inc := range slices.Concat(p.includes, p.includeNames) {
-		w.includes[inc] = snapConfig(inc)
+	// Where each leads now: a link, as dotfiles have, is read where it leads, as
+	// git reads it. Only those a command could write: the person's own are theirs to
+	// change while it runs, and the locks hold the rest.
+	for _, inc := range p.includes {
+		if writable, _ := p.writable(filepath.Dir(inc)); writable {
+			w.includes[inc] = snapConfig(inc)
+		}
+	}
+	if omniHome != "" {
+		w.pending = filepath.Join(omniHome, pendingDir, randomName()+".json")
+		w.keep()
+	}
+	return w
+}
+
+// watchMissingIncludes watches, for a command without the grant, only the files
+// config includes that aren't there and that it could make: not the repositories,
+// whose config is locked, and not what it makes, whose config is the person's to
+// judge then.
+func (p *plan) watchMissingIncludes(omniHome string) *configWatch {
+	w := &configWatch{home: p.home, repos: map[gitDirID]*repoSnap{}, includes: map[string]configSnap{}, walkFull: true, stop: make(chan struct{})}
+	for _, inc := range p.includes {
+		if writable, _ := p.writable(filepath.Dir(inc)); writable && !exists(inc) {
+			w.includes[inc] = snapConfig(inc)
+		}
 	}
 	if omniHome != "" {
 		w.pending = filepath.Join(omniHome, pendingDir, randomName()+".json")
@@ -297,6 +319,7 @@ func snapConfig(path string) configSnap {
 	s.Exists = true
 	if st, ok := info.Sys().(*syscall.Stat_t); ok {
 		s.Dev, s.Ino = uint64(st.Dev), uint64(st.Ino) //nolint:unconvert // their types differ by platform
+		s.CTime = changed(st)
 	}
 	s.Size, s.MTime = info.Size(), info.ModTime().UnixNano()
 	if !info.Mode().IsRegular() {

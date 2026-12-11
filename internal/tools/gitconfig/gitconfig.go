@@ -597,12 +597,14 @@ func resolveInclude(value, file, home string) string {
 		if home == "" {
 			return ""
 		}
-		return filepath.Join(home, rest)
+		// As written, not cleaned: .. is the system's to take, after any link.
+		return strings.TrimSuffix(home, "/") + "/" + rest
 	}
 	if filepath.IsAbs(value) {
 		return value
 	}
-	return filepath.Dir(file) + string(filepath.Separator) + value
+	// The file's folder as git cuts it, at its last separator, not cleaned.
+	return file[:strings.LastIndex(file, "/")+1] + value
 }
 
 // currentUser is the name omni runs as.

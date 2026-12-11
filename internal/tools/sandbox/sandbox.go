@@ -410,11 +410,15 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 	// Config a git_write_grant opens can name what git runs later, as the person:
 	// what the command adds of that is undone when it ends. See package gitconfig.
 	var configs *configWatch
-	// Without the grant config is locked, but a file it includes that isn't there
-	// yet can be made where the locks can't stand in for it, as on Linux, and git
-	// outside would obey it until the command ends: so that is watched too.
-	if (p.gitWrite || p.includeToMake()) && !s.External() {
+	switch {
+	case s.External():
+	case p.gitWrite:
 		configs = p.watchConfigs(s.omniHome)
+	case watchMissingIncludes && p.includeToMake():
+		// Without the grant config is locked, but on Linux a file it includes that
+		// isn't there can be made, since nothing stands in for it, and git outside
+		// would obey it until the sweep: so only those are watched.
+		configs = p.watchMissingIncludes(s.omniHome)
 	}
 	argv, files, err := s.backend.wrap(s, p, cmd.Argv, cmd.Dir)
 	if err != nil {
@@ -502,6 +506,10 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 	}
 	return out, nil
 }
+
+// watchMissingIncludes is whether a missing include is watched without the grant:
+// on macOS a rule keeps it from being made.
+var watchMissingIncludes = runtime.GOOS == "linux"
 
 // includesFresh is how long CheckWrite keeps the files config includes that it
 // found in the folders before it looks again.
