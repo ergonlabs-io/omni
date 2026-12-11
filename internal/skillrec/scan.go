@@ -120,6 +120,28 @@ func sensitiveValue(v string) bool {
 	return secretShaped(t) || pii(t) || luhn(t) || shortCode.MatchString(strings.Join(strings.Fields(t), ""))
 }
 
+// plainWord is one word as prose writes it: letters, perhaps joined by a hyphen, an
+// apostrophe or a dot (O'Brien, Saint-Denis, St.).
+var plainWord = regexp.MustCompile(`^\p{L}[\p{L}\p{M}]*(?:['’.\-]\p{L}[\p{L}\p{M}]*)*\.?$`)
+
+// plainValue reports a typed value the trace may keep, as a capture and an HMAC: one
+// that is known not to be a password. The browser's detection of secret fields is
+// best-effort, and sensitiveValue finds only shaped values, so a value is kept only
+// when it is plainly something else: a date, a number or an amount, one plain word, or
+// text of two words or more. A single token that mixes letters with digits or symbols,
+// as a person's password does (hunter2, Tr0ub4dor&3), is withheld. A password of
+// plain words, such as one word or a passphrase, isn't told apart from text.
+func plainValue(v string) bool {
+	t := strings.TrimSpace(v)
+	if t == "" || sensitiveValue(t) {
+		return false
+	}
+	if len(strings.Fields(t)) >= 2 {
+		return true
+	}
+	return isoDate.MatchString(t) || usDate.MatchString(t) || valueLike.MatchString(t) || plainWord.MatchString(t)
+}
+
 // luhn reports a card number: 12 to 19 digits, spaces and dashes aside, that pass the
 // Luhn check.
 func luhn(s string) bool {

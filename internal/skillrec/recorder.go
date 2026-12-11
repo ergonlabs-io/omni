@@ -368,13 +368,17 @@ func (rec *Recorder) take(w wire) error {
 	case KindType:
 		if w.Secret || w.Value == nil {
 			e.Secret = w.Secret
+			// A secret field's keyframe would show what was typed into it.
+			rec.noFrame[w.Seq] = rec.noFrame[w.Seq] || w.Secret
 			break
 		}
-		// The browser's detection is best-effort, so the daemon looks too: a value that
-		// is shaped like a credential, personal data, a card number or a short code is
-		// kept as nothing, with no HMAC (a code's would be found by trying them all).
-		if sensitiveValue(*w.Value) {
+		// The browser's detection is best-effort, so the daemon decides too: a value is
+		// withheld unless it is known not to be a secret (plainValue). Withheld, it is
+		// kept as nothing: no capture, no HMAC (a code's would be found by trying them
+		// all) and no keyframe.
+		if !plainValue(*w.Value) {
 			e.ValueWithheld = true
+			rec.noFrame[w.Seq] = true
 			break
 		}
 		ref, err := r.capture(w.Seq, "lit", *w.Value)
@@ -392,9 +396,15 @@ func (rec *Recorder) take(w wire) error {
 			props = append(props, Proposal{Seq: w.Seq, Kind: "derivation", Tag: tag})
 		}
 	case KindSelect:
-		if w.Option != nil && !w.Secret && sensitiveValue(*w.Option) {
+		// An option is the page's own label, so only the shape scan applies to it. A
+		// secret <select> (a card's expiry month, say) keeps nothing, as a secret field.
+		if w.Secret {
+			e.Secret = true
+			rec.noFrame[w.Seq] = true
+		} else if w.Option != nil && sensitiveValue(*w.Option) {
 			e.ValueWithheld = true
-		} else if w.Option != nil && !w.Secret {
+			rec.noFrame[w.Seq] = true
+		} else if w.Option != nil {
 			ref, err := r.capture(w.Seq, "opt", *w.Option)
 			if err != nil {
 				return err

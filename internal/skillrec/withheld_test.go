@@ -1,0 +1,105 @@
+package skillrec
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// A typed value is withheld unless it is known not to be a secret: whatever the
+// browser said of the field, a secret, a card number, a code or a person's password
+// leaves no capture, no HMAC and no keyframe anywhere in the recording, and a secret
+// <select> is marked secret. Plain text, dates and numbers are still kept.
+func TestTypedValuesAreWithheldUnlessKnownSafe(t *testing.T) {
+	s := NewStore(t.TempDir())
+	pane := &fakePane{frames: map[int]map[string]any{}}
+	rec := begin(t, s, pane)
+	field := map[string]any{"role": "textbox", "name": "Field", "matches": 1}
+	hmac := strings.Repeat("a", 64)
+	withheld := []struct {
+		name   string
+		value  string
+		secret bool
+	}{
+		{"a field the browser called secret", "correct horse", true},
+		{"a card number", "4111 1111 1111 1111", false},
+		{"a six-digit code", "493817", false},
+		{"a person's password in a field the browser missed", "Tr0ub4dor&3", false},
+		{"a short mixed password", "hunter2", false},
+	}
+	seq := 0
+	for _, c := range withheld {
+		seq++
+		pane.push(step(seq, KindType, "/x", map[string]any{"class": "type", "target": field, "under": true, "secret": c.secret, "value": c.value, "value_hmac": hmac}))
+		pane.frames[seq] = frame(t, 20, 20, Rect{X: 2, Y: 2, W: 10, H: 10})
+	}
+	seq++
+	selectSeq := seq
+	pane.push(step(seq, KindSelect, "/x", map[string]any{"class": "type", "target": map[string]any{"role": "combobox", "name": "Expiry month", "matches": 1}, "under": true, "secret": true, "option": "07 - July"}))
+	pane.frames[seq] = frame(t, 20, 20, Rect{X: 2, Y: 2, W: 10, H: 10})
+	kept := []string{"hello there", "London", "O'Brien", "2026-11-14", "250", "pat-the-user"}
+	firstKept := seq + 1
+	for _, v := range kept {
+		seq++
+		pane.push(step(seq, KindType, "/x", map[string]any{"class": "type", "target": field, "under": true, "value": v, "value_hmac": hmac}))
+		pane.frames[seq] = frame(t, 20, 20, Rect{X: 2, Y: 2, W: 10, H: 10})
+	}
+	drain(t, rec)
+	tr, err := rec.Stop(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tr.Events) != seq {
+		t.Fatalf("%s", dump(t, tr))
+	}
+	for i, c := range withheld {
+		e := tr.Events[i]
+		if e.ValueRef != "" || e.ValueHMAC != "" || e.FrameRef != "" || (!e.Secret && !e.ValueWithheld) || e.Secret != c.secret {
+			t.Errorf("%s kept something: %+v", c.name, e)
+		}
+	}
+	if e := tr.Events[selectSeq-1]; !e.Secret || e.OptionRef != "" || e.FrameRef != "" {
+		t.Errorf("a secret <select>: %+v", e)
+	}
+	for i, v := range kept {
+		e := tr.Events[firstKept-1+i]
+		if e.ValueWithheld || e.Secret || e.ValueRef == "" || e.ValueHMAC != hmac || e.FrameRef == "" {
+			t.Errorf("plain %q wasn't kept: %+v", v, e)
+		}
+	}
+	fs, err := s.Frames("prj_a", rec.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fs) != len(kept) {
+		t.Errorf("frames: got %d, want only the %d plain steps'", len(fs), len(kept))
+	}
+	for path, data := range files(t, rec.r.dir) {
+		// The capture key is random hex, which can hold a short digit string by chance.
+		if filepath.Base(path) == "key" && filepath.Base(filepath.Dir(path)) == "captures" {
+			continue
+		}
+		for _, c := range withheld {
+			if strings.Contains(data, c.value) {
+				t.Errorf("%s holds %q", path, c.value)
+			}
+		}
+		if strings.Contains(data, "07 - July") {
+			t.Errorf("%s holds the secret option", path)
+		}
+	}
+}
+
+func TestPlainValue(t *testing.T) {
+	for v, want := range map[string]bool{
+		"hello there": true, "London": true, "Saint-Denis": true, "St.": true, "2026-11-14": true, "11/14/2026": true,
+		"250": true, "$1,200.50": true, "AAPL": true,
+		"": false, "  ": false, "hunter2": false, "Tr0ub4dor&3": false, "P@ssw0rd": false, "abc_def": false,
+		"493817": false, "4111 1111 1111 1111": false, "pat@example.com": false, "sk-abcdef0123456789abcdef0123456789": false,
+	} {
+		if got := plainValue(v); got != want {
+			t.Errorf("plainValue(%q) = %v, want %v", v, got, want)
+		}
+	}
+}
