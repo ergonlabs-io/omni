@@ -91,7 +91,10 @@ anything holding either, `~/.config`, `~/.local`, `~/.cache`, `~/Library` and om
 own home are refused: under any of those, every startup file and tool setting would be
 writable. A folder inside one of them is fine. The same refusal holds for a project's
 folders and for a folder granted to write while a session runs; any of them can still be
-given to read.
+given to read. These are matched however they are spelled: through a link, in another
+case on macOS, or through `/System/Volumes/Data`. omni started in one of them makes no
+project there. A project or session from before this rule keeps such a folder, read-only,
+and says so when it starts.
 
 ### What stays global
 
