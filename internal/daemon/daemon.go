@@ -631,13 +631,11 @@ func prepareServers(p Paths) error {
 	if err != nil {
 		return err
 	}
+	// One that won't go doesn't stop the daemon: each launch makes a directory of its
+	// own, under a new name. Launches' temporary directories go the same way.
 	for _, entry := range stale {
-		if err := os.RemoveAll(filepath.Join(p.Servers, entry.Name())); err != nil {
-			return err
-		}
+		_ = os.RemoveAll(filepath.Join(p.Servers, entry.Name()))
 	}
-	// Launches' temporary directories go the same way, but one that won't go doesn't
-	// stop the daemon: each launch makes a new one of its own.
 	if err := prepareDir(p.Temp); err != nil {
 		return err
 	}

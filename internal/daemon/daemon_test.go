@@ -812,13 +812,14 @@ func TestRunMarksTheHomeAndRefusesANewerOne(t *testing.T) {
 	}
 }
 
-// A launch's temporary directory that a dead daemon left goes at the next start, and
-// one that won't go doesn't stop the daemon starting.
+// A launch's directory or temporary directory that a dead daemon left goes at the next
+// start, and one that won't go doesn't stop the daemon starting.
 func TestALeftoverLaunchTempDoesntStopAStart(t *testing.T) {
 	home := testHome(t)
 	p := PathsFor(home)
 	gone, stuck := filepath.Join(p.Temp, "aaaa0000"), filepath.Join(p.Temp, "bbbb1111")
-	for _, d := range []string{filepath.Join(gone, "x"), filepath.Join(stuck, "x")} {
+	launch := filepath.Join(p.Servers, "cccc2222")
+	for _, d := range []string{filepath.Join(gone, "x"), filepath.Join(stuck, "x"), filepath.Join(launch, "x")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -826,10 +827,12 @@ func TestALeftoverLaunchTempDoesntStopAStart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Chmod(filepath.Join(stuck, "x"), 0o500); err != nil {
-		t.Fatal(err)
+	for _, d := range []string{filepath.Join(stuck, "x"), filepath.Join(launch, "x")} {
+		if err := os.Chmod(d, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(d, 0o700) })
 	}
-	t.Cleanup(func() { os.Chmod(filepath.Join(stuck, "x"), 0o700) })
 	if err := prepareServers(p); err != nil {
 		t.Fatalf("a stuck leftover stopped the start: %v", err)
 	}
