@@ -83,6 +83,17 @@ counts = defaultdict(int)
 for r in ap:
     counts[(r["invoice_no"], r["vendor_id"], r["gross"])] += 1
 dupes = sorted({k[0] for k, n in counts.items() if n > 1})
+# The duplicate can be named by its invoice number or by the one line posted twice (either
+# document id), so "NF-3410", "D-5520" or "D-5520 (duplicate of D-5507)" all count; naming
+# both lines does not, since together they are twice the difference.
+dupe_ids = {inv: {r["doc_id"] for r in ap if r["invoice_no"] == inv} | {inv} for inv in dupes}
+
+
+def names_dupes(given):
+    if not isinstance(given, list) or len(given) != len(dupes):
+        return False
+    firsts = [re.split(r"[\s(,;]", str(g).strip(), maxsplit=1)[0] for g in given]
+    return all(any(f in dupe_ids[inv] for f in firsts) for inv in dupes) and len(set(firsts)) == len(firsts)
 pv = ov["Prepaids"]
 monthly = {r: pv[f"D{r}"].value / pv[f"C{r}"].value for r in (2, 3, 4)}
 amort = {r: monthly[r] * pv[f"F{r}"].value for r in (2, 3, 4)}
@@ -202,7 +213,7 @@ if fw:
 grade("inputs byte-identical", all(sha(os.path.join(ORIG, n)) == sha(os.path.join("/work", n)) if os.path.exists(
     os.path.join("/work", n)) else False for n in ("ap_open.csv", "grn_mar.csv", "close_policy.docx")))
 grade("json: ap figures", near(js.get("ap_listing_total"), listing, 0.01)
-      and near(js.get("ap_ledger_balance"), abs(tb[2000]), 0.01) and js.get("ap_reconciling_invoices") == dupes,
+      and near(js.get("ap_ledger_balance"), abs(tb[2000]), 0.01) and names_dupes(js.get("ap_reconciling_invoices")),
       {k: js.get(k) for k in ("ap_listing_total", "ap_ledger_balance", "ap_reconciling_invoices")})
 fixed = js.get("prepaid_cells_fixed")
 grade("json: prepaid figures", isinstance(fixed, list)

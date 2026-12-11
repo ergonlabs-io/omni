@@ -157,9 +157,8 @@ the tasks above no longer show, since doc setups pass them nearly always:
   quotes the ledger's figure is not recorded.
 - `k01` price book restructure: three products inserted mid-sheet, one removed, a supplier repriced, in a workbook
   with names, a list validation, colour rules, comments, a filter and two charts that must all move with the rows.
-  Its checkpoints split values from structure. `omni doc edit` has no row insert or delete (its workbook edits are
-  `set`, `format`, `add-sheet` and `recalculate`), so a doc session can only move cells; the reference solution
-  uses LibreOffice's own row operations over UNO.
+  Its checkpoints split values from structure. The reference solution uses `omni doc edit`'s
+  `insert-rows` and `delete-rows`, which move all of these with the rows.
 - `g01` ledger review (`l01` in the design, renamed to stay clear of the browser set's `l01`): 6,000 lines (60 views of `omni doc read`), a Summary by cost centre and month, unbalanced and
   duplicate journals. Run it with `--max-calls 50`.
 - `m01` project burn: five messages from `follow_ups` in its `task.toml` (a rate change, its correction, a second

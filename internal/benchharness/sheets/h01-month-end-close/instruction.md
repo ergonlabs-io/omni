@@ -11,6 +11,6 @@ We are closing March for Harborfield Supply Co. Everything is in `/work`: the cl
  "prepaid_amortization_march": 0, "prepaid_remaining": 0, "prepaid_cells_fixed": ["..."]}
 ```
 
-`eur_rate_used` is `month_end` or `average`: the note does not say which, so choose one, use it throughout, and say so there. `prepaid_cells_fixed` lists the cells whose formulas you changed, such as `Prepaids!E2`. Amounts are positive numbers with two decimals.
+`eur_rate_used` is `month_end` or `average`: the note does not say which, so choose one, use it throughout, and say so there. `prepaid_amortization_march` is the amortization charged for March alone, not the amount amortized to date, and `prepaid_remaining` is the Remaining total. `prepaid_cells_fixed` lists the cells whose formulas you changed, such as `Prepaids!E2`. Amounts are positive numbers with two decimals.
 
 The viewer does not recalculate, so every formula must show its value. Save the workbook in place, change nothing else in it, and leave no other files in `/work`.
