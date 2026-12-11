@@ -453,6 +453,10 @@ func (l *Launcher) privateTemp(def Definition, dir string) (string, error) {
 			return "", err
 		}
 		tmp = filepath.Join(l.opts.Temp, id)
+		// The caller clears it at its start, but may not have made it yet.
+		if err := os.MkdirAll(l.opts.Temp, 0o700); err != nil {
+			return "", err
+		}
 	}
 	if len(tmp)+socketRoom > maxSocketPath {
 		if l.opts.Logf != nil {
