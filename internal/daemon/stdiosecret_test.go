@@ -39,6 +39,10 @@ func TestMain(m *testing.M) {
 		fakeServe(dir, os.Args[2:])
 		return
 	}
+	if dir := os.Getenv(helperRecorderEnv); dir != "" {
+		recordHelper(dir, os.Args[len(os.Args)-1])
+		return
+	}
 	if home := os.Getenv(killChildEnv); home != "" {
 		daemonChild(home, os.Getenv(killUpstreamEnv))
 		return

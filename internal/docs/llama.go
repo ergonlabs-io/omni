@@ -88,6 +88,9 @@ type llamaConfig struct {
 	Args []string
 	// Env is more environment, for a test's fake server.
 	Env []string
+	// Helpers is where the server's process is written down while it runs, so that
+	// a daemon that starts after this one died stops it. Nil writes it nowhere.
+	Helpers *tools.Helpers
 }
 
 // llamaRunner runs one model's server, shared by every session on the machine
@@ -347,6 +350,7 @@ func startLlama(cfg llamaConfig, release func()) (*llamaProc, error) {
 		return nil, fmt.Errorf("%s's server couldn't start", cfg.Model.Name)
 	}
 	p := &llamaProc{bin: cfg.Bin, sock: sock, pgid: c.Process.Pid, done: make(chan struct{}), stderr: tail, cleanup: all}
+	forget := cfg.Helpers.Record("OCR model's server", p.pgid)
 	p.client = &http.Client{Transport: &http.Transport{
 		Proxy: nil,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -370,6 +374,7 @@ func startLlama(cfg llamaConfig, release func()) (*llamaProc, error) {
 			case <-exited:
 				// Anything it left behind in its group goes with it.
 				procmem.Kill(p.pgid)
+				forget()
 				all()
 				close(p.done)
 				return

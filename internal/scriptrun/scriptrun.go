@@ -89,6 +89,9 @@ type Runner struct {
 	// Memory measures a process group, including compressed pages on macOS.
 	// Nil uses procmem.GroupMemory. Tests replace it.
 	Memory func(pgid int) (int64, error)
+	// Helpers is where the runner's process is written down while it runs, so that a
+	// daemon that starts after this one died stops it. Nil writes it nowhere.
+	Helpers *tools.Helpers
 }
 
 // NodeRunner runs scripts on node, which should be the pinned Node runtime, under
@@ -384,7 +387,7 @@ func (r *Runner) Run(ctx context.Context, job Job) (*Outcome, error) {
 		memory = memoryOf
 	}
 	out := &Outcome{}
-	stopped, err := run(ctx, confined, job, maxRSS, memory, out)
+	stopped, err := run(ctx, confined, job, maxRSS, memory, r.Helpers, out)
 	if err != nil {
 		return nil, err
 	}
@@ -468,7 +471,7 @@ func (c *clock) stop() {
 
 // run starts the runner, gives it the code, answers its steps, and kills it, and
 // everything it started, at the deadline or the memory cap.
-func run(ctx context.Context, confined tools.Command, job Job, maxRSS int64, memory func(int) (int64, error), out *Outcome) (stopReason, error) {
+func run(ctx context.Context, confined tools.Command, job Job, maxRSS int64, memory func(int) (int64, error), helpers *tools.Helpers, out *Outcome) (stopReason, error) {
 	cmd := exec.Command(confined.Argv[0], confined.Argv[1:]...)
 	cmd.Env, cmd.Dir, cmd.ExtraFiles = confined.Env, confined.Dir, confined.ExtraFiles
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -491,6 +494,7 @@ func run(ctx context.Context, confined tools.Command, job Job, maxRSS int64, mem
 		f.Close()
 	}
 	pgid := cmd.Process.Pid
+	forget := helpers.Record("script runner", pgid)
 	var once sync.Once
 	kill := func() {
 		once.Do(func() {
@@ -501,6 +505,7 @@ func run(ctx context.Context, confined tools.Command, job Job, maxRSS int64, mem
 	defer func() {
 		kill()
 		_ = cmd.Wait()
+		forget()
 	}()
 
 	api := job.API

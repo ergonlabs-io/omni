@@ -15,7 +15,7 @@ func TestScriptRunnerFollowsTheSetting(t *testing.T) {
 	stage := docs.NewStage(documentengine.Bundle{}, home)
 	t.Cleanup(func() { stage.Close() })
 	on := false
-	runner := scriptRunner(func() bool { return on }, stage, home)
+	runner := scriptRunner(func() bool { return on }, stage, home, nil)
 	if r, err := runner(); r != nil || err != nil {
 		t.Fatalf("off: %v, %v", r, err)
 	}
@@ -23,7 +23,7 @@ func TestScriptRunnerFollowsTheSetting(t *testing.T) {
 	if r, err := runner(); r != nil || err == nil || !strings.Contains(err.Error(), "isn't installed") {
 		t.Fatalf("on, with no Node to stage: %v, %v", r, err)
 	}
-	if r, err := scriptRunner(func() bool { return true }, nil, home)(); r != nil || err == nil {
+	if r, err := scriptRunner(func() bool { return true }, nil, home, nil)(); r != nil || err == nil {
 		t.Fatalf("on, with no stage: %v, %v", r, err)
 	}
 }

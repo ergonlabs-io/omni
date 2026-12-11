@@ -121,7 +121,15 @@ type Paths struct {
 	// are in the run directory, which sandboxes keep agents out of.
 	Spend    string
 	Breakers string
+	// Helpers holds a file for each script runner, document worker and OCR server
+	// the daemon has running, which the next daemon stops if this one dies
+	// (tools.Helpers).
+	Helpers string
 }
+
+// helperGrace is how long a helper process a stopped daemon left has to end on
+// SIGTERM before it is killed.
+const helperGrace = 2 * time.Second
 
 // PathsFor returns the daemon's paths under home.
 func PathsFor(home string) Paths {
@@ -144,6 +152,7 @@ func PathsFor(home string) Paths {
 
 		Spend:    filepath.Join(dir, "spend"),
 		Breakers: filepath.Join(dir, "breakers"),
+		Helpers:  filepath.Join(dir, "helpers"),
 	}
 }
 
@@ -305,9 +314,17 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	if err := scratch.RemoveStale(""); err != nil {
 		logger.Printf("removing the document copies a stopped daemon left: %v", err)
 	}
+	// The script runners, document workers and OCR server a stopped daemon left
+	// running are stopped: nothing else would. Each is checked to be the process
+	// that was started before it is signalled.
+	helperDir := PathsFor(home).Helpers
+	if err := tools.StopHelpersLeft(helperDir, helperGrace, logger.Printf); err != nil {
+		logger.Printf("stopping the helper processes a stopped daemon left: %v", err)
+	}
+	helpers := tools.NewHelpers(helperDir)
 	documentStage := docs.NewStage(documentEngine, home)
 	defer documentStage.Close()
-	documents := docs.New(docs.Options{Engine: documentEngine, OmniHome: home, Stage: documentStage})
+	documents := docs.New(docs.Options{Engine: documentEngine, OmniHome: home, Stage: documentStage, Helpers: helpers})
 	defer documents.Close()
 	projects.Browsers.launcher = shipped
 	// Recorded skills' recordings: any a stopped daemon left in the middle
@@ -373,17 +390,17 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	settings.Logf = logger.Printf
 	settings.Projects = projects.projects
 	native := &Native{
-		Root: root, OmniHome: home, DocumentEngine: documentEngine, DocumentStage: documentStage, Provider: models.Provider, DefaultModel: models.Default,
+		Root: root, OmniHome: home, DocumentEngine: documentEngine, DocumentStage: documentStage, Helpers: helpers, Provider: models.Provider, DefaultModel: models.Default,
 		Gone:     func(gateway string) error { return models.Gone(gateway, "") },
 		Capacity: capacity.New(capacity.Options{Shared: p.Capacity}), Account: models.Account, Settings: models.SettingsIn,
 		ProjectModel: models.DefaultIn, Budget: models.BudgetIn, Routes: routing.Path(home),
 		SandboxEnv: models.SandboxEnvIn, External: models.SandboxExternal, Retention: models.CheckpointRetention, MCPLimits: models.MCPLimitsIn, Secrets: models.Known,
-		MCPAuth: signIns, FirstParty: shipped, MCPScript: scriptRunner(models.MCPScript, documentStage, home), Documents: &DocumentGuard{Docs: documents}, DocumentsMode: os.Getenv("OMNI_BENCH_DOCUMENTS"),
+		MCPAuth: signIns, FirstParty: shipped, MCPScript: scriptRunner(models.MCPScript, documentStage, home, helpers), Documents: &DocumentGuard{Docs: documents}, DocumentsMode: os.Getenv("OMNI_BENCH_DOCUMENTS"),
 		Policy: rules.For, Sending: models.Sending, OCR: func() (docs.LocalOCR, string) {
 			if !models.LocalOCR() {
 				return nil, ""
 			}
-			return docs.DetectOCR(docs.OCRProbe{OmniHome: home, GPU: models.LocalOCRGPU(), Reserve: documentStage.ReserveMemory})
+			return docs.DetectOCR(docs.OCRProbe{OmniHome: home, GPU: models.LocalOCRGPU(), Reserve: documentStage.ReserveMemory, Helpers: helpers})
 		},
 		Tesseract: func() []string { return docs.FindTesseract(nil) },
 		snapshot:  func() runConfig { return models.Snapshot().runConfig() },

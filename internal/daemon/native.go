@@ -55,6 +55,9 @@ type Native struct {
 	// DocumentStage is the daemon's one staged copy of the engine, shared by every
 	// session's `omni doc`. Nil gives each session a copy of its own.
 	DocumentStage *docs.Stage
+	// Helpers is where the document workers sessions start are written down while
+	// they run, so that the next daemon stops any this one leaves. Nil is nowhere.
+	Helpers *tools.Helpers
 	// Provider picks the model API for a session, and says what it reaches: a hosted
 	// model, and whether config lifted the hold on real credentials to allow it, which
 	// the session has to log.
@@ -311,6 +314,7 @@ func (n *Native) documents(s api.NativeSession, sb Confinement) *docs.Service {
 	client := docs.New(docs.Options{
 		Engine:    n.DocumentEngine,
 		Stage:     n.DocumentStage,
+		Helpers:   n.Helpers,
 		OmniHome:  n.OmniHome,
 		Passwords: n.passwordsOf(s.Meta.ID),
 		OCR:       n.tesseract(),

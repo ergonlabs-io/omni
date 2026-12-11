@@ -74,6 +74,10 @@ type Options struct {
 	// is none, and PDFs aren't compared with how they are drawn.
 	OCR []string
 
+	// Helpers is where each worker's process is written down while it runs, so
+	// that a daemon that starts after this one died stops it. Nil writes it nowhere.
+	Helpers *tools.Helpers
+
 	// Stage is the staged engine to use, shared with the other clients given it,
 	// and closed by whoever made it. Nil is a copy of this client's own, made on
 	// the first call that needs it and removed by Close.
@@ -365,8 +369,16 @@ func (c *Client) exec(ctx context.Context, cmd tools.Command, body []byte, lim l
 		return nil, 0, errorf(Unavailable, "The document worker couldn't start.")
 	}
 	pgid := p.Process.Pid
+	forget := c.opts.Helpers.Record("document worker", pgid)
 	done := make(chan error, 1)
-	go func() { done <- p.Wait() }()
+	go func() {
+		err := p.Wait()
+		// Anything the worker left behind in its group goes with it, before its
+		// record does.
+		procmem.Kill(pgid)
+		forget()
+		done <- err
+	}()
 	kill := func() {
 		procmem.Kill(pgid)
 		<-done
@@ -380,8 +392,6 @@ func (c *Client) exec(ctx context.Context, cmd tools.Command, body []byte, lim l
 	for {
 		select {
 		case err := <-done:
-			// Anything the worker left behind in its group goes with it.
-			procmem.Kill(pgid)
 			var r reply
 			if line := lastLine(stdout.Bytes()); len(line) == 0 || json.Unmarshal(line, &r) != nil {
 				if err != nil {

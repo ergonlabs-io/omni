@@ -266,3 +266,31 @@ func errorsAs(err error, target **Refused) bool {
 	}
 	return ok
 }
+
+// The runner is written down while it runs, so that a daemon that starts after this
+// one died finds it, and the record goes once the runner has.
+func TestTheRunnerIsWrittenDownWhileItRuns(t *testing.T) {
+	r := fake(t, "steps")
+	r.Helpers = tools.NewHelpers(filepath.Join(t.TempDir(), "helpers"))
+	var during []int
+	if _, err := r.Run(t.Context(), job(func(Step) Reply {
+		refs, err := r.Helpers.Recorded()
+		if err != nil {
+			t.Error(err)
+		}
+		for _, ref := range refs {
+			if syscall.Kill(ref.PGID, 0) == nil {
+				during = append(during, ref.PGID)
+			}
+		}
+		return Reply{Text: "ok"}
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if len(during) == 0 {
+		t.Fatal("the running runner wasn't written down")
+	}
+	if refs, err := r.Helpers.Recorded(); err != nil || len(refs) != 0 {
+		t.Fatalf("after the run: %v, %v", refs, err)
+	}
+}

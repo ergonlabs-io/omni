@@ -361,6 +361,9 @@ type OCRProbe struct {
 	Idle time.Duration
 	// Args and Env are more for the server, for a test's fake.
 	Args, Env []string
+	// Helpers is where the server's process is written down while it runs (see
+	// tools.Helpers). Nil writes it nowhere.
+	Helpers *tools.Helpers
 }
 
 // ServerName is the program DetectOCR looks for: llama.cpp's server, which a
@@ -433,7 +436,7 @@ func (p OCRProbe) runner() (*llamaRunner, string) {
 	if err != nil {
 		return nil, err.Error()
 	}
-	return runnerFor(llamaConfig{Bin: bin, ModelDir: dir, Model: TeleOCR, Home: p.Home, OmniHome: p.OmniHome, MaxMemory: p.MaxMemory, GPU: p.GPU, Reserve: p.Reserve, Idle: p.Idle, Args: p.Args, Env: p.Env}), ""
+	return runnerFor(llamaConfig{Bin: bin, ModelDir: dir, Model: TeleOCR, Home: p.Home, OmniHome: p.OmniHome, MaxMemory: p.MaxMemory, GPU: p.GPU, Reserve: p.Reserve, Idle: p.Idle, Args: p.Args, Env: p.Env, Helpers: p.Helpers}), ""
 }
 
 // ProbeOCR loads TeleOCR in its server, as reading a page would, and says

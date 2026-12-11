@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -241,6 +242,58 @@ func TestAKilledDaemonsBackgroundCommandIsStoppedByTheNextOne(t *testing.T) {
 	}
 	if got := len(backend.Requests()); got != 2 {
 		t.Fatalf("%d model requests after the restart", got)
+	}
+}
+
+// helperRecorderEnv turns this test binary into an omni that writes down the helper
+// process whose pid is its last argument in the folder this names, and then exits,
+// as a daemon that dies leaves the record behind.
+const helperRecorderEnv = "OMNI_TEST_RECORD_HELPER"
+
+func recordHelper(dir, pid string) {
+	n, err := strconv.Atoi(pid)
+	if err != nil {
+		os.Exit(2)
+	}
+	tools.NewHelpers(dir).Record("document worker", n)
+	os.Exit(0)
+}
+
+// A document worker, script runner or OCR server a dead daemon left running is
+// stopped by the next daemon as it starts: no session's log holds them.
+func TestTheNextDaemonStopsTheHelpersADeadOneLeft(t *testing.T) {
+	home := tempHome(t)
+	helper := exec.Command("sleep", "300")
+	helper.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := helper.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan struct{})
+	go func() {
+		helper.Wait()
+		close(exited)
+	}()
+	t.Cleanup(func() {
+		helper.Process.Kill()
+		<-exited
+	})
+	recorder := exec.Command(os.Args[0], "-test.run=^$", strconv.Itoa(helper.Process.Pid))
+	recorder.Env = append(os.Environ(), helperRecorderEnv+"="+PathsFor(home).Helpers)
+	if out, err := recorder.CombinedOutput(); err != nil {
+		t.Fatalf("recording the helper: %v %s", err, out)
+	}
+	if refs, err := tools.NewHelpers(PathsFor(home).Helpers).Recorded(); err != nil || len(refs) != 1 {
+		t.Fatalf("records: %v %v", refs, err)
+	}
+
+	_, _, logs := startDaemonChild(t, home, "http://127.0.0.1:1")
+	select {
+	case <-exited:
+	case <-time.After(nativeTimeout):
+		t.Fatalf("the helper a dead daemon left is still running: %s", logs.String())
+	}
+	if refs, err := tools.NewHelpers(PathsFor(home).Helpers).Recorded(); err != nil || len(refs) != 0 {
+		t.Fatalf("records after the start: %v %v", refs, err)
 	}
 }
 
