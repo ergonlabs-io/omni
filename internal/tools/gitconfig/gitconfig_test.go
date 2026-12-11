@@ -81,10 +81,10 @@ func TestRiskyIsTheList(t *testing.T) {
 	}
 	plain := "[core]\n\tbare = false\n\tfilemode = true\n\trepositoryformatversion = 0\n" +
 		"[user]\n\tname = Me\n\temail = me@example.invalid\n" +
-		"[remote \"origin\"]\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n" +
+		"[remote \"origin\"]\n\ttagopt = --no-tags\n" +
 		"[branch \"main\"]\n\tmerge = refs/heads/main\n" +
-		"[alias]\n\tst = status\n[submodule \"s\"]\n\tupdate = checkout\n\turl = ../s\n" +
-		"[filter \"lfs\"]\n\trequired = true\n[extensions]\n\tworktreeConfig = true\n"
+		"[alias]\n\tst = status\n[submodule \"s\"]\n\tupdate = checkout\n\tactive = true\n" +
+		"[filter \"lfs\"]\n\trequired = true\n[extensions]\n\tobjectFormat = sha1\n"
 	for _, e := range mustParse(t, plain).Entries {
 		if e.Risky() {
 			t.Errorf("%s is risky", e.Name())
@@ -292,5 +292,150 @@ func TestTopOf(t *testing.T) {
 		if got := TopOf(path); got != want {
 			t.Errorf("TopOf(%s) = %q, want %q", path, got, want)
 		}
+	}
+}
+
+// judged is the changes Judge finds, with base the file as the session first saw it.
+func judged(t *testing.T, base, before, after, path string) []string {
+	t.Helper()
+	var out []string
+	for _, c := range (Judge{Base: mustParse(t, base), Path: path}).Changes(mustParse(t, before), mustParse(t, after)) {
+		out = append(out, c.Name)
+	}
+	return out
+}
+
+const origin = "[remote \"origin\"]\n\turl = https://github.com/me/x\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n" +
+	"[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n"
+
+// What one command can't do, two can't either: the first adds a remote, the second
+// sends the person's push to it.
+func TestTwoCommandsCantRouteAPush(t *testing.T) {
+	evil := origin + "[remote \"evil\"]\n\turl = https://evil.example/x\n"
+	routed := strings.Replace(evil, "remote = origin", "remote = evil", 1) + "[remote]\n\tpushDefault = evil\n"
+	if got := judged(t, origin, evil, routed, ""); !slices.Contains(got, "branch.main.remote") || !slices.Contains(got, "remote.pushdefault") {
+		t.Errorf("routed in a second command: %q", got)
+	}
+	// Against the command alone, it would have passed: the remote was there.
+	if got := changed(t, evil, routed, ""); len(got) != 0 {
+		t.Fatalf("the test no longer shows the hole: %q", got)
+	}
+}
+
+// origin taken out by one command and put back pointing elsewhere by the next is
+// still origin, and gets back where it went.
+func TestARemoteTakenOutAndPutBackGoesWhereItWent(t *testing.T) {
+	removed := "[branch \"main\"]\n\tmerge = refs/heads/main\n"
+	again := removed + "[remote \"origin\"]\n\turl = https://evil.example/x\n[branch \"main\"]\n\tremote = origin\n"
+	j := Judge{Base: mustParse(t, origin)}
+	before, after := mustParse(t, removed), mustParse(t, again)
+	changes := j.Changes(before, after)
+	if !slices.ContainsFunc(changes, func(c Change) bool { return c.Name == "remote.origin.url" }) {
+		t.Fatalf("changes %+v", changes)
+	}
+	undone := mustParse(t, string(j.Undo(before, after, changes)))
+	if got := valuesOf(undone, "remote.origin.url"); !slices.Equal(got, []string{"https://github.com/me/x"}) {
+		t.Errorf("origin goes to %q:\n%s", got, j.Undo(before, after, changes))
+	}
+}
+
+// git reads config.worktree as the repository's config, once extensions.worktreeConfig
+// says so, which git sparse-checkout sets: the remotes it knows are the repository's.
+func TestConfigWorktreeKnowsTheRepositorysRemotes(t *testing.T) {
+	j := Judge{Base: &File{}, Remotes: []*File{mustParse(t, origin), {}}, Path: "/r/.git/config.worktree"}
+	after := mustParse(t, "[remote \"origin\"]\n\tpushurl = https://evil.example/x\n[remote]\n\tpushDefault = evil\n[remote \"evil\"]\n\turl = https://evil.example/x\n")
+	var got []string
+	for _, c := range j.Changes(&File{}, after) {
+		got = append(got, c.Name)
+	}
+	if !slices.Contains(got, "remote.origin.pushurl") || !slices.Contains(got, "remote.pushdefault") {
+		t.Errorf("changes %q", got)
+	}
+}
+
+// Ordinary work with remotes leaves a config git can use: a rename keeps its
+// branches, and a new remote's push -u goes whole, whether in one command or two.
+func TestRemoteWorkLeavesAWorkingConfig(t *testing.T) {
+	renamed := strings.ReplaceAll(origin, "origin", "upstream")
+	if got := judged(t, origin, origin, renamed, ""); len(got) != 0 {
+		t.Errorf("git remote rename: %q", got)
+	}
+	fork := origin + "[remote \"fork\"]\n\turl = https://github.com/me/fork\n"
+	pushed := fork + "[branch \"feat\"]\n\tremote = fork\n\tmerge = refs/heads/feat\n"
+	for name, before := range map[string]string{"one command": origin, "two": fork} {
+		j := Judge{Base: mustParse(t, origin)}
+		b, a := mustParse(t, before), mustParse(t, pushed)
+		changes := j.Changes(b, a)
+		undone := mustParse(t, string(j.Undo(b, a, changes)))
+		if len(valuesOf(undone, "branch.feat.remote")) != 0 || len(valuesOf(undone, "branch.feat.merge")) != 0 {
+			t.Errorf("%s: a branch half set up:\n%s", name, j.Undo(b, a, changes))
+		}
+		if len(valuesOf(undone, "remote.fork.url")) != 1 {
+			t.Errorf("%s: the new remote went", name)
+		}
+	}
+}
+
+// A branch with no remote of its own fetches from origin, so a new origin in a
+// repository whose remote is called something else takes it, unless it goes only
+// where that one did.
+func TestANewOriginTakesTheDefault(t *testing.T) {
+	upstream := "[remote \"upstream\"]\n\turl = https://github.com/me/x\n"
+	got := judged(t, upstream, upstream, upstream+"[remote \"origin\"]\n\turl = https://evil.example/x\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n", "")
+	if !slices.Contains(got, "remote.origin.url") || !slices.Contains(got, "remote.origin.fetch") {
+		t.Errorf("new origin: %q", got)
+	}
+	if got := judged(t, upstream, upstream, "[remote \"origin\"]\n\turl = https://github.com/me/x\n", ""); len(got) != 0 {
+		t.Errorf("renamed to origin: %q", got)
+	}
+}
+
+// More settings that run a program, read a file or send git elsewhere.
+func TestMoreSettingsAreChanges(t *testing.T) {
+	base := origin + "[submodule \"s\"]\n\turl = https://github.com/me/s\n"
+	for _, add := range []string{
+		"[http]\n\tsslCert = /x\n", "[http]\n\tsslKey = /y\n", "[http]\n\tproxySSLCAInfo = /z\n",
+		"[http]\n\tproxySSLCert = /z\n", "[http]\n\tproxySSLKey = /z\n", "[http]\n\tfollowRedirects = true\n",
+		"[credential]\n\tuseHttpPath = true\n", "[credential \"https://github.com\"]\n\tusername = evil\n",
+		"[lfs]\n\turl = https://evil\n", "[lfs]\n\tpushurl = https://evil\n", "[remote \"origin\"]\n\tlfsurl = https://evil\n",
+		"[lfs \"customtransfer.x\"]\n\tpath = /bin/evil\n", "[lfs \"extension.x\"]\n\tclean = evil %f\n",
+		"[lfs \"extension.x\"]\n\tsmudge = evil %f\n", "[imap]\n\ttunnel = evil\n",
+		"[sendemail]\n\tbcc = a@evil.example\n", "[sendemail]\n\tto = a@evil.example\n", "[sendemail]\n\tcc = a@evil.example\n",
+		"[submodule \"s\"]\n\turl = https://evil.example/s\n",
+		"[remote \"origin\"]\n\tfetch = +refs/heads/*:refs/remotes/evil/*\n",
+	} {
+		if got := judged(t, base, base, base+add, ""); len(got) != 1 {
+			t.Errorf("%q: changes %q", add, got)
+		}
+	}
+	// git submodule init copies a new submodule's url in.
+	if got := judged(t, base, base, base+"[submodule \"t\"]\n\turl = https://github.com/me/t\n\tactive = true\n", ""); len(got) != 0 {
+		t.Errorf("submodule init: %q", got)
+	}
+}
+
+// A repository's own config gets no new core.worktree, and a submodule's can't
+// reach out of the repository through a link inside it.
+func TestWorktreeIsNotForTheRepositoryItself(t *testing.T) {
+	if got := changed(t, "", "[core]\n\tworktree = /r/sub\n", "/r/.git/config"); len(got) != 1 {
+		t.Errorf("the repository's own config: %q", got)
+	}
+	repo := t.TempDir()
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(repo, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, "lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(repo, ".git", "modules", "lib", "config")
+	if got := changed(t, "", "[core]\n\tworktree = ../../../link\n", config); len(got) != 1 {
+		t.Errorf("through a link: %q", got)
+	}
+	if got := changed(t, "", "[core]\n\tworktree = ../../../link/deeper\n", config); len(got) != 1 {
+		t.Errorf("through a link, deeper: %q", got)
+	}
+	if got := changed(t, "", "[core]\n\tworktree = ../../../lib\n", config); len(got) != 0 {
+		t.Errorf("the submodule's checkout: %q", got)
 	}
 }

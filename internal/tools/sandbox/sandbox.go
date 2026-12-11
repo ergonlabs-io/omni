@@ -210,6 +210,10 @@ type Options struct {
 	// Egress. Nil means a command can have network only by escalating in full, and
 	// one that would have it otherwise doesn't run.
 	Egress *Egress
+	// GitBaselines are the git config files as the session's tree first saw them,
+	// which commands and edits under a git_write_grant are judged against. Every
+	// session of a tree has the same ones. Nil keeps this sandbox's own, in memory.
+	GitBaselines *GitBaselines
 }
 
 // Sandbox confines one session's tools.
@@ -224,6 +228,7 @@ type Sandbox struct {
 	ownedDir  bool
 	readRoots []string // beyond the system, which readableSystem covers
 	gitConfig string
+	baselines *GitBaselines
 	env       config.SandboxEnv
 	buses     []string // see sessionbus.Reach.Paths
 
@@ -331,6 +336,10 @@ func build(opts Options, b backend) (*Sandbox, error) {
 		env:          opts.Env,
 		buses:        sessionbus.Find(os.Getenv, os.Getuid()).Paths,
 		placeholders: places,
+		baselines:    opts.GitBaselines,
+	}
+	if s.baselines == nil {
+		s.baselines = NewGitBaselines("")
 	}
 	if opts.Bare {
 		for _, p := range opts.ReadPaths {
@@ -406,7 +415,7 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 	// what the command adds of that is undone when it ends. See package gitconfig.
 	var configs *configWatch
 	if p.gitWrite && !s.External() {
-		configs = p.watchConfigs()
+		configs = p.watchConfigs(s.baselines)
 	}
 	argv, files, err := s.backend.wrap(s, p, cmd.Argv, cmd.Dir)
 	if err != nil {

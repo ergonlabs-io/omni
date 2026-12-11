@@ -298,7 +298,7 @@ func TestUndoConfigInAReadOnlyGitDir(t *testing.T) {
 		os.Remove(f.Name())
 		t.Skip("a read-only folder doesn't stop writing here, as for root, so this test proves nothing")
 	}
-	note, alert := undoConfig(before, []string{root})
+	note, alert := undoConfig(before, true, []string{root}, NewGitBaselines(""))
 	if alert != "" || !strings.Contains(note, "undone") {
 		t.Errorf("note %q, alert %q", note, alert)
 	}

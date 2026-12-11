@@ -29,17 +29,23 @@ type configSnap struct {
 // config: the config files of the repositories found before it, as they were, and
 // the read-write folders, to look in again for repositories it made.
 type configWatch struct {
-	roots    []string
-	snaps    map[string]configSnap
-	walkFull bool // the look before the command got through every folder
+	roots     []string
+	snaps     map[string]configSnap
+	walkFull  bool // the look before the command got through every folder
+	baselines *GitBaselines
 }
 
 // watchConfigs reads, before a command, the config files a git_write_grant opens:
 // those of every repository found, and of their worktrees and submodules.
-func (p *plan) watchConfigs() *configWatch {
-	w := &configWatch{roots: slices.Clone(p.repoRoots), snaps: map[string]configSnap{}, walkFull: p.walkFull}
+// A file the session's tree hasn't seen is kept as it is now: see GitBaselines.
+func (p *plan) watchConfigs(baselines *GitBaselines) *configWatch {
+	w := &configWatch{roots: slices.Clone(p.repoRoots), snaps: map[string]configSnap{}, walkFull: p.walkFull, baselines: baselines}
 	for _, path := range configFiles(p.gitDirs, p.gitKids) {
-		w.snaps[path] = snapConfig(path)
+		snap := snapConfig(path)
+		w.snaps[path] = snap
+		if snap.known {
+			baselines.note(path, snap.data, snap.exists)
+		}
 	}
 	return w
 }
@@ -119,11 +125,11 @@ func (w *configWatch) undo() (notes, stuck []string) {
 	}
 	slices.Sort(paths)
 	for _, path := range slices.Compact(paths) {
-		before, ok := w.snaps[path]
-		if !ok {
+		before, seen := w.snaps[path]
+		if !seen {
 			before = configSnap{path: path, known: true, mode: 0o644}
 		}
-		note, alert := undoConfig(before, w.roots)
+		note, alert := undoConfig(before, seen, w.roots, w.baselines)
 		if note != "" {
 			notes = append(notes, note)
 		}
@@ -140,7 +146,17 @@ func (w *configWatch) undo() (notes, stuck []string) {
 
 // undoConfig puts back what a command changed in one config file, and says so.
 // alert is for the person, when it couldn't, or couldn't check.
-func undoConfig(before configSnap, folders []string) (note, alert string) {
+//
+// A file seen before the command is judged against the file as the session's tree
+// first saw it. One that wasn't, such as a repository the command made, is judged
+// against nothing, and kept as the command leaves it once this is done, so that a
+// clone's own remotes are what the next command is judged by: see GitBaselines.
+func undoConfig(before configSnap, seen bool, folders []string, baselines *GitBaselines) (note, alert string) {
+	defer func() {
+		if now := snapConfig(before.path); now.known {
+			baselines.note(before.path, now.data, now.exists)
+		}
+	}()
 	after := snapConfig(before.path)
 	if after.known && before.known && after.exists == before.exists && bytes.Equal(after.data, before.data) {
 		return "", ""
@@ -159,11 +175,15 @@ func undoConfig(before configSnap, folders []string) (note, alert string) {
 	if after.known {
 		now, err := gitconfig.Parse(after.data)
 		if err == nil && was != nil {
-			changes := gitconfig.Changes(was, now, before.path)
+			judge := gitconfig.Judge{Path: before.path}
+			if seen {
+				judge = baselines.judge(before.path, before.data, before.exists)
+			}
+			changes := judge.Changes(was, now)
 			if len(changes) == 0 {
 				return "", ""
 			}
-			data := gitconfig.Undo(was, now, changes)
+			data := judge.Undo(was, now, changes)
 			if err := asOwner(before.path, folders, func(dir int, name string) error { return replaceAt(dir, name, data, after.mode) }); err != nil {
 				return fmt.Sprintf("%s in %s makes git run a program, read a file or fetch and push somewhere else, outside the sandbox, and putting it back failed: %v. The person has been told", names(changes), before.path, err),
 					fmt.Sprintf("A command set %s in %s, which makes git run a program, read a file or fetch and push somewhere else, and omni couldn't put it back: %v. Remove it with git config --unset before running git there", names(changes), before.path, err)

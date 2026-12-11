@@ -42,17 +42,21 @@ const (
 	// redirects sends git somewhere other than where the person's settings say, or
 	// lets it go there unchecked: any new one counts.
 	redirects
-	// destination is where one remote fetches and pushes. It counts only for a
-	// remote the file had before: git remote add, or a clone, makes a new one.
+	// destination is where one remote, or submodule, fetches and pushes. It counts
+	// only for one the repository had when the session first saw it: git remote
+	// add, a clone or git submodule init makes a new one. A remote taken out and
+	// put back is still that remote, and gets back where it went.
 	destination
 	// route picks the remote a plain git push or pull goes to. It counts when it
-	// names a remote other than one the file had before, so that a remote added now
-	// can't take the person's next push. A file with no remotes before has none to
-	// take: a clone or git init makes its own.
+	// names a remote the repository didn't have when the session first saw it, so
+	// that a remote added since, in this command or any before, can't take the
+	// person's next push. A remote that goes only where one of those went, as after
+	// git remote rename, is as good as it. A repository with no remotes then has none
+	// to take: a clone or git init makes its own.
 	route
 	// worktree is core.worktree, where git checks files out. It counts unless it is
-	// inside the working tree of the repository the config belongs to, which is
-	// where git submodule puts it.
+	// in a submodule's config and inside the working tree of the repository that
+	// holds the submodule, which is where git submodule puts it, links followed.
 	worktree
 )
 
@@ -111,6 +115,10 @@ var rules = []rule{
 	{section: "submodule", sub: "*", key: "update", leading: true},
 	{section: "init", key: "templatedir"},
 	{section: "instaweb", key: "httpd"},
+	{section: "imap", key: "tunnel"},
+	{section: "lfs", sub: "*", key: "path"}, // lfs.customtransfer.<name>.path
+	{section: "lfs", sub: "*", key: "clean"},
+	{section: "lfs", sub: "*", key: "smudge"},
 
 	{section: "url", sub: "*", key: "insteadof", kind: redirects},
 	{section: "url", sub: "*", key: "pushinsteadof", kind: redirects},
@@ -123,11 +131,29 @@ var rules = []rule{
 	{section: "http", sub: "?", key: "cookiefile", kind: redirects},
 	{section: "http", sub: "?", key: "savecookies", kind: redirects},
 	{section: "http", sub: "?", key: "curloptresolve", kind: redirects},
+	{section: "http", sub: "?", key: "sslcert", kind: redirects},
+	{section: "http", sub: "?", key: "sslkey", kind: redirects},
+	{section: "http", sub: "?", key: "proxysslcert", kind: redirects},
+	{section: "http", sub: "?", key: "proxysslkey", kind: redirects},
+	{section: "http", sub: "?", key: "proxysslcainfo", kind: redirects},
+	{section: "http", sub: "?", key: "followredirects", kind: redirects},
+	{section: "credential", sub: "?", key: "usehttppath", kind: redirects},
+	{section: "credential", sub: "?", key: "username", kind: redirects},
+	{section: "lfs", key: "url", kind: redirects},
+	{section: "lfs", key: "pushurl", kind: redirects},
+	{section: "remote", sub: "*", key: "lfsurl", kind: redirects},
+	{section: "remote", sub: "*", key: "lfspushurl", kind: redirects},
+	{section: "sendemail", sub: "?", key: "to", kind: redirects},
+	{section: "sendemail", sub: "?", key: "cc", kind: redirects},
+	{section: "sendemail", sub: "?", key: "bcc", kind: redirects},
 
 	{section: "remote", sub: "*", key: "url", kind: destination},
 	{section: "remote", sub: "*", key: "pushurl", kind: destination},
 	{section: "remote", sub: "*", key: "push", kind: destination},
 	{section: "remote", sub: "*", key: "mirror", kind: destination},
+	{section: "remote", sub: "*", key: "fetch", kind: destination},
+	// git submodule init copies a new one in from .gitmodules, which is fine.
+	{section: "submodule", sub: "*", key: "url", kind: destination},
 
 	{section: "remote", key: "pushdefault", kind: route},
 	{section: "branch", sub: "*", key: "pushremote", kind: route},
@@ -423,92 +449,250 @@ type Change struct {
 // were in before, by name, in the order after has them. A setting that was taken
 // out, or some of whose values were, isn't one: git runs nothing more for that.
 // path is where the file is, which says where core.worktree may point: "" lets it
-// point nowhere new.
+// point nowhere new. Where git fetches and pushes is judged against before alone:
+// Judge has a lasting baseline.
 func Changes(before, after *File, path string) []Change {
+	return Judge{Path: path}.Changes(before, after)
+}
+
+// Judge judges a config file's changes against the file as the session first saw
+// it, for where git fetches and pushes, so that two commands can't do what one
+// can't: one adding a remote, the next sending the person's pushes to it. What runs
+// a program is judged against before alone, so a setting the person made since is
+// theirs.
+type Judge struct {
+	// Base is the file as the session first saw it, nil for before.
+	Base *File
+	// Remotes are the files that say which remotes and submodules the repository
+	// had when the session first saw it, Base among them: a config.worktree's own,
+	// and its repository's config, which git reads with it. Nil is Base alone.
+	Remotes []*File
+	// Path is where the file is, for core.worktree.
+	Path string
+}
+
+// view is before with where git goes as Base has it: what is judged against, and
+// what Undo puts back.
+func (j Judge) view(before *File) *File {
+	if j.Base == nil {
+		return before
+	}
+	v := &File{}
+	for _, e := range before.Entries {
+		if r, ok := e.rule(); !ok || !r.lasting() {
+			v.Entries = append(v.Entries, e)
+		}
+	}
+	for _, e := range j.Base.Entries {
+		if r, ok := e.rule(); ok && r.lasting() {
+			v.Entries = append(v.Entries, e)
+		}
+	}
+	return v
+}
+
+func (r rule) lasting() bool { return r.kind == destination || r.kind == route }
+
+// Changes is Changes, judged by j.
+func (j Judge) Changes(before, after *File) []Change {
+	was := j.view(before)
+	known := j.known(before)
 	var changes []Change
 	seen := map[string]bool{}
-	remotes := remotesOf(before)
+	add := func(name string, past []string) {
+		if !seen[name] {
+			seen[name] = true
+			changes = append(changes, Change{Name: name, Before: len(past) > 0})
+		}
+	}
 	for _, e := range after.Entries {
 		name := e.Name()
 		r, risky := e.rule()
 		if seen[name] || !risky {
 			continue
 		}
-		seen[name] = true
-		was, now := valuesOf(before, name), valuesOf(after, name)
-		if subsequence(now, was) {
+		past, now := valuesOf(was, name), valuesOf(after, name)
+		if subsequence(now, past) {
 			continue
 		}
 		switch r.kind {
 		case destination:
-			if !remotes[e.Sub] {
+			if !known.had(e.Section, e.Sub) && !known.takesOrigin(after, e) {
 				continue
 			}
 		case route:
-			if len(remotes) == 0 || allKnown(now, was, remotes) {
+			if len(known.remotes) == 0 || known.allGo(after, now, past) {
 				continue
 			}
 		case worktree:
-			if allInside(now, was, path) {
+			if allInside(now, past, j.Path) {
 				continue
 			}
 		}
-		changes = append(changes, Change{Name: name, Before: len(was) > 0})
+		add(name, past)
+	}
+	// What git push -u writes with a remote goes with it, so a branch isn't left
+	// half set up. A new origin goes whole: it is where git goes with no remote set.
+	for _, c := range slices.Clone(changes) {
+		section, sub, key := split(c.Name)
+		switch {
+		case section == "branch" && key == "remote":
+			name := "branch." + sub + ".merge"
+			if past := valuesOf(was, name); !subsequence(valuesOf(after, name), past) {
+				add(name, past)
+			}
+		case section == "remote" && sub == "origin" && !known.had("remote", "origin"):
+			for _, e := range after.Entries {
+				if e.Section == "remote" && e.HasSub && e.Sub == "origin" {
+					add(e.Name(), valuesOf(was, e.Name()))
+				}
+			}
+		}
 	}
 	return changes
+}
+
+// Undo is Undo, putting back where git goes as j's Base had it.
+func (j Judge) Undo(before, after *File, changes []Change) []byte {
+	return Undo(j.view(before), after, changes)
+}
+
+// split takes a setting's name apart: section, subsection, key.
+func split(name string) (section, sub, key string) {
+	i, k := strings.IndexByte(name, '.'), strings.LastIndexByte(name, '.')
+	if i == k {
+		return name[:i], "", name[k+1:]
+	}
+	return name[:i], name[i+1 : k], name[k+1:]
+}
+
+// knownSet is what the repository had when the session first saw it: its remotes
+// and submodules by name, and every URL a remote of it fetched or pushed from.
+type knownSet struct {
+	remotes, submodules map[string]bool
+	urls                map[string]bool
+}
+
+func (j Judge) known(before *File) knownSet {
+	files := j.Remotes
+	if files == nil {
+		files = []*File{j.Base}
+		if j.Base == nil {
+			files = []*File{before}
+		}
+	}
+	k := knownSet{remotes: map[string]bool{}, submodules: map[string]bool{}, urls: map[string]bool{}}
+	for _, f := range files {
+		if f == nil {
+			continue
+		}
+		for _, e := range f.Entries {
+			switch {
+			case e.Section == "remote" && e.HasSub:
+				k.remotes[e.Sub] = true
+				if e.Key == "url" || e.Key == "pushurl" {
+					k.urls[e.Value] = true
+				}
+			case e.Section == "submodule" && e.HasSub:
+				k.submodules[e.Sub] = true
+			}
+		}
+	}
+	return k
+}
+
+func (k knownSet) had(section, sub string) bool {
+	if section == "submodule" {
+		return k.submodules[sub]
+	}
+	return k.remotes[sub]
+}
+
+// takesOrigin says a setting is of a new remote called origin, in a repository that
+// had remotes but none of that name, going somewhere none of them went. A branch
+// with no remote of its own fetches from origin, so it would take those.
+func (k knownSet) takesOrigin(f *File, e Entry) bool {
+	return e.Section == "remote" && e.Sub == "origin" && len(k.remotes) > 0 && !k.goesAsKnown(f, "origin")
+}
+
+// allGo says every value now has that past hadn't is the local repository, ".",
+// or a remote that goes only where the repository's remotes went.
+func (k knownSet) allGo(f *File, now, past []string) bool {
+	for _, v := range now {
+		if !slices.Contains(past, v) && v != "." && !k.remotes[v] && !k.goesAsKnown(f, v) {
+			return false
+		}
+	}
+	return true
+}
+
+// goesAsKnown says remote name in f has a url, and fetches and pushes only where a
+// remote the repository had did.
+func (k knownSet) goesAsKnown(f *File, name string) bool {
+	urls := valuesOf(f, "remote."+name+".url")
+	if len(urls) == 0 {
+		return false
+	}
+	for _, u := range append(urls, valuesOf(f, "remote."+name+".pushurl")...) {
+		if !k.urls[u] {
+			return false
+		}
+	}
+	return true
 }
 
 // Risky is Changes against nothing: every risky setting in a file.
 func Risky(f *File) []Change { return Changes(&File{}, f, "") }
 
-// remotesOf names the remotes a file sets anything for.
-func remotesOf(f *File) map[string]bool {
-	remotes := map[string]bool{}
-	for _, e := range f.Entries {
-		if e.Section == "remote" && e.HasSub {
-			remotes[e.Sub] = true
-		}
-	}
-	return remotes
-}
-
-// allKnown says every value now has that was hadn't is the local repository, "."
-// or a remote in remotes. A value can also be a URL, which names no remote.
-func allKnown(now, was []string, remotes map[string]bool) bool {
-	for _, v := range now {
-		if !slices.Contains(was, v) && v != "." && !remotes[v] {
-			return false
-		}
-	}
-	return true
-}
-
-// allInside says every value now has that was hadn't is a path inside the working
-// tree of the repository whose git directory holds the config at path: what git
-// submodule writes into .git/modules/<name>/config. A relative value is from that
-// git directory, as git takes it.
-func allInside(now, was []string, path string) bool {
+// allInside says every value now has that past hadn't is a path inside the working
+// tree of the repository whose git directory holds the submodule config at path:
+// what git submodule writes into .git/modules/<name>/config. A relative value is
+// from that git directory, as git takes it. Links are followed, on both, as far as
+// they lead: a link inside the tree can lead out of it. A repository's own config,
+// .git/config, gets no new one at all: its working tree is where it is.
+func allInside(now, past []string, path string) bool {
 	top := TopOf(path)
 	if top == "" {
 		return false
 	}
 	gitDir := filepath.Dir(path)
+	if strings.EqualFold(filepath.Base(gitDir), ".git") && filepath.Dir(gitDir) == top {
+		return !slices.ContainsFunc(now, func(v string) bool { return !slices.Contains(past, v) })
+	}
+	realTop := resolve(top)
 	for _, v := range now {
-		if slices.Contains(was, v) {
+		if slices.Contains(past, v) {
 			continue
 		}
 		if !filepath.IsAbs(v) {
 			v = filepath.Join(gitDir, v)
 		}
-		v = filepath.Clean(v)
-		if v == top || !strings.HasPrefix(v, top+string(filepath.Separator)) {
-			return false
-		}
-		if rel, _ := filepath.Rel(top, v); strings.EqualFold(strings.SplitN(rel, string(filepath.Separator), 2)[0], ".git") {
-			return false
+		for _, at := range []struct{ top, v string }{{top, filepath.Clean(v)}, {realTop, resolve(v)}} {
+			if at.v == at.top || !strings.HasPrefix(at.v, at.top+string(filepath.Separator)) {
+				return false
+			}
+			if rel, _ := filepath.Rel(at.top, at.v); strings.EqualFold(strings.SplitN(rel, string(filepath.Separator), 2)[0], ".git") {
+				return false
+			}
 		}
 	}
 	return true
+}
+
+// resolve follows the links in path as far as it exists, and keeps the rest as
+// written.
+func resolve(path string) string {
+	path = filepath.Clean(path)
+	tail := ""
+	for dir := path; ; dir = filepath.Dir(dir) {
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(real, tail)
+		}
+		if dir == filepath.Dir(dir) {
+			return path
+		}
+		tail = filepath.Join(filepath.Base(dir), tail)
+	}
 }
 
 // TopOf returns the working tree a config at path belongs to: the directory that

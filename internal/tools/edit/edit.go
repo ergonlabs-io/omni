@@ -375,7 +375,7 @@ func (t *Tool) prepare(env tools.Env, req *request, root string) (*plan, *Failur
 			if f := writesPlaceholder(c); f != nil {
 				return nil, f
 			}
-			if f := writesGitProgram(c, nil); f != nil {
+			if f := writesGitProgram(sb, c, nil, false); f != nil {
 				return nil, f
 			}
 			p.changes = append(p.changes, c)
@@ -428,11 +428,11 @@ func (t *Tool) prepare(env tools.Env, req *request, root string) (*plan, *Failur
 		if c.from == "" && c.newHash == tg.snap.hash {
 			return nil, fail(CodeNoChange, tg.rel, "this edit would leave the file as it is; nothing was written")
 		}
-		was := c.old.data
+		was, existed := c.old.data, true
 		if c.from != "" {
-			was = nil // a move's destination is new
+			was, existed = nil, false // a move's destination is new
 		}
-		if f := writesGitProgram(c, was); f != nil {
+		if f := writesGitProgram(sb, c, was, existed); f != nil {
 			return nil, f
 		}
 		p.changes = append(p.changes, c)
@@ -542,16 +542,23 @@ func writesPlaceholder(c *change) *Failure {
 // gitConfigPath matches what git reads as a repository's config: config and
 // config.worktree anywhere in a .git directory, including its worktrees' and
 // submodules'. Either case, since macOS folds case.
+// gitJudge is a sandbox that keeps git config files as the session first saw them.
+type gitJudge interface {
+	GitJudge(path string, before []byte, exists bool) gitconfig.Judge
+}
+
 var gitConfigPath = regexp.MustCompile(`(?i)/\.git/(.*/)?config(\.worktree)?$`)
 
 // writesGitProgram refuses an edit that would give a git config file a setting that
 // makes git run a program, read a file or fetch and push somewhere else, as package
 // gitconfig lists them, or change one it has. Under a git_write_grant the sandbox lets
 // edit write config, and the person's own git would obey such a setting later,
-// outside any sandbox. One that was
-// there already can stay. A file that can't be read the way git reads it, before or
-// after, is refused too, since it can't be checked.
-func writesGitProgram(c *change, was []byte) *Failure {
+// outside any sandbox. One that was there already can stay. Where git fetches and
+// pushes is judged as the sandbox judges a command's, against the file as the
+// session first saw it, so two edits can't do what one can't. A file that can't be
+// read the way git reads it, before or after, is refused too, since it can't be
+// checked.
+func writesGitProgram(sb tools.Sandbox, c *change, was []byte, existed bool) *Failure {
 	if !gitConfigPath.MatchString(filepath.ToSlash(c.abs)) {
 		return nil
 	}
@@ -565,7 +572,11 @@ func writesGitProgram(c *change, was []byte) *Failure {
 		return fail(CodeDenied, c.rel, "this edit leaves git config that can't be checked for settings that make git run something (%v); nothing was applied", err).
 			hint("Change config with git config, under a git-write grant.")
 	}
-	changes := gitconfig.Changes(before, after, c.abs)
+	judge := gitconfig.Judge{Path: c.abs}
+	if j, ok := sb.(gitJudge); ok {
+		judge = j.GitJudge(c.abs, was, existed)
+	}
+	changes := judge.Changes(before, after)
 	if len(changes) == 0 {
 		return nil
 	}

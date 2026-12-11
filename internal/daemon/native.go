@@ -40,6 +40,10 @@ type Native struct {
 	// saw (a func(hash string) *docs.DrawnInput): live during a run, and as the
 	// run left it after, for the document pane.
 	drawnResults sync.Map
+	// gitBaselines is, by the top of a session's tree, the git config files as the
+	// tree first saw them (a *sandbox.GitBaselines), so that every session in it is
+	// judged by the same ones: see sandbox.GitBaselines.
+	gitBaselines sync.Map
 	// Root is the sessions directory, which a session's files live under.
 	Root string
 	// OmniHome is omni's home, where the document worker stages its engine.
@@ -289,8 +293,32 @@ func (n *Native) confineWith(rc runConfig, s api.NativeSession) (Confinement, er
 	if rc.SandboxEnv != nil {
 		opts.Env = rc.SandboxEnv(s.Meta.ProjectID)
 	}
+	opts.GitBaselines = n.baselinesOf(s)
 	return sandbox.New(opts)
 }
+
+// baselinesOf is the git baselines of a session's tree, kept in the top session's
+// directory, which no command reaches, so a daemon that restarts still has them.
+// With no sessions directory they last as long as the daemon.
+func (n *Native) baselinesOf(s api.NativeSession) *sandbox.GitBaselines {
+	tree := s.Tree
+	if tree == "" {
+		tree = s.Meta.ID
+	}
+	if g, ok := n.gitBaselines.Load(tree); ok {
+		return g.(*sandbox.GitBaselines)
+	}
+	path := ""
+	if dir, err := sessionlog.Dir(n.Root, tree); err == nil && n.Root != "" {
+		path = filepath.Join(dir, gitBaselinesFile)
+	}
+	g, _ := n.gitBaselines.LoadOrStore(tree, sandbox.NewGitBaselines(path))
+	return g.(*sandbox.GitBaselines)
+}
+
+// gitBaselinesFile is where a tree's git baselines are kept, in its top session's
+// directory.
+const gitBaselinesFile = "git-baselines.json"
 
 // docFolders are the folders the document worker reads, as the log has them at each
 // call, held to the org's policy as commands are. A worker whose folders can't be

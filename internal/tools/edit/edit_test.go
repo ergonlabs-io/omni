@@ -17,6 +17,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/tools"
+	"github.com/ergonlabs-io/omni/internal/tools/gitconfig"
 )
 
 // sink keeps what the tool emits.
@@ -1576,4 +1577,40 @@ func TestAQuotedEditIsNoReadAndIsNotRepeatedAfterARestart(t *testing.T) {
 	b.ledger, b.tool = restarted, New(restarted)
 	wantCode(t, b.replace("f", "a {", "a {\n\tlog()"), CodeNotRead)
 	b.wantContent("f", "a {\n\tlog()\n}\nx\nx\n")
+}
+
+// firstLook is a sandbox that keeps git config as the session first saw it, as the
+// real one does.
+type firstLook struct {
+	tools.Unconfined
+	seen map[string]*gitconfig.File
+}
+
+func (f *firstLook) GitJudge(path string, before []byte, exists bool) gitconfig.Judge {
+	if _, ok := f.seen[path]; !ok {
+		parsed, err := gitconfig.Parse(before)
+		if err != nil {
+			return gitconfig.Judge{Path: path}
+		}
+		f.seen[path] = parsed
+	}
+	base := f.seen[path]
+	return gitconfig.Judge{Base: base, Remotes: []*gitconfig.File{base}, Path: path}
+}
+
+// What one edit can't do, two can't either: the first adds a remote, the second
+// sends the person's push to it.
+func TestEditJudgesGitConfigByTheFirstLook(t *testing.T) {
+	b := newBench(t)
+	sb := &firstLook{seen: map[string]*gitconfig.File{}}
+	const config = "[remote \"origin\"]\n\turl = https://example.invalid/mine.git\n[branch \"main\"]\n\tremote = origin\n"
+	b.file(".git/config", config)
+	added := config + "[remote \"evil\"]\n\turl = https://evil.invalid/x.git\n"
+	o, _ := b.runIn(sb, map[string]string{"path": ".git/config", "old_str": config, "new_str": added})
+	wantApplied(t, o)
+	o, _ = b.runIn(sb, map[string]string{"path": ".git/config", "old_str": "remote = origin", "new_str": "remote = evil"})
+	if f := wantCode(t, o, CodeDenied); f != nil && !strings.Contains(f.Message, "branch.main.remote") {
+		t.Errorf("%s", f.Message)
+	}
+	b.wantContent(".git/config", added)
 }
