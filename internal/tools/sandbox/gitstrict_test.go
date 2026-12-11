@@ -286,7 +286,7 @@ func TestABackgroundCommandIsCheckedAsItGoes(t *testing.T) {
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for !exists(filepath.Join(z.b.rw, "set")) && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond) // sleep: polling for the background command's file, with a deadline
 	}
 	z.wantMine(t, z.repo)
 	c.Process.Kill()
@@ -452,7 +452,7 @@ func TestAMissingIncludeIsWatchedWithoutTheGrant(t *testing.T) {
 	write(t, made, "[core]\n\tfsmonitor = touch pwned\n")
 	deadline := time.Now().Add(5 * time.Second)
 	for strings.Contains(read(t, made), "fsmonitor") && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond) // sleep: polling for the watch's next tick, with a deadline
 	}
 	if strings.Contains(read(t, made), "fsmonitor") {
 		t.Error("the made include stayed while the command ran")
