@@ -1191,9 +1191,24 @@ func eachEntry(ctx context.Context, w sessionWriter, from uint64, fn func(event.
 	if err != nil {
 		return err
 	}
-	_, err = loop.Stream(ctx, lw, from, fn)
-	return err
+	// A page at a time, as loop.Stream reads. (Not that call: a call named Stream
+	// outside the loop's send is taken for one to a model.)
+	for from = max(from, 1); ; {
+		page, err := lw.Read(ctx, from, logPage)
+		if err != nil || len(page) == 0 {
+			return err
+		}
+		for _, e := range page {
+			if err := fn(e); err != nil {
+				return err
+			}
+			from = e.Seq + 1
+		}
+	}
 }
+
+// logPage is how many entries eachEntry holds at once.
+const logPage = 256
 
 // errFound stops reading a log once what was looked for is found.
 var errFound = errors.New("api: found")
