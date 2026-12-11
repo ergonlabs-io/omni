@@ -297,8 +297,9 @@ func uncachedFormulas(file string) (int, string, error) {
 	return count, first, nil
 }
 
-// mendSaved gives an edited document's tracked changes ids of their own, and
-// refuses a workbook that came back with a formula and no value. See saved.go.
+// mendSaved gives an edited document's tracked changes ids of their own, moves
+// what a workbook's row and column edits left behind (rows.go), and refuses a
+// workbook that came back with a formula and no value. See saved.go.
 func mendSaved(saved string, format Format, edits []Edit) error {
 	switch format {
 	case Word:
@@ -313,6 +314,13 @@ func mendSaved(saved string, format Format, edits []Edit) error {
 			return errorf(Failed, "omni couldn't give the document's tracked changes ids of their own, so the edit was discarded.")
 		}
 	case Excel:
+		if err := moveDependents(saved, edits); err != nil {
+			var e *Error
+			if errors.As(err, &e) {
+				return e
+			}
+			return errorf(Failed, "omni couldn't move the workbook's rules, comments, drawings and tables with its rows and columns, so the edit was discarded.")
+		}
 		n, first, err := uncachedFormulas(saved)
 		if err != nil {
 			var e *Error

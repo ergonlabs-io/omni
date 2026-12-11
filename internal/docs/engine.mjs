@@ -283,6 +283,47 @@ function addSheet(h, name, after, first) {
   return 1;
 }
 
+// lines inserts or deletes e.count rows or columns of a sheet from e.index (from
+// 1, as the sheet stands when the edit is made). The package moves the cells and
+// every formula, name, filter, merge, hyperlink and chart range that points at
+// them; what it leaves where it was (rules, comments, drawings, tables) the
+// worker moves after the save (rows.go). New rows take the formatting of the row
+// above them and new columns that of the column to their left, across the sheet's
+// used range, as Excel's insert does. An insert that would push cells past the
+// sheet's last row or column is refused, as Excel refuses it.
+function lines(h, e) {
+  const sheet = sheetNamed(h, e.sheet);
+  const cols = e.op.endsWith('_columns');
+  const del = e.op.startsWith('delete_');
+  const last = cols ? 16384 : 1048576;
+  const at = e.index, n = e.count;
+  if (!Number.isInteger(at) || !Number.isInteger(n) || at < 1 || n < 1 || at + n - 1 > last) fail('INVALID_RANGE');
+  const used = outline(h)[sheet.index].usedRange;
+  const span = used ? corners(used) : null;
+  if (!del && span) {
+    const end = (cols ? span.end.col : span.end.row) + 1;
+    if (end >= at && end + n > last) fail('SHEET_FULL');
+  }
+  const type = (del ? 'delete' : 'insert') + (cols ? 'Cols' : 'Rows');
+  const r = h.applyOps([{ type, sheet: sheet.index, at: at - 1, count: n }]);
+  if (!r?.applied) fail(r?.failure?.code ?? 'INVALID_RANGE');
+  if (!del && at > 1 && span) {
+    let from, to, cells;
+    if (cols) {
+      from = `${a1(span.start.row, at - 2)}:${a1(span.end.row, at - 2)}`;
+      to = `${a1(span.start.row, at - 1)}:${a1(span.end.row, at + n - 2)}`;
+      cells = n * span.rows;
+    } else {
+      from = `${a1(at - 2, span.start.col)}:${a1(at - 2, span.end.col)}`;
+      to = `${a1(at - 1, span.start.col)}:${a1(at + n - 2, span.end.col)}`;
+      cells = n * span.cols;
+    }
+    if (cells > FORMAT_CELLS) fail('RANGE_LIMIT');
+    h.applyFormat(sheet.index, to, h.captureFormat(sheet.index, from));
+  }
+  return n;
+}
+
 // recalculate: one formula per sheet changed and put back makes the sheet write
 // every formula's value; the formula comes back whole, as the raw read gives it.
 function recalculate(h) {
@@ -383,8 +424,10 @@ async function xlsx(req, bytes) {
         }
         break;
       case 'edit':
-        // No anchors to resolve first: a workbook edit names a sheet and a range, which
-        // an earlier edit of the batch can't move, so the edits apply in order.
+        // No anchors to resolve first: a workbook edit names a sheet and a range as
+        // the sheet stands when it is made (the worker renumbers a row or column edit
+        // through the ones before it, and refuses a cell edit after one), so the
+        // edits apply in order.
         res.applied = [];
         for (const e of req.edits ?? []) {
           if (e.op === 'recalculate') res.applied.push({ op: e.op, changes: recalculate(h) });
@@ -393,6 +436,7 @@ async function xlsx(req, bytes) {
             res.applied.push({ op: e.op, changes: r.applied ? 1 : 0 });
           } else if (e.op === 'set_number_format') res.applied.push({ op: e.op, changes: numberFormat(h, e.sheet, e.range, e.numberFormat) });
           else if (e.op === 'add_sheet') res.applied.push({ op: e.op, changes: addSheet(h, e.sheet, e.after, e.first) });
+          else if (/^(insert|delete)_(rows|columns)$/.test(e.op)) res.applied.push({ op: e.op, changes: lines(h, e) });
           else fail('UNSUPPORTED');
         }
         await writeFile(`${req.out}/document.xlsx`, h.save());

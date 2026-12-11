@@ -41,6 +41,10 @@ are lower case, and `Op` or `FIND` is refused.
 | `format` | `at`, `number` | Workbook cells' number format: `number` is a pattern such as `#,##0.00`, `0.0%`, `yyyy-mm-dd`, or `General`. Values and the rest of each cell's style stay as they are; up to 100,000 cells at a time |
 | `add-sheet` | `name`, `after` | A workbook: an empty sheet named `name`, after the sheet `after` names, first with `"start"`, or last with no `after`. A name the workbook has already (in any case), or one Excel can't keep, is refused, and so is a workbook whose structure is protected. Cells of the new sheet can be set later in the same call |
 | `recalculate` | none | A workbook: calculate every formula |
+| `insert-rows` | `at` | A workbook: empty rows that become the rows `at` names, such as `Sheet1!5:7` (or `Sheet1!5` for one), formatted as the row above them. The rows there move down, and what points at them moves too, as in Excel: formulas on every sheet, names, charts, the filter, merges, conditional formats, data validation, comments, drawings and tables. A sheet protected against inserting rows is refused |
+| `delete-rows` | `at` | A workbook: removes the rows `at` names, such as `Sheet1!5:7`. What points at them shrinks or becomes `#REF!`, as in Excel; their comments go with them. Deleting a table's header or totals row, or all of its rows, is refused |
+| `insert-columns` | `at` | A workbook: empty columns that become the columns `at` names, such as `Sheet1!C:D`, formatted as the column to their left; otherwise as `insert-rows`. A column inside a table is refused |
+| `delete-columns` | `at` | A workbook: removes the columns `at` names, such as `Sheet1!C`; otherwise as `delete-rows`. A table's column is refused |
 | `set-text` | `at`, `text` | A deck: all the text of the shape `at` names, such as `s3.sp5`, one paragraph a line, in the shape's own formatting. A new slide's empty placeholders are filled this way |
 | `chart` | `at`, `categories`, `series` | A deck: the data of the chart `at` names. `series` is every series the chart has, in order, each `{"name": ..., "values": [...]}` with a value for each category; `name` can be left out. The chart's own values and its embedded workbook both change. A chart whose data isn't one column a series is refused |
 | `add-slide` | `after`, `layout` | A deck: `after` is a slide such as `s3`, or `"start"`. `layout` is a layout's name as PowerPoint shows it; with none the slide takes the layout of the one it follows. The slide comes with its layout's placeholders, empty |
@@ -49,7 +53,9 @@ are lower case, and `Op` or `FIND` is refused.
 
 `after` means a paragraph anchor for `insert`, and a slide or `"start"` for
 `add-slide` and `move-slide`. Anchors always mean the view's places, before any edit
-of the call.
+of the call, and so do the rows and columns of `insert-rows`, `delete-rows`,
+`insert-columns` and `delete-columns`. The cells of rows or columns a call inserts are
+set in another call, and a `set` or `format` after a row or column edit is refused.
 
 ## JSON answers
 

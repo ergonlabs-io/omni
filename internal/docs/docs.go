@@ -148,6 +148,16 @@ const (
 	AddSheet EditOp = "add_sheet"
 	// Recalculate calculates every formula in a workbook and saves the values.
 	Recalculate EditOp = "recalculate"
+	// InsertRows puts Count empty rows on Sheet at row Index, from 1, moving
+	// that row and those below it down; they take the formatting of the row
+	// above. InsertColumns does the same with columns, which take the
+	// formatting of the column to their left. DeleteRows and DeleteColumns
+	// remove Count rows or columns from Index. What points at the cells moves
+	// with them: see rows.go.
+	InsertRows    EditOp = "insert_rows"
+	DeleteRows    EditOp = "delete_rows"
+	InsertColumns EditOp = "insert_columns"
+	DeleteColumns EditOp = "delete_columns"
 )
 
 // An Edit is one change, in omni's words rather than any engine's.
@@ -169,6 +179,10 @@ type Edit struct {
 	To           int    `json:"to,omitempty"`
 	// First puts an added sheet before every other.
 	First bool `json:"first,omitempty"`
+	// Index and Count are the rows or columns a row or column edit inserts or
+	// deletes, numbered from 1 as the workbook stands when the edit is made.
+	Index int `json:"index,omitempty"`
+	Count int `json:"count,omitempty"`
 	// At is the anchor of a view the edit is scoped to: a paragraph (p12), a
 	// shape (s3.sp5) or slide (s3), or cells (Sheet1!B2:C3). An edit that names
 	// one changes nothing outside it. See resolveAnchors.
@@ -446,6 +460,8 @@ func engineSentence(op Op, code string) *Error {
 		e.Sentence = "That part of the document is protected, so nothing was changed."
 	case code == "SHEET_EXISTS":
 		e.Sentence = "The workbook has a sheet with that name already (names are compared ignoring case), so nothing was changed."
+	case code == "SHEET_FULL":
+		e.Sentence = "That would push cells past the last row or column a sheet can have, so nothing was changed."
 	case code == "CELL_LIMIT":
 		// A sheet's used range is more cells than the engine will look through.
 		e.Kind = Limit

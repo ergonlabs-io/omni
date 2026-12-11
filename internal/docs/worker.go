@@ -179,6 +179,9 @@ func work(stdin io.Reader) (*Result, error) {
 		if err := structureLocked(j.Format, parts, j.Request.Edits); err != nil {
 			return nil, err
 		}
+		if err := linesLocked(j.Format, parts, j.Request.Edits); err != nil {
+			return nil, err
+		}
 	}
 	data = nil
 	out := filepath.Join(j.Dir, outDir)

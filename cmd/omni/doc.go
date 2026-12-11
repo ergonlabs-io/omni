@@ -82,6 +82,13 @@ EDITS
     {"op":"add-sheet","name":"Summary","after":"Sheet1"}         a workbook: an empty sheet;
         "after":"start" for first, last with no "after". Set its cells in the same call
     {"op":"recalculate"}                                         a workbook: calculate every formula
+    {"op":"insert-rows","at":"Sheet1!5:7"}                       a workbook: three empty rows that
+        become rows 5 to 7, formatted as row 4; "at":"Sheet1!5" for one
+    {"op":"delete-rows","at":"Sheet1!5:7"}
+    {"op":"insert-columns","at":"Sheet1!C:D"}                    formatted as column B
+    {"op":"delete-columns","at":"Sheet1!C"}
+        What points at the cells moves with them, as in Excel: formulas, names,
+        charts, the filter, colour rules, validation, comments, drawings and tables
     {"op":"replace","at":"s3.sp5","find":"old","with":"new"}     a deck: text in one shape, or
         "at":"s3" for whichever shape on the slide holds it
     {"op":"set-text","at":"s3.sp5","text":"line\nline"}          a deck: all of a shape's text, a line
@@ -97,9 +104,11 @@ Every edit names an anchor from the view, and the find must be there exactly onc
 "after" is a paragraph for insert, a sheet or "start" for add-sheet, and a slide
 or "start" for add-slide and move-slide. A key an edit doesn't take is refused, and so is one spelt in another
 case: "op" and every key are lower case.
-Edits apply in order, and all or none of them are saved. Anchors and slide numbers
-all mean the view's places, before any edit of the call: after deleting s2, s3 is
-still the slide the view showed as s3, and a slide the call adds can't be named.
+Edits apply in order, and all or none of them are saved. Anchors, slide numbers,
+rows and columns all mean the view's places, before any edit of the call: after
+deleting s2, s3 is still the slide the view showed as s3, and a slide the call adds
+can't be named. So it is with rows: set the cells of rows the call inserts in
+another call, and a set or format after a row or column edit is refused.
 An edit whose place an earlier edit of the call changed or removed is refused: a
 replace or comment in a paragraph or shape whose text an earlier edit changed, or
 any edit of, or after, a slide the call deleted. Make those in separate calls.

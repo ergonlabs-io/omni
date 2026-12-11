@@ -513,6 +513,7 @@ var editNames = map[EditOp]string{
 	ReplaceText: "replace", InsertParagraph: "insert", AddComment: "comment", SetCells: "set",
 	SetNumberFormat: "format", AddSheet: "add-sheet", Recalculate: "recalculate", AddSlide: "add-slide", DeleteSlide: "delete-slide", MoveSlide: "move-slide",
 	SetText: "set-text", SetChart: "chart",
+	InsertRows: "insert-rows", DeleteRows: "delete-rows", InsertColumns: "insert-columns", DeleteColumns: "delete-columns",
 }
 
 // editName is an edit the worker made, as the command names it.
@@ -528,18 +529,22 @@ func editName(op EditOp) string {
 // names (EditOp) are omni's to change. A key an edit doesn't use is refused rather
 // than passed over, so a misspelt or misplaced one can't look as if it did something.
 var editKeys = map[string][]string{
-	"replace":      {"at", "find", "with", "tracked", "author"},
-	"insert":       {"after", "text", "style", "tracked", "author"},
-	"comment":      {"at", "find", "text", "author"},
-	"set":          {"at", "value", "values", "formula", "formulas"},
-	"format":       {"at", "number"},
-	"add-sheet":    {"name", "after"},
-	"recalculate":  {},
-	"add-slide":    {"after", "layout"},
-	"delete-slide": {"at"},
-	"move-slide":   {"at", "after"},
-	"set-text":     {"at", "text"},
-	"chart":        {"at", "categories", "series"},
+	"replace":        {"at", "find", "with", "tracked", "author"},
+	"insert":         {"after", "text", "style", "tracked", "author"},
+	"comment":        {"at", "find", "text", "author"},
+	"set":            {"at", "value", "values", "formula", "formulas"},
+	"format":         {"at", "number"},
+	"add-sheet":      {"name", "after"},
+	"recalculate":    {},
+	"add-slide":      {"after", "layout"},
+	"delete-slide":   {"at"},
+	"move-slide":     {"at", "after"},
+	"set-text":       {"at", "text"},
+	"chart":          {"at", "categories", "series"},
+	"insert-rows":    {"at"},
+	"delete-rows":    {"at"},
+	"insert-columns": {"at"},
+	"delete-columns": {"at"},
 }
 
 // EditKeys is the edits `omni doc edit` takes and the keys of each, for what
@@ -647,6 +652,9 @@ func toEdits(format Format, raw []json.RawMessage) ([]Edit, bool, error) {
 			}
 			e.Op, e.Text = AddComment, *c.Text
 		case "set":
+			if moved(out) {
+				return nil, false, bad("%s", afterLines)
+			}
 			if format != Excel || c.At == "" {
 				return nil, false, bad(`set writes a workbook's cells, and takes "at"`)
 			}
@@ -701,6 +709,9 @@ func toEdits(format Format, raw []json.RawMessage) ([]Edit, bool, error) {
 				return nil, false, bad("%s is %d by %d cells, and the edit gives %d by %d", c.At, rows, cols, got, width)
 			}
 		case "format":
+			if moved(out) {
+				return nil, false, bad("%s", afterLines)
+			}
 			if format != Excel || c.At == "" || c.Number == nil {
 				return nil, false, bad(`format sets a workbook's number format, and takes "at" and "number": a pattern such as "#,##0.00", "0%%" or "yyyy-mm-dd"`)
 			}
@@ -776,6 +787,15 @@ func toEdits(format Format, raw []json.RawMessage) ([]Edit, bool, error) {
 				return nil, false, bad("%v", err)
 			}
 			e.Op, e.Categories, e.Series = SetChart, c.Categories, c.Series
+		case "insert-rows", "delete-rows", "insert-columns", "delete-columns":
+			if format != Excel || c.At == "" {
+				return nil, false, bad(`%s is for a workbook, and takes "at": rows such as Sheet1!5 or Sheet1!5:7, or columns such as Sheet1!C or Sheet1!C:E`, c.Op)
+			}
+			line, err := lineEdit(c.Op, c.At, out)
+			if err != nil {
+				return nil, false, bad("%v", err)
+			}
+			e = line
 		case "recalculate":
 			if format != Excel || len(raw) != 1 {
 				return nil, false, bad("recalculate is for a workbook, on its own")
