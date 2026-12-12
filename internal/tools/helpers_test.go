@@ -119,7 +119,9 @@ func mustIdentify(t *testing.T, pid int) event.ProcessRef {
 	return ref
 }
 
-// rewrite gives the record of pid a start time no process has.
+// rewrite gives the record of pid a start time no process has. It changes the
+// process's own field: its owner's start can read the same, as on Linux, where a
+// start is counted in ticks and processes started together share one.
 func rewrite(t *testing.T, dir string, pid int) {
 	t.Helper()
 	matches, err := filepath.Glob(filepath.Join(dir, strconv.Itoa(pid)+"-*.json"))
@@ -130,8 +132,14 @@ func rewrite(t *testing.T, dir string, pid int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref := mustIdentify(t, pid)
-	data = []byte(strings.Replace(string(data), `"start":"`+ref.Start+`"`, `"start":"1.000000"`, 1))
+	var r helperRecord
+	if err := json.Unmarshal(data, &r); err != nil {
+		t.Fatal(err)
+	}
+	r.Process.Start = "1.000000"
+	if data, err = json.Marshal(r); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(matches[0], data, 0o600); err != nil {
 		t.Fatal(err)
 	}
