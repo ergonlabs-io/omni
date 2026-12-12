@@ -20,7 +20,7 @@ func TestTheFirstStartMakesTheDeviceKey(t *testing.T) {
 	var logged lockedBuffer
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, home, log.New(&logged, "", 0), 5*time.Millisecond) }()
+	go func() { done <- run(ctx, home, log.New(&logged, "", 0), 5*time.Millisecond, Options{}) }()
 	waitFor(t, func() bool { return Ready(home) })
 	key, err := identity.LoadDeviceKey(home)
 	if err != nil {
@@ -55,7 +55,7 @@ func TestADaemonWontStartOnALooseKey(t *testing.T) {
 	if err := os.Chmod(filepath.Join(identity.KeyDir(home), "device.key"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err := run(context.Background(), home, quiet, 5*time.Millisecond)
+	err := run(context.Background(), home, quiet, 5*time.Millisecond, Options{})
 	if !errors.Is(err, identity.ErrUnsafeKey) {
 		t.Fatalf("got %v", err)
 	}

@@ -361,7 +361,7 @@ func TestRemovedSocketAfterStartupIsTheWatchersError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, home, quiet, 5*time.Millisecond) }()
+	go func() { done <- run(ctx, home, quiet, 5*time.Millisecond, Options{}) }()
 	waitFor(t, func() bool { return Ready(home) })
 	time.Sleep(100 * time.Millisecond) // sleep: the socket must go well after startup (5 ms watch interval), which is what the test is about
 	if err := os.Remove(p.Socket); err != nil {

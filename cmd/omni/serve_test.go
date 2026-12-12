@@ -5,7 +5,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,6 +39,7 @@ func TestMain(m *testing.M) {
 	}
 	if path := os.Getenv(beOmniEnv); path != "" {
 		followLeash(path)
+		loadRelayCAForTest()
 		// A build's version, for a test of an upgrade.
 		if v := os.Getenv(versionEnv); v != "" {
 			version = v
@@ -49,6 +52,28 @@ func TestMain(m *testing.M) {
 	// The tests of the experimental commands run them, as do the omnis they start.
 	os.Setenv(experimentalEnv, "1")
 	os.Exit(runSuite(m))
+}
+
+// relayCAEnv is read only by this test binary when it is acting as omni.
+const relayCAEnv = "OMNI_TEST_RELAY_CA_PEM"
+
+func loadRelayCAForTest() {
+	path, set := os.LookupEnv(relayCAEnv)
+	if !set {
+		return
+	}
+	pem, err := os.ReadFile(path)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "test relay CA: %v\n", err)
+		os.Exit(1)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(pem) {
+		fmt.Fprintln(os.Stderr, "test relay CA: no certificates in", path)
+		os.Exit(1)
+	}
+	daemonOptions.RelayRootCAs = roots
+	pairRelayRootCAs = roots
 }
 
 // serveHome returns a fresh home, short enough for a socket path. Any daemon in

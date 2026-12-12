@@ -29,7 +29,7 @@ func TestShutdownWaitsForTheSessionGC(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, home, quiet, 5*time.Millisecond) }()
+	go func() { done <- run(ctx, home, quiet, 5*time.Millisecond, Options{}) }()
 	waitFor(t, func() bool { return Ready(home) })
 
 	cancel()

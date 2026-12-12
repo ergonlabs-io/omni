@@ -49,7 +49,7 @@ func start(t *testing.T, home string) (stop func() error) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, home, quiet, 5*time.Millisecond) }()
+	go func() { done <- run(ctx, home, quiet, 5*time.Millisecond, Options{}) }()
 	t.Cleanup(cancel)
 
 	waitFor(t, func() bool { return Ready(home) })
@@ -401,7 +401,7 @@ func TestRemovedSocketEndsTheDaemon(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, home, quiet, 5*time.Millisecond) }()
+	go func() { done <- run(ctx, home, quiet, 5*time.Millisecond, Options{}) }()
 	waitFor(t, func() bool { return Ready(home) })
 
 	if err := os.Remove(p.Socket); err != nil {
@@ -521,7 +521,7 @@ func TestReplacingTheOwnerFileEndsTheDaemon(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, home, quiet, 5*time.Millisecond) }()
+	go func() { done <- run(ctx, home, quiet, 5*time.Millisecond, Options{}) }()
 	waitFor(t, func() bool { return Ready(home) })
 
 	if err := os.Rename(p.Owner, p.Owner+".aside"); err != nil {

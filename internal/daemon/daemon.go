@@ -13,6 +13,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log"
@@ -169,7 +170,20 @@ func (p Paths) validate() error {
 // the socket, releases the lock and returns nil. It returns an error wrapping
 // ErrRunning if another daemon holds the lock.
 func Run(ctx context.Context, home string, logger *log.Logger) error {
-	return run(ctx, home, logger, socketCheckInterval)
+	return RunWithOptions(ctx, home, logger, Options{})
+}
+
+// Options are what a test changes about a daemon. Nothing sets them from config, a
+// flag or the environment, and omni itself leaves them empty.
+type Options struct {
+	// RelayRootCAs are the roots a relay's certificate is checked against, so that a
+	// test can trust its own relay. Nil is the system's.
+	RelayRootCAs *x509.CertPool
+}
+
+// RunWithOptions is Run for a test that changes something.
+func RunWithOptions(ctx context.Context, home string, logger *log.Logger, opts Options) error {
+	return run(ctx, home, logger, socketCheckInterval, opts)
 }
 
 // newKeys is the provider keys a daemon keeps, in this machine's keychain. A test
@@ -182,7 +196,7 @@ var familyBases map[string]string
 // sweepSessionsEvery is the hourly session GC, which a test can hold up.
 var sweepSessionsEvery = (*api.Server).SweepSessionsEvery
 
-func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.Duration) error {
+func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.Duration, opts Options) error {
 	home, err := filepath.Abs(home)
 	if err != nil {
 		return fmt.Errorf("daemon: resolve home: %w", err)
@@ -355,7 +369,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	}
 	readiness := &Readiness{Models: models, Sandbox: sandboxProbe(home)}
 	// The relays in relay.urls, if any: none connects unless omni.conf lists it.
-	peers := startRelays(home, deviceKey, logger)
+	peers := startRelays(home, deviceKey, logger, opts.RelayRootCAs)
 	if peers != nil {
 		defer peers.Close()
 		readiness.Relays = peers.Status

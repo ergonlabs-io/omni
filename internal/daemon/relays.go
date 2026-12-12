@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/x509"
 	"log"
 	"log/slog"
 	"os"
@@ -21,7 +22,7 @@ const pruneEvery = time.Hour
 // startRelays starts the daemon's PeerLink if omni.conf lists relays. With none, or
 // with a [relay] table that has an error, it starts nothing and returns nil. A change
 // to relay.urls takes effect when the daemon starts again.
-func startRelays(home string, key *identity.Key, logger *log.Logger) *PeerLink {
+func startRelays(home string, key *identity.Key, logger *log.Logger, roots *x509.CertPool) *PeerLink {
 	eff, err := config.LoadFrom(home, NativeAgent, config.AgentDefaults{})
 	if err != nil {
 		logger.Printf("relays: reading omni.conf: %v; connecting to none", err)
@@ -46,7 +47,8 @@ func startRelays(home string, key *identity.Key, logger *log.Logger) *PeerLink {
 	}
 	link, err := StartPeerLink(PeerLinkOptions{
 		Home: home, URLs: urls, Key: key, Device: identity.DeviceID(device), Peers: peers,
-		Log: slog.New(slog.NewTextHandler(logger.Writer(), nil)),
+		Log:          slog.New(slog.NewTextHandler(logger.Writer(), nil)),
+		RelayRootCAs: roots,
 	})
 	if err != nil {
 		logger.Printf("relays: %v; connecting to none", err)

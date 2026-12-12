@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -85,6 +87,9 @@ type PeerLinkOptions struct {
 	Device identity.DeviceID
 	Peers  peerproto.Peers
 	Log    *slog.Logger
+
+	// RelayRootCAs trusts a test relay's CA. Nil uses the system roots.
+	RelayRootCAs *x509.CertPool
 
 	// What tests change.
 	now          func() time.Time
@@ -867,6 +872,9 @@ func (l *relayLink) set(fn func()) {
 func (l *relayLink) run(ctx context.Context) {
 	opts := l.p.opts
 	dial := relay.DialOptions{AllowInsecure: opts.insecure, Timeout: opts.sendTimeout}
+	if opts.RelayRootCAs != nil {
+		dial.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: opts.RelayRootCAs}
+	}
 	failed := 0 // tries in a row that failed, or connections that didn't last
 	for ctx.Err() == nil {
 		c, err := relay.Dial(ctx, l.url, opts.Key, dial)

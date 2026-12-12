@@ -2,6 +2,8 @@ package main
 
 import (
 	"bufio"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -376,6 +378,9 @@ func chooseName(verb, given string) (string, error) {
 	return "", err
 }
 
+// pairRelayRootCAs is nil in production. Tests may trust a loopback TLS relay.
+var pairRelayRootCAs *x509.CertPool
+
 func peersPair(home string, args []string) int {
 	flags, pos, err := peerFlags(args, []string{"name", "for", "relay"}, 1)
 	if err != nil {
@@ -407,6 +412,9 @@ func peersPair(home string, args []string) int {
 			fmt.Fprintf(os.Stdout, "Pairing code: %s\nOn the other device, run: omni peers pair %s\nWaiting up to %s...\n",
 				c, c, pairing.CodeLife)
 		},
+	}
+	if pairRelayRootCAs != nil {
+		o.Dial.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pairRelayRootCAs}
 	}
 	if len(pos) == 1 {
 		c, err := pairing.ParseCode(pos[0])

@@ -333,7 +333,7 @@ func TestASandboxedCommandCantReadAnAddedKey(t *testing.T) {
 			logMu.Lock()
 			defer logMu.Unlock()
 			return daemonLog.Write(p)
-		}), "", 0), 5*time.Millisecond)
+		}), "", 0), 5*time.Millisecond, Options{})
 	}()
 	t.Cleanup(func() {
 		cancel()

@@ -666,7 +666,7 @@ func TestStartRelaysIsOffWithoutURLs(t *testing.T) {
 		t.Fatal(err)
 	}
 	logs := &lockedBuffer{}
-	if l := startRelays(home, key, newTestLogger(logs)); l != nil {
+	if l := startRelays(home, key, newTestLogger(logs), nil); l != nil {
 		l.Close()
 		t.Fatal("started a link with no relays configured")
 	}
@@ -677,7 +677,7 @@ func TestStartRelaysIsOffWithoutURLs(t *testing.T) {
 	if err := os.WriteFile(config.GlobalConfigPath(home), []byte("[relay]\nurls = [\"wss://127.0.0.1:1\"]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	l := startRelays(home, key, newTestLogger(logs))
+	l := startRelays(home, key, newTestLogger(logs), nil)
 	if l == nil {
 		t.Fatalf("no link with a relay configured; log:\n%s", logs)
 	}

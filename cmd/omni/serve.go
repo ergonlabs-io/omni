@@ -17,6 +17,9 @@ import (
 	"github.com/ergonlabs-io/omni/internal/daemon"
 )
 
+// daemonOptions is empty in production. Tests may supply relay roots.
+var daemonOptions daemon.Options
+
 const serveHelp = `omni serve — run the omni daemon, or install it as a service
 
 USAGE
@@ -76,7 +79,7 @@ func runServe(inv *Invocation) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 
-	err = daemon.Run(ctx, home, log.New(os.Stderr, "", log.LstdFlags))
+	err = daemon.RunWithOptions(ctx, home, log.New(os.Stderr, "", log.LstdFlags), daemonOptions)
 	switch {
 	case err == nil:
 		return exitOK
