@@ -652,9 +652,22 @@ daemon gives one only to a process that the kernel says is:
 So run `omni approve` in a terminal of your own, not inside the session it's for. From
 anywhere else the daemon refuses, and says why. The token lasts ten minutes, works
 only from the terminal it was given to, ends when the daemon restarts, and is kept
-only in the memory of the client that asked for it. Scripts, the desktop and the phone
-can't say yes to a tainted session's approvals yet. They can say no, which needs no
-token, and the desktop shows the command to run instead of a button that wouldn't work.
+only in the memory of the client that asked for it.
+
+The desktop app can say yes too. Its token goes only to the app's main process, which
+the kernel says:
+
+- is the one that connected,
+- was not started by a session or by the daemon, and is not on a terminal a session is
+  using,
+- is running a packaged omni app's main executable, and
+- was not started with a debugger, or with anything that loads other code into it.
+
+That token works once, for two minutes, only on the connection it was given on, and
+lives only in the memory of the app's main process: the window never sees it. Before
+it asks for one, the app asks you, with Touch ID, or a system dialog where there is no
+Touch ID. Scripts and the phone can't say yes to a tainted session's approvals. They can
+say no, which needs no token.
 
 This makes it harder for a session to approve itself. It doesn't make that impossible.
 `omni` runs as you, and so does an agent, so a process that isn't in a sandbox can
@@ -666,6 +679,9 @@ still:
   omni's sandbox, which keeps them from the daemon's socket. A Claude Code or Codex
   session's commands run in the agent's own sandbox, if it has one, and that is all
   that stands between them and a yes
+- leave its session's process tree and start a copy of the app, or something made to
+  look like it, and ask from there: the app isn't signed yet, so the system doesn't stop
+  code being loaded into a copy
 - read another process's memory, where the system allows that
 - change `~/.omni` directly, the policy file and session logs included
 - put something on your `PATH` or in your shell's startup files, and wait for you

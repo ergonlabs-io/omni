@@ -201,7 +201,7 @@ func (c Consequence) text(reason ApprovalReason) string {
 	}
 	row += "\nundo: " + one(c.UndoText)
 	if c.PersonOnly {
-		row += "\nonly you can say yes to this, from a terminal of your own"
+		row += "\nonly you can say yes to this, in the omni app or a terminal of your own"
 	}
 	return row
 }

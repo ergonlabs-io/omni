@@ -1276,9 +1276,11 @@ type (
 		// approval needs one.
 		Token string `json:"token,omitempty"`
 	}
-	// AuthenticateResult is a token for answering a tainted session's approvals. It
-	// works only from the terminal it was given to, and only for a few minutes, so
-	// keep it in memory and ask again.
+	// AuthenticateResult is a token for answering a tainted session's approvals. One
+	// from approval.authenticate works only from the terminal it was given to, and
+	// only for a few minutes, so keep it in memory and ask again. One from
+	// approval.authenticateApp, which only the omni app's main process gets, works
+	// once, only on the connection it was given on, for two minutes.
 	AuthenticateResult struct {
 		Token string `json:"token"`
 	}

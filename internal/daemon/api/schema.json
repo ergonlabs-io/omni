@@ -15376,6 +15376,15 @@
       },
       "x-grant": "approval.decide"
     },
+    "approval.authenticateApp": {
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/AuthenticateResult"
+      },
+      "x-grant": "approval.decide"
+    },
     "approval.decide": {
       "params": {
         "$ref": "#/$defs/DecideParams"
@@ -15393,6 +15402,14 @@
         "$ref": "#/$defs/ListApprovalsResult"
       },
       "x-grant": "approval.decide"
+    },
+    "approval.renounceApp": {
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/Empty"
+      }
     },
     "artifact.begin": {
       "params": {

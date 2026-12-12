@@ -203,7 +203,13 @@ func (c *call) approvalAuthenticate(Empty) (AuthenticateResult, error) {
 // holdsToken reports whether token is good for this client, now, on the terminal
 // it's at. Each use looks at the terminal again, so a token that got out is no use
 // from anywhere else, and neither is one whose client has stopped qualifying.
+//
+// An app token is the app's main process's instead (appclient.go): it is held to that
+// process and connection, and works once.
 func (c *call) holdsToken(token string) bool {
+	if strings.HasPrefix(token, appTokenPrefix) {
+		return c.holdsAppToken(token)
+	}
 	when, sum, ok := strings.Cut(token, ".")
 	if !ok {
 		return false

@@ -102,7 +102,7 @@ func TestAModelCantSoftenAConsequence(t *testing.T) {
 		t.Fatalf("%q", lines[4])
 	}
 	undo := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "  undo: ") })
-	if undo < 5 || lines[undo] != "  undo: This spends money and can't be undone." || lines[len(lines)-1] != "  only you can say yes to this, from a terminal of your own" {
+	if undo < 5 || lines[undo] != "  undo: This spends money and can't be undone." || lines[len(lines)-1] != "  only you can say yes to this, in the omni app or a terminal of your own" {
 		t.Fatalf("%s", strings.Join(lines, "\n"))
 	}
 

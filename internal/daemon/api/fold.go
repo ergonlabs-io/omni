@@ -500,15 +500,15 @@ func (f *fold) session(meta event.SessionMeta, live bool) Session {
 // approvalRefusedReason is the refusal itself, so a client that shows it ahead of time
 // says what the daemon would. The approval's own ID stays out of the command: it can
 // come from the agent, and this is something a person pastes into a shell.
-const approvalRefusedReason = "This session took in something from outside, so only someone at a terminal of their own can say yes. Run omni approve there, outside any session."
+const approvalRefusedReason = "This session took in something from outside, so only you can say yes: in the omni app, or with omni approve in a terminal of your own, outside any session."
 
 // grantRefusedReason is why a client with no token can't open a tainted session's
 // network or git config, or widen its folders.
-const grantRefusedReason = "This session took in something from outside, so only a person at a terminal of their own can give it more access."
+const grantRefusedReason = "This session took in something from outside, so only you can give it more access: in the omni app, or in a terminal of your own, outside any session."
 
-// personOnlyReason is why a person-only question waits for a terminal, whatever the
-// session's taint.
-const personOnlyReason = "Only a person can say yes to this, from a terminal of their own. Run omni approve there, outside any session."
+// personOnlyReason is why a person-only question waits for a person's own client,
+// whatever the session's taint.
+const personOnlyReason = "Only a person can say yes to this: in the omni app, or with omni approve in a terminal of your own, outside any session."
 
 // approvalRefused is what guard.check holds back from a client with no token.
 func (f *fold) approvalRefused(meta event.SessionMeta) *ApprovalRefusal {

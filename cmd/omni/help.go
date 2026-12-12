@@ -121,7 +121,7 @@ FLAGS
                                 Pages it shows reach the agent's
                                 provider as tool results, under your own plan.
                                 Steps that need you are asked in omni, and only
-                                you can say yes, from a terminal of your own.
+                                you can say yes, in the app or a terminal.
                                 Refused as --bridge is; needs omni.browser in
                                 native.first_party_servers, and no recording
     --nudge                     when a message is waiting for an idle agent, type

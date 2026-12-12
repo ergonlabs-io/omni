@@ -269,6 +269,8 @@ var methodTable = func() map[string]method {
 		anySession(shared(def("approval.list", grantApproval, (*call).approvalList))),
 		shared(def("approval.decide", grantApproval, (*call).approvalDecide)),
 		scopeChecked(def("approval.authenticate", grantApproval, (*call).approvalAuthenticate), (*conn).authenticateRefused),
+		scopeChecked(def("approval.authenticateApp", grantApproval, (*call).approvalAuthenticateApp), (*conn).authenticateRefused),
+		renounceApp(),
 		def("remote.connect", grantRemoteConnect, (*call).remoteConnect),
 
 		def("inbox.list", grantObserve, (*call).inboxList),
@@ -330,6 +332,14 @@ func streams(m method) method {
 
 func hello() method {
 	m := def("daemon.hello", "", (*call).daemonHello)
+	m.beforeHello = true
+	return m
+}
+
+// renounceApp may come before hello, as it is the first thing the app's main process
+// sends on a connection it hands a page, ahead of anything the page sends.
+func renounceApp() method {
+	m := def("approval.renounceApp", "", (*call).approvalRenounceApp)
 	m.beforeHello = true
 	return m
 }

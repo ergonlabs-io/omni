@@ -2746,8 +2746,10 @@ export interface Methods {
   'agent.link': { params: AgentLinkParams; result: AgentStatus }
   'agent.status': { params: Empty; result: AgentStatusResult }
   'approval.authenticate': { params: Empty; result: AuthenticateResult }
+  'approval.authenticateApp': { params: Empty; result: AuthenticateResult }
   'approval.decide': { params: DecideParams; result: SeqResult }
   'approval.list': { params: ListApprovalsParams; result: ListApprovalsResult }
+  'approval.renounceApp': { params: Empty; result: Empty }
   'artifact.begin': { params: ArtifactBeginParams; result: ArtifactBeginResult }
   'artifact.check': { params: ArtifactCheckParams; result: ArtifactCheckResult }
   'artifact.discard': { params: ArtifactRef; result: Empty }

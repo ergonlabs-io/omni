@@ -89,11 +89,17 @@ nothing from your others. It reads the session logs on this Mac each time: there
 separate index, and nothing is sent anywhere. Sessions removed by
 [retention](../recorded-sessions/) are no longer found.
 
-## What needs a terminal
+## Saying yes after a session read something from outside
 
-Some answers have to come from a terminal of your own, such as a yes in a session that
-has read untrusted content. The app shows the command to run, and you can always say no
-in the app. See [Tainted sessions](../../configuration/permissions/#tainted-sessions).
+A yes in a session that has read untrusted content, such as an email or a web page, has
+to come from you and not from the session. The app can give it: press Allow, and the app
+asks for your Touch ID (or, on a Mac without it, asks you to confirm in a system dialog)
+before it says yes. No still takes one click. See
+[Tainted sessions](../../configuration/permissions/#tainted-sessions).
+
+Where the app can't (run from source, or with a daemon that predates this), it shows a
+command for Terminal instead, naming the app's own copy of omni, so it works without
+omni on your `PATH`.
 
 Claude Code and Codex sessions you start with `omni claude` or `omni codex` show in the
 app too, and keep their own interface in your terminal.

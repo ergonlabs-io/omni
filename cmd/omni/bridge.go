@@ -171,7 +171,7 @@ func planBridge(home string, agent *profile.Profile, plan *daemon.WrappedPlan, i
 	if browser {
 		plan.Info("browser_on", fmt.Sprintf("omni's browser is on for this session, turned on as it was launched. Interactive shells and web search are off for the whole session, and %s won't start with permission checks skipped or full access. "+
 			"What the browser shows %s goes to %s's provider as tool results, under your own plan, as its own browser tools' results do. "+
-			"Steps that need a person are asked here, in omni, and only you can say yes, from a terminal of your own", agent.Name, agent.Name, agent.Name))
+			"Steps that need a person are asked here, in omni, and only you can say yes, in the omni app or a terminal of your own", agent.Name, agent.Name, agent.Name))
 	}
 	var folders []string
 	for _, f := range plan.Folders() {

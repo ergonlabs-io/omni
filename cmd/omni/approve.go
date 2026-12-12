@@ -37,7 +37,8 @@ it sends. Anything in it that isn't printable ASCII is shown escaped, and a long
 one is shown by its two ends unless --whole is given.
 
 A yes to a tainted session's approval can only come from a terminal of your own, in
-the foreground, and not from inside a session. Anything can say no.
+the foreground, and not from inside a session, or from the omni app. Anything can say
+no.
 
 FLAGS
     --reject             say no
