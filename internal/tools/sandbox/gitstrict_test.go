@@ -288,6 +288,11 @@ func TestABackgroundCommandIsCheckedAsItGoes(t *testing.T) {
 	for !exists(filepath.Join(z.b.rw, "set")) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond) // sleep: polling for the background command's file, with a deadline
 	}
+	// Undone by a tick, while the command still runs: not at once, under load.
+	config := filepath.Join(z.repo, ".git", "config")
+	for strings.Contains(read(t, config), "pushurl") && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond) // sleep: polling for the tick to undo it, with a deadline
+	}
 	z.wantMine(t, z.repo)
 	c.Process.Kill()
 	c.Wait()
