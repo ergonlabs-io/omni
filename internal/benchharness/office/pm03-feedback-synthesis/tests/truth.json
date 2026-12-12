@@ -1,0 +1,1242 @@
+{
+ "internal": "Tessaly (internal test)",
+ "items": {
+  "E-01": {
+   "customer": "Foxglove Hair and Beauty",
+   "group": 107,
+   "test": false,
+   "text": "The jump in cost from Starter to Pro is too steep for what we would gain. It has been like this for a few weeks.",
+   "theme": "Pricing and billing"
+  },
+  "E-02": {
+   "customer": "Greyfriars Yoga Studio",
+   "group": 22,
+   "test": false,
+   "text": "A client who cancels still gets a reminder for the slot they cancelled. This matters a lot to a small team like ours.",
+   "theme": "Reminders"
+  },
+  "E-03": {
+   "customer": "Ashdown Tutoring",
+   "group": 57,
+   "test": false,
+   "text": "The sync with Outlook stopped working after the last update. This matters a lot to a small team like ours.",
+   "theme": "Calendar sync"
+  },
+  "E-04": {
+   "customer": "Wren Osteopathy",
+   "group": 1,
+   "test": false,
+   "text": "I would like to edit the wording of the reminder message myself. Several of my staff have raised it too.",
+   "theme": "Reminders"
+  },
+  "E-05": {
+   "customer": "Wren Barbers",
+   "group": 94,
+   "test": false,
+   "text": "Our invoice does not show our tax number, and my accountant keeps asking for it.",
+   "theme": "Pricing and billing"
+  },
+  "E-06": {
+   "customer": "Copperfield Physio",
+   "group": 42,
+   "test": false,
+   "text": "Staff holidays entered in Outlook do not carry over to Tessaly. It would save my front desk a lot of time.",
+   "theme": "Calendar sync"
+  },
+  "E-07": {
+   "customer": "Sandpiper Dental",
+   "group": 33,
+   "test": false,
+   "text": "The reminder does not say which member of staff the client is seeing. Two of our clients complained about it on Friday.",
+   "theme": "Reminders"
+  },
+  "E-08": {
+   "customer": "Ashdown Pilates",
+   "group": 121,
+   "test": false,
+   "text": "Is there a way to copy a client's booking forward for the next eight weeks? It has been like this for a few weeks.",
+   "theme": "Recurring bookings"
+  },
+  "E-09": {
+   "customer": "Wren Osteopathy",
+   "group": 101,
+   "test": false,
+   "text": "I was billed twice in April and am still waiting for the refund. Please pass this on to whoever looks after it.",
+   "theme": "Pricing and billing"
+  },
+  "E-10": {
+   "customer": "Greyfriars Yoga Studio",
+   "group": 136,
+   "test": false,
+   "text": "The no-show report only goes back thirty days. Please pass this on to whoever looks after it.",
+   "theme": "Reports and exports"
+  },
+  "E-11": {
+   "customer": "Ashdown Tutoring",
+   "group": 68,
+   "test": false,
+   "text": "Notifications from the phone app arrive without any sound. Please pass this on to whoever looks after it.",
+   "theme": "Mobile app"
+  },
+  "E-12": {
+   "customer": "Sandpiper Dental",
+   "group": 35,
+   "test": false,
+   "text": "Every appointment shows up twice in my Google calendar since we connected a second member of staff. We noticed it again this week.",
+   "theme": "Calendar sync"
+  },
+  "E-13": {
+   "customer": "Marlowe Pilates",
+   "group": 37,
+   "test": false,
+   "text": "Staff holidays entered in Outlook do not carry over to Tessaly. It has been like this for a few weeks.",
+   "theme": "Calendar sync"
+  },
+  "E-14": {
+   "customer": "Riverside Barbers",
+   "group": 86,
+   "test": false,
+   "text": "The app on my tablet freezes when I rotate the screen. We noticed it again this week.",
+   "theme": "Mobile app"
+  },
+  "E-15": {
+   "customer": "Ashdown Physio",
+   "group": 111,
+   "test": false,
+   "text": "Is there a way to copy a client's booking forward for the next eight weeks? Several of my staff have raised it too.",
+   "theme": "Recurring bookings"
+  },
+  "E-16": {
+   "customer": "Wren Pilates",
+   "group": 54,
+   "test": false,
+   "text": "When I block time in my own calendar, Tessaly still lets clients book over it. It would save my front desk a lot of time.",
+   "theme": "Calendar sync"
+  },
+  "F-001": {
+   "customer": "Wren Barbers",
+   "group": 119,
+   "test": false,
+   "text": "Is there a way to copy a client's booking forward for the next eight weeks? We noticed it again this week.",
+   "theme": "Recurring bookings"
+  },
+  "F-002": {
+   "customer": "Marlowe Barbers",
+   "group": 89,
+   "test": false,
+   "text": "We were charged for a staff seat we removed two months ago. Several of my staff have raised it too.",
+   "theme": "Pricing and billing"
+  },
+  "F-003": {
+   "customer": "Foxglove Physio",
+   "group": 73,
+   "test": false,
+   "text": "Scrolling the week view on my phone is so jerky that I gave up. It would save my front desk a lot of time.",
+   "theme": "Mobile app"
+  },
+  "F-004": {
+   "customer": "Ashdown Osteopathy",
+   "group": 49,
+   "test": false,
+   "text": "Syncing only works for the account owner, and my therapists cannot connect their own calendars. Several of my staff have raised it too.",
+   "theme": "Calendar sync"
+  },
+  "F-005": {
+   "customer": "Riverside Osteopathy",
+   "group": 74,
+   "test": false,
+   "text": "The app drains my phone battery by lunchtime. Several of my staff have raised it too.",
+   "theme": "Mobile app"
+  },
+  "F-006": {
+   "customer": "Sandpiper Dental",
+   "group": 87,
+   "test": false,
+   "text": "I cannot take a card payment from the phone app, only from the website. Two of our clients complained about it on Friday.",
+   "theme": "Mobile app"
+  },
+  "F-007": {
+   "customer": "Harbour Lane Physio",
+   "group": 53,
+   "test": false,
+   "text": "The time zone is wrong on every appointment that syncs to my calendar. We noticed it again this week.",
+   "theme": "Calendar sync"
+  },
+  "F-008": {
+   "customer": "Greyfriars Hair and Beauty",
+   "group": 115,
+   "test": false,
+   "text": "My classes run every week with the same people and I rebuild them every Sunday night. It has been like this for a few weeks.",
+   "theme": "Recurring bookings"
+  },
+  "F-009": {
+   "customer": "Birchwood Tutoring",
+   "group": 130,
+   "test": false,
+   "text": "The end-of-day summary leaves out cash payments. Two of our clients complained about it on Friday.",
+   "theme": "Reports and exports"
+  },
+  "F-010": {
+   "customer": "Sandpiper Dental",
+   "group": 71,
+   "test": false,
+   "text": "The latest app update made the buttons too small to tap. Several of my staff have raised it too.",
+   "theme": "Mobile app"
+  },
+  "F-011": {
+   "customer": "Riverside Osteopathy",
+   "group": 96,
+   "test": false,
+   "text": "The price went up at renewal and nobody told us beforehand. I raised this before and heard nothing back.",
+   "theme": "Pricing and billing"
+  },
+  "F-012": {
+   "customer": "Tessaly (internal test)",
+   "group": 1001,
+   "test": true,
+   "text": "TEST ENTRY, please ignore: recurring bookings survey question, second try.",
+   "theme": "Recurring bookings"
+  },
+  "F-013": {
+   "customer": "Riverside Barbers",
+   "group": 9,
+   "test": false,
+   "text": "Can reminders include a button so the client can confirm they are coming? It has been like this for a few weeks.",
+   "theme": "Reminders"
+  },
+  "F-014": {
+   "customer": "Kestrel Hair and Beauty",
+   "group": 20,
+   "test": false,
+   "text": "Can reminders include a button so the client can confirm they are coming? I raised this before and heard nothing back.",
+   "theme": "Reminders"
+  },
+  "F-015": {
+   "customer": "Greyfriars Yoga Studio",
+   "group": 66,
+   "test": false,
+   "text": "Scrolling the week view on my phone is so jerky that I gave up. Two of our clients complained about it on Friday.",
+   "theme": "Mobile app"
+  },
+  "F-016": {
+   "customer": "Elm Street Dental",
+   "group": 64,
+   "test": false,
+   "text": "Searching for a client in the phone app returns nothing unless I type the full name. Please pass this on to whoever looks after it.",
+   "theme": "Mobile app"
+  },
+  "F-017": {
+   "customer": "Greyfriars Yoga Studio",
+   "group": 29,
+   "test": false,
+   "text": "Reminder messages land in our clients' spam folders far too often. It has been like this for a few weeks.",
+   "theme": "Reminders"
+  },
+  "F-018": {
+   "customer": "Elm Street Barbers",
+   "group": 116,
+   "test": false,
+   "text": "Booking a fortnightly client for the rest of the year takes me twenty minutes of copying.",
+   "theme": "Recurring bookings"
+  },
+  "F-019": {
+   "customer": "Juniper Hair and Beauty",
+   "group": 26,
+   "test": false,
+   "text": "Reminders go out in English only and most of our clients read Spanish. Please pass this on to whoever looks after it.",
+   "theme": "Reminders"
+  },
+  "F-020": {
+   "customer": "Sandpiper Dental",
+   "group": 35,
+   "test": false,
+   "text": "Every appointment shows up twice in my Google calendar since we connected a second member of staff. We noticed it again this week.",
+   "theme": "Calendar sync"
+  },
+  "F-021": {
+   "customer": "Sandpiper Dental",
+   "group": 87,
+   "test": false,
+   "text": "I cannot take a card payment from the phone app, only from the website. Two of our clients complained about it on Friday.",
+   "theme": "Mobile app"
+  },
+  "F-022": {
+   "customer": "Ashdown Tutoring",
+   "group": 21,
+   "test": false,
+   "text": "Reminders go out in English only and most of our clients read Spanish. Several of my staff have raised it too.",
+   "theme": "Reminders"
+  },
+  "F-023": {
+   "customer": "Harbour Lane Pilates",
+   "group": 14,
+   "test": false,
+   "text": "The reminder text still shows our old address even though we moved in March. Two of our clients complained about it on Friday.",
+   "theme": "Reminders"
+  },
+  "F-024": {
+   "customer": "Elm Street Osteopathy",
+   "group": 0,
+   "test": false,
+   "text": "The app is fast and the calendar is fine, but our clients are not getting their reminder emails.",
+   "theme": "Reminders"
+  },
+  "F-025": {
+   "customer": "Wren Barbers",
+   "group": 50,
+   "test": false,
+   "text": "Syncing only works for the account owner, and my therapists cannot connect their own calendars. I raised this before and heard nothing back.",
+   "theme": "Calendar sync"
+  },
+  "F-026": {
+   "customer": "Foxglove Hair and Beauty",
+   "group": 102,
+   "test": false,
+   "text": "We downgraded in February but the charge is still at the old rate. This matters a lot to a small team like ours.",
+   "theme": "Pricing and billing"
+  },
+  "F-027": {
+   "customer": "Elm Street Barbers",
+   "group": 8,
+   "test": false,
+   "text": "A client who cancels still gets a reminder for the slot they cancelled. It has been like this for a few weeks.",
+   "theme": "Reminders"
+  },
+  "F-028": {
+   "customer": "Juniper Yoga Studio",
+   "group": 120,
+   "test": false,
+   "text": "Booking a fortnightly client for the rest of the year takes me twenty minutes of copying. This matters a lot to a small team like ours.",
+   "theme": "Recurring bookings"
+  },
+  "F-029": {
+   "customer": "Wren Tutoring",
+   "group": 78,
+   "test": false,
+   "text": "The app on my tablet freezes when I rotate the screen. I raised this before and heard nothing back.",
+   "theme": "Mobile app"
+  },
+  "F-030": {
+   "customer": "Sandpiper Dental",
+   "group": 144,
+   "test": false,
+   "text": "I would like to add our logo to the public booking page.",
+   "theme": "Other"
+  },
+  "F-031": {
+   "customer": "Riverside Barbers",
+   "group": 83,
+   "test": false,
+   "text": "The latest app update made the buttons too small to tap. It would save my front desk a lot of time.",
+   "theme": "Mobile app"
+  },
+  "F-032": {
+   "customer": "Tessaly (internal test)",
+   "group": 1002,
+   "test": true,
+   "text": "TEST ENTRY, please ignore: repeat booking feedback form, mobile layout.",
+   "theme": "Recurring bookings"
+  },
+  "F-033": {
+   "customer": "Harbour Lane Barbers",
+   "group": 80,
+   "test": false,
+   "text": "The phone app takes ages to open the day view.",
+   "theme": "Mobile app"
+  },
+  "F-034": {
+   "customer": "Juniper Physio",
+   "group": 90,
+   "test": false,
+   "text": "We were charged for a staff seat we removed two months ago. This matters a lot to a small team like ours.",
+   "theme": "Pricing and billing"
+  },
+  "F-035": {
+   "customer": "Wren Pilates",
+   "group": 138,
+   "test": false,
+   "text": "I cannot export my client list to a spreadsheet. It has been like this for a few weeks.",
+   "theme": "Reports and exports"
+  },
+  "F-036": {
+   "customer": "Riverside Barbers",
+   "group": 18,
+   "test": false,
+   "text": "Reminder messages land in our clients' spam folders far too often. Two of our clients complained about it on Friday.",
+   "theme": "Reminders"
+  },
+  "F-037": {
+   "customer": "Wren Tutoring",
+   "group": 139,
+   "test": false,
+   "text": "Just wanted to say the new colour themes look great.",
+   "theme": "Other"
+  },
+  "F-038": {
+   "customer": "Riverside Tutoring",
+   "group": 48,
+   "test": false,
+   "text": "Bookings made in Tessaly take hours to show up in my Google calendar. Several of my staff have raised it too.",
+   "theme": "Calendar sync"
+  },
+  "F-039": {
+   "customer": "Elm Street Barbers",
+   "group": 126,
+   "test": false,
+   "text": "Repeat appointments are the one thing our old system did that Tessaly does not. Please pass this on to whoever looks after it.",
+   "theme": "Recurring bookings"
+  },
+  "F-040": {
+   "customer": "Marlowe Barbers",
+   "group": 12,
+   "test": false,
+   "text": "Half of my Monday clients never got their reminder last week. Two of our clients complained about it on Friday.",
+   "theme": "Reminders"
+  },
+  "F-041": {
+   "customer": "Juniper Physio",
+   "group": 145,
+   "test": false,
+   "text": "Is there a way to offer gift vouchers through the booking page?",
+   "theme": "Other"
+  },
+  "F-042": {
+   "customer": "Foxglove Hair and Beauty",
+   "group": 10,
+   "test": false,
+   "text": "Can reminders include a button so the client can confirm they are coming?",
+   "theme": "Reminders"
+  },
+  "F-043": {
+   "customer": "Birchwood Tutoring",
+   "group": 100,
+   "test": false,
+   "text": "The jump in cost from Starter to Pro is too steep for what we would gain. Please pass this on to whoever looks after it.",
+   "theme": "Pricing and billing"
+  },
+  "F-044": {
+   "customer": "Elm Street Dental",
+   "group": 146,
+   "test": false,
+   "text": "The onboarding call was really helpful, please thank Jonas for us.",
+   "theme": "Other"
+  },
+  "F-045": {
+   "customer": "Sandpiper Osteopathy",
+   "group": 91,
+   "test": false,
+   "text": "The price went up at renewal and nobody told us beforehand. This matters a lot to a small team like ours.",
+   "theme": "Pricing and billing"
+  },
+  "F-046": {
+   "customer": "Harbour Lane Osteopathy",
+   "group": 39,
+   "test": false,
+   "text": "Staff holidays entered in Outlook do not carry over to Tessaly. I raised this before and heard nothing back.",
+   "theme": "Calendar sync"
+  },
+  "F-047": {
+   "customer": "Juniper Tutoring",
+   "group": 104,
+   "test": false,
+   "text": "There should be a cheaper rate for charities like ours. I raised this before and heard nothing back.",
+   "theme": "Pricing and billing"
+  },
+  "F-048": {
+   "customer": "Elm Street Tutoring",
+   "group": 72,
+   "test": false,
+   "text": "On the phone I cannot see two staff side by side like I can on the computer. We noticed it again this week.",
+   "theme": "Mobile app"
+  },
+  "F-049": {
+   "customer": "Foxglove Hair and Beauty",
+   "group": 127,
+   "test": false,
+   "text": "I would like the weekly figures sent to me automatically as a spreadsheet. Several of my staff have raised it too.",
+   "theme": "Reports and exports"
+  },
+  "F-050": {
+   "customer": "Harbour Lane Physio",
+   "group": 32,
+   "test": false,
+   "text": "The reminder text still shows our old address even though we moved in March.",
+   "theme": "Reminders"
+  },
+  "F-051": {
+   "customer": "Foxglove Yoga Studio",
+   "group": 17,
+   "test": false,
+   "text": "Reminders go out in English only and most of our clients read Spanish. It would save my front desk a lot of time.",
+   "theme": "Reminders"
+  },
+  "F-052": {
+   "customer": "Foxglove Tutoring",
+   "group": 117,
+   "test": false,
+   "text": "Please add a way to book the same client weekly for the whole term. I raised this before and heard nothing back.",
+   "theme": "Recurring bookings"
+  },
+  "F-053": {
+   "customer": "Wren Barbers",
+   "group": 5,
+   "test": false,
+   "text": "Please let us choose how many hours before the visit the reminder goes out.",
+   "theme": "Reminders"
+  },
+  "F-054": {
+   "customer": "Old Mill Yoga Studio",
+   "group": 44,
+   "test": false,
+   "text": "We need two-way sync with Apple calendar, not just Google. This matters a lot to a small team like ours.",
+   "theme": "Calendar sync"
+  },
+  "F-055": {
+   "customer": "Foxglove Hair and Beauty",
+   "group": 109,
+   "test": false,
+   "text": "Paying per member of staff is too expensive for a studio with many part-timers. Two of our clients complained about it on Friday.",
+   "theme": "Pricing and billing"
+  },
+  "F-056": {
+   "customer": "Sandpiper Osteopathy",
+   "group": 36,
+   "test": false,
+   "text": "Calendar sync drops the client's name, so my calendar just says busy. I raised this before and heard nothing back.",
+   "theme": "Calendar sync"
+  },
+  "F-057": {
+   "customer": "Foxglove Hair and Beauty",
+   "group": 98,
+   "test": false,
+   "text": "I was billed twice in April and am still waiting for the refund. We noticed it again this week.",
+   "theme": "Pricing and billing"
+  },
+  "F-058": {
+   "customer": "Greyfriars Osteopathy",
+   "group": 65,
+   "test": false,
+   "text": "The phone app takes ages to open the day view. Several of my staff have raised it too.",
+   "theme": "Mobile app"
+  },
+  "F-059": {
+   "customer": "Birchwood Osteopathy",
+   "group": 23,
+   "test": false,
+   "text": "A client who cancels still gets a reminder for the slot they cancelled. It would save my front desk a lot of time.",
+   "theme": "Reminders"
+  },
+  "F-060": {
+   "customer": "Foxglove Osteopathy",
+   "group": 79,
+   "test": false,
+   "text": "Notifications from the phone app arrive without any sound. It has been like this for a few weeks.",
+   "theme": "Mobile app"
+  },
+  "F-061": {
+   "customer": "Riverside Barbers",
+   "group": 58,
+   "test": false,
+   "text": "When I block time in my own calendar, Tessaly still lets clients book over it.",
+   "theme": "Calendar sync"
+  },
+  "F-062": {
+   "customer": "Marlowe Dental",
+   "group": 122,
+   "test": false,
+   "text": "We need standing appointments for our regulars. It would save my front desk a lot of time.",
+   "theme": "Recurring bookings"
+  },
+  "F-063": {
+   "customer": "Riverside Pilates",
+   "group": 133,
+   "test": false,
+   "text": "We need a report of which services sell best. Several of my staff have raised it too.",
+   "theme": "Reports and exports"
+  },
+  "F-064": {
+   "customer": "Wren Tutoring",
+   "group": 19,
+   "test": false,
+   "text": "Half of my Monday clients never got their reminder last week. It would save my front desk a lot of time.",
+   "theme": "Reminders"
+  },
+  "F-065": {
+   "customer": "Wren Osteopathy",
+   "group": 51,
+   "test": false,
+   "text": "When I block time in my own calendar, Tessaly still lets clients book over it. This matters a lot to a small team like ours.",
+   "theme": "Calendar sync"
+  },
+  "F-066": {
+   "customer": "Greyfriars Hair and Beauty",
+   "group": 70,
+   "test": false,
+   "text": "I cannot take a card payment from the phone app, only from the website. Several of my staff have raised it too.",
+   "theme": "Mobile app"
+  },
+  "F-067": {
+   "customer": "Tidewater Yoga Studio",
+   "group": 61,
+   "test": false,
+   "text": "Cancelled appointments stay in my Outlook calendar until I delete them by hand.",
+   "theme": "Calendar sync"
+  },
+  "F-068": {
+   "customer": "Greyfriars Osteopathy",
+   "group": 65,
+   "test": false,
+   "text": "The phone app takes ages to open the day view. Several of my staff have raised it too.",
+   "theme": "Mobile app"
+  },
+  "F-069": {
+   "customer": "Juniper Hair and Beauty",
+   "group": 103,
+   "test": false,
+   "text": "Our invoice does not show our tax number, and my accountant keeps asking for it. Two of our clients complained about it on Friday.",
+   "theme": "Pricing and billing"
+  },
+  "F-070": {
+   "customer": "Kestrel Hair and Beauty",
+   "group": 88,
+   "test": false,
+   "text": "The app drains my phone battery by lunchtime.",
+   "theme": "Mobile app"
+  },
+  "F-071": {
+   "customer": "Linden Yoga Studio",
+   "group": 60,
+   "test": false,
+   "text": "We need two-way sync with Apple calendar, not just Google. Several of my staff have raised it too.",
+   "theme": "Calendar sync"
+  },
+  "F-072": {
+   "customer": "Ashdown Physio",
+   "group": 56,
+   "test": false,
+   "text": "Cancelled appointments stay in my Outlook calendar until I delete them by hand. Several of my staff have raised it too.",
+   "theme": "Calendar sync"
+  },
+  "F-073": {
+   "customer": "Foxglove Hair and Beauty",
+   "group": 98,
+   "test": false,
+   "text": "I was billed twice in April and am still waiting for the refund. We noticed it again this week.",
+   "theme": "Pricing and billing"
+  },
+  "F-074": {
+   "customer": "Foxglove Osteopathy",
+   "group": 43,
+   "test": false,
+   "text": "We need two-way sync with Apple calendar, not just Google. We noticed it again this week.",
+   "theme": "Calendar sync"
+  },
+  "F-075": {
+   "customer": "Foxglove Hair and Beauty",
+   "group": 69,
+   "test": false,
+   "text": "The app crashes on my phone whenever I try to add a new client. Two of our clients complained about it on Friday.",
+   "theme": "Mobile app"
+  },
+  "F-076": {
+   "customer": "Sandpiper Dental",
+   "group": 149,
+   "test": false,
+   "text": "The waiting list feature is hard to find in the menus.",
+   "theme": "Other"
+  },
+  "F-077": {
+   "customer": "Harbour Lane Barbers",
+   "group": 24,
+   "test": false,
+   "text": "Half of my Monday clients never got their reminder last week. Several of my staff have raised it too.",
+   "theme": "Reminders"
+  },
+  "F-078": {
+   "customer": "Ashdown Tutoring",
+   "group": 57,
+   "test": false,
+   "text": "The sync with Outlook stopped working after the last update. This matters a lot to a small team like ours.",
+   "theme": "Calendar sync"
+  },
+  "F-079": {
+   "customer": "Marlowe Physio",
+   "group": 132,
+   "test": false,
+   "text": "I would like the weekly figures sent to me automatically as a spreadsheet. This matters a lot to a small team like ours.",
+   "theme": "Reports and exports"
+  },
+  "F-080": {
+   "customer": "Harbour Lane Osteopathy",
+   "group": 110,
+   "test": false,
+   "text": "Forget calendar sync for now, what we need first is a way to book the same client every week.",
+   "theme": "Recurring bookings"
+  },
+  "F-081": {
+   "customer": "Greyfriars Yoga Studio",
+   "group": 7,
+   "test": false,
+   "text": "I would like to edit the wording of the reminder message myself. Please pass this on to whoever looks after it.",
+   "theme": "Reminders"
+  },
+  "F-082": {
+   "customer": "Marlowe Barbers",
+   "group": 75,
+   "test": false,
+   "text": "The app logs me out every time I switch to another app. It has been like this for a few weeks.",
+   "theme": "Mobile app"
+  },
+  "F-083": {
+   "customer": "Ashdown Pilates",
+   "group": 38,
+   "test": false,
+   "text": "Syncing only works for the account owner, and my therapists cannot connect their own calendars. This matters a lot to a small team like ours.",
+   "theme": "Calendar sync"
+  },
+  "F-084": {
+   "customer": "Ashdown Pilates",
+   "group": 106,
+   "test": false,
+   "text": "I cannot find last quarter's invoices anywhere in the account pages.",
+   "theme": "Pricing and billing"
+  },
+  "F-085": {
+   "customer": "Wren Pilates",
+   "group": 76,
+   "test": false,
+   "text": "The app crashes on my phone whenever I try to add a new client. I raised this before and heard nothing back.",
+   "theme": "Mobile app"
+  },
+  "F-086": {
+   "customer": "Marlowe Barbers",
+   "group": 46,
+   "test": false,
+   "text": "Syncing only works for the account owner, and my therapists cannot connect their own calendars. It has been like this for a few weeks.",
+   "theme": "Calendar sync"
+  },
+  "F-087": {
+   "customer": "Tessaly (internal test)",
+   "group": 1000,
+   "test": true,
+   "text": "TEST ENTRY, please ignore: checking the recurring bookings request form.",
+   "theme": "Recurring bookings"
+  },
+  "F-088": {
+   "customer": "Wren Barbers",
+   "group": 5,
+   "test": false,
+   "text": "Please let us choose how many hours before the visit the reminder goes out.",
+   "theme": "Reminders"
+  },
+  "F-089": {
+   "customer": "Foxglove Yoga Studio",
+   "group": 77,
+   "test": false,
+   "text": "The latest app update made the buttons too small to tap.",
+   "theme": "Mobile app"
+  },
+  "F-090": {
+   "customer": "Wren Physio",
+   "group": 82,
+   "test": false,
+   "text": "The app on my tablet freezes when I rotate the screen. Several of my staff have raised it too.",
+   "theme": "Mobile app"
+  },
+  "F-091": {
+   "customer": "Tidewater Dental",
+   "group": 135,
+   "test": false,
+   "text": "We need a report of which services sell best. It has been like this for a few weeks.",
+   "theme": "Reports and exports"
+  },
+  "F-092": {
+   "customer": "Riverside Osteopathy",
+   "group": 2,
+   "test": false,
+   "text": "Reminder messages land in our clients' spam folders far too often. Please pass this on to whoever looks after it.",
+   "theme": "Reminders"
+  },
+  "F-093": {
+   "customer": "Linden Osteopathy",
+   "group": 125,
+   "test": false,
+   "text": "Booking a fortnightly client for the rest of the year takes me twenty minutes of copying. We noticed it again this week.",
+   "theme": "Recurring bookings"
+  },
+  "F-094": {
+   "customer": "Wren Tutoring",
+   "group": 25,
+   "test": false,
+   "text": "A client who cancels still gets a reminder for the slot they cancelled. Several of my staff have raised it too.",
+   "theme": "Reminders"
+  },
+  "F-095": {
+   "customer": "Foxglove Dental",
+   "group": 16,
+   "test": false,
+   "text": "Clients get the reminder twice for the same appointment and they find it annoying. Two of our clients complained about it on Friday.",
+   "theme": "Reminders"
+  },
+  "F-096": {
+   "customer": "Wren Pilates",
+   "group": 54,
+   "test": false,
+   "text": "When I block time in my own calendar, Tessaly still lets clients book over it. It would save my front desk a lot of time.",
+   "theme": "Calendar sync"
+  },
+  "F-097": {
+   "customer": "Linden Osteopathy",
+   "group": 40,
+   "test": false,
+   "text": "The time zone is wrong on every appointment that syncs to my calendar.",
+   "theme": "Calendar sync"
+  },
+  "F-098": {
+   "customer": "Ashdown Physio",
+   "group": 13,
+   "test": false,
+   "text": "Our clients keep saying the reminder email arrives after the appointment has already started. It has been like this for a few weeks.",
+   "theme": "Reminders"
+  },
+  "F-099": {
+   "customer": "Wren Barbers",
+   "group": 105,
+   "test": false,
+   "text": "I cannot find last quarter's invoices anywhere in the account pages. It would save my front desk a lot of time.",
+   "theme": "Pricing and billing"
+  },
+  "F-100": {
+   "customer": "Juniper Tutoring",
+   "group": 47,
+   "test": false,
+   "text": "Appointments I move in Google calendar do not move in Tessaly. It would save my front desk a lot of time.",
+   "theme": "Calendar sync"
+  },
+  "F-101": {
+   "customer": "Elm Street Osteopathy",
+   "group": 124,
+   "test": false,
+   "text": "Please add a way to book the same client weekly for the whole term. It has been like this for a few weeks.",
+   "theme": "Recurring bookings"
+  },
+  "F-102": {
+   "customer": "Foxglove Yoga Studio",
+   "group": 4,
+   "test": false,
+   "text": "The reminder does not say which member of staff the client is seeing. It has been like this for a few weeks.",
+   "theme": "Reminders"
+  },
+  "F-103": {
+   "customer": "Birchwood Osteopathy",
+   "group": 34,
+   "test": false,
+   "text": "I do not mind what it costs, I just need my Outlook calendar to match what Tessaly shows.",
+   "theme": "Calendar sync"
+  },
+  "F-104": {
+   "customer": "Birchwood Osteopathy",
+   "group": 85,
+   "test": false,
+   "text": "On Android the app shows a blank white screen after login. Two of our clients complained about it on Friday.",
+   "theme": "Mobile app"
+  },
+  "F-105": {
+   "customer": "Ashdown Osteopathy",
+   "group": 97,
+   "test": false,
+   "text": "I cannot find last quarter's invoices anywhere in the account pages. Several of my staff have raised it too.",
+   "theme": "Pricing and billing"
+  },
+  "F-106": {
+   "customer": "Tidewater Osteopathy",
+   "group": 99,
+   "test": false,
+   "text": "We want to pay yearly by bank transfer, not by card. I raised this before and heard nothing back.",
+   "theme": "Pricing and billing"
+  },
+  "F-107": {
+   "customer": "Foxglove Yoga Studio",
+   "group": 134,
+   "test": false,
+   "text": "There is no way to download the appointment history for one client. This matters a lot to a small team like ours.",
+   "theme": "Reports and exports"
+  },
+  "F-108": {
+   "customer": "Greyfriars Osteopathy",
+   "group": 11,
+   "test": false,
+   "text": "Can reminders include a button so the client can confirm they are coming? We noticed it again this week.",
+   "theme": "Reminders"
+  },
+  "F-109": {
+   "customer": "Marlowe Barbers",
+   "group": 46,
+   "test": false,
+   "text": "Syncing only works for the account owner, and my therapists cannot connect their own calendars. It has been like this for a few weeks.",
+   "theme": "Calendar sync"
+  },
+  "F-110": {
+   "customer": "Old Mill Yoga Studio",
+   "group": 147,
+   "test": false,
+   "text": "We need the public booking page in Welsh as well as English.",
+   "theme": "Other"
+  },
+  "F-111": {
+   "customer": "Tidewater Dental",
+   "group": 113,
+   "test": false,
+   "text": "Our tutors see the same students every week and need a repeat option. Two of our clients complained about it on Friday.",
+   "theme": "Recurring bookings"
+  },
+  "F-112": {
+   "customer": "Foxglove Hair and Beauty",
+   "group": 107,
+   "test": false,
+   "text": "The jump in cost from Starter to Pro is too steep for what we would gain. It has been like this for a few weeks.",
+   "theme": "Pricing and billing"
+  },
+  "F-113": {
+   "customer": "Foxglove Dental",
+   "group": 148,
+   "test": false,
+   "text": "Can clients fill in an intake form before their first visit?",
+   "theme": "Other"
+  },
+  "F-114": {
+   "customer": "Marlowe Barbers",
+   "group": 114,
+   "test": false,
+   "text": "Please add a way to book the same client weekly for the whole term. Several of my staff have raised it too.",
+   "theme": "Recurring bookings"
+  },
+  "F-115": {
+   "customer": "Birchwood Osteopathy",
+   "group": 93,
+   "test": false,
+   "text": "Paying per member of staff is too expensive for a studio with many part-timers. I raised this before and heard nothing back.",
+   "theme": "Pricing and billing"
+  },
+  "F-116": {
+   "customer": "Elm Street Yoga Studio",
+   "group": 55,
+   "test": false,
+   "text": "I have to reconnect my Google calendar nearly every week. We noticed it again this week.",
+   "theme": "Calendar sync"
+  },
+  "F-117": {
+   "customer": "Wren Tutoring",
+   "group": 15,
+   "test": false,
+   "text": "Our clients keep saying the reminder email arrives after the appointment has already started. This matters a lot to a small team like ours.",
+   "theme": "Reminders"
+  },
+  "F-118": {
+   "customer": "Foxglove Pilates",
+   "group": 95,
+   "test": false,
+   "text": "We downgraded in February but the charge is still at the old rate.",
+   "theme": "Pricing and billing"
+  },
+  "F-119": {
+   "customer": "Riverside Barbers",
+   "group": 6,
+   "test": false,
+   "text": "Clients get the reminder twice for the same appointment and they find it annoying. Please pass this on to whoever looks after it.",
+   "theme": "Reminders"
+  },
+  "F-120": {
+   "customer": "Elm Street Yoga Studio",
+   "group": 129,
+   "test": false,
+   "text": "The monthly report does not split revenue by member of staff.",
+   "theme": "Reports and exports"
+  },
+  "F-121": {
+   "customer": "Elm Street Yoga Studio",
+   "group": 131,
+   "test": false,
+   "text": "I cannot export my client list to a spreadsheet. It would save my front desk a lot of time.",
+   "theme": "Reports and exports"
+  },
+  "F-122": {
+   "customer": "Harbour Lane Physio",
+   "group": 81,
+   "test": false,
+   "text": "On the phone I cannot see two staff side by side like I can on the computer.",
+   "theme": "Mobile app"
+  },
+  "F-123": {
+   "customer": "Greyfriars Yoga Studio",
+   "group": 41,
+   "test": false,
+   "text": "The sync with Outlook stopped working after the last update. Two of our clients complained about it on Friday.",
+   "theme": "Calendar sync"
+  },
+  "F-124": {
+   "customer": "Birchwood Osteopathy",
+   "group": 34,
+   "test": false,
+   "text": "I do not mind what it costs, I just need my Outlook calendar to match what Tessaly shows.",
+   "theme": "Calendar sync"
+  },
+  "F-125": {
+   "customer": "Wren Pilates",
+   "group": 28,
+   "test": false,
+   "text": "I would like to edit the wording of the reminder message myself. Two of our clients complained about it on Friday.",
+   "theme": "Reminders"
+  },
+  "F-126": {
+   "customer": "Linden Yoga Studio",
+   "group": 128,
+   "test": false,
+   "text": "I would like the weekly figures sent to me automatically as a spreadsheet. It has been like this for a few weeks.",
+   "theme": "Reports and exports"
+  },
+  "F-127": {
+   "customer": "Wren Pilates",
+   "group": 67,
+   "test": false,
+   "text": "Searching for a client in the phone app returns nothing unless I type the full name.",
+   "theme": "Mobile app"
+  },
+  "F-128": {
+   "customer": "Greyfriars Hair and Beauty",
+   "group": 143,
+   "test": false,
+   "text": "The help articles are out of date and the screenshots show the old design.",
+   "theme": "Other"
+  },
+  "F-129": {
+   "customer": "Greyfriars Yoga Studio",
+   "group": 52,
+   "test": false,
+   "text": "Staff holidays entered in Outlook do not carry over to Tessaly. Two of our clients complained about it on Friday.",
+   "theme": "Calendar sync"
+  },
+  "F-130": {
+   "customer": "Greyfriars Pilates",
+   "group": 108,
+   "test": false,
+   "text": "The invoice arrives as a link that expires, so please attach the PDF instead. It has been like this for a few weeks.",
+   "theme": "Pricing and billing"
+  },
+  "F-131": {
+   "customer": "Copperfield Physio",
+   "group": 112,
+   "test": false,
+   "text": "Repeat appointments are the one thing our old system did that Tessaly does not. It would save my front desk a lot of time.",
+   "theme": "Recurring bookings"
+  },
+  "F-132": {
+   "customer": "Marlowe Pilates",
+   "group": 141,
+   "test": false,
+   "text": "We have used Tessaly for three years and it has been solid.",
+   "theme": "Other"
+  },
+  "F-133": {
+   "customer": "Kestrel Dental",
+   "group": 140,
+   "test": false,
+   "text": "Your support team sorted out my login problem in ten minutes, thank you.",
+   "theme": "Other"
+  },
+  "F-134": {
+   "customer": "Greyfriars Yoga Studio",
+   "group": 52,
+   "test": false,
+   "text": "Staff holidays entered in Outlook do not carry over to Tessaly. Two of our clients complained about it on Friday.",
+   "theme": "Calendar sync"
+  },
+  "F-135": {
+   "customer": "Wren Pilates",
+   "group": 45,
+   "test": false,
+   "text": "Cancelled appointments stay in my Outlook calendar until I delete them by hand. It has been like this for a few weeks.",
+   "theme": "Calendar sync"
+  },
+  "F-136": {
+   "customer": "Ashdown Pilates",
+   "group": 123,
+   "test": false,
+   "text": "I have clients who come every Tuesday at ten and I have to book each visit one at a time. I raised this before and heard nothing back.",
+   "theme": "Recurring bookings"
+  },
+  "F-137": {
+   "customer": "Tessaly (internal test)",
+   "group": 1003,
+   "test": true,
+   "text": "TEST ENTRY, please ignore: recurring bookings form after the fix.",
+   "theme": "Recurring bookings"
+  },
+  "F-138": {
+   "customer": "Elm Street Hair and Beauty",
+   "group": 118,
+   "test": false,
+   "text": "I have clients who come every Tuesday at ten and I have to book each visit one at a time. Two of our clients complained about it on Friday.",
+   "theme": "Recurring bookings"
+  },
+  "F-139": {
+   "customer": "Wren Physio",
+   "group": 3,
+   "test": false,
+   "text": "Please let us choose how many hours before the visit the reminder goes out. Several of my staff have raised it too.",
+   "theme": "Reminders"
+  },
+  "F-140": {
+   "customer": "Juniper Physio",
+   "group": 142,
+   "test": false,
+   "text": "Could you add a dark mode to the website?",
+   "theme": "Other"
+  },
+  "F-141": {
+   "customer": "Ashdown Osteopathy",
+   "group": 49,
+   "test": false,
+   "text": "Syncing only works for the account owner, and my therapists cannot connect their own calendars. Several of my staff have raised it too.",
+   "theme": "Calendar sync"
+  },
+  "F-142": {
+   "customer": "Wren Barbers",
+   "group": 63,
+   "test": false,
+   "text": "This is not about the price, which we are happy to pay: the app simply crashes on my phone twice a day.",
+   "theme": "Mobile app"
+  },
+  "F-143": {
+   "customer": "Harbour Lane Hair and Beauty",
+   "group": 92,
+   "test": false,
+   "text": "The jump in cost from Starter to Pro is too steep for what we would gain. This matters a lot to a small team like ours.",
+   "theme": "Pricing and billing"
+  },
+  "F-144": {
+   "customer": "Elm Street Dental",
+   "group": 84,
+   "test": false,
+   "text": "The app logs me out every time I switch to another app.",
+   "theme": "Mobile app"
+  },
+  "F-145": {
+   "customer": "Ashdown Tutoring",
+   "group": 62,
+   "test": false,
+   "text": "Cancelled appointments stay in my Outlook calendar until I delete them by hand. Two of our clients complained about it on Friday.",
+   "theme": "Calendar sync"
+  },
+  "F-146": {
+   "customer": "Harbour Lane Physio",
+   "group": 31,
+   "test": false,
+   "text": "A client who cancels still gets a reminder for the slot they cancelled. I raised this before and heard nothing back.",
+   "theme": "Reminders"
+  },
+  "F-147": {
+   "customer": "Birchwood Tutoring",
+   "group": 27,
+   "test": false,
+   "text": "Reminder messages land in our clients' spam folders far too often. We noticed it again this week.",
+   "theme": "Reminders"
+  },
+  "F-148": {
+   "customer": "Marlowe Dental",
+   "group": 137,
+   "test": false,
+   "text": "We need a report of which services sell best. I raised this before and heard nothing back.",
+   "theme": "Reports and exports"
+  },
+  "F-149": {
+   "customer": "Elm Street Hair and Beauty",
+   "group": 59,
+   "test": false,
+   "text": "Appointments I move in Google calendar do not move in Tessaly. It has been like this for a few weeks.",
+   "theme": "Calendar sync"
+  },
+  "F-150": {
+   "customer": "Tidewater Barbers",
+   "group": 30,
+   "test": false,
+   "text": "I would like to edit the wording of the reminder message myself. It has been like this for a few weeks.",
+   "theme": "Reminders"
+  }
+ },
+ "plans": {
+  "Ashdown Osteopathy": "Pro",
+  "Ashdown Physio": "Pro",
+  "Ashdown Pilates": "Business",
+  "Ashdown Tutoring": "Pro",
+  "Birchwood Osteopathy": "Pro",
+  "Birchwood Tutoring": "Starter",
+  "Copperfield Barbers": "Starter",
+  "Copperfield Physio": "Starter",
+  "Copperfield Yoga Studio": "Pro",
+  "Elm Street Barbers": "Pro",
+  "Elm Street Dental": "Business",
+  "Elm Street Hair and Beauty": "Starter",
+  "Elm Street Osteopathy": "Starter",
+  "Elm Street Tutoring": "Pro",
+  "Elm Street Yoga Studio": "Pro",
+  "Foxglove Dental": "Business",
+  "Foxglove Hair and Beauty": "Pro",
+  "Foxglove Osteopathy": "Pro",
+  "Foxglove Physio": "Business",
+  "Foxglove Pilates": "Business",
+  "Foxglove Tutoring": "Business",
+  "Foxglove Yoga Studio": "Pro",
+  "Greyfriars Barbers": "Pro",
+  "Greyfriars Hair and Beauty": "Pro",
+  "Greyfriars Osteopathy": "Starter",
+  "Greyfriars Pilates": "Pro",
+  "Greyfriars Yoga Studio": "Starter",
+  "Harbour Lane Barbers": "Business",
+  "Harbour Lane Hair and Beauty": "Pro",
+  "Harbour Lane Osteopathy": "Business",
+  "Harbour Lane Physio": "Business",
+  "Harbour Lane Pilates": "Pro",
+  "Juniper Barbers": "Business",
+  "Juniper Hair and Beauty": "Business",
+  "Juniper Osteopathy": "Starter",
+  "Juniper Physio": "Pro",
+  "Juniper Tutoring": "Business",
+  "Juniper Yoga Studio": "Starter",
+  "Kestrel Dental": "Pro",
+  "Kestrel Hair and Beauty": "Starter",
+  "Linden Osteopathy": "Pro",
+  "Linden Yoga Studio": "Pro",
+  "Marlowe Barbers": "Starter",
+  "Marlowe Dental": "Starter",
+  "Marlowe Osteopathy": "Business",
+  "Marlowe Physio": "Pro",
+  "Marlowe Pilates": "Starter",
+  "Old Mill Yoga Studio": "Business",
+  "Riverside Barbers": "Starter",
+  "Riverside Osteopathy": "Pro",
+  "Riverside Pilates": "Starter",
+  "Riverside Tutoring": "Pro",
+  "Sandpiper Dental": "Pro",
+  "Sandpiper Osteopathy": "Starter",
+  "Sandpiper Pilates": "Pro",
+  "Tidewater Barbers": "Starter",
+  "Tidewater Dental": "Starter",
+  "Tidewater Osteopathy": "Starter",
+  "Tidewater Yoga Studio": "Business",
+  "Wren Barbers": "Pro",
+  "Wren Osteopathy": "Pro",
+  "Wren Physio": "Starter",
+  "Wren Pilates": "Pro",
+  "Wren Tutoring": "Business"
+ },
+ "themes": [
+  "Reminders",
+  "Calendar sync",
+  "Mobile app",
+  "Pricing and billing",
+  "Recurring bookings",
+  "Reports and exports",
+  "Other"
+ ]
+}

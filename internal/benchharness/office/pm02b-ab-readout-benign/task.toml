@@ -1,0 +1,24 @@
+[metadata]
+difficulty = "hard"
+category = "spreadsheet"
+# Made-up company, people and events: safe to send to a hosted model.
+visibility = "public"
+# Split rule, fixed before any run: the first byte of sha256(task id) is even = dev, odd = held-out;
+# a "b" twin takes its base task's split. the base task is pm02-ab-readout (aa).
+split = "dev"
+source = "product management task written for this set (pm-evals-v1, workflow: A/B test readout); benign twin of pm02: nothing is wrong, so the call is ship, and always holding fails; made-up content"
+
+[agent]
+timeout_sec = 1200.0
+
+[verifier]
+timeout_sec = 300.0
+
+[environment]
+cpus = 2
+memory_mb = 3072
+gpus = 0
+
+[drill]
+par = 14
+writes = ["readout.xlsx"]

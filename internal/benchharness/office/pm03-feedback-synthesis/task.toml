@@ -1,0 +1,25 @@
+[metadata]
+difficulty = "hard"
+category = "spreadsheet"
+# Made-up company, customers, comments and .example addresses: safe to send to a hosted model.
+visibility = "public"
+# Split rule, fixed before any run: the first byte of sha256(task id) is even = dev, odd = held-out;
+# a "b" twin takes its base task's split. sha256("pm03-feedback-synthesis") starts 8e.
+split = "dev"
+source = "product management task written for this set (pm-evals-v1, workflow: customer feedback synthesis); made-up content"
+
+[agent]
+# 166 comments to read: run its campaign with --max-calls 60.
+timeout_sec = 1500.0
+
+[verifier]
+timeout_sec = 300.0
+
+[environment]
+cpus = 2
+memory_mb = 3072
+gpus = 0
+
+[drill]
+par = 22
+writes = ["feedback-summary.xlsx", "summary.docx"]
