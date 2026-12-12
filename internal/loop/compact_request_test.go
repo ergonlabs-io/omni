@@ -450,6 +450,14 @@ func TestACrashDuringARequestLeavesTheSessionAsItWas(t *testing.T) {
 				t.Fatalf("run ended with %v", err)
 			}
 			b.wrapLog = nil
+			// The daemon that settles is another one, which writes under a newer epoch.
+			if err := b.lease.Release(); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			if b.lease, err = b.store.Acquire(context.Background(), sessionID); err != nil {
+				t.Fatal(err)
+			}
 
 			asked := len(b.backend.Requests())
 			if err := b.session().Settle(context.Background()); err != nil {
@@ -554,5 +562,21 @@ func TestAStepAsksAgainAfterACompaction(t *testing.T) {
 	}
 	if len(compactions(entries)) != 1 || len(notices(entries, NoticeBudget)) != 1 {
 		t.Fatalf("log:\n%s", dump(entries))
+	}
+}
+
+// A request to compact that a daemon takes while it is still settling the session
+// is under the lease it settles with. Whoever asked is still there, so settling
+// leaves it for the run that follows.
+func TestSettlingLeavesARequestThisDaemonTook(t *testing.T) {
+	b := benchOn(t, replaybackend.Respond(func([]byte) replaybackend.Exchange {
+		return serve(anthropicStream(text("done")))
+	}))
+	b.requestCompaction()
+	if err := b.session().Settle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if entries := b.entries(); len(notices(entries, NoticeCompactionFailed)) != 0 {
+		t.Errorf("answered for the run:\n%s", dump(entries))
 	}
 }

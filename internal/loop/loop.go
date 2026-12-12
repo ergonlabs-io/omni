@@ -719,7 +719,9 @@ func (s *Session) Settle(ctx context.Context) error {
 		return err
 	}
 	// Whoever asked has gone with the daemon they asked, and nobody is here to spend for.
-	if o.compact {
+	// Not so a request logged under this lease: this daemon took it while it was still
+	// settling, and the run that follows answers it.
+	if o.compact && o.compactEpoch != s.cfg.Lease.Epoch() {
 		_, err = s.notify("", "warn", NoticeCompactionFailed, "could not compact: the daemon stopped first")
 	}
 	return err

@@ -86,6 +86,8 @@ type opening struct {
 	switched string
 	turn     *startedTurn // openTurn
 	compact  bool         // CompactionWanted
+	// compactEpoch is the epoch the latest request to compact was logged in.
+	compactEpoch uint64
 
 	// Unanswered, as it has it.
 	unanswered []event.ApprovalRequest
@@ -250,7 +252,7 @@ func (o *opening) notice(e event.Entry, n event.Notice) {
 			o.tasks[id] = t
 		}
 	case NoticeCompactionRequested:
-		o.compact = true
+		o.compact, o.compactEpoch = true, e.Epoch
 	case NoticeSkills:
 		o.skills = n.Text
 	case NoticeMemory:
