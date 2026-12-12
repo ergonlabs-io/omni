@@ -22,18 +22,23 @@ ChatGPT subscription can't be used instead.
 
 ## What keeps it safe
 
-- **Your files stay on your computer.** omni sends the AI provider what the model needs
-  to read for the task, on your key. Nothing goes through a service of ours.
+- **Your files stay on your computer, but not private from your AI provider.** Nothing
+  goes through a service of ours. What the assistant reads for a task is sent to the
+  provider you chose, on your key, and their terms say what they keep:
+  [Anthropic](https://privacy.anthropic.com/),
+  [OpenAI](https://openai.com/enterprise-privacy/).
 - **Its commands run in a sandbox.** They can change files only in the folders you gave
   it, and have no network unless you allow it.
-- **After it reads something from outside, a person decides.** Once it has read a
-  downloaded file, an attachment or a web page, every change and every command waits for
-  your yes. A program on your computer can't give that yes for you. See
-  [Permissions](../../configuration/permissions/#tainted-sessions).
+- **After it reads something from outside, a person decides.** Once it has read a web
+  page, a file you attached, a file from outside its folders, a downloaded Office
+  document or PDF, or an answer from a connected service such as email, every change and
+  every command waits for your yes. A program on your computer can't give that yes for
+  you. See [Permissions](../../configuration/permissions/#tainted-sessions).
 - **Office edits are checked.** After a turn that changes a Word, Excel or PowerPoint
   file, omni checks that it still opens and that nothing else in it was lost. The files a
   turn changed can be put back. See [Documents](../../sessions/documents/).
-- **Costs are in dollars, with limits you set.** See
+- **Costs are in dollars, with limits you set.** There is no limit until you set one.
+  See
   [Receipts and limits](../../reference/receipts/).
 
 On a Mac, start with the [desktop app](../../sessions/desktop-app/) and
@@ -111,5 +116,6 @@ macOS and Linux, amd64 and arm64, from the command line. The desktop app is for
 macOS. There is no Windows build.
 
 Next: [Installation](../installation/), then [Your first task](../first-task/) in the
-desktop app, or a first session in the [command-line quickstart](../quickstart/). For what sits between a wrapped agent and the
-API, see [How interception works](../../interception/how-it-works/).
+desktop app, or a first session in the [command-line quickstart](../quickstart/). For
+what sits between a wrapped agent and the API, see [How interception
+works](../../interception/how-it-works/).

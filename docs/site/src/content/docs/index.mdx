@@ -7,12 +7,12 @@ last_updated: 2026-12-11
 
 omni is an AI assistant that runs on your computer. You point it at a folder and say
 what you want done, in plain words. It reads and edits the files there: spreadsheets,
-CSV files, PDFs, Word documents and PowerPoint decks. It can run a task again on a
-schedule, within a spending limit you set. And it stops to ask you before it does
-anything risky.
+CSV files, PDFs, Word documents and PowerPoint decks. And it stops to ask you before it
+does anything risky.
 
 It uses an AI model from Anthropic or OpenAI, on an API key of your own. You pay the
-provider for what you use, and omni shows what that cost in dollars.
+provider for what you use. From the command line, `omni report` shows what each task
+cost in dollars. The desktop app doesn't show spending yet.
 
 ## What you can ask it
 
@@ -29,22 +29,27 @@ provider for what you use, and omni shows what that cost in dollars.
 
 ## Why you can trust it with real work
 
-- **It works on your computer.** Your files stay where they are. omni sends the AI
-  provider what the model needs to read for the task, on your own key, and nothing goes
-  through a service of ours.
+- **It works on your computer, but it isn't private from your AI provider.** Your files
+  stay where they are, and nothing goes through a service of ours. What the assistant
+  reads for a task is sent to the provider you chose, Anthropic or OpenAI, on your own
+  key. What they keep, and for how long, is in their own terms:
+  [Anthropic](https://privacy.anthropic.com/),
+  [OpenAI](https://openai.com/enterprise-privacy/).
 - **Its commands run in a sandbox.** They can change files only in the folders you gave
   it, and they have no network unless you allow it. It asks you before it steps outside.
   See [Permissions](configuration/permissions/).
-- **After it reads something from outside, you decide.** Once it has read a downloaded
-  file, an attachment or a web page, it can't change a file or run a command until you
-  say yes. That yes has to come from you, not from a program on your computer: the app
-  shows you a line to paste into Terminal.
+- **After it reads something from outside, you decide.** Once it has read a web page, a
+  file you attached, a file from outside its folders, a downloaded Word, Excel,
+  PowerPoint or PDF file, or an answer from a connected service such as email, it can't
+  change a file or run a command until you say yes. That yes has to come from you, not
+  from a program on your computer: the app shows you a line to paste into Terminal.
 - **Office edits are checked, and can be put back.** After it changes a Word, Excel or
   PowerPoint file, omni checks that the file still opens, that formulas still calculate,
   and that nothing else in it was lost. You can put back the files a turn changed. See
   [Documents](sessions/documents/).
-- **Costs are in real money, with limits.** omni counts what each task cost in dollars.
-  Set a daily limit in dollars, and work stops when it is reached. See
+- **Costs are in real money, with limits you set.** omni counts what each task cost in
+  dollars, and `omni report` shows it from the command line. There is no limit until you
+  set one: set a daily limit in dollars first, and omni stops work when it is reached. See
   [Receipts and limits](reference/receipts/).
 
 ## Get started
@@ -56,7 +61,9 @@ provider for what you use, and omni shows what that cost in dollars.
 
 In 1.0, omni's browser is limited: omni's own assistant can use it only with a model
 that runs on your computer, or through Claude Code or Codex, and it can't sign in to
-websites for you. See [The browser](sessions/browser/).
+websites for you. See [The browser](sessions/browser/). Schedules, which run a task
+again later within a spending limit, are set from the command line for now with
+`omni schedule`, and the desktop app doesn't show spending yet.
 
 ## For developers
 

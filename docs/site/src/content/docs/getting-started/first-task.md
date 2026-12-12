@@ -39,8 +39,9 @@ download.
 
 1. In omni, open **Settings > API providers**.
 2. Add your Anthropic or OpenAI key. omni keeps it in your Mac's keychain.
-3. omni then offers a daily spending limit in dollars. Set one: $5 is plenty to start.
-   omni stops a task when the day's limit is reached.
+3. omni then offers a daily spending limit in dollars. Set one now: there is no limit
+   until you do. $5 is plenty to start. omni stops a task when the day's limit is
+   reached.
 
 ## 3. Start a task
 
@@ -65,13 +66,13 @@ omni stops and asks before anything risky, such as using the network or working 
 your folder. The question shows in the session, with buttons to allow or reject it. Read
 what it wants to do and why, and say no if it doesn't make sense.
 
-Once a task has read something from outside, such as a downloaded file or a web page,
-omni asks before every change and every command. Some of those yeses can't be given in
-the app, on purpose: a page could try to talk the assistant into something, and a yes
-has to come from a person. The app shows a line to copy into Terminal, the app in
-**Applications > Utilities**. Paste it, press Return, and answer there. If Terminal says
-`command not found`, install omni's command line first: see
-[Installation](../installation/). You can always say no in the app.
+Once a task has read something from outside, such as a web page, a file you attached, or
+a downloaded Office document or PDF, omni asks before every change and every command.
+Some of those yeses can't be given in the app, on purpose: a page could try to talk the
+assistant into something, and a yes has to come from a person. The app shows a line to
+copy into Terminal, the app in **Applications > Utilities**. Paste it, press Return, and
+answer there. If Terminal says `command not found`, install omni's command line first:
+see [Installation](../installation/). You can always say no in the app.
 
 ## 5. Check its work
 
@@ -85,8 +86,8 @@ has to come from a person. The app shows a line to copy into Terminal, the app i
 
 ## 6. See what it cost
 
-omni counts each task's cost in dollars, at list prices. With the command line,
-`omni report` shows the last week. See [Receipts and limits](../../reference/receipts/).
+omni counts each task's cost in dollars, at list prices. The desktop app doesn't show it
+yet. With the command line, `omni report` shows the last week. See [Receipts and limits](../../reference/receipts/).
 
 ## Next tasks to try
 

@@ -13,12 +13,12 @@
 
 omni is an AI assistant that runs on your computer. You point it at a folder and
 say what you want done, in plain words. It reads and edits the files there:
-spreadsheets, CSV files, PDFs, Word documents and PowerPoint decks. It can run a
-task again on a schedule, within a spending limit you set. And it stops to ask you
-before it does anything risky.
+spreadsheets, CSV files, PDFs, Word documents and PowerPoint decks. And it stops
+to ask you before it does anything risky.
 
 It uses an AI model from Anthropic or OpenAI, on an API key of your own. You pay
-the provider for what you use, and omni shows what that cost in dollars.
+the provider for what you use. From the command line, `omni report` shows what
+each task cost in dollars. The desktop app doesn't show spending yet.
 
 ## What you can ask it
 
@@ -36,22 +36,29 @@ the provider for what you use, and omni shows what that cost in dollars.
 
 ## Why you can trust it with real work
 
-- **It works on your computer.** Your files stay where they are. omni sends the
-  AI provider what the model needs to read for the task, on your own key, and
-  nothing goes through a service of ours.
+- **It works on your computer, but it isn't private from your AI provider.**
+  Your files stay where they are, and nothing goes through a service of ours.
+  What the assistant reads for a task is sent to the provider you chose,
+  Anthropic or OpenAI, on your own key. What they keep, and for how long, is in
+  their own terms: [Anthropic](https://privacy.anthropic.com/),
+  [OpenAI](https://openai.com/enterprise-privacy/).
 - **Its commands run in a sandbox.** They can change files only in the folders
   you gave it, and they have no network unless you allow it. It asks you before it
   steps outside.
-- **After it reads something from outside, you decide.** Once it has read a
-  downloaded file, an attachment or a web page, it can't change a file or run a
-  command until you say yes. That yes has to come from you, not from a program on
-  your computer: the app shows you a line to paste into Terminal.
+- **After it reads something from outside, you decide.** Once it has read a web
+  page, a file you attached, a file from outside its folders, a downloaded Word,
+  Excel, PowerPoint or PDF file, or an answer from a connected service such as
+  email, it can't change a file or run a command until you say yes. That yes has
+  to come from you, not from a program on your computer: the app shows you a
+  line to paste into Terminal.
 - **Office edits are checked, and can be put back.** After it changes a Word,
   Excel or PowerPoint file, omni checks that the file still opens, that formulas
   still calculate, and that nothing else in it was lost. You can put back the
   files a turn changed.
-- **Costs are in real money, with limits.** omni counts what each task cost in
-  dollars. Set a daily limit in dollars, and work stops when it is reached.
+- **Costs are in real money, with limits you set.** omni counts what each task
+  cost in dollars, and `omni report` shows it from the command line. There is no
+  limit until you set one: set a daily limit in dollars first, and omni stops
+  work when it is reached.
 
 ## Get started
 
@@ -64,7 +71,8 @@ the provider for what you use, and omni shows what that cost in dollars.
    time macOS won't open it. Click **Done**, then go to **System Settings >
    Privacy & Security**, scroll down, and click **Open Anyway** beside omni.
 3. In omni, open **Settings > API providers** and add an Anthropic or OpenAI API
-   key. The app offers to set a daily spending limit.
+   key. Then set a daily spending limit in dollars when the app offers it: there
+   is none until you do.
 4. Choose **New session**, pick a folder, and say what you want done. The first
    screen has examples to start from.
 
@@ -83,6 +91,8 @@ Windows version. See [Install the command line](#install-the-command-line).
 - **Schedules are set from the command line.** `omni schedule` runs a task later
   or again and again, and pauses it at a spending limit. The desktop app doesn't
   make schedules yet.
+- **The desktop app doesn't show what tasks cost.** `omni report` does, from the
+  command line.
 - **The desktop app is for macOS only**, and you update it by hand.
 
 ## Learn more

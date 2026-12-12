@@ -81,8 +81,8 @@ safeguard it needs, and no setting changes that: the safeguards come with update
 |---|---|---|
 | `mock` | Practice sites on this computer | Nothing |
 | `public_sites` | Real websites | Your rules, taint tracking and its gate, rules for each browser step, limits on addresses, and captures and old sessions removed on time. All in place |
-| `signed_in` | Websites you've signed in to | A way to take the browser over, sign-ins kept under a key your computer holds (measured by a person), approvals only you can give, and an independent security review of the browser |
-| `real_model` | A hosted model driving the browser in a native session | The independent security reviews of the sandbox and of the browser |
+| `signed_in` | Websites you've signed in to | A way to take the browser over, sign-ins kept under a key your computer holds (measured by a person), approvals only you can give, and a security review of the browser by someone other than its authors, which hasn't been done |
+| `real_model` | A hosted model driving the browser in a native session | A review of the sandbox by someone other than its author (done 2026-11-02: tested live on macOS, and on Linux with bubblewrap, without independent probing of system calls), and the browser review above |
 | `real_chrome`, `computer_use` | Your own Chrome, and your other apps | Not offered |
 
 Claude Code and Codex with `--browser` don't need `real_model`: they use the browser on
