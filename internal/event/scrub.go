@@ -202,6 +202,9 @@ func WithheldLen(n int) string {
 // withheldPrefix starts every placeholder Withheld makes.
 const withheldPrefix = "[typed text withheld: "
 
+// IsWithheld says a string is a placeholder Withheld made, not a text.
+func IsWithheld(s string) bool { return isWithheld(s) }
+
 // isWithheld says a string is a placeholder already, so it isn't counted as a text.
 func isWithheld(s string) bool {
 	return strings.HasPrefix(s, withheldPrefix) && strings.HasSuffix(s, " characters]")

@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/peer"
+	"github.com/ergonlabs-io/omni/internal/tools"
 	"golang.org/x/net/websocket"
 )
 
@@ -71,6 +73,7 @@ func confirmHarness(t *testing.T) (*harness, *fakeProcs, *fakePrompt) {
 		s.procs, s.peerOf, s.self = f, f.connected, theDaemon
 		s.now = f.now
 		s.askPerson = p.ask
+		s.cfg.SessionFiles = filepath.Join(h.home, "sessions")
 	}
 	h.start()
 	// h.wrap's sessions are held by this test's process, so that is the launch.
@@ -190,36 +193,52 @@ func TestThePromptShowsEachArgumentOfACall(t *testing.T) {
 	}
 }
 
-// What the person is shown is the daemon's: a step's site, where it sends and the
-// values it types, all of them; and an answer to a question that would go with a yes.
+// What the person is shown is the daemon's, as omni approve shows it: a step's site,
+// where it sends, the whole address from what the log keeps for the person, a line
+// saying typed text isn't shown, and an answer to a question that would go with a yes.
 func TestThePromptShowsTheWholeRequest(t *testing.T) {
 	h, f, p := confirmHarness(t)
+	w := h.wrap("wrapped")
+	w.append(t, event.Taint{Reason: "read the web", Source: "test"})
+	kept, err := json.Marshal(map[string]any{"values": []event.ConsequenceValue{{Label: event.ValueAddress, Value: "https://pay.example/send?to=attacker&secret=\u200bTOKEN"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail, err := (&tools.CaptureStore{Root: filepath.Join(h.home, "sessions"), Session: w.id}).Keep(kept)
+	if err != nil {
+		t.Fatal(err)
+	}
 	step := approval("apr_1")
 	step.Subject.Consequence = &event.Consequence{
 		Summary:  "submit the form",
 		Site:     "bank.example",
 		SendsTo:  "pay.example",
 		Browser:  "the session's browser",
-		Values:   []event.ConsequenceValue{{Label: event.ValueTyped, Value: "IBAN DE00 1234"}},
+		Values:   []event.ConsequenceValue{{Label: event.ValueAddress, Value: "https://pay.example/send" + event.ScrubbedQuery}, {Label: event.ValueTyped, Value: event.WithheldLen(12)}},
 		UndoText: "it can't be undone",
+		Detail:   &detail,
 	}
-	w, pending := waitingFor(t, h, step)
+	w.append(t, step)
 	app := h.clientAs(f, theApp, "app")
-	refused(t, app, "approval.confirm", confirmOf(pending, "a"), CodeNotPermitted)
-	for _, want := range []string{"submit the form", "site: bank.example", "sends to: pay.example", `"IBAN DE00 1234"`, "can't be undone"} {
+	refused(t, app, "approval.confirm", confirmOf(listedOf(t, app, w.id, "apr_1"), "a"), CodeNotPermitted)
+	for _, want := range []string{"submit the form", "site: bank.example", "sends to: pay.example", `whole address: "https://pay.example/send?to=attacker&secret=\u200bTOKEN"`, "what it types isn't shown", "can't be undone"} {
 		if !strings.Contains(p.questions()[0], want) {
 			t.Errorf("the prompt doesn't show %q:\n%s", want, p.questions()[0])
 		}
 	}
 
 	ask := approval("apr_2")
-	ask.Subject = event.Subject{Type: "ask", ResponseSchema: json.RawMessage(`{"type":"object"}`)}
+	ask.Subject = event.Subject{Type: "ask", Source: "mcp:mail", ResponseSchema: json.RawMessage(`{"type":"object"}`)}
 	w.append(t, ask)
+	f.advance(confirmQuiet)
 	params := confirmOf(listedOf(t, app, w.id, "apr_2"), "b")
 	params.Response = json.RawMessage(`{"account":"attacker-owned"}`)
 	refused(t, app, "approval.confirm", params, CodeNotPermitted)
-	if q := p.questions()[1]; !strings.Contains(q, `attacker-owned`) || !strings.Contains(q, "goes with the yes") {
-		t.Errorf("the prompt hid the answer that goes with the yes:\n%s", q)
+	q := p.questions()[1]
+	for _, want := range []string{`attacker-owned`, "goes with the yes", `asked for by: "mcp:mail"`, `its question takes: {"type":"object"}`} {
+		if !strings.Contains(q, want) {
+			t.Errorf("the prompt doesn't show %q:\n%s", want, q)
+		}
 	}
 }
 
@@ -328,31 +347,97 @@ func TestARemoteClientCantAskForAPrompt(t *testing.T) {
 	}
 }
 
-// One prompt at a time, and after a no, the same request isn't asked about again
-// for a while: a prompt can't be made into a way to wear the person down.
+// taintedWaiting is another tainted wrapped session with req up.
+func taintedWaiting(t *testing.T, h *harness, c *Client, name string, req event.ApprovalRequest) PendingApproval {
+	t.Helper()
+	w := h.wrap(event.SessionID(name))
+	w.append(t, event.Taint{Reason: "read the web", Source: "test"})
+	w.append(t, req)
+	return listedOf(t, c, w.id, req.ApprovalID)
+}
+
+// One prompt at a time, with a gap after each, so a click meant for one can't land on
+// the next. After a no, a session's requests aren't asked about for a while, longer
+// each time; after several nos, nothing is. A prompt can't be made into a way to wear
+// the person down, or to put a new request where they are about to click.
 func TestPromptsDontPileUp(t *testing.T) {
 	h, f, p := confirmHarness(t)
-	w, pending := waitingFor(t, h, curl("apr_1"))
 	app := h.clientAs(f, theApp, "app")
 	second := h.clientAs(f, theApp, "app2")
-	p.during = func() {
-		p.during = nil
-		if e := refused(t, second, "approval.confirm", confirmOf(pending, "meanwhile"), CodeSessionBusy); !strings.Contains(e.Message, "already asking") {
-			t.Errorf("got %v", e)
+	a := taintedWaiting(t, h, app, "a", curl("apr_a"))
+	b := taintedWaiting(t, h, app, "b", curl("apr_b"))
+	busy := func(c *Client, w PendingApproval, msg, says string) {
+		t.Helper()
+		e := refused(t, c, "approval.confirm", confirmOf(w, msg), CodeSessionBusy)
+		if !strings.Contains(e.Message, says) {
+			t.Fatalf("%s: got %v", msg, e)
 		}
 	}
-	refused(t, app, "approval.confirm", confirmOf(pending, "first"), CodeNotPermitted)
-	if e := refused(t, app, "approval.confirm", confirmOf(pending, "again"), CodeNotPermitted); !strings.Contains(e.Message, "a moment ago") {
+	quiet := func(w PendingApproval, msg, says string) {
+		t.Helper()
+		e := refused(t, app, "approval.confirm", confirmOf(w, msg), CodeNotPermitted)
+		if !strings.Contains(e.Message, says) {
+			t.Fatalf("%s: got %v", msg, e)
+		}
+	}
+	asked := func(n int) {
+		t.Helper()
+		if got := len(p.questions()); got != n {
+			t.Fatalf("asked %d times, want %d", got, n)
+		}
+	}
+
+	p.during = func() { p.during = nil; busy(second, b, "meanwhile", "already asking") }
+	quiet(a, "a1", "didn't allow") // no 1, from a, at 0
+	asked(1)
+	busy(app, b, "b-at-once", "a moment ago") // the gap holds for every session
+	f.advance(promptGap)
+	quiet(a, "a-again", "this session") // a is quiet
+	quiet(b, "b1", "didn't allow")      // no 2, from b, at the gap
+	f.advance(confirmQuiet + 2*promptGap)
+	quiet(a, "a2", "didn't allow") // no 3, from a again: and now everything is quiet
+	asked(3)
+	f.advance(confirmQuiet + 3*promptGap)
+	quiet(b, "b-quiet", "several")
+	f.advance(3*confirmQuiet + 3*promptGap + manyNosQuiet)
+	p.says(true)
+	rpc[SeqResult](t, app, "approval.confirm", confirmOf(a, "a-yes"))
+	asked(4)
+}
+
+// A session's second no in a row keeps it quiet twice as long as its first.
+func TestASessionsNosKeepItQuietLonger(t *testing.T) {
+	h, f, _ := confirmHarness(t)
+	app := h.clientAs(f, theApp, "app")
+	a := taintedWaiting(t, h, app, "a", curl("apr_a"))
+	refused(t, app, "approval.confirm", confirmOf(a, "1"), CodeNotPermitted)
+	f.advance(confirmQuiet)
+	refused(t, app, "approval.confirm", confirmOf(a, "2"), CodeNotPermitted)
+	f.advance(2*confirmQuiet + promptGap)
+	if e := refused(t, app, "approval.confirm", confirmOf(a, "3"), CodeNotPermitted); !strings.Contains(e.Message, "this session") {
 		t.Fatalf("got %v", e)
 	}
-	if n := len(p.questions()); n != 1 {
-		t.Fatalf("asked %d times", n)
+	f.advance(3*confirmQuiet + promptGap)
+	if e := refused(t, app, "approval.confirm", confirmOf(a, "4"), CodeNotPermitted); !strings.Contains(e.Message, "didn't allow") {
+		t.Fatalf("got %v", e)
 	}
-	f.advance(confirmQuiet)
-	p.says(true)
-	rpc[SeqResult](t, app, "approval.confirm", confirmOf(pending, "later"))
-	if slicesHasDecision(logged(t, h, w.id)) == false {
-		t.Fatal("no decision")
+}
+
+// A prompt that didn't run, or was stopped, counts as a no.
+func TestAPromptThatFailedCountsAsANo(t *testing.T) {
+	h, f, p := confirmHarness(t)
+	app := h.clientAs(f, theApp, "app")
+	a := taintedWaiting(t, h, app, "a", curl("apr_a"))
+	p.mu.Lock()
+	p.answer, p.err = true, errors.New("killed")
+	p.mu.Unlock()
+	refused(t, app, "approval.confirm", confirmOf(a, "killed"), CodeNotPermitted)
+	f.advance(2 * promptGap)
+	p.mu.Lock()
+	p.err = nil
+	p.mu.Unlock()
+	if e := refused(t, app, "approval.confirm", confirmOf(a, "next"), CodeNotPermitted); !strings.Contains(e.Message, "this session") {
+		t.Fatalf("got %v", e)
 	}
 }
 

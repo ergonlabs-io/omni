@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/approvalview"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/personprompt"
 )
@@ -41,12 +43,22 @@ import (
 // Accessibility, which can press a button in any window, the system's own dialogs
 // among them. That is the same as such a program typing into the person's terminal.
 
-// confirmQuiet is how long, after the person says no to a request, omni won't ask
-// about it again.
-const confirmQuiet = 30 * time.Second
+// How often the person can be asked. Between any two prompts there is a gap, so a
+// click meant for one can't land on the next. After a no, a session's requests aren't
+// asked about for a while, longer each time; after several nos from anywhere, nothing
+// is for a while. A prompt that didn't run, or was stopped, counts as a no.
+const (
+	promptGap       = 3 * time.Second
+	confirmQuiet    = 30 * time.Second
+	maxConfirmQuiet = 15 * time.Minute
+	manyNos         = 3
+	manyNosWithin   = 10 * time.Minute
+	manyNosQuiet    = 2 * time.Minute
+)
 
-// requestDigest names a request exactly, as the daemon holds it.
-func requestDigest(r event.ApprovalRequest) string {
+// requestHash names a request exactly, as the daemon holds it. A session's writer
+// checks it, so it is a plain hash: the writer may be another process.
+func requestHash(r event.ApprovalRequest) string {
 	b, err := json.Marshal(r)
 	if err != nil {
 		return ""
@@ -55,43 +67,78 @@ func requestDigest(r event.ApprovalRequest) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// requestDigest is what a client is given to name a request back. It is keyed with
+// this daemon's secret, so a client shown a request with something left out of it
+// can't test guesses at what was left out against it.
+func (s *Server) requestDigest(r event.ApprovalRequest) string {
+	mac := hmac.New(sha256.New, s.tokenKey)
+	mac.Write([]byte("omni approval digest\x00" + requestHash(r)))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// sameRequest says whether digest is what this daemon gives for r.
+func (s *Server) sameRequest(r event.ApprovalRequest, digest string) bool {
+	return hmac.Equal([]byte(s.requestDigest(r)), []byte(digest))
+}
+
 // pendingOf is a request still waiting, as a client is shown it.
-func pendingOf(id event.SessionID, r event.ApprovalRequest) PendingApproval {
-	return PendingApproval{SessionID: id, Request: r, Digest: requestDigest(r)}
+func (s *Server) pendingOf(id event.SessionID, r event.ApprovalRequest) PendingApproval {
+	return PendingApproval{SessionID: id, Request: r, Digest: s.requestDigest(r)}
 }
 
 // confirms is what keeps the daemon's prompts from piling up.
 type confirms struct {
-	mu      sync.Mutex
-	asking  bool
-	refused map[string]time.Time
+	mu       sync.Mutex
+	asking   bool
+	ended    time.Time
+	sessions map[event.SessionID]*refusals
+	nos      []time.Time
+	quiet    time.Time
 }
 
-// begin takes the one prompt there is, for the request named key.
-func (q *confirms) begin(key string, now time.Time) (func(no bool), error) {
+// refusals are a session's nos in a row, and until when it isn't asked about.
+type refusals struct {
+	n     int
+	until time.Time
+}
+
+// begin takes the one prompt there is, for a request of session's. end says how it
+// went, and when.
+func (q *confirms) begin(session event.SessionID, now time.Time) (end func(yes bool, at time.Time), err error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if q.asking {
+	switch r := q.sessions[session]; {
+	case q.asking:
 		return nil, fail(rpcServerError, CodeSessionBusy, "omni is already asking you about something: answer that first")
-	}
-	for k, at := range q.refused {
-		if now.Sub(at) >= confirmQuiet {
-			delete(q.refused, k)
-		}
-	}
-	if _, ok := q.refused[key]; ok {
-		return nil, fail(rpcServerError, CodeNotPermitted, "you said no to this a moment ago, so omni won't ask about it again just yet")
+	case now.Before(q.ended.Add(promptGap)):
+		return nil, fail(rpcServerError, CodeSessionBusy, "omni asked you something a moment ago: ask again in a few seconds")
+	case now.Before(q.quiet):
+		return nil, notConfirmed("you said no to several requests just now, so omni won't ask you anything for a while: answer in a terminal with omni approve")
+	case r != nil && now.Before(r.until):
+		return nil, notConfirmed("you said no to a request from this session a moment ago, so omni won't ask about its requests just yet")
 	}
 	q.asking = true
-	return func(no bool) {
+	return func(yes bool, at time.Time) {
 		q.mu.Lock()
 		defer q.mu.Unlock()
-		q.asking = false
-		if no {
-			if q.refused == nil {
-				q.refused = map[string]time.Time{}
-			}
-			q.refused[key] = now
+		q.asking, q.ended = false, at
+		if q.sessions == nil {
+			q.sessions = map[event.SessionID]*refusals{}
+		}
+		r := q.sessions[session]
+		if yes {
+			delete(q.sessions, session)
+			return
+		}
+		if r == nil {
+			r = &refusals{}
+			q.sessions[session] = r
+		}
+		r.n++
+		r.until = at.Add(min(confirmQuiet<<min(r.n-1, 10), maxConfirmQuiet))
+		q.nos = append(slices.DeleteFunc(q.nos, func(t time.Time) bool { return at.Sub(t) > manyNosWithin }), at)
+		if len(q.nos) >= manyNos {
+			q.quiet, q.nos = at.Add(manyNosQuiet), nil
 		}
 	}, nil
 }
@@ -209,7 +256,7 @@ func (c *call) approvalConfirm(p ConfirmParams) (SeqResult, error) {
 		return SeqResult{}, err
 	}
 	switch {
-	case requestDigest(w.req) != p.RequestDigest:
+	case !c.s.sameRequest(w.req, p.RequestDigest):
 		return SeqResult{}, notConfirmed("this approval's request changed after it was shown: look at it again")
 	case !containsOption(w.req.Options, p.Decision):
 		return SeqResult{}, invalidParams("%q is not one of this request's options", p.Decision)
@@ -217,13 +264,19 @@ func (c *call) approvalConfirm(p ConfirmParams) (SeqResult, error) {
 		return SeqResult{}, invalidParams("only a question takes a response")
 	case !w.tainted && w.req.ReasonCode != event.ReasonPersonOnly:
 		return SeqResult{}, invalidParams("this doesn't need a person to confirm it: approval.decide answers it")
+	case !showable(w.req):
+		return SeqResult{}, notConfirmed("this request doesn't say enough for omni to show you what it would do in a dialog: answer it with omni approve in a terminal of your own, outside any session")
 	}
-	done, err := c.s.confirms.begin(string(w.meta.ID)+"\x00"+string(p.ApprovalID), c.s.now())
+	text := c.consent(w, p)
+	if err := personprompt.Check(text); err != nil {
+		return SeqResult{}, notConfirmed("%s", err)
+	}
+	end, err := c.s.confirms.begin(w.meta.ID, c.s.now())
 	if err != nil {
 		return SeqResult{}, err
 	}
-	yes, err := c.s.askPerson(c.ctx, c.consent(w, p))
-	done(err == nil && !yes)
+	yes, err := c.s.askPerson(c.ctx, text)
+	end(err == nil && yes, c.s.now())
 	if err != nil {
 		return SeqResult{}, notConfirmed("omni couldn't ask you: %v", err)
 	}
@@ -241,7 +294,7 @@ func (c *call) approvalConfirm(p ConfirmParams) (SeqResult, error) {
 		By:         c.c.identity,
 		Response:   p.Response,
 	}}
-	seq, err := c.s.writeWakeDecision(c.ctx, l, item, decisionGuard(true, p.RequestDigest))
+	seq, err := c.s.writeWakeDecision(c.ctx, l, item, decisionGuard(true, requestHash(w.req)))
 	if err != nil {
 		return SeqResult{}, err
 	}
@@ -260,7 +313,18 @@ func commandLines(tool, command string) string {
 	for k := range args {
 		keys = append(keys, k)
 	}
-	slices.Sort(keys)
+	// The command first, so nothing sorted ahead of it can push it out of view.
+	slices.SortFunc(keys, func(a, b string) int {
+		switch {
+		case a == b:
+			return 0
+		case a == "command":
+			return -1
+		case b == "command":
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
 	var b strings.Builder
 	for _, k := range keys {
 		v, ok := args[k].(string)
@@ -271,6 +335,14 @@ func commandLines(tool, command string) string {
 		fmt.Fprintf(&b, "%s %s: %s\n", tool, strconv.Quote(event.Clean(k)), strconv.Quote(event.Clean(v)))
 	}
 	return b.String()
+}
+
+// showable says whether a request says enough for a dialog to show what it would do:
+// a command, a step's consequence, a document's change, or a question. A tool's request
+// with only a title, as a wrapped agent's other tools and file changes have, doesn't.
+func showable(r event.ApprovalRequest) bool {
+	s := r.Subject
+	return s.Command != "" || s.Consequence != nil || s.Document != nil || s.Type == "ask"
 }
 
 func containsOption(options []event.ApprovalOption, o event.ApprovalOption) bool {
@@ -290,7 +362,9 @@ var decisionWords = map[event.ApprovalOption]string{
 }
 
 // consent is the whole of what the person is asked, all of it the daemon's: what a
-// client says about the request isn't in it.
+// client says about the request isn't in it, beyond the name it gives itself, which is
+// shown as that. It is what omni approve shows, with every address whole; one that
+// can't be shown whole isn't asked about (personprompt.Check).
 func (c *call) consent(w waitingRequest, p ConfirmParams) string {
 	var b strings.Builder
 	b.WriteString("A session is waiting for your yes.\n\n")
@@ -303,28 +377,43 @@ func (c *call) consent(w waitingRequest, p ConfirmParams) string {
 	if name == "" {
 		name = string(w.meta.ID)
 	}
-	fmt.Fprintf(&b, "Session: %s", strings.Join(strings.Fields(name), " "))
+	fmt.Fprintf(&b, "Session: %s", event.Excerpt(name, 80))
 	if addr != "" {
-		fmt.Fprintf(&b, " (%s)", addr)
+		fmt.Fprintf(&b, " (%s)", event.Excerpt(addr, 120))
 	}
 	b.WriteString("\n")
 	if w.tainted {
 		b.WriteString("It has read something from outside, such as an email or a web page, so only you can say yes.\n")
 	}
+	c.s.mu.Lock()
+	asker := c.c.ownerName
+	c.s.mu.Unlock()
+	fmt.Fprintf(&b, "A program on this computer that calls itself %s asked omni to ask you.\n", strconv.Quote(event.Excerpt(asker, 60)))
 	b.WriteString("\n" + event.Item{Body: w.req}.Text() + "\n")
 	s := w.req.Subject
+	if s.Source != "" {
+		fmt.Fprintf(&b, "asked for by: %s\n", strconv.Quote(event.Excerpt(s.Source, 80)))
+	}
 	if s.Command != "" && s.Consequence == nil {
-		tool := s.Tool
+		tool := event.Excerpt(s.Tool, 40)
 		if tool == "" {
 			tool = "runs"
 		}
-		b.WriteString(commandLines(strings.Join(strings.Fields(tool), " "), s.Command))
+		b.WriteString(commandLines(tool, s.Command))
+	}
+	if con := s.Consequence; con != nil {
+		read := func(session event.SessionID, ref event.Capture) ([]byte, bool, error) {
+			got, err := c.sessionReadCapture(ReadCaptureParams{SessionID: session, SHA256: ref.SHA256})
+			return got.Data, got.Gone, err
+		}
+		approvalview.Addresses(&b, "", *con, read, true)
+		approvalview.Withheld(&b, "", *con)
 	}
 	if d := s.Document; d != nil {
-		fmt.Fprintf(&b, "document: edits %s, %d changes\n", strconv.Quote(event.Clean(d.Path)), d.Changes)
-		for _, line := range strings.Split(strings.TrimRight(d.Patch, "\n"), "\n") {
-			b.WriteString("  | " + event.Clean(line) + "\n")
-		}
+		approvalview.Document(&b, "", *d)
+	}
+	if len(s.ResponseSchema) > 0 {
+		fmt.Fprintf(&b, "its question takes: %s\n", strings.Join(strings.Fields(event.Clean(string(s.ResponseSchema))), " "))
 	}
 	if len(p.Response) > 0 {
 		fmt.Fprintf(&b, "\nYour answer to its question, which goes with the yes: %s\n", strconv.Quote(string(p.Response)))

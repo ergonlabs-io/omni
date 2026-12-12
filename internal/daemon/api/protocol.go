@@ -1237,7 +1237,8 @@ type (
 		Request   event.ApprovalRequest `json:"request"`
 		// Digest names this exact request, as the daemon has it. A yes that needs a
 		// person names it back, so it answers what was shown and nothing that has
-		// since taken the same approval ID.
+		// since taken the same approval ID. It is keyed with a secret of the
+		// daemon's, so it says nothing about what a client wasn't shown.
 		Digest string `json:"digest"`
 	}
 	// ListApprovalsResult is every pending request in scope.

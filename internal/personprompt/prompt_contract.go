@@ -28,8 +28,12 @@ func Ask(_ context.Context, text string) (bool, error) {
 	if dir == "" {
 		return false, ErrUnavailable
 	}
+	text = Clean(text)
+	if err := Check(text); err != nil {
+		return false, err
+	}
 	n := asked.Add(1)
-	if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("asked-%d.txt", n)), []byte(Fit(text)), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("asked-%d.txt", n)), []byte(text), 0o600); err != nil {
 		return false, err
 	}
 	answer, err := os.ReadFile(filepath.Join(dir, "answer"))

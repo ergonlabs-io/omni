@@ -240,7 +240,7 @@ func checkDecision(f *fold, item event.Item, clean bool, digest string) error {
 	if i < 0 {
 		return fail(rpcServerError, CodeNotFound, "no approval %q", d.ApprovalID)
 	}
-	if digest != "" && requestDigest(f.pending[i]) != digest {
+	if digest != "" && requestHash(f.pending[i]) != digest {
 		return fail(rpcServerError, CodeNotPermitted, "this approval's request changed after it was shown: look at it again")
 	}
 	if !slices.Contains(f.pending[i].Options, d.Decision) {

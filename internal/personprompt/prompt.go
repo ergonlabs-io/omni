@@ -10,7 +10,6 @@ package personprompt
 
 import (
 	"errors"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -22,16 +21,22 @@ const Timeout = 2 * time.Minute
 // ErrUnavailable is a system with no prompt omni can show.
 var ErrUnavailable = errors.New("omni can't ask you in a prompt of its own on this system: answer in a terminal of your own with omni approve")
 
-// maxText is the most of a question a prompt shows, in characters.
-const maxText = 2400
+// ErrTooLong is a question too long to show whole. Nothing is ever left out of what a
+// person says yes to, so it isn't asked here at all.
+var ErrTooLong = errors.New("this is too long to show whole in a dialog: answer it with omni approve in a terminal of your own, outside any session")
 
-// Fit makes text right for a prompt: cleaned of anything that draws as nothing or
-// moves what comes after it, and, if it is too long, its start and its end with a
-// line between saying how much was left out, so the end of a long command is never
-// out of view.
-func Fit(text string) string {
+// The most a prompt shows. Past either, the question isn't asked (ErrTooLong).
+const (
+	maxText  = 3000
+	maxLines = 40
+)
+
+// Clean takes out of text anything that draws as nothing or moves what comes after it:
+// control characters, zero widths, joiners, bidi controls, variation selectors, tags,
+// and the characters that are blank yet aren't spaces.
+func Clean(text string) string {
 	text = strings.ToValidUTF8(text, string(utf8.RuneError))
-	text = strings.Map(func(r rune) rune {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
 		switch {
 		case r == '\n':
 			return r
@@ -39,16 +44,23 @@ func Fit(text string) string {
 			return ' '
 		case r < 0x20, r >= 0x7f && r <= 0x9f: // C0, DEL and C1, including ESC
 			return -1
-		case r >= 0x200b && r <= 0x200f, r >= 0x2028 && r <= 0x202e, r >= 0x2060 && r <= 0x2069, r == 0xfeff:
-			return -1 // zero widths, line breaks, bidi controls
+		case r >= 0x200b && r <= 0x200f, r >= 0x2028 && r <= 0x202e, r >= 0x2060 && r <= 0x206f, r == 0xfeff:
+			return -1 // zero widths, joiners, line breaks, bidi controls
+		case r == 0x00ad, r == 0x034f, r == 0x061c, r == 0x115f, r == 0x1160, r == 0x17b4, r == 0x17b5,
+			r == 0x180e, r == 0x2800, r == 0x3164, r == 0xffa0:
+			return -1 // soft hyphen, combining grapheme joiner, Arabic letter mark, fillers, braille blank
+		case r >= 0xfe00 && r <= 0xfe0f, r >= 0xe0000 && r <= 0xe0fff:
+			return -1 // variation selectors, tags
 		}
 		return r
-	}, text)
-	runes := []rune(strings.TrimSpace(text))
-	if len(runes) <= maxText {
-		return string(runes)
+	}, text))
+}
+
+// Check says whether text, cleaned, can be shown whole: nil, or ErrTooLong.
+func Check(text string) error {
+	text = Clean(text)
+	if utf8.RuneCountInString(text) > maxText || strings.Count(text, "\n")+1 > maxLines {
+		return ErrTooLong
 	}
-	half := maxText / 2
-	cut := len(runes) - 2*half
-	return string(runes[:half]) + "\n[… " + strconv.Itoa(cut) + " characters not shown: see them in the omni app …]\n" + string(runes[len(runes)-half:])
+	return nil
 }

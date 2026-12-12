@@ -54,6 +54,7 @@ var layers = map[string]layer{
 	"internal/glob":         layerCore,
 	"internal/modelname":    layerCore,
 	"internal/ownports":     layerCore, // the loopback ports omni listens on, which full access still can't reach
+	"internal/personprompt": layerCore, // the system's own yes-or-no dialog, for a person's yes from the app
 	"internal/policy/org":   layerCore, // the org's policy, read and checked; config narrows to it, policy applies its rules
 	"internal/keychain":     layerCore, // the OS keychain, for MCP sign-ins and provider keys
 	"internal/sessionbus":   layerCore,
@@ -67,6 +68,7 @@ var layers = map[string]layer{
 	"internal/peerproto": layerProtocol,
 	"internal/relay":     layerProtocol,
 
+	"internal/approvalview":  layerServices, // what a person is shown before a yes, in omni approve and the dialog
 	"internal/apikeys":       layerServices,
 	"internal/audit":         layerServices,
 	"internal/address":       layerServices,

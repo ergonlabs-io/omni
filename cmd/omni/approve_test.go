@@ -453,3 +453,19 @@ func TestApproveNamesTheRequestItListed(t *testing.T) {
 		t.Fatalf("named a request it didn't list: %+v", p)
 	}
 }
+
+// A typed text stays withheld in the list, and the list says it isn't shown, so its
+// placeholder never passes for the text.
+func TestTheListSaysTypedTextIsntShown(t *testing.T) {
+	typed := []api.PendingApproval{{SessionID: "ses_1", Request: event.ApprovalRequest{
+		ApprovalID: "apr-1",
+		Subject: event.Subject{Type: "tool", Tool: "browser_type", Consequence: &event.Consequence{
+			Summary: "Type into the form", Site: "https://bank.example", Browser: "omni's own browser",
+			Values: []event.ConsequenceValue{{Label: event.ValueTyped, Value: event.WithheldLen(12)}},
+		}},
+		Options: []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
+	}}}
+	if text := listed(t, typed, nil, false); !strings.Contains(text, "  what it types isn't shown: omni keeps typed text out of view\n") {
+		t.Errorf("%s", text)
+	}
+}

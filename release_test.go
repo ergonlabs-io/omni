@@ -386,3 +386,34 @@ func TestReleaseVerify(t *testing.T) {
 		})
 	}
 }
+
+// The prompt that answers from a file is for the desktop app's contract tests only: a
+// release is built without the tag that brings it in, so its daemon asks the person.
+func TestAReleaseHasNoTestPrompt(t *testing.T) {
+	for _, file := range []string{"Makefile", "install.sh"} {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "omni_contract") {
+			t.Errorf("%s builds with the omni_contract tag", file)
+		}
+	}
+	workflows, _ := filepath.Glob(".github/workflows/*")
+	for _, file := range workflows {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "omni_contract") {
+			t.Errorf("%s builds with the omni_contract tag", file)
+		}
+	}
+	out, err := exec.Command("go", "list", "-f", "{{join .GoFiles \" \"}}", "./internal/personprompt").CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list: %v: %s", err, out)
+	}
+	if strings.Contains(string(out), "prompt_contract.go") || !strings.Contains(string(out), "prompt.go") {
+		t.Fatalf("a plain build of personprompt has %s", out)
+	}
+}

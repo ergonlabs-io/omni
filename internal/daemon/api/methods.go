@@ -2030,7 +2030,7 @@ func (c *call) approvalList(p ListApprovalsParams) (ListApprovalsResult, error) 
 	err := c.eachSession(p.SessionID, func(meta event.SessionMeta, f *fold) bool {
 		var pending []PendingApproval
 		for _, r := range f.pending {
-			pending = append(pending, pendingOf(meta.ID, r))
+			pending = append(pending, c.s.pendingOf(meta.ID, r))
 		}
 		out.Approvals = append(out.Approvals, c.c.shownPending(pending)...)
 		return false
@@ -2071,10 +2071,12 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 	}
 	var session event.SessionID
 	var found event.SessionMeta
+	var waiting *event.ApprovalRequest
 	ambiguous := false
 	err = c.eachSession(p.SessionID, func(meta event.SessionMeta, f *fold) bool {
 		_, decided := f.decided[p.ApprovalID]
-		if !decided && !slices.ContainsFunc(f.pending, func(r event.ApprovalRequest) bool { return r.ApprovalID == p.ApprovalID }) {
+		i := slices.IndexFunc(f.pending, func(r event.ApprovalRequest) bool { return r.ApprovalID == p.ApprovalID })
+		if !decided && i < 0 {
 			return false
 		}
 		if session != "" {
@@ -2082,6 +2084,10 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 			return true
 		}
 		session, found = meta.ID, meta
+		if i >= 0 && !decided {
+			r := f.pending[i]
+			waiting = &r
+		}
 		return false
 	})
 	if err != nil {
@@ -2096,8 +2102,15 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 	// With a digest, the answer goes in only for the request it names, in the same
 	// step as the write: omni approve sends one, so a request that has taken the same
 	// ID since it was listed is refused, not answered.
+	var hash string
+	if p.RequestDigest != "" && waiting != nil {
+		if !c.s.sameRequest(*waiting, p.RequestDigest) {
+			return SeqResult{}, fail(rpcServerError, CodeNotPermitted, "this approval's request changed after it was shown: look at it again")
+		}
+		hash = requestHash(*waiting)
+	}
 	person := p.Token != "" && c.holdsToken(p.Token)
-	g := decisionGuard(person, p.RequestDigest)
+	g := decisionGuard(person, hash)
 	if !person {
 		// A child only hears of a parent's taint when it looks, so look.
 		if err := c.s.inherit(c.ctx, found); err != nil {

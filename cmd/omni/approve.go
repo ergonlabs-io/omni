@@ -11,8 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
+	"github.com/ergonlabs-io/omni/internal/approvalview"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 )
@@ -196,10 +196,11 @@ func listApprovals(w io.Writer, pending []api.PendingApproval, asJSON bool, read
 			fmt.Fprintf(w, "  %s: %s\n", cell(s.Tool), strconv.Quote(event.Clean(s.Command)))
 		}
 		if c := s.Consequence; c != nil {
-			wholeAddresses(w, *c, read, whole)
+			approvalview.Addresses(w, "  ", *c, approvalview.ReadCapture(read), whole)
+			approvalview.Withheld(w, "  ", *c)
 		}
 		if s.Document != nil {
-			documentPreview(w, *s.Document)
+			approvalview.Document(w, "  ", *s.Document)
 		}
 		if len(s.ResponseSchema) > 0 {
 			fmt.Fprintf(w, "  --response takes: %s\n", cell(string(s.ResponseSchema)))
@@ -212,101 +213,9 @@ func listApprovals(w io.Writer, pending []api.PendingApproval, asJSON bool, read
 	return exitOK
 }
 
-// wholeEnds is how much of each end of a whole address the list shows, in
-// characters, unless --whole asks for all of it. Data can sit anywhere in a query,
-// padded out to push it past a bound, so the cut is in the middle and said in
-// omni's words, with how to see the rest.
-const wholeEnds = 1000
-
-// wholeAddresses shows the addresses a step goes to with their query and fragment,
-// which the log leaves out and keeps for the person as a capture. Data a navigation
-// carries out is in the query, so a person can't judge one without it. A typed text
-// stays withheld, as a terminal's scrollback keeps what it is shown.
-//
-// An address is the model's words, and may be a page's: it is quoted with every
-// character that isn't printable ASCII escaped (strconv.QuoteToASCII), so a control
-// character or terminal escape never acts, a line of omni's can't start in it, and a
-// character that draws as nothing, such as a variation selector, still shows.
-//
-// Where the consequence names an address and no whole one can be shown, it says so,
-// so a person never takes the cut address for all of it.
-func wholeAddresses(w io.Writer, c event.Consequence, read readCapture, all bool) {
-	expects := slices.ContainsFunc(c.Values, func(v event.ConsequenceValue) bool { return v.Label == event.ValueAddress })
-	if c.Detail == nil || read == nil {
-		if expects {
-			fmt.Fprintln(w, "  whole address: isn't available to this client, so what its query sends isn't shown")
-		}
-		return
-	}
-	unread := func(why string) {
-		if expects {
-			fmt.Fprintf(w, "  whole address: couldn't be read: %s, so what its query sends isn't shown\n", why)
-		}
-	}
-	if c.Detail.Session == "" {
-		unread("the approval names no session that keeps it")
-		return
-	}
-	data, gone, err := read(c.Detail.Session, *c.Detail)
-	var kept struct {
-		Values []event.ConsequenceValue `json:"values"`
-	}
-	switch {
-	case err != nil:
-		unread(cell(err.Error()))
-		return
-	case gone:
-		if expects {
-			fmt.Fprintln(w, "  whole address: no longer kept, so what its query sends isn't shown")
-		}
-		return
-	case json.Unmarshal(data, &kept) != nil:
-		unread("what is kept isn't omni's list of values")
-		return
-	}
-	shown := 0
-	for _, v := range kept.Values {
-		if v.Label != event.ValueAddress {
-			continue
-		}
-		shown++
-		chars := []rune(strings.ToValidUTF8(v.Value, string(utf8.RuneError)))
-		if all || len(chars) <= 2*wholeEnds {
-			fmt.Fprintf(w, "  whole address: %s\n", strconv.QuoteToASCII(string(chars)))
-			continue
-		}
-		fmt.Fprintf(w, "  whole address, start: %s\n", strconv.QuoteToASCII(string(chars[:wholeEnds])))
-		fmt.Fprintf(w, "  whole address, end: %s\n", strconv.QuoteToASCII(string(chars[len(chars)-wholeEnds:])))
-		fmt.Fprintf(w, "  whole address: %d characters between them are not shown, which may carry data; omni approve --whole shows them\n",
-			len(chars)-2*wholeEnds)
-	}
-	if shown == 0 {
-		unread("what is kept holds no address")
-	}
-}
-
-// documentPreview shows what a document edit would change. The patch is the
-// document's own words, so every line of it is fenced off behind "| ", where
-// none can pass for a line of omni's.
-func documentPreview(w io.Writer, d event.DocumentPreview) {
-	what := "edits " + strconv.Quote(event.Clean(d.Path))
-	switch {
-	case d.New && d.Source != "":
-		what = "makes " + strconv.Quote(event.Clean(d.Path)) + " from " + strconv.Quote(event.Clean(d.Source))
-	case d.Source != "":
-		what += " from " + strconv.Quote(event.Clean(d.Source))
-	}
-	fmt.Fprintf(w, "  document: %s, %d %s\n", what, d.Changes, map[bool]string{true: "change", false: "changes"}[d.Changes == 1])
-	for _, line := range strings.Split(strings.TrimRight(d.Patch, "\n"), "\n") {
-		fmt.Fprintf(w, "    | %s\n", event.Clean(line))
-	}
-	switch {
-	case d.Omitted > 0:
-		fmt.Fprintf(w, "  the change shown is cut short: %d of %d changes are left out\n", d.Omitted, d.Changes)
-	case d.Cut:
-		fmt.Fprintln(w, "  the change shown is cut short")
-	}
-}
+// wholeEnds is how much of each end of a whole address the list shows, unless --whole
+// asks for all of it.
+const wholeEnds = approvalview.WholeEnds
 
 // decide answers an approval. Where the request is still listed, an answer it can't
 // take is stopped here, so nobody is told yes when the tool will hear no. One that
@@ -314,6 +223,9 @@ func documentPreview(w io.Writer, d event.DocumentPreview) {
 func decide(ctx context.Context, d *daemonConn, a *approveArgs, session event.SessionID, pending []api.PendingApproval) error {
 	i := slices.IndexFunc(pending, func(p api.PendingApproval) bool { return p.Request.ApprovalID == a.id })
 	if i >= 0 {
+		// What is answered is the request as listed just now: say which, in case it
+		// isn't the one read earlier.
+		fmt.Fprintf(os.Stderr, "answering %s: %s\n", cell(string(a.id)), event.Excerpt(event.Item{Body: pending[i].Request}.Text(), 200))
 		if offered := pending[i].Request.Options; !slices.Contains(offered, a.decision) {
 			return &failure{code: exitUsage, msg: fmt.Sprintf("approval %s doesn't offer %s", a.id, a.decision),
 				hints: []string{"it offers: " + joinOptions(offered)}}
