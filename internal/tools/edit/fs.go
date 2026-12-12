@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/ergonlabs-io/omni/internal/downloadmark"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/tools"
 	"github.com/ergonlabs-io/omni/internal/trash"
@@ -138,13 +139,18 @@ func pinParent(sb tools.Sandbox, path string) (*os.Root, error) {
 	return pin(sb, dir, filepath.Base(path), func() (*os.Root, error) { return os.OpenRoot(dir) })
 }
 
-// snapshot is a file as read. exists is false for a path with no file.
+// snapshot is a file as read. exists is false for a path with no file. marks are
+// its download marks, if it has any, as read from the file that was read.
 type snapshot struct {
 	exists bool
 	data   []byte
 	hash   string
 	info   fs.FileInfo
+	marks  []downloadmark.Mark
 }
+
+// downloaded says the file carried a download mark when it was read.
+func (s snapshot) downloaded() bool { return len(s.marks) > 0 }
 
 // readSnapshot reads a regular file. O_NONBLOCK, with the type checked on the
 // open descriptor, keeps a FIFO at the path from hanging the session.
@@ -167,6 +173,14 @@ func readSnapshot(abs, rel string) (snapshot, *Failure) {
 	if info.Size() > maxFileSize {
 		return snapshot{}, fail(CodeTooLarge, rel, "file is %d bytes; the limit is %d", info.Size(), maxFileSize)
 	}
+	var marks []downloadmark.Mark
+	if marked, err := downloadmark.File(file); err != nil {
+		return snapshot{}, fail(CodeBadPath, rel, "cannot tell whether it was downloaded: %v", err)
+	} else if marked {
+		if marks = downloadmark.Read(file); len(marks) == 0 {
+			return snapshot{}, fail(CodeBadPath, rel, "cannot read its download mark")
+		}
+	}
 	data, err := io.ReadAll(io.LimitReader(file, maxFileSize+1))
 	if err != nil {
 		return snapshot{}, fail(CodeBadPath, rel, "cannot read: %v", err)
@@ -174,7 +188,7 @@ func readSnapshot(abs, rel string) (snapshot, *Failure) {
 	if len(data) > maxFileSize {
 		return snapshot{}, fail(CodeTooLarge, rel, "file is over the %d byte limit", maxFileSize)
 	}
-	return snapshot{exists: true, data: data, hash: Hash(data), info: info}, nil
+	return snapshot{exists: true, data: data, hash: Hash(data), info: info, marks: marks}, nil
 }
 
 // change is one file's part of a verified edit. new is computed once, before
@@ -321,10 +335,11 @@ func stage(sb tools.Sandbox, c *change) error {
 	}
 	perm := fs.FileMode(0o666) // the umask applies to a new file
 	var attrs fs.FileInfo
+	var marks []downloadmark.Mark
 	if c.old.exists {
-		perm, attrs = 0o600, c.old.info
+		perm, attrs, marks = 0o600, c.old.info, c.old.marks
 	}
-	c.tmp, err = writeTemp(root, c.new, perm, attrs)
+	c.tmp, err = writeTemp(root, c.new, perm, attrs, marks)
 	return err
 }
 
@@ -424,7 +439,7 @@ func restore(c *change, ops fileOps) error {
 }
 
 func putBack(dir *os.Root, name string, old snapshot, ops fileOps) error {
-	tmp, err := writeTemp(dir, old.data, 0o600, old.info)
+	tmp, err := writeTemp(dir, old.data, 0o600, old.info, old.marks)
 	if err != nil {
 		return err
 	}
@@ -450,9 +465,10 @@ func cleanup(changes []*change) {
 }
 
 // writeTemp writes data, durably, to a new file in dir and returns its name.
-// attrs, if set, gives the file the mode and owner of the one it replaces. They
-// are set through the open file, so nothing can be swapped in under the name.
-func writeTemp(dir *os.Root, data []byte, perm fs.FileMode, attrs fs.FileInfo) (string, error) {
+// attrs, if set, gives the file the mode and owner of the one it replaces, and marks
+// its download marks, so an edit doesn't make a download look like the project's own.
+// They are set through the open file, so nothing can be swapped in under the name.
+func writeTemp(dir *os.Root, data []byte, perm fs.FileMode, attrs fs.FileInfo, marks []downloadmark.Mark) (string, error) {
 	var suffix [8]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
 		return "", err
@@ -465,6 +481,9 @@ func writeTemp(dir *os.Root, data []byte, perm fs.FileMode, attrs fs.FileInfo) (
 	_, err = io.Copy(file, bytes.NewReader(data))
 	if err == nil && attrs != nil {
 		err = copyAttrs(file, attrs)
+	}
+	if err == nil {
+		err = downloadmark.Write(file, marks)
 	}
 	if err == nil {
 		err = file.Sync()
@@ -480,7 +499,8 @@ func writeTemp(dir *os.Root, data []byte, perm fs.FileMode, attrs fs.FileInfo) (
 }
 
 // copyAttrs gives file the mode of the file it replaces, and its owner where
-// the process may. Extended attributes aren't carried over.
+// the process may. Extended attributes aren't carried over, but for download marks:
+// see writeTemp.
 func copyAttrs(file *os.File, info fs.FileInfo) error {
 	if st, ok := info.Sys().(*syscall.Stat_t); ok {
 		_ = file.Chown(int(st.Uid), int(st.Gid)) // needs privilege to change the owner

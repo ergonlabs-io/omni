@@ -2,10 +2,12 @@ package tools
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/ergonlabs-io/omni/internal/downloadmark"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/project"
 )
@@ -36,6 +38,28 @@ var (
 // TaintOutside is a file from outside the project, by the tool that showed it.
 func TaintOutside(tool string) event.Taint {
 	return event.Taint{Reason: "a file from outside the project", Source: "file:" + tool, By: event.TaintPeer, Via: event.TaintViaFile}
+}
+
+// TaintDownloaded is a file a browser or a mail client saved, which carries the mark
+// they leave (see downloadmark), by the tool that showed it. Where it is doesn't
+// matter: a download in the project is as much outside content as one elsewhere.
+func TaintDownloaded(tool string) event.Taint {
+	return event.Taint{Reason: "a file that was downloaded or came by email", Source: "file:downloaded:" + tool, By: event.TaintPeer, Via: event.TaintViaFile}
+}
+
+// MarkDownloaded marks the session for an open file with a download mark, which a
+// tool is about to show the model. It asks of the file in hand, not of its name, so
+// nothing swapped in under the name changes the answer. A file that can't be asked
+// isn't shown: the error says so.
+func MarkDownloaded(env Env, tool string, f *os.File) error {
+	marked, err := downloadmark.File(f)
+	if err != nil {
+		return fmt.Errorf("can't tell whether %s was downloaded: %w", f.Name(), err)
+	}
+	if !marked {
+		return nil
+	}
+	return MarkTaint(env, TaintDownloaded(tool))
 }
 
 // MarkTaint puts a taint mark on the log before what brought it in reaches the model.

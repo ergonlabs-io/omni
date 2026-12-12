@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ergonlabs-io/omni/internal/downloadmark"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
@@ -83,6 +84,67 @@ func (c *Config) readsOutside(call Call) bool {
 			}
 		}
 		if c.outside(expand(s, dir)) {
+			return true
+		}
+	}
+	return false
+}
+
+// shownByEdits are the editing tools whose answer quotes the file they change, by
+// agent and tool, with the field that names it.
+var shownByEdits = map[string]map[string][]string{
+	Claude: {"Edit": {"file_path"}, "MultiEdit": {"file_path"}, "NotebookEdit": {"notebook_path"}},
+}
+
+// readsDownload says a call names a file a browser or a mail client saved, which
+// carries their download mark, wherever it is: a reading or editing tool's file, or a file a
+// command's words name (see tools.NamesDownload). The hook comes before the tool runs,
+// so this asks of the file at the name now. A reading tool pointed at a folder, such
+// as Grep over the project, isn't seen to read a download in it.
+func (c *Config) readsDownload(call Call) bool {
+	var in map[string]any
+	if len(call.Input) == 0 || json.Unmarshal(call.Input, &in) != nil {
+		return false
+	}
+	dir := c.Dir
+	if dir == "" {
+		var err error
+		if dir, err = os.Getwd(); err != nil {
+			return false
+		}
+	}
+	if shells[c.Agent][call.Tool] {
+		if w, ok := in["workdir"].(string); ok && w != "" {
+			dir = expand(w, dir)
+		}
+		for _, field := range []string{"command", "cmd"} {
+			switch v := in[field].(type) {
+			case string:
+				if tools.NamesDownload(dir, v) {
+					return true
+				}
+			case []any:
+				// An argv, as Codex's shell sends it: each element is a word, or a
+				// script for the shell it names.
+				for _, e := range v {
+					if s, ok := e.(string); ok && tools.NamesDownload(dir, s) {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+	fields := readPaths[c.Agent][call.Tool]
+	if f, ok := shownByEdits[c.Agent][call.Tool]; ok {
+		fields = f
+	}
+	for _, field := range fields {
+		s, ok := in[field].(string)
+		if !ok || s == "" || field == "pattern" {
+			continue
+		}
+		if marked, err := downloadmark.Path(expand(s, dir)); err == nil && marked {
 			return true
 		}
 	}

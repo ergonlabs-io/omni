@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ergonlabs-io/omni/internal/docs/docwire"
+	"github.com/ergonlabs-io/omni/internal/downloadmark"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
@@ -253,19 +254,14 @@ var (
 	TaintFetched    = event.Taint{Reason: "a document the session fetched itself", Source: "doc:fetched", By: event.TaintPeer, Via: event.TaintViaDocument}
 )
 
-// quarantine are the extended attributes a browser or a mail client sets on a
-// file it saved: macOS's quarantine mark, and the origin freedesktop browsers
-// record.
-var quarantine = []string{"com.apple.quarantine", "user.xdg.origin.url", "user.xdg.referrer.url"}
-
 // downloaded says whether the file at path carries one of the marks a browser or a
-// mail client leaves on what it saved.
+// mail client leaves on what it saved (see downloadmark).
 func (s *Service) downloaded(path string) (bool, error) {
 	xattr := s.Xattr
 	if xattr == nil {
 		xattr = hasXattr
 	}
-	for _, name := range quarantine {
+	for _, name := range downloadmark.Names {
 		has, err := xattr(path, name)
 		if err != nil || has {
 			return has, err
@@ -277,15 +273,7 @@ func (s *Service) downloaded(path string) (bool, error) {
 // DownloadedFile is the same question of a file already open. The checkpoint store
 // asks it of each document it keeps, as its copies don't keep the marks, and asks it
 // of the file it read, not of whatever the name leads to by then.
-func DownloadedFile(f *os.File) (bool, error) {
-	for _, name := range quarantine {
-		has, err := hasXattrFile(f, name)
-		if err != nil || has {
-			return has, err
-		}
-	}
-	return false, nil
-}
+func DownloadedFile(f *os.File) (bool, error) { return downloadmark.File(f) }
 
 // TurnChanges is a turn's diff, with what the checkpoint walks saw of the documents
 // (Office files and PDFs) at its two ends: the store's copies keep neither a download

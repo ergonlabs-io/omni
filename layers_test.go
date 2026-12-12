@@ -44,6 +44,7 @@ const (
 // with no package yet are there so their first commit needs no decision here.
 var layers = map[string]layer{
 	"internal/clientcert":   layerCore,
+	"internal/downloadmark": layerCore, // the marks a browser or a mail client leaves on a download; imports nothing of omni's
 	"internal/docs/docwire": layerCore, // how `omni doc` reaches the daemon; imports nothing of omni's
 	"internal/config":       layerCore,
 	"internal/enablement":   layerCore,

@@ -150,7 +150,9 @@ fetches it.
 
 An edit keeps a download mark. Saved over the document, the file keeps it; saved to
 another name with `--out`, the new file takes the mark of the document it was made
-from, and the save is refused if the new file can't be given it.
+from, and the save is refused if the new file can't be given it. A download of any
+other type, such as a CSV, taints the same way when `read`, `search` or `edit` shows
+it: see [Downloaded files](../../configuration/permissions/#downloaded-files).
 
 `diff --turn` always taints the session: a checkpoint keeps no download marks.
 

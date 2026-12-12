@@ -139,6 +139,11 @@ func (r Read) run(ctx context.Context, in readInput, env Env) (Result, error) {
 	if err := MarkOutsideRead(env, "read", path); err != nil {
 		return TaintFailed(err)
 	}
+	// So does a file a browser or a mail client saved, wherever it is, whatever its
+	// type: a downloaded bank statement is outside content.
+	if err := MarkDownloaded(env, "read", f); err != nil {
+		return TaintFailed(err)
+	}
 
 	var src io.Reader = f
 	var whole []byte

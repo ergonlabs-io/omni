@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/ergonlabs-io/omni/internal/downloadmark"
 	"github.com/ergonlabs-io/omni/internal/fdpath"
 )
 
@@ -152,7 +153,7 @@ func carryOrigin(from string, to *os.File) error {
 		return err
 	}
 	defer src.Close()
-	for _, name := range quarantine {
+	for _, name := range downloadmark.Names {
 		value, err := getXattr(int(src.Fd()), name)
 		if err != nil {
 			continue

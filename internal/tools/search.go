@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/downloadmark"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/tools/gosearch"
 )
@@ -159,7 +160,11 @@ func (s Search) run(ctx context.Context, in searchInput, env Env) (Result, error
 		p.stop(0)
 	case <-ctx.Done():
 		p.stop(0)
-		matches, _ := render(out.text(in), in, env.Secrets)
+		text := out.text(in)
+		if err := markSearchDownloads(env, in, text); err != nil {
+			return TaintFailed(err)
+		}
+		matches, _ := render(text, in, env.Secrets)
 		res, err := success(searchOutput{Matches: matches, Truncated: true, Note: "cancelled"})
 		if err != nil {
 			return res, err
@@ -167,7 +172,11 @@ func (s Search) run(ctx context.Context, in searchInput, env Env) (Result, error
 		return res, ctx.Err()
 	}
 
-	matches, redacted := render(out.text(in), in, env.Secrets)
+	text := out.text(in)
+	if err := markSearchDownloads(env, in, text); err != nil {
+		return TaintFailed(err)
+	}
+	matches, redacted := render(text, in, env.Secrets)
 	result := searchOutput{Matches: matches}
 	code := p.exit().Code
 	warnings := strings.TrimSpace(stderr.snapshot().text)
@@ -197,6 +206,37 @@ func (s Search) run(ctx context.Context, in searchInput, env Env) (Result, error
 		result.Note = strings.TrimPrefix(result.Note+"; "+RedactedNote, "; ")
 	}
 	return success(result)
+}
+
+// markSearchDownloads marks the session, before the model sees the matches, when a
+// line of a file with a download mark is among them, as read does for such a file. A
+// list of files or of counts shows no file's content, so it doesn't taint. Each file
+// is asked once, as it is opened now: one that can't be opened or asked, gone or
+// renamed since, counts as marked, as its lines are in the matches all the same.
+//
+// The search read the file before this opens it, so a file swapped in under its name
+// in between is the one asked about. Nothing the session's model has said could have
+// done that before the model saw a marked file's lines.
+func markSearchDownloads(env Env, in searchInput, text string) error {
+	if in.Mode == modeFiles || in.Mode == modeCount {
+		return nil
+	}
+	seen := map[string]bool{}
+	for line := range strings.Lines(text) {
+		name, _, ok := strings.Cut(line, "\x00")
+		if !ok || seen[name] {
+			continue
+		}
+		seen[name] = true
+		path, err := resolve(env.Workspace, name)
+		if err != nil {
+			return MarkTaint(env, TaintDownloaded("search"))
+		}
+		if marked, err := downloadmark.Path(path); err != nil || marked {
+			return MarkTaint(env, TaintDownloaded("search"))
+		}
+	}
+	return nil
 }
 
 // render turns what the search printed into the result's matches. Only lines of

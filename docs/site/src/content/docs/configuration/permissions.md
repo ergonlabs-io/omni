@@ -447,12 +447,16 @@ A native session is tainted by any of these:
   [`omni doc`](../../reference/omni-doc/#outside-content), or by a command that could
   read there. Toolchains' and package managers' caches don't count for `read` and
   `search`
+- a downloaded file, of any type, inside the session's folders or not: a spreadsheet,
+  a CSV bank statement, a text file, a document. It counts when what it says reaches
+  the model, through `read`, `edit`, `search` (when its lines are in the results),
+  `omni doc`, or a command that names it. See [Downloaded files](#downloaded-files)
 - a command that runs with network access, or connects to a host where anyone can
   publish (see [Network for commands](#network-for-commands))
 - a message or result from a tainted session, or being started by one
 
 It never clears, and a fork keeps it. Reading the project's own files doesn't taint a
-session, and nor does what a command with no network and nothing outside the project
+session (a download among them does), and nor does what a command with no network and nothing outside the project
 prints. What taints a Claude Code or Codex session is narrower: see
 [What a wrapped session is and isn't protected by](../../agents/wrapped-protection/).
 
@@ -674,6 +678,38 @@ session's `bash` and `edit` still wait for a person.
 A browser step whose session was tainted by anything but pages counts the words it
 types or sends as coming from another site, as they could be a file's or a peer's.
 
+#### Downloaded files
+
+A browser or a mail client marks each file it saves: macOS puts a quarantine mark on
+it, and browsers on Linux record the address it came from. omni reads that mark, so a
+file you downloaded or saved from an email is outside content wherever you put it,
+whatever its type. The session is marked before any of the file reaches the model:
+
+- `read` of the file, and `edit` of it, which can show its lines
+- `search`, when lines of the file are among the matches. A list of matching files or
+  of counts shows none of it, so it doesn't taint
+- [`omni doc`](../../reference/omni-doc/#outside-content), for Office documents and PDFs
+- a command whose words name the file, such as `cat statement.csv`,
+  `wc -l < statement.csv`, `python3 sum.py --in=statement.csv` or `head *.csv`, from
+  the folder the session works in
+
+An edit with `edit` or `omni doc` keeps the mark on the file, so a later session that
+reads it is tainted too.
+
+What omni can't see:
+
+- **What a command reads by itself.** omni sees a command's words, not the files it
+  opens. A script that opens `statement.csv` from its own code, `grep -r` or `find`
+  over a folder, a name built from a variable, a path after a `cd` in the same
+  command, and more than 256 named files aren't seen, and nor is a command that was
+  already running when the file arrived. Such a command doesn't taint the session for
+  a download.
+- **A file with no mark.** A file fetched with `curl`, unpacked with `unzip`, copied
+  from a USB drive or a network share that keeps no marks, or synced from another
+  machine usually has none, and reads as the project's own. So does a file a command
+  rewrote, such as with `sed -i` or `cp`, which drops the mark, and a file put back
+  from a checkpoint, which keeps no marks.
+
 #### Known limit: a taint stays with its session
 
 A taint marks a session, not the files that session writes. A file that a tainted
@@ -682,9 +718,9 @@ session saved in the project, or one an earlier session brought in with `git clo
 taints nothing. That holds for source files and for Office documents alike.
 
 What does follow a file is the mark a browser or mail client leaves on a download.
-`omni doc` taints the session that reads a document with that mark, and keeps the mark
-through an edit, whether the edit is saved over the document or to another name with
-`--out`. See [Outside content](../../reference/omni-doc/#outside-content).
+Reading a file with that mark taints the session, and `edit` and `omni doc` keep the
+mark through an edit, whether `omni doc` saves over the document or to another name
+with `--out`. See [Downloaded files](#downloaded-files).
 
 So treat a project that has taken in files from outside as you would treat the files:
 omni's sandbox and the rules above still hold for a session that reads them, but the
@@ -719,6 +755,13 @@ can't reach the gate.
   `LS` and `NotebookRead`, and Codex's `view_image`. Where a link leads is what counts,
   and the toolchains' and package managers' caches count as the project's. A file
   under `~/.claude`, such as a plan Claude Code wrote there, is outside too.
+- A downloaded file taints the session before the agent sees it, wherever it is, when
+  a call names it: Claude Code's `Read`, `Grep` pointed at the file, `Edit`,
+  `MultiEdit`, `NotebookRead` and `NotebookEdit`, Codex's `view_image`, and a command
+  whose words name it, for both agents. The gate asks just before the tool runs, so it
+  sees the file then at that name. `Grep` or `Glob` over a folder isn't seen to read a
+  download in it, so a match from one doesn't taint, and nor does what a command reads
+  by itself: see [Downloaded files](#downloaded-files).
 - Claude Code's `LSP` tool goes on like the other readers, but what it reads never
   taints the session, even a file outside its folders.
 - A command that asks to leave the agent's sandbox taints the session, as it could

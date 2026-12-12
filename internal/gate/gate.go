@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 // Timeouts, in the order they have to stay in. The agent's hook gives up at
@@ -134,11 +135,16 @@ func (c *Config) Decide(ctx context.Context, call Call) Answer {
 		}
 		return Answer{Allow: true}
 	}
+	reason := "tool"
 	if t.kind == safe && c.readsOutside(call) {
 		t.taints, t.source = true, "file:"+call.Tool
 	}
 	if t.kind == gated && leavesSandbox(c.Agent, call) {
 		t.taints, t.source = true, "bash:network"
+	}
+	if !t.taints && c.readsDownload(call) {
+		d := tools.TaintDownloaded(call.Tool)
+		t.taints, t.source, reason = true, d.Source, d.Reason
 	}
 	switch {
 	case t.kind != gated && !tainted:
@@ -156,7 +162,7 @@ func (c *Config) Decide(ctx context.Context, call Call) Answer {
 	if t.taints {
 		// Before the content can reach the model. A mark that can't be written lets
 		// nothing in.
-		if err := c.Session.Mark(ctx, "tool", t.source); err != nil {
+		if err := c.Session.Mark(ctx, reason, t.source); err != nil {
 			return deny("this call would bring in untrusted content, and omni couldn't mark the session")
 		}
 	}

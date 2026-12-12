@@ -259,6 +259,12 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 		}
 		return TaintFailed(err)
 	}
+	if err := MarkCommandDownloads(env, in.Command); err != nil {
+		if cmd.Cleanup != nil {
+			cmd.Cleanup()
+		}
+		return TaintFailed(err)
+	}
 	if in.Background {
 		return b.background(ctx, call, in, cmd, watch, env, report)
 	}
