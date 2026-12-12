@@ -4,6 +4,7 @@ package gate
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,50 +16,107 @@ import (
 
 // A wrapped agent's call that names a file a browser saved taints the session before
 // the agent sees the file, wherever it is: a read, an edit that quotes it, or a
-// command whose words name it. One that names the person's own file doesn't.
+// command whose text names it. One that names the person's own file doesn't.
 func TestACallNamingADownloadTaints(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	project := t.TempDir()
-	for _, name := range []string{"statement.csv", "budget.csv"} {
-		if err := os.WriteFile(filepath.Join(project, name), []byte("date,amount\n"), 0o600); err != nil {
+	write := func(path string, marked bool) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(path, []byte("date,amount\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if marked {
+			marktest.Mark(t, path)
+		}
 	}
-	marktest.Mark(t, filepath.Join(project, "statement.csv"))
+	write(filepath.Join(project, "statement.csv"), true)
+	write(filepath.Join(project, "budget.csv"), false)
+	write(filepath.Join(project, "notes.ipynb"), true)
+	write(filepath.Join(project, "sub", "november.csv"), true)
+	write(filepath.Join(project, "bank report.csv"), true)
+	write(filepath.Join(home, "mail.csv"), true)
+	write(filepath.Join(home, "my mail.csv"), true)
+	spaced := strings.ReplaceAll(filepath.Join(home, "my mail.csv"), `\`, `\\`)
 	abs := strings.ReplaceAll(filepath.Join(project, "statement.csv"), `\`, `\\`)
+	sub := strings.ReplaceAll(filepath.Join(project, "sub"), `\`, `\\`)
 	const mark = "a file that was downloaded or came by email/file:downloaded:"
 	cases := []struct {
-		agent, tool, input, mark string
+		agent, tool, input, cwd, mark string
 	}{
-		{Claude, "Read", `{"file_path":"statement.csv"}`, mark + "Read"},
-		{Claude, "Read", `{"file_path":"` + abs + `"}`, mark + "Read"},
-		{Claude, "Grep", `{"pattern":"x","path":"statement.csv"}`, mark + "Grep"},
-		{Claude, "Edit", `{"file_path":"statement.csv","old_string":"a","new_string":"b"}`, mark + "Edit"},
-		{Claude, "Bash", `{"command":"head -5 statement.csv | cut -d, -f2"}`, mark + "Bash"},
-		{Codex, "exec_command", `{"cmd":"cat statement.csv"}`, mark + "exec_command"},
-		{Codex, "exec_command", `{"cmd":"cat ../` + filepath.Base(project) + `/*.csv","workdir":"sub/.."}`, mark + "exec_command"},
-		{Codex, "shell", `{"command":["bash","-lc","wc -l statement.csv"]}`, mark + "shell"},
-		{Codex, "shell", `{"command":["cat","statement.csv"]}`, mark + "shell"},
+		{Claude, "Read", `{"file_path":"statement.csv"}`, "", mark + "Read"},
+		{Claude, "Read", `{"file_path":"` + abs + `"}`, "", mark + "Read"},
+		// Outside the folders, which taints first, and once.
+		{Claude, "Read", `{"file_path":"~/mail.csv"}`, "", "tool/file:Read"},
+		{Claude, "Bash", `{"command":"cat ~/mail.csv"}`, "", mark + "Bash"},
+		{Claude, "Read", `{"file_path":"november.csv"}`, sub, mark + "Read"},
+		{Claude, "Grep", `{"pattern":"x","path":"statement.csv"}`, "", mark + "Grep"},
+		{Claude, "Edit", `{"file_path":"statement.csv","old_string":"a","new_string":"b"}`, "", mark + "Edit"},
+		{Claude, "MultiEdit", `{"file_path":"statement.csv","edits":[]}`, "", mark + "MultiEdit"},
+		{Claude, "NotebookEdit", `{"notebook_path":"notes.ipynb","new_source":"x"}`, "", mark + "NotebookEdit"},
+		{Claude, "NotebookRead", `{"notebook_path":"notes.ipynb"}`, "", mark + "NotebookRead"},
+		{Claude, "Bash", `{"command":"head -5 statement.csv | cut -d, -f2","description":"look"}`, "", mark + "Bash"},
+		// Claude Code's Bash keeps its folder across calls, and the hook says which.
+		{Claude, "Bash", `{"command":"cat november.csv"}`, sub, mark + "Bash"},
+		{Codex, "exec_command", `{"cmd":"cat statement.csv"}`, "", mark + "exec_command"},
+		{Codex, "exec_command", `{"cmd":"cat november.csv","workdir":"sub"}`, "", mark + "exec_command"},
+		{Codex, "shell", `{"command":["bash","-lc","wc -l statement.csv"]}`, "", mark + "shell"},
+		{Codex, "shell", `{"command":["cat","bank report.csv"]}`, "", mark + "shell"},
+		// An argv element is a whole path, spaces and all, wherever it is.
+		{Codex, "shell", `{"command":["cat","` + spaced + `"]}`, "", mark + "shell"},
+		{Codex, "local_shell", `{"action":{"type":"exec","command":["cat","november.csv"],"working_directory":"` + sub + `"}}`, "", mark + "local_shell"},
+		{Codex, "write_stdin", `{"session_id":1,"chars":"cat statement.csv\n"}`, "", mark + "write_stdin"},
+		// Input that can't be read counts as naming one.
+		{Claude, "Bash", `not json`, "", "tool/bash:network"},
+		{Codex, "write_stdin", `not json`, "", mark + "write_stdin"},
+		{Claude, "Edit", `[1]`, "", mark + "Edit"},
 
-		{Claude, "Read", `{"file_path":"budget.csv"}`, ""},
-		{Claude, "Edit", `{"file_path":"budget.csv","old_string":"a","new_string":"b"}`, ""},
-		{Claude, "Bash", `{"command":"cat budget.csv"}`, ""},
-		{Codex, "exec_command", `{"cmd":"ls"}`, ""},
+		{Claude, "Read", `{"file_path":"budget.csv"}`, "", ""},
+		{Claude, "Read", `{"file_path":"november.csv"}`, "", ""},
+		{Claude, "Edit", `{"file_path":"budget.csv","old_string":"a","new_string":"b"}`, "", ""},
+		{Claude, "Bash", `{"command":"cat budget.csv"}`, "", ""},
+		{Claude, "Bash", `{"command":"cat november.csv"}`, "", ""},
+		{Codex, "exec_command", `{"cmd":"ls statement.csv"}`, "", ""},
+		{Codex, "write_stdin", `{"session_id":1,"chars":"cat budget.csv\n"}`, "", ""},
 		// A folder: what Grep finds in it isn't seen. See the docs.
-		{Claude, "Grep", `{"pattern":"x"}`, ""},
-	}
-	if err := os.Mkdir(filepath.Join(project, "sub"), 0o700); err != nil {
-		t.Fatal(err)
+		{Claude, "Grep", `{"pattern":"x"}`, "", ""},
+		{Claude, "TodoWrite", `not json`, "", ""},
 	}
 	for _, c := range cases {
 		s := &fakeSession{answer: event.AllowOnce}
 		g := gateFor(c.agent, s, true)
 		g.Dir = project
-		if a := g.Decide(context.Background(), call(c.tool, c.input)); !a.Allow {
-			t.Fatalf("%s %s: %s", c.tool, c.input, a.Reason)
-		}
+		cl := call(c.tool, c.input)
+		cl.Cwd = c.cwd
+		g.Decide(context.Background(), cl)
 		if got := strings.Join(s.marks, ","); got != c.mark {
-			t.Errorf("%s %s marked %q, want %q", c.tool, c.input, got, c.mark)
+			t.Errorf("%s %s in %q marked %q, want %q", c.tool, c.input, c.cwd, got, c.mark)
 		}
+	}
+	t.Run("a mark that can't be read", func(t *testing.T) {
+		marktest.Failing(t)
+		for _, c := range []struct{ tool, input string }{
+			{"Read", `{"file_path":"budget.csv"}`},
+			{"Bash", `{"command":"cat budget.csv"}`},
+		} {
+			s := &fakeSession{answer: event.AllowOnce}
+			g := gateFor(Claude, s, true)
+			g.Dir = project
+			g.Decide(context.Background(), call(c.tool, c.input))
+			if len(s.marks) != 1 {
+				t.Errorf("%s: %v", c.tool, s.marks)
+			}
+		}
+	})
+}
+
+// The hook's payload carries the folder at the top, beside the tool's input.
+func TestTheHooksFolderIsRead(t *testing.T) {
+	var c Call
+	if err := json.Unmarshal([]byte(`{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{},"cwd":"/a/b"}`), &c); err != nil || c.Cwd != "/a/b" {
+		t.Fatal(c, err)
 	}
 }

@@ -51,3 +51,9 @@ func Marked(t testing.TB, path string) bool {
 	}
 	return marked
 }
+
+// Failing makes reading a mark fail for the rest of the test.
+func Failing(t testing.TB) {
+	t.Helper()
+	t.Cleanup(downloadmark.FailForTest(errors.New("the mark can't be read")))
+}

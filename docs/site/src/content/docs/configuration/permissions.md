@@ -680,35 +680,55 @@ types or sends as coming from another site, as they could be a file's or a peer'
 
 #### Downloaded files
 
-A browser or a mail client marks each file it saves: macOS puts a quarantine mark on
-it, and browsers on Linux record the address it came from. omni reads that mark, so a
-file you downloaded or saved from an email is outside content wherever you put it,
-whatever its type. The session is marked before any of the file reaches the model:
+A browser or a mail client marks each file it saves. On macOS, apps such as Safari,
+Chrome and Mail put a quarantine mark on it. On Linux, Chrome and other
+Chromium-based browsers record the address it came from; Firefox records nothing, so
+its downloads have no mark. omni reads the mark, so a file you downloaded or saved
+from an email is outside content wherever you put it, whatever its type. The session
+is marked before any of the file reaches the model:
 
 - `read` of the file, and `edit` of it, which can show its lines
 - `search`, when lines of the file are among the matches. A list of matching files or
   of counts shows none of it, so it doesn't taint
-- [`omni doc`](../../reference/omni-doc/#outside-content), for Office documents and PDFs
-- a command whose words name the file, such as `cat statement.csv`,
-  `wc -l < statement.csv`, `python3 sum.py --in=statement.csv` or `head *.csv`, from
-  the folder the session works in
+- [`omni doc`](../../reference/omni-doc/#outside-content), for Office documents and
+  PDFs, and `omni doc diff --turn`, for any file in the turn's diff
+- a command whose text names the file: `cat statement.csv`, `wc -l < statement.csv`,
+  `head *.csv`, `python3 sum.py --in=statement.csv`, or a script given inline such
+  as `python3 -c "open('statement.csv')"`. A name counts if the file is in the folder
+  the command runs in, or in a folder of the session's that the command names. The
+  same goes for text sent to a command that is already running
+- a command that takes download marks off files, such as `xattr -d
+  com.apple.quarantine` or `setfattr -x user.xdg.origin.url`
 
-An edit with `edit` or `omni doc` keeps the mark on the file, so a later session that
-reads it is tainted too.
+A command that only lists, moves or removes files, such as `ls`, `mv`, `rm`, `echo`
+or `git add`, shows nothing of them and doesn't taint. A command that would take too
+long to check, with more than 256 files in its globs, wildcards more than two
+folders deep, or folders of more than 20,000 names, counts as naming a download.
+
+An edit with `edit` or `omni doc` keeps the mark on the file, and so do `cp`, `mv`
+and `tar` on macOS, so a later session that reads it is tainted too.
+
+macOS also puts its mark on files that some apps save themselves, such as TextEdit
+or Numbers, and on every file Archive Utility unpacks from a downloaded archive.
+omni counts all of these, so a session that reads them waits for you more often.
 
 What omni can't see:
 
-- **What a command reads by itself.** omni sees a command's words, not the files it
-  opens. A script that opens `statement.csv` from its own code, `grep -r` or `find`
-  over a folder, a name built from a variable, a path after a `cd` in the same
-  command, and more than 256 named files aren't seen, and nor is a command that was
-  already running when the file arrived. Such a command doesn't taint the session for
-  a download.
-- **A file with no mark.** A file fetched with `curl`, unpacked with `unzip`, copied
-  from a USB drive or a network share that keeps no marks, or synced from another
-  machine usually has none, and reads as the project's own. So does a file a command
-  rewrote, such as with `sed -i` or `cp`, which drops the mark, and a file put back
-  from a checkpoint, which keeps no marks.
+- **A name that isn't in a command's text.** A script that opens a file named in its
+  own code, `grep -r` or `find` over a folder, a name built from a variable or read
+  from a file, and a command that was already running when the file arrived don't
+  taint the session for a download.
+- **What a Claude Code or Codex session reads past the gate.** `Grep` or `Glob` over
+  a folder doesn't taint for a download in it. A file you mention with `@` in Claude
+  Code goes into the conversation with no tool call. Text typed into a shell Codex
+  already opened isn't seen, as Codex runs no hook for it.
+- **A file with no mark.** A file fetched with `curl` or `wget`, unpacked with
+  `unzip`, copied from a USB drive or a network share that keeps no marks, synced
+  from another machine, or downloaded with Firefox on Linux has none, and reads as
+  the project's own. So does a file a command rewrote, with `sed -i` or `cat >` for
+  example, which drops the mark; one `cp` copied on Linux; one whose mark a command
+  took off, for every session after the one that did it; and a file put back from a
+  checkpoint, which keeps no marks.
 
 #### Known limit: a taint stays with its session
 
@@ -758,10 +778,10 @@ can't reach the gate.
 - A downloaded file taints the session before the agent sees it, wherever it is, when
   a call names it: Claude Code's `Read`, `Grep` pointed at the file, `Edit`,
   `MultiEdit`, `NotebookRead` and `NotebookEdit`, Codex's `view_image`, and a command
-  whose words name it, for both agents. The gate asks just before the tool runs, so it
-  sees the file then at that name. `Grep` or `Glob` over a folder isn't seen to read a
-  download in it, so a match from one doesn't taint, and nor does what a command reads
-  by itself: see [Downloaded files](#downloaded-files).
+  whose text names it, for both agents, from the folder the agent's shell is in. The
+  gate asks just before the tool runs, so it sees the file then at that name. `Grep` or
+  `Glob` over a folder isn't seen to read a download in it, so a match from one
+  doesn't taint: see [Downloaded files](#downloaded-files).
 - Claude Code's `LSP` tool goes on like the other readers, but what it reads never
   taints the session, even a file outside its folders.
 - A command that asks to leave the agent's sandbox taints the session, as it could

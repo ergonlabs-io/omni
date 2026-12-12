@@ -297,8 +297,13 @@ type DocEnd struct {
 // reading each document in it, at each end it has: all of them are in the project,
 // so a download's mark or a change after the session fetched something is what
 // taints. A document the walks didn't vouch for taints as a download. A document is
-// an Office file or a PDF, as omni doc reads them; other files don't taint, as
-// reading a project's files doesn't.
+// an Office file or a PDF, as omni doc reads them.
+//
+// The walks keep no marks for other files, so those are asked as they are now: one
+// with a download mark taints, as read would for it, and so does one that is gone or
+// can't be asked, whose lines the diff shows all the same. A file a command replaced
+// during the turn with one that has no mark isn't seen, but naming a download in a
+// command taints the session that ran it (tools.MarkCommandDownloads).
 func (s *Service) markTurnOrigins(ctx context.Context, env tools.Env, tc TurnChanges) error {
 	index := func(ends []DocEnd) map[string]DocEnd {
 		m := make(map[string]DocEnd, len(ends))
@@ -308,9 +313,10 @@ func (s *Service) markTurnOrigins(ctx context.Context, env tools.Env, tc TurnCha
 		return m
 	}
 	before, after := index(tc.Before), index(tc.After)
-	downloaded, fetched := false, false
+	downloaded, fetched, fileDownloaded := false, false, false
 	for _, c := range tc.Changes {
 		if _, office := FormatOf(c.Path); !office && !isPDF(c.Path) {
+			fileDownloaded = fileDownloaded || downloadedNow(env, c.Path)
 			continue
 		}
 		var ends []DocEnd
@@ -344,10 +350,27 @@ func (s *Service) markTurnOrigins(ctx context.Context, env tools.Env, tc TurnCha
 			return err
 		}
 	}
+	if fileDownloaded {
+		if err := tools.MarkTaint(env, tools.TaintDownloaded("diff")); err != nil {
+			return err
+		}
+	}
 	if fetched {
 		return tools.MarkTaint(env, TaintFetched)
 	}
 	return nil
+}
+
+// downloadedNow says whether a file in the project, by its project-relative path with
+// forward slashes, carries a download mark now, or can't be vouched for: it is gone,
+// or it can't be asked. Something that isn't a regular file, such as a link to a
+// folder, has no lines in a diff.
+func downloadedNow(env tools.Env, rel string) bool {
+	marked, err := downloadmark.Path(filepath.Join(env.Workspace, filepath.FromSlash(rel)))
+	if errors.Is(err, downloadmark.ErrNotRegular) {
+		return false
+	}
+	return marked || err != nil
 }
 
 // markOrigin taints the session for a document from outside, before

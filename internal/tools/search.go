@@ -212,7 +212,8 @@ func (s Search) run(ctx context.Context, in searchInput, env Env) (Result, error
 // line of a file with a download mark is among them, as read does for such a file. A
 // list of files or of counts shows no file's content, so it doesn't taint. Each file
 // is asked once, as it is opened now: one that can't be opened or asked, gone or
-// renamed since, counts as marked, as its lines are in the matches all the same.
+// renamed since, counts as marked, as its lines are in the matches all the same, and
+// so does a line that can't be read as a match's.
 //
 // The search read the file before this opens it, so a file swapped in under its name
 // in between is the one asked about. Nothing the session's model has said could have
@@ -224,7 +225,15 @@ func markSearchDownloads(env Env, in searchInput, text string) error {
 	seen := map[string]bool{}
 	for line := range strings.Lines(text) {
 		name, _, ok := strings.Cut(line, "\x00")
-		if !ok || seen[name] {
+		if !ok {
+			// Only a -- between groups has no path. Anything else is part of a name
+			// with a line break in it, which can't be told from here.
+			if strings.TrimSuffix(line, "\n") == "--" {
+				continue
+			}
+			return MarkTaint(env, TaintDownloaded("search"))
+		}
+		if seen[name] {
 			continue
 		}
 		seen[name] = true

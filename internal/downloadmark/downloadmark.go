@@ -12,6 +12,9 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"strconv"
+	"strings"
+	"sync/atomic"
 	"syscall"
 )
 
@@ -24,16 +27,57 @@ type Mark struct {
 	Value []byte
 }
 
+// quarantine is macOS's mark. Its value is flags;time;agent;id, with flags in hex.
+const quarantine = "com.apple.quarantine"
+
+// QuarantineFlags switches how macOS's mark is read. Off, any quarantine mark counts,
+// which is safe but also counts a file that a sandboxed app such as TextEdit or
+// Numbers saved, as macOS marks those too. On, only a mark whose flags have the
+// download bit counts, or one whose flags can't be read. It stays off until real
+// marks from a browser and from a sandboxed app have confirmed that bit.
+var QuarantineFlags = false
+
+// downloadBit is the quarantine flag macOS sets on what a browser, a mail client or
+// AirDrop saved, as opposed to a file a sandboxed app made itself.
+const downloadBit = 0x0001
+
 // File says whether an open file carries a download mark. A file system that keeps
 // no extended attributes has none.
 func File(f *os.File) (bool, error) {
+	if err := failing.Load(); err != nil {
+		return false, *err
+	}
 	for _, name := range Names {
+		if name == quarantine && QuarantineFlags {
+			v, err := get(f, name)
+			if err != nil {
+				if absent(err) {
+					continue
+				}
+				return false, err
+			}
+			if QuarantineDownloaded(v) {
+				return true, nil
+			}
+			continue
+		}
 		has, err := has(f, name)
 		if err != nil || has {
 			return has, err
 		}
 	}
 	return false, nil
+}
+
+// QuarantineDownloaded reads a quarantine mark's value by its flags: the download bit
+// set, or flags that can't be read, counts as downloaded.
+func QuarantineDownloaded(value []byte) bool {
+	field, _, _ := strings.Cut(string(value), ";")
+	flags, err := strconv.ParseUint(field, 16, 32)
+	if err != nil || field == "" {
+		return true
+	}
+	return flags&downloadBit != 0
 }
 
 // Read is the download marks an open file carries, for Write to put on the file that
@@ -72,9 +116,21 @@ func Path(path string) (bool, error) {
 		return false, err
 	}
 	if !info.Mode().IsRegular() {
-		return false, &fs.PathError{Op: "open", Path: path, Err: errNotRegular}
+		return false, &fs.PathError{Op: "open", Path: path, Err: ErrNotRegular}
 	}
 	return File(f)
 }
 
-var errNotRegular = errors.New("not a regular file")
+// failing, when set, is the error every File answers with, for tests of what a caller
+// does when a mark can't be read.
+var failing atomic.Pointer[error]
+
+// FailForTest makes every File fail with err until the returned function is called.
+// It is for tests in other packages, which can't make a file system fail on cue.
+func FailForTest(err error) (restore func()) {
+	failing.Store(&err)
+	return func() { failing.Store(nil) }
+}
+
+// ErrNotRegular is Path's error for something that isn't a regular file.
+var ErrNotRegular = errors.New("not a regular file")

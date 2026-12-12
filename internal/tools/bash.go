@@ -165,6 +165,12 @@ func (b *Bash) Run(ctx context.Context, call Call, env Env) (Result, error) {
 	if err == nil && in.Task != "" {
 		info := CallInfo{Kind: event.ToolKindExecute, Title: title("task " + string(in.Task))}
 		return Report(call, env, info, func() (Result, error) {
+			// What is sent to a running shell is a command too.
+			if in.Stdin != "" {
+				if err := MarkCommandDownloads(env, in.Stdin); err != nil {
+					return TaintFailed(err)
+				}
+			}
 			return thenAskEgress(ctx, call, "", env)(b.talk(ctx, in))
 		})
 	}

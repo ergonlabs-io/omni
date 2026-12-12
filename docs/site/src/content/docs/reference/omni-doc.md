@@ -154,7 +154,10 @@ from, and the save is refused if the new file can't be given it. A download of a
 other type, such as a CSV, taints the same way when `read`, `search` or `edit` shows
 it: see [Downloaded files](../../configuration/permissions/#downloaded-files).
 
-`diff --turn` always taints the session: a checkpoint keeps no download marks.
+`diff --turn` taints the session as reading each changed file would. A checkpoint
+keeps no download marks, so for a document it goes by what omni noted of it before
+and after the turn, and taints if it can't tell. Any other file taints if it carries a
+download mark now, or is gone.
 
 That a mark-free file reads as the project's own in a later session is a
 [known limit](../../configuration/permissions/#known-limit-a-taint-stays-with-its-session).

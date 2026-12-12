@@ -85,6 +85,9 @@ type Call struct {
 	Event string          `json:"hook_event_name"`
 	Tool  string          `json:"tool_name"`
 	Input json.RawMessage `json:"tool_input"`
+	// Cwd is the folder the agent's tool runs in, where its hook says: Claude Code's
+	// Bash keeps one across calls.
+	Cwd string `json:"cwd,omitempty"`
 }
 
 // Answer is the gate's decision on a call.

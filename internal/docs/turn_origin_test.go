@@ -14,6 +14,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/checkpoint"
 	"github.com/ergonlabs-io/omni/internal/docs"
 	"github.com/ergonlabs-io/omni/internal/docs/docwire"
+	"github.com/ergonlabs-io/omni/internal/downloadmark/marktest"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
@@ -60,9 +61,13 @@ func TestATurnDiffTaintsAsReadingItsDocumentsWould(t *testing.T) {
 			Before: []docs.DocEnd{{Path: "scan.pdf", Changed: early, Downloaded: true}}, After: []docs.DocEnd{{Path: "scan.pdf", Changed: late}}, Known: true}, time.Time{}, "doc:downloaded"},
 		{"a PDF the store can't vouch for", docs.TurnChanges{Changes: []event.FileChange{{Path: "scan.pdf", Change: event.ChangeModify, Patch: "+BT (text) Tj ET\n"}}}, time.Time{}, "doc:downloaded"},
 		{"a text file, which reading wouldn't taint", docs.TurnChanges{Changes: []event.FileChange{{Path: "notes.txt", Change: event.ChangeModify, Patch: "-a\n+b\n"}}}, time.Time{}, ""},
+		{"a downloaded CSV", docs.TurnChanges{Changes: []event.FileChange{{Path: "statement.csv", Change: event.ChangeModify, Patch: "-a\n+b\n"}}}, time.Time{}, "file:downloaded:diff"},
+		{"a text file that is gone", docs.TurnChanges{Changes: []event.FileChange{{Path: "gone.txt", Change: event.ChangeDelete, Patch: "-a\n"}}}, time.Time{}, "file:downloaded:diff"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			sr := newServiceRig(t)
+			put(t, sr.r.project, "notes.txt", []byte("b\n"))
+			marktest.Mark(t, put(t, sr.r.project, "statement.csv", []byte("b\n")))
 			sr.svc.TurnDiff = func(context.Context, event.TurnID) (docs.TurnChanges, error) { return c.tc, nil }
 			if !c.fetchedBefore.IsZero() {
 				sr.svc.Fetched = func(_ context.Context, at time.Time) (bool, error) { return !at.Before(c.fetchedBefore), nil }
@@ -148,6 +153,25 @@ func TestATurnDiffRemembersADownloadItsCommandReplaced(t *testing.T) {
 		t.Fatalf("diff: %d %q %q", reply.Exit, reply.Stdout, reply.Error)
 	}
 	if got := strings.Join(sr.s.sources(), ","); got != "doc:downloaded" {
+		t.Fatalf("marks %q", got)
+	}
+}
+
+// A file whose mark can't be read is shown in a turn diff only after a taint.
+func TestATurnDiffOfAFileWhoseMarkCantBeReadTaints(t *testing.T) {
+	sr := newServiceRig(t)
+	put(t, sr.r.project, "notes.txt", []byte("b\n"))
+	sr.svc.TurnDiff = func(context.Context, event.TurnID) (docs.TurnChanges, error) {
+		return docs.TurnChanges{Changes: []event.FileChange{{Path: "notes.txt", Change: event.ChangeModify, Patch: "-a\n+b\n"}}}, nil
+	}
+	marktest.Failing(t)
+	env := sr.s.env()
+	env.Turn, env.Secrets = "turn_1", tools.NewSecrets(nil)
+	reply := sr.svc.Handle(context.Background(), docwire.CLIRequest{Verb: "diff", Turn: "current", Cwd: sr.s.project}, env)
+	if reply.Exit != docwire.ExitFound {
+		t.Fatalf("diff: %d %q %q", reply.Exit, reply.Stdout, reply.Error)
+	}
+	if got := strings.Join(sr.s.sources(), ","); got != "file:downloaded:diff" {
 		t.Fatalf("marks %q", got)
 	}
 }

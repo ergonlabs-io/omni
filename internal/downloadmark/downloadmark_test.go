@@ -66,3 +66,73 @@ func TestAFIFOIsNoFile(t *testing.T) {
 		t.Fatal("a FIFO was asked as a file")
 	}
 }
+
+// Each of the marks counts by itself: macOS's anywhere it can be set, and the
+// freedesktop ones, which Linux keeps as user attributes.
+func TestEachMarkCounts(t *testing.T) {
+	for _, name := range downloadmark.Names {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "f.csv")
+			if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := unix.Setxattr(path, name, []byte("0081;00000000;Safari;"), 0); err != nil {
+				t.Skipf("this system keeps no %s: %v", name, err)
+			}
+			if !marktest.Marked(t, path) {
+				t.Fatal("not counted")
+			}
+		})
+	}
+}
+
+// Off, any quarantine mark counts; on, only one with the download bit, or one whose
+// flags can't be read. Values as macOS writes them: flags;time;agent;id.
+func TestQuarantineFlags(t *testing.T) {
+	for value, download := range map[string]bool{
+		"0081;6729a1b0;Google Chrome;8E1B9C4A-0000-0000-0000-000000000000": true,
+		"0083;6729a1b0;Safari;":   true,
+		"0001;6729a1b0;Mail;":     true,
+		"0082;6729a1b0;TextEdit;": false,
+		"0086;6729a1b0;Numbers;":  false,
+		"zz;6729a1b0;Unknown;":    true,
+		"":                        true,
+		"0000":                    false,
+	} {
+		if got := downloadmark.QuarantineDownloaded([]byte(value)); got != download {
+			t.Errorf("%q: %v", value, got)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "saved.csv")
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Setxattr(path, "com.apple.quarantine", []byte("0082;6729a1b0;TextEdit;"), 0); err != nil {
+		t.Skipf("this system keeps no quarantine mark: %v", err)
+	}
+	if !marktest.Marked(t, path) {
+		t.Fatal("off: a quarantine mark didn't count")
+	}
+	downloadmark.QuarantineFlags = true
+	t.Cleanup(func() { downloadmark.QuarantineFlags = false })
+	if marktest.Marked(t, path) {
+		t.Fatal("on: a sandboxed app's file counted")
+	}
+	if err := unix.Setxattr(path, "com.apple.quarantine", []byte("0083;6729a1b0;Safari;"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if !marktest.Marked(t, path) {
+		t.Fatal("on: a download didn't count")
+	}
+}
+
+func TestAFailingMarkIsAnError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "f.csv")
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	marktest.Failing(t)
+	if _, err := downloadmark.Path(path); err == nil {
+		t.Fatal("no error")
+	}
+}

@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ergonlabs-io/omni/internal/downloadmark"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
@@ -48,12 +47,9 @@ func (c *Config) readsOutside(call Call) bool {
 	if len(call.Input) > 0 && json.Unmarshal(call.Input, &in) != nil {
 		return true
 	}
-	dir := c.Dir
-	if dir == "" {
-		var err error
-		if dir, err = os.Getwd(); err != nil {
-			return true
-		}
+	dir, ok := c.dirFor(call)
+	if !ok {
+		return true
 	}
 	base := dir
 	if p, ok := in["path"].(string); ok && p != "" {
@@ -96,59 +92,98 @@ var shownByEdits = map[string]map[string][]string{
 	Claude: {"Edit": {"file_path"}, "MultiEdit": {"file_path"}, "NotebookEdit": {"notebook_path"}},
 }
 
+// commandFields are where a shell tool's input holds what it runs, as each agent
+// sends it: Claude Code's Bash and Codex's exec_command and shell_command a string,
+// Codex's shell an argv, local_shell an argv under action, and write_stdin the text
+// it types into a shell already open. workFields are where it says the folder.
+var (
+	commandFields = []string{"command", "cmd", "chars"}
+	workFields    = []string{"workdir", "working_directory", "cwd"}
+)
+
 // readsDownload says a call names a file a browser or a mail client saved, which
-// carries their download mark, wherever it is: a reading or editing tool's file, or a file a
-// command's words name (see tools.NamesDownload). The hook comes before the tool runs,
-// so this asks of the file at the name now. A reading tool pointed at a folder, such
-// as Grep over the project, isn't seen to read a download in it.
+// carries their download mark, wherever it is: a reading or editing tool's file, or a
+// file a command's text names (see tools.NamesDownload). The hook comes before the
+// tool runs, so this asks of the file at the name now. A reading tool pointed at a
+// folder, such as Grep over the project, isn't seen to read a download in it. Input
+// that can't be read, and a file that can't be asked, count as naming one.
 func (c *Config) readsDownload(call Call) bool {
-	var in map[string]any
-	if len(call.Input) == 0 || json.Unmarshal(call.Input, &in) != nil {
-		return false
-	}
-	dir := c.Dir
-	if dir == "" {
-		var err error
-		if dir, err = os.Getwd(); err != nil {
-			return false
-		}
-	}
-	if shells[c.Agent][call.Tool] {
-		if w, ok := in["workdir"].(string); ok && w != "" {
-			dir = expand(w, dir)
-		}
-		for _, field := range []string{"command", "cmd"} {
-			switch v := in[field].(type) {
-			case string:
-				if tools.NamesDownload(dir, v) {
-					return true
-				}
-			case []any:
-				// An argv, as Codex's shell sends it: each element is a word, or a
-				// script for the shell it names.
-				for _, e := range v {
-					if s, ok := e.(string); ok && tools.NamesDownload(dir, s) {
-						return true
-					}
-				}
-			}
-		}
-		return false
-	}
 	fields := readPaths[c.Agent][call.Tool]
 	if f, ok := shownByEdits[c.Agent][call.Tool]; ok {
 		fields = f
+	}
+	shell := shells[c.Agent][call.Tool] || (c.Agent == Codex && call.Tool == "write_stdin")
+	if !shell && fields == nil {
+		return false
+	}
+	var in map[string]any
+	if len(call.Input) == 0 || json.Unmarshal(call.Input, &in) != nil {
+		return true
+	}
+	dir, ok := c.dirFor(call)
+	if !ok {
+		return true
+	}
+	if shell {
+		return c.commandNamesDownload(in, dir)
 	}
 	for _, field := range fields {
 		s, ok := in[field].(string)
 		if !ok || s == "" || field == "pattern" {
 			continue
 		}
-		if marked, err := downloadmark.Path(expand(s, dir)); err == nil && marked {
+		if tools.Marked(expand(s, dir)) {
 			return true
 		}
 	}
 	return false
+}
+
+// commandNamesDownload looks through a shell tool's input, and an action object in
+// it, for what it runs. Each string is checked as a command's text and, as an argv
+// element can be a whole path with spaces in it, as a path by itself.
+func (c *Config) commandNamesDownload(in map[string]any, dir string) bool {
+	if action, ok := in["action"].(map[string]any); ok && c.commandNamesDownload(action, dir) {
+		return true
+	}
+	for _, field := range workFields {
+		if w, ok := in[field].(string); ok && w != "" {
+			dir = expand(w, dir)
+		}
+	}
+	own := func(path string) bool { return !c.outside(path) }
+	check := func(s string) bool {
+		return s != "" && (tools.Marked(expand(s, dir)) || tools.NamesDownload(dir, s, own))
+	}
+	for _, field := range commandFields {
+		switch v := in[field].(type) {
+		case string:
+			if check(v) {
+				return true
+			}
+		case []any:
+			for _, e := range v {
+				if s, ok := e.(string); ok && check(s) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// dirFor is the folder a call's relative paths are from: the cwd its hook payload
+// gives, as Claude Code's Bash keeps one across calls, or else the one the agent
+// started in. false says there is none to be had.
+func (c *Config) dirFor(call Call) (string, bool) {
+	if filepath.IsAbs(call.Cwd) {
+		return call.Cwd, true
+	}
+	if c.Dir != "" {
+		return c.Dir, true
+	}
+	dir, err := os.Getwd()
+	return dir, err == nil
 }
 
 // globRoot is the folder a glob pattern starts in: everything before the path
