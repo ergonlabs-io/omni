@@ -2,7 +2,7 @@
 
 # omni
 
-### Run coding agents on your own machine, and see what they do.
+### An AI assistant that works on your own files, and asks you before anything risky.
 
 [![CI](https://github.com/ergonlabs-io/omni/actions/workflows/ci.yml/badge.svg)](https://github.com/ergonlabs-io/omni/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -11,8 +11,99 @@
 
 </div>
 
-omni is a local daemon and a command line for coding agents. It runs two kinds of
-session:
+omni is an AI assistant that runs on your computer. You point it at a folder and
+say what you want done, in plain words. It reads and edits the files there:
+spreadsheets, CSV files, PDFs, Word documents and PowerPoint decks. It can run a
+task again on a schedule, within a spending limit you set. And it stops to ask you
+before it does anything risky.
+
+It uses an AI model from Anthropic or OpenAI, on an API key of your own. You pay
+the provider for what you use, and omni shows what that cost in dollars.
+
+## What you can ask it
+
+- **Reconcile a bank statement.** "Match the bank CSV in this folder against the
+  ledger spreadsheet, and list every line that doesn't match. Don't change either
+  file."
+- **Pull totals out of invoices.** "Read the invoice PDFs in this folder and add a
+  sheet to invoices.xlsx with each one's supplier, date, number and total."
+- **Compare two versions of a contract.** "What changed between contract-v1.docx
+  and contract-v2.docx? List it clause by clause, in plain words."
+- **Tidy a folder.** "Suggest clearer names and subfolders for the files here.
+  Show me the plan before you move anything, and don't delete anything."
+- **Update a budget.** "In budget.xlsx, add a column for next year at 5% growth,
+  and keep the formulas."
+
+## Why you can trust it with real work
+
+- **It works on your computer.** Your files stay where they are. omni sends the
+  AI provider what the model needs to read for the task, on your own key, and
+  nothing goes through a service of ours.
+- **Its commands run in a sandbox.** They can change files only in the folders
+  you gave it, and they have no network unless you allow it. It asks you before it
+  steps outside.
+- **After it reads something from outside, you decide.** Once it has read a
+  downloaded file, an attachment or a web page, it can't change a file or run a
+  command until you say yes. That yes has to come from you, not from a program on
+  your computer: the app shows you a line to paste into Terminal.
+- **Office edits are checked, and can be put back.** After it changes a Word,
+  Excel or PowerPoint file, omni checks that the file still opens, that formulas
+  still calculate, and that nothing else in it was lost. You can put back the
+  files a turn changed.
+- **Costs are in real money, with limits.** omni counts what each task cost in
+  dollars. Set a daily limit in dollars, and work stops when it is reached.
+
+## Get started
+
+**On a Mac, use the desktop app.** It works on Apple silicon and Intel Macs.
+
+1. Download the `.dmg` from
+   [omni-desktop's releases](https://github.com/ergonlabs-io/omni-desktop/releases),
+   open it, and drag omni to **Applications**.
+2. Open omni from Applications. The app isn't signed by Apple yet, so the first
+   time macOS won't open it. Click **Done**, then go to **System Settings >
+   Privacy & Security**, scroll down, and click **Open Anyway** beside omni.
+3. In omni, open **Settings > API providers** and add an Anthropic or OpenAI API
+   key. The app offers to set a daily spending limit.
+4. Choose **New session**, pick a folder, and say what you want done. The first
+   screen has examples to start from.
+
+The [first task guide](docs/site/src/content/docs/getting-started/first-task.md)
+walks through one from start to finish.
+
+**On Linux, use the command line.** There is no desktop app for Linux, and no
+Windows version. See [Install the command line](#install-the-command-line).
+
+## What 1.0 doesn't do
+
+- **The browser is limited.** omni has a browser of its own for public websites,
+  and it asks you before signing in, deleting or paying. In 1.0, omni's own
+  assistant can use it only with a model that runs on your computer, or through
+  Claude Code or Codex. It can't sign in to websites for you.
+- **Schedules are set from the command line.** `omni schedule` runs a task later
+  or again and again, and pauses it at a spending limit. The desktop app doesn't
+  make schedules yet.
+- **The desktop app is for macOS only**, and you update it by hand.
+
+## Learn more
+
+- [Documentation](docs/site/src/content/docs/index.mdx): start here.
+- [Documents](docs/site/src/content/docs/sessions/documents.md): what omni does
+  with Word, Excel, PowerPoint and PDF files.
+- [Permissions](docs/site/src/content/docs/configuration/permissions.md): what
+  it may do without asking.
+- [Receipts and limits](docs/site/src/content/docs/reference/receipts.md): what
+  it cost, and how to cap it.
+
+---
+
+## For developers
+
+The rest of this page is for people who use the command line, or who want omni
+around the coding agents they already run.
+
+Under the desktop app, omni is a local daemon and a command line. It runs two
+kinds of session:
 
 - **Wrapped sessions.** [Claude Code](https://claude.com/claude-code) or
   [Codex](https://openai.com/codex/), on your own sign-in, in your terminal as
@@ -27,7 +118,7 @@ omni chat --new         # a native session in this directory
 omni session           # what is running, and what ran
 ```
 
-## What you get
+### What you get
 
 - **One place for every session.** The daemon lists them, and you can follow one
   from another terminal (`omni attach`), ask it something (`omni ask`), stop it,
@@ -67,7 +158,7 @@ changes. Arguments after the agent name are passed to it untouched, and its exit
 code becomes omni's. Credential headers are replaced with `[REDACTED]` before
 anything is written to disk.
 
-## Install
+## Install the command line
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ergonlabs-io/omni/main/install.sh | sh
@@ -84,9 +175,9 @@ runtime, each file checked against a hash compiled into omni. On Linux, native
 sessions run their commands under [bubblewrap](https://github.com/containers/bubblewrap)
 (`bwrap`), which your distribution packages.
 
-A desktop app for macOS lives in
-[omni-desktop](https://github.com/ergonlabs-io/omni-desktop). Linux gets the
-command line.
+The desktop app for macOS lives in
+[omni-desktop](https://github.com/ergonlabs-io/omni-desktop), and carries its own
+daemon: you don't need this to use it. Linux gets the command line.
 
 <details>
 <summary>Installer options</summary>
@@ -125,7 +216,7 @@ make install        # -> $PREFIX/bin/omni (default /usr/local)
 
 </details>
 
-## Quick start
+## Quick start (command line)
 
 **1. Set up `~/.omni`.**
 
@@ -388,5 +479,3 @@ together, and CI fails a release if they ever drift.
 Unix only. omni launches agents in a PTY, so Windows is out of scope.
 
 ## License
-
-[MIT](LICENSE)

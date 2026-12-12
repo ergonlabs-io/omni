@@ -1,8 +1,8 @@
 ---
 title: Installation
-summary: Install omni with the install script or from source, and understand
-  what it creates under ~/.omni.
-last_updated: 2026-12-07
+summary: Install the desktop app on a Mac, or the command line with the install
+  script or from source, and what it creates under ~/.omni.
+last_updated: 2026-12-11
 related:
   - ../getting-started/introduction/
   - ../configuration/configuration-file/
@@ -11,14 +11,31 @@ related:
 
 # Installation
 
+## On a Mac: the desktop app
+
+Most people should start here. The [desktop app](../../sessions/desktop-app/) runs on
+Apple silicon and Intel Macs, carries everything it needs, and doesn't need the command
+line. Download the `.dmg` from
+[omni-desktop's releases](https://github.com/ergonlabs-io/omni-desktop/releases) and
+drag omni to **Applications**. The app isn't signed by Apple yet, so the first time you
+open it you allow it in **System Settings > Privacy & Security** with **Open Anyway**:
+[The desktop app](../../sessions/desktop-app/#install) has each step. Then try
+[Your first task](../first-task/).
+
+Install the command line as well if you want it: a few answers, such as a yes to a task
+that has read something from outside, are given in Terminal. The app and the command line
+share one daemon and one `~/.omni`.
+
+## The command line
+
 omni is a single static binary for macOS and Linux, amd64 and arm64. There is no
-Windows build. On macOS there is also a [desktop app](../../sessions/desktop-app/).
+Windows build. On Linux, the command line is how you use omni.
 
 On Linux, [native sessions](../../sessions/native-sessions/) need
 [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) from your distribution.
 Documents and the browser need a download that `omni setup` makes after asking.
 
-## Install script
+### Install script
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ergonlabs-io/omni/main/install.sh | sh
@@ -33,7 +50,7 @@ download is the file the release lists, not who made it: it is not a signature.
 It is safe to run again: it replaces the binary (see [Upgrade](#upgrade)), and
 `omni init` never overwrites a config file you have edited.
 
-### Options
+#### Options
 
 | Flag | Environment | Meaning |
 |---|---|---|
@@ -58,7 +75,7 @@ run `omni init` as yourself afterwards. Without `sudo`, keep the default directo
 If the install directory is not on your `PATH`, the script says so and prints
 the line to add for your shell.
 
-## From source
+### From source
 
 Go 1.26 or newer.
 
@@ -74,13 +91,13 @@ make install         # -> $PREFIX/bin/omni, PREFIX defaults to /usr/local
 `make dist` and the ones in `install.sh` are one contract and change
 together.
 
-## Upgrade
+### Upgrade
 
 Run the install script again. A daemon that is running keeps the old version until it can
 be restarted without cutting anything off: see
 [Upgrade and uninstall](../upgrade-uninstall/).
 
-## Uninstall
+### Uninstall
 
 ```sh
 omni daemon uninstall
@@ -89,7 +106,7 @@ omni daemon uninstall
 It stops the daemon and lists what is left for you to delete: see
 [Uninstall](../upgrade-uninstall/#uninstall).
 
-## What gets created
+### What gets created
 
 `omni init` creates the configuration tree, and is safe to re-run:
 
@@ -122,7 +139,7 @@ omni: warning: /home/you/.omni is 0755, not 0700 — recorded sessions,
 
 This matters most with `OMNI_HOME` under a shared directory such as `/tmp`.
 
-## Verify
+### Verify
 
 ```sh
 omni --version

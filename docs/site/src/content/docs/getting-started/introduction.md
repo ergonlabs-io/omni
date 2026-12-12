@@ -1,17 +1,49 @@
 ---
 title: Introduction
-summary: What omni is, the two kinds of session it runs, and what it does not
-  do.
-last_updated: 2026-12-07
+summary: What omni is, who it is for, what keeps it safe, and the two kinds of
+  session it runs.
+last_updated: 2026-12-11
 related:
+  - ../getting-started/first-task/
   - ../getting-started/installation/
   - ../configuration/configuration-file/
 ---
 
 # Introduction
 
-omni is a daemon on your machine and a command line that is its client. It runs
-two kinds of session.
+omni is an AI assistant that runs on your computer and works on your own files. It is
+made for everyday office work: finance, admin, operations, and running a small business.
+You give it a folder and say what you want done. It reads and edits spreadsheets, CSV
+files, PDFs, Word documents and PowerPoint decks, and it stops to ask you before anything
+risky.
+
+It uses an AI model from Anthropic or OpenAI, on an API key of your own. A Claude or
+ChatGPT subscription can't be used instead.
+
+## What keeps it safe
+
+- **Your files stay on your computer.** omni sends the AI provider what the model needs
+  to read for the task, on your key. Nothing goes through a service of ours.
+- **Its commands run in a sandbox.** They can change files only in the folders you gave
+  it, and have no network unless you allow it.
+- **After it reads something from outside, a person decides.** Once it has read a
+  downloaded file, an attachment or a web page, every change and every command waits for
+  your yes. A program on your computer can't give that yes for you. See
+  [Permissions](../../configuration/permissions/#tainted-sessions).
+- **Office edits are checked.** After a turn that changes a Word, Excel or PowerPoint
+  file, omni checks that it still opens and that nothing else in it was lost. The files a
+  turn changed can be put back. See [Documents](../../sessions/documents/).
+- **Costs are in dollars, with limits you set.** See
+  [Receipts and limits](../../reference/receipts/).
+
+On a Mac, start with the [desktop app](../../sessions/desktop-app/) and
+[Your first task](../first-task/). On Linux, omni is a command line.
+
+## Two kinds of session
+
+Under the desktop app, omni is a daemon on your machine and a command line that is its
+client. The rest of this page is about how it works, and is mostly for people who use
+the command line or coding agents. omni runs two kinds of session.
 
 A **wrapped session** is Claude Code or Codex run in your terminal, on its own
 sign-in, with its model traffic pointed at a proxy omni starts on loopback.
@@ -33,8 +65,8 @@ scripts and muscle memory are built on it.
 
 A **[native session](../../sessions/native-sessions/)** is omni's own agent loop,
 on your own Anthropic or OpenAI API key or a gateway, running its commands in a
-sandbox. Start one from the command line or the
-[desktop app](../../sessions/desktop-app/).
+sandbox. A task you start in the [desktop app](../../sessions/desktop-app/) is a native
+session, and so is one you start from the command line.
 
 ```sh
 omni key add anthropic
@@ -78,6 +110,6 @@ keeps working when those agents change.
 macOS and Linux, amd64 and arm64, from the command line. The desktop app is for
 macOS. There is no Windows build.
 
-Next: [Installation](../installation/), then a first session in the
-[Quickstart](../quickstart/). For what sits between a wrapped agent and the
+Next: [Installation](../installation/), then [Your first task](../first-task/) in the
+desktop app, or a first session in the [command-line quickstart](../quickstart/). For what sits between a wrapped agent and the
 API, see [How interception works](../../interception/how-it-works/).

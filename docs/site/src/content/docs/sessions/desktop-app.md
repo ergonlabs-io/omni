@@ -1,7 +1,7 @@
 ---
 title: The desktop app
 summary: Install omni's macOS app, start a session and answer what needs you.
-last_updated: 2026-12-10
+last_updated: 2026-12-11
 related:
   - ../native-sessions/
   - ../../getting-started/upgrade-uninstall/
@@ -43,8 +43,13 @@ session started in one shows in the other.
 
 1. Open **Settings > API providers** and add an Anthropic or OpenAI API key. This is
    the same key as [`omni key add`](../native-sessions/#add-a-key).
-2. Choose **New session** and pick a folder.
-3. Type what you want done.
+2. Choose **New session**, or click one of the example tasks on the first screen, and
+   pick a folder.
+3. Type what you want done, or change the example to fit. Nothing starts until you
+   choose **Create**.
+
+[Your first task](../../getting-started/first-task/) walks through one from start to
+finish.
 
 The model menu beside the message box shows the session's model and the others it can
 switch to, grouped by provider, with the reasoning effort omni.conf sets for it. A new

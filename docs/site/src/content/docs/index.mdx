@@ -1,12 +1,68 @@
 ---
 title: omni
-description: Run coding agents on your own machine, and see what they do.
+description: An AI assistant that works on your own files, and asks you before anything risky.
 template: splash
-last_updated: 2026-12-07
+last_updated: 2026-12-11
 ---
 
-`omni` is a local daemon and a command line for coding agents, with a desktop
-app for macOS. Install it on macOS or Linux with one command:
+omni is an AI assistant that runs on your computer. You point it at a folder and say
+what you want done, in plain words. It reads and edits the files there: spreadsheets,
+CSV files, PDFs, Word documents and PowerPoint decks. It can run a task again on a
+schedule, within a spending limit you set. And it stops to ask you before it does
+anything risky.
+
+It uses an AI model from Anthropic or OpenAI, on an API key of your own. You pay the
+provider for what you use, and omni shows what that cost in dollars.
+
+## What you can ask it
+
+- **Reconcile a bank statement.** "Match the bank CSV in this folder against the ledger
+  spreadsheet, and list every line that doesn't match. Don't change either file."
+- **Pull totals out of invoices.** "Read the invoice PDFs in this folder and add a sheet
+  to invoices.xlsx with each one's supplier, date, number and total."
+- **Compare two versions of a contract.** "What changed between contract-v1.docx and
+  contract-v2.docx? List it clause by clause, in plain words."
+- **Tidy a folder.** "Suggest clearer names and subfolders for the files here. Show me
+  the plan before you move anything, and don't delete anything."
+- **Update a budget.** "In budget.xlsx, add a column for next year at 5% growth, and
+  keep the formulas."
+
+## Why you can trust it with real work
+
+- **It works on your computer.** Your files stay where they are. omni sends the AI
+  provider what the model needs to read for the task, on your own key, and nothing goes
+  through a service of ours.
+- **Its commands run in a sandbox.** They can change files only in the folders you gave
+  it, and they have no network unless you allow it. It asks you before it steps outside.
+  See [Permissions](configuration/permissions/).
+- **After it reads something from outside, you decide.** Once it has read a downloaded
+  file, an attachment or a web page, it can't change a file or run a command until you
+  say yes. That yes has to come from you, not from a program on your computer: the app
+  shows you a line to paste into Terminal.
+- **Office edits are checked, and can be put back.** After it changes a Word, Excel or
+  PowerPoint file, omni checks that the file still opens, that formulas still calculate,
+  and that nothing else in it was lost. You can put back the files a turn changed. See
+  [Documents](sessions/documents/).
+- **Costs are in real money, with limits.** omni counts what each task cost in dollars.
+  Set a daily limit in dollars, and work stops when it is reached. See
+  [Receipts and limits](reference/receipts/).
+
+## Get started
+
+- **On a Mac:** install the [desktop app](sessions/desktop-app/), add your API key, and
+  try a [first task](getting-started/first-task/).
+- **On Linux:** use the command line. See [Installation](getting-started/installation/).
+  There is no Windows version.
+
+In 1.0, omni's browser is limited: omni's own assistant can use it only with a model
+that runs on your computer, or through Claude Code or Codex, and it can't sign in to
+websites for you. See [The browser](sessions/browser/).
+
+## For developers
+
+omni is also a local daemon and a command line, and it runs coding agents.
+[Claude Code](agents/claude-code/) and [Codex](agents/codex/) run on your own sign-in,
+with the [bridge and the taint gate](agents/wrapped-protection/) on by default.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ergonlabs-io/omni/main/install.sh | sh
@@ -14,37 +70,20 @@ curl -fsSL https://raw.githubusercontent.com/ergonlabs-io/omni/main/install.sh |
 
 ```sh
 omni claude                              # Claude Code, through omni
-omni codex                               # Codex, through omni
 omni key add anthropic                   # your API key, for omni's own sessions
 omni chat --new --model claude-sonnet-5  # a native session in this directory
 omni approve                             # what is waiting on you
 ```
 
-- **Claude Code and Codex** run on your own sign-in, with the
-  [bridge and the taint gate](agents/wrapped-protection/) on by default.
-- **[Native sessions](sessions/native-sessions/)** are omni's own agent, on your
-  API key, with commands in a sandbox. Start them from the command line or the
-  [desktop app](sessions/desktop-app/).
-- **[Sessions work together](sessions/messaging/)**: messages, questions and
-  child sessions on one machine, with approvals that reach you.
-- **[A browser](sessions/browser/)** agents can drive on real websites.
-- **[Office documents](sessions/documents/)**: read and edit Word, Excel and
-  PowerPoint files safely.
-
-## Read next
-
-- **[Getting started](getting-started/introduction/)**: what omni is, how to
-  [install it](getting-started/installation/), and a
-  [first session](getting-started/quickstart/) end to end.
-- **[Configuration](configuration/configuration-file/)**: the `~/.omni` tree,
-  the TOML format, and which setting wins.
-- **[Interception](interception/how-it-works/)**: the two data paths, and what
-  the proxy may do to your traffic.
-- **[Agents](agents/claude-code/)**: [Claude Code](agents/claude-code/) and
-  [Codex](agents/codex/) through omni.
-- **[Recorded sessions](sessions/recorded-sessions/)**: the recorded format, the
-  token totals worth watching, and what
-  [redaction](sessions/redaction/) does and does not cover.
-- **[Reference](reference/cli/)**: flags, subcommands, exit codes, the full
-  [config schema](reference/config-schema/), and
-  [troubleshooting](reference/troubleshooting/).
+- **[Quickstart](getting-started/quickstart/)**: a first command-line session, end to
+  end.
+- **[Native sessions](sessions/native-sessions/)**: omni's own agent from the command
+  line, and [sessions that work together](sessions/messaging/).
+- **[Configuration](configuration/configuration-file/)**: the `~/.omni` tree, the TOML
+  format, and which setting wins.
+- **[Interception](interception/how-it-works/)** and
+  [recorded sessions](sessions/recorded-sessions/): what sits between an agent and the
+  API, and what is kept.
+- **[Reference](reference/cli/)**: flags, subcommands, the
+  [config schema](reference/config-schema/), the [client protocol](reference/protocol/)
+  and [troubleshooting](reference/troubleshooting/).

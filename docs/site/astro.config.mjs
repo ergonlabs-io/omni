@@ -14,7 +14,7 @@ export default defineConfig({
 	integrations: [
 		starlight({
 			title: 'omni',
-			description: 'Run coding agents on your own machine, and see what they do.',
+			description: 'An AI assistant that works on your own files, and asks you before anything risky.',
 			// Overrides Starlight's theme tokens only (accent, greys, fonts) so
 			// these docs match ergonlabs.io, which serves them.
 			customCss: ['./src/styles/custom.css'],
@@ -41,7 +41,8 @@ export default defineConfig({
 					items: [
 						{ label: 'Introduction', slug: 'getting-started/introduction' },
 						{ label: 'Installation', slug: 'getting-started/installation' },
-						{ label: 'Quickstart', slug: 'getting-started/quickstart' },
+						{ label: 'Your first task', slug: 'getting-started/first-task' },
+						{ label: 'Command-line quickstart', slug: 'getting-started/quickstart' },
 						{ label: 'Upgrade and uninstall', slug: 'getting-started/upgrade-uninstall' },
 					],
 				},

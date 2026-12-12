@@ -11,6 +11,9 @@ related:
 
 # Quickstart
 
+This is a first session from the command line, with Claude Code or Codex. For a first
+task in the desktop app, see [Your first task](../first-task/).
+
 This assumes omni is installed and at least one agent (`claude` or `codex`)
 is on your `PATH`. See [Installation](../installation/) otherwise.
 
