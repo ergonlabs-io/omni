@@ -193,6 +193,7 @@ func TestTheSpendCapCountsCallsNotYetOnTheMeterAtTheDearest(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("an ended call never left the meter's blind spot")
 		}
+		// sleep: polls for the settle time to pass; the budget tells nobody when it does.
 		time.Sleep(10 * time.Millisecond)
 	}
 	if !b.Take() {
