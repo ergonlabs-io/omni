@@ -13,7 +13,17 @@ import (
 	"syscall"
 
 	"github.com/ergonlabs-io/omni/internal/tools/gitconfig"
+	"github.com/ergonlabs-io/omni/internal/trash"
 )
+
+// mustRel is path relative to base, or path itself when it isn't under base.
+func mustRel(base, path string) string {
+	rel, err := filepath.Rel(base, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+		return path
+	}
+	return rel
+}
 
 // The floor is what a session never gets, whatever its folders or grants say.
 // It comes in two strengths. Hidden paths are never opened: they hold secrets,
@@ -157,6 +167,9 @@ var homeOnly = []string{
 // keyrings, and the same tools as above where they put things elsewhere.
 var hiddenInHomeOn = map[string][]string{
 	"darwin": {
+		// The Trash: what omni and the person deleted, which the daemon moves there
+		// and only the daemon and the person may change. See internal/trash.
+		".Trash",
 		"Library/Application Support/Google/Chrome",
 		"Library/Application Support/Chromium",
 		"Library/Application Support/Firefox",
@@ -173,6 +186,8 @@ var hiddenInHomeOn = map[string][]string{
 		"Library/Preferences/netlify",
 	},
 	"linux": {
+		// The Trash, as above. XDG_DATA_HOME can move it: floorFor adds that one.
+		".local/share/Trash",
 		".mozilla",
 		".config/google-chrome",
 		".config/chromium",
@@ -423,6 +438,10 @@ func floorFor(home, omniHome string) (hidden []string, locked []lockedName) {
 		hidden = appendBoth(hidden, filepath.Join(home, p))
 	}
 	hidden = appendBoth(hidden, omniHome)
+	// Wherever the daemon puts deleted files, if XDG_DATA_HOME moved it.
+	if bin := trash.Dir(home); !slices.Contains(hiddenInHomeOn[runtime.GOOS], mustRel(home, bin)) {
+		hidden = appendBoth(hidden, bin)
+	}
 	for _, p := range hiddenSystem[runtime.GOOS] {
 		hidden = appendBoth(hidden, p)
 	}

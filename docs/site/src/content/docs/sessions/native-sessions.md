@@ -87,7 +87,7 @@ the daemon's `session.setModel` call, and `session.models` for the list.
 | `omni attach <session>` | Follows one without typing into it |
 | `omni approve` | Lists what sessions are waiting on, and answers it |
 | `omni stop <session>` | Stops what it is doing, without asking its model |
-| `omni revert <session>` | Puts back the files its latest turn changed |
+| `omni revert <session>` | Puts back the files its latest turn changed: see [Undo and the Trash](../undo/) |
 | `omni todo <session>` | The steps its model planned |
 | `omni tasks` | Background commands and child sessions |
 

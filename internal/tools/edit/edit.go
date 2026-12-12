@@ -20,6 +20,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/tools"
 	"github.com/ergonlabs-io/omni/internal/tools/gitconfig"
+	"github.com/ergonlabs-io/omni/internal/trash"
 )
 
 const toolName = "edit"
@@ -184,9 +185,34 @@ var _ tools.Tool = (*Tool)(nil)
 
 // New returns the edit tool for a session. The read tool must report to the
 // same ledger, since an edit is refused until its file has been read, unless it
-// quotes the file (quotesTheFile).
-func New(ledger *Ledger) *Tool {
-	return &Tool{ledger: ledger, ops: fileOps{rename: (*os.Root).Rename, remove: (*os.Root).Remove}}
+// quotes the file (quotesTheFile). A file it deletes goes to bin, the person's
+// Trash, and a delete that can't go there doesn't happen. A nil bin removes files
+// outright, which only tests choose.
+func New(ledger *Ledger, bin *trash.Trash) *Tool {
+	ops := fileOps{rename: (*os.Root).Rename, remove: (*os.Root).Remove}
+	if bin != nil {
+		ops.trash = func(dir *os.Root, name, abs string) (*trash.Item, error) {
+			return withDir(dir, func(d *os.File) (*trash.Item, error) {
+				it, err := bin.Move(d, name, abs)
+				return &it, err
+			})
+		}
+		ops.untrash = func(dir *os.Root, it *trash.Item, name string) error {
+			_, err := withDir(dir, func(d *os.File) (*trash.Item, error) { return nil, bin.Restore(*it, d, name) })
+			return err
+		}
+	}
+	return &Tool{ledger: ledger, ops: ops}
+}
+
+// withDir runs f on the directory a root is open on.
+func withDir(dir *os.Root, f func(*os.File) (*trash.Item, error)) (*trash.Item, error) {
+	d, err := dir.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer d.Close()
+	return f(d)
 }
 
 // Name implements tools.Tool.
@@ -218,6 +244,9 @@ type fileResult struct {
 	Hash    string `json:"hash,omitempty"`
 	Added   int    `json:"added,omitempty"`
 	Removed int    `json:"removed,omitempty"`
+	// Trash is where a deleted file went: the person's Trash, where they can take
+	// it back.
+	Trash string `json:"trash,omitempty"`
 }
 
 // Run implements tools.Tool. Refusals are results for the model to act on;
@@ -638,7 +667,11 @@ func report(id event.ToolCallID, changes []*change, known *tools.Secrets) ([]fil
 		fc.Patch, fc.Added, fc.Removed = lineDiff(c)
 		fc.Patch = known.Patch(c.abs, fc.Patch)
 		diff.Changes = append(diff.Changes, fc)
-		files = append(files, fileResult{Path: c.rel, Change: string(fc.Change), Hash: c.newHash, Added: fc.Added, Removed: fc.Removed})
+		fr := fileResult{Path: c.rel, Change: string(fc.Change), Hash: c.newHash, Added: fc.Added, Removed: fc.Removed}
+		if c.trashed != nil {
+			fr.Trash = c.trashed.Path
+		}
+		files = append(files, fr)
 	}
 	return files, diff
 }

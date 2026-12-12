@@ -14,6 +14,9 @@ import (
 // revertNamed is how many paths a revert names to the model. The rest it can look up.
 const revertNamed = 40
 
+// maxRevertPaths bounds the paths one revert can name.
+const maxRevertPaths = 10000
+
 // reverter finds a native session, for what only native sessions have.
 func (c *call) reverter(id event.SessionID) (Reverter, event.SessionMeta, error) {
 	r, ok := c.s.cfg.Native.(Reverter)
@@ -102,16 +105,19 @@ func (c *call) sessionRevert(p RevertParams) (ckpt.Outcome, error) {
 	if err != nil {
 		return ckpt.Outcome{}, err
 	}
+	if len(p.Paths) > maxRevertPaths {
+		return ckpt.Outcome{}, invalidParams("a revert names at most %d paths", maxRevertPaths)
+	}
 	out, err := r.Revert(c.ctx, c.s.nativeSession(c.ctx, meta, w), ckpt.RevertOptions{
-		Target: ckpt.Target{AfterTurn: p.AfterTurn, Turn: p.TurnID, Checkpoint: p.Checkpoint},
-		Turns:  turnsOf(entries), Force: p.Force, DryRun: p.DryRun, Key: key,
+		Target: ckpt.Target{AfterTurn: p.AfterTurn, Turn: p.TurnID, Checkpoint: p.Checkpoint, UndoTurn: p.UndoTurn},
+		Turns:  turnsOf(entries), Force: p.Force, DryRun: p.DryRun, Key: key, Paths: p.Paths,
 	})
-	if errors.Is(err, ckpt.ErrNothingToRevert) || errors.Is(err, ckpt.ErrNoSuchTarget) {
+	if errors.Is(err, ckpt.ErrNothingToRevert) || errors.Is(err, ckpt.ErrNoSuchTarget) || errors.Is(err, ckpt.ErrBadPath) {
 		return ckpt.Outcome{}, invalidParams("%v", err)
 	}
 	// A revert that fails part way has still changed files, which the model must hear.
 	if out.Reverted && !p.DryRun && !out.Repeat {
-		if _, nerr := l.w.once(c.ctx, noticeItem(itemIDFor(key), loop.NoticeReverted, revertText(out)), guardNone); nerr != nil {
+		if _, nerr := l.w.once(c.ctx, noticeItem(itemIDFor(key), loop.NoticeReverted, revertText(out, p)), guardNone); nerr != nil {
 			return out, errors.Join(err, nerr)
 		}
 	}
@@ -119,9 +125,16 @@ func (c *call) sessionRevert(p RevertParams) (ckpt.Outcome, error) {
 }
 
 // revertText says what a revert did, for the session's log and so for the model.
-func revertText(o ckpt.Outcome) string {
+func revertText(o ckpt.Outcome, p RevertParams) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Someone reverted the working tree to checkpoint %s, restoring %d and removing %d files.", o.To, len(o.Restored), len(o.Removed))
+	switch {
+	case p.UndoTurn != "":
+		fmt.Fprintf(&b, "Someone put back what turn %s changed, as of checkpoint %s, restoring %d and removing %d files. Other files are as they were.", p.UndoTurn, o.To, len(o.Restored), len(o.Removed))
+	case len(p.Paths) > 0:
+		fmt.Fprintf(&b, "Someone put back some files as of checkpoint %s, restoring %d and removing %d files. Other files are as they were.", o.To, len(o.Restored), len(o.Removed))
+	default:
+		fmt.Fprintf(&b, "Someone reverted the working tree to checkpoint %s, restoring %d and removing %d files.", o.To, len(o.Restored), len(o.Removed))
+	}
 	named := func(what string, paths []string) {
 		if len(paths) == 0 {
 			return
@@ -135,6 +148,7 @@ func revertText(o ckpt.Outcome) string {
 	}
 	named("Restored", o.Restored)
 	named("Removed", o.Removed)
+	named("Moved to the person's Trash rather than deleted", o.Trashed)
 	named("Left as they were", o.Kept)
 	named("Not put back, since checkpoints don't hold them", o.NotKept)
 	return b.String()

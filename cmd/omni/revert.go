@@ -28,6 +28,8 @@ the one before. --to goes back to how things were after that turn: a number from
 1, or 0 for before the session changed anything. It also takes a turn's ID, or a
 checkpoint from --list, which is how to undo a revert.
 
+A file the turn made goes to your Trash, not away for good.
+
 Only what the session changed goes back. A file something else changed since
 stays as it is, and revert says so. If both changed a file, revert stops before
 touching anything and lists those files. --force goes ahead, and first keeps a
@@ -202,6 +204,7 @@ func printOutcome(w *os.File, id event.SessionID, o checkpoint.Outcome, a *rever
 	verb := map[bool][2]string{false: {"Restored", "Removed"}, true: {"Would restore", "Would remove"}}[would]
 	list(verb[0], o.Restored)
 	list(verb[1], o.Removed)
+	list(map[bool]string{false: "Of those, moved to your Trash rather than deleted", true: "Of those, would go to your Trash rather than be deleted"}[would], o.Trashed)
 	list("Left alone, since something else changed them", o.Kept)
 	list("Changed, and not put back, since checkpoints never hold them", o.NotKept)
 	if o.Reverted && !o.Repeat && o.Undo != "" {

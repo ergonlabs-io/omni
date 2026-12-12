@@ -32,6 +32,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 	"github.com/ergonlabs-io/omni/internal/tools"
 	"github.com/ergonlabs-io/omni/internal/tools/sandbox"
+	"github.com/ergonlabs-io/omni/internal/trash"
 )
 
 // Native runs native sessions inside the daemon.
@@ -45,6 +46,10 @@ type Native struct {
 	// OmniHome is omni's home, where the document worker stages its engine.
 	// Empty means the default.
 	OmniHome string
+	// Trash is the person's Trash, where a file the edit tool deletes or a revert
+	// takes away goes. The sandbox's floor keeps every command out of it. Nil removes
+	// those files outright, which only tests choose.
+	Trash *trash.Trash
 	// Org is the organization's policy as it is now, which binds a run's folders and
 	// network. Nil is this device's, for OmniHome.
 	Org func() org.Status
@@ -554,6 +559,7 @@ func (n *Native) configWith(rc runConfig, s api.NativeSession, p provider.Provid
 		Secrets:         secrets,
 		ImageRoot:       n.Root,
 		Sandbox:         sb,
+		Trash:           n.Trash,
 		Documents:       documents,
 		Gate:            loop.Gate{Log: s.Log},
 		Policy:          engine,

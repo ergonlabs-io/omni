@@ -29,7 +29,7 @@ func (s *Session) build() map[string]tools.Tool {
 	}
 	set := []tools.Tool{
 		read,
-		edit.New(s.ledger),
+		edit.New(s.ledger, s.cfg.Trash),
 		bash,
 		tools.Search{},
 		spawnTool{s},

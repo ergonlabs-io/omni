@@ -81,6 +81,7 @@ export default defineConfig({
 					items: [
 						{ label: 'Native sessions', slug: 'sessions/native-sessions' },
 						{ label: 'Desktop app', slug: 'sessions/desktop-app' },
+						{ label: 'Undo and the Trash', slug: 'sessions/undo' },
 						{ label: 'Working together', slug: 'sessions/messaging' },
 						{ label: 'The browser', slug: 'sessions/browser' },
 						{ label: 'Documents', slug: 'sessions/documents' },

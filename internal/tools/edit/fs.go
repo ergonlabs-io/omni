@@ -15,6 +15,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/tools"
+	"github.com/ergonlabs-io/omni/internal/trash"
 )
 
 // maxFileSize caps what an edit loads into memory.
@@ -191,6 +192,7 @@ type change struct {
 	fromDir       *os.Root // pinned parent of from
 	tmp           string   // name in dir
 	madeDirs      []string
+	trashed       *trash.Item // where a deleted file went
 	published     bool
 	restoreFailed error
 }
@@ -220,6 +222,10 @@ func (c *change) changeKind() event.ChangeKind {
 type fileOps struct {
 	rename func(dir *os.Root, from, to string) error
 	remove func(dir *os.Root, name string) error
+	// trash moves a deleted file to the person's Trash, and untrash takes it back
+	// out. Without them a delete removes.
+	trash   func(dir *os.Root, name, abs string) (*trash.Item, error)
+	untrash func(dir *os.Root, it *trash.Item, name string) error
 }
 
 // commit makes every change or none. It rechecks each file against what was
@@ -364,6 +370,14 @@ func pinDir(sb tools.Sandbox, dir, name string) (*os.Root, []string, error) {
 }
 
 func publish(c *change, ops fileOps) error {
+	if c.deleted && ops.trash != nil {
+		it, err := ops.trash(c.dir, filepath.Base(c.abs), c.abs)
+		if err != nil {
+			return err
+		}
+		c.trashed, c.published = it, true
+		return nil
+	}
 	if c.deleted {
 		if err := ops.remove(c.dir, filepath.Base(c.abs)); err != nil {
 			return err
@@ -395,6 +409,13 @@ func restore(c *change, ops fileOps) error {
 			}
 		}
 		return ops.remove(c.dir, filepath.Base(c.abs))
+	}
+	if c.trashed != nil && ops.untrash != nil {
+		// Back out of the Trash, so it isn't left there as well.
+		if err := ops.untrash(c.dir, c.trashed, filepath.Base(c.abs)); err == nil {
+			c.trashed = nil
+			return nil
+		}
 	}
 	if c.old.exists {
 		return putBack(c.dir, filepath.Base(c.abs), c.old, ops)

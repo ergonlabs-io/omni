@@ -125,14 +125,14 @@ func TestRefusalAfterRestartSaysSo(t *testing.T) {
 	// A new session's log is read the same way, and holds no tool's work.
 	started := NewLedger()
 	started.Restore(b.dir, []event.Item{{ID: "u", Body: event.UserMessage{}}, {ID: "n", Body: event.Notice{Code: "turn_started"}}})
-	b.ledger, b.tool = started, New(started)
+	b.ledger, b.tool = started, New(started, b.bin)
 	if f = wantCode(t, b.replace("f", "zz", "A"), CodeNotRead); strings.Contains(f.Message, "restart") {
 		t.Fatalf("a session that has run no tool wasn't restarted: %s", f.Message)
 	}
 
 	fresh := NewLedger()
 	fresh.Restore(b.dir, []event.Item{{ID: "x", Body: event.Diff{ToolCallID: "c", Changes: []event.FileChange{{Path: "other", Change: event.ChangeModify, NewHash: "sha256:00"}}}}})
-	b.ledger, b.tool = fresh, New(fresh)
+	b.ledger, b.tool = fresh, New(fresh, b.bin)
 	f = wantCode(t, b.replace("f", "zz", "A"), CodeNotRead)
 	if !strings.Contains(f.Message, "restarted") || !strings.Contains(f.Message, "read again") {
 		t.Fatalf("refusal should say the session restarted and the file needs reading again: %s", f.Message)
@@ -185,7 +185,7 @@ func TestAReadBeforeARestartStillCounts(t *testing.T) {
 
 	fresh := NewLedger()
 	fresh.Restore(b.dir, items)
-	b.ledger, b.tool = fresh, New(fresh)
+	b.ledger, b.tool = fresh, New(fresh, b.bin)
 	wantApplied(t, b.replace("f", "b", "B"))
 	b.wantContent("f", "secret-free text\nB\n")
 	wantCode(t, b.replace("g", "a", "A"), CodeStale)

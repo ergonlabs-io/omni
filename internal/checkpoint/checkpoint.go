@@ -60,6 +60,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/trash"
 )
 
 // Kind says how a state came about.
@@ -81,9 +82,12 @@ type Record struct {
 	AtMs       int64            `json:"atMs"`
 	// Target is the state a revert went to, and Key the request that asked for it, so
 	// that a request sent twice happens once.
-	Target string    `json:"target,omitempty"`
-	Key    string    `json:"key,omitempty"`
-	Skips  []Skipped `json:"skipped,omitempty"`
+	Target string `json:"target,omitempty"`
+	Key    string `json:"key,omitempty"`
+	// Paths is what a revert of only some paths covered. Such a revert took those
+	// paths to Target and left the rest, so it isn't where the tree went.
+	Paths []string  `json:"paths,omitempty"`
+	Skips []Skipped `json:"skipped,omitempty"`
 	// Docs is where each document of the state may have come from, and DocsKnown
 	// says the list is whole: the store was told how to see a download mark and the
 	// state had no more than maxDocOrigins of them. See DocOrigin.
@@ -115,6 +119,9 @@ type Options struct {
 	// every walk, so that a state can say where its documents came from. Nil means
 	// states don't say, and a diff of a turn that changed one can't vouch for it.
 	Downloaded func(f *os.File) (bool, error)
+	// Trash is where a revert puts a file it takes away, so that the person can
+	// still have it. Nil removes them, which only tests and the CLI's eval choose.
+	Trash *trash.Trash
 }
 
 // DocOrigin is what a walk saw of a document that the store's copy doesn't keep:

@@ -44,6 +44,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/skills"
 	"github.com/ergonlabs-io/omni/internal/tools"
 	"github.com/ergonlabs-io/omni/internal/tools/edit"
+	"github.com/ergonlabs-io/omni/internal/trash"
 )
 
 // Notice codes. Commands are notices, so the log says what was asked and when,
@@ -271,6 +272,9 @@ type Config struct {
 	// Checkpoints keeps the working tree so that a turn can be shown and undone. Nil
 	// means nothing is kept.
 	Checkpoints *checkpoint.Store
+	// Trash is where the edit tool puts a file it deletes, so that the person can
+	// take it back. Nil removes files outright, which only tests choose.
+	Trash *trash.Trash
 	// DocGuard checks the Office files a turn changed, through Checkpoints, and
 	// the model is told what it found before its next step. Nil checks nothing.
 	DocGuard DocumentGuard

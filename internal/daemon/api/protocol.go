@@ -1069,12 +1069,17 @@ type (
 
 	// RevertParams says where to take a session's working tree. Naming nothing undoes
 	// the latest turn still in effect. Only dryRun can leave clientMsgId out.
+	// UndoTurn puts back only what that turn changed, and leaves what other turns
+	// changed to other files. Paths limits a revert to some paths, relative to the
+	// session's folder: with UndoTurn, it puts back one file of a turn.
 	RevertParams struct {
 		SessionID   event.SessionID `json:"sessionId"`
 		ClientMsgID string          `json:"clientMsgId,omitempty"`
 		AfterTurn   *int            `json:"afterTurn,omitempty"`
 		TurnID      event.TurnID    `json:"turnId,omitempty"`
 		Checkpoint  string          `json:"checkpoint,omitempty"`
+		UndoTurn    event.TurnID    `json:"undoTurn,omitempty"`
+		Paths       []string        `json:"paths,omitempty"`
 		Force       bool            `json:"force,omitempty"`
 		DryRun      bool            `json:"dryRun,omitempty"`
 	}

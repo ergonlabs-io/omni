@@ -302,7 +302,7 @@ func FuzzRun(f *testing.F) {
 		}
 		l := NewLedger()
 		l.Observe(path, content)
-		res, err := New(l).Run(context.Background(), tools.Call{Input: json.RawMessage(input)}, tools.Env{Workspace: dir, Sandbox: bound(t, dir), Sink: &sink{}})
+		res, err := New(l, nil).Run(context.Background(), tools.Call{Input: json.RawMessage(input)}, tools.Env{Workspace: dir, Sandbox: bound(t, dir), Sink: &sink{}})
 		if err != nil {
 			t.Fatal(err)
 		}

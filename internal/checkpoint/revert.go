@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +27,10 @@ type Target struct {
 	Turn event.TurnID
 	// Checkpoint is a state's ID, which is how a revert itself is undone.
 	Checkpoint string
+	// UndoTurn puts back only what that turn changed: its paths go back to how they
+	// were before it, and the rest stay as they are. A later turn's change to one of
+	// those paths goes too, and Outcome.Later names them.
+	UndoTurn event.TurnID
 }
 
 // RevertOptions is a request to revert.
@@ -44,6 +49,10 @@ type RevertOptions struct {
 	// Check says whether the session may write a path. It is asked for each path
 	// before anything changes.
 	Check func(path string) error
+	// Paths, if any, limits the revert to these paths, relative to the working tree
+	// with / between names, and to what is under them. Everything else stays as it
+	// is. With Target.UndoTurn they are some of that turn's paths.
+	Paths []string
 }
 
 // Conflict is a path a revert won't touch.
@@ -65,6 +74,12 @@ type Outcome struct {
 	// Restored and Removed are what it changed.
 	Restored []string `json:"restored,omitempty"`
 	Removed  []string `json:"removed,omitempty"`
+	// Trashed is what of Removed went to the person's Trash rather than away: every
+	// file and link, when the store has a Trash. Folders go only once empty.
+	Trashed []string `json:"trashed,omitempty"`
+	// Later is what of an UndoTurn's paths a later turn changed too: putting them
+	// back undoes that as well.
+	Later []string `json:"later,omitempty"`
 	// Kept is what differs from the state and was left alone: something other than
 	// the session changed it, and the session didn't.
 	Kept []string `json:"kept,omitempty"`
@@ -84,7 +99,47 @@ type Outcome struct {
 var (
 	ErrNothingToRevert = errors.New("this session hasn't changed anything to revert")
 	ErrNoSuchTarget    = errors.New("no such checkpoint")
+	ErrBadPath         = errors.New("not a path in the working tree")
 )
+
+// selection is the paths a revert covers. The zero selection covers everything.
+type selection map[string]bool
+
+func newSelection(paths []string) (selection, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	sel := selection{}
+	for _, p := range paths {
+		if p == "" || path.IsAbs(p) || path.Clean(p) != p || p == "." || p == ".." || strings.HasPrefix(p, "../") || strings.ContainsRune(p, 0) {
+			return nil, fmt.Errorf("%w: %q", ErrBadPath, p)
+		}
+		sel[p] = true
+	}
+	return sel, nil
+}
+
+// has says whether the selection covers a path: it is one of them, or under one.
+func (sel selection) has(p string) bool {
+	if sel == nil {
+		return true
+	}
+	for q := p; ; q = path.Dir(q) {
+		if sel[q] {
+			return true
+		}
+		if q == "." || q == "/" {
+			return false
+		}
+	}
+}
+
+func (sel selection) list() []string {
+	if sel == nil {
+		return nil
+	}
+	return sortedKeys(sel)
+}
 
 // Revert takes the working tree back to a state, and only as far as the session
 // took it. Between that state and now, each path is one of three things:
@@ -142,18 +197,34 @@ func (s *Store) Revert(ctx context.Context, o RevertOptions) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
+	sel, err := newSelection(o.Paths)
+	if err != nil {
+		return Outcome{}, err
+	}
+	var later []string
+	if o.Target.UndoTurn != "" {
+		turned, after, err := s.turnPaths(chain, o.Target.UndoTurn)
+		if err != nil {
+			return Outcome{}, err
+		}
+		if sel == nil {
+			sel = turned
+		}
+		later = after
+	}
 	head, target := chain[len(chain)-1], chain[at]
 	if head.n == target.n {
 		return Outcome{To: target.ID, Exact: true}, nil
 	}
-	out := Outcome{To: target.ID, Undo: head.ID, NotKept: notKept(target.Skips, now.skipped)}
+	out := Outcome{To: target.ID, Undo: head.ID, NotKept: filterPaths(notKept(target.Skips, now.skipped), sel)}
+	out.Later = filterPaths(later, sel)
 
 	root, err := os.OpenRoot(s.root)
 	if err != nil {
 		return Outcome{}, fmt.Errorf("checkpoint: %w", err)
 	}
 	defer root.Close()
-	p, err := s.plan(root, chain, at, o)
+	p, err := s.plan(root, chain, at, o, sel)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -167,6 +238,9 @@ func (s *Store) Revert(ctx context.Context, o RevertOptions) (Outcome, error) {
 			out.Restored = append(out.Restored, w.path)
 		} else {
 			out.Removed = append(out.Removed, w.path)
+		}
+		if s.trashes(w) && !w.want.exists() {
+			out.Trashed = append(out.Trashed, w.path)
 		}
 	}
 	if o.DryRun {
@@ -186,17 +260,25 @@ func (s *Store) Revert(ctx context.Context, o RevertOptions) (Outcome, error) {
 	if err != nil {
 		return out, errors.Join(applied, err)
 	}
-	if _, err := s.add(Record{Kind: KindRevert, Target: target.ID, Key: o.Key}, after); err != nil {
+	if _, err := s.add(Record{Kind: KindRevert, Target: target.ID, Key: o.Key, Paths: sel.list()}, after); err != nil {
 		return out, errors.Join(applied, err)
 	}
 	out.Reverted = true
-	out.Exact = after.tree == target.tree
+	out.Exact = sel == nil && after.tree == target.tree
+	differs := false
 	// A directory that couldn't go, say for the .git left in it, is named too.
 	err = s.diffTrees(target.tree, after.tree, "", func(c change) {
+		if !sel.has(c.path) {
+			return
+		}
+		differs = true
 		if !slices.Contains(out.Kept, c.path) && !slices.ContainsFunc(out.Conflicts, func(k Conflict) bool { return k.Path == c.path }) {
 			out.Kept = append(out.Kept, c.path)
 		}
 	})
+	if sel != nil {
+		out.Exact = !differs
+	}
 	return out, errors.Join(applied, err)
 }
 
@@ -220,8 +302,68 @@ func notKept(then, now []Skipped) []string {
 	return out
 }
 
+// filterPaths keeps what a selection covers.
+func filterPaths(paths []string, sel selection) []string {
+	if sel == nil {
+		return paths
+	}
+	var out []string
+	for _, p := range paths {
+		if sel.has(p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// turnPaths lists what a turn's tool calls changed, and of that what calls after the
+// turn's last changed again.
+func (s *Store) turnPaths(chain []Record, turn event.TurnID) (selection, []string, error) {
+	sel, again := selection{}, map[string]bool{}
+	last := -1
+	for i, r := range chain {
+		if i == 0 || r.Kind != KindCall || r.Turn != turn {
+			continue
+		}
+		last = i
+		if err := s.diffTrees(chain[i-1].tree, r.tree, "", func(c change) { sel[c.path] = true }); err != nil {
+			return nil, nil, err
+		}
+	}
+	if last < 0 {
+		return nil, nil, fmt.Errorf("%w: turn %s changed no files", ErrNothingToRevert, turn)
+	}
+	for i := last + 1; i < len(chain); i++ {
+		if chain[i].Kind != KindCall {
+			continue
+		}
+		if err := s.diffTrees(chain[i-1].tree, chain[i].tree, "", func(c change) {
+			if sel[c.path] {
+				again[c.path] = true
+			}
+		}); err != nil {
+			return nil, nil, err
+		}
+	}
+	return sel, sortedKeys(again), nil
+}
+
 // findTarget says which state of chain a target means.
 func findTarget(chain []Record, t Target, turns []event.TurnID) (int, error) {
+	if t.UndoTurn != "" {
+		// The state before the turn's first call: its paths go back to that.
+		i := slices.IndexFunc(chain, func(r Record) bool { return r.Kind == KindCall && r.Turn == t.UndoTurn })
+		if i < 0 {
+			if !slices.Contains(turns, t.UndoTurn) {
+				return 0, fmt.Errorf("%w: turn %s", ErrNoSuchTarget, t.UndoTurn)
+			}
+			return 0, fmt.Errorf("%w: turn %s changed no files that are kept", ErrNothingToRevert, t.UndoTurn)
+		}
+		if i == 0 {
+			return 0, fmt.Errorf("%w: this session's checkpoints start after that turn", ErrNoSuchTarget)
+		}
+		return i - 1, nil
+	}
 	if t.Checkpoint != "" {
 		i := slices.IndexFunc(chain, func(r Record) bool { return r.ID == t.Checkpoint })
 		if i < 0 {
@@ -286,7 +428,8 @@ func afterTurn(chain []Record, n int, turns []event.TurnID) (int, error) {
 func lastTurn(chain []Record) (int, error) {
 	i := len(chain) - 1
 	for i > 0 && chain[i].Kind != KindCall {
-		if chain[i].Kind != KindRevert {
+		// A revert of some paths left the turn in effect, as an outside change does.
+		if chain[i].Kind != KindRevert || len(chain[i].Paths) > 0 {
 			i--
 			continue
 		}
@@ -325,15 +468,20 @@ type revertPlan struct {
 	target    map[string]entry
 }
 
-// plan decides what happens to each path, and writes nothing.
-func (s *Store) plan(root *os.Root, chain []Record, at int, o RevertOptions) (*revertPlan, error) {
+// plan decides what happens to each path, and writes nothing. Only what sel covers
+// is looked at.
+func (s *Store) plan(root *os.Root, chain []Record, at int, o RevertOptions, sel selection) (*revertPlan, error) {
 	session, others := map[string]bool{}, map[string]bool{}
 	for i := at + 1; i < len(chain); i++ {
 		into := session
 		if chain[i].Kind == KindOutside {
 			into = others
 		}
-		if err := s.diffTrees(chain[i-1].tree, chain[i].tree, "", func(c change) { into[c.path] = true }); err != nil {
+		if err := s.diffTrees(chain[i-1].tree, chain[i].tree, "", func(c change) {
+			if sel.has(c.path) {
+				into[c.path] = true
+			}
+		}); err != nil {
 			return nil, err
 		}
 	}
@@ -557,7 +705,13 @@ func (s *Store) apply(root *os.Root, p *revertPlan, force bool, out *Outcome) er
 		if settled(w) {
 			continue
 		}
-		if err := root.Remove(w.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if s.trashes(w) {
+			if err := s.toTrash(root, w.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				drop(w, err.Error())
+				out.Trashed = slices.DeleteFunc(out.Trashed, func(r string) bool { return r == w.path })
+				continue
+			}
+		} else if err := root.Remove(w.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			if w.was.isDir() && !w.want.exists() {
 				continue // something the store doesn't hold is in it, and it stays
 			}
@@ -587,6 +741,23 @@ func (s *Store) apply(root *os.Root, p *revertPlan, force bool, out *Outcome) er
 		}
 	}
 	return errors.Join(failed...)
+}
+
+// trashes says a write takes away a file or a link, which goes to the Trash.
+func (s *Store) trashes(w write) bool {
+	return s.opts.Trash != nil && w.was.exists() && !w.was.isDir()
+}
+
+// toTrash moves a file or a link in the working tree to the Trash. The folder it is
+// in is opened through the root, as Remove would go, so nothing outside is reached.
+func (s *Store) toTrash(root *os.Root, rel string) error {
+	dir, err := root.Open(path.Dir(rel))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	_, err = s.opts.Trash.Move(dir, path.Base(rel), filepath.Join(s.root, filepath.FromSlash(rel)))
+	return err
 }
 
 // tidy removes the directories a path left empty, up to one the target has. Remove

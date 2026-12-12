@@ -7919,6 +7919,19 @@
             }
           ]
         },
+        "later": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "notKept": {
           "anyOf": [
             {
@@ -7973,6 +7986,19 @@
         },
         "to": {
           "type": "string"
+        },
+        "trashed": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "undo": {
           "anyOf": [
@@ -9924,10 +9950,33 @@
             }
           ]
         },
+        "paths": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "sessionId": {
           "type": "string"
         },
         "turnId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "undoTurn": {
           "anyOf": [
             {
               "type": "string"

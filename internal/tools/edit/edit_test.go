@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/tools"
+	"github.com/ergonlabs-io/omni/internal/trash"
 )
 
 // sink keeps what the tool emits.
@@ -48,6 +50,7 @@ type bench struct {
 	sink   *sink
 	calls  int
 	known  *tools.Secrets
+	bin    *trash.Trash // a Trash in the test's own folder
 }
 
 func newBench(t *testing.T) *bench {
@@ -57,7 +60,8 @@ func newBench(t *testing.T) *bench {
 		t.Fatal(err)
 	}
 	l := NewLedger()
-	return &bench{t: t, dir: dir, ledger: l, tool: New(l), sink: &sink{}}
+	bin := trash.New(filepath.Join(t.TempDir(), "Trash"), runtime.GOOS == "linux")
+	return &bench{t: t, dir: dir, ledger: l, tool: New(l, bin), sink: &sink{}, bin: bin}
 }
 
 func (b *bench) path(rel string) string { return filepath.Join(b.dir, rel) }
@@ -232,7 +236,7 @@ func TestFormatFollowsFamily(t *testing.T) {
 }
 
 func TestRenderIsOneToolPerFormat(t *testing.T) {
-	tool := New(NewLedger())
+	tool := New(NewLedger(), nil)
 	seen := map[string]bool{}
 	for family, field := range map[string]string{"anthropic": "old_str", "openai": "patch", "grok": "edits"} {
 		spec := tool.Render(family)
@@ -261,7 +265,7 @@ func TestRenderIsOneToolPerFormat(t *testing.T) {
 }
 
 func TestClassifyIsMutatingEvenForGarbage(t *testing.T) {
-	tool := New(NewLedger())
+	tool := New(NewLedger(), nil)
 	for _, in := range []string{`{}`, `not json`, ``} {
 		if got := tool.Classify(json.RawMessage(in)); got != tools.Mutating {
 			t.Errorf("Classify(%q) = %v", in, got)
@@ -494,12 +498,12 @@ func TestLedgerSurvivesRestartThroughTheLog(t *testing.T) {
 
 	fresh := NewLedger()
 	fresh.Restore(b.dir, items)
-	b.ledger, b.tool = fresh, New(fresh)
+	b.ledger, b.tool = fresh, New(fresh, b.bin)
 	wantAlready(t, b.run(input))
 	wantApplied(t, b.replace("f", "a", "A")) // the restored hash still allows edits
 
 	blind := NewLedger()
-	b.ledger, b.tool = blind, New(blind)
+	b.ledger, b.tool = blind, New(blind, b.bin)
 	wantCode(t, b.run(input), CodeNotRead)
 }
 
@@ -510,7 +514,7 @@ func TestATurnsDiffIsNotARead(t *testing.T) {
 	b.file("f", "a\nb\n")
 	fresh := NewLedger()
 	fresh.Restore(b.dir, []event.Item{{ID: "diff:t", Body: event.Diff{Changes: []event.FileChange{{Path: "f", Change: event.ChangeModify, NewHash: Hash([]byte("a\nb\n"))}}}}})
-	b.ledger, b.tool = fresh, New(fresh)
+	b.ledger, b.tool = fresh, New(fresh, b.bin)
 	wantCode(t, b.replace("f", "zz", "A"), CodeNotRead)
 }
 
@@ -738,7 +742,7 @@ func TestOversizedFileIsRefused(t *testing.T) {
 }
 
 func TestWorkspaceMustBeUsable(t *testing.T) {
-	tool := New(NewLedger())
+	tool := New(NewLedger(), nil)
 	res, err := tool.Run(context.Background(), tools.Call{Input: json.RawMessage(`{"path":"f","old_str":"a","new_str":"b"}`)}, tools.Env{Sink: &sink{}})
 	if err != nil {
 		t.Fatal(err)
@@ -1573,7 +1577,7 @@ func TestAQuotedEditIsNoReadAndIsNotRepeatedAfterARestart(t *testing.T) {
 	// The diff never reached the log, so the retry can't be told from a new edit.
 	restarted := NewLedger()
 	restarted.Restore(b.dir, []event.Item{{ID: "x", Body: event.Diff{ToolCallID: "c"}}})
-	b.ledger, b.tool = restarted, New(restarted)
+	b.ledger, b.tool = restarted, New(restarted, b.bin)
 	wantCode(t, b.replace("f", "a {", "a {\n\tlog()"), CodeNotRead)
 	b.wantContent("f", "a {\n\tlog()\n}\nx\nx\n")
 }

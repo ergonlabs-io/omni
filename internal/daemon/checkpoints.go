@@ -38,7 +38,7 @@ func (n *Native) openCheckpoints(meta event.SessionMeta, sb tools.Sandbox) (*che
 	if err != nil {
 		return nil, err
 	}
-	opts := checkpoint.Options{Dir: filepath.Join(dir, checkpointsDir), Root: workspace}
+	opts := checkpoint.Options{Dir: filepath.Join(dir, checkpointsDir), Root: workspace, Trash: n.Trash}
 	if differ, ok := n.Documents.(interface {
 		Diff(context.Context, string, []byte, []byte, int) (string, int, int, int, error)
 	}); ok {

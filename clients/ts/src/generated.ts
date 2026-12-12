@@ -1848,12 +1848,14 @@ export interface Outcome {
 conflicts?: (Conflict[] | null)
 exact: boolean
 kept?: (string[] | null)
+later?: (string[] | null)
 notKept?: (string[] | null)
 removed?: (string[] | null)
 repeat?: (boolean | null)
 restored?: (string[] | null)
 reverted: boolean
 to: string
+trashed?: (string[] | null)
 undo?: (string | null)
 }
 export interface Param {
@@ -2134,8 +2136,10 @@ checkpoint?: (string | null)
 clientMsgId?: (string | null)
 dryRun?: (boolean | null)
 force?: (boolean | null)
+paths?: (string[] | null)
 sessionId: string
 turnId?: (string | null)
+undoTurn?: (string | null)
 }
 export interface SandboxSettings {
 detail?: (string | null)

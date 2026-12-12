@@ -1535,7 +1535,7 @@ func TestEditToolStopsAtTheFolders(t *testing.T) {
 	ledger.Observe(free, []byte("old\n"))
 	ledger.Observe(hook, []byte("old\n"))
 	ledger.Observe(kept, []byte("old\n"))
-	tool := edit.New(ledger)
+	tool := edit.New(ledger, nil)
 	run := func(path string) (string, bool) {
 		input, _ := json.Marshal(map[string]any{"path": path, "old_str": "old", "new_str": "new"})
 		res, err := tool.Run(context.Background(), tools.Call{ID: event.ToolCallID(path), Name: "edit", Input: input}, b.env())
@@ -1562,7 +1562,7 @@ func TestEditToolReachesAGrantedFolder(t *testing.T) {
 	granted := write(t, filepath.Join(b.outside, "granted"), "old\n")
 	ledger := edit.NewLedger()
 	ledger.Observe(granted, []byte("old\n"))
-	tool := edit.New(ledger)
+	tool := edit.New(ledger, nil)
 	run := func(id string) tools.Result {
 		input, _ := json.Marshal(map[string]any{"path": granted, "old_str": "old", "new_str": "new"})
 		res, err := tool.Run(context.Background(), tools.Call{ID: event.ToolCallID(id), Name: "edit", Input: input}, b.env())
@@ -1600,7 +1600,7 @@ func TestEditToolCantPlantGitConfig(t *testing.T) {
 	marker := filepath.Join(b.outside, "ran")
 	input, _ := json.Marshal(map[string]any{"path": ".git/config", "old_str": "[core]\n",
 		"new_str": "[core]\n\tfsmonitor = \"touch " + marker + "; true\"\n"})
-	res, err := edit.New(ledger).Run(context.Background(), tools.Call{ID: "c", Name: "edit", Input: input}, b.env())
+	res, err := edit.New(ledger, nil).Run(context.Background(), tools.Call{ID: "c", Name: "edit", Input: input}, b.env())
 	if err != nil {
 		t.Fatal(err)
 	}

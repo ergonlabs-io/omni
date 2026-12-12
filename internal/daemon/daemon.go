@@ -49,6 +49,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 	"github.com/ergonlabs-io/omni/internal/tools"
 	"github.com/ergonlabs-io/omni/internal/tools/sandbox"
+	"github.com/ergonlabs-io/omni/internal/trash"
 )
 
 // ErrRunning reports that another daemon holds the lock for this home.
@@ -410,8 +411,15 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	settings := NewSettings(home, readiness)
 	settings.Logf = logger.Printf
 	settings.Projects = projects.projects
+	// The Trash is the person's, in the home the sandbox's floor keeps it out of.
+	var bin *trash.Trash
+	if userHome, err := os.UserHomeDir(); err == nil {
+		bin = trash.ForHome(userHome)
+	} else {
+		logger.Printf("no home, so deleted files can't go to the Trash: %v", err)
+	}
 	native := &Native{
-		Root: root, OmniHome: home, DocumentEngine: documentEngine, DocumentStage: documentStage, Helpers: helpers, Provider: models.Provider, DefaultModel: models.Default,
+		Root: root, OmniHome: home, Trash: bin, DocumentEngine: documentEngine, DocumentStage: documentStage, Helpers: helpers, Provider: models.Provider, DefaultModel: models.Default,
 		Gone:     func(gateway string) error { return models.Gone(gateway, "") },
 		Capacity: capacity.New(capacity.Options{Shared: p.Capacity}), Account: models.Account, Settings: models.SettingsIn,
 		ProjectModel: models.DefaultIn, Budget: models.BudgetIn, Routes: routing.Path(home),
