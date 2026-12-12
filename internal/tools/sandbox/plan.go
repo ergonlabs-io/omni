@@ -55,6 +55,7 @@ type plan struct {
 	folders   []access // shortest first, so that the deepest applies last
 	project   []string // the folders the session started with, as they are now
 	scratch   string
+	mark      string // the label every process of the command carries: see tools.Command.Mark
 	network   bool
 	proxied   bool   // network goes through the sandbox's egress proxy, and only there
 	proxyPort int    // the proxy's port on loopback, on macOS

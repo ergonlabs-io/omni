@@ -231,6 +231,11 @@ type Command struct {
 	// Wrapped says Argv[0] stays around as the sandbox's own process, and that the
 	// command goes down with it. It has no use for a signal meant for the command.
 	Wrapped bool
+	// Mark, if set, is a label the sandbox put on the command that every process it
+	// starts carries and none can take off, whatever it does to its group, session
+	// or parent. Only a Sandbox sets it. When the command ends, so does everything
+	// carrying its mark: what it was allowed was for that one command. See markedBy.
+	Mark string
 	// Network says the command can reach the network. Only a Sandbox says so, from
 	// the same plan it confined the command with, so what was decided is what runs.
 	Network bool

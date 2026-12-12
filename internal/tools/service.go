@@ -72,7 +72,7 @@ func StartService(env Env, cmd Command) (*Service, error) {
 
 // Process says how to find the service again if whoever started it dies, which is
 // what StopOrphan needs to end it then.
-func (s *Service) Process() (event.ProcessRef, error) { return Identify(s.p.pgid) }
+func (s *Service) Process() (event.ProcessRef, error) { return s.p.identify() }
 
 // Write sends to the service's stdin.
 func (s *Service) Write(b []byte) (int, error) { return s.stdin.Write(b) }

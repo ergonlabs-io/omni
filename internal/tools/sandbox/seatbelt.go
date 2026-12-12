@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"crypto/rand"
 	_ "embed"
 	"fmt"
 	"os"
@@ -37,12 +38,16 @@ func (seatbelt) argSpace() int { return 1 << 20 }
 func (seatbelt) wrapper() bool { return false }
 
 func (seatbelt) wrap(_ *Sandbox, p *plan, argv []string, _ string) ([]string, []*os.File, error) {
+	p.mark = markPrefix + strings.ToLower(rand.Text())
 	profile, params := renderSeatbelt(p)
 	out := []string{seatbeltExec, "-p", profile}
 	out = append(out, params...)
 	out = append(out, "--")
 	return append(out, argv...), nil, nil
 }
+
+// markPrefix starts every command's mark, and the rest is random.
+const markPrefix = "io.ergonlabs.omni.command."
 
 // sbpl collects rules that refer to paths only as parameters, so a path can't
 // carry syntax into the profile.
@@ -163,6 +168,13 @@ func renderSeatbelt(p *plan) (string, []string) {
 	// One socket, by its path: binding it is all a server needs, and the floor
 	// below doesn't touch sockets.
 	b.oneRule("LISTEN", "(allow network-bind network-inbound", ")", p.listen, "(local unix-socket (path-literal %s))")
+
+	// A name no service has and no other profile allows, so a process's sandbox
+	// allowing it says the process is this command's, wherever it has gone: see
+	// tools.markedBy. Looking it up reaches nothing.
+	if p.mark != "" {
+		b.each("MARK", `(allow mach-lookup (global-name %s))`, []string{p.mark})
+	}
 
 	b.rules.WriteString(seatbeltFloor)
 	// After the floor, which shuts every XPC service: the shader compiler is the

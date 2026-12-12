@@ -1674,6 +1674,7 @@ state: string
 }
 export interface ProcessRef {
 boot?: (string | null)
+mark?: (string | null)
 pgid: number
 start: string
 }

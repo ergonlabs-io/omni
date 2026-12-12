@@ -24,7 +24,7 @@ func allBodies() []Body {
 		NetworkGrant{Allow: true},
 		GitWriteGrant{Allow: true},
 		MCPSignIn{Server: "docs", URL: "https://mcp.example.com/", Remedy: RemedySignIn, StepUp: true, Text: "needs more access than the sign-in gave"},
-		MCPServer{Server: "docs", State: ServerRunning, Process: &ProcessRef{PGID: 4242, Start: "s", Boot: "b"}},
+		MCPServer{Server: "docs", State: ServerRunning, Process: &ProcessRef{PGID: 4242, Start: "s", Boot: "b", Mark: "m"}},
 		ContextPrefix{
 			Family: "anthropic", Model: "m", System: "frozen",
 			Tools:  []ToolDefinition{{Name: "read", Description: "Read a file", InputSchema: json.RawMessage(`{"type":"object"}`)}},
@@ -40,7 +40,7 @@ func allBodies() []Body {
 			RawInput: json.RawMessage(`{"a":1}`), RawOutput: json.RawMessage(`"done"`),
 			StartedAtMs: 1793335128412, CompletedAtMs: &done,
 			Images: []Image{{MediaType: "image/png", SHA256: "ab", Size: 3, Session: "ses_1", Capture: true}}, Capture: &Capture{SHA256: "cd", Size: 4, Session: "ses_1"},
-			Process: &ProcessRef{PGID: 4242, Start: "1793335128.000412", Boot: "1793300000.000001"},
+			Process: &ProcessRef{PGID: 4242, Start: "1793335128.000412", Boot: "1793300000.000001", Mark: "io.ergonlabs.omni.command.0f1e"},
 			Seen:    &FileSeen{Path: "/w/a.go", Hash: "sha256:ef"},
 		},
 		Diff{ToolCallID: "tc_1", Changes: []FileChange{{

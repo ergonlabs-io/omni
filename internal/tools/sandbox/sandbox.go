@@ -463,6 +463,7 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 		ExtraFiles: files,
 		Cleanup:    p.cleanup,
 		Wrapped:    s.backend.wrapper(),
+		Mark:       p.mark,
 		// With no sandbox of omni's, nothing here closes the network.
 		Network: p.network || s.External(),
 		Proxied: p.proxied && !s.External(),

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/project"
@@ -314,4 +315,48 @@ func TestAFolderStoredTheLongWayStillWorks(t *testing.T) {
 	}
 	b.grant(long, event.AccessRW)
 	b.mustPass(t, "echo x > '"+filepath.Join(extra, "f")+"'")
+}
+
+// A daemon that died can't end what its commands daemonized, so the next one does,
+// from the mark it wrote down. Nothing else ties those processes to the command: here
+// the command ran with no omni process above it at all.
+func TestAStoppedOrphanTakesWhatCarriesItsMark(t *testing.T) {
+	b := newBox(t)
+	const pattern = "sleep 31343"
+	killLeftAtEnd(t, pattern)
+	cmd, err := b.sb.Confine(tools.Command{Argv: []string{"/bin/bash", "-c", escapeScript("touch started; exec sleep 31343")}, Env: os.Environ(), Dir: b.rw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd.Cleanup != nil {
+		defer cmd.Cleanup()
+	}
+	if cmd.Mark == "" {
+		t.Fatal("the command has no mark")
+	}
+	c := exec.Command(cmd.Argv[0], cmd.Argv[1:]...)
+	c.Env, c.Dir = cmd.Env, cmd.Dir
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if len(runningNow(pattern)) == 0 {
+		t.Fatal("the escapee isn't running, so this proves nothing")
+	}
+	other, err := b.sb.Confine(tools.Command{Argv: []string{"/bin/true"}, Env: os.Environ(), Dir: b.rw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other.Cleanup != nil {
+		other.Cleanup()
+	}
+	// Another command's mark is not this one's.
+	if got := tools.StopOrphan(event.ProcessRef{Mark: other.Mark}, time.Second); got != tools.OrphanGone || len(runningNow(pattern)) == 0 {
+		t.Fatalf("another command's mark: %v, and the escapee is gone", got)
+	}
+	if got := tools.StopOrphan(event.ProcessRef{Mark: cmd.Mark}, time.Second); got != tools.OrphanStopped {
+		t.Errorf("StopOrphan: %v", got)
+	}
+	if left := runningNow(pattern); len(left) > 0 {
+		t.Fatalf("still running: %v", left)
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -2090,5 +2091,115 @@ func TestFullWithNoListOfOmnisPorts(t *testing.T) {
 	// Short of full nothing is reached on loopback, so the list isn't needed.
 	if _, err := b.sb.plan(tools.EscalateNetwork); err != nil {
 		t.Fatalf("network: %v", err)
+	}
+}
+
+// escapeScript forks twice and calls setsid, as a daemon does: what runs then has left
+// the command's group and session, and its parent has gone, so the process table says
+// nothing of where it came from. It runs body, and the command waits until it has.
+func escapeScript(body string) string {
+	return `perl -e 'exit if fork; use POSIX; POSIX::setsid(); exit if fork; exec "/bin/sh", "-c", $ARGV[0]' '` + body + `' </dev/null >/dev/null 2>&1
+		while [ ! -e started ]; do sleep 0.01; done`
+}
+
+// runningNow lists the live processes whose command line has pattern in it.
+func runningNow(pattern string) []int {
+	out, err := exec.Command("pgrep", "-f", pattern).Output()
+	if err != nil {
+		return nil
+	}
+	var pids []int
+	for _, field := range strings.Fields(string(out)) {
+		pid, err := strconv.Atoi(field)
+		if err != nil || pid == os.Getpid() {
+			continue
+		}
+		// A zombie has ended, and only waits for its new parent to reap it.
+		if state, err := exec.Command("ps", "-o", "stat=", "-p", field).Output(); err == nil && !strings.HasPrefix(strings.TrimSpace(string(state)), "Z") {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}
+
+// killLeftAtEnd cleans up what the code under test should have ended, by pid, and
+// only what has pattern, which no other test's processes have.
+func killLeftAtEnd(t *testing.T, pattern string) {
+	t.Cleanup(func() {
+		for _, pid := range runningNow(pattern) {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+}
+
+// A command that daemonizes something has nothing in the process table tying it to
+// what it started, which keeps the sandbox, and whatever the call was let reach, for
+// as long as it likes. It still ends when the call does, before the call returns.
+func TestADaemonizedChildEndsWithItsCall(t *testing.T) {
+	b := newBox(t)
+	const pattern = "sleep 31341"
+	killLeftAtEnd(t, pattern)
+	out := runBash(t, context.Background(), newBashTool(t), b.env(), escapeScript("touch started; exec sleep 31341"))
+	if left := runningNow(pattern); len(left) > 0 {
+		t.Fatalf("still running once the call returned: %v (%v)", left, out)
+	}
+}
+
+// Full access is approved for one command. A daemon it started keeps the network
+// only as long as that command, and not a moment past the call.
+func TestAnEscapedChildOfFullAccessLosesTheNetwork(t *testing.T) {
+	b := newBox(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	accepted := make(chan time.Time, 1024)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+			select {
+			case accepted <- time.Now():
+			default:
+			}
+		}
+	}()
+	const pattern = "31342"
+	killLeftAtEnd(t, pattern)
+	port := ln.Addr().(*net.TCPAddr).Port
+	body := fmt.Sprintf(`exec perl -MIO::Socket::INET -e "while (1) { if (IO::Socket::INET->new(PeerAddr => q(127.0.0.1:%d))) { open(F, q(>started)); close(F) } select(undef, undef, undef, 0.02) }" 31342`, port)
+	cmd := tools.Command{Argv: []string{"/bin/bash", "-c", escapeScript(body)}, Env: os.Environ(), Dir: b.rw, Escalation: tools.EscalateFull}
+	s, err := tools.StartService(b.env(), cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop(time.Second)
+	if err := s.CloseStdin(); err != nil {
+		t.Fatal(err)
+	}
+	// Its output closes once it has ended and been cleaned up after.
+	if _, err := io.Copy(io.Discard, s); err != nil {
+		t.Fatal(err)
+	}
+	ended := time.Now()
+	if left := runningNow(pattern); len(left) > 0 {
+		t.Fatalf("still running once the command ended: %v", left)
+	}
+	// What connected while the command ran is fine; nothing may connect after.
+	// sleep: a stretch the escapee, which connects every 20ms, would fill
+	timeout := time.After(500 * time.Millisecond)
+	for {
+		select {
+		case at := <-accepted:
+			if at.After(ended) {
+				t.Fatalf("a connection %v after the command ended", at.Sub(ended))
+			}
+		case <-timeout:
+			return
+		}
 	}
 }

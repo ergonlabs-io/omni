@@ -54,6 +54,7 @@ type process struct {
 	cmd     *exec.Cmd
 	pgid    int
 	wrapped bool
+	mark    string // see Command.Mark
 	stream  *os.File
 	cleanup func()
 	notice  func() string
@@ -103,6 +104,7 @@ func startProcess(s spawn) (*process, error) {
 		cmd:     cmd,
 		pgid:    cmd.Process.Pid,
 		wrapped: s.Wrapped,
+		mark:    s.Mark,
 		stream:  stream,
 		cleanup: s.Cleanup,
 		notice:  s.Notice,
@@ -266,6 +268,12 @@ func (p *process) reap() {
 			p.groupGone(killWait)
 		}
 	}
+	// What left the group, by whatever way, still carries the command's mark, and
+	// what the command was allowed ends with it. The group's end is what this waits
+	// for: what is still in it was handled above.
+	if found, _ := endMarked(p.mark, stragglerGrace); found && !p.stopped.Load() {
+		p.stragglers = true
+	}
 
 	p.drain()
 	p.stream.Close()
@@ -346,6 +354,49 @@ func (p *process) stop(grace time.Duration) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	signalEach(left, syscall.SIGKILL)
+}
+
+// identify is Identify for the process's group, with its mark, so that whoever
+// stops it after a crash finds what left the group too.
+func (p *process) identify() (event.ProcessRef, error) {
+	ref, err := Identify(p.pgid)
+	ref.Mark = p.mark
+	return ref, err
+}
+
+// endMarked ends every process carrying mark: SIGTERM, then SIGKILL once grace has
+// passed for whatever is still there. That goes round until none is left, since one
+// can fork until it is killed, or until waiting longer can't help. It says whether
+// there was anything, and whether all of it has gone.
+func endMarked(mark string, grace time.Duration) (found, gone bool) {
+	if mark == "" {
+		return false, true
+	}
+	pids := markedBy(mark)
+	if len(pids) == 0 {
+		return false, true
+	}
+	for _, pid := range pids {
+		_ = signalProcess(pid, syscall.SIGTERM)
+	}
+	deadline := time.Now().Add(grace)
+	for len(markedBy(mark)) > 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	deadline = time.Now().Add(killWait)
+	for {
+		pids = markedBy(mark)
+		if len(pids) == 0 {
+			return true, true
+		}
+		if time.Now().After(deadline) {
+			return true, false
+		}
+		for _, pid := range pids {
+			_ = signalProcess(pid, syscall.SIGKILL)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // proc is a line of the system's process table.

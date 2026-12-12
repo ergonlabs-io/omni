@@ -63,7 +63,25 @@ func thisBootsRef(ref event.ProcessRef) bool {
 // StopOrphan ends a command a dead process started: SIGTERM, then SIGKILL once
 // grace has passed. A pid is only worth signalling if it is still the same process,
 // because nothing stops the system giving that number to something of the user's.
+// What carries the command's mark goes too, wherever it is: a mark names nothing
+// else, in this boot or any other.
 func StopOrphan(ref event.ProcessRef, grace time.Duration) Orphan {
+	state := stopOrphanGroup(ref, grace)
+	if state == OrphanStuck {
+		return state
+	}
+	found, gone := endMarked(ref.Mark, grace)
+	switch {
+	case !found:
+	case !gone:
+		return OrphanStuck
+	case state == OrphanGone:
+		return OrphanStopped
+	}
+	return state
+}
+
+func stopOrphanGroup(ref event.ProcessRef, grace time.Duration) Orphan {
 	if ref.PGID <= 1 || !thisBootsRef(ref) || !groupAlive(ref.PGID) {
 		return OrphanGone
 	}

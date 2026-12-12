@@ -2467,6 +2467,16 @@
             }
           ]
         },
+        "mark": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "pgid": {
           "type": "integer"
         },

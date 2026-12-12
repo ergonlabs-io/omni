@@ -299,7 +299,7 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 	}
 	// A leader that can't be read has already gone, or this platform can't say, and
 	// either way there is nothing a later process could safely signal.
-	if ref, err := Identify(p.pgid); err == nil {
+	if ref, err := p.identify(); err == nil {
 		if err := report(ref); err != nil {
 			b.stop(p, out)
 			return Result{}, err
@@ -442,7 +442,7 @@ func (b *Bash) background(ctx context.Context, call Call, in bashInput, cmd Comm
 		}
 		tk.log.discard()
 	}
-	if ref, err := Identify(p.pgid); err == nil {
+	if ref, err := p.identify(); err == nil {
 		if err := report(ref); err != nil {
 			stop()
 			return Result{}, err

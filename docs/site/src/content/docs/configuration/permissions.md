@@ -618,6 +618,14 @@ A stdio MCP server
 started with network goes through it, and the hosts it's refused are asked about when
 the session's next `bash` call ends.
 
+An escalation lasts as long as the one command it was approved for. Whatever that
+command started ends with it, including a process that forked away and left its process
+group, as a daemon does. On Linux the command has a process namespace of its own, which
+ends with it. On macOS each command's sandbox carries a label of its own that the processes
+it starts can't remove. A command left running in the background lasts until it ends,
+it's stopped, or its session stops. This holds only for commands omni's own sandbox
+runs, not with `[sandbox] external`.
+
 A wrapped agent's requests lose any tool that runs at the provider, such as web search,
 as soon as its session is tainted. Requests omni can't read, such as compressed ones,
 are refused rather than sent.

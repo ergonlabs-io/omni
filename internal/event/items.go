@@ -328,11 +328,14 @@ type Capture struct {
 // Start, which is opaque and only compared, says whether the leader now holding
 // that pid is the one that was started. Boot, as opaque, names the boot it was
 // started in: a start time can come round again after a reboot (Linux counts it
-// from boot), so a ref from another boot names nothing now running.
+// from boot), so a ref from another boot names nothing now running. Mark, as
+// opaque, is the label the sandbox put on every process the command started, which
+// finds them once they have left the group: see tools.Command.Mark.
 type ProcessRef struct {
 	PGID  int    `json:"pgid"`
 	Start string `json:"start"`
 	Boot  string `json:"boot,omitempty"`
+	Mark  string `json:"mark,omitempty"`
 }
 
 // Location is a place in the workspace that a tool call touches.
