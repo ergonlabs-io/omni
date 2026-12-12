@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -23,10 +24,17 @@ const (
 	// killWait bounds the wait after SIGKILL. A process stuck in the kernel
 	// can't be helped, and must not hang the call.
 	killWait = 2 * time.Second
-	// drainWait bounds reading output once the process group is gone. A
+	// drainWait bounds waiting for output once the process group is gone. A
 	// daemon that left the group can hold the pipe open forever.
 	drainWait = time.Second
+	// drainLimit bounds how much is read once the group is gone: more than a pipe
+	// holds, so more than that is being written by something still running.
+	drainLimit = 4 << 20
 )
+
+// drainStuck bounds one write of output once the group is gone: a service's output
+// goes to whoever reads the service, who may have stopped. A test lowers it.
+var drainStuck = 10 * time.Second
 
 // spawn says how to start a process. Stdout gets stdout and stderr merged,
 // unless Stderr is set. A TTY merges them regardless. Stdin is what it reads, and
@@ -52,6 +60,7 @@ type process struct {
 	alert   func() string
 	alerted atomic.Bool
 	refuse  func() bool
+	output  meteredReader // the pump's reads of stream
 	drained chan struct{}
 	done    chan struct{} // closed when the group is gone and output is read
 	stopped atomic.Bool
@@ -102,6 +111,7 @@ func startProcess(s spawn) (*process, error) {
 		drained: make(chan struct{}),
 		done:    make(chan struct{}),
 	}
+	p.output.r = stream
 	go p.pump(s.Stdout)
 	go p.reap()
 	return p, nil
@@ -170,7 +180,71 @@ func (p *process) refused() bool {
 func (p *process) pump(out io.Writer) {
 	defer close(p.drained)
 	// A PTY reports a closed far end as an error, so any end is the end.
-	_, _ = io.Copy(out, p.stream)
+	_, _ = io.Copy(out, &p.output)
+}
+
+// meteredReader keeps count of what has been read and of how long reads waited, for
+// telling a pipe with nothing in it from a reader that is slow to empty it.
+type meteredReader struct {
+	r      io.Reader
+	mu     sync.Mutex
+	since  time.Time // when the read in progress began, or zero
+	waited time.Duration
+	n      int64
+}
+
+func (m *meteredReader) Read(b []byte) (int, error) {
+	m.mu.Lock()
+	m.since = time.Now()
+	m.mu.Unlock()
+	n, err := m.r.Read(b)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.waited += time.Since(m.since)
+	m.since = time.Time{}
+	m.n += int64(n)
+	return n, err
+}
+
+// soFar is the time spent in reads, the one in progress included, the bytes read, and
+// whether a read is in progress: otherwise what was read is being written.
+func (m *meteredReader) soFar() (waited time.Duration, n int64, reading bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	waited = m.waited
+	if reading = !m.since.IsZero(); reading {
+		waited += time.Since(m.since)
+	}
+	return waited, m.n, reading
+}
+
+// drain lets the pump finish once the group is gone. What the command wrote is in the
+// pipe by then, and reading it takes as long as it takes: only time spent in a read,
+// waiting for more, counts towards drainWait. That, or more than a pipe could have
+// held, means something outside the group still holds the output open. A write that
+// doesn't end within drainStuck is given up on.
+func (p *process) drain() {
+	waitedBefore, readBefore, _ := p.output.soFar()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	last, moved := readBefore, time.Now()
+	for {
+		select {
+		case <-p.drained:
+			return
+		case <-tick.C:
+		}
+		waited, read, reading := p.output.soFar()
+		if waited-waitedBefore >= drainWait || read-readBefore > drainLimit {
+			p.escaped = true
+			return
+		}
+		if reading || read != last {
+			last, moved = read, time.Now()
+		} else if time.Since(moved) >= drainStuck {
+			return
+		}
+	}
 }
 
 func (p *process) reap() {
@@ -193,11 +267,7 @@ func (p *process) reap() {
 		}
 	}
 
-	select {
-	case <-p.drained:
-	case <-time.After(drainWait):
-		p.escaped = true
-	}
+	p.drain()
 	p.stream.Close()
 }
 
