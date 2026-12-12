@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ergonlabs-io/omni/internal/ownports"
 )
 
 const (
@@ -272,6 +274,15 @@ func (m *Manager) listen(ctx context.Context, s *signIn) error {
 		if s.listener, err = net.Listen("tcp4", "127.0.0.1:0"); err != nil {
 			return fmt.Errorf("can't listen for the sign-in on this machine: %w", err)
 		}
+	}
+	// A command with full access mustn't answer in the browser's place.
+	if m.opts.Home != "" {
+		held, err := ownports.Listener(m.opts.Home, s.listener)
+		if err != nil {
+			s.listener.Close()
+			return fmt.Errorf("can't listen for the sign-in on this machine: %w", err)
+		}
+		s.listener = held
 	}
 	port := s.listener.Addr().(*net.TCPAddr).Port
 	s.redirect = "http://127.0.0.1:" + strconv.Itoa(port) + callbackPath

@@ -25,6 +25,7 @@ func NewMCPAuth(home string, logger *log.Logger, secrets *tools.Secrets, keys *a
 	opts := auth.Options{
 		Keychain:          auth.OSKeychain(),
 		ClientMetadataURL: auth.DefaultClientMetadataURL,
+		Home:              home,
 		// A key a person added to omni is a provider key too, and can't be bound.
 		KnownKeys: func() []string {
 			held := heldKeys(home)

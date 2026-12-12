@@ -367,3 +367,26 @@ func TestGitHubTaintsBeforeTheConnection(t *testing.T) {
 		t.Errorf("marked %d times", s.marks.Load())
 	}
 }
+
+// What a proxy is told to do on closing happens once, after it has closed, and at
+// once on one already closed.
+func TestOnCloseRunsOnceAfterClose(t *testing.T) {
+	proxy, err := egress.Listen(egress.Policy{Reach: egress.ReachLoopback}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	proxy.OnClose(func() { calls++ })
+	if calls != 0 {
+		t.Fatal("called before the close")
+	}
+	proxy.Close()
+	proxy.Close()
+	if calls != 1 {
+		t.Fatalf("called %d times", calls)
+	}
+	proxy.OnClose(func() { calls++ })
+	if calls != 2 {
+		t.Fatal("not called on a proxy already closed")
+	}
+}

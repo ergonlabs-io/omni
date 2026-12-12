@@ -40,6 +40,7 @@ type Proxy struct {
 	closed   bool
 	closeErr error
 	once     sync.Once
+	onClose  []func() // under mu
 }
 
 // addrKey carries the checked address from the decision to the dial.
@@ -265,10 +266,28 @@ func (p *Proxy) Close() error {
 		for c := range p.tunnels {
 			c.Close()
 		}
+		after := p.onClose
+		p.onClose = nil
 		p.mu.Unlock()
 		p.wg.Wait()
+		for _, f := range after {
+			f()
+		}
 	})
 	return p.closeErr
+}
+
+// OnClose has f called once the proxy has closed. On one already closed, f is
+// called now.
+func (p *Proxy) OnClose(f func()) {
+	p.mu.Lock()
+	if !p.closed {
+		p.onClose = append(p.onClose, f)
+		p.mu.Unlock()
+		return
+	}
+	p.mu.Unlock()
+	f()
 }
 
 func (p *Proxy) dial(ctx context.Context, ap netip.AddrPort) (net.Conn, error) {

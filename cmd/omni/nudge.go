@@ -13,6 +13,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/daemon"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/nudge"
+	"github.com/ergonlabs-io/omni/internal/ownports"
 	"github.com/ergonlabs-io/omni/internal/profile"
 	"github.com/ergonlabs-io/omni/internal/proxy"
 )
@@ -45,6 +46,7 @@ type idleDelivery struct {
 	host        *api.Host
 	mon         *nudge.Monitor
 	hooks       *nudge.HookServer
+	release     func() // takes the hooks' port off omni's own
 	args        []string
 	enabled     bool
 	unavailable string
@@ -57,7 +59,7 @@ type idleDelivery struct {
 // planIdle sets up idle delivery for a session this process writes, or returns nil
 // when it has no writer to tell the owner through. env is the agent's environment, and
 // asked is nudgeAsked.
-func planIdle(host *api.Host, p *profile.Profile, agentArgs, env []string, asked string) *idleDelivery {
+func planIdle(home string, host *api.Host, p *profile.Profile, agentArgs, env []string, asked string) *idleDelivery {
 	if host == nil {
 		return nil
 	}
@@ -73,6 +75,10 @@ func planIdle(host *api.Host, p *profile.Profile, agentArgs, env []string, asked
 		d.unavailable = "omni can't find its own executable: " + err.Error()
 	} else if d.hooks, err = nudge.ListenHooks(d.mon); err != nil {
 		d.unavailable = "omni couldn't listen for the agent's hooks: " + err.Error()
+	} else if d.release, err = ownports.Hold(home, strings.TrimPrefix(d.hooks.Origin(), "http://")); err != nil {
+		// A command let out to the whole network mustn't reach them.
+		d.unavailable = "omni couldn't listen for the agent's hooks: " + err.Error()
+		d.closeHooks()
 	} else if launch, err := p.Idle(profile.IdleSpec{Self: self, URL: d.hooks.URL(), Args: agentArgs, Env: env}); err != nil {
 		d.unavailable = err.Error()
 		d.closeHooks()
@@ -89,6 +95,10 @@ func (d *idleDelivery) closeHooks() {
 	if d.hooks != nil {
 		_ = d.hooks.Close()
 		d.hooks = nil
+	}
+	if d.release != nil {
+		d.release()
+		d.release = nil
 	}
 }
 

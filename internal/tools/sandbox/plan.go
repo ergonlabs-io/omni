@@ -16,6 +16,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/identity"
+	"github.com/ergonlabs-io/omni/internal/ownports"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
@@ -57,6 +58,7 @@ type plan struct {
 	network   bool
 	proxied   bool   // network goes through the sandbox's egress proxy, and only there
 	proxyPort int    // the proxy's port on loopback, on macOS
+	ownPorts  []int  // omni's own ports on loopback, which full still can't reach, on macOS
 	proxySock string // the proxy's Unix socket, and bridge the program that reaches it, on Linux
 	bridge    string
 	gitWrite  bool // git's config is open in the repositories found: see gitConfigNames
@@ -220,6 +222,13 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 	case tools.EscalateFull:
 		p.network = true
 		p.folders = append(p.folders, access{"/", true})
+		// What omni listens on is as it is now: a listener that starts after the
+		// command does isn't on the list it runs with.
+		ports, err := ownports.Ports(s.omniHome)
+		if err != nil {
+			return nil, fmt.Errorf("sandbox: omni's own ports, which full can't reach, can't be listed: %w", err)
+		}
+		p.ownPorts = ports
 	default:
 		return nil, fmt.Errorf("sandbox: unknown escalation %q", esc)
 	}

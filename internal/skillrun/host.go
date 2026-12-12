@@ -20,6 +20,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/mcp"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
+	"github.com/ergonlabs-io/omni/internal/ownports"
 	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
@@ -32,6 +33,10 @@ var ErrOff = errors.New("recorded skills are off. A person turns them on with re
 // browser reaches. A site is on loopback, on a port omni chose, and is one of these from
 // Start to its Close.
 type Fixtures struct {
+	// Home is omni's home, where each site's port is noted as omni's own, so that a
+	// command with full access can't reach it. "" notes it nowhere, for a test.
+	Home string
+
 	mu    sync.Mutex
 	sites map[string]*Fixture // by origin
 }
@@ -42,6 +47,8 @@ type Fixture struct {
 	srv    *http.Server
 	ln     net.Listener
 	owner  *Fixtures
+	// release takes the port off omni's own. Under owner.mu.
+	release func()
 }
 
 // Start serves h as a practice site on 127.0.0.1, on a port of its own.
@@ -52,6 +59,12 @@ func (f *Fixtures) Start(h http.Handler) (*Fixture, error) {
 	}
 	x := &Fixture{origin: "http://" + ln.Addr().String(), ln: ln, owner: f,
 		srv: &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}}
+	if f.Home != "" {
+		if x.release, err = ownports.Hold(f.Home, ln.Addr().String()); err != nil {
+			ln.Close()
+			return nil, err
+		}
+	}
 	f.mu.Lock()
 	if f.sites == nil {
 		f.sites = map[string]*Fixture{}
@@ -69,8 +82,14 @@ func (x *Fixture) Origin() string { return x.origin }
 func (x *Fixture) Close() error {
 	x.owner.mu.Lock()
 	delete(x.owner.sites, x.origin)
+	release := x.release
+	x.release = nil
 	x.owner.mu.Unlock()
-	return x.srv.Close()
+	err := x.srv.Close()
+	if release != nil {
+		release()
+	}
+	return err
 }
 
 // Running reports whether origin is a practice site omni started and runs now.
@@ -209,8 +228,12 @@ func (h *Host) Start(ctx context.Context, r RunOptions) (*HostRun, error) {
 		ports[p] = true
 	}
 	def := firstparty.Practice()
+	home := ""
+	if h.o.Fixtures != nil {
+		home = h.o.Fixtures.Home
+	}
 	launcher := firstparty.New(firstparty.Options{
-		Dir: launches, Temp: h.o.Temp, Logf: h.o.Logf, Root: h.o.Root, Catalog: []firstparty.Definition{def}, Driver: h.o.Driver,
+		Home: home, Dir: launches, Temp: h.o.Temp, Logf: h.o.Logf, Root: h.o.Root, Catalog: []firstparty.Definition{def}, Driver: h.o.Driver,
 		Enabled: func() []string {
 			if h.o.Enabled == nil || !h.o.Enabled() {
 				return nil

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/gate"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
+	"github.com/ergonlabs-io/omni/internal/ownports"
 	"github.com/ergonlabs-io/omni/internal/profile"
 )
 
@@ -325,8 +327,9 @@ func browserInstructions(server string) string {
 
 // guarded is the taint gate a launch with the bridge carries.
 type guarded struct {
-	server *gate.Server
-	args   []string
+	server  *gate.Server
+	release func() // takes the gate's port off omni's own
+	args    []string
 }
 
 // guard puts the taint gate in front of every tool the agent calls, for a session
@@ -365,6 +368,10 @@ func (b *bridgeLaunch) guard(ctx context.Context, host *api.Host, binPath string
 		return nil, fmt.Errorf("omni's taint gate can't be used: %w", err)
 	}
 	g := &guarded{server: srv}
+	if g.release, err = ownports.Hold(home, strings.TrimPrefix(srv.Origin(), "http://")); err != nil {
+		g.close()
+		return nil, fmt.Errorf("omni's taint gate can't be used: %w", err)
+	}
 	launch, err := b.agent.Gate(profile.GateSpec{URL: srv.URL(), Origin: srv.Origin(), Self: self, Args: agentArgs, Env: env, Own: b.safe})
 	if err != nil {
 		g.close()
@@ -413,6 +420,9 @@ func (g *guarded) close() {
 	}
 	if err := g.server.Close(); err != nil {
 		errorf("warning: closing the taint gate: %v", err)
+	}
+	if g.release != nil {
+		g.release()
 	}
 }
 

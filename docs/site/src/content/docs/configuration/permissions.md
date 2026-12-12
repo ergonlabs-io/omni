@@ -576,8 +576,21 @@ anything, and a site that answers there for another site's name (domain fronting
 pass it on.
 
 `escalate:full` is the whole machine, and goes around the proxy: services running on
-this computer, omni's model proxy among them, your local network and cloud metadata
-addresses are all in reach, and the approval says so. A stdio MCP server
+this computer, your local network and cloud metadata addresses are all in reach, and
+the approval says so.
+
+On macOS, a command with full access still can't connect to omni's own ports on
+loopback or bind them: the model proxy that holds your API key, the taint gate, the
+egress proxies, an MCP sign-in's callback and practice sites. omni notes each port as
+it starts listening, and the sandbox reads the list as each command starts. A port
+omni starts listening on later, such as a sign-in you begin while a long command with
+full access is still running, stays in reach of that command until it ends.
+
+On Linux, full access keeps the computer's own network, and nothing a command runs
+under there can tell one port from another, so omni's own ports, the model proxy
+among them, are in reach of a command with full access. The approval says so.
+
+A stdio MCP server
 started with network goes through it, and the hosts it's refused are asked about when
 the session's next `bash` call ends.
 

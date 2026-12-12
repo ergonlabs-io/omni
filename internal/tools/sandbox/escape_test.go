@@ -20,6 +20,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/identity"
+	"github.com/ergonlabs-io/omni/internal/ownports"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 	"github.com/ergonlabs-io/omni/internal/tools"
 	"github.com/ergonlabs-io/omni/internal/tools/edit"
@@ -1980,5 +1981,68 @@ func TestListenOpensOneSocket(t *testing.T) {
 	policy.Listen = filepath.Join(t.TempDir(), "s.sock")
 	if _, err := sb.Confine(tools.Command{Argv: []string{exe}, Dir: scratch}); err == nil {
 		t.Error("confined with a socket outside scratch")
+	}
+}
+
+// serveLoopback accepts and drops connections on a port of 127.0.0.1 until the
+// test ends, and returns its address.
+func serveLoopback(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	return l.Addr().String()
+}
+
+// Full is the whole network but omni's own ports on loopback, where the model
+// proxy holds a key: on macOS. On Linux full keeps the host's network, where no
+// filter of a command's can tell one port from another, so omni's ports stay in
+// reach there, as the approval says.
+func TestFullCantReachOmnisOwnPorts(t *testing.T) {
+	linux := runtime.GOOS == "linux"
+	b := newBox(t)
+	own, other := serveLoopback(t), serveLoopback(t)
+	release, err := ownports.Hold(b.omniHome, own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	_, port, _ := net.SplitHostPort(own)
+
+	if out, code := b.helper(t, tools.EscalateFull, "tcp", other); code != 0 {
+		t.Errorf("full couldn't reach a port on loopback that isn't omni's: %s", out)
+	}
+	if out, code := b.helper(t, tools.EscalateFull, "tcp", own); (code == 0) != linux {
+		t.Errorf("full and omni's own port, exit %d: %s", code, out)
+	}
+	if out, code := b.helper(t, tools.EscalateFull, "tcp", "localhost:"+port); (code == 0) != linux {
+		t.Errorf("full and omni's own port by name, exit %d: %s", code, out)
+	}
+	// Nor can it take the port over on the addresses omni didn't bind.
+	if !linux {
+		if out, code := b.helper(t, tools.EscalateFull, "bind", "0.0.0.0:"+port); code == 0 {
+			t.Errorf("full bound omni's own port: %s", out)
+		}
+	}
+	// The session's egress proxy is omni's own as well.
+	if out, code := b.helper(t, tools.EscalateFull, "tcp", b.sb.proxy.Addr()); (code == 0) != linux {
+		t.Errorf("full and the session's egress proxy, exit %d: %s", code, out)
+	}
+
+	// Each command gets the list as it is when it starts.
+	release()
+	if out, code := b.helper(t, tools.EscalateFull, "tcp", own); code != 0 {
+		t.Errorf("a port omni let go of stayed shut: %s", out)
 	}
 }

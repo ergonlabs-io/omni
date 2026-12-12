@@ -234,10 +234,11 @@ type Sandbox struct {
 
 	placeholders map[string]int // places, unless a test gives it its own
 
-	proxy      *egress.Proxy // nil with no Options.Egress
-	rules      *egress.Rules
-	egressSock string // the proxy's Unix socket, on Linux
-	bridge     string // this program, which bridges into a Linux namespace
+	proxy       *egress.Proxy // nil with no Options.Egress
+	rules       *egress.Rules
+	egressSock  string // the proxy's Unix socket, on Linux
+	releasePort func() // takes the proxy's port off omni's own
+	bridge      string // this program, which bridges into a Linux namespace
 }
 
 var _ tools.Sandbox = (*Sandbox)(nil)

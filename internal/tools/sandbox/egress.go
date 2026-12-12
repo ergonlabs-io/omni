@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/egress"
+	"github.com/ergonlabs-io/omni/internal/ownports"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
@@ -111,6 +112,11 @@ func (s *Sandbox) startEgress(e *Egress) error {
 		return fmt.Errorf("sandbox: egress: %w", err)
 	}
 	s.proxy, s.rules, s.egressSock = p, e.Rules, unixPath
+	// Another session's command with full access can't reach this one's proxy.
+	if s.releasePort, err = ownports.Hold(s.omniHome, p.Addr()); err != nil {
+		s.closeEgress()
+		return fmt.Errorf("sandbox: egress: %w", err)
+	}
 	if unixPath != "" {
 		exe, err := os.Executable()
 		if err == nil {
@@ -130,6 +136,10 @@ func (s *Sandbox) closeEgress() {
 		return
 	}
 	s.proxy.Close()
+	if s.releasePort != nil {
+		s.releasePort()
+		s.releasePort = nil
+	}
 	if s.egressSock != "" {
 		os.Remove(s.egressSock)
 	}

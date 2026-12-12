@@ -109,6 +109,9 @@ type Options struct {
 	ClientMetadataURL string
 	// KnownKeys returns the provider keys this machine holds, which can't be bound.
 	KnownKeys func() []string
+	// Home is omni's home, where a sign-in's port on loopback is noted as omni's own
+	// while it waits. "" notes it nowhere, for a test.
+	Home string
 	// SignInTimeout is how long a person has in the browser.
 	SignInTimeout time.Duration
 	// Seen is told each value a stdio server is given or bound, so that what a

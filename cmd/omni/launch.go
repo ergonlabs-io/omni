@@ -29,6 +29,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/identity"
 	"github.com/ergonlabs-io/omni/internal/launcher"
 	"github.com/ergonlabs-io/omni/internal/ledger"
+	"github.com/ergonlabs-io/omni/internal/ownports"
 	"github.com/ergonlabs-io/omni/internal/profile"
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
@@ -232,7 +233,7 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	if h == nil {
 		// The agent's environment before omni's steering vars, which aren't known yet
 		// and set nothing that turns hooks off.
-		idle = planIdle(taint.host.Load(), p, inv.AgentArgs, childEnv(os.Environ(), eff.Env.V, nil), nudgeBy)
+		idle = planIdle(home, taint.host.Load(), p, inv.AgentArgs, childEnv(os.Environ(), eff.Env.V, nil), nudgeBy)
 		defer idle.close()
 	}
 
@@ -276,6 +277,21 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	if err := srv.Start(); err != nil {
 		errorf("cannot start proxy: %v", err)
 		return exitUnavailable
+	}
+	// It holds the key, so no command of omni's that a person let out to the whole
+	// network may reach it. With no home there is no daemon to run one, and the note
+	// goes where the daemon keeps its socket: a run directory that can't hold it can't
+	// hold a daemon either, so the agent goes ahead, as it does with no daemon.
+	if home != "" {
+		if release, err := ownports.Hold(home, srv.Addr()); err != nil {
+			// A broken run directory has been reported already, as clients can't see the
+			// session; one that is a directory may still have a daemon in it.
+			if info, statErr := os.Stat(daemon.PathsFor(home).Dir); statErr == nil && info.IsDir() {
+				errorf("warning: omni's commands with full access aren't kept from this session's model proxy: %v", err)
+			}
+		} else {
+			defer release()
+		}
 	}
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

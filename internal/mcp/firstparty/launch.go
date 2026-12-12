@@ -26,6 +26,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/documentengine"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/nodebundle"
+	"github.com/ergonlabs-io/omni/internal/ownports"
 )
 
 const (
@@ -67,6 +68,10 @@ type Options struct {
 	Logf func(format string, args ...any)
 	// Root is the directory shipped servers are kept in.
 	Root string
+	// Home is omni's home, where a browser's egress proxy port is noted as omni's own,
+	// so that a command with full access can't reach it. "" notes it nowhere, for a
+	// test.
+	Home string
 	// Catalog is what can be launched. The daemon passes Catalog().
 	Catalog []Definition
 	// Enabled names the servers a person has turned on. It is asked every time, and
@@ -323,6 +328,13 @@ func (l *Launcher) start(def Definition, dir, socket string) (_ *Process, err er
 				proxy.Close()
 			}
 		}()
+		if l.opts.Home != "" {
+			var release func()
+			if release, err = ownports.Hold(l.opts.Home, proxy.Addr()); err != nil {
+				return nil, fmt.Errorf("%s: %w", def.Name, err)
+			}
+			proxy.OnClose(release)
+		}
 		args = append(args, "--egress", proxy.Addr())
 	}
 	// Binding here means a server can't lose the path to anyone, and connecting works

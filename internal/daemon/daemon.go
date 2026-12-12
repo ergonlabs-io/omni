@@ -308,7 +308,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		retireChromeForTesting(filepath.Join(home, shippedServers), logger.Printf)
 	}()
 	defer func() { <-settled }()
-	launchOpts := firstparty.Options{Dir: p.Servers, Root: filepath.Join(home, shippedServers), Catalog: firstparty.Catalog(), Enabled: models.FirstParty, Driver: browserDriver, DocumentEngine: documentEngine,
+	launchOpts := firstparty.Options{Dir: p.Servers, Root: filepath.Join(home, shippedServers), Home: home, Catalog: firstparty.Catalog(), Enabled: models.FirstParty, Driver: browserDriver, DocumentEngine: documentEngine,
 		Prepare: prepareBrowser(home, models.BrowserHeaded), Temp: p.Temp, Logf: logger.Printf}
 	// Only a bench build (the omnibench tag) changes anything here: see benchbrowser_on.go.
 	if err := benchLauncher(&launchOpts, logger.Printf); err != nil {

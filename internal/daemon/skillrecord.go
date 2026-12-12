@@ -72,7 +72,7 @@ var skillKeys = func() keychain.Keychain { return keychain.OS(skillrec.IdentityS
 // left in the middle by a daemon that stopped marked interrupted.
 func newRecordings(home, runDir string, models Models, drv driver.Bundle, rules func() (policy.Layers, error), logf func(string, ...any)) *Recordings {
 	store := skillrec.NewStore(home)
-	fixtures := &skillrun.Fixtures{}
+	fixtures := &skillrun.Fixtures{Home: home}
 	if err := os.MkdirAll(filepath.Join(runDir, "skills"), 0o700); err != nil {
 		logf("a folder for recordings' browsers: %v", err)
 	}

@@ -50,6 +50,7 @@ var layers = map[string]layer{
 	"internal/event":        layerCore,
 	"internal/glob":         layerCore,
 	"internal/modelname":    layerCore,
+	"internal/ownports":     layerCore, // the loopback ports omni listens on, which full access still can't reach
 	"internal/policy/org":   layerCore, // the org's policy, read and checked; config narrows to it, policy applies its rules
 	"internal/keychain":     layerCore, // the OS keychain, for MCP sign-ins and provider keys
 	"internal/sessionbus":   layerCore,

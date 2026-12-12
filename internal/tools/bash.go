@@ -588,12 +588,19 @@ const egressReach = "network for this command, through omni's egress proxy, with
 // brings every Unix socket on the machine with it but the session bus, which the
 // sandbox covers, since the keychain answers there. busOpen says the bus has an
 // address no mount can cover. macOS keeps every socket shut. Full has no egress
-// proxy, so it reaches what this computer does: its own services on loopback, omni's
-// among them, the local network, and a cloud machine's metadata address.
+// proxy, so it reaches what this computer does: its own services on loopback, the
+// local network, and a cloud machine's metadata address. On macOS omni's own ports on
+// loopback, the model proxy's among them, are shut to it (see ownports); on Linux
+// nothing a command runs under can tell one port from another, so they stay open.
 func escalationReach(goos string, esc Escalation, busOpen bool) string {
 	const floor = "Protected paths stay closed."
-	const network = "network to anything this computer can reach, including services running on it " +
-		"(such as omni's model proxy, databases and dev servers), your local network and cloud metadata addresses, "
+	network := "network to anything this computer can reach, including services running on it " +
+		"(such as databases and dev servers), your local network and cloud metadata addresses, " +
+		"but not omni's own services on it, such as its model proxy, "
+	if goos == "linux" {
+		network = "network to anything this computer can reach, including services running on it " +
+			"(such as omni's model proxy, databases and dev servers), your local network and cloud metadata addresses, "
+	}
 	switch {
 	case esc == EscalateNetwork && goos == "linux":
 		return egressReach + "Unix sockets outside the session's folders stay closed. " + floor
