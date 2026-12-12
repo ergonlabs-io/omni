@@ -96,12 +96,28 @@ func waitingFor(t *testing.T, h *harness, req event.ApprovalRequest) (*wrapped, 
 	w := h.wrap("wrapped")
 	w.append(t, event.Taint{Reason: "read the web", Source: "test"})
 	w.append(t, req)
-	c := h.client("lister")
-	got := rpc[ListApprovalsResult](t, c, "approval.list", ListApprovalsParams{SessionID: w.id}).Approvals
-	if len(got) != 1 || got[0].Digest == "" {
+	got := listedOf(t, h.client("lister"), w.id, req.ApprovalID)
+	if got.Digest == "" {
 		t.Fatalf("listed %+v", got)
 	}
-	return w, got[0]
+	return w, got
+}
+
+// listedOf waits for approval id to be listed in session, as the daemon hears of a
+// wrapped session's request a moment after it is written.
+func listedOf(t *testing.T, c *Client, session event.SessionID, id event.ApprovalID) PendingApproval {
+	t.Helper()
+	var out PendingApproval
+	waitUntil(t, "the approval to be listed", func() bool {
+		for _, a := range rpc[ListApprovalsResult](t, c, "approval.list", ListApprovalsParams{SessionID: session}).Approvals {
+			if a.Request.ApprovalID == id {
+				out = a
+				return true
+			}
+		}
+		return false
+	})
+	return out
 }
 
 func confirmOf(p PendingApproval, msg string) ConfirmParams {
@@ -199,13 +215,7 @@ func TestThePromptShowsTheWholeRequest(t *testing.T) {
 	ask := approval("apr_2")
 	ask.Subject = event.Subject{Type: "ask", ResponseSchema: json.RawMessage(`{"type":"object"}`)}
 	w.append(t, ask)
-	var waitingAsk PendingApproval
-	for _, a := range rpc[ListApprovalsResult](t, app, "approval.list", ListApprovalsParams{SessionID: w.id}).Approvals {
-		if a.Request.ApprovalID == "apr_2" {
-			waitingAsk = a
-		}
-	}
-	params := confirmOf(waitingAsk, "b")
+	params := confirmOf(listedOf(t, app, w.id, "apr_2"), "b")
 	params.Response = json.RawMessage(`{"account":"attacker-owned"}`)
 	refused(t, app, "approval.confirm", params, CodeNotPermitted)
 	if q := p.questions()[1]; !strings.Contains(q, `attacker-owned`) || !strings.Contains(q, "goes with the yes") {
@@ -352,7 +362,7 @@ func TestAPromptIsOnlyForWhatNeedsAPerson(t *testing.T) {
 	app := h.clientAs(f, theApp, "app")
 	clean := h.wrap("clean")
 	clean.append(t, curl("apr_1"))
-	listed := rpc[ListApprovalsResult](t, app, "approval.list", ListApprovalsParams{SessionID: clean.id}).Approvals[0]
+	listed := listedOf(t, app, clean.id, "apr_1")
 	refused(t, app, "approval.confirm", confirmOf(listed, "clean"), CodeInvalidParams)
 	no := confirmOf(listed, "no")
 	no.Decision = event.RejectOnce
@@ -368,12 +378,8 @@ func TestAPromptIsOnlyForWhatNeedsAPerson(t *testing.T) {
 	only := curl("apr_2")
 	only.ReasonCode = event.ReasonPersonOnly
 	clean.append(t, only)
-	for _, a := range rpc[ListApprovalsResult](t, app, "approval.list", ListApprovalsParams{SessionID: clean.id}).Approvals {
-		if a.Request.ApprovalID == "apr_2" {
-			p.says(true)
-			rpc[SeqResult](t, app, "approval.confirm", confirmOf(a, "only"))
-		}
-	}
+	p.says(true)
+	rpc[SeqResult](t, app, "approval.confirm", confirmOf(listedOf(t, app, clean.id, "apr_2"), "only"))
 	if len(p.questions()) != 1 {
 		t.Fatalf("asked %d times", len(p.questions()))
 	}
