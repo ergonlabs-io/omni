@@ -198,6 +198,13 @@ func TestAKilledDaemonsBackgroundCommandIsStoppedByTheNextOne(t *testing.T) {
 	t.Cleanup(upstream.Close)
 
 	first, c1, firstLogs := startDaemonChild(t, home, upstream.URL)
+	// A client is told no more than "internal error"; what went wrong is in the
+	// daemon's log.
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("first daemon:\n%s", firstLogs.String())
+		}
+	})
 	input := say("go")
 	created := nativeCall[api.SessionResult](t, c1, "session.create", api.CreateSessionParams{ClientMsgID: "c1", Path: dir, Model: "claude-test", Input: &input}).Session
 	pid := 0

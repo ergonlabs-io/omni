@@ -664,3 +664,28 @@ func anyProject(settings func(string) SessionSettings) func(event.ProjectID, str
 	}
 	return func(_ event.ProjectID, model string) SessionSettings { return settings(model) }
 }
+
+// A session's commands are kept out of the home the daemon serves, wherever it is,
+// not only out of the one the environment names.
+func TestASessionsSandboxHidesTheDaemonsOwnHome(t *testing.T) {
+	ctx := context.Background()
+	home := folder(t)
+	store := sessionlog.NewStore(filepath.Join(home, "sessions"))
+	log, lease, err := store.Create(ctx, event.SessionMeta{ID: "ses_floor", Kind: "native", CreatedAtMs: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	defer lease.Release()
+	// The folder above the home is the session's to read, so only the floor hides it.
+	meta := event.SessionMeta{ID: "ses_floor", Folders: []event.Folder{ro(filepath.Dir(home))}}
+	n := &Native{Root: filepath.Join(home, "sessions"), OmniHome: home}
+	sb, err := n.confine(api.NativeSession{Meta: meta, Log: log, Lease: lease})
+	if err != nil {
+		t.Skipf("no sandbox here: %v", err)
+	}
+	defer sb.Close()
+	if err := sb.CheckRead(filepath.Join(home, "secret")); err == nil {
+		t.Error("a command can read the daemon's home")
+	}
+}

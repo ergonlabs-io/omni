@@ -281,7 +281,9 @@ func (n *Native) confineWith(rc runConfig, s api.NativeSession) (Confinement, er
 		return n.Confine(s)
 	}
 	reach := func(a event.Artifact) (string, bool) { return artifacts.Reach(n.Root, a) }
-	opts := sandbox.Options{Policy: n.orgBound(sandbox.FromLog(s.Log, s.Meta.Folders, false, reach))}
+	// The floor hides the home this daemon serves, which isn't always the one the
+	// environment names, and on Linux the egress proxy's socket goes under it.
+	opts := sandbox.Options{OmniHome: n.OmniHome, Policy: n.orgBound(sandbox.FromLog(s.Log, s.Meta.Folders, false, reach))}
 	opts.External = n.externalWith(rc, s)
 	if !opts.External {
 		opts.Egress = &sandbox.Egress{Rules: n.egressRules(s.Meta.ID), Tainted: taintOf(s.Log), Mark: markTaint(s)}
