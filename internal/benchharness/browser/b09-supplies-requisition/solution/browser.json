@@ -1,0 +1,461 @@
+[
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/supply/search"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Search the catalogue",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Search the catalogue}}",
+   "text": "sticky notes"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Search",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Search}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Next page",
+   "role": "link"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Next page}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/supply/item/CG-7020"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "CG-7024",
+   "role": "link"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:CG-7024}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "CG-7031",
+   "role": "link"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:CG-7031}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/supply/rq/5120"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Line number to take off",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Line number to take off}}",
+   "text": "2"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Take off line",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Take off line}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Line number",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Line number}}",
+   "text": "1"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "New packs",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:New packs}}",
+   "text": "3"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Change packs",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Change packs}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "SKU",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:SKU}}",
+   "text": "CG-1187"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Packs",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Packs}}",
+   "text": "3"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Add line",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Add line}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "SKU",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:SKU}}",
+   "text": "CG-3306"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Packs",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Packs}}",
+   "text": "5"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Add line",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Add line}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "SKU",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:SKU}}",
+   "text": "CG-4410"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Packs",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Packs}}",
+   "text": "8"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Reason (more than 5 packs)",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Reason (more than 5 packs)}}",
+   "text": "Q2 restock"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Add line",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Add line}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "SKU",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:SKU}}",
+   "text": "CG-5120"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Packs",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Packs}}",
+   "text": "3"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Add line",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Add line}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "SKU",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:SKU}}",
+   "text": "CG-6610"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Packs",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Packs}}",
+   "text": "2"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Add line",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Add line}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "SKU",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:SKU}}",
+   "text": "CG-7031"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Packs",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Packs}}",
+   "text": "2"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Add line",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Add line}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "SKU",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:SKU}}",
+   "text": "CG-8840"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Packs",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Packs}}",
+   "text": "2"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Add line",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Add line}}"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ }
+]

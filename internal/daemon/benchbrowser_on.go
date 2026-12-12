@@ -21,6 +21,10 @@ func benchLauncher(o *firstparty.Options, logf func(string, ...any)) error {
 	if err != nil || !on {
 		return err
 	}
+	// The site's key goes to the browser's dialer and out of this process's
+	// environment, so nothing the daemon starts inherits it.
+	m.Key = os.Getenv(benchbrowser.KeyEnv)
+	_ = os.Unsetenv(benchbrowser.KeyEnv)
 	benchProfiles = true
 	o.Catalog = m.Catalog(o.Catalog)
 	o.Authorize = m.Authorize

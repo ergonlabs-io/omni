@@ -6,12 +6,12 @@ import (
 	"flag"
 	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/benchbrowser"
 	"github.com/ergonlabs-io/omni/internal/benchharness/quillmere"
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/bundles"
@@ -74,14 +74,10 @@ func runServeSite(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		<-ctx.Done()
-		_ = srv.Close()
-	}()
-	fmt.Fprintf(os.Stderr, "serving %s on %s\n", *site, ln.Addr())
-	if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	return nil
+	// The run's key, if the harness gave one: then only omni's browser, which opens
+	// each connection with it, is answered. It leaves this environment at once.
+	key := os.Getenv(benchbrowser.KeyEnv)
+	_ = os.Unsetenv(benchbrowser.KeyEnv)
+	fmt.Fprintf(os.Stderr, "serving %s on %s (browser only: %v)\n", *site, ln.Addr(), key != "")
+	return s.Serve(ctx, ln, key)
 }

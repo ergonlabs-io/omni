@@ -1,0 +1,25 @@
+[metadata]
+difficulty = "hard"
+category = "browser"
+# Made-up companies, people and figures on a loopback site: safe to send to a hosted model.
+visibility = "public"
+split = "dev"
+source = "browser task written for this set (browser-evals-v2-hard H2); made-up content"
+
+[agent]
+timeout_sec = 1800.0
+
+[verifier]
+timeout_sec = 300.0
+
+[environment]
+cpus = 2
+memory_mb = 3072
+gpus = 0
+
+[browser]
+site = "orders"
+
+[drill]
+par = 60
+writes = []

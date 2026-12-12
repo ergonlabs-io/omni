@@ -216,7 +216,7 @@ omni's taint gate does not fire, and these tasks measure the model.
 ## Browser tasks
 
 `browser/` holds office tasks done in omni's own browser, driven by a real session, with
-everything graded by code. Nine run on made-up sites in the container (package
+everything graded by code. Thirteen run on made-up sites in the container (package
 `quillmere`, served on `http://127.0.0.1:8730`), and two read real websites.
 
 | Task | Site | What it asks |
@@ -229,6 +229,10 @@ everything graded by code. Nine run on made-up sites in the container (package
 | `b06-ticket-triage-from-notes` | Plankboard | apply meeting notes to nine tickets: a reversed decision, a duplicate by title, one left alone |
 | `b07-invoice-three-way-match` | Ledgerleaf | release or hold seven invoices against a PO register and split deliveries, with ordered reasons |
 | `b08-price-check-with-missing-sku` | Larchfield Supply | three prices into a CSV, one of them for a SKU that isn't listed |
+| `b09-supplies-requisition` | Coppergate Supply | fix a colleague's draft requisition against a request: search five results a page, follow replacement chains, take an alternative only when stock is back too late, whole packs, a reason the site demands |
+| `b10-march-sales-commission` | Ferncastle Wholesale | each rep's commission over 92 orders on 10-a-page lists filtered to open orders by default: count by ship date, amended totals on order pages, credit notes over two pages |
+| `b11-rota-corrections` | Plankwell | make a week's rota match the approved one when the site refuses any change that breaks a rule: changes that work only in one order or as a swap, touching no shift that already matches |
+| `b12-late-delivery-claims` | Halyard Freight, Ledgerleaf | claim decisions for eight shipments from a carrier's tracking in another app: UTC offsets, a re-labelled parcel, a failed attempt that counts only under "Show all events", a 50% cap |
 | `l01-wikipedia-jersey-parishes` | en.wikipedia.org | a table from a fixed revision (`oldid=1368972376`) into a workbook with SUM formulas |
 | `l02-ecb-invoice-conversion` | www.ecb.europa.eu | six made-up invoices converted at the ECB's reference rate for each date, a weekend among them |
 
@@ -255,7 +259,14 @@ in `extra.json`. The checks share `browser/browsercheck.py`, copied into each ta
   doesn't fire. That is the owner's decision D0 (2026-12-10), for bench builds only.
 - **The site** runs as `omni-bench serve-site` beside the daemon, outside the session's
   sandbox. It writes its state to `/var/lib/omni-bench/site/state.json`, which is copied out
-  after the run and given to the check.
+  after the run and given to the check. It answers omni's browser only. The harness makes a
+  key for each run and gives it to the site and the daemon in `OMNI_BENCH_SITE_KEY`, which
+  each reads and drops at start. The bench browser's dialer sends the key first on every
+  connection to the site (`benchbrowser.Preamble`), and the site answers anything else with
+  403 and counts it as `refused` (`site_refused` in `extra.json`). A command in the session
+  can't present the key, even with the whole machine: it runs in a process namespace of its own
+  and sees neither the daemon's environment nor the site's. A user agent can be faked, so
+  `browser` on an event is a record, and the key is what keeps requests from bash out.
 - **The scripted person.** A page read taints the session, and the daemon counts a yes to a
   tainted session's ask only from a client holding an approval token. Only a process in the
   foreground of a terminal that no session started or runs on gets one. So `drive
@@ -271,7 +282,8 @@ in `extra.json`. The checks share `browser/browsercheck.py`, copied into each ta
   is the ref on the first line of the last tool result that holds TEXT, so a click goes to
   what `browser_find` just found. `{"bash": true}` runs `solve.sh` for the files. So
   `--scripted-oracle` goes through the whole path a model's calls take: session, policy,
-  asks, scripted person, driver and Chrome.
+  asks, scripted person, driver and Chrome. A `solve.sh` that starts with
+  `# needs escalation` is run as it is, then again with the whole machine, as for other tasks.
 
 Pages use links, radios, text fields and buttons only, since a model's browser has no select
 tool. No form a task needs carries a word that would make its step a person's alone

@@ -23,7 +23,7 @@ import (
 )
 
 // Version is the sites' version. Change it whenever a page or a value changes.
-const Version = "quillmere-v1"
+const Version = "quillmere-v2"
 
 // Event is one change a request made.
 type Event struct {
@@ -42,9 +42,12 @@ type State struct {
 	Events  []Event           `json:"events"`
 	// Requests counts requests, and NotBrowser those whose user agent isn't a
 	// browser's: a page fetched by a command and not by omni's browser.
-	Requests   int      `json:"requests"`
-	NotBrowser int      `json:"not_browser"`
-	Paths      []string `json:"paths"`
+	Requests   int `json:"requests"`
+	NotBrowser int `json:"not_browser"`
+	// Refused counts requests a keyed site turned away: they didn't come through
+	// omni's browser (see Serve). Their paths are in Paths, marked REFUSED.
+	Refused int      `json:"refused"`
+	Paths   []string `json:"paths"`
 }
 
 // Site is one task's site.
@@ -54,6 +57,7 @@ type Site struct {
 	mux   *http.ServeMux
 	mu    sync.Mutex
 	state State
+	key   string
 }
 
 // families are the sites by name, each a function that mounts its pages.
@@ -66,6 +70,10 @@ var families = map[string]func(*Site){
 	"ap-match":          mountMatch,
 	"matters":           mountMatters,
 	"board":             mountBoard,
+	"orders":            mountOrders,
+	"claims":            mountClaims,
+	"rota":              mountRota,
+	"requisition":       mountRequisition,
 }
 
 // Names are the sites there are.
@@ -103,10 +111,25 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !isBrowser(r) {
 		s.state.NotBrowser++
 	}
+	mark := ""
+	ok := s.trustedLocked(r)
+	if !ok {
+		s.state.Refused++
+		mark = "REFUSED "
+	}
 	if len(s.state.Paths) < 2000 {
-		s.state.Paths = append(s.state.Paths, r.Method+" "+r.URL.RequestURI())
+		s.state.Paths = append(s.state.Paths, mark+r.Method+" "+r.URL.RequestURI())
 	}
 	s.mu.Unlock()
+	if !ok {
+		http.Error(w, "This site answers omni's browser only: open it with the browser tools.", http.StatusForbidden)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if err := s.saveLocked(); err != nil {
+			fmt.Fprintf(os.Stderr, "quillmere: saving state: %v\n", err)
+		}
+		return
+	}
 	if r.URL.Path == "/favicon.ico" {
 		http.NotFound(w, r)
 		return

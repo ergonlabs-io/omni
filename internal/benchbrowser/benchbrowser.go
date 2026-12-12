@@ -14,6 +14,14 @@
 //     machine running the bench, which allows the same hosts and nothing else.
 //
 // Neither keeps a sign-in: every launch starts from an empty profile.
+//
+// At the mock level the harness also gives the daemon a key for the run, in
+// OMNI_BENCH_SITE_KEY. The browser's egress proxy opens each connection to the site
+// with it (see Preamble), and the site answers nothing else. A session's commands
+// can't present it: the daemon drops the variable before it starts anything, and a
+// command, even one with the whole machine, runs in a process namespace of its own,
+// where the daemon's environment can't be read. So the site is reachable through
+// omni's browser and not from the session's bash.
 package benchbrowser
 
 import (
@@ -39,6 +47,16 @@ import (
 // Env is the variable a bench build reads.
 const Env = "OMNI_BENCH_BROWSER"
 
+// KeyEnv holds the mock site's key for the run. The daemon reads it once and drops it.
+const KeyEnv = "OMNI_BENCH_SITE_KEY"
+
+// PreamblePrefix starts the line the browser's proxy sends before anything else on a
+// connection to the mock site. No HTTP request starts with it.
+const PreamblePrefix = "OMNIBENCH-KEY "
+
+// Preamble is the line that opens a connection to the mock site with key.
+func Preamble(key string) string { return PreamblePrefix + key + "\r\n" }
+
 // Mode is a parsed OMNI_BENCH_BROWSER.
 type Mode struct {
 	// Port is the loopback site's port, for the mock level.
@@ -47,6 +65,9 @@ type Mode struct {
 	Relay string
 	// Hosts are the live sites allowed, by exact name.
 	Hosts []string
+	// Key is the mock site's key for the run (KeyEnv), sent first on every
+	// connection to it. Empty sends nothing.
+	Key string
 }
 
 // Live says the mode reaches real websites.
@@ -161,10 +182,25 @@ func (m Mode) Resolve() func(ctx context.Context, host string) ([]netip.Addr, er
 }
 
 // Dial connects through the relay with a CONNECT to an address the gate resolved.
-// Nil for the mock level, which dials loopback itself.
+// At the mock level it dials loopback and opens the connection with the site's key,
+// or is nil with no key, for a plain dial.
 func (m Mode) Dial() func(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
 	if !m.Live() {
-		return nil
+		if m.Key == "" {
+			return nil
+		}
+		return func(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
+			var d net.Dialer
+			c, err := d.DialContext(ctx, "tcp", addr.String())
+			if err != nil {
+				return nil, err
+			}
+			if _, err := c.Write([]byte(Preamble(m.Key))); err != nil {
+				c.Close()
+				return nil, err
+			}
+			return c, nil
+		}
 	}
 	return func(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
 		var d net.Dialer

@@ -22,6 +22,7 @@ var (
 	forms = regexp.MustCompile(`(?s)<form.*?</form>`)
 	tags  = regexp.MustCompile(`<[^>]*>`)
 	attrs = regexp.MustCompile(`value="([^"]*)"`)
+	ids   = regexp.MustCompile(` id="([^"]+)"`)
 )
 
 func get(t *testing.T, h http.Handler, path string) string {
@@ -55,6 +56,14 @@ func TestNoFormHasAWordThatMakesItAPersonsAlone(t *testing.T) {
 			}
 			seen[p] = true
 			body := get(t, s, p)
+			// A repeated id gives two fields one label, and a model the wrong field.
+			seenID := map[string]bool{}
+			for _, m := range ids.FindAllStringSubmatch(body, -1) {
+				if seenID[m[1]] {
+					t.Errorf("%s %s: id %q is on the page twice", name, p, m[1])
+				}
+				seenID[m[1]] = true
+			}
 			for _, f := range forms.FindAllString(body, -1) {
 				words := tags.ReplaceAllString(f, " ") + " " + strings.Join(attrs.FindAllString(f, -1), " ")
 				if m := raising.FindString(strings.ToLower(words)); m != "" {

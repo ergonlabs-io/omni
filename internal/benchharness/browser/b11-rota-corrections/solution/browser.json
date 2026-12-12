@@ -1,0 +1,250 @@
+[
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/rota"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/rota/priya/thu"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Early",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Early}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save shift",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save shift}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/rota/tom/sun"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Early",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Early}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save shift",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save shift}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/rota/ravi/mon"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Late",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Late}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save shift",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save shift}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/rota/sofia/mon"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Off",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Off}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save shift",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save shift}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/rota/leon/sat"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Off",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Off}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save shift",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save shift}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/rota/leon/mon"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Early",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Early}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save shift",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save shift}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/rota/leon/fri"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Ravi Patel (Late)",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Ravi Patel (Late)}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Swap shifts",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Swap shifts}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/rota"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ }
+]

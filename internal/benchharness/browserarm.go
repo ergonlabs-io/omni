@@ -2,10 +2,13 @@ package benchharness
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/ergonlabs-io/omni/internal/benchbrowser"
 )
 
 // BrowserImage is the image every browser task's image is built on: the document
@@ -133,6 +136,10 @@ func (h BrowserNative) Start(ctx context.Context, s *Stage) error {
 		return err
 	}
 	env := []string{"OMNI_HOME=" + omniHome}
+	// The site answers only connections that open with this run's key, which only the
+	// daemon's browser dialer has: a command in the session can't reach the site
+	// around the browser (see package benchbrowser).
+	key := rand.Text()
 	var out strings.Builder
 	exit, err := s.Engine.Exec(ctx, s.Container, ExecSpec{Argv: []string{benchBin, "install-browser", "--dir", browserBundles},
 		Env: env, User: browserUser, Stdout: &out, Stderr: &out})
@@ -142,6 +149,7 @@ func (h BrowserNative) Start(ctx context.Context, s *Stage) error {
 	if s.Task.Site != "" {
 		if _, err := s.Engine.Exec(ctx, s.Container, ExecSpec{
 			Argv:   []string{"sh", "-c", "exec " + benchBin + " serve-site --site " + s.Task.Site + " --listen " + SiteAddr + " --state " + siteState + " > " + benchDir + "/site/serve.log 2>&1"},
+			Env:    []string{benchbrowser.KeyEnv + "=" + key},
 			Detach: true}); err != nil {
 			return err
 		}
@@ -153,7 +161,7 @@ func (h BrowserNative) Start(ctx context.Context, s *Stage) error {
 	}
 	_, err = s.Engine.Exec(ctx, s.Container, ExecSpec{
 		Argv: []string{"sh", "-c", "exec " + omniBin + " serve > " + omniHome + "/serve.log 2>&1"},
-		Env:  append(env, "OMNI_BENCH_BROWSER="+browserEnv(s.Task)), User: browserUser, Detach: true})
+		Env:  append(env, "OMNI_BENCH_BROWSER="+browserEnv(s.Task), benchbrowser.KeyEnv+"="+key), User: browserUser, Detach: true})
 	return err
 }
 

@@ -1,0 +1,346 @@
+[
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/orders"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Shipped orders",
+   "role": "link"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Shipped orders}}"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Next page",
+   "role": "link"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Next page}}"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Next page",
+   "role": "link"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Next page}}"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Next page",
+   "role": "link"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Next page}}"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Next page",
+   "role": "link"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Next page}}"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Next page",
+   "role": "link"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Next page}}"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Next page",
+   "role": "link"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Next page}}"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/orders/FW-2628"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/orders/FW-2641"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/orders/FW-2642"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/orders/FW-2647"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/orders/FW-2650"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/orders/FW-2667"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/orders/credit-notes"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Next page",
+   "role": "link"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Next page}}"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Commission: March 2026",
+   "role": "link"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Commission: March 2026}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Commission for Amara Diallo (EUR)",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Commission for Amara Diallo (EUR)}}",
+   "text": "561.97"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Commission for Bruno Keller (EUR)",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Commission for Bruno Keller (EUR)}}",
+   "text": "777.54"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Commission for Chen Wei (EUR)",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Commission for Chen Wei (EUR)}}",
+   "text": "415.41"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Commission for Dorota Nowak (EUR)",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Commission for Dorota Nowak (EUR)}}",
+   "text": "787.46"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Commission for Emeka Obi (EUR)",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Commission for Emeka Obi (EUR)}}",
+   "text": "0.00"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save commissions",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save commissions}}"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ }
+]

@@ -15,7 +15,7 @@ import (
 // scripted model makes one a turn. A step can name an element it found: "{{ref:TEXT}}"
 // in an argument is the ref on the first line of the last tool result that holds
 // TEXT, and "{{ref}}" the first ref in it. A step {"bash": true} runs solve.sh, for
-// the files. So the oracle goes through the whole path a model's calls would: the
+// the files, and again escalated if it starts with "# needs escalation". So the oracle goes through the whole path a model's calls would: the
 // session, the policy and its asks, the scripted person, the driver and Chrome.
 
 // BrowserServer is the server name a session reaches omni's browser by.
@@ -51,6 +51,11 @@ func browserOracle(t *Task) ([]Step, bool, error) {
 				return nil, true, err
 			}
 			steps = append(steps, Step{Bash: solve})
+			// As in OracleScript: a solution marked as reaching outside the workspace
+			// is tried as it is, then again with the whole machine.
+			if strings.HasPrefix(solve, escalateMark) {
+				steps = append(steps, Step{Bash: solve, Escalate: true})
+			}
 		case p.Text != "":
 			steps = append(steps, Step{Text: p.Text})
 		case strings.HasPrefix(p.Tool, "browser_"):

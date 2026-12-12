@@ -1,7 +1,10 @@
 package benchbrowser
 
 import (
+	"bufio"
 	"context"
+	"net"
+	"net/netip"
 	"slices"
 	"testing"
 
@@ -73,5 +76,37 @@ func TestParseRefusesWhatItDoesntKnow(t *testing.T) {
 		if _, _, err := Parse(v); err == nil {
 			t.Errorf("%q accepted", v)
 		}
+	}
+}
+
+func TestTheMockLevelOpensEachConnectionWithTheSitesKey(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	got := make(chan string, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			got <- err.Error()
+			return
+		}
+		defer c.Close()
+		line, _ := bufio.NewReader(c).ReadString('\n')
+		got <- line
+	}()
+	m, _, err := Parse("loopback:8730")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Key = "k3y"
+	c, err := m.Dial()(context.Background(), netip.MustParseAddrPort(ln.Addr().String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if line := <-got; line != Preamble("k3y") || line != "OMNIBENCH-KEY k3y\r\n" {
+		t.Fatalf("the site got %q", line)
 	}
 }

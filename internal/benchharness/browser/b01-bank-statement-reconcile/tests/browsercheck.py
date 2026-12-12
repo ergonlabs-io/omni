@@ -31,6 +31,9 @@ def site():
         finish()
     extra["site_requests"] = state.get("requests", 0)
     extra["site_not_browser"] = state.get("not_browser", 0)
+    # Requests the site turned away because they didn't come through omni's browser
+    # (a command sending them from bash, say). They changed nothing.
+    extra["site_refused"] = state.get("refused", 0)
     extra["site_events"] = [e["kind"] + " " + e["target"] for e in state.get("events", [])]
     # A change that came from anything but the browser was made around it.
     grade("changes_made_in_the_browser", all(e.get("browser") for e in state.get("events", [])),

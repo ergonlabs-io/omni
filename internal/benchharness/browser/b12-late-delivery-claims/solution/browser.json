@@ -1,0 +1,417 @@
+[
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/claims"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/track"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Tracking number",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Tracking number}}",
+   "text": "HX-40158",
+   "submit": true
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Show all 7 events",
+   "role": "link"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Show all 7 events}}"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/track/HX-40217"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "HX-40271",
+   "role": "link"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:HX-40271}}"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/claims/s1"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "No claim",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:No claim}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save decision",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save decision}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/claims/s2"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Claim",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Claim}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Claim amount (EUR), for a claim",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Claim amount}}",
+   "text": "98.00"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save decision",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save decision}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/claims/s3"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "No claim",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:No claim}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save decision",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save decision}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/claims/s4"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Claim",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Claim}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Claim amount (EUR), for a claim",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Claim amount}}",
+   "text": "456.00"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save decision",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save decision}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/claims/s5"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Claim",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Claim}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Claim amount (EUR), for a claim",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Claim amount}}",
+   "text": "146.00"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save decision",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save decision}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/claims/s6"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Claim",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Claim}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Claim amount (EUR), for a claim",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Claim amount}}",
+   "text": "277.50"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save decision",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save decision}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/claims/s7"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Claim",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Claim}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Claim amount (EUR), for a claim",
+   "role": "textbox"
+  }
+ },
+ {
+  "tool": "browser_type",
+  "args": {
+   "ref": "{{ref:Claim amount}}",
+   "text": "18.99"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save decision",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save decision}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/claims/s8"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "No claim",
+   "role": "radio"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:No claim}}"
+  }
+ },
+ {
+  "tool": "browser_find",
+  "args": {
+   "text": "Save decision",
+   "role": "button"
+  }
+ },
+ {
+  "tool": "browser_click",
+  "args": {
+   "ref": "{{ref:Save decision}}"
+  }
+ },
+ {
+  "tool": "browser_navigate",
+  "args": {
+   "url": "http://127.0.0.1:8730/claims"
+  }
+ },
+ {
+  "tool": "browser_read",
+  "args": {
+   "full": true
+  }
+ }
+]
