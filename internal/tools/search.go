@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"regexp"
@@ -222,27 +223,52 @@ func markSearchDownloads(env Env, in searchInput, text string) error {
 	if in.Mode == modeFiles || in.Mode == modeCount {
 		return nil
 	}
+	taint := func() error { return MarkTaint(env, TaintDownloaded("search")) }
 	seen := map[string]bool{}
+	var separators []string // the -- lines since the last match's
 	for line := range strings.Lines(text) {
 		name, _, ok := strings.Cut(line, "\x00")
 		if !ok {
 			// Only a -- between groups has no path. Anything else is part of a name
 			// with a line break in it, which can't be told from here.
-			if strings.TrimSuffix(line, "\n") == "--" {
+			if strings.TrimSuffix(line, "\n") != "--" {
+				return taint()
+			}
+			separators = append(separators, line)
+			continue
+		}
+		// A -- before a match's line can be the start of its file's name, one with a
+		// line break after the --. Each such name is asked about too: if it is there,
+		// it is the file whose lines these are.
+		for i := range separators {
+			candidate := strings.Join(separators[i:], "") + name
+			if seen[candidate] {
 				continue
 			}
-			return MarkTaint(env, TaintDownloaded("search"))
+			seen[candidate] = true
+			path, err := resolve(env.Workspace, candidate)
+			if err != nil {
+				return taint()
+			}
+			marked, err := downloadmark.Path(path)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue // no file has that name, so the -- was a separator
+			}
+			if err != nil || marked {
+				return taint()
+			}
 		}
+		separators = separators[:0]
 		if seen[name] {
 			continue
 		}
 		seen[name] = true
 		path, err := resolve(env.Workspace, name)
 		if err != nil {
-			return MarkTaint(env, TaintDownloaded("search"))
+			return taint()
 		}
 		if marked, err := downloadmark.Path(path); err != nil || marked {
-			return MarkTaint(env, TaintDownloaded("search"))
+			return taint()
 		}
 	}
 	return nil

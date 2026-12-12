@@ -691,33 +691,54 @@ is marked before any of the file reaches the model:
 - `search`, when lines of the file are among the matches. A list of matching files or
   of counts shows none of it, so it doesn't taint
 - [`omni doc`](../../reference/omni-doc/#outside-content), for Office documents and
-  PDFs, and `omni doc diff --turn`, for any file in the turn's diff
+  PDFs
+- `omni doc diff --turn`, for any file that carried a mark at the start or the end of
+  the turn. omni notes the marks when it saves each checkpoint, so a download that was
+  moved, replaced or deleted during the turn still counts
 - a command whose text names the file: `cat statement.csv`, `wc -l < statement.csv`,
   `head *.csv`, `python3 sum.py --in=statement.csv`, or a script given inline such
   as `python3 -c "open('statement.csv')"`. A name counts if the file is in the folder
-  the command runs in, or in a folder of the session's that the command names. The
-  same goes for text sent to a command that is already running
+  the command runs in, or in a folder the command names, as after
+  `cd ~/Downloads &&`. Parts the shell fills in as it runs, such as `{1..4}` or
+  `$MONTH`, are read as wildcards. The same goes for text sent to a command that is
+  already running, and for a watch's check, whose output marks the session before
+  it would be shown, and stops the watch
 - a command that takes download marks off files, such as `xattr -d
   com.apple.quarantine` or `setfattr -x user.xdg.origin.url`
 
-A command that only lists, moves or removes files, such as `ls`, `mv`, `rm`, `echo`
-or `git add`, shows nothing of them and doesn't taint. A command that would take too
-long to check, with more than 256 files in its globs, wildcards more than two
-folders deep, or folders of more than 20,000 names, counts as naming a download.
+Checking a command's text is a best effort: it catches the common ways of naming a
+file, and leaves alone the commands that show nothing of one. A command made only of
+programs that list, copy, move or remove files, or test them, such as `ls`, `cp`,
+`mv`, `rm`, `echo`, `test`, `du`, `file`, `chmod`, `find` without `-exec`, or
+`git add` and `git status`, doesn't taint, even with `2>/dev/null` or `| head` after
+it. `git add -p` and `git status -v` show changes, so they are checked. A name counts
+only as a word of its own: `my_statement.csv` doesn't name `statement.csv`. A command
+that would take too long to check, with more than 256 files in its globs, wildcards
+more than two folders deep, or folders of more than 20,000 names, counts as naming a
+download.
 
 An edit with `edit` or `omni doc` keeps the mark on the file, and so do `cp`, `mv`
 and `tar` on macOS, so a later session that reads it is tainted too.
 
-macOS also puts its mark on files that some apps save themselves, such as TextEdit
-or Numbers, and on every file Archive Utility unpacks from a downloaded archive.
-omni counts all of these, so a session that reads them waits for you more often.
+macOS also puts its mark on some files that apps save themselves, and on every file
+Archive Utility unpacks from a downloaded archive. omni counts all of these, so a
+session that reads them waits for you more often.
 
 What omni can't see:
 
 - **A name that isn't in a command's text.** A script that opens a file named in its
-  own code, `grep -r` or `find` over a folder, a name built from a variable or read
-  from a file, and a command that was already running when the file arrived don't
-  taint the session for a download.
+  own code, `grep -r` or `find -exec` over a folder, a recursive glob such as
+  `**/*.csv`, a name read from a file, or one put together where omni can't follow,
+  such as `$HOME/Downloads/x.csv` or `$(pwd)/sub/x.csv`, or glued to other text as in
+  `key:statement.csv`, doesn't taint the session for a download. Neither does a
+  command that was already running when the file arrived, an alias or a function in
+  a shell that is already running, or a `cd` in an earlier line sent to one.
+- **What git shows.** `git diff`, `git show`, `git log -p` and `git stash show -p`
+  print changes to files without naming them, so a download among them isn't seen
+  unless the command names it. Checking would mean running git for every command,
+  and a repository's own settings can make git run programs.
+- **A script that takes the marks off.** `xattr -d` in a command is seen; the same done
+  from inside a script, such as Python's `os.removexattr`, isn't.
 - **What a Claude Code or Codex session reads past the gate.** `Grep` or `Glob` over
   a folder doesn't taint for a download in it. A file you mention with `@` in Claude
   Code goes into the conversation with no tool call. Text typed into a shell Codex

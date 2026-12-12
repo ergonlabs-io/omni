@@ -155,9 +155,9 @@ other type, such as a CSV, taints the same way when `read`, `search` or `edit` s
 it: see [Downloaded files](../../configuration/permissions/#downloaded-files).
 
 `diff --turn` taints the session as reading each changed file would. A checkpoint
-keeps no download marks, so for a document it goes by what omni noted of it before
-and after the turn, and taints if it can't tell. Any other file taints if it carries a
-download mark now, or is gone.
+keeps no download marks, so it goes by what omni noted of each file before and after
+the turn, and taints if it can't tell. A file that carried a mark at either end
+taints, even if it was moved, replaced or deleted since.
 
 That a mark-free file reads as the project's own in a later session is a
 [known limit](../../configuration/permissions/#known-limit-a-taint-stays-with-its-session).

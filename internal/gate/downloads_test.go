@@ -40,6 +40,10 @@ func TestACallNamingADownloadTaints(t *testing.T) {
 	write(filepath.Join(project, "bank report.csv"), true)
 	write(filepath.Join(home, "mail.csv"), true)
 	write(filepath.Join(home, "my mail.csv"), true)
+	write(filepath.Join(home, "Downloads", "mail.csv"), true)
+	write(filepath.Join(home, "Downloads", "bank", "december.csv"), true)
+	write(filepath.Join(home, "Mine", "clean.csv"), false)
+	downloads := filepath.Join(home, "Downloads")
 	spaced := strings.ReplaceAll(filepath.Join(home, "my mail.csv"), `\`, `\\`)
 	abs := strings.ReplaceAll(filepath.Join(project, "statement.csv"), `\`, `\\`)
 	sub := strings.ReplaceAll(filepath.Join(project, "sub"), `\`, `\\`)
@@ -69,6 +73,13 @@ func TestACallNamingADownloadTaints(t *testing.T) {
 		{Codex, "shell", `{"command":["cat","` + spaced + `"]}`, "", mark + "shell"},
 		{Codex, "local_shell", `{"action":{"type":"exec","command":["cat","november.csv"],"working_directory":"` + sub + `"}}`, "", mark + "local_shell"},
 		{Codex, "write_stdin", `{"session_id":1,"chars":"cat statement.csv\n"}`, "", mark + "write_stdin"},
+		// Outside the session's folders a wrapped agent's command isn't tainted for
+		// reading there, so its globs, folders and own folder are looked into too.
+		{Claude, "Bash", `{"command":"cat ~/Downloads/*.csv"}`, "", mark + "Bash"},
+		{Claude, "Bash", `{"command":"cat *.csv"}`, downloads, mark + "Bash"},
+		{Claude, "Bash", `{"command":"cd ~/Downloads && cat mail.csv"}`, "", mark + "Bash"},
+		{Claude, "Bash", `{"command":"cd ~/Downloads && cat bank/december.csv"}`, "", mark + "Bash"},
+		{Codex, "exec_command", `{"cmd":"cat *.csv","workdir":"` + downloads + `"}`, "", mark + "exec_command"},
 		// Input that can't be read counts as naming one.
 		{Claude, "Bash", `not json`, "", "tool/bash:network"},
 		{Codex, "write_stdin", `not json`, "", mark + "write_stdin"},
@@ -80,6 +91,12 @@ func TestACallNamingADownloadTaints(t *testing.T) {
 		{Claude, "Bash", `{"command":"cat budget.csv"}`, "", ""},
 		{Claude, "Bash", `{"command":"cat november.csv"}`, "", ""},
 		{Codex, "exec_command", `{"cmd":"ls statement.csv"}`, "", ""},
+		{Claude, "Bash", `{"command":"cat ~/Mine/*.csv"}`, "", ""},
+		{Claude, "Bash", `{"command":"cd ~/Mine && cat clean.csv"}`, "", ""},
+		{Claude, "Bash", `{"command":"ls ~/Downloads 2>/dev/null | head"}`, "", ""},
+		// Codex's argv of a program that shows no content, whatever it names.
+		{Codex, "shell", `{"command":["ls","-l","` + abs + `"]}`, "", ""},
+		{Codex, "shell", `{"command":["cp","` + abs + `","copy.csv"]}`, "", ""},
 		{Codex, "write_stdin", `{"session_id":1,"chars":"cat budget.csv\n"}`, "", ""},
 		// A folder: what Grep finds in it isn't seen. See the docs.
 		{Claude, "Grep", `{"pattern":"x"}`, "", ""},

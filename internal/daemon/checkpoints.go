@@ -134,6 +134,9 @@ func turnChanges(store *checkpoint.Store) func(context.Context, event.TurnID) (d
 	}
 	return func(ctx context.Context, turn event.TurnID) (docs.TurnChanges, error) {
 		r, err := store.TurnReview(ctx, turn)
-		return docs.TurnChanges{Changes: r.Changes, Before: ends(r.Before), After: ends(r.After), Known: r.Known}, err
+		return docs.TurnChanges{
+			Changes: r.Changes, Before: ends(r.Before), After: ends(r.After), Known: r.Known,
+			BeforeMarked: r.BeforeMarked, AfterMarked: r.AfterMarked, MarkedKnown: r.MarkedKnown,
+		}, err
 	}
 }

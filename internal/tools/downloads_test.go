@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -165,6 +166,24 @@ func TestASearchsOutputThatCantBeVouchedForTaints(t *testing.T) {
 			}
 		})
 	}
+	// A -- before a match's line can start its file's name, and that file is asked
+	// about too: a separator and a clean budget.csv don't hide it.
+	separated := "budget.csv\x001:rent\n--\nbudget.csv\x003:rent\n"
+	odd := writeFile(t, env.Workspace, "--\nbudget.csv", "rent\n")
+	for _, marked := range []bool{false, true} {
+		if marked {
+			marktest.Mark(t, odd)
+		}
+		sink := &recordingSink{}
+		env.Sink = sink
+		if err := markSearchDownloads(env, searchInput{}, separated); err != nil {
+			t.Fatal(err)
+		}
+		if got := len(taints(sink.snapshot())) == 1; got != marked {
+			t.Fatalf("a download named --\\n...: tainted %v, want %v", got, marked)
+		}
+	}
+
 	// The same, with the mark unreadable.
 	sink := &recordingSink{}
 	env.Sink = sink
@@ -241,6 +260,26 @@ func TestACommandNamingADownload(t *testing.T) {
 		"xattr -cr .",
 		"setfattr -x user.xdg.origin.url budget.csv",
 		"cat */*/*/*.csv",
+		// Parts the shell fills in as it runs, read as wildcards.
+		"cat $X/december.csv",
+		"cat statements/dec{1..4}*.csv",
+		"cat statements/{nov,dec}{ember,}.csv",
+		"cat statements/${MONTH}.csv",
+		// A path after a cd, in the folder it went to.
+		"cd statements && cat ../statements/december.csv",
+		"cd " + env.Workspace + " && cat statements/december.csv",
+		// Plumbing doesn't hide a reader.
+		"cat statements/december.csv 2>/dev/null | head -5",
+		// Programs that show no content, made to show some.
+		"git add -p statements/december.csv",
+		"git add --patch statements/december.csv",
+		"git status -v statements/december.csv",
+		"find statements -name '*.csv' -exec cat {} +",
+		"find statements -name '*.csv' -exec cat \\;",
+		"head statements/december.csv",
+		"ls statements; cat statements/december.csv",
+		"ls $(cat statements/december.csv)",
+		"ls `cat statements/december.csv`",
 	} {
 		if !NamesDownload(env.Workspace, command, own) {
 			t.Errorf("%q: not seen", command)
@@ -253,9 +292,31 @@ func TestACommandNamingADownload(t *testing.T) {
 		"mv statements/december.csv old.csv",
 		"echo statements/december.csv",
 		"git add statements/december.csv",
-		"cat $X/december.csv",
+		"git add -A statements",
+		"git status -sb",
+		"git rm --cached statements/december.csv",
 		"xattr -l budget.csv",
 		"cat /nonexistent/*.csv",
+		"cat \"$f\"",
+		// Programs that show no content, with plumbing around them.
+		"cp statements/december.csv old.csv",
+		"test -f statements/december.csv && echo yes",
+		"[ -f statements/december.csv ]",
+		"du -sh statements/december.csv",
+		"file statements/december.csv",
+		"basename statements/december.csv",
+		"realpath statements/december.csv",
+		"chmod 600 statements/december.csv",
+		"find statements -name '*.csv'",
+		"ls statements/december.csv 2>/dev/null",
+		"ls -l statements 2>&1 | head -5",
+		"ls statements | wc -l",
+		"ls statements/december.csv | head -n 5",
+		"find . -name '*.csv' 2>/dev/null | sort | uniq",
+		// A name inside a longer one is not that name.
+		"ls statements; cat december.csv.bak",
+		"ls statements; cat my_december.csv",
+		"ls statements; cat december.csv2",
 	} {
 		if NamesDownload(env.Workspace, command, own) {
 			t.Errorf("%q: counted", command)
@@ -277,6 +338,10 @@ func TestACommandPastTheBoundsCounts(t *testing.T) {
 	if NamesDownload(env.Workspace, "cat a00*", own) {
 		t.Fatal("a few files of the person's counted")
 	}
+	// A file is counted once, however many globs match it.
+	if NamesDownload(env.Workspace, "cat a0* a0??.txt a1* a1??.txt", own) {
+		t.Fatal("files counted twice")
+	}
 	writeFile(t, env.Workspace, "statement.csv", statement)
 	marktest.Mark(t, filepath.Join(env.Workspace, "statement.csv"))
 	if !NamesDownload(env.Workspace, "cat a00*; cat statement.csv", own) {
@@ -288,6 +353,84 @@ func TestACommandPastTheBoundsCounts(t *testing.T) {
 			t.Fatal("not counted")
 		}
 	})
+	t.Run("past the bound on names listed", func(t *testing.T) {
+		was := maxListedNames
+		t.Cleanup(func() { maxListedNames = was })
+		entries, err := os.ReadDir(env.Workspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		maxListedNames = len(entries) - 1
+		if !NamesDownload(env.Workspace, "python3 x.py", own) {
+			t.Fatal("past the bound")
+		}
+		maxListedNames = len(entries)
+		if NamesDownload(env.Workspace, "python3 x.py", own) {
+			t.Fatal("within the bound")
+		}
+	})
+	t.Run("past the bound on paths tried after a cd", func(t *testing.T) {
+		was := maxJoined
+		t.Cleanup(func() { maxJoined = was })
+		for _, d := range []string{"sub1", "sub2"} {
+			if err := os.Mkdir(filepath.Join(env.Workspace, d), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		command := "ls sub1 sub2; cat a/b c/d"
+		maxJoined = 4 // two folders, two paths
+		if NamesDownload(env.Workspace, command, own) {
+			t.Fatal("within the bound")
+		}
+		maxJoined = 3
+		if !NamesDownload(env.Workspace, command, own) {
+			t.Fatal("past the bound")
+		}
+	})
+}
+
+// A glob or a folder outside the session's folders is looked into only when the
+// caller says to: a native session's read there taints by itself.
+func TestOutsideTheRootsOnlyWhenAsked(t *testing.T) {
+	env, _ := newEnv(t)
+	own := func(path string) bool { out, err := Outside(env, path); return err == nil && !out }
+	elsewhere := t.TempDir()
+	marktest.Mark(t, writeFile(t, elsewhere, "mail.csv", statement))
+	for _, command := range []string{
+		"cat " + filepath.Join(elsewhere, "*.csv"),
+		"cd " + elsewhere + " && python3 sum.py mail.csv",
+	} {
+		if NamesDownload(env.Workspace, command, own) {
+			t.Errorf("%q: looked outside the roots", command)
+		}
+		if !NamesDownload(env.Workspace, command, nil) {
+			t.Errorf("%q: not seen everywhere", command)
+		}
+	}
+	if NamesDownload(elsewhere, "cat *.txt", nil) || !NamesDownload(elsewhere, "cat *.csv", nil) {
+		t.Error("the folder the command runs in")
+	}
+}
+
+// Something that isn't a file, or is gone, has no mark; a regular file that can't be
+// asked has one.
+func TestWhatCountsAsMarked(t *testing.T) {
+	dir := t.TempDir()
+	fifo := filepath.Join(dir, "pipe")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plain := writeFile(t, dir, "plain.txt", "x\n")
+	if marked(fifo) || marked(filepath.Join(dir, "gone")) || marked(plain) {
+		t.Fatal("counted")
+	}
+	marktest.Failing(t)
+	if !marked(plain) {
+		t.Fatal("a file that can't be asked")
+	}
+	if marked(fifo) {
+		t.Fatal("a pipe, with marks that can't be read")
+	}
 }
 
 func TestBashNamingADownloadTaintsBeforeItRuns(t *testing.T) {
@@ -327,6 +470,18 @@ func TestBashNamingADownloadTaintsBeforeItRuns(t *testing.T) {
 		if got := taints(sink.snapshot()); len(got) != 1 || got[0] != "file:downloaded:bash" {
 			t.Fatal(got)
 		}
+		// Text sent to a shell isn't seen by the check of reads outside the project, so
+		// folders outside it are looked into too.
+		elsewhere := t.TempDir()
+		marktest.Mark(t, writeFile(t, elsewhere, "mail.csv", statement))
+		sink = &recordingSink{}
+		env.Sink = sink
+		if _, res := talkTo(t, b, env, bashInput{Task: id, Stdin: "cd " + elsewhere + " && wc -l mail.csv\n"}); res.IsError {
+			t.Fatal(string(res.Output))
+		}
+		if got := taints(sink.snapshot()); len(got) != 1 || got[0] != "file:downloaded:bash" {
+			t.Fatal("outside the project:", got)
+		}
 		env.Sink = &unmarkable{}
 		if _, res := talkTo(t, b, env, bashInput{Task: id, Stdin: "cat statements/december.csv\n"}); !res.IsError {
 			t.Fatal("sent with no mark")
@@ -345,12 +500,14 @@ func TestAWordsVariants(t *testing.T) {
 	for word, want := range map[string]string{
 		"a.csv":          "/w/a.csv",
 		"$PWD/a.csv":     "/w/a.csv",
-		"$X/a.csv":       "",
+		"$X/a.csv":       "/w/*/a.csv",
+		"$X":             "",
+		"a{1..4}.csv":    "/w/a{1..4}.csv /w/a*.csv",
 		"--in=a.csv":     "/w/--in=a.csv /w/a.csv",
 		"-fa.csv":        "/w/-fa.csv /w/a.csv",
 		"{a,b}.csv":      "/w/a.csv /w/b.csv",
-		"/abs/{a}.csv":   "/abs/{a}.csv",
-		"x/{a,{b,c}}.cs": "/w/x/{a,{b,c}}.cs",
+		"/abs/{a}.csv":   "/abs/{a}.csv /abs/*.csv",
+		"x/{a,{b,c}}.cs": "/w/x/{a,{b,c}}.cs /w/x/*.cs",
 	} {
 		if got := strings.Join(variants(dir, word), " "); got != want {
 			t.Errorf("%q: %q, want %q", word, got, want)

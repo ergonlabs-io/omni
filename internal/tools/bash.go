@@ -167,7 +167,7 @@ func (b *Bash) Run(ctx context.Context, call Call, env Env) (Result, error) {
 		return Report(call, env, info, func() (Result, error) {
 			// What is sent to a running shell is a command too.
 			if in.Stdin != "" {
-				if err := MarkCommandDownloads(env, in.Stdin); err != nil {
+				if err := MarkCommandDownloads(env, in.Stdin, true); err != nil {
 					return TaintFailed(err)
 				}
 			}
@@ -265,7 +265,7 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 		}
 		return TaintFailed(err)
 	}
-	if err := MarkCommandDownloads(env, in.Command); err != nil {
+	if err := MarkCommandDownloads(env, in.Command, false); err != nil {
 		if cmd.Cleanup != nil {
 			cmd.Cleanup()
 		}

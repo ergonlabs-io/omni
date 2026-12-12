@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/ergonlabs-io/omni/internal/event"
 )
 
 // What a shell exits with when it couldn't run a command, which says nothing about
@@ -33,6 +35,10 @@ type CheckResult struct {
 	Output      string
 	OutputBytes int64
 	Sum         string
+	// Taint is what showing Output to the model would mark the session with, as it
+	// would for the same command run by Bash in the foreground: one that can read a
+	// person's folders beyond the project, or names a downloaded file. Nil is none.
+	Taint *event.Taint
 }
 
 // RunCheck runs a command under a sandbox, as Bash does in the foreground, except that
@@ -52,13 +58,22 @@ func RunCheck(ctx context.Context, c CheckCommand) (CheckResult, error) {
 	if err != nil {
 		return CheckResult{}, fmt.Errorf("sandbox refused the check: %w", err)
 	}
-	// What a check prints goes in untainted, which holds only for what the session can
-	// reach without the network.
+	// A check without the network reaches what the session's commands reach, and its
+	// output is judged as theirs would be: Taint says what it would mark.
 	if cmd.Network {
 		if cmd.Cleanup != nil {
 			cmd.Cleanup()
 		}
 		return CheckResult{}, errors.New("a check runs without network, and this session's commands have it, so it didn't run")
+	}
+	var taint *event.Taint
+	env := Env{Workspace: c.Workspace, Sandbox: c.Sandbox}
+	if len(cmd.Reads) > 0 && !readsOnlyOwn(env, cmd.Reads, c.Command) {
+		t := TaintOutside("check")
+		taint = &t
+	} else if NamesDownload(c.Workspace, c.Command, nil) {
+		t := TaintDownloaded("check")
+		taint = &t
 	}
 	sum := sha256.New()
 	out := newCapture(c.MaxOutput, "")
@@ -95,5 +110,5 @@ func RunCheck(ctx context.Context, c CheckCommand) (CheckResult, error) {
 		return CheckResult{}, fmt.Errorf("the check's command couldn't run: it exited %d", end.Code)
 	}
 	snap := out.snapshot()
-	return CheckResult{ExitCode: end.Code, Output: snap.text, OutputBytes: snap.total, Sum: hex.EncodeToString(sum.Sum(nil))}, nil
+	return CheckResult{ExitCode: end.Code, Output: snap.text, OutputBytes: snap.total, Sum: hex.EncodeToString(sum.Sum(nil)), Taint: taint}, nil
 }

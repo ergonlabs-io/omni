@@ -37,6 +37,10 @@ type TurnReview struct {
 	Changes       []event.FileChange
 	Before, After []DocOrigin
 	Known         bool
+	// BeforeMarked and AfterMarked are the other files with a download mark at the
+	// two ends (Record.Marked), and MarkedKnown says both lists are whole.
+	BeforeMarked, AfterMarked []string
+	MarkedKnown               bool
 }
 
 // TurnReview is TurnDiff with the origins of the documents in it, read in one go so
@@ -52,10 +56,13 @@ func (s *Store) TurnReview(ctx context.Context, turn event.TurnID) (TurnReview, 
 	}
 	changes, first, last, err := s.turnDiff(ctx, turn)
 	if err != nil || first < 0 {
-		return TurnReview{Changes: changes, Known: true}, err
+		return TurnReview{Changes: changes, Known: true, MarkedKnown: true}, err
 	}
 	before, after := s.records[first-1], s.records[last]
-	return TurnReview{Changes: changes, Before: before.Docs, After: after.Docs, Known: before.DocsKnown && after.DocsKnown}, nil
+	return TurnReview{
+		Changes: changes, Before: before.Docs, After: after.Docs, Known: before.DocsKnown && after.DocsKnown,
+		BeforeMarked: before.Marked, AfterMarked: after.Marked, MarkedKnown: before.MarkedKnown && after.MarkedKnown,
+	}, nil
 }
 
 // turnDiff is TurnDiff under the store's lock, with the indexes of the turn's first

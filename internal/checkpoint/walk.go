@@ -55,6 +55,9 @@ type cached struct {
 	key statKey
 	oid oid
 	at  time.Time
+	// marked says the file, as it was at key, carried a download mark or couldn't
+	// be asked. Adding or taking off a mark changes the file's ctime, and so its key.
+	marked bool
 }
 
 func (c cached) settled() bool {
@@ -67,6 +70,9 @@ type snapshot struct {
 	skipped  []Skipped
 	docs     []DocOrigin
 	docsOver bool // more Office files than maxDocOrigins
+	// marked are the other files that carried a download mark, or couldn't be asked.
+	marked     []string
+	markedOver bool // more of them than maxDocOrigins
 }
 
 // walker holds what one walk needs.
@@ -80,6 +86,7 @@ type walker struct {
 	skipped []Skipped
 	next    map[string]cached
 	docs    []DocOrigin
+	marked  []string
 }
 
 // holdKey spells a path the way held does, which on macOS has to fold case.
@@ -132,7 +139,11 @@ func (s *Store) walk(ctx context.Context) (snapshot, error) {
 	if over {
 		w.docs = nil
 	}
-	return snapshot{tree: tree, skipped: w.skipped, docs: w.docs, docsOver: over}, nil
+	markedOver := len(w.marked) > maxDocOrigins
+	if markedOver {
+		w.marked = nil
+	}
+	return snapshot{tree: tree, skipped: w.skipped, docs: w.docs, docsOver: over, marked: w.marked, markedOver: markedOver}, nil
 }
 
 // enter opens a directory through its parent, and makes sure of what it opened: the
@@ -255,6 +266,7 @@ func (w *walker) file(d *os.Root, name, rel string, info os.FileInfo) (e entry, 
 	if old, found := w.s.stats[rel]; found && old.key == key && old.settled() {
 		w.next[rel] = old
 		w.origin(d, name, rel, key)
+		w.note(rel, old.marked)
 		return entry{mode: mode, oid: old.oid}, true, nil
 	}
 	at := time.Now()
@@ -269,9 +281,45 @@ func (w *walker) file(d *os.Root, name, rel string, info os.FileInfo) (e entry, 
 	if err != nil {
 		return entry{}, false, err
 	}
-	w.next[rel] = cached{key: keyOf(opened), oid: o, at: at}
-	w.origin(d, name, rel, keyOf(opened))
+	c := cached{key: keyOf(opened), oid: o, at: at}
+	if w.s.opts.Downloaded != nil && !docPath(rel) {
+		c.marked = w.asked(d, name, c.key)
+	}
+	w.next[rel] = c
+	w.origin(d, name, rel, c.key)
+	w.note(rel, c.marked)
 	return entry{mode: modeFile | uint32(opened.Mode().Perm()), oid: o}, true, nil
+}
+
+// note keeps a file that isn't a document, and carried a download mark, in the
+// walk's list. Past maxDocOrigins the list is no use, so it stops growing.
+func (w *walker) note(rel string, marked bool) {
+	if marked && !docPath(rel) && len(w.marked) <= maxDocOrigins {
+		w.marked = append(w.marked, rel)
+	}
+}
+
+// asked says whether the file the walk read carries a download mark. It asks of the
+// file itself, opened by name without following a link, and only if that is the file
+// whose stat the walk kept. A name swapped since, a file written since, and a mark
+// that can't be read all count as marked: the file's lines can be shown in a turn's
+// diff, and not knowing must taint.
+func (w *walker) asked(d *os.Root, name string, key statKey) bool {
+	seen, err := d.Lstat(name)
+	if err != nil || !seen.Mode().IsRegular() {
+		return true
+	}
+	f, err := d.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return true
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !os.SameFile(seen, info) || keyOf(info) != key {
+		return true
+	}
+	marked, err := w.s.opts.Downloaded(f)
+	return marked || err != nil
 }
 
 // origin notes where a document the walk kept may have come from. It asks of the

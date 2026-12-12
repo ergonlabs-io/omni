@@ -134,7 +134,7 @@ func (h *scheduling) srvMessage(p event.PeerMessage) inbox.Message {
 }
 
 // What a check found goes in as a command's output, which is what the session's own
-// commands give it, and those don't taint it either.
+// commands give it: one that reads nothing from outside doesn't taint it either.
 func TestAChecksOutputDoesntTaintTheSession(t *testing.T) {
 	h := schedulingHarness(t)
 	s := h.session(h.c, "s")
@@ -146,6 +146,29 @@ func TestAChecksOutputDoesntTaintTheSession(t *testing.T) {
 	h.wantTurns(1)
 	if tainted, err := h.srv.sched.tainted(context.Background(), s.ID); err != nil || tainted {
 		t.Fatal(tainted, err)
+	}
+}
+
+// A check whose output would taint, as the same command's would in the foreground,
+// marks the session before anything of it is shown, and its watch stops there.
+func TestACheckThatWouldTaintMarksTheSessionAndStops(t *testing.T) {
+	h := schedulingHarness(t)
+	s := h.session(h.c, "s")
+	h.native.finds(0, "one")
+	sch := h.watch(s.ID, "")
+	h.tick(tenMinutes(1))
+	h.native.finds(0, "amount,payee")
+	taint := tools.TaintDownloaded("check")
+	h.native.mu.Lock()
+	h.native.found.Taint = &taint
+	h.native.mu.Unlock()
+	h.tick(tenMinutes(2))
+	h.wantTurns(0)
+	if tainted, err := h.srv.sched.tainted(context.Background(), s.ID); err != nil || !tainted {
+		t.Fatal("the session wasn't marked", err)
+	}
+	if got := h.get(sch.ID); got.State != schedule.Paused || !strings.Contains(got.Reason, "outside content") {
+		t.Fatalf("%+v", got)
 	}
 }
 

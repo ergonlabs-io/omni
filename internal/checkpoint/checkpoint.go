@@ -93,6 +93,12 @@ type Record struct {
 	// state had no more than maxDocOrigins of them. See DocOrigin.
 	Docs      []DocOrigin `json:"docs,omitempty"`
 	DocsKnown bool        `json:"docsKnown,omitempty"`
+	// Marked are the state's other files that carried a download mark, or couldn't
+	// be asked, and MarkedKnown says the list is whole, as DocsKnown does for Docs. A
+	// turn's diff shows those files' lines from the store, so this is what tells
+	// whether that brings outside content to the model.
+	Marked      []string `json:"marked,omitempty"`
+	MarkedKnown bool     `json:"markedKnown,omitempty"`
 
 	n    int
 	tree oid
@@ -116,8 +122,9 @@ type Options struct {
 	Retention Retention
 	// Downloaded says whether an open file carries the mark a browser or a mail client
 	// leaves on what it saved. It is asked of each document (an Office file or a PDF) at
-	// every walk, so that a state can say where its documents came from. Nil means
-	// states don't say, and a diff of a turn that changed one can't vouch for it.
+	// every walk, and of every other file when the walk reads it, so that a state can
+	// say where its files came from. Nil means states don't say, and a diff of a turn
+	// that changed one can't vouch for it.
 	Downloaded func(f *os.File) (bool, error)
 	// Trash is where a revert puts a file it takes away, so that the person can
 	// still have it. Nil removes them, which only tests and the CLI's eval choose.
@@ -304,9 +311,12 @@ func (s *Store) add(r Record, snap snapshot) (Record, error) {
 		next = s.records[len(s.records)-1].n + 1
 	}
 	r.n, r.tree, r.ID, r.Skips, r.AtMs = next, snap.tree, "cp"+strconv.Itoa(next), snap.skipped, time.Now().UnixMilli()
-	r.Docs, r.DocsKnown = nil, false
+	r.Docs, r.DocsKnown, r.Marked, r.MarkedKnown = nil, false, nil, false
 	if s.opts.Downloaded != nil && !snap.docsOver {
 		r.Docs, r.DocsKnown = snap.docs, true
+	}
+	if s.opts.Downloaded != nil && !snap.markedOver {
+		r.Marked, r.MarkedKnown = snap.marked, true
 	}
 	message, err := json.Marshal(r)
 	if err != nil {

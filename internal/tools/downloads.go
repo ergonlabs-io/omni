@@ -5,57 +5,69 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/downloadmark"
 )
 
-// Bounds on what one command's text costs to check. Past either, the command is taken
+// Bounds on what one command's text costs to check. Past any, the command is taken
 // to name a download: not knowing must not let one through.
 const (
 	// maxGlobFiles is how many files the globs in one command may expand to.
 	maxGlobFiles = 256
-	// maxListedNames is how many entries the folders a command runs in or names may
-	// hold between them, for the check of their names against its text.
-	maxListedNames = 20_000
 	// maxGlobDepth is how many path elements of one glob may hold a wildcard.
 	maxGlobDepth = 2
 )
 
+// Bounds a test can lower, so that it needn't make 20,000 files.
+var (
+	// maxListedNames is how many entries the folders a command runs in or names may
+	// hold between them, for the check of their names against its text.
+	maxListedNames = 20_000
+	// maxJoined is how many relative paths may be tried inside the folders a command
+	// names, for a path after a cd.
+	maxJoined = 4096
+)
+
 // NamesDownload reports whether a shell command's text names a file with a download
-// mark, before it runs. dir is the folder the command runs in, and own says whether a
-// path leads into the session's folders: a glob is expanded, and a folder's names
-// listed, only there, as a read of anything outside them taints by itself
-// (MarkCommandReads, and the gate's own check of reads outside).
+// mark, before it runs. It is a best effort, made to catch the common cases and to
+// taint rarely when nothing was downloaded: a command can always build a name this
+// can't see. dir is the folder the command runs in, and own says whether a path
+// leads into the session's folders: a glob is expanded, and a folder's names listed,
+// only there, as a read of anything outside them taints by itself for a native
+// session (MarkCommandReads). Nil means everywhere, for a wrapped agent's command or
+// for text sent to a shell already running, where nothing else checks that.
 //
 // It looks at the command's words, quoted and unquoted, and at every run of characters
 // between spaces, quotes, brackets and shell punctuation, so that a name inside a
 // script given inline (python3 -c "open('statement.csv')", bash -c '...', sqlite3's
 // .import) counts too. Each is tried as it is, after an = (--in=x, if=x, FOO=x), after
 // a one-letter flag (-fx), with $PWD and ~ filled in, with a simple {a,b} expanded,
-// and as a glob. Then every file in dir, and in a folder inside the roots the command
-// names, whose name appears anywhere in the text is checked: a name with spaces in a
-// script is found that way.
-//
-// What it can't see is a name the command makes as it runs: one a program finds by
-// itself, a folder it walks, a name built from a variable or read from a file, or a
-// path after a cd in the same line, outside dir. See the docs.
+// and as a glob: one the command wrote, or one made of a word whose {1..4} or $name
+// parts can't be filled in. Each relative path is tried in the folders the command
+// names too, for one after a cd. Then every file in dir, and in the folders the
+// command names, whose name appears in the text as a word of its own is checked: a
+// name with spaces in a script is found that way.
 //
 // A file that can't be asked counts as marked, and so does going past a bound. A
-// command made only of programs that show no file's content (ls, rm, mv, echo, git
-// add and the like) doesn't count, unless it takes download marks off files: that
-// counts whatever it names (removesMarks).
+// command made only of programs that show no file's content (see showsNoContent)
+// doesn't count, unless it takes download marks off files: that counts whatever it
+// names (removesMarks).
 func NamesDownload(dir, command string, own func(path string) bool) bool {
 	text := strings.ReplaceAll(command, "\\\n", "")
-	commands, opaque := lexShell(text)
+	commands, _ := lexShell(text)
 	if removesMarks(commands) {
 		return true
 	}
-	if !opaque && showsNoContent(commands) {
+	if plain, opaque := lexShell(withoutPlumbing(text)); !opaque && showsNoContent(plain) {
 		return false
 	}
-	n := namer{dir: dir, inside: own}
+	if own == nil {
+		own = func(string) bool { return true }
+	}
+	n := namer{dir: dir, inside: own, tried: map[string]bool{}}
 
 	var words []string
 	for _, c := range commands {
@@ -63,9 +75,13 @@ func NamesDownload(dir, command string, own func(path string) bool) bool {
 	}
 	words = append(words, splitLoose(text)...)
 
-	var globs []string
+	var globs, relative []string
 	for _, w := range words {
 		for _, v := range variants(dir, w) {
+			if n.tried[v] {
+				continue
+			}
+			n.tried[v] = true
 			if n.literal(v) {
 				return true
 			}
@@ -73,11 +89,17 @@ func NamesDownload(dir, command string, own func(path string) bool) bool {
 				globs = append(globs, v)
 			}
 		}
+		if r := strings.TrimPrefix(w, "./"); strings.Contains(r, "/") && !filepath.IsAbs(r) && !strings.HasPrefix(r, "~") && !strings.ContainsAny(r, "$*?[{") {
+			relative = append(relative, r)
+		}
 	}
 	for _, g := range globs {
 		if n.glob(g) {
 			return true
 		}
+	}
+	if n.joined(relative) {
+		return true
 	}
 	return n.mentioned(text)
 }
@@ -86,8 +108,10 @@ func NamesDownload(dir, command string, own func(path string) bool) bool {
 type namer struct {
 	dir     string
 	inside  func(path string) bool
+	tried   map[string]bool // the paths already checked, each once
 	globbed int
 	listed  int
+	joins   int
 	folders []string // folders inside the roots that the text names
 }
 
@@ -106,7 +130,8 @@ func (n *namer) literal(path string) bool {
 	return info.Mode().IsRegular() && marked(path)
 }
 
-// glob checks what a pattern matches, inside the roots only.
+// glob checks what a pattern matches, inside the roots only. A file is counted once
+// however many patterns match it.
 func (n *namer) glob(pattern string) bool {
 	if !n.inside(globRoot(pattern)) {
 		return false
@@ -125,6 +150,10 @@ func (n *namer) glob(pattern string) bool {
 		return false // a malformed pattern matches nothing, for the shell too
 	}
 	for _, m := range matches {
+		if n.tried[m] {
+			continue
+		}
+		n.tried[m] = true
 		info, err := os.Stat(m)
 		if err != nil || !info.Mode().IsRegular() {
 			continue
@@ -139,8 +168,29 @@ func (n *namer) glob(pattern string) bool {
 	return false
 }
 
+// joined tries each relative path in each folder the text names, as for
+// `cd ~/Downloads && cat bank/december.csv`.
+func (n *namer) joined(relative []string) bool {
+	for _, folder := range n.folders {
+		for _, r := range relative {
+			path := filepath.Join(folder, r)
+			if n.tried[path] {
+				continue
+			}
+			n.tried[path] = true
+			if n.joins++; n.joins > maxJoined {
+				return true
+			}
+			if n.literal(path) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // mentioned checks each file in dir, and in each folder the text named, whose name
-// appears in the text.
+// appears in the text as a word of its own.
 func (n *namer) mentioned(text string) bool {
 	folders := n.folders
 	if n.dir != "" && n.inside(n.dir) {
@@ -155,16 +205,43 @@ func (n *namer) mentioned(text string) bool {
 			return true
 		}
 		for _, e := range entries {
-			if e.IsDir() || !strings.Contains(text, e.Name()) {
+			if e.IsDir() || !mentions(text, e.Name()) {
 				continue
 			}
 			path := filepath.Join(folder, e.Name())
+			if n.tried[path] {
+				continue
+			}
+			n.tried[path] = true
 			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && marked(path) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// mentions says name appears in text with no letter, digit, dot, dash or underscore
+// right before or after it: as a name of its own, not as part of a longer one.
+func mentions(text, name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; ; {
+		j := strings.Index(text[i:], name)
+		if j < 0 {
+			return false
+		}
+		start, end := i+j, i+j+len(name)
+		if (start == 0 || !nameByte(text[start-1])) && (end == len(text) || !nameByte(text[end])) {
+			return true
+		}
+		i = start + 1
+	}
+}
+
+func nameByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_' || c >= 0x80
 }
 
 // globRoot is the folder a glob starts in: everything before the path element that
@@ -210,11 +287,23 @@ func variants(dir, word string) []string {
 	}
 	var out []string
 	for _, f := range forms {
+		var expanded []string
 		for _, e := range braces(f) {
 			e = strings.ReplaceAll(strings.ReplaceAll(e, "${PWD}", dir), "$PWD", dir)
-			if strings.Contains(e, "$") || e == "" {
+			if !strings.ContainsAny(e, "${}") {
+				expanded = append(expanded, e)
 				continue
 			}
+			// A brace can be part of a file's name, quoted, so the word is tried as
+			// it is too; a $ that is left can't be.
+			if !strings.Contains(e, "$") {
+				expanded = append(expanded, e)
+			}
+			if g := unexpanded(e); g != "" {
+				expanded = append(expanded, g)
+			}
+		}
+		for _, e := range expanded {
 			if e == "~" || strings.HasPrefix(e, "~/") {
 				home, err := os.UserHomeDir()
 				if err != nil {
@@ -232,6 +321,29 @@ func variants(dir, word string) []string {
 		}
 	}
 	return out
+}
+
+// unfilled are the parts of a word the shell fills in as it runs: a variable, and a
+// brace expansion such as {1..4}, or one inside another.
+var unfilled = regexp.MustCompile(`\$\{[^{}]*\}|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9@*#?$!-]|\{[^{}]*\}`)
+
+// unexpanded makes a word whose parts the shell fills in into a glob, with a * for
+// each part: report{1..4}.csv is report*.csv. A word that is nothing but such parts
+// would match every file, and one with any other $ or brace left in it can't be
+// read, so both are none.
+func unexpanded(word string) string {
+	g := word
+	for range 4 {
+		next := unfilled.ReplaceAllString(g, "*")
+		if next == g {
+			break
+		}
+		g = next
+	}
+	if strings.ContainsAny(g, "${}") || strings.Trim(g, "*/.") == "" {
+		return ""
+	}
+	return g
 }
 
 // braces expands the first {a,b,...} in a word that has no other braces in it, as the
@@ -266,26 +378,95 @@ func splitLoose(text string) []string {
 }
 
 // noContent are programs that show the model no file's content, whatever they are
-// given: names, sizes and dates at most. git's are by subcommand.
+// given: names, sizes, dates, types and paths at most. find, git and the filters
+// are by their arguments (showsNoContent).
 var noContent = map[string]bool{
-	"ls": true, "rm": true, "rmdir": true, "mv": true, "mkdir": true, "touch": true,
-	"echo": true, "pwd": true, "cd": true, "stat": true,
+	"ls": true, "rm": true, "rmdir": true, "mv": true, "cp": true, "mkdir": true,
+	"touch": true, "echo": true, "pwd": true, "cd": true, "stat": true, "du": true,
+	"file": true, "test": true, "[": true, "basename": true, "dirname": true,
+	"realpath": true, "chmod": true, "tr": true,
 }
 
-var gitNoContent = map[string]bool{"add": true, "rm": true, "mv": true, "status": true}
+// filters read what is piped to them unless they are given a file, so they show no
+// file's content when every argument is a flag or a number (head -n 5, wc -l).
+var filters = map[string]bool{"head": true, "tail": true, "wc": true, "sort": true, "uniq": true, "cut": true}
 
-// showsNoContent says every command in a line is one of noContent.
+// findActs are what makes find run something, or write somewhere, for what it finds.
+var findActs = map[string]bool{
+	"-exec": true, "-execdir": true, "-ok": true, "-okdir": true, "-delete": true,
+	"-fprint": true, "-fprint0": true, "-fprintf": true, "-fls": true,
+}
+
+// gitNoContent are git's subcommands that show no file's content, with the one-letter
+// flags that would make them show some: git add -p shows each change, as does git
+// status -v.
+var gitNoContent = map[string]string{"add": "pie", "rm": "", "mv": "", "status": "v"}
+
+var gitContentFlags = map[string]bool{"--patch": true, "--interactive": true, "--edit": true, "--verbose": true}
+
+// showsNoContent says every command in a line is one that shows no file's content.
 func showsNoContent(commands []simpleCommand) bool {
 	for _, c := range commands {
 		name, args := program(c)
+		base := filepath.Base(name)
 		switch {
-		case noContent[filepath.Base(name)]:
-		case filepath.Base(name) == "git" && len(args) > 0 && gitNoContent[args[0]]:
+		case noContent[base]:
+		case base == "find" && !slices.ContainsFunc(args, func(a string) bool { return findActs[a] }):
+		case filters[base] && !slices.ContainsFunc(args, positional):
+		case base == "git" && len(args) > 0 && gitShowsNoContent(args[0], args[1:]):
 		default:
 			return false
 		}
 	}
 	return len(commands) > 0
+}
+
+// positional says an argument is neither a flag nor a number: a file, for a filter.
+func positional(arg string) bool {
+	if strings.HasPrefix(arg, "-") && arg != "-" {
+		return false
+	}
+	return strings.Trim(arg, "0123456789") != ""
+}
+
+func gitShowsNoContent(sub string, args []string) bool {
+	letters, ok := gitNoContent[sub]
+	if !ok {
+		return false
+	}
+	for _, a := range args {
+		if gitContentFlags[a] {
+			return false
+		}
+		if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.ContainsAny(a[1:], letters) && letters != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// plumbing is what sends a command's output nowhere or to its other output: it
+// changes nothing of what the command shows the model, so it doesn't stop a command
+// from counting as one that shows no content.
+var plumbing = regexp.MustCompile(`(^|[ \t])(?:[0-9]?>>?[ \t]*/dev/null|&>>?[ \t]*/dev/null|[0-9]?>&[0-9]-?)([ \t;|\n]|$)`)
+
+// withoutPlumbing is a line with its plumbing taken out.
+func withoutPlumbing(text string) string {
+	for range 8 {
+		next := plumbing.ReplaceAllString(text, "$1$2")
+		if next == text {
+			break
+		}
+		text = next
+	}
+	return text
+}
+
+// ArgvShowsNoContent says a command given as its words, as Codex's shell tool gives
+// one, shows no file's content and takes no download mark off one.
+func ArgvShowsNoContent(argv []string) bool {
+	c := []simpleCommand{{words: argv}}
+	return !removesMarks(c) && showsNoContent(c)
 }
 
 // removesMarks says a command takes extended attributes off files, as `xattr -d
@@ -315,10 +496,18 @@ func removesMarks(commands []simpleCommand) bool {
 // MarkCommandDownloads marks the session, before a command starts, when its text
 // names a file a browser or a mail client saved: see NamesDownload for what that
 // covers. What it prints of the file is outside content, as read's would be.
-func MarkCommandDownloads(env Env, command string) error {
+//
+// everywhere is for text sent to a shell already running, which MarkCommandReads
+// doesn't see: its folders and globs outside the session's folders are checked too.
+// Where an earlier cd took that shell isn't known, so the text is read from the
+// workspace.
+func MarkCommandDownloads(env Env, command string, everywhere bool) error {
 	own := func(path string) bool {
 		out, err := Outside(env, path)
 		return err == nil && !out
+	}
+	if everywhere {
+		own = nil
 	}
 	if !NamesDownload(env.Workspace, command, own) {
 		return nil

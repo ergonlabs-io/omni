@@ -136,3 +136,25 @@ func TestAFailingMarkIsAnError(t *testing.T) {
 		t.Fatal("no error")
 	}
 }
+
+// A mark that can't be read is an error, with the quarantine flags read or not: the
+// caller counts that as a download.
+func TestAnUnreadableMarkIsAnError(t *testing.T) {
+	f, err := os.Create(filepath.Join(t.TempDir(), "x.csv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A closed file's descriptor is no longer one, so asking it fails.
+	fd := f.Fd()
+	f.Close()
+	if fd == ^uintptr(0) {
+		t.Fatal("no descriptor")
+	}
+	for _, flags := range []bool{false, true} {
+		downloadmark.QuarantineFlags = flags
+		if _, err := downloadmark.File(f); err == nil {
+			t.Errorf("flags %v: no error", flags)
+		}
+	}
+	downloadmark.QuarantineFlags = false
+}

@@ -796,6 +796,17 @@ func (e *scheduler) mayRun(ctx context.Context, sch schedule.Schedule) error {
 	return nil
 }
 
+// markTaint records in a session that it holds outside content.
+func (e *scheduler) markTaint(ctx context.Context, id event.SessionID, t event.Taint) error {
+	s := e.s
+	l, err := s.hub.use(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer s.hub.done(l)
+	return l.w.SetTaint(ctx, t)
+}
+
 // tainted says whether a session holds outside content as of now.
 func (e *scheduler) tainted(ctx context.Context, id event.SessionID) (bool, error) {
 	s := e.s
@@ -912,8 +923,10 @@ func (e *scheduler) startCheck(ctx context.Context, sch schedule.Schedule, slot 
 // model call. What one found stays with the schedule only once the model has it, so
 // the first check of a schedule that compares has nothing to wake it with.
 //
-// Its output doesn't taint the session. A check reaches what the session's own commands
-// reach, and what those print doesn't taint it either, so it goes in as what it is: a
+// Its output is judged as the same command's would be in the foreground: one that
+// could read a person's folders beyond the project, or names a downloaded file, marks
+// the session before anything of it is shown (tools.RunCheck), and a tainted session
+// has no watches, so the watch stops there. Other output goes in as what it is: a
 // command's output, in a fence of its own, with nobody's word for it.
 func (e *scheduler) checked(ctx context.Context, sch schedule.Schedule, run *checkRun) {
 	if run.err != nil {
@@ -932,6 +945,14 @@ func (e *scheduler) checked(ctx context.Context, sch schedule.Schedule, run *che
 	state := schedule.CheckState{ExitCode: run.found.ExitCode, OutputSum: run.found.Sum, AtMs: e.s.now().UnixMilli()}
 	if !sch.Wakes(state) {
 		e.change(sch.ID, func(c *schedule.Schedule) { c.LastCheck, c.Failures, c.LastError = &state, 0, "" })
+		return
+	}
+	if run.found.Taint != nil {
+		if err := e.markTaint(ctx, sch.SessionID, *run.found.Taint); err != nil {
+			e.checkFailed(ctx, sch, "the check's session can't be marked: "+err.Error())
+			return
+		}
+		e.pause(ctx, sch, taintedCheck)
 		return
 	}
 	check := &event.ScheduleCheck{ExitCode: run.found.ExitCode, Output: run.found.Output, OutputBytes: run.found.OutputBytes}

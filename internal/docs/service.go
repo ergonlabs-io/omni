@@ -271,18 +271,22 @@ func (s *Service) downloaded(path string) (bool, error) {
 }
 
 // DownloadedFile is the same question of a file already open. The checkpoint store
-// asks it of each document it keeps, as its copies don't keep the marks, and asks it
-// of the file it read, not of whatever the name leads to by then.
+// asks it of each file it keeps, as its copies don't keep the marks, and asks it of
+// the file it read, not of whatever the name leads to by then.
 func DownloadedFile(f *os.File) (bool, error) { return downloadmark.File(f) }
 
-// TurnChanges is a turn's diff, with what the checkpoint walks saw of the documents
-// (Office files and PDFs) at its two ends: the store's copies keep neither a download
-// mark nor when a file changed. Known says both ends list every document. Without it
-// a document in the diff can't be vouched for.
+// TurnChanges is a turn's diff, with what the checkpoint walks saw at its two ends
+// that the store's copies don't keep. Before and After are the documents (Office
+// files and PDFs), with when each last changed, and Known says both ends list every
+// document: without it a document in the diff can't be vouched for. BeforeMarked and
+// AfterMarked are the other files that carried a download mark, and MarkedKnown says
+// both lists are whole.
 type TurnChanges struct {
-	Changes       []event.FileChange
-	Before, After []DocEnd
-	Known         bool
+	Changes                   []event.FileChange
+	Before, After             []DocEnd
+	Known                     bool
+	BeforeMarked, AfterMarked []string
+	MarkedKnown               bool
 }
 
 // DocEnd is a document at one end of a turn: its project-relative path with
@@ -299,11 +303,10 @@ type DocEnd struct {
 // taints. A document the walks didn't vouch for taints as a download. A document is
 // an Office file or a PDF, as omni doc reads them.
 //
-// The walks keep no marks for other files, so those are asked as they are now: one
-// with a download mark taints, as read would for it, and so does one that is gone or
-// can't be asked, whose lines the diff shows all the same. A file a command replaced
-// during the turn with one that has no mark isn't seen, but naming a download in a
-// command taints the session that ran it (tools.MarkCommandDownloads).
+// Any other file taints as read would for it when it carried a download mark at an
+// end the diff shows, or when the walks don't say. The diff shows each end from the
+// store, so what the file is now doesn't matter: a download moved, replaced or
+// deleted during the turn is shown as it was, and still taints.
 func (s *Service) markTurnOrigins(ctx context.Context, env tools.Env, tc TurnChanges) error {
 	index := func(ends []DocEnd) map[string]DocEnd {
 		m := make(map[string]DocEnd, len(ends))
@@ -313,10 +316,19 @@ func (s *Service) markTurnOrigins(ctx context.Context, env tools.Env, tc TurnCha
 		return m
 	}
 	before, after := index(tc.Before), index(tc.After)
+	markedBefore, markedAfter := make(map[string]bool), make(map[string]bool)
+	for _, p := range tc.BeforeMarked {
+		markedBefore[p] = true
+	}
+	for _, p := range tc.AfterMarked {
+		markedAfter[p] = true
+	}
 	downloaded, fetched, fileDownloaded := false, false, false
 	for _, c := range tc.Changes {
 		if _, office := FormatOf(c.Path); !office && !isPDF(c.Path) {
-			fileDownloaded = fileDownloaded || downloadedNow(env, c.Path)
+			fileDownloaded = fileDownloaded || !tc.MarkedKnown ||
+				(c.Change != event.ChangeAdd && markedBefore[c.Path]) ||
+				(c.Change != event.ChangeDelete && markedAfter[c.Path])
 			continue
 		}
 		var ends []DocEnd
@@ -359,18 +371,6 @@ func (s *Service) markTurnOrigins(ctx context.Context, env tools.Env, tc TurnCha
 		return tools.MarkTaint(env, TaintFetched)
 	}
 	return nil
-}
-
-// downloadedNow says whether a file in the project, by its project-relative path with
-// forward slashes, carries a download mark now, or can't be vouched for: it is gone,
-// or it can't be asked. Something that isn't a regular file, such as a link to a
-// folder, has no lines in a diff.
-func downloadedNow(env tools.Env, rel string) bool {
-	marked, err := downloadmark.Path(filepath.Join(env.Workspace, filepath.FromSlash(rel)))
-	if errors.Is(err, downloadmark.ErrNotRegular) {
-		return false
-	}
-	return marked || err != nil
 }
 
 // markOrigin taints the session for a document from outside, before

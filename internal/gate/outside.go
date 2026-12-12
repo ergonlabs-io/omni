@@ -141,7 +141,10 @@ func (c *Config) readsDownload(call Call) bool {
 
 // commandNamesDownload looks through a shell tool's input, and an action object in
 // it, for what it runs. Each string is checked as a command's text and, as an argv
-// element can be a whole path with spaces in it, as a path by itself.
+// element can be a whole path with spaces in it, as a path by itself; an argv of a
+// program that shows no file's content isn't. A wrapped agent's reads outside the
+// session's folders don't taint by themselves, so the globs and folders a command
+// names are looked into wherever they are, within the same bounds.
 func (c *Config) commandNamesDownload(in map[string]any, dir string) bool {
 	if action, ok := in["action"].(map[string]any); ok && c.commandNamesDownload(action, dir) {
 		return true
@@ -151,9 +154,8 @@ func (c *Config) commandNamesDownload(in map[string]any, dir string) bool {
 			dir = expand(w, dir)
 		}
 	}
-	own := func(path string) bool { return !c.outside(path) }
 	check := func(s string) bool {
-		return s != "" && (tools.Marked(expand(s, dir)) || tools.NamesDownload(dir, s, own))
+		return s != "" && (tools.Marked(expand(s, dir)) || tools.NamesDownload(dir, s, nil))
 	}
 	for _, field := range commandFields {
 		switch v := in[field].(type) {
@@ -162,10 +164,19 @@ func (c *Config) commandNamesDownload(in map[string]any, dir string) bool {
 				return true
 			}
 		case []any:
+			argv := make([]string, 0, len(v))
 			for _, e := range v {
-				if s, ok := e.(string); ok && check(s) {
+				s, ok := e.(string)
+				if !ok {
 					return true
 				}
+				argv = append(argv, s)
+			}
+			if tools.ArgvShowsNoContent(argv) {
+				continue
+			}
+			if slices.ContainsFunc(argv, check) {
+				return true
 			}
 		}
 	}

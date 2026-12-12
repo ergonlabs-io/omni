@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/ergonlabs-io/omni/internal/downloadmark/marktest"
 )
 
 func runCheck(t *testing.T, command string, change func(*CheckCommand)) (CheckResult, error) {
@@ -148,5 +150,50 @@ func TestACheckNeverRunsOutsideASandboxAndAsksForNoMore(t *testing.T) {
 	}
 	if seen.Escalation != EscalateNone {
 		t.Fatalf("%+v", seen)
+	}
+}
+
+// A check's output is judged as the same command's would be in the foreground: one
+// that names a downloaded file, or can read a person's folders beyond the project,
+// says what showing it would mark the session with. The person's own file doesn't.
+func TestACheckSaysWhatItsOutputWouldTaint(t *testing.T) {
+	work := t.TempDir()
+	writeFile(t, work, "notes.txt", "mine\n")
+	marktest.Mark(t, writeFile(t, work, "statement.csv", "amount\n"))
+	granted, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, granted, "x", "theirs\n")
+	for _, c := range []struct {
+		name, command string
+		reads         []string
+		want          string
+	}{
+		{"the person's own file", "cat notes.txt", nil, ""},
+		{"a download", "cat statement.csv", nil, "file:downloaded:check"},
+		{"a download, by a glob", "cat *.csv", nil, "file:downloaded:check"},
+		{"a folder beyond the project", "cat " + filepath.Join(granted, "x") + " notes.txt", []string{granted}, "file:check"},
+		{"a command that plainly reads only the project", "cat notes.txt", []string{granted}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := runCheck(t, c.command, func(cc *CheckCommand) {
+				cc.Workspace = work
+				cc.Sandbox = sandboxFunc(func(cmd Command) (Command, error) {
+					cmd.Reads = c.reads
+					return cmd, nil
+				})
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			source := ""
+			if got.Taint != nil {
+				source = got.Taint.Source
+			}
+			if source != c.want {
+				t.Fatalf("taint %q, want %q", source, c.want)
+			}
+		})
 	}
 }

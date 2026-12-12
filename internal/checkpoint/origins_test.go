@@ -5,8 +5,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A state says where each of its Office files may have come from, since the store's
@@ -137,6 +139,83 @@ func TestAStoreThatCantSayDoesntVouch(t *testing.T) {
 		t.Fatal(err)
 	}
 	if r.Known || len(r.Before) != 0 || len(r.After) != 0 {
+		t.Fatalf("a state past the limit vouched: %+v", r)
+	}
+}
+
+// A state lists its other files that carried a download mark too, whether the walk
+// read them again or took them from its cache: a turn's diff shows their lines from
+// the store, as they were, whatever the file is by then.
+func TestATurnSaysWhichOfItsOtherFilesWereDownloads(t *testing.T) {
+	f := newFixture(t)
+	f.withMarks("bank/statement.csv", "unreadable.txt", "kept.csv", "in/attachment.xlsx")
+	f.write("bank/statement.csv", "v1")
+	f.write("unreadable.txt", "v1")
+	f.write("notes.txt", "v1")
+	f.write("kept.csv", "same")
+	f.write("in/attachment.xlsx", "v1")
+	f.turn()
+	f.call(func() {
+		f.write("bank/statement.csv", "v2")
+		f.write("unreadable.txt", "v2")
+		f.write("notes.txt", "v2")
+		f.write("in/attachment.xlsx", "v2")
+	})
+	// As if the files were read long enough ago that the next walk takes the ones
+	// unchanged since from its cache.
+	for rel, c := range f.store.stats {
+		c.at = time.Now().Add(time.Hour)
+		f.store.stats[rel] = c
+	}
+	f.turn()
+	f.call(func() { f.write("notes.txt", "v3") })
+	for i, turn := range f.turns {
+		r, err := f.store.TurnReview(context.Background(), turn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !r.MarkedKnown {
+			t.Fatalf("turn %d: the lists aren't whole", i)
+		}
+		for _, end := range [][]string{r.BeforeMarked, r.AfterMarked} {
+			got := strings.Join(slices.Sorted(slices.Values(end)), ",")
+			if got != "bank/statement.csv,kept.csv,unreadable.txt" {
+				t.Errorf("turn %d: an end lists %q", i, got)
+			}
+		}
+	}
+}
+
+// A store that wasn't told how to see a mark, or a state with too many marked files
+// to list, can't vouch for any file.
+func TestAStoreThatCantSayDoesntVouchForOtherFiles(t *testing.T) {
+	f := newFixture(t)
+	f.write("notes.txt", "v1")
+	f.turn()
+	f.call(func() { f.write("notes.txt", "v2") })
+	r, err := f.store.TurnReview(context.Background(), f.turns[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.MarkedKnown {
+		t.Fatalf("a store with no way to see marks vouched: %+v", r)
+	}
+
+	g := newFixture(t)
+	g.withMarks("a.csv", "b.csv", "c.csv")
+	was := maxDocOrigins
+	maxDocOrigins = 2
+	t.Cleanup(func() { maxDocOrigins = was })
+	for _, n := range []string{"a.csv", "b.csv", "c.csv"} {
+		g.write(n, "v1")
+	}
+	g.turn()
+	g.call(func() { g.write("a.csv", "v2") })
+	r, err = g.store.TurnReview(context.Background(), g.turns[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.MarkedKnown || len(r.BeforeMarked) != 0 || len(r.AfterMarked) != 0 {
 		t.Fatalf("a state past the limit vouched: %+v", r)
 	}
 }
