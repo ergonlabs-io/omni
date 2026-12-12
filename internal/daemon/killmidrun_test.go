@@ -11,12 +11,14 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/apikeys"
+	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/keychain/keychaintest"
@@ -186,6 +188,10 @@ func TestAKilledDaemonLeavesWorkTheNextOneSettles(t *testing.T) {
 // A command a session left running in the background when its daemon was killed is
 // stopped by the next daemon, as it settles the session: the dead daemon can't, and
 // nothing else knows the command is omni's.
+//
+// On Linux omni's own sandbox already ends a command with its daemon
+// (--die-with-parent), and gives it a process ID that means nothing outside. So
+// there the session runs with sandbox.external, where a command does outlive it.
 func TestAKilledDaemonsBackgroundCommandIsStoppedByTheNextOne(t *testing.T) {
 	home := tempHome(t)
 	dir := folder(t)
@@ -197,14 +203,21 @@ func TestAKilledDaemonsBackgroundCommandIsStoppedByTheNextOne(t *testing.T) {
 	upstream := httptest.NewServer(backend)
 	t.Cleanup(upstream.Close)
 
-	first, c1, firstLogs := startDaemonChild(t, home, upstream.URL)
+	if runtime.GOOS == "linux" {
+		if err := os.WriteFile(config.GlobalConfigPath(home), []byte("[sandbox]\nexternal = true\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// A client is told no more than "internal error"; what went wrong is in the
-	// daemon's log.
+	// daemon's log. Registered first, so it runs once the daemon has gone.
+	var firstLogs *bytes.Buffer
 	t.Cleanup(func() {
-		if t.Failed() {
+		if t.Failed() && firstLogs != nil {
 			t.Logf("first daemon:\n%s", firstLogs.String())
 		}
 	})
+	first, c1, logs := startDaemonChild(t, home, upstream.URL)
+	firstLogs = logs
 	input := say("go")
 	created := nativeCall[api.SessionResult](t, c1, "session.create", api.CreateSessionParams{ClientMsgID: "c1", Path: dir, Model: "claude-test", Input: &input}).Session
 	pid := 0
