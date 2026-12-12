@@ -28,7 +28,6 @@ func Ask(_ context.Context, text string) (bool, error) {
 	if dir == "" {
 		return false, ErrUnavailable
 	}
-	text = Clean(text)
 	if err := Check(text); err != nil {
 		return false, err
 	}

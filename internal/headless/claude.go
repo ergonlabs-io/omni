@@ -1,6 +1,7 @@
 package headless
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -197,10 +198,15 @@ func (c *claude) control(r *runner, id string, raw json.RawMessage) {
 	if len(input) == 0 {
 		input = json.RawMessage("{}")
 	}
-	subject := event.Subject{Type: "tool", Tool: req.ToolName}
-	if cmd := field(input, "command"); cmd != "" {
-		subject.Command = cmd
+	// All of the call, not only its command: an argument the person isn't shown can
+	// change what a yes does, as Bash's dangerouslyDisableSandbox does, and a file
+	// tool's content is what it writes.
+	var whole bytes.Buffer
+	if json.Compact(&whole, input) != nil {
+		whole.Reset()
+		whole.Write(input)
 	}
+	subject := event.Subject{Type: "tool", Tool: req.ToolName, Command: whole.String()}
 	// The turn is in the ID because the agent's request IDs are its own: one that
 	// repeats must not read as already answered.
 	r.ask(event.ApprovalID(fmt.Sprintf("claude:%s:%s", r.turn, id)), event.ApprovalRequest{

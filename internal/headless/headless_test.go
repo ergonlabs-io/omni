@@ -209,7 +209,7 @@ func TestTheAgentsApprovalsReachTheLog(t *testing.T) {
 			h.say("ask")
 			e := h.waitFor("an approval request", func(e event.Entry) bool { return e.Item.Kind() == event.KindApprovalRequest })
 			req := e.Item.Body.(event.ApprovalRequest)
-			if e.TurnID == "" || req.Subject.Command != "ls" || !slices.Equal(req.Options, []event.ApprovalOption{event.AllowOnce, event.RejectOnce}) {
+			if e.TurnID == "" || req.Subject.Command != map[Kind]string{Claude: `{"command":"ls"}`, Codex: "ls"}[kind] || !slices.Equal(req.Options, []event.ApprovalOption{event.AllowOnce, event.RejectOnce}) {
 				t.Fatalf("request = %+v in turn %q", req, e.TurnID)
 			}
 			decision, want := event.RejectOnce, map[Kind]string{Claude: "told deny", Codex: "told decline"}[kind]

@@ -2104,7 +2104,7 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 	// ID since it was listed is refused, not answered.
 	var hash string
 	if p.RequestDigest != "" && waiting != nil {
-		if !c.s.sameRequest(*waiting, p.RequestDigest) {
+		if !c.s.sameRequest(found.ID, *waiting, p.RequestDigest) {
 			return SeqResult{}, fail(rpcServerError, CodeNotPermitted, "this approval's request changed after it was shown: look at it again")
 		}
 		hash = requestHash(*waiting)

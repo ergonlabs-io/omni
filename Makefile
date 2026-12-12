@@ -18,7 +18,7 @@ LDFLAGS := -s -w \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(DATE)
 
-.PHONY: all bench-fixtures bench-scale bench-scale-linux browser-driver build check check-built-bundles check-bundles check-test-sleeps clean client-check dist dist-bundles docs-build docs-dev document-engine fmt fmt-check gate install node-check notices relay relay-chart-check relay-image release-smoke release-verify smoke test test-cover test-linux test-linux-gate test-linux-pkgs test-linux-quick test-live test-mcp-real test-race test-realagent test-sandbox test-sandbox-linux test-search vet
+.PHONY: all bench-fixtures bench-scale bench-scale-linux browser-driver build check check-built-bundles check-bundles check-test-sleeps clean client-check dist dist-bundles docs-build docs-dev document-engine fmt fmt-check gate install node-check notices relay relay-chart-check relay-image release-smoke release-verify sample-dialog smoke test test-cover test-linux test-linux-gate test-linux-pkgs test-linux-quick test-live test-mcp-real test-race test-realagent test-sandbox test-sandbox-linux test-search vet
 
 # The default ten minutes per package isn't enough on a machine that's busy, and a
 # gate lost to it costs a full rerun. It's a flag rather than GOFLAGS because the
@@ -47,6 +47,12 @@ relay-chart-check:
 
 test:
 	go test -timeout=$(TEST_TIMEOUT) ./...
+
+# Shows the omni app's approval dialog at its largest, once, with fake text, for a
+# person to look at on a Mac: the daemon's own words, at the most rows it shows.
+# Nothing runs, whatever is chosen. Never part of check.
+sample-dialog:
+	OMNI_SAMPLE_DIALOG=1 GOPROXY=off go test -count=1 -v -run '^TestSampleDialog$$' ./internal/daemon/api
 
 # The installed Claude Code (and, with OMNI_REALAGENT_CODEX=1, Codex) under omni,
 # against a loopback scripted model, with fake homes and no sign-in. Never part of

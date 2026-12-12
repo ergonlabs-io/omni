@@ -4,15 +4,19 @@
 package approvalview
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/personprompt"
 )
 
 // ReadCapture reads a capture a session's log names. gone says it is no longer kept.
@@ -43,15 +47,18 @@ func one(s string) string {
 //
 // Where the consequence names an address and no whole one can be shown, it says so,
 // so a person never takes the cut address for all of it. With all, nothing is cut.
-func Addresses(w io.Writer, indent string, c event.Consequence, read ReadCapture, all bool) {
+// whole says whether every address the consequence names was shown, all of it.
+func Addresses(w io.Writer, indent string, c event.Consequence, read ReadCapture, all bool) (whole bool) {
 	expects := slices.ContainsFunc(c.Values, func(v event.ConsequenceValue) bool { return v.Label == event.ValueAddress })
+	whole = true
 	if c.Detail == nil || read == nil {
 		if expects {
 			fmt.Fprintf(w, "%swhole address: isn't available to this client, so what its query sends isn't shown\n", indent)
 		}
-		return
+		return !expects
 	}
 	unread := func(why string) {
+		whole = !expects
 		if expects {
 			fmt.Fprintf(w, "%swhole address: couldn't be read: %s, so what its query sends isn't shown\n", indent, why)
 		}
@@ -69,6 +76,7 @@ func Addresses(w io.Writer, indent string, c event.Consequence, read ReadCapture
 		unread(one(err.Error()))
 		return
 	case gone:
+		whole = !expects
 		if expects {
 			fmt.Fprintf(w, "%swhole address: no longer kept, so what its query sends isn't shown\n", indent)
 		}
@@ -92,10 +100,12 @@ func Addresses(w io.Writer, indent string, c event.Consequence, read ReadCapture
 		fmt.Fprintf(w, "%swhole address, end: %s\n", indent, strconv.QuoteToASCII(string(chars[len(chars)-WholeEnds:])))
 		fmt.Fprintf(w, "%swhole address: %d characters between them are not shown, which may carry data; omni approve --whole shows them\n",
 			indent, len(chars)-2*WholeEnds)
+		whole = false
 	}
 	if shown == 0 {
 		unread("what is kept holds no address")
 	}
+	return whole
 }
 
 // Withheld says, for a step whose typed text omni keeps from view, that it isn't
@@ -108,8 +118,8 @@ func Withheld(w io.Writer, indent string, c event.Consequence) {
 
 // Document shows what a document edit would change. The patch is the document's own
 // words, so every line of it is fenced off behind "| ", where none can pass for a line
-// of omni's.
-func Document(w io.Writer, indent string, d event.DocumentPreview) {
+// of omni's. whole says whether all of the change was shown.
+func Document(w io.Writer, indent string, d event.DocumentPreview) (whole bool) {
 	what := "edits " + strconv.Quote(event.Clean(d.Path))
 	switch {
 	case d.New && d.Source != "":
@@ -127,4 +137,146 @@ func Document(w io.Writer, indent string, d event.DocumentPreview) {
 	case d.Cut:
 		fmt.Fprintf(w, "%sthe change shown is cut short\n", indent)
 	}
+	return d.Omitted == 0 && !d.Cut
+}
+
+// Visible shows every character of s that would draw as nothing, or change how what
+// is near it draws, as \u{...}, and leaves the rest, line breaks included. Nothing is
+// dropped, so what is shown is all of what is there.
+func Visible(s string) string {
+	s = strings.ToValidUTF8(s, string(utf8.RuneError))
+	if !strings.ContainsFunc(s, personprompt.Hidden) {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if personprompt.Hidden(r) {
+			fmt.Fprintf(&b, "\\u{%x}", r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// Quote is a value of the model's or a page's, as a person is shown it: quoted, every
+// character that isn't printable ASCII escaped, so none acts, hides, or starts a line.
+func Quote(s string) string { return strconv.QuoteToASCII(s) }
+
+// toolName is a tool's name as shown: bare if it is plainly a name, quoted otherwise.
+func toolName(tool string) string {
+	if tool != "" && strings.Trim(tool, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.:-/") == "" {
+		return tool
+	}
+	return Quote(tool)
+}
+
+// ErrUnclearCall is a call whose arguments can't be shown as what the tool would get:
+// one named twice, of which a tool may take either.
+var ErrUnclearCall = errors.New("the call names an argument more than once, so which one the tool takes can't be shown")
+
+// Call shows what a tool would be run with, all of it. A call's arguments as a JSON
+// object, as a session's are, get a line each, its command first, so a command reads as
+// itself and nothing else it is given is out of view; anything else is shown whole.
+// Each value is quoted to ASCII, and one that isn't a string is shown as exact JSON,
+// to ASCII too.
+func Call(w io.Writer, indent, tool, command string) error {
+	args, err := callArgs(command)
+	if err != nil {
+		return err
+	}
+	if args == nil {
+		_, err := fmt.Fprintf(w, "%s%s: %s\n", indent, toolName(tool), Quote(command))
+		return err
+	}
+	for _, a := range args {
+		v := a.raw
+		if s, ok := a.str(); ok {
+			v = Quote(s)
+		}
+		if _, err := fmt.Fprintf(w, "%s%s %s: %s\n", indent, toolName(tool), Quote(a.key), v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type callArg struct {
+	key, raw string
+}
+
+func (a callArg) str() (string, bool) {
+	var s string
+	if strings.HasPrefix(a.raw, `"`) && json.Unmarshal([]byte(a.raw), &s) == nil {
+		return s, true
+	}
+	return "", false
+}
+
+// callArgs reads command as a JSON object's arguments, command first and the rest by
+// name; nil if it isn't one.
+func callArgs(command string) ([]callArg, error) {
+	dec := json.NewDecoder(strings.NewReader(command))
+	dec.UseNumber()
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil, nil
+	}
+	var args []callArg
+	seen := map[string]bool{}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return nil, nil
+		}
+		key, _ := t.(string)
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return nil, nil
+		}
+		if seen[key] {
+			return nil, ErrUnclearCall
+		}
+		seen[key] = true
+		var b bytes.Buffer
+		if json.Compact(&b, raw) != nil {
+			return nil, nil
+		}
+		args = append(args, callArg{key, asciiJSON(b.String())})
+	}
+	if _, err := dec.Token(); err != nil || dec.More() || len(args) == 0 {
+		return nil, nil
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, nil
+	}
+	slices.SortStableFunc(args, func(a, b callArg) int {
+		switch {
+		case a.key == b.key:
+			return 0
+		case a.key == "command":
+			return -1
+		case b.key == "command":
+			return 1
+		}
+		return strings.Compare(a.key, b.key)
+	})
+	return args, nil
+}
+
+// asciiJSON is exact JSON with every character past ASCII, or a control, as a \u
+// escape, which is the same JSON.
+func asciiJSON(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r >= 0x20 && r < 0x7f:
+			b.WriteRune(r)
+		case r > 0xffff:
+			r1, r2 := utf16.EncodeRune(r)
+			fmt.Fprintf(&b, "\\u%04x\\u%04x", r1, r2)
+		default:
+			fmt.Fprintf(&b, "\\u%04x", r)
+		}
+	}
+	return b.String()
 }

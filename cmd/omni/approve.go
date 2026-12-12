@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/approvalview"
@@ -21,7 +20,7 @@ const approveHelp = `omni approve — list what sessions are waiting on, and ans
 
 USAGE
     omni approve [--session <session>] [--json | --whole]
-    omni approve <approval-id> [--reject | --always] [--response <json>] [--session <session>]
+    omni approve <approval-id> [--reject | --always] [--response <json>] [--digest <digest>] [--session <session>]
 
 With no ID, approve lists the approvals waiting on someone. With one, it answers
 that approval: yes, once, unless a flag says otherwise. Any client can answer, and
@@ -45,6 +44,8 @@ FLAGS
     --always             say yes, for as long as the approval says that lasts
     --response <json>    the answer to a question from an MCP server
     --session <session>  only this session: an ID, the start of one, or a name
+    --digest <digest>    answer only the request the list showed with this
+                         digest, not another that has taken its ID since
     --whole              show each whole address in full, however long
     --json               one approval per line, as the daemon sent it: an
                          address in it is cut, and session.readCapture reads
@@ -59,6 +60,7 @@ type approveArgs struct {
 	response json.RawMessage
 	json     bool
 	whole    bool
+	digest   string
 }
 
 // parseApprove reads approve's arguments. A nil result means it has dealt with them,
@@ -93,6 +95,12 @@ func parseApprove(args []string) (*approveArgs, int) {
 				return nil, usageErr(approveHelp, "--session needs a session")
 			}
 			a.session = v
+		case arg == "--digest":
+			v, ok := value()
+			if !ok || len(v) < shortDigest || strings.Trim(v, "0123456789abcdef") != "" {
+				return nil, usageErr(approveHelp, "--digest needs the digest omni approve lists, %d or more of its characters", shortDigest)
+			}
+			a.digest = v
 		case arg == "--response":
 			v, ok := value()
 			if !ok {
@@ -116,7 +124,7 @@ func parseApprove(args []string) (*approveArgs, int) {
 		return nil, usageErr(approveHelp, "--reject and --always say opposite things")
 	case reject && a.response != nil:
 		return nil, usageErr(approveHelp, "a rejection takes no --response")
-	case a.id == "" && (reject || always || a.response != nil):
+	case a.id == "" && (reject || always || a.response != nil || a.digest != ""):
 		return nil, usageErr(approveHelp, "which approval? omni approve lists them")
 	case a.id != "" && a.json:
 		return nil, usageErr(approveHelp, "--json is for the list")
@@ -193,7 +201,9 @@ func listApprovals(w io.Writer, pending []api.PendingApproval, asJSON bool, read
 		// A step's consequence says what it does in omni's words, with its exact
 		// values; the raw call would only say how.
 		if s.Command != "" && s.Consequence == nil {
-			fmt.Fprintf(w, "  %s: %s\n", cell(s.Tool), strconv.Quote(event.Clean(s.Command)))
+			if err := approvalview.Call(w, "  ", s.Tool, s.Command); err != nil {
+				fmt.Fprintf(w, "  %s, so all of it is shown as it is: %s\n", err, approvalview.Quote(s.Command))
+			}
 		}
 		if c := s.Consequence; c != nil {
 			approvalview.Addresses(w, "  ", *c, approvalview.ReadCapture(read), whole)
@@ -206,12 +216,18 @@ func listApprovals(w io.Writer, pending []api.PendingApproval, asJSON bool, read
 			fmt.Fprintf(w, "  --response takes: %s\n", cell(string(s.ResponseSchema)))
 		}
 		fmt.Fprintf(w, "  answers: %s\n", joinOptions(p.Request.Options))
+		if len(p.Digest) >= shortDigest {
+			fmt.Fprintf(w, "  digest: %s\n", p.Digest[:shortDigest])
+		}
 	}
 	if !asJSON {
 		fmt.Fprintln(os.Stderr, "to answer one: omni approve <approval-id> [--reject | --always]")
 	}
 	return exitOK
 }
+
+// shortDigest is how much of a request's digest the list shows, and --digest needs.
+const shortDigest = 12
 
 // wholeEnds is how much of each end of a whole address the list shows, unless --whole
 // asks for all of it.
@@ -222,10 +238,22 @@ const wholeEnds = approvalview.WholeEnds
 // isn't listed goes to the daemon anyway, which says whether it was ever there.
 func decide(ctx context.Context, d *daemonConn, a *approveArgs, session event.SessionID, pending []api.PendingApproval) error {
 	i := slices.IndexFunc(pending, func(p api.PendingApproval) bool { return p.Request.ApprovalID == a.id })
+	if i < 0 && a.digest != "" {
+		return &failure{code: exitUnavailable, msg: fmt.Sprintf("approval %s isn't waiting, so it isn't the request with digest %s", a.id, a.digest)}
+	}
 	if i >= 0 {
 		// What is answered is the request as listed just now: say which, in case it
-		// isn't the one read earlier.
-		fmt.Fprintf(os.Stderr, "answering %s: %s\n", cell(string(a.id)), event.Excerpt(event.Item{Body: pending[i].Request}.Text(), 200))
+		// isn't the one read earlier, by what it does and its digest.
+		p := pending[i]
+		if a.digest != "" && !strings.HasPrefix(p.Digest, a.digest) {
+			return &failure{code: exitUnavailable, msg: fmt.Sprintf("approval %s isn't the request with digest %s any more: it changed after it was listed", a.id, a.digest),
+				hints: []string{"omni approve lists it as it is now"}}
+		}
+		what := p.Request.Subject.Command
+		if what == "" || p.Request.Subject.Consequence != nil {
+			what = event.Item{Body: p.Request}.Text()
+		}
+		fmt.Fprintf(os.Stderr, "answering %s, digest %s: %s\n", cell(string(a.id)), cell(p.Digest[:min(len(p.Digest), shortDigest)]), event.Excerpt(what, 200))
 		if offered := pending[i].Request.Options; !slices.Contains(offered, a.decision) {
 			return &failure{code: exitUsage, msg: fmt.Sprintf("approval %s doesn't offer %s", a.id, a.decision),
 				hints: []string{"it offers: " + joinOptions(offered)}}

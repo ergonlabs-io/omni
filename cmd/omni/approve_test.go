@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -467,5 +468,41 @@ func TestTheListSaysTypedTextIsntShown(t *testing.T) {
 	}}}
 	if text := listed(t, typed, nil, false); !strings.Contains(text, "  what it types isn't shown: omni keeps typed text out of view\n") {
 		t.Errorf("%s", text)
+	}
+}
+
+// The list shows a call's every argument, and the start of each request's digest,
+// which --digest passes back: an answer then goes only to the request listed, and one
+// that changed since, or isn't waiting, is refused before the daemon is asked.
+func TestTheListGivesADigestToAnswerBy(t *testing.T) {
+	digest := strings.Repeat("ab", 32)
+	pending := []api.PendingApproval{{SessionID: "ses_1", Digest: digest, Request: event.ApprovalRequest{
+		ApprovalID: "apr-1", Title: "Allow this call in a tainted session?",
+		Subject: event.Subject{Type: "tool", Tool: "Bash", Command: `{"command":"ls","dangerouslyDisableSandbox":true}`},
+		Options: []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
+	}}}
+	text := listed(t, pending, nil, false)
+	for _, want := range []string{"  Bash \"command\": \"ls\"\n  Bash \"dangerouslyDisableSandbox\": true\n", "  digest: " + digest[:shortDigest] + "\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in:\n%s", want, text)
+		}
+	}
+	a, code := parseApprove([]string{"apr-1", "--digest", digest[:shortDigest]})
+	if a == nil || a.digest != digest[:shortDigest] {
+		t.Fatalf("parse: %v %d", a, code)
+	}
+	for _, bad := range [][]string{{"apr-1", "--digest", "abab"}, {"apr-1", "--digest", strings.Repeat("Z", shortDigest)}, {"--digest", digest}} {
+		if a, code := parseApprove(bad); a != nil || code != exitUsage {
+			t.Errorf("%v: %v %d", bad, a, code)
+		}
+	}
+	for _, other := range []*approveArgs{
+		{id: "apr-1", decision: event.AllowOnce, digest: strings.Repeat("cd", 6)},
+		{id: "apr-2", decision: event.AllowOnce, digest: digest[:shortDigest]},
+	} {
+		var f *failure
+		if err := decide(context.Background(), nil, other, "ses_1", pending); !errors.As(err, &f) || f.code != exitUnavailable {
+			t.Errorf("%s: %v", other.id, err)
+		}
 	}
 }

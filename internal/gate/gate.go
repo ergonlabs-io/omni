@@ -16,6 +16,7 @@
 package gate
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -235,6 +236,10 @@ func (c *Config) ask(ctx context.Context, call Call) Answer {
 	if err != nil {
 		return deny("omni couldn't ask a person about this call")
 	}
+	whole, ok := wholeCall(call.Input)
+	if !ok {
+		return deny("this session has taken in untrusted content, and this call is too large to show a person, so nothing runs")
+	}
 	limit := c.Deadline
 	if limit <= 0 {
 		limit = Deadline
@@ -243,7 +248,7 @@ func (c *Config) ask(ctx context.Context, call Call) Answer {
 	defer cancel()
 	d, err := c.Session.Ask(ctx, event.ApprovalRequest{
 		ApprovalID: id,
-		Subject:    event.Subject{Type: "tool", Tool: call.Tool, Command: summary(call.Input)},
+		Subject:    event.Subject{Type: "tool", Tool: call.Tool, Command: whole},
 		Title:      "Allow this call in a tainted session?",
 		ReasonCode: event.ReasonPolicy,
 		Options:    []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
@@ -267,36 +272,25 @@ func approvalID() (event.ApprovalID, error) {
 	return event.ApprovalID("gate-" + hex.EncodeToString(b)), nil
 }
 
-// summaryLimit is how much of a call a person is shown.
-const summaryLimit = 4000
+// maxShown is the largest call a person is asked about. A person says yes to all of
+// a call, so all of it is shown, and one larger than this isn't asked about at all.
+const maxShown = 256 << 10
 
-// summary is the part of a call a person needs to see to decide: the command, the
-// file, the address. It is the model's text, shown as what would run, which is how a
-// native session's approval shows a command too.
-func summary(input json.RawMessage) string {
-	var fields map[string]any
-	if json.Unmarshal(input, &fields) == nil {
-		for _, key := range []string{"command", "file_path", "notebook_path", "url", "query", "patch"} {
-			if s, ok := fields[key].(string); ok && s != "" {
-				return clip(s)
-			}
-		}
+// wholeCall is all of a call's input, as a person is shown it: every argument, not
+// only the one that names what it does, as one the agent isn't shown can change what
+// it does (Bash's dangerouslyDisableSandbox, Write's content). ok is false for one too
+// large to show.
+func wholeCall(input json.RawMessage) (string, bool) {
+	var b bytes.Buffer
+	if json.Compact(&b, input) != nil {
+		b.Reset()
+		b.Write(input)
 	}
-	return clip(string(input))
+	if b.Len() > maxShown {
+		return "", false
+	}
+	return b.String(), true
 }
-
-func clip(s string) string {
-	if len(s) <= summaryLimit {
-		return s
-	}
-	cut := summaryLimit
-	for cut > 0 && !utf8Start(s[cut]) {
-		cut--
-	}
-	return s[:cut] + "…"
-}
-
-func utf8Start(b byte) bool { return b&0xC0 != 0x80 }
 
 // maxCall is the most a hook call can be. Claude sends a whole file with Write.
 const maxCall = 64 << 20

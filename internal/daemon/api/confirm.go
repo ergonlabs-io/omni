@@ -6,9 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +54,7 @@ const (
 	manyNos         = 3
 	manyNosWithin   = 10 * time.Minute
 	manyNosQuiet    = 2 * time.Minute
+	maxManyNosQuiet = 30 * time.Minute
 )
 
 // requestHash names a request exactly, as the daemon holds it. A session's writer
@@ -69,21 +70,22 @@ func requestHash(r event.ApprovalRequest) string {
 
 // requestDigest is what a client is given to name a request back. It is keyed with
 // this daemon's secret, so a client shown a request with something left out of it
-// can't test guesses at what was left out against it.
-func (s *Server) requestDigest(r event.ApprovalRequest) string {
+// can't test guesses at what was left out against it. It names the session too, so
+// the same request in another session is another digest.
+func (s *Server) requestDigest(session event.SessionID, r event.ApprovalRequest) string {
 	mac := hmac.New(sha256.New, s.tokenKey)
-	mac.Write([]byte("omni approval digest\x00" + requestHash(r)))
+	mac.Write([]byte("omni approval digest\x00" + string(session) + "\x00" + requestHash(r)))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// sameRequest says whether digest is what this daemon gives for r.
-func (s *Server) sameRequest(r event.ApprovalRequest, digest string) bool {
-	return hmac.Equal([]byte(s.requestDigest(r)), []byte(digest))
+// sameRequest says whether digest is what this daemon gives for r in session.
+func (s *Server) sameRequest(session event.SessionID, r event.ApprovalRequest, digest string) bool {
+	return hmac.Equal([]byte(s.requestDigest(session, r)), []byte(digest))
 }
 
 // pendingOf is a request still waiting, as a client is shown it.
 func (s *Server) pendingOf(id event.SessionID, r event.ApprovalRequest) PendingApproval {
-	return PendingApproval{SessionID: id, Request: r, Digest: s.requestDigest(r)}
+	return PendingApproval{SessionID: id, Request: r, Digest: s.requestDigest(id, r)}
 }
 
 // confirms is what keeps the daemon's prompts from piling up.
@@ -94,6 +96,7 @@ type confirms struct {
 	sessions map[event.SessionID]*refusals
 	nos      []time.Time
 	quiet    time.Time
+	quiets   int // times in a row nothing was asked for a while, each longer
 }
 
 // refusals are a session's nos in a row, and until when it isn't asked about.
@@ -113,6 +116,7 @@ func (q *confirms) begin(session event.SessionID, now time.Time) (end func(yes b
 	case now.Before(q.ended.Add(promptGap)):
 		return nil, fail(rpcServerError, CodeSessionBusy, "omni asked you something a moment ago: ask again in a few seconds")
 	case now.Before(q.quiet):
+		// After several nos, from any sessions: new sessions don't get around it.
 		return nil, notConfirmed("you said no to several requests just now, so omni won't ask you anything for a while: answer in a terminal with omni approve")
 	case r != nil && now.Before(r.until):
 		return nil, notConfirmed("you said no to a request from this session a moment ago, so omni won't ask about its requests just yet")
@@ -125,9 +129,16 @@ func (q *confirms) begin(session event.SessionID, now time.Time) (end func(yes b
 		if q.sessions == nil {
 			q.sessions = map[event.SessionID]*refusals{}
 		}
+		// A session's nos are forgotten once it has been quiet for a long while.
+		for id, r := range q.sessions {
+			if at.Sub(r.until) > maxConfirmQuiet {
+				delete(q.sessions, id)
+			}
+		}
 		r := q.sessions[session]
 		if yes {
 			delete(q.sessions, session)
+			q.quiets = 0
 			return
 		}
 		if r == nil {
@@ -138,7 +149,8 @@ func (q *confirms) begin(session event.SessionID, now time.Time) (end func(yes b
 		r.until = at.Add(min(confirmQuiet<<min(r.n-1, 10), maxConfirmQuiet))
 		q.nos = append(slices.DeleteFunc(q.nos, func(t time.Time) bool { return at.Sub(t) > manyNosWithin }), at)
 		if len(q.nos) >= manyNos {
-			q.quiet, q.nos = at.Add(manyNosQuiet), nil
+			q.quiet, q.nos = at.Add(min(manyNosQuiet<<min(q.quiets, 10), maxManyNosQuiet)), nil
+			q.quiets++
 		}
 	}, nil
 }
@@ -256,7 +268,7 @@ func (c *call) approvalConfirm(p ConfirmParams) (SeqResult, error) {
 		return SeqResult{}, err
 	}
 	switch {
-	case !c.s.sameRequest(w.req, p.RequestDigest):
+	case !c.s.sameRequest(w.meta.ID, w.req, p.RequestDigest):
 		return SeqResult{}, notConfirmed("this approval's request changed after it was shown: look at it again")
 	case !containsOption(w.req.Options, p.Decision):
 		return SeqResult{}, invalidParams("%q is not one of this request's options", p.Decision)
@@ -267,8 +279,11 @@ func (c *call) approvalConfirm(p ConfirmParams) (SeqResult, error) {
 	case !showable(w.req):
 		return SeqResult{}, notConfirmed("this request doesn't say enough for omni to show you what it would do in a dialog: answer it with omni approve in a terminal of your own, outside any session")
 	}
-	text := c.consent(w, p)
-	if err := personprompt.Check(text); err != nil {
+	text, err := c.consent(w, p)
+	if err == nil {
+		err = personprompt.Check(text)
+	}
+	if err != nil {
 		return SeqResult{}, notConfirmed("%s", err)
 	}
 	end, err := c.s.confirms.begin(w.meta.ID, c.s.now())
@@ -277,6 +292,9 @@ func (c *call) approvalConfirm(p ConfirmParams) (SeqResult, error) {
 	}
 	yes, err := c.s.askPerson(c.ctx, text)
 	end(err == nil && yes, c.s.now())
+	if errors.Is(err, personprompt.ErrTooFast) {
+		return SeqResult{}, notConfirmed("%s", err)
+	}
 	if err != nil {
 		return SeqResult{}, notConfirmed("omni couldn't ask you: %v", err)
 	}
@@ -301,45 +319,12 @@ func (c *call) approvalConfirm(p ConfirmParams) (SeqResult, error) {
 	return SeqResult{seq}, nil
 }
 
-// commandLines shows what a tool would be run with. A call's arguments as a JSON
-// object, as a native session's are, get a line each, so a command reads as itself and
-// nothing else it is given is out of view; anything else is shown whole.
-func commandLines(tool, command string) string {
-	var args map[string]any
-	if json.Unmarshal([]byte(command), &args) != nil || len(args) == 0 {
-		return fmt.Sprintf("%s: %s\n", tool, strconv.Quote(event.Clean(command)))
-	}
-	keys := make([]string, 0, len(args))
-	for k := range args {
-		keys = append(keys, k)
-	}
-	// The command first, so nothing sorted ahead of it can push it out of view.
-	slices.SortFunc(keys, func(a, b string) int {
-		switch {
-		case a == b:
-			return 0
-		case a == "command":
-			return -1
-		case b == "command":
-			return 1
-		}
-		return strings.Compare(a, b)
-	})
-	var b strings.Builder
-	for _, k := range keys {
-		v, ok := args[k].(string)
-		if !ok {
-			raw, _ := json.Marshal(args[k])
-			v = string(raw)
-		}
-		fmt.Fprintf(&b, "%s %s: %s\n", tool, strconv.Quote(event.Clean(k)), strconv.Quote(event.Clean(v)))
-	}
-	return b.String()
-}
+// errNotWhole is a request part of which a dialog couldn't show.
+var errNotWhole = errors.New("omni can't show you all of this request in a dialog: answer it with omni approve in a terminal of your own, outside any session")
 
 // showable says whether a request says enough for a dialog to show what it would do:
 // a command, a step's consequence, a document's change, or a question. A tool's request
-// with only a title, as a wrapped agent's other tools and file changes have, doesn't.
+// with only a title, as a Codex file change has, doesn't.
 func showable(r event.ApprovalRequest) bool {
 	s := r.Subject
 	return s.Command != "" || s.Consequence != nil || s.Document != nil || s.Type == "ask"
@@ -361,13 +346,20 @@ var decisionWords = map[event.ApprovalOption]string{
 	event.RejectAlways: "Allow refuses this from now on, without asking.",
 }
 
-// consent is the whole of what the person is asked, all of it the daemon's: what a
-// client says about the request isn't in it, beyond the name it gives itself, which is
-// shown as that. It is what omni approve shows, with every address whole; one that
-// can't be shown whole isn't asked about (personprompt.Check).
-func (c *call) consent(w waitingRequest, p ConfirmParams) string {
+// maxJustification is how much of the agent's own reason a dialog shows. It is the
+// agent's words about the request, not the request, so the rest can be left out, and
+// the dialog says how much was.
+const maxJustification = 300
+
+// consent is the whole of what the person is asked, all of it the daemon's: nothing a
+// client says is in it. What a yes would do comes first, all of it, as omni approve
+// shows it, with every address whole; then what the agent says about it, quoted under
+// omni's label. Every value of the model's or a page's is quoted to ASCII, and the rest
+// shows any character that wouldn't draw (approvalview.Visible), so the person sees
+// all of what is there. A request part of which can't be shown isn't asked about.
+func (c *call) consent(w waitingRequest, p ConfirmParams) (string, error) {
 	var b strings.Builder
-	b.WriteString("A session is waiting for your yes.\n\n")
+	b.WriteString("A session is waiting for your yes.\n")
 	name, addr := w.meta.Name, ""
 	if c.s.cfg.Names != nil {
 		if n, a := c.s.cfg.Names.Of(w.meta.ID, w.meta.ProjectID); n != "" {
@@ -377,53 +369,76 @@ func (c *call) consent(w waitingRequest, p ConfirmParams) string {
 	if name == "" {
 		name = string(w.meta.ID)
 	}
-	fmt.Fprintf(&b, "Session: %s", event.Excerpt(name, 80))
+	fmt.Fprintf(&b, "Session: %s", approvalview.Quote(name))
 	if addr != "" {
-		fmt.Fprintf(&b, " (%s)", event.Excerpt(addr, 120))
+		fmt.Fprintf(&b, " at %s", approvalview.Quote(addr))
 	}
 	b.WriteString("\n")
 	if w.tainted {
-		b.WriteString("It has read something from outside, such as an email or a web page, so only you can say yes.\n")
+		b.WriteString("It read something from outside, such as an email or a web page, so only you can say yes.\n")
 	}
-	c.s.mu.Lock()
-	asker := c.c.ownerName
-	c.s.mu.Unlock()
-	fmt.Fprintf(&b, "A program on this computer that calls itself %s asked omni to ask you.\n", strconv.Quote(event.Excerpt(asker, 60)))
-	b.WriteString("\n" + event.Item{Body: w.req}.Text() + "\n")
+	b.WriteString("omni can't tell which program asked for this dialog. Say yes only if you just chose Allow yourself.\n\n")
+
 	s := w.req.Subject
-	if s.Source != "" {
-		fmt.Fprintf(&b, "asked for by: %s\n", strconv.Quote(event.Excerpt(s.Source, 80)))
-	}
+	b.WriteString("What a yes allows:\n")
 	if s.Command != "" && s.Consequence == nil {
-		tool := event.Excerpt(s.Tool, 40)
+		tool := s.Tool
 		if tool == "" {
 			tool = "runs"
 		}
-		b.WriteString(commandLines(tool, s.Command))
+		if err := approvalview.Call(&b, "", tool, s.Command); err != nil {
+			return "", fmt.Errorf("%w: answer it with omni approve in a terminal of your own, outside any session", err)
+		}
 	}
 	if con := s.Consequence; con != nil {
+		b.WriteString(event.Item{Body: w.req}.Text() + "\n")
 		read := func(session event.SessionID, ref event.Capture) ([]byte, bool, error) {
 			got, err := c.sessionReadCapture(ReadCaptureParams{SessionID: session, SHA256: ref.SHA256})
 			return got.Data, got.Gone, err
 		}
-		approvalview.Addresses(&b, "", *con, read, true)
+		if !approvalview.Addresses(&b, "", *con, read, true) {
+			return "", errNotWhole
+		}
 		approvalview.Withheld(&b, "", *con)
 	}
-	if d := s.Document; d != nil {
-		approvalview.Document(&b, "", *d)
+	if d := s.Document; d != nil && !approvalview.Document(&b, "", *d) {
+		return "", errNotWhole
 	}
-	if len(s.ResponseSchema) > 0 {
-		fmt.Fprintf(&b, "its question takes: %s\n", strings.Join(strings.Fields(event.Clean(string(s.ResponseSchema))), " "))
+	if s.Type == "ask" {
+		b.WriteString("an answer to the agent's question\n")
+		if len(s.ResponseSchema) > 0 {
+			fmt.Fprintf(&b, "its question takes: %s\n", approvalview.Quote(string(s.ResponseSchema)))
+		}
 	}
 	if len(p.Response) > 0 {
-		fmt.Fprintf(&b, "\nYour answer to its question, which goes with the yes: %s\n", strconv.Quote(string(p.Response)))
+		fmt.Fprintf(&b, "your answer, which goes with the yes: %s\n", approvalview.Quote(string(p.Response)))
+	}
+
+	if s.Consequence == nil {
+		b.WriteString("\n")
+		if s.Escalation != "" {
+			fmt.Fprintf(&b, "it grants: %s\n", approvalview.Quote(string(s.Escalation)))
+		}
+		if w.req.Title != "" {
+			fmt.Fprintf(&b, "the agent's title for it: %s\n", approvalview.Quote(w.req.Title))
+		}
+		if j := []rune(w.req.Justification); len(j) > 0 {
+			said := approvalview.Quote(string(j[:min(len(j), maxJustification)]))
+			if len(j) > maxJustification {
+				said += fmt.Sprintf(" and %d characters more", len(j)-maxJustification)
+			}
+			fmt.Fprintf(&b, "the agent says: %s\n", said)
+		}
+	}
+	if s.Source != "" {
+		fmt.Fprintf(&b, "asked for by: %s\n", approvalview.Quote(s.Source))
 	}
 	words := decisionWords[p.Decision]
 	if words == "" {
 		words = "Allow answers " + string(p.Decision) + "."
 	}
 	b.WriteString("\n" + words + " Choose Allow only if you meant to.")
-	return b.String()
+	return approvalview.Visible(b.String()), nil
 }
 
 // askPersonFor is the prompt this system has, or nil for none.

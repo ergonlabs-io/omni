@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -17,7 +18,9 @@ func Available() bool { return true }
 
 // script shows the system's own dialog, its text read from standard input so that
 // nothing of the question is on a command line. "Don't Allow" is the default and the
-// cancel button, so Return and Escape both say no; so does giving up.
+// cancel button, so Return and Escape both say no; so does giving up. An Allow says
+// how many milliseconds the dialog was up, timed from just before it was shown, so the
+// time it took the script to start isn't counted.
 const script = `function run(argv) {
 	ObjC.import('Foundation');
 	var data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
@@ -26,10 +29,11 @@ const script = `function run(argv) {
 	app.includeStandardAdditions = true;
 	app.activate();
 	try {
+		var shown = Date.now();
 		var r = app.displayDialog(text, {withTitle: 'omni', withIcon: 'caution',
 			buttons: ["Don't Allow", 'Allow'], defaultButton: "Don't Allow", cancelButton: "Don't Allow",
 			givingUpAfter: %d});
-		return (!r.gaveUp && r.buttonReturned === 'Allow') ? 'allow' : 'no';
+		return (!r.gaveUp && r.buttonReturned === 'Allow') ? 'allow ' + (Date.now() - shown) : 'no';
 	} catch (e) {
 		return 'no';
 	}
@@ -39,18 +43,11 @@ const script = `function run(argv) {
 // or attach to it to read or change its answer. Tests point it at a stub.
 var osascript = "/usr/bin/osascript"
 
-// clock is the time, for how soon an answer came. Tests set it.
-var clock = time.Now
-
-// MinRead is how long the dialog has to be up before an Allow counts. One sooner was
-// a click meant for something else, landing where the dialog appeared.
-const MinRead = time.Second
-
 // Ask shows text in a system dialog and reports whether the person chose Allow. Text
-// that can't be shown whole isn't asked about. Only the word "allow" from the dialog,
-// at least MinRead after it opened, is a yes; anything else it says is an error.
+// that can't be shown as it is, whole, isn't asked about. Only "allow" from the dialog,
+// up MinRead or more, is a yes; an Allow sooner is ErrTooFast, and anything else it
+// says is an error.
 func Ask(ctx context.Context, text string) (bool, error) {
-	text = Clean(text)
 	if err := Check(text); err != nil {
 		return false, err
 	}
@@ -61,15 +58,22 @@ func Ask(ctx context.Context, text string) (bool, error) {
 	cmd.Stdin = strings.NewReader(text)
 	var out bytes.Buffer
 	cmd.Stdout = &out
-	opened := clock()
 	if err := cmd.Run(); err != nil {
 		return false, fmt.Errorf("the system prompt didn't run: %w", err)
 	}
-	switch strings.TrimSpace(out.String()) {
-	case "allow":
-		return clock().Sub(opened) >= MinRead, nil
-	case "no":
+	said := strings.TrimSpace(out.String())
+	if said == "no" {
 		return false, nil
 	}
-	return false, fmt.Errorf("the system prompt said %q", strings.TrimSpace(out.String()))
+	if ms, ok := strings.CutPrefix(said, "allow "); ok {
+		up, err := strconv.ParseInt(ms, 10, 64)
+		switch {
+		case err != nil || up < 0:
+		case time.Duration(up)*time.Millisecond < MinRead:
+			return false, ErrTooFast
+		default:
+			return true, nil
+		}
+	}
+	return false, fmt.Errorf("the system prompt said %q", said)
 }
