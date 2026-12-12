@@ -722,6 +722,9 @@ func finished(p *process, out *capture, started time.Time, env Env) (Result, err
 	if end.Finished && p.stragglers {
 		res.Note = "the command left processes running, and they were stopped when it ended"
 	}
+	if p.leftRunning {
+		res.Note = strings.TrimPrefix(res.Note+"; a process the command started could not be stopped and may still be running", "; ")
+	}
 	if p.escaped {
 		res.Note = strings.TrimPrefix(res.Note+"; a process that left the command's process group kept its output open and may still be running", "; ")
 	}

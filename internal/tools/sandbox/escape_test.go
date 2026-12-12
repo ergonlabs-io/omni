@@ -4,6 +4,7 @@ package sandbox
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -2102,9 +2103,22 @@ func escapeScript(body string) string {
 		while [ ! -e started ]; do sleep 0.01; done`
 }
 
-// runningNow lists the live processes whose command line has pattern in it.
-func runningNow(pattern string) []int {
-	out, err := exec.Command("pgrep", "-f", pattern).Output()
+// newToken is a word no process but the test's own has in its command line, so that
+// finding and cleaning up by it touches nothing else.
+func newToken(t *testing.T) string {
+	t.Helper()
+	return "omnitest-" + strings.ToLower(rand.Text())
+}
+
+// sleeper is a script body that marks it has started and sleeps with token in its
+// command line.
+func sleeper(token string) string {
+	return `touch started; exec perl -e "sleep 300" ` + token
+}
+
+// runningNow lists the live processes whose command line has token in it.
+func runningNow(token string) []int {
+	out, err := exec.Command("pgrep", "-f", token).Output()
 	if err != nil {
 		return nil
 	}
@@ -2123,10 +2137,13 @@ func runningNow(pattern string) []int {
 }
 
 // killLeftAtEnd cleans up what the code under test should have ended, by pid, and
-// only what has pattern, which no other test's processes have.
-func killLeftAtEnd(t *testing.T, pattern string) {
+// only what has token, which only the test's own processes have.
+func killLeftAtEnd(t *testing.T, token string) {
+	if !strings.HasPrefix(token, "omnitest-") || len(token) < 20 {
+		t.Fatalf("%q could name something else", token)
+	}
 	t.Cleanup(func() {
-		for _, pid := range runningNow(pattern) {
+		for _, pid := range runningNow(token) {
 			_ = syscall.Kill(pid, syscall.SIGKILL)
 		}
 	})
@@ -2137,10 +2154,10 @@ func killLeftAtEnd(t *testing.T, pattern string) {
 // as long as it likes. It still ends when the call does, before the call returns.
 func TestADaemonizedChildEndsWithItsCall(t *testing.T) {
 	b := newBox(t)
-	const pattern = "sleep 31341"
-	killLeftAtEnd(t, pattern)
-	out := runBash(t, context.Background(), newBashTool(t), b.env(), escapeScript("touch started; exec sleep 31341"))
-	if left := runningNow(pattern); len(left) > 0 {
+	token := newToken(t)
+	killLeftAtEnd(t, token)
+	out := runBash(t, context.Background(), newBashTool(t), b.env(), escapeScript(sleeper(token)))
+	if left := runningNow(token); len(left) > 0 {
 		t.Fatalf("still running once the call returned: %v (%v)", left, out)
 	}
 }
@@ -2168,10 +2185,10 @@ func TestAnEscapedChildOfFullAccessLosesTheNetwork(t *testing.T) {
 			}
 		}
 	}()
-	const pattern = "31342"
-	killLeftAtEnd(t, pattern)
+	token := newToken(t)
+	killLeftAtEnd(t, token)
 	port := ln.Addr().(*net.TCPAddr).Port
-	body := fmt.Sprintf(`exec perl -MIO::Socket::INET -e "while (1) { if (IO::Socket::INET->new(PeerAddr => q(127.0.0.1:%d))) { open(F, q(>started)); close(F) } select(undef, undef, undef, 0.02) }" 31342`, port)
+	body := fmt.Sprintf(`exec perl -MIO::Socket::INET -e "while (1) { if (IO::Socket::INET->new(PeerAddr => q(127.0.0.1:%d))) { open(F, q(>started)); close(F) } select(undef, undef, undef, 0.02) }" %s`, port, token)
 	cmd := tools.Command{Argv: []string{"/bin/bash", "-c", escapeScript(body)}, Env: os.Environ(), Dir: b.rw, Escalation: tools.EscalateFull}
 	s, err := tools.StartService(b.env(), cmd)
 	if err != nil {
@@ -2186,7 +2203,7 @@ func TestAnEscapedChildOfFullAccessLosesTheNetwork(t *testing.T) {
 		t.Fatal(err)
 	}
 	ended := time.Now()
-	if left := runningNow(pattern); len(left) > 0 {
+	if left := runningNow(token); len(left) > 0 {
 		t.Fatalf("still running once the command ended: %v", left)
 	}
 	// What connected while the command ran is fine; nothing may connect after.
@@ -2201,5 +2218,45 @@ func TestAnEscapedChildOfFullAccessLosesTheNetwork(t *testing.T) {
 		case <-timeout:
 			return
 		}
+	}
+}
+
+// A background command runs on by design, and what it daemonized runs with it: until
+// the command finishes, it's stopped, or its session stops, and not past any of them.
+func TestADaemonizedChildOfABackgroundCommandEndsWithIt(t *testing.T) {
+	tests := []struct {
+		name  string
+		after string // what the command does once its child has daemonized
+		end   func(t *testing.T, bt *tools.Bash, b *box, id any)
+	}{
+		{"finish", "; while [ ! -e finish ]; do sleep 0.01; done", func(t *testing.T, bt *tools.Bash, b *box, id any) {
+			write(t, filepath.Join(b.rw, "finish"), "")
+			taskCall(t, bt, b.env(), "c2", map[string]any{"task": id, "timeout_ms": 30000})
+		}},
+		{"stop", "; sleep 300", func(t *testing.T, bt *tools.Bash, b *box, id any) {
+			taskCall(t, bt, b.env(), "c2", map[string]any{"task": id, "signal": "kill"})
+		}},
+		{"session", "; sleep 300", func(t *testing.T, bt *tools.Bash, _ *box, _ any) {
+			if err := bt.Processes.Shutdown(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			b := newBox(t)
+			bt := newBashTool(t)
+			token := newToken(t)
+			killLeftAtEnd(t, token)
+			out := taskCall(t, bt, b.env(), "c1", map[string]any{"command": escapeScript(sleeper(token)) + test.after, "background": true})
+			waitStarted(t, filepath.Join(b.rw, "started"))
+			if len(runningNow(token)) == 0 {
+				t.Fatal("the daemonized child isn't running, so this proves nothing")
+			}
+			test.end(t, bt, b, out["taskId"])
+			if left := runningNow(token); len(left) > 0 {
+				t.Fatalf("still running: %v", left)
+			}
+		})
 	}
 }

@@ -171,7 +171,7 @@ func renderSeatbelt(p *plan) (string, []string) {
 
 	// A name no service has and no other profile allows, so a process's sandbox
 	// allowing it says the process is this command's, wherever it has gone: see
-	// tools.markedBy. Looking it up reaches nothing.
+	// tools.endMarked. Looking it up reaches nothing.
 	if p.mark != "" {
 		b.each("MARK", `(allow mach-lookup (global-name %s))`, []string{p.mark})
 	}

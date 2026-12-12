@@ -322,9 +322,9 @@ func TestAFolderStoredTheLongWayStillWorks(t *testing.T) {
 // the command ran with no omni process above it at all.
 func TestAStoppedOrphanTakesWhatCarriesItsMark(t *testing.T) {
 	b := newBox(t)
-	const pattern = "sleep 31343"
-	killLeftAtEnd(t, pattern)
-	cmd, err := b.sb.Confine(tools.Command{Argv: []string{"/bin/bash", "-c", escapeScript("touch started; exec sleep 31343")}, Env: os.Environ(), Dir: b.rw})
+	token := newToken(t)
+	killLeftAtEnd(t, token)
+	cmd, err := b.sb.Confine(tools.Command{Argv: []string{"/bin/bash", "-c", escapeScript(sleeper(token))}, Env: os.Environ(), Dir: b.rw})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +339,7 @@ func TestAStoppedOrphanTakesWhatCarriesItsMark(t *testing.T) {
 	if out, err := c.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	if len(runningNow(pattern)) == 0 {
+	if len(runningNow(token)) == 0 {
 		t.Fatal("the escapee isn't running, so this proves nothing")
 	}
 	other, err := b.sb.Confine(tools.Command{Argv: []string{"/bin/true"}, Env: os.Environ(), Dir: b.rw})
@@ -350,13 +350,13 @@ func TestAStoppedOrphanTakesWhatCarriesItsMark(t *testing.T) {
 		other.Cleanup()
 	}
 	// Another command's mark is not this one's.
-	if got := tools.StopOrphan(event.ProcessRef{Mark: other.Mark}, time.Second); got != tools.OrphanGone || len(runningNow(pattern)) == 0 {
+	if got := tools.StopOrphan(event.ProcessRef{Mark: other.Mark}, time.Second); got != tools.OrphanGone || len(runningNow(token)) == 0 {
 		t.Fatalf("another command's mark: %v, and the escapee is gone", got)
 	}
 	if got := tools.StopOrphan(event.ProcessRef{Mark: cmd.Mark}, time.Second); got != tools.OrphanStopped {
 		t.Errorf("StopOrphan: %v", got)
 	}
-	if left := runningNow(pattern); len(left) > 0 {
+	if left := runningNow(token); len(left) > 0 {
 		t.Fatalf("still running: %v", left)
 	}
 }

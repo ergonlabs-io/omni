@@ -622,9 +622,16 @@ An escalation lasts as long as the one command it was approved for. Whatever tha
 command started ends with it, including a process that forked away and left its process
 group, as a daemon does. On Linux the command has a process namespace of its own, which
 ends with it. On macOS each command's sandbox carries a label of its own that the processes
-it starts can't remove. A command left running in the background lasts until it ends,
-it's stopped, or its session stops. This holds only for commands omni's own sandbox
-runs, not with `[sandbox] external`.
+it starts can't remove, and macOS won't run a setuid program inside a sandbox, so none of
+them can get out of reach that way. A command left running in the background lasts until
+it ends, it's stopped, or its session stops. If something can't be stopped, the call's
+result says so, and so does a warning to you. This holds only for commands omni's own
+sandbox runs, not with `[sandbox] external`. On macOS it has been tested on Apple
+silicon only, not on Intel Macs.
+
+This applies to every command, not only escalated ones, so a build daemon a command
+starts, such as Gradle's, Bazel's server or sccache, ends with that command too. The
+next build starts a fresh one, which is slower than reusing a warm daemon.
 
 A wrapped agent's requests lose any tool that runs at the provider, such as web search,
 as soon as its session is tainted. Requests omni can't read, such as compressed ones,

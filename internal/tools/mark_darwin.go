@@ -3,6 +3,7 @@ package tools
 import (
 	"crypto/rand"
 	"os"
+	"sort"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -19,9 +20,10 @@ import (
 // forks or execs, and refuses to apply another to a process that has one, so a
 // command can't take it off. The sandbox gives each command a mach-lookup name of
 // its own to allow (see Command.Mark), which no other profile, omni's or an app's,
-// allows (see carries for the sandboxes that allow any). sandbox_check asks a process's sandbox about an operation without the
-// process's help and without any entitlement, so asking every process of the user's
-// whether its sandbox allows that name finds the command's, wherever they went.
+// names (see carries for the sandboxes that allow any name). sandbox_check asks a
+// process's sandbox about an operation without the process's help and without any
+// entitlement, so asking every process of the user's whether its sandbox allows
+// that name finds the command's, wherever they went.
 
 //go:cgo_import_dynamic libc_sandbox_check sandbox_check "/usr/lib/libSystem.B.dylib"
 
@@ -65,12 +67,30 @@ func sandboxCheck(pid int, op string, filter uintptr, name string) int {
 // command given that mark is. A process with no sandbox allows any name, and so do
 // the sandboxes of some of the system's own agents, so it also has to refuse
 // control: a name like the mark that no profile has. Only a sandbox that names the
-// mark itself tells the two apart.
-func carries(pid int, mark, control string) bool {
+// mark itself tells the two apart. gone says pid wasn't there to ask.
+func carries(pid int, mark, control string) (yes, gone bool) {
 	lookup := func(name string) int {
 		return sandboxCheck(pid, "mach-lookup", sandboxFilterGlobalName|sandboxCheckNoReport, name)
 	}
-	return lookup(mark) == 0 && lookup(control) == 1
+	switch sandboxCheck(pid, "", sandboxFilterNone, "") {
+	case -1:
+		return false, true
+	case 0:
+		return false, false // no sandbox, and so not the command's
+	}
+	switch lookup(mark) {
+	case -1:
+		return false, true
+	case 1:
+		return false, false
+	}
+	switch lookup(control) {
+	case -1:
+		return false, true
+	case 1:
+		return true, false
+	}
+	return false, false
 }
 
 // controlFor is a name with mark's prefix, up to its last dot, and a random rest
@@ -79,31 +99,111 @@ func controlFor(mark string) string {
 	return mark[:strings.LastIndexByte(mark, '.')+1] + "control-" + strings.ToLower(rand.Text())
 }
 
-// markedBy lists the live processes carrying mark. Only the user's own are asked:
-// they are the only ones a command could start, setuid programs aside, and the only
-// ones this process could signal.
-func markedBy(mark string) []int {
-	if mark == "" {
-		return nil
-	}
-	control := controlFor(mark)
-	procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
-	if err != nil {
-		return nil
-	}
-	uid, self := uint32(os.Getuid()), os.Getpid()
-	var pids []int
+// candidates picks from the process table what could carry a mark: the user's own,
+// since a command can start no other (macOS refuses a setuid program in a sandbox),
+// and the only ones this process could signal anyway; not ending (see ending); and
+// not this process or launchd. Newest first: a process that keeps forking and exiting
+// is always among the newest, and the sooner it is asked about after the table was
+// read, the likelier it is still the one that was read.
+func candidates(procs []unix.KinfoProc, uid uint32, self int) []int {
+	var picked []unix.KinfoProc
 	for _, p := range procs {
 		pid := int(p.Proc.P_pid)
-		if pid <= 1 || pid == self || p.Proc.P_stat == szomb {
+		if pid <= 1 || pid == self || ending(p) {
 			continue
 		}
 		if p.Eproc.Pcred.P_ruid != uid && p.Eproc.Ucred.Uid != uid {
 			continue
 		}
-		if carries(pid, mark, control) {
-			pids = append(pids, pid)
-		}
+		picked = append(picked, p)
+	}
+	sort.SliceStable(picked, func(i, j int) bool {
+		a, b := picked[i].Proc.P_starttime, picked[j].Proc.P_starttime
+		return a.Sec > b.Sec || a.Sec == b.Sec && a.Usec > b.Usec
+	})
+	pids := make([]int, len(picked))
+	for i, p := range picked {
+		pids[i] = int(p.Proc.P_pid)
 	}
 	return pids
+}
+
+// scanMarked reads the process table once and calls found for each process carrying
+// mark, as it is found. It says how many there were, and whether the answer can be
+// trusted to be whole: a process that was in the table and had gone by the time it was
+// asked about could have been the command's, and have left a child the table missed.
+func scanMarked(mark string, found func(pid int, control string)) (seen int, whole bool) {
+	if mark == "" {
+		return 0, true
+	}
+	control := controlFor(mark)
+	procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
+	if err != nil {
+		return 0, false
+	}
+	whole = true
+	uid, self := uint32(os.Getuid()), os.Getpid()
+	asked := candidates(procs, uid, self)
+	started := startTimes(procs)
+	for _, pid := range asked {
+		yes, gone := carries(pid, mark, control)
+		if gone {
+			whole = false
+		}
+		if yes {
+			seen++
+			found(pid, control)
+		}
+	}
+	// A process that ended while it was asked about can answer as one with no sandbox
+	// rather than as one that isn't there, so the table is read again: any that has
+	// ended since the first reading may have left a child that reading missed.
+	after, err := unix.SysctlKinfoProcSlice("kern.proc.all")
+	if err != nil {
+		return seen, false
+	}
+	now := startTimes(after)
+	for _, pid := range asked {
+		if t, ok := now[pid]; !ok || t != started[pid] {
+			whole = false
+		}
+	}
+	return seen, whole
+}
+
+// pWexit is p_flag's "working on exiting".
+const pWexit = 0x2000
+
+// ending says a process has ended or is ending. What it started it started before
+// that, so it is in the same reading of the table; and the sandbox of one that is
+// exiting may no longer say it has one.
+func ending(p unix.KinfoProc) bool {
+	return p.Proc.P_stat == szomb || p.Proc.P_flag&pWexit != 0
+}
+
+// startTimes says when each live process in procs started, which tells a process from
+// another given its number later.
+func startTimes(procs []unix.KinfoProc) map[int]unix.Timeval {
+	times := make(map[int]unix.Timeval, len(procs))
+	for _, p := range procs {
+		if !ending(p) {
+			times[int(p.Proc.P_pid)] = p.Proc.P_starttime
+		}
+	}
+	return times
+}
+
+// sweepMarked reads the table once and ends each process carrying mark as soon as it
+// is found: SIGSTOP, so it can fork no more, then SIGKILL. Each signal goes only if
+// the process still carries the mark just before, so a number the system has given to
+// something else since is left alone.
+func sweepMarked(mark string) (seen int, whole bool) {
+	return scanMarked(mark, func(pid int, control string) {
+		for _, sig := range []syscall.Signal{syscall.SIGSTOP, syscall.SIGKILL} {
+			if yes, _ := carries(pid, mark, control); !yes {
+				return
+			}
+			_ = syscall.Kill(pid, sig)
+		}
+	})
 }

@@ -70,7 +70,7 @@ func StopOrphan(ref event.ProcessRef, grace time.Duration) Orphan {
 	if state == OrphanStuck {
 		return state
 	}
-	found, gone := endMarked(ref.Mark, grace)
+	found, gone := endMarked(ref.Mark)
 	switch {
 	case !found:
 	case !gone:

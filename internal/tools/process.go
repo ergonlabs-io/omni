@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -27,6 +28,10 @@ const (
 	// drainWait bounds waiting for output once the process group is gone. A
 	// daemon that left the group can hold the pipe open forever.
 	drainWait = time.Second
+	// markQuiet sweeps in a row, over markQuietSpan at least, have to find nothing
+	// carrying a command's mark before it is taken as all gone.
+	markQuiet     = 3
+	markQuietSpan = 20 * time.Millisecond
 	// drainLimit bounds how much is read once the group is gone: more than a pipe
 	// holds, so more than that is being written by something still running.
 	drainLimit = 4 << 20
@@ -70,6 +75,8 @@ type process struct {
 	state      *os.ProcessState
 	stragglers bool
 	escaped    bool // something outside the group still holds the output open
+	// leftRunning: something carrying the command's mark couldn't be ended.
+	leftRunning bool
 }
 
 func startProcess(s spawn) (*process, error) {
@@ -152,6 +159,9 @@ func (p *process) noticed() string {
 	return p.notice()
 }
 
+// leftRunningText says a process carrying the command's mark could not be ended.
+const leftRunningText = "A process the command started could not be stopped when it ended, and may still be running with what the command was allowed."
+
 // NoticeSandboxLeftover is a Notice's Code for what a command left that the
 // sandbox couldn't take back, and the person has to.
 const NoticeSandboxLeftover = "sandbox_leftover"
@@ -159,13 +169,22 @@ const NoticeSandboxLeftover = "sandbox_leftover"
 // tellPerson puts what the sandbox couldn't take back on the session's log, once,
 // for the person. Ask only once done has closed, as for noticed.
 func (p *process) tellPerson(sink event.Sink) {
-	if p.alert == nil || sink == nil || p.alerted.Swap(true) {
+	if sink == nil || p.alerted.Swap(true) {
 		return
 	}
-	text := p.alert()
-	if text == "" {
+	var parts []string
+	if p.alert != nil {
+		if text := p.alert(); text != "" {
+			parts = append(parts, text)
+		}
+	}
+	if p.leftRunning {
+		parts = append(parts, leftRunningText)
+	}
+	if len(parts) == 0 {
 		return
 	}
+	text := strings.Join(parts, " ")
 	_ = sink.Emit(event.Item{
 		ID:      event.ItemID(fmt.Sprintf("sandbox:%d-%d", p.pgid, time.Now().UnixNano())),
 		Version: event.Version,
@@ -271,9 +290,11 @@ func (p *process) reap() {
 	// What left the group, by whatever way, still carries the command's mark, and
 	// what the command was allowed ends with it. The group's end is what this waits
 	// for: what is still in it was handled above.
-	if found, _ := endMarked(p.mark, stragglerGrace); found && !p.stopped.Load() {
+	found, gone := endMarked(p.mark)
+	if found && !p.stopped.Load() {
 		p.stragglers = true
 	}
+	p.leftRunning = !gone
 
 	p.drain()
 	p.stream.Close()
@@ -364,36 +385,34 @@ func (p *process) identify() (event.ProcessRef, error) {
 	return ref, err
 }
 
-// endMarked ends every process carrying mark: SIGTERM, then SIGKILL once grace has
-// passed for whatever is still there. That goes round until none is left, since one
-// can fork until it is killed, or until waiting longer can't help. It says whether
-// there was anything, and whether all of it has gone.
-func endMarked(mark string, grace time.Duration) (found, gone bool) {
+// endMarked ends every process carrying mark, as each is found: see sweepMarked. It
+// takes them all as gone only after markQuiet sweeps in a row, over markQuietSpan at
+// least, find none and are whole, since one that forks and exits as fast as it can
+// may slip one sweep. It says whether there was anything, and whether all of it has
+// gone; it stops trying after killWait. What carries the mark left the command's
+// group on purpose, so it gets no SIGTERM to finish with: what the command was
+// allowed ends with the command.
+func endMarked(mark string) (found, gone bool) {
 	if mark == "" {
 		return false, true
 	}
-	pids := markedBy(mark)
-	if len(pids) == 0 {
-		return false, true
-	}
-	for _, pid := range pids {
-		_ = signalProcess(pid, syscall.SIGTERM)
-	}
-	deadline := time.Now().Add(grace)
-	for len(markedBy(mark)) > 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	deadline = time.Now().Add(killWait)
+	deadline := time.Now().Add(killWait)
+	quiet, quietFrom := 0, time.Time{}
 	for {
-		pids = markedBy(mark)
-		if len(pids) == 0 {
-			return true, true
+		seen, whole := sweepMarked(mark)
+		found = found || seen > 0
+		if seen == 0 && whole {
+			if quiet == 0 {
+				quietFrom = time.Now()
+			}
+			if quiet++; quiet >= markQuiet && time.Since(quietFrom) >= markQuietSpan {
+				return found, true
+			}
+		} else {
+			quiet = 0
 		}
 		if time.Now().After(deadline) {
-			return true, false
-		}
-		for _, pid := range pids {
-			_ = signalProcess(pid, syscall.SIGKILL)
+			return found, false
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
