@@ -59,6 +59,9 @@ type writer struct {
 
 	changed func(event.SessionID) // told after each entry; nil for nobody
 
+	// beforeTaint is told before a taint goes into the log, under mu; nil for nobody.
+	beforeTaint func()
+
 	// driven says something here is running the session. A log that stops inside
 	// a turn is only running if so: otherwise whatever ran it has died.
 	driven atomic.Bool
@@ -97,6 +100,9 @@ func (w *writer) remember(id event.ItemID, seq uint64) {
 
 // add appends one item. The caller holds mu.
 func (w *writer) add(ctx context.Context, item event.Item) (event.Entry, error) {
+	if _, ok := item.Body.(event.Taint); ok && w.beforeTaint != nil {
+		w.beforeTaint()
+	}
 	e, err := w.log.Append(ctx, w.lease.Epoch(), item)
 	if err != nil {
 		return event.Entry{}, err

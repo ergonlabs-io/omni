@@ -227,6 +227,14 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		}()
 	}
 
+	// Before the agent starts: a conversation it resumes may hold what an earlier
+	// session took in.
+	convs := planConversations(home, p.Name, inv.AgentArgs, taint.host.Load())
+	if err := convs.atLaunch(context.Background()); err != nil {
+		errorf("omni couldn't taint this session with what the conversation it resumes carries: %v", err)
+		return exitUnavailable
+	}
+
 	// A terminal session tells its owner when a message waits for it, and
 	// reminds the agent as well if a person opted in.
 	var idle *idleDelivery
@@ -337,7 +345,7 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		diag = os.Stderr
 	}
 
-	guard, err := reach.guard(ctx, taint.host.Load(), binPath, env, inv.AgentArgs)
+	guard, err := reach.guard(ctx, taint.host.Load(), binPath, env, inv.AgentArgs, convs)
 	if err != nil {
 		errorf("%v", err)
 		errorf("  %s", reach.withoutGate(p.Name))

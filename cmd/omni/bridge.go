@@ -338,7 +338,7 @@ type guarded struct {
 // gate from being sure to run refuses the launch: the person turned the bridge on,
 // and a bridge without its gate is what must never start. A session without the
 // bridge gets none of this, so it is no different from before.
-func (b *bridgeLaunch) guard(ctx context.Context, host *api.Host, binPath string, env, agentArgs []string) (*guarded, error) {
+func (b *bridgeLaunch) guard(ctx context.Context, host *api.Host, binPath string, env, agentArgs []string, convs *conversations) (*guarded, error) {
 	if b == nil || b.ticket == nil || b.agent.Gate == nil {
 		return nil, nil
 	}
@@ -362,6 +362,9 @@ func (b *bridgeLaunch) guard(ctx context.Context, host *api.Host, binPath string
 	}
 	if b.browser {
 		cfg.Browser = browserServer(b.ticket)
+	}
+	if convs != nil {
+		cfg.Conversation = convs.seen
 	}
 	srv, err := gate.Listen(cfg)
 	if err != nil {

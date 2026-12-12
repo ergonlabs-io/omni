@@ -47,6 +47,7 @@ var layers = map[string]layer{
 	"internal/downloadmark": layerCore, // the marks a browser or a mail client leaves on a download; imports nothing of omni's
 	"internal/docs/docwire": layerCore, // how `omni doc` reaches the daemon; imports nothing of omni's
 	"internal/config":       layerCore,
+	"internal/convo":        layerCore, // which sessions held a wrapped agent's conversation; imports nothing of omni's
 	"internal/enablement":   layerCore,
 	"internal/event":        layerCore,
 	"internal/fdpath":       layerCore, // where an open file is, as the system says; imports nothing of omni's

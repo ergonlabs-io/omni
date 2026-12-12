@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -463,5 +464,54 @@ func TestWithoutTheBridgeTheAgentsOwnBrowserIsGated(t *testing.T) {
 		if a := g.Decide(context.Background(), call("mcp__computer-use__screenshot", "")); a.Allow || len(tainted.asked) != 1 {
 			t.Errorf("%s tainted: %+v asked=%d", agent, a, len(tainted.asked))
 		}
+	}
+}
+
+// The conversation a call comes from is told before the call is decided, so a taint it
+// carries in holds for that same call, and one omni can't check refuses the call.
+func TestTheConversationIsToldBeforeTheCallIsDecided(t *testing.T) {
+	s := &fakeSession{}
+	g := gateFor(Claude, s, true)
+	var told []string
+	g.Conversation = func(ctx context.Context, id string, child bool) error {
+		told = append(told, fmt.Sprintf("%s %t", id, child))
+		if id == "tainted" {
+			return s.Mark(ctx, "resume", "resume")
+		}
+		if id == "unreadable" {
+			return errors.New("no")
+		}
+		return nil
+	}
+	var c Call
+	if err := json.Unmarshal([]byte(`{"session_id":"clean","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}`), &c); err != nil {
+		t.Fatal(err)
+	}
+	if a := g.Decide(context.Background(), c); !a.Allow {
+		t.Fatalf("%+v", a)
+	}
+	c.Conversation = "tainted"
+	if a := g.Decide(context.Background(), c); a.Allow || len(s.asked) != 1 {
+		t.Fatalf("a command in a conversation that carried taint in wasn't put to a person: %+v %d", a, len(s.asked))
+	}
+	c.Conversation = "unreadable"
+	if a := g.Decide(context.Background(), c); a.Allow || !strings.Contains(a.Reason, "couldn't check") {
+		t.Fatalf("%+v", a)
+	}
+	c.Conversation = ""
+	g.Decide(context.Background(), c)
+	g.Agent = Codex
+	for _, tool := range []string{"spawn_agent", "collaborationspawn_agent", "multi_agent_v1resume_agent", "wait_agent", "list_agents", "Bash"} {
+		g.Decide(context.Background(), Call{Event: "PreToolUse", Tool: tool, Conversation: tool})
+	}
+	g.Agent = Claude
+	for _, tool := range []string{"Task", "Agent", "Read"} {
+		g.Decide(context.Background(), Call{Event: "PreToolUse", Tool: tool, Conversation: tool})
+	}
+	want := "clean false,tainted false,unreadable false," +
+		"spawn_agent true,collaborationspawn_agent true,multi_agent_v1resume_agent true,wait_agent false,list_agents false,Bash false," +
+		"Task true,Agent true,Read false"
+	if strings.Join(told, ",") != want {
+		t.Fatalf("told %q", told)
 	}
 }

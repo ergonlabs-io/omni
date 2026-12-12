@@ -2,7 +2,7 @@
 title: "Wrapped sessions: what protects them"
 summary: What omni protects in a Claude Code or Codex session, and what it
   doesn't, compared with omni's own sessions.
-last_updated: 2026-12-07
+last_updated: 2026-12-12
 related:
   - ../claude-code/
   - ../codex/
@@ -24,6 +24,37 @@ omni --no-bridge claude   # one session without them
 
 How the gate works, and when omni refuses to start a session without it, is in
 [Claude Code and Codex: the bridge and the gate](../../configuration/permissions/#claude-code-and-codex-the-bridge-and-the-gate).
+
+## Resuming a conversation
+
+Each `omni claude` or `omni codex` is a new omni session, but Claude Code and Codex keep
+their own conversations. When you pick one up again, the agent reloads everything it
+took in before, a web page someone wrote to steer it included. So omni remembers, for
+each conversation, which sessions held it and whether any of them took in untrusted
+content, and a session that resumes it starts with that taint:
+
+- `claude --resume <id>` and `codex resume <id>` (or `codex exec resume <id>`): the new
+  session is tainted if any earlier session that held the conversation was.
+- `claude --resume <id> --fork-session` and `codex fork <id>`: the same. The copy
+  starts with what the conversation it came from had.
+- `claude --continue`, `claude --resume` with no ID or with words to search by,
+  `claude --from-pr`, and `codex resume --last` or with no ID: omni can't tell which
+  conversation the agent will load, so the session starts tainted.
+- A conversation omni has never seen, such as one you had before you used omni or
+  outside it: the session starts tainted, as omni can't tell what's in it.
+- A conversation the agent reports as it works: if an earlier session took untrusted
+  content into it, this session is tainted before the call is decided, with or without
+  a resume flag. If the agent moves to a second conversation in the same run, with
+  `/resume`, `/clear` or `/new`, and omni hasn't seen that one clean, the session is
+  tainted, as omni can't tell a new conversation from an earlier one there. A helper
+  agent it starts may work in a conversation of its own, and that one doesn't count.
+
+A session that starts tainted says why, on the terminal before the agent starts and in
+the session itself. Taint only ever carries in: resuming a clean conversation doesn't
+clear a session, and nothing a later session does makes an earlier one clean. What omni
+remembers is kept in its run directory, which the agents' sandboxes keep them out of.
+With `--no-bridge` there is no gate, so a tainted session's actions don't wait for you
+either way.
 
 ## Compared with omni's own sessions
 

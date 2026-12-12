@@ -76,15 +76,23 @@ type Config struct {
 	// Folders are the session's folders. A read that names a file outside them and
 	// Dir, and outside the toolchains' caches, taints the session.
 	Folders []string
+	// Conversation is told the agent's conversation each call comes from, before the
+	// call is decided, so a conversation an earlier session took untrusted content
+	// into taints this one first, and whether the call starts or resumes a child,
+	// whose calls may come from a conversation of its own. An error refuses the call.
+	// Nil for nobody.
+	Conversation func(ctx context.Context, id string, startsChild bool) error
 }
 
-// Call is one hook call, as both agents send it. session_id, agent_id and the like
-// aren't read: the gate is this launch's, and a child's calls come with its parent's
-// session.
+// Call is one hook call, as both agents send it. session_id is the agent's
+// conversation, which only Config.Conversation reads; agent_id and the like aren't
+// read: the gate is this launch's, and a child's calls come with its parent's
+// conversation.
 type Call struct {
-	Event string          `json:"hook_event_name"`
-	Tool  string          `json:"tool_name"`
-	Input json.RawMessage `json:"tool_input"`
+	Event        string          `json:"hook_event_name"`
+	Tool         string          `json:"tool_name"`
+	Input        json.RawMessage `json:"tool_input"`
+	Conversation string          `json:"session_id"`
 	// Cwd is the folder the agent's tool runs in, where its hook says: Claude Code's
 	// Bash keeps one across calls.
 	Cwd string `json:"cwd,omitempty"`
@@ -108,6 +116,11 @@ func (c *Config) Decide(ctx context.Context, call Call) Answer {
 		return deny("omni's gate only answers PreToolUse")
 	}
 	t := classify(c.Agent, call.Tool, c.Own, c.Browser)
+	if c.Conversation != nil && call.Conversation != "" {
+		if err := c.Conversation(ctx, call.Conversation, t.kind == spawn && startsChild(call.Tool)); err != nil {
+			return deny("omni couldn't check what earlier sessions took into this conversation")
+		}
+	}
 	tainted := c.Session.Tainted()
 	up := func() bool { return c.DaemonUp != nil && c.DaemonUp() }
 
@@ -170,6 +183,12 @@ func (c *Config) Decide(ctx context.Context, call Call) Answer {
 		}
 	}
 	return Answer{Allow: true}
+}
+
+// startsChild says a spawn tool starts a child or takes one up again, rather than
+// waiting on or messaging one.
+func startsChild(name string) bool {
+	return name == "Agent" || name == "Task" || strings.HasSuffix(name, "spawn_agent") || strings.HasSuffix(name, "resume_agent")
 }
 
 // ask puts a tainted session's call to a person.

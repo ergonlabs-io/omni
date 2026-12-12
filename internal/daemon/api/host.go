@@ -448,6 +448,15 @@ func (h *Host) OfferBrowser(key string) { h.browserKey = key }
 // open stays abandoned.
 func (h *Host) Drive() { h.w.takeOver() }
 
+// BeforeTaint has f called before each taint goes into the session's log, whoever
+// writes it, so what f keeps can't be behind the log. f runs with the session's
+// writer held: it must not call back into the Host.
+func (h *Host) BeforeTaint(f func()) {
+	h.w.mu.Lock()
+	defer h.w.mu.Unlock()
+	h.w.beforeTaint = f
+}
+
 // Tainted says the session has taken in untrusted content, as of now.
 func (h *Host) Tainted() bool { return h.w.view().tainted }
 

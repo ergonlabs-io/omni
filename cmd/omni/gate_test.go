@@ -128,9 +128,9 @@ func TestClaudeWithTheBridgeIsGated(t *testing.T) {
 	})
 	cwd := t.TempDir()
 	turnOnForProject(t, home, cwd)
-	r := launchFake(t, os.Args[0], home, cwd, dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "claude", "--resume", "the user's own")
+	r := launchFake(t, os.Args[0], home, cwd, dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "claude", "--model", "the user's own")
 	args := r.args()
-	if args[len(args)-2] != "--resume" || args[len(args)-1] != "the user's own" {
+	if args[len(args)-2] != "--model" || args[len(args)-1] != "the user's own" {
 		t.Fatalf("the user's arguments moved: %q", args)
 	}
 	settings := gateSettings(t, args)
