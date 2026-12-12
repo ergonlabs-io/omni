@@ -419,6 +419,10 @@ omni approve apr-c1-policy-3f9a1c0e
 says yes, once. `--reject` says no. The desktop and phone use the same approvals,
 so whichever answers first is the one that counts.
 
+The list gives each request a digest. Pass it back with `--digest` to answer only the
+request you read: if another has taken its ID since, omni refuses rather than answer
+that one. Either way, omni says which request it is answering before it does.
+
 ### Tainted sessions
 
 Once a session has taken in something it can't vouch for (see
@@ -656,20 +660,30 @@ only in the memory of the client that asked for it.
 
 On a Mac you can also say yes in the omni app. The app doesn't give the yes itself: it
 asks the daemon, and the daemon asks you, in a system dialog of its own. The dialog
-shows what the daemon has, as `omni approve` shows it, not what the app says: the
-session's name, the request in omni's words, the whole command with each of its
-arguments, a step's site, where it sends and its whole address, a document's whole
-change, and any answer to a question that would go with the yes. It also names the
-program that asked, by the name that program gives itself. It doesn't show text a step
-would type, which omni keeps out of view, and says so.
+shows what the daemon has, as `omni approve` shows it, not what the app says. First
+what a yes allows: the whole call with every one of its arguments (for a Claude Code
+session, all of what the agent gave the tool, a file's content included), a step's
+site, where it sends and its whole address, a document's whole change, and any answer
+to a question that would go with the yes. Then the session's name and what the agent
+says about the request, quoted under omni's labels. Every value the agent or a page
+wrote is quoted, and a character in it that wouldn't show, such as a zero-width space
+or a blank letter, is shown as a code like `\u{3164}`, not left out.
 
-Nothing is left out of a dialog. A request too long to show whole, or one that doesn't
-say what it would do (a Claude Code tool other than Bash, or a Codex file change), isn't
-asked about there: the app tells you to answer it with `omni approve` in a terminal.
+The dialog can't tell which program asked for it, and says so: say yes only if you
+just chose Allow yourself.
+
+A step that types text you can't see, such as a password from a page, is the one
+thing a dialog doesn't show: omni keeps typed text out of view, in a terminal too. The
+dialog says so, and a yes to that step lets it type text you haven't seen.
+
+Nothing else is left out of a dialog. A request too long to show whole, one that says
+itself part of it isn't shown (a document change cut short, an address omni can't
+read), or one that doesn't say what it would do (a Codex file change) isn't asked about
+there: the app tells you to answer it with `omni approve` in a terminal.
 
 "Don't Allow" is the default, so Return and Escape both say no, and so does leaving it
-for two minutes. An Allow in the first second after the dialog opens counts as no, as
-it was likely a click meant for something else. Only your answer in that dialog counts,
+for two minutes. An Allow in the first second the dialog is up counts as no, as it was
+likely a click meant for something else. Only your answer in that dialog counts,
 and it goes to the daemon alone. The yes goes in only for the exact request the dialog
 showed: if a request with the same ID has come since, it is refused.
 
@@ -677,9 +691,11 @@ Anything can ask the daemon to ask you, but nothing gets a yes by asking. To kee
 dialog from being used to pester you, a process a session started, or one on a terminal
 a session is using, can't ask; only one dialog shows at a time, with a few seconds between
 any two; after you say no, omni won't ask about that session's requests for half a
-minute, then twice as long after each further no, up to a quarter of an hour; and after
-three nos in ten minutes it asks nothing for two minutes. A dialog that couldn't be
-shown, or was closed, counts as a no. The phone, scripts on
+minute, then twice as long after each further no, up to a quarter of an hour, until you
+say yes; and after three nos in ten minutes it asks nothing for two minutes, and twice
+as long each time that happens again, up to half an hour. A dialog that couldn't be
+shown, or was closed, counts as a no, and so does an Allow in the dialog's first second,
+which the app tells you about. The phone, scripts on
 other devices and named clients can't ask. Any of them can say no, which needs nothing.
 
 There is no such dialog on Linux yet, so there a yes that needs you comes from a

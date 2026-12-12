@@ -95,9 +95,8 @@ A yes in a session that has read untrusted content, such as an email or a web pa
 to come from you and not from the session. Press Allow in the app, and omni shows you a
 system dialog with exactly what you're agreeing to: the session, the command or the site
 and the whole address it goes to. Choose Allow there to say yes. "Don't Allow" is the
-dialog's default, and No in the app still takes one click. A request too long to show
-whole in a dialog, or one that doesn't say what it would do, is answered in Terminal
-instead. See
+dialog's default, and No in the app still takes one click. A request a dialog can't
+show all of is answered in Terminal instead. See
 [Tainted sessions](../../configuration/permissions/#tainted-sessions).
 
 Where omni can't show that dialog (on Linux, or when the app runs from source), the app
