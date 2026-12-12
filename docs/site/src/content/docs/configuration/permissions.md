@@ -654,20 +654,24 @@ anywhere else the daemon refuses, and says why. The token lasts ten minutes, wor
 only from the terminal it was given to, ends when the daemon restarts, and is kept
 only in the memory of the client that asked for it.
 
-The desktop app can say yes too. Its token goes only to the app's main process, which
-the kernel says:
+On a Mac you can also say yes in the omni app. The app doesn't give the yes itself: it
+asks the daemon, and the daemon asks you, in a system dialog of its own. The dialog
+shows what the daemon has, not what the app says: the session's name, the request in
+omni's words, the whole command, or a step's site, where it sends and the values it
+types, and any answer to a question that would go with the yes. "Don't Allow" is the
+default, so Return and Escape both say no, and so does leaving it for two minutes. Only
+your answer in that dialog counts, and it goes to the daemon alone. The yes goes in
+only for the exact request the dialog showed: if a request with the same ID has come
+since, it is refused.
 
-- is the one that connected,
-- was not started by a session or by the daemon, and is not on a terminal a session is
-  using,
-- is running a packaged omni app's main executable, and
-- was not started with a debugger, or with anything that loads other code into it.
+Anything can ask the daemon to ask you, but nothing gets a yes by asking. To keep the
+dialog from being used to pester you, a process a session started, or one on a terminal
+a session is using, can't ask; only one dialog shows at a time; and after you say no,
+omni won't ask about the same request again for half a minute. The phone, scripts on
+other devices and named clients can't ask. Any of them can say no, which needs nothing.
 
-That token works once, for two minutes, only on the connection it was given on, and
-lives only in the memory of the app's main process: the window never sees it. Before
-it asks for one, the app asks you, with Touch ID, or a system dialog where there is no
-Touch ID. Scripts and the phone can't say yes to a tainted session's approvals. They can
-say no, which needs no token.
+There is no such dialog on Linux yet, so there a yes that needs you comes from a
+terminal. The dialog doesn't use Touch ID yet.
 
 This makes it harder for a session to approve itself. It doesn't make that impossible.
 `omni` runs as you, and so does an agent, so a process that isn't in a sandbox can
@@ -679,9 +683,11 @@ still:
   omni's sandbox, which keeps them from the daemon's socket. A Claude Code or Codex
   session's commands run in the agent's own sandbox, if it has one, and that is all
   that stands between them and a yes
-- leave its session's process tree and start a copy of the app, or something made to
-  look like it, and ask from there: the app isn't signed yet, so the system doesn't stop
-  code being loaded into a copy
+- press the dialog's Allow button, if you have given it Accessibility permission in
+  System Settings, as that lets a program click in any window. That is the same as such a
+  program typing into your terminal, so be careful which programs you give it to
+- put up a dialog of its own that looks like omni's, to get you used to saying yes. Only
+  say yes to a request you expected, from a session you know
 - read another process's memory, where the system allows that
 - change `~/.omni` directly, the policy file and session logs included
 - put something on your `PATH` or in your shell's startup files, and wait for you

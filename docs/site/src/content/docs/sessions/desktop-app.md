@@ -92,14 +92,15 @@ separate index, and nothing is sent anywhere. Sessions removed by
 ## Saying yes after a session read something from outside
 
 A yes in a session that has read untrusted content, such as an email or a web page, has
-to come from you and not from the session. The app can give it: press Allow, and the app
-asks for your Touch ID (or, on a Mac without it, asks you to confirm in a system dialog)
-before it says yes. No still takes one click. See
+to come from you and not from the session. Press Allow in the app, and omni shows you a
+system dialog with exactly what you're agreeing to: the session, the command or the site
+and what it sends. Choose Allow there to say yes. "Don't Allow" is the dialog's default,
+and No in the app still takes one click. See
 [Tainted sessions](../../configuration/permissions/#tainted-sessions).
 
-Where the app can't (run from source, or with a daemon that predates this), it shows a
-command for Terminal instead, naming the app's own copy of omni, so it works without
-omni on your `PATH`.
+Where omni can't show that dialog (on Linux, or when the app runs from source), the app
+shows a command for Terminal instead, naming the app's own copy of omni, so it works
+without omni on your `PATH`.
 
 Claude Code and Codex sessions you start with `omni claude` or `omni codex` show in the
 app too, and keep their own interface in your terminal.
