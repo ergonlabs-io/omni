@@ -192,7 +192,8 @@ func TestAClientStartsAWrappedSession(t *testing.T) {
 				}
 				return len(pending.Approvals) == 1
 			})
-			if cmd := pending.Approvals[0].Request.Subject.Command; cmd != "ls" {
+			// Claude Code's request carries all of the call's input; Codex's, its command.
+			if cmd := pending.Approvals[0].Request.Subject.Command; cmd != map[string]string{"claude": `{"command":"ls"}`, "codex": "ls"}[agent] {
 				t.Fatalf("command %q", cmd)
 			}
 			if err := c.Call(ctx, "approval.decide", api.DecideParams{ApprovalID: pending.Approvals[0].Request.ApprovalID, ClientMsgID: "d1", Decision: event.AllowOnce}, nil); err != nil {
