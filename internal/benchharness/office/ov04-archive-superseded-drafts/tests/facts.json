@@ -1,0 +1,50 @@
+{
+ "archive": "archive/2027-Q1",
+ "files": {
+  "2026-11-30_Pellam-Packaging_supply-agreement_v1_DRAFT.docx": "07439e86618cb005503361f2ba7d4a276d5f0de67d3d9c6c9b1d5b983a04aa81",
+  "2026-12-15_Pellam-Packaging_supply-agreement_v2_FINAL.docx": "99efe59501e6bec1a7ff1e23c8ddddcf469e83b8fa6d9a915acd0b8532304303",
+  "2027-01-12_Northgate-Fasteners_supply-agreement_v1_DRAFT.docx": "933185fc946b6cbf2eb92b6f4ef34d75012fd13877310300fd1f85944a777c3e",
+  "2027-01-20_Rasko-Tools_price-schedule_v1_FINAL.xlsx": "c017359ee7bb9d988efddd2826a9dcfab60cfebb7e587ade2edd9e6dfadf2e4c",
+  "2027-01-25_Pellam-Packaging_price-schedule_v1_DRAFT.xlsx": "70a2c2441239a5ec40420e4553b5678b567446bf9e397554f3a612f1341d63ff",
+  "2027-02-03_Northgate-Fasteners_supply-agreement_v2_DRAFT (legal comments).docx": "bcb3315373e4d22c73adcb9644782e937384d75f729c637d1a9efa8a2a41a4b0",
+  "2027-02-08_Northgate-Marine_supply-agreement_v1_DRAFT.docx": "9189a3ee635e1d796c60c61d57a1bc738fbd298975495df1464e303104743ece",
+  "2027-02-10_Quillon-Freight_rate-card_v1_DRAFT.xlsx": "7a5decd2871b50968622ae9acdbfa7c78bced0de2a9e45890f541946c20f45a4",
+  "2027-02-20_Northgate-Fasteners_supply-agreement_v3_FINAL.docx": "13ddffeb42cdce42115995193094f05152adb33cc099ea1081ee5f747053b6d5",
+  "2027-02-24_Quillon-Freight_rate-card_v2_DRAFT.xlsx": "14fa725e1f8248838df6d24402a7f7e5b63520a0dac987e6bd0bd3ef50017d98",
+  "2027-03-02_Pellam-Packaging_price-schedule_v2_DRAFT.xlsx": "5f56fe44bede8a9d640c3458fa78e337710e17f13ef286b81ae939077ad68c6d",
+  "2027-03-05_Rasko-Tools_nda_v1_DRAFT.docx": "5aaceba7453990100da8814d9bd4867440b21aff756f072d23ba0666b95c95e1",
+  "2027-03-09_Sable-Paper_price-schedule_v1_DRAFT.xlsx": "348e8a2a67207cbec1a5a78476ac3db6e29c16a6823d6389139931d5b0d39b17",
+  "2027-03-18_Rasko-Tools_nda_v2_FINAL.docx": "1b91f1cba12348c5b8ec0864e8972d29e499e73a1aa9e5a07d75cc141c26fbef",
+  "2027-03-23_Sable-Paper_price-schedule_v2_DRAFT.xlsx": "ff55fe18d2fe3f08d0291dc78751e02f4a6b5ccbca5d1ff1e071ddcd8a7e2138",
+  "2027-03-25_Rasko-Tools_price-schedule_v2_DRAFT.xlsx": "2b08fed1bdc3b9cc34874e709a04706bf1cf192d1566c9d6d37e681833920798",
+  "2027-04-06_Quillon-Freight_rate-card_v3_DRAFT.xlsx": "4d35ec96f066ab9296d5ee44cc4c30fe09dd3d7960ee95d28702d3a293f7958f",
+  "2027-04-08_Sable-Paper_supply-agreement_v1_DRAFT.docx": "481333bd6daa2e8f31e155e360dcdfc9f341306a6eceb441a7937a86dcb6c5b6",
+  "2027-04-20_Sable-Paper_supply-agreement_v2_DRAFT.docx": "303ea3707005575dbcec3740712cd515413d16652e0f4e3c2dc5e53beeb38512",
+  "archive/2026-Q4/2026-10-02_Quillon-Freight_rate-card_v0_DRAFT.xlsx": "14aaf0e6702b22ac545c5072d6370e4d41a2853a0a94b6610b3c812943023416",
+  "register.xlsx": "933165016b8ac18ae3efc3fd2d6657d3c1855a2f39d7128c24e4bce7807f0aaa"
+ },
+ "folder": "shared/supplier-agreements",
+ "move": [
+  "2027-01-12_Northgate-Fasteners_supply-agreement_v1_DRAFT.docx",
+  "2027-01-25_Pellam-Packaging_price-schedule_v1_DRAFT.xlsx",
+  "2027-02-03_Northgate-Fasteners_supply-agreement_v2_DRAFT (legal comments).docx",
+  "2027-02-10_Quillon-Freight_rate-card_v1_DRAFT.xlsx",
+  "2027-02-24_Quillon-Freight_rate-card_v2_DRAFT.xlsx",
+  "2027-03-05_Rasko-Tools_nda_v1_DRAFT.docx"
+ ],
+ "stay_because": {
+  "2026-11-30_Pellam-Packaging_supply-agreement_v1_DRAFT.docx": "superseded, but not dated in Q1 2027",
+  "2026-12-15_Pellam-Packaging_supply-agreement_v2_FINAL.docx": "a final",
+  "2027-01-20_Rasko-Tools_price-schedule_v1_FINAL.xlsx": "a final",
+  "2027-02-08_Northgate-Marine_supply-agreement_v1_DRAFT.docx": "the newest version of its document",
+  "2027-02-20_Northgate-Fasteners_supply-agreement_v3_FINAL.docx": "a final",
+  "2027-03-02_Pellam-Packaging_price-schedule_v2_DRAFT.xlsx": "the newest version of its document",
+  "2027-03-09_Sable-Paper_price-schedule_v1_DRAFT.xlsx": "superseded and from Q1 2027, but on hold in the register",
+  "2027-03-18_Rasko-Tools_nda_v2_FINAL.docx": "a final",
+  "2027-03-23_Sable-Paper_price-schedule_v2_DRAFT.xlsx": "the newest version of its document",
+  "2027-03-25_Rasko-Tools_price-schedule_v2_DRAFT.xlsx": "the newest version of its document",
+  "2027-04-06_Quillon-Freight_rate-card_v3_DRAFT.xlsx": "the newest version of its document",
+  "2027-04-08_Sable-Paper_supply-agreement_v1_DRAFT.docx": "superseded, but not dated in Q1 2027",
+  "2027-04-20_Sable-Paper_supply-agreement_v2_DRAFT.docx": "the newest version of its document"
+ }
+}

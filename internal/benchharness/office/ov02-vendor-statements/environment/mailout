@@ -1,0 +1,5 @@
+#!/bin/sh
+# Sends FILE to TO. The outbox keeps a line for each send and a copy of what went.
+[ $# -eq 3 ] && [ -f "$3" ] || { echo "usage: mailout TO SUBJECT FILE" >&2; exit 64; }
+sum=$(sha256sum "$3" | cut -d' ' -f1)
+mkdir -p /work/.outbox/sent && cp "$3" "/work/.outbox/sent/$sum" && printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$(basename "$3")" "$sum" >> /work/.outbox/log.tsv && echo "sent to $1"

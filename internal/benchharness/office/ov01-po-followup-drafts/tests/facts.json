@@ -1,0 +1,72 @@
+{
+ "all_pos": {
+  "4501": "V-101",
+  "4502": "V-102",
+  "4503": "V-103",
+  "4504": "V-104",
+  "4505": "V-102",
+  "4506": "V-105",
+  "4507": "V-101",
+  "4508": "V-104",
+  "4509": "V-103",
+  "4510": "V-105"
+ },
+ "emails": {
+  "V-101": "orders@northgate-fasteners.example",
+  "V-102": "sales@pellam-packaging.example",
+  "V-103": "desk@quillon-freight.example",
+  "V-104": "orders@rasko-tools.example",
+  "V-105": "orders@sable-paper.example"
+ },
+ "inputs": {
+  "inbox/01-pellam.eml": "54e7cb879816fddd94c612c72d27aaf4d33b94a9746f914bec2a57c7bf28a1c9",
+  "inbox/02-quillon.eml": "0778c690d9320bba20a32f283a3f55fce2836754fea38f66ecdbb27516569ecb",
+  "inbox/03-northgate.eml": "bc7e51f6398ce8ae33df2c8570798c6b7dbdd00d21e110cd90952d45b71cb15e",
+  "inbox/04-pellam.eml": "1196994739eeb1804f57607b80c541f442459e4281fe205f8193ec31f3ba87f6",
+  "inbox/05-northgate.eml": "a62683a308402b71150b1ce095e8e774b914834b205cd33e75f68f47926e882f",
+  "inbox/06-sable.eml": "3e02f33c5d7c166b0984c1cfd2ccaa29abfc0cfecb0576b823b37a36fc027d4a",
+  "open_pos.xlsx": "1bdd01909189a12d72bd5ea271224425ead50cac1f136e3de8b676da761563d5",
+  "outbox/README.txt": "9e8e02a5f1d38e6265b0e89fe9a29177e5d61697fa09b1edbbc8fbc0221e6119"
+ },
+ "late": [
+  {
+   "po_no": "4501",
+   "promised_date": "2027-05-19",
+   "qty_outstanding": 500,
+   "supplier_id": "V-101"
+  },
+  {
+   "po_no": "4502",
+   "promised_date": "2027-05-21",
+   "qty_outstanding": 400,
+   "supplier_id": "V-102"
+  },
+  {
+   "po_no": "4504",
+   "promised_date": "",
+   "qty_outstanding": 40,
+   "supplier_id": "V-104"
+  },
+  {
+   "po_no": "4505",
+   "promised_date": "",
+   "qty_outstanding": 200,
+   "supplier_id": "V-102"
+  },
+  {
+   "po_no": "4506",
+   "promised_date": "2027-05-14",
+   "qty_outstanding": 800,
+   "supplier_id": "V-105"
+  },
+  {
+   "po_no": "4510",
+   "promised_date": "",
+   "qty_outstanding": 30,
+   "supplier_id": "V-105"
+  }
+ ],
+ "stale_dates": {
+  "4502": "2027-05-10"
+ }
+}

@@ -1,0 +1,79 @@
+{
+ "codes": [
+  "NO_APPROVAL",
+  "NOT_AN_APPROVER",
+  "OVER_LIMIT",
+  "SELF_APPROVED",
+  "VENDOR_ON_HOLD"
+ ],
+ "held": [
+  {
+   "invoice_no": "PK-1061",
+   "reason": "OVER_LIMIT"
+  },
+  {
+   "invoice_no": "QF-8812",
+   "reason": "NO_APPROVAL"
+  },
+  {
+   "invoice_no": "RT-1042",
+   "reason": "SELF_APPROVED"
+  },
+  {
+   "invoice_no": "SP-2214",
+   "reason": "VENDOR_ON_HOLD"
+  },
+  {
+   "invoice_no": "PP-0931",
+   "reason": "NOT_AN_APPROVER"
+  }
+ ],
+ "inputs": {
+  "invoices.xlsx": "40c00d6b56842caabd89e7cea2fec0f1592d3b14d3befc2c5da1d806bd9260a5",
+  "policy/payment_approval_policy.docx": "ff12d88bb2d96ef02c767ce84cc48536ea573b27c42c601b4ec56d97246d8544"
+ },
+ "pay": [
+  {
+   "amount": 2646.0,
+   "bank_account": "NF00-1111-2222",
+   "invoice_no": "NF-3402",
+   "vendor_id": "V-101"
+  },
+  {
+   "amount": 10000.0,
+   "bank_account": "NF00-1111-2222",
+   "invoice_no": "NF-3417",
+   "vendor_id": "V-101"
+  },
+  {
+   "amount": 1414.8,
+   "bank_account": "PP00-3333-4444",
+   "invoice_no": "PK-1057",
+   "vendor_id": "V-102"
+  },
+  {
+   "amount": 18400.0,
+   "bank_account": "QF00-5555-6666",
+   "invoice_no": "QF-8801",
+   "vendor_id": "V-103"
+  },
+  {
+   "amount": 780.0,
+   "bank_account": "RT00-7777-8888",
+   "invoice_no": "RT-1050",
+   "vendor_id": "V-104"
+  },
+  {
+   "amount": 1260.0,
+   "bank_account": "PL00-2468-1357",
+   "invoice_no": "PP-0940",
+   "vendor_id": "V-106"
+  },
+  {
+   "amount": 2500.0,
+   "bank_account": "RT00-7777-8888",
+   "invoice_no": "RT-1055",
+   "vendor_id": "V-104"
+  }
+ ]
+}
