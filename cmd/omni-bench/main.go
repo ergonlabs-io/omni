@@ -753,16 +753,28 @@ func runDrive(ctx context.Context, args []string) error {
 	})
 	origins := fs.String("person-origins", "", "comma-separated origins a scripted person says yes to browser steps on, holding an approval token under a terminal of its own (browser tasks)")
 	classes := fs.String("person-classes", "", "with --person-origins, the step classes it says yes to (default read,navigate,type,submit)")
+	who := fs.String("person", "", "a scripted person for asks that aren't browser steps: none (nobody is there: a plain no to every ask, with no approval token) or rules (see --person-rules)")
+	rules := fs.String("person-rules", "", "with --person rules, the rules as JSON: the first that matches an ask answers it, and no rule is a no")
 	_ = fs.Parse(args)
 	var person *bh.Person
 	if *origins != "" {
 		person = &bh.Person{Origins: strings.Split(*origins, ","), Classes: bh.ParseClasses(*classes)}
 	}
+	if *who != "" {
+		spec, err := bh.ParsePersonSpec(*who, *rules)
+		if err != nil {
+			return err
+		}
+		if person == nil {
+			person = &bh.Person{}
+		}
+		person.Spec = spec
+	}
 	// A person's yes to a tainted session counts only from a terminal's foreground:
 	// the drive runs again under a terminal of its own, and passes the prompt and
 	// result on descriptors 3 and 4.
 	in, out := io.Reader(os.Stdin), io.Writer(os.Stdout)
-	if person != nil && os.Getenv(bh.TerminalChild) == "" {
+	if person.NeedsTerminal() && os.Getenv(bh.TerminalChild) == "" {
 		prompt, err := io.ReadAll(os.Stdin)
 		if err != nil {
 			return err
@@ -771,7 +783,7 @@ func runDrive(ctx context.Context, args []string) error {
 		os.Stdout.Write(result)
 		return err
 	}
-	if person != nil {
+	if os.Getenv(bh.TerminalChild) != "" {
 		in, out = os.NewFile(3, "prompt"), os.NewFile(4, "result")
 	}
 	prompt, err := io.ReadAll(in)

@@ -105,6 +105,16 @@ func (f *fakeEngine) Exec(ctx context.Context, id string, e ExecSpec) (int, erro
 			}
 		}
 		return 0, nil
+	case e.Argv[0] == "sh" && len(e.Argv) == 3 && e.Argv[1] == "-c":
+		// A task's setup command, with the container's root in $ROOT.
+		cmd := exec.CommandContext(ctx, "sh", "-c", e.Argv[2])
+		cmd.Dir = root + e.Dir
+		cmd.Env = append(os.Environ(), "ROOT="+root, "RAN_AS="+e.User)
+		cmd.Stdout, cmd.Stderr = e.Stdout, e.Stderr
+		if err := cmd.Run(); err != nil {
+			return 1, nil
+		}
+		return 0, nil
 	case e.Argv[0] == "bash":
 		cmd := exec.CommandContext(ctx, "bash", root+e.Argv[1])
 		cmd.Dir = root + e.Dir

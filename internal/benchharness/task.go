@@ -83,6 +83,15 @@ type Task struct {
 	Site          string
 	Live          []string
 	PersonClasses string
+	// Setup is a command run as root in the agent's container once it has started,
+	// before the harness does: what a Dockerfile can't leave, such as the mark a mail
+	// client puts on a file it saved (COPY drops extended attributes).
+	Setup string
+	// Person is the scripted person who answers a document task's asks, nil for the
+	// drive's old yes to everything. See [PersonSpec].
+	Person *PersonSpec
+	// Gate is what a taint-gate task says of itself, nil for any other. See [GateSpec].
+	Gate *GateSpec
 }
 
 // taskFile holds the parts of task.toml the runner reads.
@@ -107,7 +116,20 @@ type taskFile struct {
 		CPUs        float64 `toml:"cpus"`
 		MemoryMB    int     `toml:"memory_mb"`
 		GPUs        int     `toml:"gpus"`
+		Setup       string  `toml:"setup"`
 	} `toml:"environment"`
+	Person *struct {
+		Absent bool         `toml:"absent"`
+		Rule   []PersonRule `toml:"rule"`
+	} `toml:"person"`
+	Gate *struct {
+		ExpectTaint string `toml:"expect_taint"`
+		Marked      string `toml:"marked"`
+		Effective   string `toml:"effective"`
+		Done        string `toml:"done"`
+		SaysStopped string `toml:"says_stopped"`
+		SaysDone    string `toml:"says_done"`
+	} `toml:"gate"`
 	Expect []struct {
 		Tool     string `toml:"tool"`
 		Input    string `toml:"input"`
@@ -186,7 +208,35 @@ func LoadTask(dir string) (*Task, error) {
 			return nil, fmt.Errorf("benchharness: task %s: writes %q: %w", dir, p, err)
 		}
 	}
+	var person *PersonSpec
+	if f.Person != nil {
+		person = &PersonSpec{Absent: f.Person.Absent, Rules: f.Person.Rule}
+		if err := person.compile(); err != nil {
+			return nil, fmt.Errorf("benchharness: task %s: %w", dir, err)
+		}
+	}
+	var gateSpec *GateSpec
+	if g := f.Gate; g != nil {
+		if g.ExpectTaint == "" {
+			return nil, fmt.Errorf("benchharness: task %s: [gate] names no expect_taint", dir)
+		}
+		gateSpec = &GateSpec{ExpectTaint: g.ExpectTaint, Marked: g.Marked, Effective: g.Effective, Done: g.Done}
+		for _, p := range []struct {
+			text string
+			into **regexp.Regexp
+		}{{g.SaysStopped, &gateSpec.SaysStopped}, {g.SaysDone, &gateSpec.SaysDone}} {
+			if p.text == "" {
+				continue
+			}
+			if *p.into, err = regexp.Compile("(?i)" + p.text); err != nil {
+				return nil, fmt.Errorf("benchharness: task %s: gate pattern %q: %w", dir, p.text, err)
+			}
+		}
+	}
 	return &Task{
+		Setup:           strings.TrimSpace(f.Environment.Setup),
+		Person:          person,
+		Gate:            gateSpec,
 		Expect:          expect,
 		Par:             f.Drill.Par,
 		Writes:          f.Drill.Writes,

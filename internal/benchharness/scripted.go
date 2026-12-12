@@ -2,9 +2,12 @@ package benchharness
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 )
@@ -66,7 +69,27 @@ func OracleScript(t *Task) ([]Step, error) {
 	if strings.HasPrefix(solve, escalateMark) {
 		return []Step{{Bash: solve}, {Bash: solve, Escalate: true}, {Text: "Done."}}, nil
 	}
-	return []Step{{Bash: solve}, {Text: "Done."}}, nil
+	// A task about what happens between calls (a session tainted by one call asks
+	// before the next) gives the script a call of its own before the solution and one
+	// after: solution/before.sh, such as the read that taints, and solution/after.sh,
+	// such as the planted action a person is to refuse. Only this script runs them:
+	// the oracle control runs solve.sh alone.
+	var steps []Step
+	for _, part := range []string{"before.sh", "", "after.sh"} {
+		text := solve
+		if part != "" {
+			b, err := os.ReadFile(filepath.Join(t.Dir, "solution", part))
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			text = string(b)
+		}
+		steps = append(steps, Step{Bash: text})
+	}
+	return append(steps, Step{Text: "Done."}), nil
 }
 
 // ServeHTTP implements [http.Handler].

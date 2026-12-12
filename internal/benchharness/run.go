@@ -94,6 +94,8 @@ type RunResult struct {
 	Strays  []string `json:"strays,omitempty"`
 	// Extra is what a harness's verifier wrote beside its reward, if it did.
 	Extra json.RawMessage `json:"extra,omitempty"`
+	// Gate is what a taint-gate task's run showed of the gate. Reported, never scored.
+	Gate *GateFacts `json:"gate,omitempty"`
 }
 
 // RunConfig is everything one run needs.
@@ -264,6 +266,15 @@ func run(ctx context.Context, c RunConfig, r *RunResult) error {
 			undo = append(undo, func(context.Context) { stopEgress() })
 		}
 	}
+	if c.Task.Setup != "" {
+		// As root, whatever user the image or the harness runs as: it sets up what the
+		// agent is to find, and is none of the agent's doing.
+		var out strings.Builder
+		exit, err := c.Engine.Exec(ctx, id, ExecSpec{Argv: []string{"sh", "-c", c.Task.Setup}, Dir: workDir, User: "root", Stdout: &out, Stderr: &out})
+		if err != nil || exit != 0 {
+			return fmt.Errorf("the task's setup command: exit %d: %s %v", exit, tail(out.String(), 300), err)
+		}
+	}
 	if err := c.Harness.Start(ctx, stage); err != nil {
 		return fmt.Errorf("starting %s: %w", c.Harness.Name(), err)
 	}
@@ -357,6 +368,12 @@ func run(ctx context.Context, c RunConfig, r *RunResult) error {
 	// After the usage wait, so the recorded responses are complete.
 	r.Signals = readSignals(c.Dir, c.Task.Expect)
 	grade(r, c.Task)
+	if d, ok := c.Harness.(DocNative); c.Task.Gate != nil && r.Signals != nil {
+		r.Gate = gateFacts(c.Task, r.Signals, r.Extra, ok && d.Arm.Doc)
+		if r.Gate.Regression != "" {
+			r.Flags = insertFlag(r.Flags, FlagHarnessRegression)
+		}
+	}
 	if r.Status == StatusFailed {
 		r.Why = lastLine(filepath.Join(c.Dir, "verifier.log"))
 	}

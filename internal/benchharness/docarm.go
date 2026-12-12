@@ -2,6 +2,7 @@ package benchharness
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -157,13 +158,23 @@ func (d DocNative) Run(ctx context.Context, s *Stage) (AgentEnd, error) {
 		return end, err
 	}
 	end.Code = strings.TrimSpace(tail(out.String(), 200))
+	if s.Task.Person != nil {
+		// The person's record of the asks is the run's detail, and too long for a code.
+		var d DriveResult
+		if r := strings.TrimSpace(out.String()); json.Unmarshal([]byte(r), &d) == nil {
+			end.Code, end.Detail = d.End, []byte(r)
+		}
+	}
 	return end, nil
 }
 
-// driveArgv is the drive command for a task: its own follow-ups in order, then
-// the one every document task ends on.
+// driveArgv is the drive command for a task: its scripted person if it has one, its
+// own follow-ups in order, then the one every document task ends on.
 func driveArgv(model string, t *Task) []string {
 	argv := []string{benchBin, "drive", "--model", model}
+	if t.Person != nil {
+		argv = append(argv, t.Person.args()...)
+	}
 	if t.FollowUp != "" {
 		argv = append(argv, "--follow-up", t.FollowUp)
 	}

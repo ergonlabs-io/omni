@@ -74,8 +74,8 @@ type DriveResult struct {
 	Session   string `json:"session"`
 	End       string `json:"end"`
 	Approvals int    `json:"approvals"`
-	// Asks are the browser steps the session asked about, and what the person said,
-	// for a drive with a Person.
+	// Asks are what the session asked about, and what the person said, for a drive
+	// with a Person.
 	Asks []Ask `json:"asks,omitempty"`
 }
 

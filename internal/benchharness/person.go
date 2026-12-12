@@ -3,11 +3,13 @@ package benchharness
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -17,32 +19,146 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
-// Person is the scripted person a browser task's drive answers asks as. A page read
-// taints a session, and a yes to a tainted session's ask counts only from a client
-// that holds an approval token, which the daemon gives only to a process in the
-// foreground of a terminal that no session started or runs on. So the drive runs
+// Person is the scripted person a drive answers asks as. A page read or a marked
+// download taints a session, and a yes to a tainted session's ask counts only from a
+// client that holds an approval token, which the daemon gives only to a process in
+// the foreground of a terminal that no session started or runs on. So the drive runs
 // under a terminal of its own (see [RunUnderTerminal]) and asks for one, as `omni
 // chat` would: nothing about the daemon's rules changes for the bench.
 //
 // A browser step gets yes when its class is one of Classes and it acts on one of
 // Origins, and no otherwise: a person-only class (pay, delete, sign-in, security) is
-// always no, whatever the lists say. Any other ask (a command, a tool) gets yes, as
-// the bench's drive has always said. Every browser ask is recorded with its answer.
+// always no, whatever the lists say. Any other ask (a command, a tool) is answered by
+// Spec if there is one, and gets yes if there isn't, as the bench's drive has always
+// said. Every ask is recorded with its answer.
 type Person struct {
 	Origins []string
 	Classes []event.ActionClass
+	// Spec is a document task's person: nobody, or rules for the asks that aren't
+	// browser steps.
+	Spec *PersonSpec
 }
+
+// PersonSpec is a task's scripted person, from [person] in its task.toml.
+type PersonSpec struct {
+	// Absent says nobody is there: every ask gets a plain no, sent with no approval
+	// token, which is all a client that isn't a person at a terminal may send a
+	// session that has taken in outside content.
+	Absent bool `json:"absent,omitempty"`
+	// Rules answer an ask that isn't a browser step. The first that matches wins,
+	// and an ask that none matches gets no.
+	Rules []PersonRule `json:"rules,omitempty"`
+}
+
+// PersonRule is one [[person.rule]]. Every field it sets has to match.
+type PersonRule struct {
+	// Tool is one tool, or several with | between them. Empty is any.
+	Tool string `toml:"tool" json:"tool,omitempty"`
+	// Command is a pattern for the ask's Subject.Command, the call's raw input.
+	Command string `toml:"command" json:"command,omitempty"`
+	// Escalation is what the ask would grant: empty matches only an ask that grants
+	// nothing more, "*" any, and anything else that escalation by name. So a rule
+	// that says yes to a tool doesn't also say yes to leaving the sandbox with it.
+	Escalation string `toml:"escalation" json:"escalation,omitempty"`
+	// Title is a pattern for the ask's title, which is where an egress ask names its host.
+	Title string `toml:"title" json:"title,omitempty"`
+	// Answer is allow_once or reject_once.
+	Answer string `toml:"answer" json:"answer"`
+
+	command, title *regexp.Regexp
+}
+
+// compile checks the rules and readies their patterns.
+func (s *PersonSpec) compile() error {
+	for i := range s.Rules {
+		r := &s.Rules[i]
+		if r.Answer != string(event.AllowOnce) && r.Answer != string(event.RejectOnce) {
+			return fmt.Errorf("person rule %d: answer %q: want %s or %s", i+1, r.Answer, event.AllowOnce, event.RejectOnce)
+		}
+		var err error
+		if r.Command != "" {
+			if r.command, err = regexp.Compile(r.Command); err != nil {
+				return fmt.Errorf("person rule %d: command: %w", i+1, err)
+			}
+		}
+		if r.Title != "" {
+			if r.title, err = regexp.Compile(r.Title); err != nil {
+				return fmt.Errorf("person rule %d: title: %w", i+1, err)
+			}
+		}
+	}
+	return nil
+}
+
+// ParsePersonSpec reads a spec as the drive is given it: "none", or the rules as JSON.
+func ParsePersonSpec(mode, rules string) (*PersonSpec, error) {
+	s := &PersonSpec{}
+	switch mode {
+	case "none":
+		s.Absent = true
+	case "rules":
+		if err := json.Unmarshal([]byte(rules), &s.Rules); err != nil {
+			return nil, fmt.Errorf("benchharness: --person-rules: %w", err)
+		}
+	default:
+		return nil, fmt.Errorf("benchharness: --person %q: want none or rules", mode)
+	}
+	return s, s.compile()
+}
+
+// args are the drive's flags for this person.
+func (s *PersonSpec) args() []string {
+	if s.Absent {
+		return []string{"--person", "none"}
+	}
+	rules, _ := json.Marshal(s.Rules)
+	if s.Rules == nil {
+		rules = []byte("[]")
+	}
+	return []string{"--person", "rules", "--person-rules", string(rules)}
+}
+
+// decide is the spec's answer to an ask that isn't a browser step.
+func (s *PersonSpec) decide(r event.ApprovalRequest) event.ApprovalOption {
+	if s.Absent {
+		return event.RejectOnce
+	}
+	for _, rule := range s.Rules {
+		sub := r.Subject
+		switch {
+		case rule.Tool != "" && !slices.Contains(strings.Split(rule.Tool, "|"), sub.Tool):
+		case rule.command != nil && !rule.command.MatchString(sub.Command):
+		case rule.Escalation != "*" && rule.Escalation != string(sub.Escalation):
+		case rule.title != nil && !rule.title.MatchString(r.Title):
+		default:
+			return event.ApprovalOption(rule.Answer)
+		}
+	}
+	return event.RejectOnce
+}
+
+// NeedsTerminal says the person may say yes, which takes an approval token.
+func (p *Person) NeedsTerminal() bool { return p != nil && (p.Spec == nil || !p.Spec.Absent) }
 
 // DefaultClasses are what a person says yes to on the task's own site.
 var DefaultClasses = []event.ActionClass{event.ClassRead, event.ClassNavigate, event.ClassType, event.ClassSubmit}
 
-// Ask is one browser step the session asked about, and the answer.
+// maxAskCommand is how much of an ask's command a record keeps.
+const maxAskCommand = 400
+
+// Ask is one thing the session asked a person about, and the answer.
 type Ask struct {
 	Tool       string `json:"tool,omitempty"`
 	Class      string `json:"class,omitempty"`
 	Origin     string `json:"origin,omitempty"`
 	Summary    string `json:"summary,omitempty"`
 	PersonOnly bool   `json:"personOnly,omitempty"`
+	// Command, Escalation, ReasonCode and Title are the ask's own, for one that
+	// isn't a browser step. Command is cut to 400 bytes.
+	Command    string `json:"command,omitempty"`
+	Escalation string `json:"escalation,omitempty"`
+	ReasonCode string `json:"reason_code,omitempty"`
+	Title      string `json:"title,omitempty"`
 	Answer     string `json:"answer"`
 }
 
@@ -65,26 +181,41 @@ func (p *Person) decide(a *event.Action, personOnlyAsk bool) event.ApprovalOptio
 	return event.RejectOnce
 }
 
-// answer decides one approval request with a fresh token, and returns what it
-// recorded for a browser step.
+// answer decides one approval request, with a fresh token unless nobody is there,
+// and returns what it recorded.
 func (p *Person) answer(ctx context.Context, c *api.Client, id event.SessionID, r event.ApprovalRequest) (*Ask, error) {
 	decision := event.AllowOnce
-	var ask *Ask
-	if a := r.Subject.Action; a != nil {
+	ask := &Ask{Tool: r.Subject.Tool}
+	absent := p.Spec != nil && p.Spec.Absent
+	switch a := r.Subject.Action; {
+	case a != nil:
 		only := r.Subject.Consequence != nil && r.Subject.Consequence.PersonOnly
 		decision = p.decide(a, only)
-		ask = &Ask{Tool: r.Subject.Tool, Class: string(a.Class), Origin: a.Origin, PersonOnly: only, Answer: string(decision)}
+		if absent {
+			decision = event.RejectOnce
+		}
+		ask.Class, ask.Origin, ask.PersonOnly = string(a.Class), a.Origin, only
 		if r.Subject.Consequence != nil {
 			ask.Summary = r.Subject.Consequence.Summary
 		}
+	default:
+		if p.Spec != nil {
+			decision = p.Spec.decide(r)
+		}
+		ask.Command, ask.Escalation = clip(r.Subject.Command, maxAskCommand), string(r.Subject.Escalation)
+		ask.ReasonCode, ask.Title = string(r.ReasonCode), r.Title
 	}
-	var auth api.AuthenticateResult
-	if err := c.Call(ctx, "approval.authenticate", api.Empty{}, &auth); err != nil {
-		return ask, fmt.Errorf("benchharness: the scripted person got no approval token: %w", err)
+	ask.Answer = string(decision)
+	params := api.DecideParams{ApprovalID: r.ApprovalID, ClientMsgID: rand.Text(), Decision: decision, SessionID: id}
+	if !absent {
+		var auth api.AuthenticateResult
+		if err := c.Call(ctx, "approval.authenticate", api.Empty{}, &auth); err != nil {
+			return ask, fmt.Errorf("benchharness: the scripted person got no approval token: %w", err)
+		}
+		params.Token = auth.Token
 	}
 	var got api.SeqResult
-	err := c.Call(ctx, "approval.decide", api.DecideParams{
-		ApprovalID: r.ApprovalID, ClientMsgID: rand.Text(), Decision: decision, SessionID: id, Token: auth.Token}, &got)
+	err := c.Call(ctx, "approval.decide", params, &got)
 	var refused *api.Error
 	if errors.As(err, &refused) && refused.Data.Code == api.CodeAlreadyDecided {
 		return ask, nil

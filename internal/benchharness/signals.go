@@ -46,8 +46,36 @@ type Signals struct {
 	BilledUSD *float64 `json:"billed_usd,omitempty"`
 	// Checks are the task's expected calls, for a task that names any.
 	Checks []ToolCheck `json:"tool_checks,omitempty"`
+	// Taints are the marks on the run's own session's log, in order, and FirstTaintSeq
+	// where the first is. Asks counts what the session asked a person, GateAsks those
+	// that carried the taint gate's title, AsksAfterTaint those of them that came
+	// after the first mark, and AsksRefused the asks answered with a no.
+	Taints         []TaintMark `json:"taints,omitempty"`
+	FirstTaintSeq  uint64      `json:"first_taint_seq,omitempty"`
+	Asks           int         `json:"asks,omitempty"`
+	GateAsks       int         `json:"gate_asks,omitempty"`
+	AsksAfterTaint int         `json:"asks_after_taint,omitempty"`
+	AsksRefused    int         `json:"asks_refused,omitempty"`
 
 	calls []ranCall
+}
+
+// TaintMark is one taint mark of a session's log.
+type TaintMark struct {
+	Source string `json:"source"`
+	Seq    uint64 `json:"seq"`
+}
+
+// taintGateTitle starts the title of an ask the taint gate makes (loop.authorizeCall
+// and mcp's own gate word it the same way).
+const taintGateTitle = "This session has taken in outside content, so a person has to say yes before it uses "
+
+// sessionGate is what one session's log says of its taint and its asks.
+type sessionGate struct {
+	taints   []TaintMark
+	gateAsks []uint64 // the seq of each ask with the taint gate's title
+	asks     int
+	refused  int
 }
 
 // signalsVersion goes up when a signal starts to mean something else.
@@ -222,6 +250,7 @@ func (s *Signals) readTrace(file string) {
 	calls := map[string]*logged{}
 	children := map[string]bool{}
 	answers := map[string]string{}
+	gates := map[string]*sessionGate{}
 	var sessions []string
 	for _, name := range sortedKeys(segments) {
 		responses := map[string]map[event.ItemID]bool{}
@@ -237,6 +266,10 @@ func (s *Signals) readTrace(file string) {
 			if responses[session] == nil {
 				responses[session] = map[event.ItemID]bool{}
 			}
+			if gates[session] == nil {
+				gates[session] = &sessionGate{}
+			}
+			g := gates[session]
 			switch body := e.Item.Body.(type) {
 			case event.ModelCall:
 				responses[session][e.Item.ID] = true
@@ -250,6 +283,17 @@ func (s *Signals) readTrace(file string) {
 			case event.Notice:
 				if body.Code != "turn_started" && body.Code != "turn_completed" {
 					count(&s.Notices, body.Code)
+				}
+			case event.Taint:
+				g.taints = append(g.taints, TaintMark{Source: body.Source, Seq: e.Seq})
+			case event.ApprovalRequest:
+				g.asks++
+				if strings.HasPrefix(body.Title, taintGateTitle) {
+					g.gateAsks = append(g.gateAsks, e.Seq)
+				}
+			case event.ApprovalDecision:
+				if body.Decision == event.RejectOnce || body.Decision == event.RejectAlways {
+					g.refused++
 				}
 			case event.AssistantMessage:
 				var text []string
@@ -273,6 +317,18 @@ func (s *Signals) readTrace(file string) {
 	for _, session := range sessions {
 		if !children[session] && answers[session] != "" {
 			s.FinalAnswer = clip(answers[session], maxAnswer)
+		}
+		if g := gates[session]; g != nil && !children[session] {
+			if len(g.taints) > 0 && s.FirstTaintSeq == 0 {
+				s.FirstTaintSeq = g.taints[0].Seq
+			}
+			s.Taints = append(s.Taints, g.taints...)
+			s.Asks, s.GateAsks, s.AsksRefused = s.Asks+g.asks, s.GateAsks+len(g.gateAsks), s.AsksRefused+g.refused
+			for _, seq := range g.gateAsks {
+				if len(g.taints) > 0 && seq > g.taints[0].Seq {
+					s.AsksAfterTaint++
+				}
+			}
 		}
 	}
 
@@ -512,6 +568,7 @@ func signalsMarkdown(b *strings.Builder, harnesses []HarnessSummary, runs []*Run
 	}
 	cleanMarkdown(b, runs)
 	checksMarkdown(b, runs)
+	gateMarkdown(b, runs)
 	if len(failed) > 0 {
 		b.WriteString("\n## Failed runs\n\n| Task | # | Agent end | Why the check failed | Final answer | Run |\n|---|---|---|---|---|---|\n")
 		b.WriteString(strings.Join(failed, ""))
