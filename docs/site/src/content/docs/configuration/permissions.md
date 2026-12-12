@@ -14,8 +14,8 @@ related:
 One set of rules decides what a native session may do with its tools and who it
 may send messages to. Each rule ends in `allow`, `ask`, `person` or `deny`. An
 `ask` puts the question to every connected client, and the first answer counts. A
-`person` is an ask that only you can answer, from a terminal of your own, each
-time: see [Person-only](#person-only).
+`person` is an ask that only you can answer, in the omni app or a terminal of your
+own, each time: see [Person-only](#person-only).
 
 Rules only apply to native sessions. `omni claude` and `omni codex` keep their
 own permission systems, with omni's taint gate in front of them: see
@@ -104,8 +104,8 @@ error, as an allow that nothing counts could only ever ask: write `ask` instead.
 A Claude Code or Codex session sends through the bridge under the same rules. When
 a rule asks, omni asks you in its own approvals, not in
 the agent's conversation, and the agent's call waits for your answer. The agent runs
-as you, so only a yes from a terminal of your own counts, the way `omni approve` gives
-one. A program the agent runs is refused a yes from the agent's own terminal and
+as you, so only a yes from you counts: in the omni app, or from a terminal of your own
+the way `omni approve` gives one. A program the agent runs is refused a yes from the agent's own terminal and
 process tree, but not from a terminal it makes for itself: see
 [Answering](#answering). If the agent gives up on the call or its session ends first,
 the question is withdrawn and the message isn't sent.
@@ -173,7 +173,7 @@ grants nothing: the agent treats it as information and tells you about it.
 
 An `ask` or `review.request` from a paired device to an omni session with nothing
 running it waits on the session's log, as any message does. Beside it you get an
-approval to wake the session once to answer it. A yes needs a terminal of your own,
+approval to wake the session once to answer it. A yes needs you, in the app or a terminal,
 because the waiting question has tainted the session. A rule that names `wake` lets
 that device wake the session without you:
 
@@ -352,7 +352,7 @@ approval needed: Pay on https://shop.example (person_only)
   browser: in this project's browser, signed in to the sites you chose
   typed on this site before, which this may send: "Ada Lovelace"
   undo: This spends money and can't be undone.
-  only you can say yes to this, from a terminal of your own
+  only you can say yes to this, in the omni app or a terminal of your own
 ```
 
 A quoted value is the exact text the step uses, which the model may have written.

@@ -63,7 +63,8 @@ You need Chrome or Edge.
    A [native session](../native-sessions/) gets it without a flag, where its model is
    allowed to (see [Levels](#levels)).
 
-When a step needs you, answer from a terminal of your own:
+When a step needs you, answer in the omni app, which asks for your Touch ID first, or
+from a terminal of your own:
 
 ```sh
 omni approve
