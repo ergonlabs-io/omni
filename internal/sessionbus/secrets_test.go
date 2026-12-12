@@ -315,13 +315,17 @@ func TestARealBusWithNoSecretServiceIsNoKeyring(t *testing.T) {
 		cmd.Process.Kill()
 		cmd.Wait()
 	})
+	// The socket's file is there once it is bound, which is before anything can
+	// connect to it, so what is waited for is a connection.
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		if _, err := os.Stat(sock); err == nil {
+		c, err := net.Dial("unix", sock)
+		if err == nil {
+			c.Close()
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("dbus-daemon didn't listen")
+			t.Fatalf("dbus-daemon didn't listen: %v", err)
 		}
 		// sleep: polls until dbus-daemon listens; it has no ready signal
 		time.Sleep(20 * time.Millisecond)
