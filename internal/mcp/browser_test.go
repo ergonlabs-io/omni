@@ -393,7 +393,7 @@ func chromes(t *testing.T, profile string) map[string]string {
 func TestTheBrowserServerOffersSevenToolsAndNothingElse(t *testing.T) {
 	l := newLive(t, newMockSite(t), filepath.Join(shortDir(t), "profile"), false)
 	out := l.ok(`{"server":"omni.browser"}`)
-	for _, name := range []string{"browser_navigate", "browser_read", "browser_find", "browser_click", "browser_type", "browser_screenshot", "browser_request_takeover"} {
+	for _, name := range firstparty.BrowserTools {
 		if !strings.Contains(out, name) {
 			t.Errorf("no %s in %s", name, out)
 		}
@@ -401,7 +401,7 @@ func TestTheBrowserServerOffersSevenToolsAndNothingElse(t *testing.T) {
 	l.mu.Lock()
 	conn := l.servers.all[browserName].conn
 	l.mu.Unlock()
-	if n := len(conn.catalog.tools); n != 7 {
+	if n := len(conn.catalog.tools); n != len(firstparty.BrowserTools) {
 		t.Errorf("%d tools", n)
 	}
 	for _, hidden := range []string{planTool, resumeTool, "browser_evaluate", "browser_run_code_unsafe", "browser_file_upload"} {
@@ -1113,7 +1113,9 @@ func TestAHeadlessBrowserCantBeTakenOver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out := string(res.Output); !strings.Contains(out, "no window") {
+	// Only a person can show the browser in a window, and a browser with no sign-ins
+	// never gets one: the agent isn't told to show one.
+	if out := string(res.Output); !strings.Contains(out, "no window") || strings.Contains(strings.ToLower(out), "pop") {
 		t.Errorf("%s", out)
 	}
 	if l.gate.count() != before {

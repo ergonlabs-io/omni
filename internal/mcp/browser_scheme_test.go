@@ -15,7 +15,10 @@ func TestAStepOnAPageThatIsNotWebIsRefused(t *testing.T) {
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/blob")})
-	const want = "won't read or act on"
+	// The scheme check says which page it is on. A blob: address has no origin, so
+	// without that check plan's own "No page is open yet" would still stop a step, and
+	// this would pass for the wrong reason: the step must be refused by the scheme.
+	const want = "This tab is on a blob page, which omni won't read or act on"
 	var out string
 	// sleep: deadline-bounded poll; the tab's own navigation has no event to wait on
 	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {

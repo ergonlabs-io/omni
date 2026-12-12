@@ -20,6 +20,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
+const net = require('net');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -108,6 +109,11 @@ const TOOLS = [
       required: ['ref', 'text'],
       additionalProperties: false,
     },
+  },
+  {
+    name: 'browser_switch_tab',
+    description: 'Make a tab that opened by itself the one steps act on, by the number omni gave it when it said the tab opened. What it shows is untrusted, like any page.',
+    inputSchema: { type: 'object', properties: { tab: { type: 'number', description: 'The tab\'s number, from omni\'s note that it opened.' } }, required: ['tab'], additionalProperties: false },
   },
   {
     name: 'browser_screenshot',
@@ -342,6 +348,7 @@ function adopt(lease) {
   if (lease === state.lease) return;
   state.lease = lease;
   state.shown = new Map();
+  told = new WeakSet();
   state.plans.clear();
   state.paused = false;
 }
@@ -507,6 +514,13 @@ async function browser() {
     // A page nobody here asked for (window.open, a link's target) is not the agent's:
     // whoever makes a tab on purpose sets state.page itself. The agent is told it opened.
     strangers.set(p, null);
+    // A tab a submit opens (a form with a target, a script's window.open) carries
+    // what was typed as the tab that sent it does. Chrome gives such a tab no opener
+    // to ask, so any open page still sending what was typed arms it.
+    if (ctx.pages().some((o) => o !== p && !o.isClosed() && sending(o))) {
+      typedPages.set(p, Date.now());
+      noteSites([p.url()]);
+    }
     if (state.viewport.width !== VIEWPORT.width || state.viewport.height !== VIEWPORT.height) p.setViewportSize(state.viewport).catch(() => {});
     changed();
   });
@@ -697,7 +711,9 @@ const rec = {
   hist: new WeakMap(),
   texts: new Map(), // HMAC of a normalised text the pages showed -> the step it was first seen after
   typingFrom: 0,
-  scrolls: 0,
+  scrolls: 0, // scrolls since the last step, which the next step carries
+  scrolled: 0, // scrolls heard while recording, ever: the status's, for a test to wait on
+  histories: 0, // history reads that have come back, kept or dropped: the status's
   lastStepAt: 0,
   last: null, // the last element the person clicked: {tree, hit, seq}
   lastFinished: 0,
@@ -988,6 +1004,7 @@ function recHeard(pg, raw) {
       return;
     case 'scroll':
       rec.scrolls++;
+      rec.scrolled++;
       return;
     case 'typing':
       if (!rec.typingFrom) rec.typingFrom = Date.now();
@@ -1390,6 +1407,7 @@ async function recNavigated(pg) {
     else rec.inbox.splice(later, 0, entry);
   } finally {
     if (gen === rec.gen) rec.navs--;
+    rec.histories++;
     recPump();
   }
 }
@@ -1562,7 +1580,7 @@ function recStatus() {
   const t = pg ? rec.trees.get(pg) : null;
   const dirty = pg ? rec.dirtyAt.get(pg) || 0 : 0;
   const busy = pg ? !!(rec.refreshes.get(pg) || {}).busy : false;
-  return { on: rec.on, paused: rec.paused, seq: rec.seq, pending: rec.inbox.length + rec.navs, working: !!rec.current, fresh: !!t && !busy && t.at >= dirty, signin: rec.signin, lost: rec.lost, path: pg ? pathOf(pg.url()) : '' };
+  return { on: rec.on, paused: rec.paused, seq: rec.seq, pending: rec.inbox.length + rec.navs, working: !!rec.current, fresh: !!t && !busy && t.at >= dirty, signin: rec.signin, lost: rec.lost, path: pg ? pathOf(pg.url()) : '', scrolled: rec.scrolled, histories: rec.histories };
 }
 
 // record is the daemon's hand on a recording, through omni_pane: start it, drain whole
@@ -1802,8 +1820,9 @@ function addressOf(p) {
 }
 
 // newTabs tells the agent about tabs that opened by themselves: once when one opens,
-// and once more if it was still blank then and has an address now. It is '' when
-// there is nothing to say.
+// and once more if it was still blank then and has an address now, each by its number.
+// Steps stay on the agent's tab: only the agent's own browser_switch_tab, a step judged
+// like any other, moves them to one of these. It is '' when there is nothing to say.
 function newTabs() {
   const said = [];
   for (const [p, was] of strangers) {
@@ -1813,15 +1832,33 @@ function newTabs() {
     }
     if (p === state.page) continue;
     const now = addressOf(p);
+    const n = tabID(p);
     if (was === null) {
-      said.push(now ? `A new tab opened by itself (${now}) and was left alone.` : 'A new tab opened by itself and was left alone.');
+      said.push(now ? `A new tab, tab ${n}, opened by itself (${now}) and was left alone.` : `A new tab, tab ${n}, opened by itself and was left alone.`);
       strangers.set(p, now);
+      told.add(p);
     } else if (was === '' && now) {
-      said.push(`The tab that opened by itself is now at ${now}.`);
+      said.push(`Tab ${n}, which opened by itself, is now at ${now}.`);
       strangers.set(p, now);
     }
   }
-  return said.length ? `${said.join(' ')} Steps still act on this page.` : '';
+  return said.length ? `${said.join(' ')} Steps still act on this page; browser_switch_tab moves them to a tab named here.` : '';
+}
+
+// told are the tabs newTabs named to the agent: the only ones browser_switch_tab takes.
+// They are the session's that was told: another that takes the browser over starts
+// with none.
+let told = new WeakSet();
+
+// toldTab is the open tab numbered n that the agent was told of, or a refusal.
+function toldTab(n) {
+  if (!Number.isInteger(n)) refuse('tab is a tab\'s number, from omni\'s note that it opened.');
+  const open = state.ctx ? state.ctx.pages().filter((p) => !p.isClosed()) : [];
+  const p = open.find((x) => tabID(x) === n);
+  if (!p || !told.has(p)) refuse(`omni hasn't told you of an open tab ${n}. Only a tab that opened by itself, by the number omni gave it, can be switched to.`);
+  if (p === state.page) refuse(`Steps already act on tab ${n}.`);
+  if (!isWeb(p)) refuse(`Tab ${n} isn't on an http or https page, so steps can't act on it.`);
+  return p;
 }
 
 // switched is for the agent when the tab it was on closed and another took over: the
@@ -1841,16 +1878,22 @@ function watch(page) {
   cdpFor(page).then((c) => {
     c.on('Page.frameNavigated', (e) => {
       if (e && e.frame) noteOrigin(e.frame.url);
-      if (e && e.frame && !e.frame.parentId) navs.set(page, navCount(page) + 1);
+      if (e && e.frame && !e.frame.parentId) {
+        leaving(page, e.frame.url);
+        navs.set(page, navCount(page) + 1);
+      }
     });
     return c.send('Page.enable').then(() => navOK.add(page));
   }).catch(() => {});
   // Refs belong to a document. A new one starts them again.
   page.on('framenavigated', (f) => {
     if (f !== page.mainFrame()) return;
-    if (!navOK.has(page)) navs.set(page, navCount(page) + 1);
+    if (!navOK.has(page)) {
+      leaving(page, f.url());
+      navs.set(page, navCount(page) + 1);
+    }
     if (recording()) recNavigated(page).catch(() => {});
-    if (Date.now() - (typedPages.get(page) || 0) < 10000) noteSites([f.url()]);
+    if (Date.now() - (typedPages.get(page) || 0) < TYPED_WINDOW) noteSites([f.url()]);
     if (state.page === page) state.shown = new Map();
     changed();
     keepTabs();
@@ -1942,13 +1985,14 @@ function isWeb(p) {
 // onWebPage refuses a step on a tab that isn't a web page. checkURL guards the
 // addresses omni opens; a person, Chrome's own UI or a takeover can leave the tab on
 // file:, chrome:, view-source: or devtools:, and read, find, click, type and
-// screenshot act on whatever the tab holds. Going somewhere (navigate) acts on no page
-// content and is how the agent leaves such a tab, so it isn't held to this. about:blank
+// screenshot act on whatever the tab holds. Going somewhere (navigate, or another tab)
+// acts on no page content and is how the agent leaves such a tab, so it isn't held to
+// this. about:blank
 // passes here and is refused by plan, which wants a page with an origin. Only the main
 // frame is looked at: a frame on a blob:, data: or srcdoc address holds what its page
 // wrote, and Chrome keeps file:, chrome: and view-source: out of a web page's frames.
 function onWebPage(tool, p) {
-  if (tool === 'browser_navigate' || isWeb(p) || p.url() === 'about:blank') return;
+  if (tool === 'browser_navigate' || tool === 'browser_switch_tab' || isWeb(p) || p.url() === 'about:blank') return;
   let scheme = 'non-web';
   try {
     scheme = new URL(p.url()).protocol.replace(/:$/, '') || scheme;
@@ -1975,7 +2019,12 @@ function inPage(el, req) {
   const win = window;
   const doc = document;
 
-  const parentOf = (e) => e.parentElement || (e.parentNode && e.parentNode.host) || null;
+  // The flat tree's parent: a slotted element's is its slot, a shadow root's top its
+  // host, as for what a click reaches and what a box is drawn inside. A closed shadow
+  // root is out of reach from here: a link it wraps around slotted content, or one
+  // inside it, isn't seen. That is a known gap; reading the tree through CDP would
+  // close it.
+  const parentOf = (e) => e.assignedSlot || e.parentElement || (e.parentNode && e.parentNode.host) || null;
 
   function rgba(text) {
     const m = /rgba?\(([^)]+)\)/.exec(text || '');
@@ -2126,8 +2175,88 @@ function inPage(el, req) {
       const tag = el.tagName;
       const type = (el.getAttribute('type') || '').toLowerCase();
       const role = (el.getAttribute('role') || '').toLowerCase();
-      const link = el.closest('a[href],area[href]');
-      const form = el.form || el.closest('form');
+      // What a click sets off is the activation of the element the click lands on, or
+      // the nearest one around it that has one: a span inside a button is that button;
+      // a label is the control it labels. A link around a control is still followed
+      // (a plain button, a field or a select inside a link), except by a submit button
+      // of a form, which submits instead. Types and form owners are read through the
+      // prototypes' getters, which give what the browser acts on: a button of an
+      // unknown type is a submit button.
+      const P = (proto, name, e) => {
+        const d = Object.getOwnPropertyDescriptor(proto, name);
+        return d && d.get ? d.get.call(e) : undefined;
+      };
+      const typeOf = (e) => String((e.tagName === 'BUTTON' ? P(win.HTMLButtonElement.prototype, 'type', e) : e.tagName === 'INPUT' ? P(win.HTMLInputElement.prototype, 'type', e) : '') || '').toLowerCase();
+      const ownerOf = (e) => (e.tagName === 'BUTTON' ? P(win.HTMLButtonElement.prototype, 'form', e) : e.tagName === 'INPUT' ? P(win.HTMLInputElement.prototype, 'form', e) : null) || null;
+      const E = win.Element.prototype;
+      const attr = (e, name) => (E.hasAttribute.call(e, name) ? String(E.getAttribute.call(e, name)) : null);
+      // An SVG link has a lower-case tag name, and its address can be xlink:href.
+      const linkHref = (e) => {
+        const n = String(e.localName || '').toLowerCase();
+        if (n !== 'a' && n !== 'area') return null;
+        const h = attr(e, 'href');
+        return h !== null ? h : attr(e, 'xlink:href');
+      };
+      // A click lands where the element's middle is, which can be something inside it:
+      // a link or a submit button in a tab, or an image map's area. The step is judged
+      // from there; outside the element (something on top), from the element itself.
+      let start = el;
+      let unsure = false;
+      {
+        // As Playwright picks it: the first of the element's boxes that, cut to the
+        // viewport, has any area, and its middle.
+        const vw = win.innerWidth;
+        const vh = win.innerHeight;
+        let point = null;
+        for (const r of el.getClientRects()) {
+          const l = Math.max(r.left, 0);
+          const tp = Math.max(r.top, 0);
+          const rt = Math.min(r.right, vw);
+          const bt = Math.min(r.bottom, vh);
+          if ((rt - l) * (bt - tp) > 0.99) {
+            point = [(l + rt) / 2, (tp + bt) / 2];
+            break;
+          }
+        }
+        let hit = point ? doc.elementFromPoint(point[0], point[1]) : null;
+        const [x, y] = point || [0, 0];
+        while (hit && hit.shadowRoot) {
+          const deeper = hit.shadowRoot.elementFromPoint(x, y);
+          if (!deeper || deeper === hit) break;
+          hit = deeper;
+        }
+        let inside = false;
+        for (let at = hit; at && !inside; at = parentOf(at)) inside = at === el;
+        // An image map's area is in its map, not in the image it is drawn over.
+        if (hit && hit.tagName === 'AREA' && (el.tagName === 'IMG' || E.querySelector.call(el, 'img[usemap]'))) inside = true;
+        if (inside) start = hit;
+        else {
+          // Where the click lands can't be told: something inside that would send
+          // makes the step one that may.
+          const inner = E.querySelectorAll.call(el, 'a,area,button,input');
+          unsure = [...inner].some((e) => linkHref(e) !== null || (e.tagName === 'BUTTON' && typeOf(e) === 'submit') ||
+            (e.tagName === 'INPUT' && ['submit', 'image'].includes(typeOf(e))));
+        }
+      }
+      let act = null;
+      let near = null;
+      for (let at = start; at; at = parentOf(at)) {
+        const t = at.tagName;
+        if (!near && linkHref(at) !== null) near = at;
+        if (act) continue;
+        if (t === 'BUTTON' || (t === 'INPUT' && typeOf(at) !== 'hidden') || t === 'SELECT' || t === 'TEXTAREA' || t === 'SUMMARY' || linkHref(at) !== null) act = at;
+        else if (t === 'LABEL') act = P(win.HTMLLabelElement.prototype, 'control', at) || null;
+        if (act && near) break;
+      }
+      act = act || start;
+      const actTag = act.tagName;
+      const actType = typeOf(act);
+      const submitter = (e) => (e.tagName === 'BUTTON' && typeOf(e) === 'submit') ||
+        (e.tagName === 'INPUT' && ['submit', 'image'].includes(typeOf(e)));
+      // A button's or field's form is its form owner and nothing else: one whose form
+      // attribute names no form has none, whatever form is around it.
+      const form = actTag === 'BUTTON' || actTag === 'INPUT' ? ownerOf(act) : start.form || el.form || (start.closest && start.closest('form')) || el.closest('form');
+      const link = submitter(act) && form ? null : linkHref(act) !== null ? act : near;
       const say = (e) => [e.innerText, e.getAttribute('aria-label'), e.getAttribute('title'), e.getAttribute('value'), e.getAttribute('name'), e.id].filter(Boolean).join(' ');
       const editable = (tag === 'INPUT' && !['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'image', 'hidden', 'range', 'color'].includes(type)) ||
         tag === 'TEXTAREA' || el.isContentEditable || ['textbox', 'searchbox', 'combobox'].includes(role);
@@ -2135,43 +2264,67 @@ function inPage(el, req) {
       // form.action that field, and one named getAttribute or querySelector hides
       // those too. So a form is read through Element's own methods, and addresses as
       // the attributes they are, resolved as the browser would resolve them.
-      const E = win.Element.prototype;
-      const attr = (e, name) => (E.hasAttribute.call(e, name) ? String(E.getAttribute.call(e, name)) : null);
+      // An address the browser couldn't read is never passed on as the page wrote it:
+      // it is marked, and the step refused.
+      let unreadable = false;
       const address = (v, link) => {
         // An empty action sends to the document itself; an empty href to its base.
-        if (!link && (v === null || v.trim() === '')) return doc.URL;
+        // Only ASCII whitespace is blank, and the URL parser itself drops what the
+        // browser does around an address: trim() would drop more.
+        if (!link && (v === null || /^[\t\n\f\r ]*$/.test(v))) return doc.URL;
         try {
-          return new URL(String(v || '').trim(), doc.baseURI).href;
+          return new URL(String(v || ''), doc.baseURI).href;
         } catch {
-          return v;
+          unreadable = true;
+          return '';
         }
       };
-      const submitter = (e) => (e.tagName === 'BUTTON' && e.type === 'submit') ||
-        (e.tagName === 'INPUT' && ['submit', 'image'].includes(String(attr(e, 'type') || '').toLowerCase()));
       let formWords = '';
+      let formScript = false;
       let formAction = '';
       let formPassword = false;
       if (form) {
         // A submit button's own formaction overrides the form's. Enter in a field
-        // submits with the form's default button, the first of its submit buttons,
-        // so that button's formaction is the one that holds then.
-        const fields = Object.getOwnPropertyDescriptor(win.HTMLFormElement.prototype, 'elements').get.call(form);
-        const by = submitter(el) ? el : [...fields].find(submitter) || null;
+        // submits with the form's default button, the first of its submit buttons in
+        // the document, so that button's formaction is the one that holds then. The
+        // buttons are walked in the form's document (or shadow root), not through
+        // form.elements, which leaves out an image button, and kept if this form is
+        // theirs, as a button outside it can be by its form attribute.
+        const root = win.Node.prototype.getRootNode.call(form);
+        const all = (root.nodeType === 9 ? win.Document.prototype : win.DocumentFragment.prototype).querySelectorAll.call(root, 'button,input');
+        const by = submitter(act) ? act : [...all].find((e) => submitter(e) && ownerOf(e) === form) || null;
         const own = by && attr(by, 'formaction');
         formAction = address(own !== null && own !== undefined ? own : attr(form, 'action'));
+        // A javascript: action runs the page's script, as such a link does, and the
+        // form goes nowhere by itself.
+        if (/^javascript:/i.test(formAction)) {
+          formAction = '';
+          formScript = true;
+        }
         formPassword = !!E.querySelector.call(form, 'input[type=password i]');
         formWords = [...E.querySelectorAll.call(form, 'button,input[type=submit i],input[type=image i]')].map(say).join(' ').slice(0, 300);
       }
+      // A javascript: link runs the page's script and goes nowhere by itself; the
+      // parser reads it as the browser does, a tab inside the word and all.
+      let linkTo = link ? address(linkHref(link), true) : '';
+      const script = /^javascript:/i.test(linkTo);
+      if (script) linkTo = '';
       return {
         tag, type, role, editable, hidden,
         secret: secret(el),
         disabled: !!el.disabled,
         checkable: (tag === 'INPUT' && (type === 'checkbox' || type === 'radio')) || tag === 'OPTION' || tag === 'SELECT' || tag === 'SUMMARY' || el.hasAttribute('aria-expanded'),
-        submits: (tag === 'BUTTON' && (type === '' || type === 'submit') && !!form) || (tag === 'INPUT' && (type === 'submit' || type === 'image')),
-        href: link && !/^\s*javascript:/i.test(attr(link, 'href') || '') ? address(attr(link, 'href'), true) : '',
-        script: !!(link && /^\s*javascript:/i.test(attr(link, 'href') || '')),
-        words: say(el).slice(0, 300),
-        form: !!form, formAction, formPassword, formWords,
+        // The same of the control a click on something inside it activates.
+        actCheckable: (actTag === 'INPUT' && (actType === 'checkbox' || actType === 'radio')) || actTag === 'SELECT' || actTag === 'SUMMARY',
+        actEditable: (actTag === 'INPUT' && !['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'image', 'hidden', 'range', 'color'].includes(actType)) || actTag === 'TEXTAREA',
+        submits: submitter(act) && !!form && !formScript,
+        // A click on something inside a control is that control's: its own role,
+        // which the page chose, says nothing of what the click does.
+        inControl: act !== el,
+        unsure,
+        href: linkTo,
+        words: say(act !== el ? act : el).slice(0, 300),
+        form: !!form, formAction, formPassword, formWords, unreadable, linked: !!link && !script,
         captcha: /captcha|recaptcha|hcaptcha|turnstile|arkoselabs/i.test(location.href) || !!el.closest('[class*=captcha i],[id*=captcha i]'),
         frame: location.href,
       };
@@ -2415,6 +2568,18 @@ async function snapshot(p, o) {
   return out;
 }
 
+// snapshotOf is a step's snapshot of a page it read at navCount turns. A page that
+// loads one document after another can keep a snapshot from ever finishing, until it
+// times out: that is the page changing, and is said so, not as a timeout.
+async function snapshotOf(tool, pg, turns) {
+  try {
+    return await snapshot(pg);
+  } catch (e) {
+    stillWeb(tool, pg, turns);
+    throw e;
+  }
+}
+
 function redact(text, secrets) {
   if (typeof text !== 'string') return text;
   let out = text;
@@ -2558,6 +2723,66 @@ function cap(text, limit) {
 // of two-part suffixes; an address or localhost is itself.)
 const typedSites = new Set();
 const typedPages = new WeakMap();
+// typedDocs is, for each page typed into, which of its documents was: whatever moves
+// the page off that document (a click's submit, a script, a timer) or opens a tab
+// from it may send what was typed, as Enter would.
+const typedDocs = new WeakMap();
+
+// TYPED_WINDOW is how long after a submit the sites a tab goes to count as typed on.
+const TYPED_WINDOW = 10000;
+
+// leaving is for a page's own move to a new document: from a document text was typed
+// into, whatever moved it (a script on input, a code that sends itself, a timer), it
+// may carry what was typed, so the window opens. omni's own navigation forgets the
+// typed document once it has replaced it. Known gaps: the window isn't opened again
+// by a hop within the window to another page of the same site, so a slow chain of
+// redirects can outlast it; and only the top document counts, so a frame typed into
+// that moves itself on isn't seen.
+function leaving(p, url) {
+  const own = ownGotos.get(p);
+  ownGotos.delete(p);
+  if (own && own.doc === navCount(p) && noFragment(url) === own.url) {
+    // omni's own navigation has replaced the document: what was typed there goes
+    // nowhere with it. One that never replaced it (a fragment, a 204, a download, a
+    // failure) leaves the typed document typed.
+    typedDocs.delete(p);
+    typedPages.delete(p);
+    return;
+  }
+  if (typedDocs.get(p) !== navCount(p)) return;
+  typedPages.set(p, Date.now());
+  noteSites([url]);
+}
+
+// ownGotos are omni's own navigations: from which document of the page, to which
+// address. One holds until the page's next new document, which is that navigation's
+// or not: the event for it can come after the navigation has returned. A page's redirect elsewhere isn't the address omni went to, so it is
+// counted as the page's own move. The pane's back, forward and reload, a recording's
+// start and the practice browser's putting a page back aren't in here: from a
+// document typed into they count as the page's move too, which only refuses more
+// screenshots.
+const ownGotos = new WeakMap();
+
+function ownGoto(p, url, go) {
+  ownGotos.set(p, { doc: navCount(p), url: noFragment(url) });
+  return go();
+}
+
+function noFragment(url) {
+  try {
+    const u = new URL(url);
+    u.hash = '';
+    return u.href;
+  } catch {
+    return String(url);
+  }
+}
+
+// sending is whether a page may be sending what was typed now: inside its redirect
+// window, or on a document text was typed into.
+function sending(p) {
+  return Date.now() - (typedPages.get(p) || 0) < TYPED_WINDOW || typedDocs.get(p) === navCount(p);
+}
 const TWO_PART = new Set(['co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'com.au', 'net.au', 'co.nz', 'co.jp', 'co.in', 'com.br', 'com.mx', 'co.za', 'com.cn', 'com.sg', 'com.tr']);
 
 function siteOf(raw) {
@@ -2622,6 +2847,7 @@ function saveTypedSites() {
 // redirect). A navigation omni itself started (browser_navigate, the pane's) isn't one.
 function noteTyped(p, submit) {
   if (!p) return;
+  typedDocs.set(p, navCount(p));
   // Only a submit (Enter, or submit: true) arms the window for the redirects after it.
   if (submit) typedPages.set(p, Date.now());
   try {
@@ -2795,6 +3021,8 @@ async function facts(p, ref) {
     handle = null;
   }
   if (!handle) refuse(`${ref} isn't on the page any more. Read it again.`);
+  // As a click does first, so what is in the middle of it is what the click reaches.
+  await handle.scrollIntoViewIfNeeded({ timeout: 500 }).catch(() => {});
   const f = await handle.evaluate(inPage, ['facts', '']);
   return { loc, handle, f };
 }
@@ -2846,12 +3074,18 @@ async function plan(tool, args) {
     out.target = checkURL(args.url);
     out.class = 'navigate';
     out.offered = offered(out.target, url);
+  } else if (tool === 'browser_switch_tab') {
+    // Steps go to the tab's page, at the address it has: the person is asked about
+    // that site, as for going there, and the step holds only while the tab is there.
+    out.tab = toldTab(args.tab);
+    out.target = checkURL(out.tab.url());
+    out.class = 'navigate';
   } else if (!out.origin) {
     refuse('No page is open yet: use browser_navigate first.');
   }
   if (tool === 'browser_click' || tool === 'browser_type' || tool === 'browser_select' || tool === 'browser_check') {
     const { handle, f } = await facts(p, args.ref);
-    usable(tool, f, args.ref);
+    usable(tool, f, args);
     out.handle = handle;
     out.element = describe(p, args.ref);
     // Where on the frame the step acts, for the pane to show. It's a place, not words.
@@ -2861,7 +3095,9 @@ async function plan(tool, args) {
     out.target = targetOf(tool, f, args, out.class);
   }
   if (tool === 'browser_request_takeover') {
-    if (!state.windowed) refuse('The person can\'t take over: this browser has no window. Pop it out from the browser pane first.');
+    // Only the person can show the browser in a window, and not every browser may have
+    // one: the agent is told what it can do instead, never to show one.
+    if (!state.windowed) refuse('The person can\'t take over: this browser has no window for them to use, and only they can give it one. Say what you need them to do instead.');
     out.takeover = true;
   }
   return out;
@@ -2894,8 +3130,28 @@ function targetOf(tool, f, args, cls) {
   return '';
 }
 
-// usable refuses an element no step should touch, whatever it would bring about.
-function usable(tool, f, ref) {
+// usable refuses an element no step should touch, whatever it would bring about: one
+// that is hidden or disabled, the wrong kind for the step, or that sends to an
+// address omni can't show a person as it is.
+function usable(tool, f, args) {
+  const ref = args.ref;
+  const sends = (tool === 'browser_click' && (f.linked || f.submits)) || (tool === 'browser_type' && args.submit === true);
+  if (sends) {
+    // A page's text that isn't an address would otherwise stand where one is shown.
+    if (f.unreadable) refuse(`omni can't read the address ${ref} sends to, so it won't act on it.`);
+    const to = tool === 'browser_click' && f.linked ? f.href : f.formAction;
+    let u = null;
+    try {
+      u = to ? new URL(to) : null;
+    } catch {
+      refuse(`omni can't read the address ${ref} sends to, so it won't act on it.`);
+    }
+    // Only the web is followed: a file, data or blob address, or a form whose action
+    // is a script, is not a step omni shows anyone.
+    if (u && u.protocol !== 'http:' && u.protocol !== 'https:') refuse(`${ref} sends to a ${u.protocol.replace(/:$/, '')} address, which omni won't follow.`);
+    // A user name before the host makes an address read as another site's.
+    if (u && (u.username || u.password)) refuse(`${ref} sends to an address with a user name or password in it, which omni won't follow.`);
+  }
   if (f.hidden) refuse(`${ref} can't be seen by a person, so omni won't act on it.`);
   if (f.disabled) refuse(`${ref} is disabled.`);
   if (tool === 'browser_select' && f.tag !== 'SELECT') refuse(`${ref} isn't a select.`);
@@ -2909,12 +3165,18 @@ function classify(tool, f, args) {
   if (tool === 'browser_type') return args.submit ? highest('type', submitClass(f)) : 'type';
   if (f.captcha) return 'captcha';
   if (f.href) return highest('navigate', ...consequences(f.words));
+  // A submit is a submit whatever role the page gave it or what is inside it.
+  if (f.submits) return submitClass(f);
+  // A click whose landing can't be told, on something holding a link or a submit.
+  if (f.unsure) return highest('submit', ...consequences(f.words));
+  // Inside a control, the control decides: a role the page gave the element clicked
+  // never lowers it.
+  if (f.inControl) return highest(f.actEditable || f.actCheckable ? 'type' : 'submit', ...consequences(f.words));
   // Clicking into a field only focuses it: typing is the step.
   if (f.editable) return 'type';
   if (f.checkable || ['checkbox', 'radio', 'switch', 'tab', 'option', 'menuitemcheckbox', 'menuitemradio', 'treeitem'].includes(f.role)) {
     return highest('type', ...consequences(f.words));
   }
-  if (f.submits) return submitClass(f);
   return highest('submit', ...consequences(f.words));
 }
 
@@ -2940,10 +3202,13 @@ async function approved(id, tool, args) {
     refuse('The page changed after this step was approved, so it wasn\'t taken. Read the page again.');
   }
   onWebPage(tool, now);
+  if (p.tab && (p.tab !== toldTab(args.tab) || p.tab.url() !== p.target)) {
+    refuse('That tab closed or moved after this step was approved, so steps didn\'t switch to it. Read the page again.');
+  }
   if (p.handle) {
     const { handle, f } = await facts(now, args.ref);
     const same = await handle.evaluate((a, b) => a === b, p.handle).catch(() => false);
-    usable(tool, f, args.ref);
+    usable(tool, f, args);
     const cls = classify(tool, f, args);
     if (!same || cls !== p.class) refuse('The element changed after this step was approved, so it wasn\'t taken. Read the page again.');
     // A page can point a link or a form somewhere else while a person is asked.
@@ -2978,10 +3243,9 @@ async function act(tool, args, p) {
   onWebPage(tool, pg);
   switch (tool) {
     case 'browser_navigate': {
-      typedPages.delete(pg);
       let status = 0;
       try {
-        const res = await pg.goto(p.target, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT });
+        const res = await ownGoto(pg, p.target, () => pg.goto(p.target, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT }));
         status = res ? res.status() : 0;
       } catch (e) {
         return text(`It didn't open: ${firstLine(e).replace(/^page\.goto: /, '')}`, true);
@@ -2990,7 +3254,7 @@ async function act(tool, args, p) {
     }
     case 'browser_read': {
       const turns = navCount(pg);
-      const tree = await snapshot(pg);
+      const tree = await snapshotOf(tool, pg, turns);
       stillWeb(tool, pg, turns);
       let nodes = tree;
       if (args.ref) {
@@ -3003,7 +3267,7 @@ async function act(tool, args, p) {
     }
     case 'browser_find': {
       const turns = navCount(pg);
-      const tree = await snapshot(pg);
+      const tree = await snapshotOf(tool, pg, turns);
       stillWeb(tool, pg, turns);
       const want = args.text.toLowerCase();
       const hits = [];
@@ -3058,6 +3322,16 @@ async function act(tool, args, p) {
       }
       if (args.submit) await settle(state.page || pg);
       return text(await where(pg, before));
+    }
+    case 'browser_switch_tab': {
+      const to = p.tab;
+      mine.add(to);
+      strangers.delete(to);
+      state.page = to;
+      state.shown = new Map();
+      await to.bringToFront().catch(() => {});
+      changed();
+      return text(`Steps now act on tab ${tabID(to)}. ${await where(to)} Read it before acting on it.`);
     }
     case 'browser_screenshot': {
       const image = await checkedShot(pg);
@@ -3230,8 +3504,12 @@ function texts(nodes) {
   return out;
 }
 
-async function practiceTree(pg) {
-  const tree = await snapshot(pg);
+// practiceTree is the page's whole tree, or null if it is too big to walk. Like a
+// read, it is dropped if the tab left the web or the page loaded another document
+// while it was read.
+async function practiceTree(tool, pg, turns) {
+  const tree = await snapshotOf(tool, pg, turns);
+  stillWeb(tool, pg, turns);
   if (count(tree) > TREE_MAX) return null;
   return tree;
 }
@@ -3257,7 +3535,7 @@ async function practiceAct(tool, args, p) {
   switch (tool) {
     case 'browser_navigate': {
       try {
-        const res = await pg.goto(p.target, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT });
+        const res = await ownGoto(pg, p.target, () => pg.goto(p.target, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT }));
         return moved({ status: res ? res.status() : 0 });
       } catch (e) {
         return moved({ error: `It didn't open: ${firstLine(e).replace(/^page\.goto: /, '')}` }, true);
@@ -3269,7 +3547,9 @@ async function practiceAct(tool, args, p) {
     case 'browser_check': {
       const loc = pg.locator(`aria-ref=${args.ref}`);
       try {
-        if (tool === 'browser_click') await loc.click({ timeout: ACTION_TIMEOUT });
+        if (tool === 'browser_click') {
+          await loc.click({ timeout: ACTION_TIMEOUT });
+        }
         else if (tool === 'browser_type') {
           noteTyped(pg, args.submit === true);
           await loc.fill(args.text, { timeout: ACTION_TIMEOUT });
@@ -3285,7 +3565,8 @@ async function practiceAct(tool, args, p) {
     case 'browser_resolve':
     case 'browser_attr':
     case 'browser_extract': {
-      const tree = await practiceTree(pg);
+      const turns = navCount(pg);
+      const tree = await practiceTree(tool, pg, turns);
       if (!tree) return text(JSON.stringify({ url: pg.url(), cut: true }));
       if (tool === 'browser_resolve' || tool === 'browser_attr') {
         const hits = locate(tree, args.locator);
@@ -3295,6 +3576,7 @@ async function practiceAct(tool, args, p) {
           if (!/^(data-[a-z0-9-]{1,64}|id|href)$/.test(args.name)) refuse('Only a data- attribute, id or href can be read.');
           if (hits.length === 1 && out.ref) {
             const value = await pg.locator(`aria-ref=${out.ref}`).getAttribute(args.name, { timeout: ACTION_TIMEOUT }).catch(() => null);
+            stillWeb(tool, pg, turns);
             out.has = value !== null;
             out.value = value === null ? '' : String(value).slice(0, 400);
           }
@@ -3437,7 +3719,9 @@ async function tabsNow() {
     });
   }
   const h = state.page && !state.page.isClosed() ? await history(state.page) : { back: false, forward: false };
-  return { running: !!state.ctx, tabs: list, back: h.back, forward: h.forward, held: state.held, headed: state.windowed, popOutRefusal: popOutRefusal(), width: state.viewport.width, height: state.viewport.height };
+  // viewers is how many frames streams are open, which decides whether a closed window
+  // brings Chrome back headless: a count, so a test can wait on a stream going.
+  return { running: !!state.ctx, tabs: list, back: h.back, forward: h.forward, held: state.held, headed: state.windowed, popOutRefusal: popOutRefusal(), width: state.viewport.width, height: state.viewport.height, viewers: viewers.size };
 }
 
 // screencast follows the active page while anyone is watching, and stops when nobody is.
@@ -3539,7 +3823,6 @@ async function pane(args, lease) {
         const url = checkURL(String(args.url || ''));
         adopt(lease);
         state.actor = 'person';
-        if (state.page) typedPages.delete(state.page);
         let p;
         if (op === 'open') {
           await browser();
@@ -3556,7 +3839,7 @@ async function pane(args, lease) {
         }
         state.shown = new Map();
         // Back as soon as it has begun: the pane shows it loading.
-        await p.goto(url, { waitUntil: 'commit', timeout: NAV_TIMEOUT }).catch((e) => {
+        await ownGoto(p, url, () => p.goto(url, { waitUntil: 'commit', timeout: NAV_TIMEOUT })).catch((e) => {
           throw new Refusal(`It didn't open: ${firstLine(e).replace(/^page\.goto: /, '')}`);
         });
         changed();
@@ -4359,7 +4642,10 @@ async function shutdown(server) {
 
 function main() {
   process.on('unhandledRejection', (e) => process.stderr.write(`omni.browser: ${firstLine(e)}\n`));
-  const pipe = fs.createReadStream(null, { fd: SECRET_FD });
+  // A socket, not a file stream: a file stream reads a pipe on a worker thread that
+  // blocks until the daemon writes or closes, and exiting waits for it, so a refusal
+  // after startup (fatal) would never end the process.
+  const pipe = new net.Socket({ fd: SECRET_FD, readable: true, writable: false });
   let buffered = '';
   let server = null;
   pipe.on('data', (d) => {

@@ -325,12 +325,45 @@ func (p *person) back() {
 	p.settle()
 }
 
+// scroll scrolls the page and waits until the recorder has heard it, so the next step
+// carries it.
 func (p *person) scroll(dy int) {
 	p.t.Helper()
+	was := p.recStatus().Scrolled
 	p.input(map[string]any{"type": "wheel", "x": 400, "y": 400, "dx": 0, "dy": dy})
-	// sleep: the recorder's status has no scroll count, and adding one is a change to the pinned browser server (a re-pin); the page's scroll handling has no other event
-	time.Sleep(300 * time.Millisecond)
+	p.waitStatus("the recorder never heard the scroll", func(st recStatus) bool { return st.Scrolled > was })
 	p.settle()
+}
+
+// recStatus is the recorder's status, as the practice browser gives it.
+type recStatus struct {
+	Seq     int `json:"seq"`
+	Pending int `json:"pending"`
+	// Scrolled is how many scrolls the recorder has heard, and Histories how many
+	// history reads have come back, kept or not.
+	Scrolled  int `json:"scrolled"`
+	Histories int `json:"histories"`
+}
+
+func (p *person) recStatus() recStatus {
+	p.t.Helper()
+	var st recStatus
+	if err := json.Unmarshal(p.do(map[string]any{"op": "record", "do": "status"}), &st); err != nil {
+		p.t.Fatal(err)
+	}
+	return st
+}
+
+// waitStatus waits until the recorder's status is as ok wants, or fails with why.
+func (p *person) waitStatus(why string, ok func(recStatus) bool) {
+	p.t.Helper()
+	// sleep: poll interval of a deadline-bounded poll; the status is read on request only
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if ok(p.recStatus()) {
+			return
+		}
+	}
+	p.t.Fatal(why)
 }
 
 func (p *person) stop() *Trace {

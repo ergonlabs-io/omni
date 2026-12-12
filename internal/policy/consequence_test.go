@@ -150,3 +150,14 @@ func TestEveryStepHasPlainWords(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// The capture that holds a step's exact values, its whole address among them, goes
+// on with the question, so a client with the capture grant can show it.
+func TestAPromptKeepsWhereTheExactValuesAre(t *testing.T) {
+	a := &event.Action{Origin: "https://shop.example", Tier: event.TierBrowse, Class: event.ClassNavigate, Flow: event.FlowRequest}
+	ref := &event.Capture{SHA256: strings.Repeat("ab", 32), Size: 9, Session: "ses_1"}
+	req, _ := Prompt(event.ApprovalRequest{Subject: event.Subject{Action: a, Consequence: &event.Consequence{Detail: ref}}}, Verdict{Decision: Ask})
+	if got := req.Subject.Consequence.Detail; got == nil || *got != *ref {
+		t.Errorf("detail: %+v", got)
+	}
+}

@@ -269,8 +269,8 @@ func undo(class event.ActionClass, flow event.ActionFlow) (event.Undo, string) {
 //
 // Whoever built the request may give exact values, and another origin the step sends
 // to, in a Consequence of its own: Prompt keeps the values it knows the labels of,
-// cleaned and cut, and SendsTo only as an origin it can read. Every other field is
-// its own. "Always" is never on offer: each consequence is asked about on its own. A
+// cleaned and cut, SendsTo only as an origin it can read, and Detail, the capture
+// that holds the exact values. Every other field is its own. "Always" is never on offer: each consequence is asked about on its own. A
 // request with no action comes back as it was, and false.
 func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) {
 	a := req.Subject.Action
@@ -296,6 +296,10 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 	if given := req.Subject.Consequence; given != nil {
 		c.SendsTo = sendsTo(given.SendsTo, origin)
 		c.Values = shownValues(given.Values)
+		// Where the exact values are kept: a capture omni made, named by its digest,
+		// which holds no words of a page's or the model's and is read only by a client
+		// with the capture grant.
+		c.Detail = given.Detail
 	}
 	title := c.Summary + ", " + c.Browser + "."
 	if c.SendsTo != "" {

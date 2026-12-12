@@ -155,3 +155,111 @@ func TestOnlyANewDocumentMakesAReadFail(t *testing.T) {
 	}
 	t.Error("a page that keeps loading new documents never made a read fail")
 }
+
+// A page that loads a new document before a read of it can finish holds the read
+// up until it times out: that is said as the page changing, not as a timeout.
+func TestAReadThatAReloadingPageHoldsUpSaysThePageChanged(t *testing.T) {
+	site := boundarySite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.text("browser_navigate", map[string]any{"url": site.url("/reload-fast")})
+	for _, step := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"browser_read", map[string]any{}},
+		{"browser_find", map[string]any{"text": "Loop"}},
+	} {
+		if out := l.text(step.tool, step.args); !strings.Contains(out, "The page changed while it was being read") || strings.Contains(out, "Timeout") {
+			t.Errorf("%s: %s", step.tool, out)
+		}
+	}
+}
+
+// Text typed into a form and sent, by Enter, by clicking its button, or by a
+// script's submit from a click on anything else, goes with the redirects after it, so
+// the site those lead to gets no screenshot either.
+func TestScreenshotsAreRefusedWhereATypedFormSends(t *testing.T) {
+	for _, how := range []string{"Enter", "a click", "a script's submit"} {
+		t.Run(how, func(t *testing.T) {
+			site := boundarySite(t)
+			l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+			path := "/type-then-send"
+			if how == "a script's submit" {
+				path = "/script-submit"
+			}
+			l.text("browser_navigate", map[string]any{"url": site.url(path)})
+			read := l.text("browser_read", map[string]any{})
+			field := ref(t, read, "textbox", "Name")
+			var out string
+			if how == "Enter" {
+				out = l.text("browser_type", map[string]any{"ref": field, "text": "some words", "submit": true})
+			} else {
+				l.text("browser_type", map[string]any{"ref": field, "text": "some words"})
+				out = l.text("browser_click", map[string]any{"ref": ref(t, read, "button", "Send")})
+			}
+			if !strings.Contains(out, "Now at "+site.other.URL+"/landing") {
+				t.Fatalf("send: %s", out)
+			}
+			res := l.browse("browser_screenshot", map[string]any{})
+			if len(res.Images) != 0 || !strings.Contains(string(res.Output), "typed") {
+				t.Errorf("a screenshot where the form sent: %s", res.Output)
+			}
+		})
+	}
+}
+
+// A page that moves itself on from a document typed into, with no click and no
+// Enter (a code field that sends itself when full), carries what was typed: the site
+// it lands on gets no screenshot.
+func TestAPageThatSendsItselfAfterTypingGetsNoScreenshot(t *testing.T) {
+	site := boundarySite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.text("browser_navigate", map[string]any{"url": site.url("/code-sends")})
+	read := l.text("browser_read", map[string]any{})
+	l.text("browser_type", map[string]any{"ref": ref(t, read, "textbox", "Name"), "text": "123456"})
+	waitFor(t, "the page to send itself on", func() bool {
+		return strings.Contains(l.text("browser_read", map[string]any{}), "from "+site.other.URL+":")
+	})
+	res := l.browse("browser_screenshot", map[string]any{})
+	if len(res.Images) != 0 || !strings.Contains(string(res.Output), "typed") {
+		t.Errorf("a screenshot where the page sent what was typed: %s", res.Output)
+	}
+}
+
+// omni's own navigation forgets what was typed only once it has replaced the
+// document: one to the same page and a fragment leaves the typed form where it was,
+// and a click that sends it still arms the window.
+func TestANavigationThatKeepsTheTypedDocumentKeepsItTyped(t *testing.T) {
+	site := boundarySite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.text("browser_navigate", map[string]any{"url": site.url("/type-then-send")})
+	read := l.text("browser_read", map[string]any{})
+	l.text("browser_type", map[string]any{"ref": ref(t, read, "textbox", "Name"), "text": "some words"})
+	l.text("browser_navigate", map[string]any{"url": site.url("/type-then-send#x")})
+	read = l.text("browser_read", map[string]any{})
+	if out := l.text("browser_click", map[string]any{"ref": ref(t, read, "button", "Send")}); !strings.Contains(out, "Now at "+site.other.URL+"/landing") {
+		t.Fatalf("send: %s", out)
+	}
+	res := l.browse("browser_screenshot", map[string]any{})
+	if len(res.Images) != 0 || !strings.Contains(string(res.Output), "typed") {
+		t.Errorf("a screenshot where the form sent: %s", res.Output)
+	}
+}
+
+// Only a click on the document that was typed into sends what was typed: on a fresh
+// copy of the form, nothing typed, the site the form leads to still gets a screenshot.
+func TestAClickOnAnUntypedDocumentLeavesTheRedirectAlone(t *testing.T) {
+	site := boundarySite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.text("browser_navigate", map[string]any{"url": site.url("/type-then-send")})
+	read := l.text("browser_read", map[string]any{})
+	l.text("browser_type", map[string]any{"ref": ref(t, read, "textbox", "Name"), "text": "some words"})
+	l.text("browser_navigate", map[string]any{"url": site.url("/type-then-send")})
+	read = l.text("browser_read", map[string]any{})
+	if out := l.text("browser_click", map[string]any{"ref": ref(t, read, "button", "Send")}); !strings.Contains(out, "Now at "+site.other.URL+"/landing") {
+		t.Fatalf("send: %s", out)
+	}
+	if res := l.browse("browser_screenshot", map[string]any{}); len(res.Images) != 1 {
+		t.Errorf("no screenshot where nothing typed was sent: %s", res.Output)
+	}
+}

@@ -31,6 +31,8 @@ type paneTabs struct {
 	} `json:"tabs"`
 	Held   bool `json:"held"`
 	Headed bool `json:"headed"`
+	// Viewers is how many frames streams the browser has open.
+	Viewers int `json:"viewers"`
 }
 
 func paneDo(t *testing.T, v *firstparty.Viewer, args map[string]any) (paneTabs, error) {
@@ -347,9 +349,10 @@ func TestPopOutKeepsTheTabsAndComesBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	stream.Close()
-	waitFor(t, "no one watching", func() bool { return true })
-	// sleep: the browser server's pane status has no count of open frames streams, and adding one changes the pinned browser server (a re-pin); closing the stream has no other observable
-	time.Sleep(300 * time.Millisecond)
+	waitFor(t, "no one watching", func() bool {
+		got, err := paneDo(t, v, map[string]any{"op": "tabs"})
+		return err == nil && got.Viewers == 0
+	})
 	quitChrome(t, l.profile)
 	waitFor(t, "stopped", func() bool {
 		got, err := paneDo(t, v, map[string]any{"op": "tabs"})

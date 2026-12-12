@@ -120,8 +120,9 @@ sites keep their sign-in, isn't. `omni browser --help` has the rest.
 
 ## What it may do
 
-It has seven tools: open a page, read it, find something on it, click, type, take a
-screenshot, and ask you to take over. Nothing else of the browser can be reached.
+It has eight tools: open a page, read it, find something on it, click, type, switch
+to a tab a page opened, take a screenshot, and ask you to take over. Nothing else of
+the browser can be reached.
 Which steps ask you, and the rules you can write about them, are in
 [Browser steps](../../configuration/permissions/#browser-steps).
 
@@ -134,7 +135,18 @@ Which steps ask you, and the rules you can write about them, are in
   changed while you were deciding, or where a link or form sends changed, it doesn't
   happen. For typing that ends with Enter, where the form sends is looked at again
   after the typing, just before Enter. What omni can't see is a page's own script
-  that changes where it sends at the moment of the click or the submit itself.
+  that changes where it sends at the moment of the click or the submit itself, nor a
+  link or button inside a closed shadow root, which a page keeps from every script
+  but its own. omni reads the page as its scripts can, so a page can mislead it.
+- **A tab a page opens stays apart.** The agent is told it opened, by its number, and
+  goes on acting on its own tab. It moves to the new one only with a step of its own,
+  judged like going to that tab's site.
+- **You're shown the address a step goes to.** Going to a page, or clicking a link or
+  a form's button, shows you the site and the address. The query, where data can
+  travel, is kept for you apart from the session's log: `omni approve` shows it whole.
+  A link's or form's address is the one the page gave, and a form that sends with GET
+  replaces that address's query with what its fields hold. An address omni can't
+  read, one that isn't a web page's, or one with a user name in it, isn't followed.
 - **Some things it won't do.** It doesn't type into password, card or code fields, or
   click something you can't see: it asks you to take over instead. Takeover needs
   `browser_headed` and the signed-in level, and while you have the browser, the

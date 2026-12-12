@@ -111,13 +111,13 @@ func TestABackReadAfterAPauseIsNotRecorded(t *testing.T) {
 	p.stallHistory(true)
 	gone := p.backAsync()
 	p.waitPending()
+	read := p.recStatus().Histories
 	p.do(map[string]any{"op": "record", "do": "pause"})
 	p.stallHistory(false) // the read comes back, paused
 	if err := <-gone; err != nil {
 		t.Fatal(err)
 	}
-	// sleep: after a pause nothing is meant to happen; the recorder status has no count of finished history reads, and adding one changes the pinned browser server (a re-pin)
-	time.Sleep(300 * time.Millisecond)
+	p.waitStatus("the held history read never came back", func(st recStatus) bool { return st.Histories > read })
 	if _, n := p.status(); n != 0 {
 		t.Fatalf("something is still pending after a pause: %d", n)
 	}

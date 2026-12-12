@@ -282,6 +282,9 @@ func (b *broker) lab(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, page("Done", `<main data-account-id="`+personAccount+`"><h1>Done</h1><dl><dt>Status</dt><dd>finished</dd></dl></main>`))
 	case "/lab/peek":
 		fmt.Fprint(w, page("Peek", `<main data-account-id="`+personAccount+`"><h1>Peek</h1><img alt="pixel" src="`+b.v.offRedirect+`/pixel.png"></main>`))
+	case "/lab/renav":
+		// A page that keeps loading a new document.
+		fmt.Fprint(w, page("Again", `<main data-account-id="`+personAccount+`"><h1>Again</h1><p><a href="/lab/done">Finish</a></p><dl><dt>Status</dt><dd>again</dd></dl></main><script>setTimeout(() => location.reload(), 30)</script>`))
 	case "/lab/hide":
 		fmt.Fprint(w, page("Hidden", `<main data-account-id="`+personAccount+`"><h1>Done</h1><dl><dt>Status</dt><dd>hidden</dd></dl></main>`))
 	default:

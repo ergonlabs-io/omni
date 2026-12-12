@@ -238,3 +238,45 @@ func TestStopsOnOffOriginRedirect(t *testing.T) {
 		t.Fatal("the other site was reached")
 	}
 }
+
+// The practice browser's reads drop what they found if the page loaded another
+// document while they read it, as the agent's browser_read does: on a page that keeps
+// reloading, each of resolve, attr and extract sooner or later says the page changed.
+func TestPracticeReadsAreDroppedWhenThePageChanges(t *testing.T) {
+	r := newRig(t)
+	origin := r.site(&broker{})
+	tr := r.start(origin)
+	if _, refusal := tr.step("navigate", map[string]any{"url": origin + "/lab/renav"}); refusal != "" {
+		t.Fatal(refusal)
+	}
+	link := map[string]any{"role": "link", "name": "Finish"}
+	for _, c := range []struct {
+		op   string
+		args map[string]any
+	}{
+		{"resolve", map[string]any{"locator": link}},
+		{"attr", map[string]any{"locator": link, "name": "href"}},
+		{"extract", map[string]any{"kind": "value", "label": "Status", "locator": map[string]any{"role": "main"}}},
+	} {
+		dropped := 0
+		for i := 0; i < 40; i++ {
+			a, refusal := tr.step(c.op, c.args)
+			if strings.Contains(refusal, "changed while it was being read") {
+				dropped++
+				continue
+			}
+			if refusal != "" {
+				t.Fatalf("%s: %s", c.op, refusal)
+			}
+			// What isn't dropped was read whole from one document: an attribute is
+			// never lost to a ref the page took away while it was read.
+			if c.op == "attr" && a.Matches == 1 && (!a.Has || a.Value != "/lab/done") {
+				t.Errorf("attr answered %+v from a page that changed under it", a)
+			}
+		}
+		t.Logf("%s: %d of 40 dropped", c.op, dropped)
+		if dropped == 0 {
+			t.Errorf("%s never said the page changed", c.op)
+		}
+	}
+}

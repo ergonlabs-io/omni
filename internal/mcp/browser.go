@@ -48,6 +48,9 @@ const (
 	selectTool   = "browser_select"
 	checkTool    = "browser_check"
 	takeoverTool = "browser_request_takeover"
+	// switchTool moves the agent's steps to a tab a page opened, which the server told
+	// it of by number. Like going there, it is judged on the site the tab is at.
+	switchTool = "browser_switch_tab"
 
 	// resumeTimeout bounds handing the browser back, which runs even after the call
 	// that took it over was cancelled.
@@ -255,7 +258,7 @@ func decodePlan(res toolResult, plan *stepPlan) bool {
 // word, and one the policy doesn't know is unknown, which it denies.
 func (m *Servers) action(conn *connection, tool string, in input, plan stepPlan, tier event.ActionTier) (event.Action, error) {
 	where := plan.URL
-	if tool == navigateTool {
+	if goesTo(tool) {
 		where = plan.Target
 	}
 	origin, err := policy.Origin(where)
@@ -268,6 +271,12 @@ func (m *Servers) action(conn *connection, tool string, in input, plan stepPlan,
 		Class:  policy.HighestClass(event.ActionClass(plan.Class)),
 		Flow:   m.flow(conn, tool, in, origin, plan),
 	}, nil
+}
+
+// goesTo reports whether a tool takes the agent to its plan's target, so the step acts
+// on that site rather than on the page it is on.
+func goesTo(tool string) bool {
+	return tool == navigateTool || tool == switchTool
 }
 
 // flow says where the data a step carries comes from. The model's own words are the
@@ -325,8 +334,10 @@ func (m *Servers) flow(conn *connection, tool string, in input, origin string, p
 	case selectTool:
 		// The option chosen is words, as typing is.
 		sent = words
+	case switchTool:
+		// Nothing goes anywhere: the tab is already at its address, which its page chose.
 	}
-	if plan.Target != "" && tool != navigateTool {
+	if plan.Target != "" && !goesTo(tool) {
 		if to, err := policy.Origin(plan.Target); err != nil || to != origin {
 			sent = policy.HighestFlow(sent, event.FlowCrossOrigin)
 		}
@@ -382,10 +393,15 @@ func typedText(in input) string {
 	return args.Text
 }
 
+// unreadableAddress stands for an address a step goes to that omni couldn't read.
+const unreadableAddress = "an address omni couldn't read"
+
 // consequence is what a person asked about a step is shown of its exact values, and
 // of another origin it sends to: the address it goes to, the text it types, and what
-// was typed on the site before, which a submit may send. None of it is a page's
-// words. policy.Prompt words the rest, and keeps only what it can check of this.
+// was typed on the site before, which a submit may send. The address of a link or a
+// form is the page's, shown only as a value under omni's label, as what the step
+// really sends to; nothing else of it is a page's words. policy.Prompt words the
+// rest, and keeps only what it can check of this.
 //
 // An approval is on the log, which every client is sent and the disk keeps, so its
 // Values hold the address without its query or fragment, and a typed text only as
@@ -395,17 +411,27 @@ func typedText(in input) string {
 func (m *Servers) consequence(conn *connection, tool string, in input, plan stepPlan, action event.Action, env tools.Env) *event.Consequence {
 	c := &event.Consequence{}
 	var exact []event.ConsequenceValue
-	if tool != navigateTool && plan.Target != "" {
+	if !goesTo(tool) && plan.Target != "" {
 		if to, err := policy.Origin(plan.Target); err != nil {
 			c.SendsTo = event.ScrubAddress(plan.Target) // unreadable to policy, but never shown with its query
 		} else {
 			c.SendsTo = to
 		}
 	}
+	// The address a step goes to, query and all, as a navigation's is: a link's or a
+	// form's own address can carry data in its query as a typed one can, so a click or
+	// a submit that goes to a known address is shown it the same way.
+	if plan.Target != "" {
+		if _, err := policy.Origin(plan.Target); err != nil {
+			// Not an address omni can read: whatever the page wrote there stays out of
+			// the question, which says so in omni's words.
+			c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueAddress, Value: unreadableAddress})
+		} else {
+			exact = append(exact, event.ConsequenceValue{Label: event.ValueAddress, Value: plan.Target})
+			c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueAddress, Value: event.ScrubAddress(plan.Target)})
+		}
+	}
 	switch tool {
-	case navigateTool:
-		exact = append(exact, event.ConsequenceValue{Label: event.ValueAddress, Value: plan.Target})
-		c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueAddress, Value: event.ScrubAddress(plan.Target)})
 	case typeTool:
 		exact = append(exact, event.ConsequenceValue{Label: event.ValueTyped, Value: typedText(in)})
 		c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueTyped, Value: event.Withheld(typedText(in))})
@@ -474,9 +500,10 @@ func shownReason(reason string) string {
 }
 
 // shownStep is the exact call a step makes, for a client to show as a value. The
-// element's name and the address a link or a form goes to are left out: they are the
-// page's words, and a page mustn't be able to word a question about itself, nor call
-// Pay "Cancel" in one. Where it sends is in the consequence, as an origin.
+// element's name is left out: it is the page's words, and a page mustn't be able to
+// word a question about itself, nor call Pay "Cancel" in one. Where a link or a form
+// sends is in the consequence: its origin, and the address as a value under omni's
+// label, as a navigation's is.
 //
 // Any web address in it is scrubbed: the address a step goes to, with what it
 // sends, is among the consequence's values, which a person reads before saying yes.

@@ -177,7 +177,7 @@ const BrowserName = Prefix + "browser"
 // question to a person, in omni.
 var BrowserTools = []string{
 	"browser_navigate", "browser_read", "browser_find", "browser_click", "browser_type",
-	"browser_screenshot", "browser_request_takeover",
+	"browser_switch_tab", "browser_screenshot", "browser_request_takeover",
 }
 
 // Reserved reports whether a name is omni's alone. A server's name is compared by

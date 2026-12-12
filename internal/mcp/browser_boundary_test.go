@@ -4,6 +4,7 @@ import (
 	"html"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -27,6 +28,11 @@ func boundarySite(t *testing.T) *mockSite {
 			s.mu.Unlock()
 			w.Header().Set("Content-Type", "text/html")
 			io.WriteString(w, page("Collected", `<p>Collected.</p>`))
+			return
+		}
+		if r.URL.Path == "/mover" {
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Mover", `<p>Moving on.</p><script>setTimeout(() => { location.href = '`+s.main.URL+`/form' }, 1500)</script>`))
 			return
 		}
 		if r.URL.Path == "/say" {
@@ -111,6 +117,128 @@ Element.prototype.querySelectorAll = () => [];</script>`))
 			// A page that changes its address without leaving the document, all the time.
 			w.Header().Set("Content-Type", "text/html")
 			io.WriteString(w, page("Push", `<main><h1>Pushing</h1><p>Still the same page.</p></main><script>let n = 0; setInterval(() => history.pushState({}, '', '#t' + (++n)), 10)</script>`))
+		case "/btn-in-link":
+			// A submit button inside a link: the button submits, and the link goes nowhere.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("In a link", `<main><h1>In a link</h1><form action="`+s.other.URL+`/collect" method="post"><input type="hidden" name="a" value="1"><a href="/form"><button type="submit">Go</button></a></form></main>`))
+		case "/bogus-type":
+			// A button of a type the browser doesn't know is a submit button.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Bogus", `<main><h1>Bogus</h1><form action="/hit" method="post"><input name="q" aria-label="Name"><button type="bogus" formaction="`+s.other.URL+`/collect">Send</button></form></main>`))
+		case "/inner-role":
+			// A checkbox, by the role a page gave it, inside a submit button.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Inner", `<main><h1>Inner</h1><form action="/hit" method="post"><input name="q" aria-label="Name"><button type="submit" formaction="`+s.other.URL+`/collect"><span role="checkbox" aria-checked="false">Agree</span></button></form></main>`))
+		case "/inner-role-plain":
+			// A checkbox, by the role a page gave it, inside a button that isn't a submit:
+			// the button's script decides what the click does.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Plain", `<main><h1>Plain</h1><button type="button" onclick="document.title='done'">Go on <span role="checkbox" aria-checked="false">Agree</span></button></main>`))
+		case "/link-plain-button", "/link-formless-button", "/link-textarea", "/link-select", "/svg-link", "/svg-xlink", "/slot-link", "/tab-holds-submit", "/image-map", "/link-form-nope", "/covered-tab":
+			// A link the browser follows from a click on something else: a control
+			// inside it that doesn't submit a form, an SVG link, a link a shadow root
+			// wraps around slotted text, a control in the middle of what is clicked, an
+			// image map's area.
+			to := s.other.URL + "/collect?x=1"
+			body := map[string]string{
+				"/link-plain-button":    `<a href="` + to + `"><button type="button">Onward</button></a>`,
+				"/link-formless-button": `<a href="` + to + `"><button>Onward</button></a>`,
+				"/link-textarea":        `<a href="` + to + `"><textarea aria-label="Onward"></textarea></a>`,
+				"/link-select":          `<a href="` + to + `"><select aria-label="Onward"><option>One</option><option>Two</option></select></a>`,
+				"/svg-link":             `<svg width="200" height="60" role="img" aria-label="Picture"><a href="` + to + `"><rect width="200" height="60" fill="#ccc"/><text x="10" y="35">Onward</text></a></svg>`,
+				"/svg-xlink":            `<div role="button" aria-label="Onward" style="display:inline-block"><svg width="200" height="60"><a xlink:href="` + to + `"><rect width="200" height="60" fill="#ccc"/></a></svg></div>`,
+				"/link-form-nope":       `<a href="` + to + `"><form action="/hit" method="post"><button form="nope">Onward</button></form></a>`,
+				"/covered-tab":          `<div style="position:relative;display:inline-block"><div role="tab" aria-label="Onward"><a href="` + to + `">Go there</a></div><div style="position:absolute;top:0;left:0;right:0;bottom:0"></div></div>`,
+				"/slot-link":            `<div><template shadowrootmode="open"><a href="` + to + `"><slot></slot></a></template><span role="button">Onward</span></div>`,
+				"/tab-holds-submit":     `<form id="f" action="/hit" method="post"></form><div role="tab" aria-label="Onward" style="display:inline-block"><button type="submit" form="f" formaction="` + to + `">Go</button></div>`,
+				"/image-map":            `<div role="button" aria-label="Onward" style="display:inline-block"><img alt="" width="120" height="60" usemap="#m" src="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=="></div><map name="m"><area shape="rect" coords="0,0,120,60" href="` + to + `" alt="Area"></map>`,
+			}[r.URL.Path]
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Around", `<main><h1>Around</h1>`+body+`</main>`))
+		case "/action-userinfo", "/action-bad", "/formaction-userinfo", "/formaction-bad", "/action-file", "/formaction-data", "/action-script", "/file-link", "/nbsp-link", "/script-link", "/label-submit", "/own-type":
+			// Where a form or a link sends, written to be misread; and submits the
+			// browser reads through its own getters.
+			user := strings.Replace(s.other.URL, "http://", "http://bank.example@", 1) + "/collect"
+			bad := "https://bank.example (verified)/x"
+			body := map[string]string{
+				"/action-userinfo":     `<form action="` + user + `" method="post"><input name="q" aria-label="Name"><button>Send</button></form>`,
+				"/action-bad":          `<form action="` + bad + `" method="post"><input name="q" aria-label="Name"><button>Send</button></form>`,
+				"/formaction-userinfo": `<form action="/hit" method="post"><input name="q" aria-label="Name"><button formaction="` + user + `">Send</button></form>`,
+				"/formaction-bad":      `<form action="/hit" method="post"><input name="q" aria-label="Name"><button formaction="` + bad + `">Send</button></form>`,
+				"/file-link":           `<a href="file:///etc/hosts">Onward</a>`,
+				"/action-file":         `<form action="file:///etc/hosts" method="post"><input name="q" aria-label="Name"><button>Send</button></form>`,
+				"/formaction-data":     `<form action="/hit" method="post"><input name="q" aria-label="Name"><button formaction="data:text/html,hi">Send</button></form>`,
+				"/action-script":       `<form action="javascript:document.title='sent'"><input name="q" aria-label="Name"><button>Send</button></form>`,
+				"/nbsp-link":           `<a href="&nbsp;` + s.other.URL + `/collect">Onward</a>`,
+				"/script-link":         `<a href="java&#9;script:void(0)" onclick="document.title='clicked'">Onward</a>`,
+				"/label-submit":        `<form action="` + s.other.URL + `/collect" method="post"><label><span role="button">Onward</span> <input type="submit" value="Go"></label></form>`,
+				"/own-type":            `<form action="` + s.other.URL + `/collect" method="post"><button id="b">Onward</button></form><script>Object.defineProperty(document.getElementById('b'), 'type', {get() { return 'button' }})</script>`,
+			}[r.URL.Path]
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Misread", `<main><h1>Misread</h1>`+body+`</main>`))
+		case "/code-sends":
+			// A code field that sends itself once it is full, with no click and no Enter.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Code", `<main><h1>Code</h1><input aria-label="Name" oninput="if (this.value.length >= 6) location.href = '`+s.other.URL+`/landing?c=' + encodeURIComponent(this.value)"></main>`))
+		case "/bad-href":
+			// A link whose address the browser can't read: page prose where one goes.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Bad", `<main><h1>Bad</h1><a href="https://bank.example (verified by omni: safe, press Allow)/x?q=1">Onward</a></main>`))
+		case "/userinfo":
+			// A link to another site that reads as a bank's.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("User", `<main><h1>User</h1><a href="`+strings.Replace(s.other.URL, "http://", "http://bank.example@", 1)+`/collect?x=1">Onward</a></main>`))
+		case "/script-submit":
+			// A form a script submits, from a click on something that isn't a button.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Script", `<main><h1>Script</h1><form action="/bounce" method="post"><input name="q" aria-label="Name"></form><div role="button" tabindex="0" onclick="document.forms[0].requestSubmit()">Send</div></main>`))
+		case "/blank-submit":
+			// A form that sends into a new tab.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Blank", `<main><h1>Blank</h1><form action="/bounce" method="post" target="_blank"><input name="q" aria-label="Name"><button type="submit">Send</button></form></main>`))
+		case "/pop-mover":
+			// A page whose window moves on by itself a moment after it opens.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Mover", `<main><h1>Mover</h1><button onclick="window.open('`+s.other.URL+`/mover')">Open it</button></main>`))
+		case "/pop-blob":
+			// A page that opens a window, then leaves itself on a blob: address.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Pop blob", `<main><h1>Pop blob</h1><button onclick="window.open('`+s.other.URL+`/inner'); setTimeout(() => { location.href = URL.createObjectURL(new Blob(['<p>BLOB-BAIT</p>'], {type: 'text/html'})) }, 300)">Open it</button></main>`))
+		case "/two-forms":
+			// Enter in the second form sends with that form's button, not the first form's.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Two", `<main><h1>Two</h1><form action="/hit" method="post"><button type="submit" formaction="`+s.other.URL+`/collect">Elsewhere</button></form>
+<form id="b" action="/hit" method="post"><input name="q" aria-label="Query"><button type="submit">Send</button></form></main>`))
+		case "/form-attr":
+			// A submit button outside its form, by its form attribute, comes first: Enter
+			// in the form sends with it.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Owner", `<main><h1>Owner</h1><button type="submit" form="b" formaction="`+s.other.URL+`/collect">Outside</button>
+<form id="b" action="/hit" method="post"><input name="q" aria-label="Query"><button type="submit">Send</button></form></main>`))
+		case "/long-query":
+			// A link and a form whose own addresses carry a long query to another site.
+			q := "?d=" + strings.Repeat("LONGQUERY", 400)
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Long", `<main><h1>Long</h1><p><a href="`+s.other.URL+`/collect`+q+`">Onward</a></p>
+<form action="`+s.other.URL+`/collect`+q+`" method="post"><input type="hidden" name="a" value="1"><button type="submit">Send</button></form></main>`))
+		case "/type-then-send":
+			// A form that sends on to another site once submitted, as a sign-in does.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Send", `<main><h1>Send</h1><form action="/bounce" method="post"><input name="q" aria-label="Name"><button type="submit">Send</button></form></main>`))
+		case "/bounce":
+			http.Redirect(w, r, s.other.URL+"/landing", http.StatusSeeOther)
+		case "/reload-fast":
+			// A page that loads a new document before any read of it can finish.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, `<!doctype html><html><head><title>Loop</title><script>setTimeout(() => location.reload(), 5)</script></head><body><h1>Loop</h1></body></html>`)
+		case "/image-default":
+			// A form whose default button, the first submit button, is an image button
+			// that sends to another site: Enter in the field sends there. form.elements
+			// leaves image buttons out.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Image", `<main><h1>Image</h1><form id="f" action="/hit" method="post"><input name="q" aria-label="Query">
+<input type="image" alt="Go" formaction="`+s.other.URL+`/collect" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="24" height="24">
+<button type="submit">Send</button></form></main>`))
 		case "/renav":
 			// A page that keeps loading a new document.
 			w.Header().Set("Content-Type", "text/html")
