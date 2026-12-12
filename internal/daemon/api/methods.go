@@ -216,6 +216,7 @@ var methodTable = func() map[string]method {
 		sharingChange(def("client.revoke", grantConfigure, (*call).clientRevoke)),
 		sharingChange(def("session.sharing", grantConfigure, (*call).sessionSharing)),
 		listing(def("session.list", grantObserve, (*call).sessionList)),
+		listing(def("session.search", grantObserve, (*call).sessionSearch)),
 		shared(def("session.get", grantObserve, (*call).sessionGet)),
 		inSharedProject(def("session.create", grantManage, (*call).sessionCreate)),
 		shared(def("session.resume", grantManage, (*call).sessionResume)),

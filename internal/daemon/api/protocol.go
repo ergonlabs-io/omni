@@ -873,6 +873,35 @@ type (
 		// listed sessions' projects, and of their own lists, that reach nobody now.
 		SharingNotes []SharingNote `json:"sharingNotes,omitempty"`
 	}
+	// SearchSessionsParams asks for the sessions that hold every word of query, in
+	// what was said or done in them or in their name. A word matches inside a
+	// longer one, in any case.
+	SearchSessionsParams struct {
+		Query     string          `json:"query"`
+		ProjectID event.ProjectID `json:"projectId,omitempty"`
+		Limit     int             `json:"limit,omitempty"`
+	}
+	// SearchSessionsResult is the newest matches first, one to a session.
+	SearchSessionsResult struct {
+		Hits []SearchHit `json:"hits"`
+		// More says there may be older matches than these.
+		More bool `json:"more,omitempty"`
+		// Unread is how many sessions' logs couldn't be read, and weren't searched.
+		Unread int `json:"unread,omitempty"`
+	}
+	// SearchHit is a session and the entry of it that holds most of the words, as
+	// session.read would give it to this client. A session found by its name alone
+	// has no entry, and atMs is when it was last active.
+	SearchHit struct {
+		Session Session      `json:"session"`
+		AtMs    int64        `json:"atMs"`
+		Seq     uint64       `json:"seq,omitempty"`
+		ItemID  event.ItemID `json:"itemId,omitempty"`
+		Kind    event.Kind   `json:"kind,omitempty"`
+		Line    string       `json:"line,omitempty"`
+		Before  string       `json:"before,omitempty"`
+		After   string       `json:"after,omitempty"`
+	}
 	// CreateSessionParams starts a session in a project, or in the project path
 	// resolves to, which is created if there is none.
 	CreateSessionParams struct {

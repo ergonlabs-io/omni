@@ -272,6 +272,9 @@ SchemaUsage?: SchemaUsage
 ScrubParams?: ScrubParams
 ScrubResult?: ScrubResult
 ScrubVersion?: ScrubVersion
+SearchHit?: SearchHit
+SearchSessionsParams?: SearchSessionsParams
+SearchSessionsResult?: SearchSessionsResult
 SeqRange?: SeqRange
 SeqResult?: SeqResult
 Session?: Session
@@ -2184,6 +2187,26 @@ name: string
 planHash: string
 ref: string
 }
+export interface SearchHit {
+after?: (string | null)
+atMs: number
+before?: (string | null)
+itemId?: (string | null)
+kind?: (string | null)
+line?: (string | null)
+seq?: (number | null)
+session: Session
+}
+export interface SearchSessionsParams {
+limit?: (number | null)
+projectId?: (string | null)
+query: string
+}
+export interface SearchSessionsResult {
+hits: (SearchHit[] | null)
+more?: (boolean | null)
+unread?: (number | null)
+}
 export interface SeqResult {
 seq: number
 }
@@ -2812,6 +2835,7 @@ export interface Methods {
   'session.resume': { params: ResumeParams; result: SessionResult }
   'session.revert': { params: RevertParams; result: Outcome }
   'session.scrub': { params: ScrubParams; result: ScrubResult }
+  'session.search': { params: SearchSessionsParams; result: SearchSessionsResult }
   'session.setModel': { params: SetSessionModelParams; result: SessionResult }
   'session.sharing': { params: SessionSharingParams; result: SeqResult }
   'session.stop': { params: StopParams; result: StopResult }

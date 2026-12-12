@@ -25,6 +25,7 @@ const sessionsHelp = `omni session — list the daemon's sessions, and manage th
 
 USAGE
     omni session [--json]
+    omni session search <words> [--json] [--limit <n>]
     omni session rename <session> <name>
     omni session compact <session>
     omni session delete <session> --yes
@@ -41,6 +42,12 @@ FLAGS
 
 The list comes from the daemon, which is started if it isn't running. A
 recording from before the session log isn't a session and doesn't show.
+
+search finds the sessions where every one of the words was said or done: in a
+message, a command and what it printed, a change to a file, or the session's
+name. A word matches inside a longer one, in any case. The newest match comes
+first, with the line that holds it. It reads the logs as they are, so it finds
+only what you could read by opening the session: a secret omni hid stays hidden.
 
 WATCHING shows the named clients that follow a session through sharing now
 (client:NAME). Your own clients aren't listed. A note on stderr names any
@@ -85,6 +92,8 @@ type sessionsDocument struct {
 func runSessions(inv *Invocation) int {
 	if len(inv.SubcommandArgs) > 0 {
 		switch inv.SubcommandArgs[0] {
+		case "search":
+			return runSearch(inv.SubcommandArgs[1:])
 		case "rename":
 			return runRename(inv.SubcommandArgs[1:])
 		case "compact":

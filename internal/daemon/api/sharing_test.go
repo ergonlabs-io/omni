@@ -211,7 +211,7 @@ func TestSharingLevelsAgainstEveryMethodGrant(t *testing.T) {
 			}
 			raw, _ := json.Marshal(map[string]any{"sessionId": s.ID, "projectId": s.ProjectID})
 			err := conn.sharingAuthorize(m, raw)
-			allowedNames := []string{"session.list", "session.resolve", "session.get", "session.read", "session.subscribe", "session.unsubscribe", "session.todo", "session.checkpoints", "daemon.watch", "daemon.unwatch", "daemon.methods", "session.models"}
+			allowedNames := []string{"session.list", "session.search", "session.resolve", "session.get", "session.read", "session.subscribe", "session.unsubscribe", "session.todo", "session.checkpoints", "daemon.watch", "daemon.unwatch", "daemon.methods", "session.models"}
 			if level == "chat" || level == "control" {
 				allowedNames = append(allowedNames, "session.submit")
 			}

@@ -10572,6 +10572,185 @@
       ],
       "type": "object"
     },
+    "SearchHit": {
+      "properties": {
+        "after": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "atMs": {
+          "type": "integer"
+        },
+        "before": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "itemId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "examples": [
+                "activity",
+                "approval_decision",
+                "approval_request",
+                "assistant_message",
+                "child_session",
+                "compaction",
+                "context_prefix",
+                "diff",
+                "document_check",
+                "folder_grant",
+                "git_write_grant",
+                "mcp_server",
+                "mcp_sign_in",
+                "model_call",
+                "model_output",
+                "network_grant",
+                "notice",
+                "peer_message",
+                "reasoning",
+                "result",
+                "sharing",
+                "taint",
+                "task",
+                "todo",
+                "tombstone",
+                "tool_call",
+                "usage",
+                "user_message"
+              ],
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "line": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "session": {
+          "$ref": "#/$defs/Session"
+        }
+      },
+      "required": [
+        "session",
+        "atMs"
+      ],
+      "type": "object"
+    },
+    "SearchSessionsParams": {
+      "properties": {
+        "limit": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "query": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "SearchSessionsResult": {
+      "properties": {
+        "hits": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SearchHit"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "more": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unread": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "hits"
+      ],
+      "type": "object"
+    },
     "SeqRange": {
       "properties": {
         "from": {
@@ -16038,6 +16217,15 @@
         "$ref": "#/$defs/ScrubResult"
       },
       "x-grant": "session.manage"
+    },
+    "session.search": {
+      "params": {
+        "$ref": "#/$defs/SearchSessionsParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SearchSessionsResult"
+      },
+      "x-grant": "session.observe"
     },
     "session.setModel": {
       "params": {

@@ -1,7 +1,7 @@
 ---
 title: The desktop app
 summary: Install omni's macOS app, start a session and answer what needs you.
-last_updated: 2026-12-11
+last_updated: 2026-12-12
 related:
   - ../native-sessions/
   - ../../getting-started/upgrade-uninstall/
@@ -59,6 +59,29 @@ or Codex session the menu only says which agent chooses its model.
 
 The home screen lists sessions that need you first. Approvals appear in the session, where
 you can say yes or no. The side panes show what changed, documents and the browser.
+
+## Find an earlier session
+
+Press **⌘K**, or click **Search** in the sidebar, and type a few words you remember, such
+as `invoice spreadsheet`. Sessions whose name matches are listed first. Under **Said or
+done** are the sessions where every word was said or done: in a message, a command and
+what it printed, or a change to a file. The newest comes first, with the line that matched.
+Choose one and the session opens at that line.
+
+From a terminal:
+
+```bash
+omni session search invoice spreadsheet
+```
+
+A word matches inside a longer one, in any case, so `fix` finds `fixed`. All the words
+have to be somewhere in the session, not necessarily on one line.
+
+Search finds only what you could read by opening the session. A secret omni
+[redacted](../redaction/) can't be found, and a client you shared one project with finds
+nothing from your others. It reads the session logs on this Mac each time: there is no
+separate index, and nothing is sent anywhere. Sessions removed by
+[retention](../recorded-sessions/) are no longer found.
 
 ## What needs a terminal
 
