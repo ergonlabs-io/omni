@@ -466,7 +466,18 @@ func resolveSession(ctx context.Context, d *daemonConn, arg string) (event.Sessi
 		return got.Session.ID, nil
 	}
 	var refused *api.Error
-	if !errors.As(err, &refused) || (refused.Data.Code != api.CodeNotFound && refused.Data.Code != api.CodeInvalidParams) {
+	if !errors.As(err, &refused) {
+		return "", err
+	}
+	// A paired device is told "not permitted", not "not found", of anything that
+	// isn't a session shared with it, a name or an address included. So those are
+	// looked up too, and the refusal stands if nothing is found.
+	var denied error
+	switch refused.Data.Code {
+	case api.CodeNotFound, api.CodeInvalidParams:
+	case api.CodeNotPermitted:
+		denied = err
+	default:
 		return "", err
 	}
 
@@ -504,6 +515,9 @@ func resolveSession(ctx context.Context, d *daemonConn, arg string) (event.Sessi
 		err := d.call(ctx, "session.resolve", api.ResolveAddressParams{Address: arg}, &found)
 		if err == nil {
 			return found.Session.ID, nil
+		}
+		if denied != nil {
+			return "", denied
 		}
 		if errors.As(err, &refused) && refused.Data.Code == api.CodeGone {
 			return "", &failure{code: exitUsage, msg: fmt.Sprintf("session %q is gone: it was deleted", arg)}
