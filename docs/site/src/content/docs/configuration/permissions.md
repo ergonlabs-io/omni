@@ -656,18 +656,30 @@ only in the memory of the client that asked for it.
 
 On a Mac you can also say yes in the omni app. The app doesn't give the yes itself: it
 asks the daemon, and the daemon asks you, in a system dialog of its own. The dialog
-shows what the daemon has, not what the app says: the session's name, the request in
-omni's words, the whole command, or a step's site, where it sends and the values it
-types, and any answer to a question that would go with the yes. "Don't Allow" is the
-default, so Return and Escape both say no, and so does leaving it for two minutes. Only
-your answer in that dialog counts, and it goes to the daemon alone. The yes goes in
-only for the exact request the dialog showed: if a request with the same ID has come
-since, it is refused.
+shows what the daemon has, as `omni approve` shows it, not what the app says: the
+session's name, the request in omni's words, the whole command with each of its
+arguments, a step's site, where it sends and its whole address, a document's whole
+change, and any answer to a question that would go with the yes. It also names the
+program that asked, by the name that program gives itself. It doesn't show text a step
+would type, which omni keeps out of view, and says so.
+
+Nothing is left out of a dialog. A request too long to show whole, or one that doesn't
+say what it would do (a Claude Code tool other than Bash, or a Codex file change), isn't
+asked about there: the app tells you to answer it with `omni approve` in a terminal.
+
+"Don't Allow" is the default, so Return and Escape both say no, and so does leaving it
+for two minutes. An Allow in the first second after the dialog opens counts as no, as
+it was likely a click meant for something else. Only your answer in that dialog counts,
+and it goes to the daemon alone. The yes goes in only for the exact request the dialog
+showed: if a request with the same ID has come since, it is refused.
 
 Anything can ask the daemon to ask you, but nothing gets a yes by asking. To keep the
 dialog from being used to pester you, a process a session started, or one on a terminal
-a session is using, can't ask; only one dialog shows at a time; and after you say no,
-omni won't ask about the same request again for half a minute. The phone, scripts on
+a session is using, can't ask; only one dialog shows at a time, with a few seconds between
+any two; after you say no, omni won't ask about that session's requests for half a
+minute, then twice as long after each further no, up to a quarter of an hour; and after
+three nos in ten minutes it asks nothing for two minutes. A dialog that couldn't be
+shown, or was closed, counts as a no. The phone, scripts on
 other devices and named clients can't ask. Any of them can say no, which needs nothing.
 
 There is no such dialog on Linux yet, so there a yes that needs you comes from a
