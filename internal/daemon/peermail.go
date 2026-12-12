@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
@@ -43,7 +44,10 @@ type RemoteTaker interface {
 }
 
 // Why a session message was refused here, apart from api's reasons.
-const remoteNotPaired = "not_paired"
+const (
+	remoteNotPaired = "not_paired"
+	remoteExpired   = "expired"
+)
 
 // StartDelivery delivers the session messages in the peer inbox through t, now and
 // whenever one is stored, until Close. It runs once: a second call does nothing.
@@ -87,13 +91,10 @@ func (p *PeerLink) deliverWaiting(ctx context.Context) {
 	}
 	p.deliverMu.Lock()
 	defer p.deliverMu.Unlock()
-	msgs, err := p.inbox.Messages()
-	if err != nil {
-		p.logs.log(p.opts.Log, "the peer inbox can't be read", heldNotStored, "?", 0, cleanReason(err.Error()))
-		return
-	}
-	for _, m := range msgs {
-		if m.Type != inbox.RemoteType && m.Type != projectlink.MessageType {
+	p.expireMail(p.opts.now())
+	// From the index: only what delivery takes is read, one at a time.
+	for _, w := range p.inbox.due() {
+		if w.typ != "" && w.typ != inbox.RemoteType && w.typ != projectlink.MessageType {
 			continue
 		}
 		if ctx.Err() != nil {
@@ -105,7 +106,26 @@ func (p *PeerLink) deliverWaiting(ctx context.Context) {
 			}
 			return // they wait in the inbox, unread, for resume
 		}
-		if m.Type == projectlink.MessageType {
+		m, err := p.inbox.read(w.key)
+		if err != nil {
+			var bad *notAMessage
+			switch {
+			case errors.Is(err, fs.ErrNotExist):
+			case errors.As(err, &bad):
+				p.opts.Log.Warn("peer message dropped: its file is damaged")
+				if err := p.inbox.Remove(w.key); err != nil {
+					p.logs.log(p.opts.Log, "peer message taken and not removed from the inbox", heldNotStored, "?", 0, cleanReason(err.Error()))
+				}
+			default:
+				p.logs.log(p.opts.Log, "the peer inbox can't be read", heldNotStored, "?", 0, cleanReason(err.Error()))
+				if w.typ != inbox.RemoteType {
+					return // it may be a revoke, which nothing after it may pass
+				}
+			}
+			continue
+		}
+		switch m.Type {
+		case projectlink.MessageType:
 			// In the same pass and order as session messages, so a revoke holds for
 			// what the same device sent after it (see projectlinks.go).
 			if err := p.takeLink(ctx, m); err != nil {
@@ -115,9 +135,23 @@ func (p *PeerLink) deliverWaiting(ctx context.Context) {
 				return
 			}
 			p.removeTaken(m)
-			continue
+		case inbox.RemoteType:
+			p.deliverOne(ctx, *tp, m)
 		}
-		p.deliverOne(ctx, *tp, m)
+	}
+}
+
+// expireMail drops what waited too long to be delivered.
+func (p *PeerLink) expireMail(now time.Time) {
+	n, err := p.inbox.expire(now)
+	if n > 0 {
+		p.opts.Log.Warn("peer messages expired before they were delivered", "count", n)
+		for range n {
+			p.countRemote(remoteExpired)
+		}
+	}
+	if err != nil {
+		p.logs.log(p.opts.Log, "expired peer messages not removed", heldNotStored, "?", 0, cleanReason(err.Error()))
 	}
 }
 

@@ -157,6 +157,19 @@ type Delivered struct {
 
 const retention, skew = identity.Retention, identity.ClockSkew
 
+// ClockError is ErrClock for an envelope that passed every check before it, the
+// signature included: From is the identity hash of the paired device that sent it.
+type ClockError struct {
+	From   [32]byte
+	SentAt time.Time
+}
+
+func (e *ClockError) Error() string {
+	return fmt.Sprintf("%v: sent at %s", ErrClock, e.SentAt.Format(time.RFC3339))
+}
+
+func (e *ClockError) Unwrap() error { return ErrClock }
+
 // Open checks env in order and returns its message, or why it was refused: protocol
 // version, expiry,
 // recipient, envelope key, decryption, sender, signature, inner recipient, send time,
@@ -277,7 +290,7 @@ func (r *Receiver) open(env []byte, keep func(*Delivered) error) (*Delivered, er
 	sentAt := time.UnixMilli(in.sentAtMS).UTC()
 	switch {
 	case sentAt.Before(now.Add(-retention - skew)), sentAt.After(now.Add(skew)):
-		return nil, fmt.Errorf("%w: sent at %s", ErrClock, sentAt.Format(time.RFC3339))
+		return nil, &ClockError{From: in.fromFP, SentAt: sentAt}
 	case o.ExpiresAt().After(sentAt.Add(retention + time.Second)):
 		return nil, fmt.Errorf("%w: it expires more than %s after it was sent", ErrMalformed, retention)
 	case !peer.SucceededAt.IsZero() && sentAt.After(peer.SucceededAt.Add(skew)):

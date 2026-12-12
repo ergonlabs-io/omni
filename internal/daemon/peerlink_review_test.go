@@ -377,7 +377,8 @@ func TestAPrunedEnvelopeKeyOpensNothingMore(t *testing.T) {
 		_, in := link.Status()
 		return in.Dropped["unknown_key"] == 1
 	})
-	checkExactlyOnce(t, link, []string{"before"})
+	// Neither is there: a month on, the first has expired undelivered.
+	checkExactlyOnce(t, link, nil)
 }
 
 func TestRelayReasonsAreCleanedAndCut(t *testing.T) {

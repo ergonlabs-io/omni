@@ -244,6 +244,10 @@ func StartPeerLink(opts PeerLinkOptions) (*PeerLink, error) {
 	if p.inbox, err = openPeerInbox(opts.Home, opts.now); err != nil {
 		return nil, err
 	}
+	if r := p.inbox.recovered; r != (inboxRecovery{}) {
+		opts.Log.Warn("peer inbox cleared of messages that wouldn't be delivered",
+			"unusable", r.unusable, "expired", r.expired, "over_quota", r.overQuota)
+	}
 	keys, err := identity.OpenEnvelopes(opts.Home)
 	if err != nil {
 		return nil, err
@@ -518,14 +522,27 @@ func (p *PeerLink) receive(l *relayLink, env []byte) (ack bool, held string) {
 		return true, ""
 	}
 	if why == heldClock && rid != "?" {
-		if herr := p.inbox.hold(rid, env); herr == nil {
+		var from []byte
+		if ce := (*peerproto.ClockError)(nil); errors.As(err, &ce) {
+			from = ce.From[:]
+		}
+		if herr := p.inbox.hold(rid, from, env); herr == nil {
 			p.countHeld(heldClock)
 			l.logs.log(p.opts.Log, "peer envelope kept to open later", why, rid, len(env), cleanReason(err.Error()))
 			return true, ""
+		} else if errors.Is(herr, errPeerQuota) {
+			why = heldOverQuota
 		} else if !errors.Is(herr, errHoldFull) {
 			err = herr
 			why = heldNotStored
 		}
+	}
+	if why == heldOverQuota {
+		// Dropped, not left at the relay: there it would take up the delivery window,
+		// and keep every other device's messages behind it.
+		p.count(dropOverQuota, false)
+		l.logs.log(p.opts.Log, "peer envelope dropped", dropOverQuota, rid, len(env), "")
+		return true, ""
 	}
 	if why == heldInboxFull {
 		p.inboxFull.Store(true)
@@ -543,12 +560,17 @@ func (p *PeerLink) retryHeld() {
 	if paused, err := p.checkPause(); paused || err != nil {
 		return // nothing is opened while paused; it is tried again at resume
 	}
-	names, envs, err := p.inbox.heldEnvelopes()
+	names, err := p.inbox.heldNames()
 	if err != nil {
 		p.logs.log(p.opts.Log, "peer envelopes kept to open later can't be read", heldNotStored, "?", 0, cleanReason(err.Error()))
 		return
 	}
-	for i, env := range envs {
+	for _, name := range names {
+		env, err := p.inbox.readHeld(name)
+		if err != nil {
+			p.logs.log(p.opts.Log, "peer envelope kept to open later can't be read", heldNotStored, "?", 0, cleanReason(err.Error()))
+			continue
+		}
 		ack, why, err := p.take(&p.logs, env)
 		if !ack {
 			if why != heldClock {
@@ -556,7 +578,7 @@ func (p *PeerLink) retryHeld() {
 			}
 			continue
 		}
-		if err := p.inbox.unhold(names[i]); err != nil {
+		if err := p.inbox.unhold(name); err != nil {
 			p.logs.log(p.opts.Log, "peer envelope kept to open later not removed", heldNotStored, relayIDOf(env), len(env), cleanReason(err.Error()))
 		}
 	}
@@ -585,9 +607,9 @@ func (p *PeerLink) take(logs *dropLog, env []byte) (ack bool, why string, err er
 	}
 	var st stageResult
 	staged := false
-	var got, live, bundle *peerproto.Delivered
+	var live, bundle, vouch *peerproto.Delivered
+	unread := false
 	_, err = p.recv.OpenKeep(env, func(d *peerproto.Delivered) error {
-		got = d
 		if p.opts.openHook != nil {
 			if err := p.opts.openHook(d); err != nil {
 				return err
@@ -605,6 +627,17 @@ func (p *PeerLink) take(logs *dropLog, env []byte) (ack bool, why string, err er
 			bundle = d
 			return nil
 		}
+		if d.Type == peerproto.VouchType {
+			// So is a vouch: it goes to the pins, to wait for this device's person.
+			vouch = d
+			return nil
+		}
+		if !storedTypes[d.Type] {
+			// Nothing here would ever take it out of the inbox. The replay state records
+			// it, so the relay doesn't send it again.
+			unread = true
+			return nil
+		}
 		var err error
 		st, err = p.inbox.stage(d)
 		staged = err == nil
@@ -618,14 +651,21 @@ func (p *PeerLink) take(logs *dropLog, env []byte) (ack bool, why string, err er
 		p.takeBundle(bundle)
 		return true, "", nil
 	}
+	if err == nil && vouch != nil {
+		p.takeVouch(vouch)
+		p.count("", false)
+		return true, "", nil
+	}
+	if err == nil && unread {
+		p.count(dropUnknownType, false)
+		logs.log(p.opts.Log, "peer envelope dropped", dropUnknownType, rid, len(env), "")
+		return true, "", nil
+	}
 	if err == nil {
 		if err := p.commit(st.key); err != nil {
 			return false, heldNotStored, err
 		}
 		p.count("", st.committed)
-		if got != nil && got.Type == peerproto.VouchType && !st.committed {
-			p.takeVouch(got)
-		}
 		p.noteStored()
 		return true, "", nil
 	}
@@ -664,6 +704,9 @@ func (p *PeerLink) take(logs *dropLog, env []byte) (ack bool, why string, err er
 		return false, heldClock, err
 	case errors.Is(err, errInboxFull):
 		return false, heldInboxFull, err
+	case errors.Is(err, errPeerQuota):
+		// receive drops it; retryHeld keeps the one it holds until there is room.
+		return false, heldOverQuota, err
 	}
 	reason := dropReason(err)
 	if reason == "" {
@@ -699,6 +742,14 @@ const (
 	heldInboxFull = "inbox_full"
 	heldNotStored = "not_stored"
 	heldPaused    = "paused"
+	// heldOverQuota is an envelope from a device with too much waiting here.
+	heldOverQuota = "peer_quota"
+)
+
+// Drop reasons that are this daemon's own, for PeerInboundStatus.Dropped.
+const (
+	dropUnknownType = "unknown_type"
+	dropOverQuota   = "over_quota"
 )
 
 // heldWords says what a held envelope is waiting for, for a relay's status.

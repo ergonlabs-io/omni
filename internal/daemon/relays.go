@@ -112,6 +112,14 @@ func prunePeerKeysOnce(home string, link *PeerLink, now time.Time, logf func(str
 		if inbox == nil {
 			inbox, err = openPeerInbox(home, time.Now)
 		}
+		if err == nil && link != nil {
+			link.expireMail(now)
+		} else if err == nil {
+			var n int
+			if n, err = inbox.expire(now); n > 0 {
+				logf("%d peer messages expired before they were delivered", n)
+			}
+		}
 		if err == nil {
 			err = inbox.sweep(now)
 		}

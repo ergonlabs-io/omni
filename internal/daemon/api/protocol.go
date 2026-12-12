@@ -349,7 +349,9 @@ type PeerInboundStatus struct {
 	// Dropped is keyed by reason: "malformed", "expired", "not_for_me", "unknown_key",
 	// "undecryptable", "unknown_sender", "revoked", "bad_signature", "misaddressed",
 	// "replay", "cloned", "too_large", "newer_version" (sealed with a protocol version
-	// newer than this omni opens: update it) or "old_version" (one it no longer opens).
+	// newer than this omni opens: update it), "old_version" (one it no longer opens),
+	// "unknown_type" (a kind of message this omni doesn't take) or "over_quota" (its
+	// sender has too much waiting here already).
 	Dropped map[string]int64 `json:"dropped,omitempty"`
 	// Held counts the times an envelope was left at the relay to come again, by why:
 	// "clock" (its send time is out of range, as when this device's clock is wrong),
@@ -374,8 +376,8 @@ type PeerInboundStatus struct {
 	// stored, by why: "not_paired" (the sender's pin is revoked or has run out since),
 	// "malformed", "too_large" (over this daemon's budget.message_max_bytes),
 	// "no_target" (no session at that address), "unreadable" (a wrapped agent with no
-	// bridge), "ended", or "policy" (the target's policy doesn't allow it). No
-	// session's log has any of them.
+	// bridge), "ended", "policy" (the target's policy doesn't allow it) or "expired"
+	// (it waited too long to be delivered). No session's log has any of them.
 	Refused map[string]int64 `json:"refused,omitempty"`
 }
 
