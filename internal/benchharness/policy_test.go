@@ -222,3 +222,25 @@ func TestTheGateHoldsARunToItsCallLimit(t *testing.T) {
 		t.Errorf("refused %v", st.Refused)
 	}
 }
+
+func TestAHeldSpendCapIsTheWorstCase(t *testing.T) {
+	prices := ledger.DefaultPrices()
+	p := RunPolicy{Model: "claude-sonnet-5-5", Class: ClassPaid, Milestone: "compare-harnesses", CapUSD: 5,
+		Harnesses: []Harness{Native{}}, N: 10, Tasks: tasksOf(VisibilityPublic, VisibilityPublic), SpendHeld: true}
+	l, err := p.Check(prices, priceDay)
+	if err != nil {
+		t.Fatalf("a held cap whose unheld worst case is over it: %v", err)
+	}
+	if *l.WorstCaseUSD != 5 || *l.UnheldUSD <= 5 {
+		t.Errorf("worst %g, unheld %g: want the $5 cap, and more than it unheld", *l.WorstCaseUSD, *l.UnheldUSD)
+	}
+	for _, w := range []string{"worst-case spend: $5.00, the cap, held by the gate", "could cost $"} {
+		if d := l.Describe(p); !strings.Contains(d, w) {
+			t.Errorf("description lacks %q:\n%s", w, d)
+		}
+	}
+	// One call at the token limits still has to fit.
+	p.CapUSD = 0.01
+	_, err = p.Check(prices, priceDay)
+	wantErr(t, err, "one call at the token limits", "over the $0.01 cap")
+}

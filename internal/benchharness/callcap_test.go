@@ -1,6 +1,7 @@
 package benchharness
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 
@@ -160,5 +161,114 @@ func TestAResumeCountsCallsOfARunThatWasCutShort(t *testing.T) {
 	journal := []*RunResult{{Dir: dir, Usage: Usage{Calls: 4}}, {Dir: filepath.Join(out, "runs", "demo", "mini", "2-1"), Usage: Usage{Calls: 3}}}
 	if got := c.callsMade(journal); got != 7 {
 		t.Errorf("a journaled run was counted twice or missed: %d, want 7", got)
+	}
+}
+
+func TestTheSpendCapCountsCallsNotYetOnTheMeterAtTheDearest(t *testing.T) {
+	spent := 0.40
+	b := NewCallBudget(0, 0)
+	b.HoldSpend(1.00, 0.25, func() float64 { return spent })
+	b.settle = time.Hour // nothing leaves the meter's blind spot in this test
+	// $0.40 spent: room for two calls at $0.25 that aren't on the meter yet, not three.
+	if !b.Take() || !b.Take() {
+		t.Fatal("two calls fit under the cap")
+	}
+	if b.Take() {
+		t.Error("a third call could take spend to $1.15, past the $1.00 cap")
+	}
+	if !b.Exhausted() || !b.SpendHit() || !strings.Contains(b.Why(), "$1.00 of model spend") {
+		t.Errorf("exhausted %v, spend hit %v, why %q", b.Exhausted(), b.SpendHit(), b.Why())
+	}
+
+	// A call that has ended stays counted until the recorder has had time to write it.
+	b = NewCallBudget(0, 0)
+	b.HoldSpend(1.00, 0.25, func() float64 { return spent })
+	b.settle = 50 * time.Millisecond
+	b.Take()
+	b.Take()
+	b.Done()
+	spent = 0.45 // the first call's row landed, at $0.05
+	deadline := time.Now().Add(5 * time.Second)
+	for !func() bool { b.mu.Lock(); defer b.mu.Unlock(); return b.open == 1 }() {
+		if time.Now().After(deadline) {
+			t.Fatal("an ended call never left the meter's blind spot")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !b.Take() {
+		t.Error("$0.45 spent and one call open at $0.25: one more fits under $1.00")
+	}
+}
+
+func TestTheSpendMeterPricesEveryRunsWireAndSkipsRefusals(t *testing.T) {
+	out := t.TempDir()
+	in, outTok := int64(1_000_000), int64(0)
+	write := func(dir string, rows ...ledger.Row) {
+		p := filepath.Join(out, "runs", "t", "h", dir, "wire", "s", ledger.RowsFile)
+		must(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		var b strings.Builder
+		for _, r := range rows {
+			line, err := json.Marshal(r)
+			must(t, err)
+			b.Write(line)
+			b.WriteByte('\n')
+		}
+		must(t, os.WriteFile(p, []byte(b.String()), 0o644))
+	}
+	priced := ledger.Row{Model: "claude-sonnet-5-5", Time: priceDay, Status: 200, Tokens: ledger.Tokens{Uncached: &in, Output: &outTok}}
+	one := ledger.DefaultPrices().Cost(priced)
+	if one.Effective == nil {
+		t.Fatal("the test model has no price")
+	}
+	write("1-1", priced, ledger.Row{Model: "claude-sonnet-5-5", Time: priceDay, Status: 429})
+	write("1-2", priced, ledger.Row{Model: "unpriced", Time: priceDay, Status: 200, Tokens: ledger.Tokens{Uncached: &in, Output: &outTok}})
+	m := &SpendMeter{Out: out, Prices: ledger.DefaultPrices(), PerCall: 7}
+	if got, want := m.Spent(), 2**one.Effective+7; abs(got-want) > 1e-9 {
+		t.Errorf("spent %g, want two priced calls, nothing for the 429 and the dearest for the unpriced one: %g", got, want)
+	}
+	write("2-1", priced)
+	if got, want := m.Spent(), 3**one.Effective+7; abs(got-want) > 1e-9 {
+		t.Errorf("after another run's call: spent %g, want %g", got, want)
+	}
+}
+
+func abs(x float64) float64 {
+	if x < 0 {
+		return -x
+	}
+	return x
+}
+
+func TestACampaignStopsAtItsSpendCap(t *testing.T) {
+	task, base := fixture(t)
+	fake := newFakeEngine(t, base)
+	out := t.TempDir()
+	c := campaign(t, fake, fake, task, out, &miniAgent{engine: fake}) // a run is 2 calls
+	c.N = 4
+	// The scripted model has no price, so each of its calls is metered at the dearest:
+	// $1. Under $3.50 the first run's two calls fit, and four runs' eight can't.
+	c.SpendCapUSD, c.Prices, c.PerCallUSD = 3.5, ledger.DefaultPrices(), 1
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	if err := c.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	runs, _ := ReadJournal(out)
+	var passed, capped, calls int
+	for _, r := range runs {
+		calls += r.Usage.Calls
+		switch r.Status {
+		case StatusPassed:
+			passed++
+		case StatusCallCap:
+			capped++
+		}
+	}
+	if passed < 1 || capped < 1 || calls > 3 || !c.CapReached || !c.Budget.SpendHit() {
+		t.Fatalf("journal of %d: %d passed, %d capped, %d calls ($%d at $1 each, cap $3.50), cap reached %v", len(runs), passed, capped, calls, calls, c.CapReached)
+	}
+	rep := BuildReport(ReportContext{Set: SetFixture, Model: "m", N: 4, SpendCapUSD: 3.5}, runs)
+	if md := rep.Markdown(); !strings.Contains(md, "spend was held to $3.50") {
+		t.Errorf("the report doesn't say the spend cap stopped the campaign:\n%s", md)
 	}
 }

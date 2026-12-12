@@ -140,6 +140,18 @@ go run ./cmd/omni-bench run --tasks internal/benchharness/sheets --set repo --mo
   --harness omni-doc,omni-doc-guard --scripted-oracle --only x04-receivables-aging --n 1 --out /tmp/x04-scripted
 ```
 
+**Answer shapes.** A grader that refuses a right answer in a form nobody tried scores the
+model as wrong, as h01's did when it took only the invoice number for the duplicate and not
+the line's document number. A task can say what other
+answers it takes in `shapes/`, beside `tests/` and `solution/` and never in the agent's image:
+`pass-<name>.sh` turns the reference answer into another a person would count as right, and
+`fail-<name>.sh` into a likely mistake. A scripted-oracle run, once its own answer passes,
+grades it again once per shape, each in a fresh verifier container with the shape script run
+as root in the work directory just before the tests (after the harness has put back what the
+check reads, such as a browser task's `site_state.json`). A shape graded the wrong way, or a
+shape script that fails, fails the oracle run, and each shape's log is in the run's
+`shapes/` folder. A task with shapes has at least one of each kind; h01 and b10 have them.
+
 **v3 tasks** (`sheets/v3.subset`; the designs are in eval-tasks-v3, kept with the research notes) cover what
 the tasks above no longer show, since doc setups pass them nearly always:
 
@@ -359,13 +371,16 @@ prints what it comes to. It refuses, in this order:
 - **A paid model needs `--milestone <what it is for>` and `--budget-usd <cap>`**, a cap a
   person sets. No cap, no start. It also needs a price in the price table, or its worst case
   can't be bounded.
-- **The worst case has to fit under the cap.** It is the most a campaign can do: harness
-  runs that call a model, times 3 attempts (the runner's retry limit), times `--max-calls`
-  calls a run (200 by default), times the dearest call at `--max-input` and `--max-output`
-  tokens (200k and 32k by default) with no cache hit or the longest cache write. A paid
-  run's call limit is held by the gate, which refuses the call past it. A free model's isn't
-  held unless `--max-calls` is given, because cutting a long local run short would change
-  what is measured.
+- **The worst case has to fit under the cap.** A paid campaign's spend is held by the gate
+  (below), so its worst case is the cap itself, and the check only needs one call at the
+  token limits to fit under it. What the campaign could cost if nothing but the call limits
+  held it is still printed: harness runs that call a model, times 3 attempts (the runner's
+  retry limit), times `--max-calls` calls a run (200 by default), times the dearest call at
+  `--max-input` and `--max-output` tokens (200k and 32k by default) with no cache hit or the
+  longest cache write. That figure ran 20 to 50 times what campaigns spent, and it used to
+  be what had to fit. A paid run's call limit is held by the gate, which refuses the call
+  past it. A free model's isn't held unless `--max-calls` is given, because cutting a long
+  local run short would change what is measured.
 
 The hosted check stands on a task's visibility being true. The runner can't tell. A person
 marking a private repository public sends it to a provider that may keep it.
@@ -376,8 +391,21 @@ that omni's price table doesn't list takes `--prices <file>`, in the format of
 from one provider, so price the table at that provider's rates. `--max-input` and
 `--max-output` are not held by the gate: they only size the worst case.
 
-The worst case counts only the model's list price, from the table's date, and the cap is
-checked up front and not metered as the campaign goes.
+**The spend cap is held as the campaign goes.** Before each call to a paid model, the gate
+prices what this campaign's calls have cost so far, from the rows each run's recorder wrote
+(every attempt, a resumed campaign's earlier runs and runs cut short included), with the same
+price table. A call whose response hasn't been recorded yet counts as the dearest call. A call
+starts only if what is spent, plus every call not yet on the meter, plus itself, fits under
+`--budget-usd`; past that the run stops with status `call-capped`, not failed and not scored,
+no further run starts, and the report says the spend cap stopped it. A refusal with no usage
+(a 429) costs nothing; a row the table can't price counts as the dearest call. So a campaign
+holds its own spend, whatever else uses the key, and needs no watchdog reading the account's
+credits. On the browser tasks of 2026-12-11 the meter came to $0.707 where OpenRouter billed
+$0.701.
+
+The cap is only as good as the price table: it holds what the table says the calls cost, at
+the model's list price from the table's date. Price the table at the `--upstream` provider's
+rates.
 
 ## Hosted models
 

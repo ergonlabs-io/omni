@@ -114,6 +114,10 @@ type RunPolicy struct {
 	MaxCallsTotal int
 	MaxInput      int64
 	MaxOutput     int64
+	// SpendHeld says the gate holds the campaign's own spend to CapUSD (see
+	// [CallBudget.HoldSpend]). Then the cap, not calls times the dearest call, is
+	// the worst case, and only one call has to fit under it.
+	SpendHeld bool
 }
 
 // Limits is the most a campaign can do, as checked before it starts.
@@ -128,8 +132,12 @@ type Limits struct {
 	// WorstPerCallUSD is the dearest a call can be at the token limits, with no
 	// cache hit and the dearest cache write. Nil means the model has no price.
 	WorstPerCallUSD *float64
-	// WorstCaseUSD is MaxCalls times that. Zero for a free model, nil if unknown.
+	// WorstCaseUSD is MaxCalls times that, or the cap if the gate holds spend to it
+	// and that is less. Zero for a free model, nil if unknown.
 	WorstCaseUSD *float64
+	// UnheldUSD is MaxCalls times the dearest call, what the campaign could cost if
+	// nothing but the call limits held it. Set for a paid model only.
+	UnheldUSD *float64
 }
 
 // CallLimitEnforced says whether the gate holds each run to MaxCallsPerRun. A paid
@@ -156,7 +164,9 @@ func (p RunPolicy) withDefaults() RunPolicy {
 // The rules, all of which err toward refusing:
 //   - a hosted free model never sees a task that isn't marked public;
 //   - a model that isn't free runs only for a milestone, under a budget cap a
-//     person set, and only if its worst case fits under that cap;
+//     person set, and only if its worst case fits under that cap: calls times the
+//     dearest call, or, when the gate holds the campaign's spend to the cap, the
+//     cap itself, so long as one call at the token limits fits under it;
 //   - a paid model with no price in the table has no worst case, so it is refused.
 func (p RunPolicy) Check(prices *ledger.PriceTable, at time.Time) (Limits, error) {
 	p = p.withDefaults()
@@ -209,7 +219,16 @@ func (p RunPolicy) Check(prices *ledger.PriceTable, at time.Time) (Limits, error
 		return l, fmt.Errorf("benchharness: %s has no price in the table (version %s), so its worst case can't be bounded", p.Model, prices.Version)
 	}
 	worst := *per * float64(l.MaxCalls)
-	l.WorstPerCallUSD, l.WorstCaseUSD = per, &worst
+	unheld := worst
+	l.WorstPerCallUSD, l.WorstCaseUSD, l.UnheldUSD = per, &worst, &unheld
+	if p.SpendHeld {
+		if *per > p.CapUSD {
+			return l, fmt.Errorf("benchharness: one call at the token limits can cost $%.4f, over the $%.2f cap. "+
+				"Lower --max-input or --max-output, or ask for a larger cap", *per, p.CapUSD)
+		}
+		worst = min(worst, p.CapUSD)
+		return l, nil
+	}
 	if worst > p.CapUSD {
 		return l, fmt.Errorf("benchharness: worst case $%.2f is over the $%.2f cap (%d calls at up to $%.4f each). "+
 			"Lower --max-calls, --max-input or --max-output, run fewer tasks or replicates, or ask for a larger cap",
@@ -267,6 +286,10 @@ func (l Limits) Describe(p RunPolicy) string {
 		b.WriteString("  worst-case spend: unknown\n")
 	case p.Class.Free():
 		b.WriteString("  worst-case spend: $0.00 (free model)\n")
+	case p.SpendHeld:
+		fmt.Fprintf(&b, "  worst-case spend: $%.2f, the cap, held by the gate from what the campaign's calls cost (milestone %q). "+
+			"Without it, %d calls at up to $%.4f each (%d input and %d output tokens, no cache hit) could cost $%.2f\n",
+			*l.WorstCaseUSD, p.Milestone, l.MaxCalls, *l.WorstPerCallUSD, p.MaxInput, p.MaxOutput, *l.UnheldUSD)
 	default:
 		fmt.Fprintf(&b, "  worst-case spend: $%.2f (at most $%.4f a call: %d input and %d output tokens, no cache hit); cap $%.2f, milestone %q\n",
 			*l.WorstCaseUSD, *l.WorstPerCallUSD, p.MaxInput, p.MaxOutput, p.CapUSD, p.Milestone)

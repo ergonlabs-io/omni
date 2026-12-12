@@ -52,3 +52,37 @@ func TestSheetTasksFollowTheFormat(t *testing.T) {
 		}
 	}
 }
+
+// TestAnswerShapesAreScripts checks that every task's answer shapes load: each is a
+// pass-<name>.sh or fail-<name>.sh, and a task with shapes has at least one of each,
+// so its grader is shown both taking another right answer and refusing a wrong one.
+// The shapes themselves run in the task's scripted-oracle run (see the README).
+func TestAnswerShapesAreScripts(t *testing.T) {
+	for _, set := range []string{"sheets", "office", "browser"} {
+		entries, err := os.ReadDir(set)
+		must(t, err)
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			task, err := LoadTask(filepath.Join(set, e.Name()))
+			must(t, err)
+			shapes, err := task.Shapes()
+			if err != nil {
+				t.Error(err)
+				continue
+			}
+			pass, fail := 0, 0
+			for _, s := range shapes {
+				if s.Pass {
+					pass++
+				} else {
+					fail++
+				}
+			}
+			if len(shapes) > 0 && (pass == 0 || fail == 0) {
+				t.Errorf("%s: has %d pass- and %d fail- shapes; it needs at least one of each", task.ID, pass, fail)
+			}
+		}
+	}
+}

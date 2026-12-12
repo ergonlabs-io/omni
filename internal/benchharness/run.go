@@ -120,6 +120,10 @@ type RunConfig struct {
 	Budget *CallBudget
 	// Version is omni's own, for the recording.
 	Version string
+	// Shapes re-grades a passing run once for each of the task's answer shapes (see
+	// [Task.Shapes]). Only a scripted-oracle run sets it: its end state is the
+	// reference answer the shapes are written against.
+	Shapes bool
 }
 
 // Run takes one task from a fresh container to a verdict. Whatever goes wrong,
@@ -323,11 +327,16 @@ func run(ctx context.Context, c RunConfig, r *RunResult) error {
 	undo = append(undo, func(ctx context.Context) { _ = c.Engine.RemoveImage(ctx, final) })
 
 	began := time.Now()
-	reward, extra, err := verify(ctx, c, final, workDir)
+	reward, extra, err := verify(ctx, c, final, workDir, "")
 	r.Extra = extra
 	r.VerifySec = time.Since(began).Seconds()
 	if err != nil {
 		return fmt.Errorf("verifying: %w", err)
+	}
+	if c.Shapes && reward >= 1 {
+		if err := checkShapes(ctx, c, final, workDir); err != nil {
+			return err
+		}
 	}
 	r.Reward = reward
 	r.Status = StatusFailed
@@ -546,11 +555,42 @@ func keepTraces(ctx context.Context, c RunConfig, id string) {
 	}
 }
 
+// checkShapes re-grades the reference answer once for each of the task's answer
+// shapes, and fails if the grader takes a wrong one or refuses a right one. h01's
+// grader once refused a right answer in a form nobody had tried (the duplicate named
+// by its document number), so a task that knows its other valid forms says so here,
+// and its oracle run proves the grader takes them.
+func checkShapes(ctx context.Context, c RunConfig, image, workDir string) error {
+	shapes, err := c.Task.Shapes()
+	if err != nil {
+		return err
+	}
+	var wrong []string
+	for _, sh := range shapes {
+		reward, _, err := verify(ctx, c, image, workDir, sh.Path)
+		if err != nil {
+			return fmt.Errorf("answer shape %s: %w", sh.Name, err)
+		}
+		if passed := reward >= 1; passed != sh.Pass {
+			want := map[bool]string{true: "pass", false: "fail"}
+			wrong = append(wrong, fmt.Sprintf("%s should %s but did not (see shapes/%s.log)", sh.Name, want[sh.Pass], sh.Name))
+		}
+	}
+	if len(wrong) > 0 {
+		return fmt.Errorf("the grader got %d of %d answer shapes wrong: %s", len(wrong), len(shapes), strings.Join(wrong, "; "))
+	}
+	return nil
+}
+
 // verify runs the hidden tests in a fresh container made from the agent's final
 // files. Nothing the agent left running survives into it, and the tests didn't
 // exist until now, so it could neither read nor edit them. Paths it planted where
 // the verifier works are removed first.
-func verify(ctx context.Context, c RunConfig, image, workDir string) (float64, json.RawMessage, error) {
+//
+// shape, if not empty, is an answer-shape script run just before the tests, after
+// the harness has put back what the verifier reads; its log goes to
+// shapes/<name>.log, not verifier.log.
+func verify(ctx context.Context, c RunConfig, image, workDir, shape string) (float64, json.RawMessage, error) {
 	network := NoNetwork
 	if c.Task.TestNetwork {
 		network = "bridge"
@@ -590,11 +630,38 @@ func verify(ctx context.Context, c RunConfig, image, workDir string) (float64, j
 	}
 	run, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	log, err := os.Create(filepath.Join(c.Dir, "verifier.log"))
+	logPath := filepath.Join(c.Dir, "verifier.log")
+	if shape != "" {
+		name := strings.TrimSuffix(filepath.Base(shape), ".sh")
+		if err := os.MkdirAll(filepath.Join(c.Dir, "shapes"), 0o755); err != nil {
+			return 0, nil, err
+		}
+		logPath = filepath.Join(c.Dir, "shapes", name+".log")
+	}
+	log, err := os.Create(logPath)
 	if err != nil {
 		return 0, nil, err
 	}
 	defer log.Close()
+	if shape != "" {
+		if err := mustExec(ctx, s, "mkdir", "-p", shapesDir); err != nil {
+			return 0, nil, err
+		}
+		script := shapesDir + "/" + filepath.Base(shape)
+		if err := c.Engine.CopyIn(ctx, id, shape, script); err != nil {
+			return 0, nil, err
+		}
+		fmt.Fprintf(log, "== answer shape %s\n", filepath.Base(shape))
+		exit, err := c.Engine.Exec(run, id, ExecSpec{Argv: []string{"bash", script}, Dir: workDir, Stdout: log, Stderr: log})
+		if err != nil {
+			return 0, nil, fmt.Errorf("shape script: %w", err)
+		}
+		if exit != 0 {
+			// A shape that couldn't make its answer would grade the reference one.
+			return 0, nil, fmt.Errorf("shape script exited %d (see %s)", exit, logPath)
+		}
+		fmt.Fprintf(log, "== tests\n")
+	}
 	if _, err := c.Engine.Exec(run, id, ExecSpec{Argv: []string{"bash", testsDir + "/test.sh"},
 		Dir: workDir, Stdout: log, Stderr: log}); err != nil {
 		return 0, nil, fmt.Errorf("test.sh: %w", err)

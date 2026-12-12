@@ -28,6 +28,8 @@ const (
 	logsDir     = "/logs"
 	rewardFile  = "/logs/verifier/reward.txt"
 	solutionDir = "/solution"
+	// shapesDir is where an answer-shape script goes in a verifier's container.
+	shapesDir = "/logs/shapes"
 )
 
 // The limits of what this machine can give one task. Docker has 8 CPUs and 8 GB
@@ -261,6 +263,41 @@ func (t *Task) Ineligible() string {
 }
 
 // Oracle reads the task's reference solution.
+// Shape is one answer shape: a script that turns a task's reference answer into
+// another answer, and whether the grader should pass it.
+type Shape struct {
+	Name string // the file's name without .sh, such as pass-amount-with-currency
+	Path string
+	Pass bool
+}
+
+// Shapes are the task's answer shapes, from shapes/pass-*.sh and shapes/fail-*.sh.
+// Each runs in the verifier's container just before the tests, as root in the work
+// directory, and changes the reference answer the scripted oracle left: into another
+// form a person would count as right (pass-), or into a likely mistake (fail-). The
+// folder is beside tests/ and solution/, never in the agent's image. A task with no
+// shapes folder has none.
+func (t *Task) Shapes() ([]Shape, error) {
+	dir := filepath.Join(t.Dir, "shapes")
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var shapes []Shape
+	for _, e := range entries {
+		name, ok := strings.CutSuffix(e.Name(), ".sh")
+		pass, fail := strings.HasPrefix(name, "pass-"), strings.HasPrefix(name, "fail-")
+		if e.IsDir() || !ok || !(pass || fail) {
+			return nil, fmt.Errorf("benchharness: task %s: shapes/%s is not a pass-<name>.sh or fail-<name>.sh script", t.ID, e.Name())
+		}
+		shapes = append(shapes, Shape{Name: name, Path: filepath.Join(dir, e.Name()), Pass: pass})
+	}
+	return shapes, nil
+}
+
 func (t *Task) Oracle() (string, error) {
 	b, err := os.ReadFile(filepath.Join(t.Dir, "solution", "solve.sh"))
 	if errors.Is(err, os.ErrNotExist) {

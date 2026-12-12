@@ -373,3 +373,41 @@ func TestLimitedRunsWaitAndBrokenOnesRunOut(t *testing.T) {
 		t.Errorf("a scored run was queued again: %+v", todo)
 	}
 }
+
+// TestAnOracleRunRegradesItsAnswerShapes checks that a scripted-oracle run grades the
+// reference answer once per shape, and fails when the grader takes a wrong shape or
+// refuses a right one; a model's run grades only its own answer.
+func TestAnOracleRunRegradesItsAnswerShapes(t *testing.T) {
+	shape := func(t *testing.T, task *Task, name, line string) {
+		t.Helper()
+		p := filepath.Join(task.Dir, "shapes", name+".sh")
+		must(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		must(t, os.WriteFile(p, []byte("#!/bin/bash\necho '"+line+"' > \"$ROOT/app/code.txt\"\n"), 0o644))
+	}
+	run := func(t *testing.T, task *Task, base string, shapes bool) *RunResult {
+		engine := newFakeEngine(t, base)
+		model := serve(t, &Scripted{Model: "scripted-model", Steps: []Step{{Bash: `echo fixed > code.txt`}, {Text: "Done."}}})
+		return runFixture(t, RunConfig{Engine: engine, Task: task, Harness: &miniAgent{engine: engine}, ModelURL: model, Shapes: shapes})
+	}
+
+	task, base := fixture(t)
+	shape(t, task, "pass-fixed-with-a-note", "fixed, and tested")
+	shape(t, task, "fail-left-broken", "broken")
+	if r := run(t, task, base, true); r.Status != StatusPassed {
+		t.Fatalf("shapes the grader gets right: status %s: %s", r.Status, r.Error)
+	}
+
+	shape(t, task, "pass-said-differently", "repaired")
+	r := run(t, task, base, true)
+	if r.Status != StatusError || !strings.Contains(r.Error, "pass-said-differently should pass") ||
+		strings.Contains(r.Error, "fail-left-broken") {
+		t.Fatalf("a right answer the grader refuses: status %s: %s", r.Status, r.Error)
+	}
+	if _, err := os.Stat(filepath.Join(r.Dir, "shapes", "pass-said-differently.log")); err != nil {
+		t.Errorf("the shape's own log: %v", err)
+	}
+
+	if r := run(t, task, base, false); r.Status != StatusPassed {
+		t.Fatalf("a run that isn't the oracle's ran shapes: status %s: %s", r.Status, r.Error)
+	}
+}

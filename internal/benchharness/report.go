@@ -36,6 +36,8 @@ type ReportContext struct {
 	// every call in the journal, set by BuildReport.
 	MaxCallsTotal int `json:"max_calls_total,omitempty"`
 	CallsMade     int `json:"calls_made"`
+	// SpendCapUSD is the spend the gate held the campaign to, zero for none.
+	SpendCapUSD float64 `json:"spend_cap_usd,omitempty"`
 }
 
 // Metric is a number over a harness's scored runs.
@@ -334,6 +336,18 @@ func caveats(c ReportContext, r *Report) []string {
 				c.MaxCallsTotal, c.CallsMade, capped, StatusCallCap))
 		default:
 			notes = append(notes, fmt.Sprintf("The campaign was limited to %d model calls in all and made %d, so the cap did not stop it.", c.MaxCallsTotal, c.CallsMade))
+		}
+	}
+	if c.SpendCapUSD > 0 {
+		capped := 0
+		for _, run := range r.Runs {
+			if run.Status == StatusCallCap {
+				capped++
+			}
+		}
+		if capped > 0 {
+			notes = append(notes, fmt.Sprintf("The campaign's model spend was held to $%.2f. %d run(s) were stopped by a cap (status %s, not failed and not scored), and runs that had not started are missing from this report. Pass rates cover only the runs that finished.",
+				c.SpendCapUSD, capped, StatusCallCap))
 		}
 	}
 	notes = append(notes, heldOutNotes(c)...)

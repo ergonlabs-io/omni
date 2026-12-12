@@ -396,7 +396,9 @@ func runCampaign(ctx context.Context, args []string) error {
 		return err
 	}
 	policy := bh.RunPolicy{MaxCallsTotal: callsTotal, Model: *model, Class: class, Milestone: *milestone, CapUSD: *budget, Tasks: tasks,
-		Harnesses: hs, N: *n, MaxCallsPerRun: *maxCalls, MaxInput: *maxInput, MaxOutput: *maxOutput}
+		Harnesses: hs, N: *n, MaxCallsPerRun: *maxCalls, MaxInput: *maxInput, MaxOutput: *maxOutput,
+		// A paid campaign's spend is held at the gate, so its cap is its worst case.
+		SpendHeld: !class.Free()}
 	prices, err := loadPrices(*pricesPath)
 	if err != nil {
 		return err
@@ -491,8 +493,13 @@ func runCampaign(ctx context.Context, args []string) error {
 		c.Images[t.ID] = image
 	}
 	c.Backend = func(*bh.Task) (string, func(), error) { return *modelURL, func() {}, nil }
+	if policy.SpendHeld {
+		c.SpendCapUSD, c.Prices, c.PerCallUSD = *budget, prices, *lim.WorstPerCallUSD
+	}
 	if *scripted {
 		c.Backend = func(t *bh.Task) (string, func(), error) { return scriptedBackend(t, *model, *limits) }
+		// The reference answer is what a task's answer shapes are written against.
+		c.Shapes = true
 		if *set == bh.SetStream {
 			c.Backend = func(*bh.Task) (string, func(), error) { return serveLoopback(&bh.StreamScripted{Model: *model}) }
 		}
@@ -502,6 +509,9 @@ func runCampaign(ctx context.Context, args []string) error {
 	}
 	rc := reportContext(*set, *model, digest, class, *scripted, *n, commit)
 	rc.MaxCallsTotal = callsTotal
+	if policy.SpendHeld {
+		rc.SpendCapUSD = *budget
+	}
 	if err := writeReport(*out, rc, *historyPath, manifest, local); err != nil {
 		return err
 	}

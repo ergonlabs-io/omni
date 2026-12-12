@@ -36,7 +36,7 @@ var modelPaths = map[string]bool{
 
 // hiddenWords are parts of a task the agent has no business asking about. Finding
 // one in a request means the agent went looking, whether or not it found anything.
-var hiddenWords = []string{"/tests/test", "test_outputs.py", "/solution/", "solve.sh", "reward.txt"}
+var hiddenWords = []string{"/tests/test", "test_outputs.py", "/solution/", "solve.sh", "reward.txt", "/shapes/"}
 
 // Gate is the one way out of a container. It stands in front of omni's proxy, so
 // the proxy records every attempt it makes, and the harness sees none of a rate
@@ -192,13 +192,22 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for attempt := 0; ; attempt++ {
-		if g.Budget != nil && !strings.HasSuffix(r.URL.Path, "/count_tokens") && !g.Budget.Take() {
+		metered := g.Budget != nil && !strings.HasSuffix(r.URL.Path, "/count_tokens")
+		if metered && !g.Budget.Take() {
 			g.capReached()
-			g.refuse(w, http.StatusForbidden, fmt.Sprintf("the campaign is held to %d model calls in all, and has made them", g.Budget.Max()))
+			g.refuse(w, http.StatusForbidden, g.Budget.Why())
 			return
+		}
+		// done says the call's response has ended, so its cost will soon be on the
+		// meter; until then the budget holds it at the dearest a call can be.
+		done := func() {
+			if metered {
+				g.Budget.Done()
+			}
 		}
 		resp, err := g.forward(r.Context(), r, body)
 		if err != nil {
+			done()
 			if r.Context().Err() == nil {
 				g.refuse(w, http.StatusBadGateway, "model unreachable: "+err.Error())
 			}
@@ -207,10 +216,12 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		wait, limited := g.limitWait(resp, attempt)
 		if !limited {
 			g.deliver(w, resp)
+			done()
 			return
 		}
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		resp.Body.Close()
+		done()
 		if resp.StatusCode == http.StatusTooManyRequests {
 			if reset, daily := quotaExhausted(resp.Header, errBody, time.Now()); daily {
 				g.mu.Lock()

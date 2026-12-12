@@ -61,6 +61,14 @@ type Campaign struct {
 	// progress stops at its next call with StatusCallCap. Zero is no cap.
 	MaxCallsTotal int
 	Log           *log.Logger
+	// Shapes is [RunConfig.Shapes] for every run: set for a scripted-oracle campaign.
+	Shapes bool
+	// SpendCapUSD holds the campaign's own model spend, priced from what its runs'
+	// recorders wrote with Prices, under the cap (see [CallBudget.HoldSpend]).
+	// PerCallUSD is the dearest one call can be. Zero cap is none.
+	SpendCapUSD float64
+	Prices      *ledger.PriceTable
+	PerCallUSD  float64
 
 	// Budget is built by Run from MaxCallsTotal and the journal.
 	Budget *CallBudget
@@ -204,6 +212,14 @@ func (c *Campaign) Run(ctx context.Context) error {
 		return err
 	}
 	c.Budget = NewCallBudget(c.MaxCallsTotal, c.callsMade(runs))
+	if c.SpendCapUSD > 0 {
+		if c.Prices == nil || c.PerCallUSD <= 0 {
+			return errors.New("benchharness: a spend cap needs a price table and the dearest a call can be")
+		}
+		meter := &SpendMeter{Out: c.Out, Prices: c.Prices, PerCall: c.PerCallUSD}
+		c.Budget.HoldSpend(c.SpendCapUSD, c.PerCallUSD, meter.Spent)
+		c.Log.Printf("spend cap: $%.2f, held at the gate; $%.2f already spent by this campaign", c.SpendCapUSD, meter.Spent())
+	}
 	for {
 		runs, err := ReadJournal(c.Out)
 		if err != nil {
@@ -284,7 +300,7 @@ func (c *Campaign) stopForCap() bool {
 		return false
 	}
 	c.CapReached = true
-	c.Log.Printf("call cap reached: %d of %d model calls made, so no further run starts", c.Budget.Used(), c.Budget.Max())
+	c.Log.Printf("cap reached: %s (%d model calls made), so no further run starts", c.Budget.Why(), c.Budget.Used())
 	return true
 }
 
@@ -381,6 +397,7 @@ func (c *Campaign) runOne(ctx context.Context, s planStep) *RunResult {
 		Replicate: s.replicate,
 		Attempt:   s.attempt,
 		Dir:       filepath.Join(c.Out, "runs", s.task.ID, s.harness.Name(), fmt.Sprintf("%d-%d", s.replicate, s.attempt)),
+		Shapes:    c.Shapes,
 		MaxHold:   c.MaxHold,
 		MaxCalls:  c.MaxCalls,
 		Budget:    c.Budget,
