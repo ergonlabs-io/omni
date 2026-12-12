@@ -2205,6 +2205,7 @@ query: string
 export interface SearchSessionsResult {
 hits: (SearchHit[] | null)
 more?: (boolean | null)
+partial?: (boolean | null)
 unread?: (number | null)
 }
 export interface SeqResult {

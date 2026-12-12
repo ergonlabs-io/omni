@@ -162,6 +162,11 @@ func (c *conn) redactShared(session event.SessionID, item event.Item) event.Item
 // shownSession is a session as this client may have it. A named client gets no
 // folders and no model: where the work is and what serves it are the owner's.
 func (c *conn) shownSession(s Session) Session {
+	// A title made from the first prompt is an excerpt of it, so its web addresses
+	// are scrubbed as the prompt's own are (withoutCaptures).
+	if c != nil && s.Title.Source == TitlePrompt && !c.seesCaptures() {
+		s.Title.Text = event.ScrubURLs(s.Title.Text)
+	}
 	// No connection is the daemon's own sweep, which has no client to scope to.
 	if !c.scoped() {
 		return s

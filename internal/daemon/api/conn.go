@@ -98,6 +98,8 @@ type conn struct {
 	panes   map[string]*paneWatch
 	nextSub int
 	waiting int // calls answering late, which count towards maxSubscriptions
+	// endSearch ends the session.search last asked for.
+	endSearch context.CancelFunc
 }
 
 func newConn(s *Server, t FrameConn, ctx context.Context, cancel context.CancelFunc) *conn {

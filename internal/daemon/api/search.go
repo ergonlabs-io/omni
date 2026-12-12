@@ -5,11 +5,14 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -23,6 +26,10 @@ import (
 // and what was removed from a log is gone from search at once. Every entry it
 // matches goes through conn.shown first, as session.read's do, so a word is
 // found only if this client could read it.
+//
+// A search can take seconds, so it holds no lock while it reads: a scoped
+// client's takes sharingMu to choose its sessions, and again to answer, leaving
+// out any that stopped being shared in between.
 
 const (
 	searchDefaultHits = 20
@@ -33,6 +40,27 @@ const (
 	searchLineRunes   = 160 // of the matching line
 	searchNearRunes   = 80  // of the line before and after it
 )
+
+const (
+	// searchTimeLimit is how long one call looks before it answers with what it has.
+	searchTimeLimit = 20 * time.Second
+	// How many searches run at once: the owner's, and apart from them those of all
+	// scoped clients together, which so can't hold up the owner's.
+	searchOwnerSlots  = 2
+	searchSharedSlots = 1
+)
+
+// searching is the daemon's state for session.search.
+type searching struct {
+	owner, shared chan struct{}
+	limit         time.Duration
+	// reading, if a test sets it, is called before each session is read.
+	reading func(event.SessionID)
+}
+
+func newSearching() searching {
+	return searching{owner: make(chan struct{}, searchOwnerSlots), shared: make(chan struct{}, searchSharedSlots), limit: searchTimeLimit}
+}
 
 func (c *call) sessionSearch(p SearchSessionsParams) (SearchSessionsResult, error) {
 	q, err := searchQueryOf(p.Query)
@@ -47,42 +75,95 @@ func (c *call) sessionSearch(p SearchSessionsParams) (SearchSessionsResult, erro
 		limit = searchDefaultHits
 	}
 	limit = min(limit, searchMaxHits)
-	// A scoped client's call runs whole before a change to sharing, or after it, so
-	// it can't be put off. The owner's can, and then holds up none of its other calls.
-	if c.c.scoped() {
-		return c.search(c.ctx, q, p.ProjectID, limit)
+	ctx, done := c.c.newSearch(c.s.searching.limit)
+	c.later = func() (any, error) {
+		defer done()
+		return c.search(ctx, q, p.ProjectID, limit)
 	}
-	c.later = func() (any, error) { return c.search(c.ctx, q, p.ProjectID, limit) }
 	return SearchSessionsResult{}, nil
+}
+
+// newSearch is the context of a connection's next search. It ends the one before,
+// whose answer whoever typed on no longer wants.
+func (c *conn) newSearch(limit time.Duration) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(c.ctx, limit)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.endSearch != nil {
+		c.endSearch()
+	}
+	c.endSearch = cancel
+	return ctx, cancel
+}
+
+// underSharing runs fn with sharing held still, for a client that sharing limits.
+func (c *call) underSharing(fn func()) {
+	if c.c.scoped() {
+		c.s.sharingMu.RLock()
+		defer c.s.sharingMu.RUnlock()
+	}
+	fn()
+}
+
+// searchFound is a session that holds every word.
+type searchFound struct {
+	sum *summary
+	hit SearchHit // all of it but Session
 }
 
 // search finds the sessions that hold every word, newest match first. It reads
 // them in the order they were last active, and stops once none left could hold a
-// newer match than the ones it has.
+// newer match than the ones it has. Ended by ctx, it answers with what it found
+// and says that it didn't read everything.
 func (c *call) search(ctx context.Context, q searchQuery, project event.ProjectID, limit int) (SearchSessionsResult, error) {
+	out := SearchSessionsResult{Hits: []SearchHit{}}
+	slots := c.s.searching.owner
+	if c.c.scoped() {
+		slots = c.s.searching.shared
+	}
+	select {
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
+	case <-ctx.Done():
+		out.Partial = true
+		return out, nil
+	}
+
 	sums, err := c.s.sums.all(ctx)
 	if err != nil {
+		if ctx.Err() != nil {
+			out.Partial = true
+			return out, nil
+		}
 		return SearchSessionsResult{}, err
 	}
 	// Only what this client could open: the filter session.list applies.
-	sums = slices.DeleteFunc(slices.Clone(sums), func(sum *summary) bool {
-		return (project != "" && sum.meta.ProjectID != project) || !c.c.sessionMay(sum.meta.ID, grantObserve)
+	sums = slices.Clone(sums)
+	c.underSharing(func() {
+		sums = slices.DeleteFunc(sums, func(sum *summary) bool {
+			return (project != "" && sum.meta.ProjectID != project) || !c.c.sessionMay(sum.meta.ID, grantObserve)
+		})
 	})
 	active := func(sum *summary) int64 { return max(sum.fold.activityMs, sum.meta.CreatedAtMs) }
 	slices.SortFunc(sums, func(a, b *summary) int {
 		return cmp.Or(cmp.Compare(active(b), active(a)), strings.Compare(string(b.meta.ID), string(a.meta.ID)))
 	})
 
-	out := SearchSessionsResult{Hits: []SearchHit{}}
+	// A log's own bytes may be looked through only where this client is shown them
+	// as they are. Otherwise which entries are passed over, or how long a search
+	// takes, would tell it about what the view takes out.
+	asWritten := !c.c.scoped() && c.c.seesCaptures()
+
+	var found []searchFound
 	workers := min(runtime.NumCPU(), searchWorkers)
 	batch := workers * 4
-	for at := 0; at < len(sums); at += batch {
-		if len(out.Hits) >= limit && out.Hits[limit-1].AtMs >= active(sums[at]) {
+	for at := 0; at < len(sums) && !out.Partial; at += batch {
+		if len(found) >= limit && found[limit-1].hit.AtMs >= active(sums[at]) {
 			out.More = true
 			break
 		}
 		group := sums[at:min(at+batch, len(sums))]
-		found := make([]*SearchHit, len(group))
+		got := make([]*searchFound, len(group))
 		failed := make([]error, len(group))
 		var next sync.Mutex
 		i := 0
@@ -98,41 +179,51 @@ func (c *call) search(ctx context.Context, q searchQuery, project event.ProjectI
 					if n >= len(group) {
 						return
 					}
-					found[n], failed[n] = c.searchSession(ctx, group[n], q, &lower)
+					buf := &lower
+					if !asWritten {
+						buf = nil
+					}
+					got[n], failed[n] = c.searchSession(ctx, group[n], q, buf)
 				}
 			})
 		}
 		wg.Wait()
-		if err := ctx.Err(); err != nil {
-			return SearchSessionsResult{}, err
-		}
-		for n, hit := range found {
-			if err := failed[n]; err != nil && !skippable(err) {
+		out.Partial = ctx.Err() != nil
+		for n, f := range got {
+			if err := failed[n]; err != nil && !skippable(err) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 				// One damaged log must not hide every other session, and the answer
 				// says that it isn't whole.
 				c.s.logf("api: search of %s: %v", group[n].meta.ID, err)
 				out.Unread++
 			}
-			if hit != nil {
-				out.Hits = append(out.Hits, *hit)
+			if f != nil {
+				found = append(found, *f)
 			}
 		}
-		slices.SortStableFunc(out.Hits, func(a, b SearchHit) int { return cmp.Compare(b.AtMs, a.AtMs) })
+		slices.SortStableFunc(found, func(a, b searchFound) int { return cmp.Compare(b.hit.AtMs, a.hit.AtMs) })
 	}
-	if len(out.Hits) > limit {
-		out.Hits, out.More = out.Hits[:limit], true
-	}
+
+	// Sharing can have changed while the logs were read, so it is asked again.
+	c.underSharing(func() {
+		found = slices.DeleteFunc(found, func(f searchFound) bool { return !c.c.sessionMay(f.sum.meta.ID, grantObserve) })
+		if len(found) > limit {
+			found, out.More = found[:limit], true
+		}
+		for _, f := range found {
+			f.hit.Session = c.sessionOf(f.sum)
+			out.Hits = append(out.Hits, f.hit)
+		}
+	})
 	return out, nil
 }
 
 // searchMatch is one entry that holds some of the words.
 type searchMatch struct {
-	words               uint32 // a bit per word of the query
-	seq                 uint64
-	atMs                int64
-	id                  event.ItemID
-	kind                event.Kind
-	before, line, after string
+	words uint32 // a bit per word of the query
+	seq   uint64
+	atMs  int64
+	id    event.ItemID
+	kind  event.Kind
 }
 
 func (m searchMatch) better(than searchMatch) bool {
@@ -148,29 +239,46 @@ func popcount(x uint32) (n int) {
 }
 
 // searchSession is a session's hit, or nil if it doesn't hold every word. The
-// words may be in different entries, or in its name.
-func (c *call) searchSession(ctx context.Context, sum *summary, q searchQuery, lower *[]byte) (*SearchHit, error) {
+// words may be in different entries, or in its name. lower is a buffer for looking
+// through the log's bytes before decoding them, or nil where that isn't allowed.
+func (c *call) searchSession(ctx context.Context, sum *summary, q searchQuery, lower *[]byte) (*searchFound, error) {
+	if c.s.searching.reading != nil {
+		c.s.searching.reading(sum.meta.ID)
+	}
 	// By item, as a later entry of an item replaces the earlier one: what it no
-	// longer says is not found.
+	// longer says is not found. Only the words are kept, not the text.
 	matches := map[event.ItemID]searchMatch{}
 	_, _, err := c.s.cfg.Sessions.Scan(ctx, sum.meta.ID, sessionlog.Cursor{}, func(l sessionlog.Line) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		delete(matches, l.ID)
 		if !searchedKinds[l.Kind] {
 			return nil
 		}
-		// Decoding and filtering an entry costs far more than looking for the words
-		// in its bytes, and most hold none.
-		if raw := l.Item(); raw != nil && !q.mayBeIn(raw, lower) {
-			return nil
+		// Decoding an entry costs far more than looking for the words in its bytes,
+		// and most hold none.
+		if lower != nil {
+			if raw := l.Item(); raw != nil && !q.mayBeIn(raw, lower) {
+				return nil
+			}
 		}
 		e, err := l.Entry()
 		if err != nil {
 			return fmt.Errorf("%w: seq %d: %v", sessionlog.ErrCorrupt, l.Seq, err)
 		}
-		text := searchText(c.c.shown(e).Item)
-		if m, ok := q.match(text); ok {
-			m.seq, m.atMs, m.id, m.kind = l.Seq, l.EmittedAtMs, l.ID, l.Kind
-			matches[l.ID] = m
+		e = c.c.shown(e)
+		words := q.wordsIn(strings.ToLower(searchText(e.Item)))
+		if words == 0 {
+			return nil
+		}
+		// One too big for session.read is shown as a notice saying only that.
+		data, err := json.Marshal(e)
+		if err != nil {
+			return err
+		}
+		if len(data) <= readBudget {
+			matches[l.ID] = searchMatch{words: words, seq: l.Seq, atMs: l.EmittedAtMs, id: l.ID, kind: l.Kind}
 		}
 		return nil
 	})
@@ -180,8 +288,7 @@ func (c *call) searchSession(ctx context.Context, sum *summary, q searchQuery, l
 
 	// The name a person gave is matched, and not a title made from the first
 	// prompt: that is an excerpt of an entry, which is searched as it is shown.
-	session := c.sessionOf(sum)
-	held := q.wordsIn(strings.ToLower(session.Name))
+	held := q.wordsIn(strings.ToLower(c.sessionOf(sum).Name))
 	var best searchMatch
 	for _, m := range matches {
 		held |= m.words
@@ -192,16 +299,27 @@ func (c *call) searchSession(ctx context.Context, sum *summary, q searchQuery, l
 	if held != q.all() {
 		return nil, nil
 	}
-	hit := &SearchHit{Session: session, AtMs: best.atMs, Seq: best.seq, ItemID: best.id, Kind: best.kind, Before: best.before, Line: best.line, After: best.after}
-	if session.Title.Source == TitlePrompt && !c.c.seesCaptures() {
-		session.Title.Text = event.ScrubURLs(session.Title.Text)
-		hit.Session = session
-	}
+	f := &searchFound{sum: sum, hit: SearchHit{AtMs: best.atMs, Seq: best.seq, ItemID: best.id, Kind: best.kind}}
 	if best.words == 0 {
 		// Found by its name alone.
-		hit.AtMs = max(sum.fold.activityMs, sum.meta.CreatedAtMs)
+		f.hit.AtMs = max(sum.fold.activityMs, sum.meta.CreatedAtMs)
+		return f, nil
 	}
-	return hit, nil
+	// The one entry to show is read again.
+	err = c.s.cfg.Sessions.Walk(ctx, sum.meta.ID, best.seq, func(l sessionlog.Line) error {
+		if l.Seq == best.seq {
+			e, err := l.Entry()
+			if err != nil {
+				return fmt.Errorf("%w: seq %d: %v", sessionlog.ErrCorrupt, l.Seq, err)
+			}
+			f.hit.Before, f.hit.Line, f.hit.After = q.excerpt(searchText(c.c.shown(e).Item))
+		}
+		return errReadFull
+	})
+	if err != nil && !errors.Is(err, errReadFull) {
+		return nil, err
+	}
+	return f, nil
 }
 
 // searchedKinds are the entries a transcript shows. A kind not named here is never
@@ -328,13 +446,15 @@ func searchQueryOf(query string) (searchQuery, error) {
 		return q, invalidParams("query is over %d bytes", searchMaxQuery)
 	}
 	for _, w := range strings.Fields(strings.ToLower(event.Clean(query))) {
-		if !slices.Contains(q.words, w) {
+		// A lone letter or sign is in nearly every entry, so it narrows nothing. A
+		// lone character of another script can be a whole word.
+		if len(w) > 1 && !slices.Contains(q.words, w) {
 			q.words = append(q.words, w)
 		}
 	}
 	switch {
 	case len(q.words) == 0:
-		return q, invalidParams("query has no words")
+		return q, invalidParams("query has no words of 2 characters or more")
 	case len(q.words) > searchMaxWords:
 		return q, invalidParams("query has over %d words", searchMaxWords)
 	}
@@ -375,6 +495,9 @@ func (q searchQuery) mayBeIn(raw []byte, lower *[]byte) bool {
 		}
 		b = bytes.ToLower(raw)
 	} else {
+		if foldsToASCII(raw) || escapesLetter(raw) {
+			return true
+		}
 		b = append((*lower)[:0], raw...)
 		for i, ch := range b {
 			if 'A' <= ch && ch <= 'Z' {
@@ -384,6 +507,27 @@ func (q searchQuery) mayBeIn(raw []byte, lower *[]byte) bool {
 		*lower = b
 	}
 	return slices.ContainsFunc(q.quick, func(w []byte) bool { return bytes.Contains(b, w) })
+}
+
+// foldsToASCII says raw holds one of the two letters outside ASCII whose lower
+// case is in it: the dotted capital I and the Kelvin sign.
+func foldsToASCII(raw []byte) bool {
+	return bytes.Contains(raw, []byte("\u0130")) || bytes.Contains(raw, []byte("\u212a"))
+}
+
+// escapesLetter says raw writes an ASCII letter or digit as a JSON escape.
+func escapesLetter(raw []byte) bool {
+	for {
+		i := bytes.Index(raw, []byte(`\u00`))
+		if i < 0 || i+6 > len(raw) {
+			return false
+		}
+		n, err := strconv.ParseUint(string(raw[i+4:i+6]), 16, 8)
+		if r := rune(n); err == nil && r < utf8.RuneSelf && (unicode.IsLetter(r) || unicode.IsDigit(r)) {
+			return true
+		}
+		raw = raw[i+4:]
+	}
 }
 
 // wordsIn says which words are in text, which is lower case.
@@ -396,36 +540,31 @@ func (q searchQuery) wordsIn(text string) (words uint32) {
 	return words
 }
 
-// match says which words text holds, and shows the line that holds most of them
-// with the lines around it.
-func (q searchQuery) match(text string) (searchMatch, bool) {
-	m := searchMatch{words: q.wordsIn(strings.ToLower(text))}
-	if m.words == 0 {
-		return m, false
-	}
+// excerpt is the line of text that holds most of the words, with the lines around
+// it.
+func (q searchQuery) excerpt(text string) (before, line, after string) {
 	var lines []string
-	for line := range strings.SplitSeq(text, "\n") {
-		if line = strings.Join(strings.Fields(event.Clean(line)), " "); line != "" {
-			lines = append(lines, line)
+	for l := range strings.SplitSeq(text, "\n") {
+		if l = strings.Join(strings.Fields(event.Clean(l)), " "); l != "" {
+			lines = append(lines, l)
 		}
 	}
 	best, most := -1, 0
-	for i, line := range lines {
-		if n := popcount(q.wordsIn(strings.ToLower(line))); n > most {
+	for i, l := range lines {
+		if n := popcount(q.wordsIn(strings.ToLower(l))); n > most {
 			best, most = i, n
 		}
 	}
 	if best < 0 {
-		return m, false // what held a word was taken out by cleaning it
+		return "", "", ""
 	}
-	m.line = q.cut(lines[best])
 	if best > 0 {
-		m.before = event.Excerpt(lines[best-1], searchNearRunes)
+		before = event.Excerpt(lines[best-1], searchNearRunes)
 	}
 	if best+1 < len(lines) {
-		m.after = event.Excerpt(lines[best+1], searchNearRunes)
+		after = event.Excerpt(lines[best+1], searchNearRunes)
 	}
-	return m, true
+	return before, q.cut(lines[best]), after
 }
 
 // cut is a long line around its first word of the query.

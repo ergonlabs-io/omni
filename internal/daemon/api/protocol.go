@@ -888,6 +888,9 @@ type (
 		More bool `json:"more,omitempty"`
 		// Unread is how many sessions' logs couldn't be read, and weren't searched.
 		Unread int `json:"unread,omitempty"`
+		// Partial says not every session was read: the search ran out of time, or
+		// a later one from the same connection replaced it.
+		Partial bool `json:"partial,omitempty"`
 	}
 	// SearchHit is a session and the entry of it that holds most of the words, as
 	// session.read would give it to this client. A session found by its name alone

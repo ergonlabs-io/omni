@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -99,7 +101,7 @@ func TestSearchFindsSessionsByWhatWasSaidAndDone(t *testing.T) {
 
 	refused(t, c, "session.search", SearchSessionsParams{Query: "  "}, CodeInvalidParams)
 	refused(t, c, "session.search", SearchSessionsParams{Query: strings.Repeat("a", searchMaxQuery+1)}, CodeInvalidParams)
-	refused(t, c, "session.search", SearchSessionsParams{Query: "a", Limit: -1}, CodeInvalidParams)
+	refused(t, c, "session.search", SearchSessionsParams{Query: "aa", Limit: -1}, CodeInvalidParams)
 }
 
 func TestSearchIsNewestMatchFirst(t *testing.T) {
@@ -215,6 +217,14 @@ func TestSearchNeverMatchesWhatTheViewHides(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("a shown word found %v", hitIDs(got))
 	}
+	// Nor learn whether a guess is in it, from what a search for the mark left in
+	// its place finds: both guesses are said elsewhere, and only one is right.
+	mark := markIn(t, got[0].Line)
+	h.seed(s.ID, typed("0123456789 wrongguess42"))
+	right, wrong := search(t, c, mark+" 0123456789"), search(t, c, mark+" wrongguess42")
+	if len(right) != 1 || len(wrong) != 1 {
+		t.Errorf("%q found %d with the right guess and %d with a wrong one", mark, len(right), len(wrong))
+	}
 	if shown := got[0].Before + got[0].Line + got[0].After; strings.Contains(shown, secret) {
 		t.Errorf("the result shows the secret: %q", shown)
 	}
@@ -234,8 +244,38 @@ func TestSearchMatchesScrubbedAddresses(t *testing.T) {
 	}
 	got := search(t, c, "please")
 	if len(got) != 1 || strings.Contains(got[0].Line+got[0].Session.Title.Text, "zebra4242") {
-		t.Errorf("the hit = %+v", got)
+		t.Fatalf("the hit = %+v", got)
 	}
+	// The mark left where the query was tells nothing of what it was.
+	mark := "?" + event.ScrubbedQuery
+	if !strings.Contains(got[0].Line, mark) {
+		t.Fatalf("no scrubbed query in %q", got[0].Line)
+	}
+	h.seed(s.ID, typed("zebra4242 wrongguess42"))
+	right, wrong := search(t, c, mark+" zebra4242"), search(t, c, mark+" wrongguess42")
+	if len(right) != 1 || len(wrong) != 1 {
+		t.Errorf("found %d with the right guess and %d with a wrong one", len(right), len(wrong))
+	}
+	// And a title made from that prompt is scrubbed wherever the client reads it.
+	listed := rpc[ListSessionsResult](t, c, "session.list", ListSessionsParams{}).Sessions
+	read := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: s.ID}).Session
+	for _, title := range []Title{listed[0].Title, read.Title} {
+		if title.Source != TitlePrompt || strings.Contains(title.Text, "zebra4242") {
+			t.Errorf("title = %+v", title)
+		}
+	}
+}
+
+// markIn is the first word of line that redaction wrote.
+func markIn(t *testing.T, line string) string {
+	t.Helper()
+	for _, word := range strings.Fields(line) {
+		if strings.Contains(strings.ToLower(word), "redact") {
+			return word
+		}
+	}
+	t.Fatalf("no redaction mark in %q", line)
+	return ""
 }
 
 func TestSearchStaysInWhatIsShared(t *testing.T) {
@@ -266,6 +306,21 @@ func TestSearchStaysInWhatIsShared(t *testing.T) {
 			t.Errorf("%+v told the shared client %+v", p, got)
 		}
 	}
+
+	// Nor does it read what isn't shared, so how long it takes says nothing of it.
+	var mu sync.Mutex
+	var read []event.SessionID
+	h.srv.searching.reading = func(id event.SessionID) {
+		mu.Lock()
+		defer mu.Unlock()
+		read = append(read, id)
+	}
+	search(t, c, "payroll")
+	mu.Lock()
+	if !slices.Equal(read, []event.SessionID{mine.ID}) {
+		t.Errorf("the shared client's search read %v, want only %v", read, mine.ID)
+	}
+	mu.Unlock()
 
 	h.shareProject(mine.ProjectID)
 	if got, err := tryCall(c, "session.search", SearchSessionsParams{Query: "payroll"}); err == nil && len(got.Hits) != 0 {
@@ -310,12 +365,18 @@ func TestSearchCutsALongLineAroundTheWord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, ok := q.match(strings.Repeat("é", 400) + " NEEDLE\x1b[31m " + strings.Repeat("z", 400))
-	if !ok || !strings.Contains(m.line, "NEEDLE") || strings.ContainsRune(m.line, '\x1b') {
-		t.Fatalf("match = %v %q", ok, m.line)
+	long := strings.Repeat("é", 400)
+	before, line, after := q.excerpt(long + "\n" + long + " NEEDLE\x1b[31m " + strings.Repeat("z", 400) + "\n" + long)
+	if !strings.Contains(line, "NEEDLE") || strings.ContainsRune(line, '\x1b') {
+		t.Fatalf("line = %q", line)
 	}
-	if n := utf8.RuneCountInString(m.line); n > searchLineRunes+2 {
+	if n := utf8.RuneCountInString(line); n > searchLineRunes+2 {
 		t.Errorf("line is %d runes", n)
+	}
+	for _, near := range []string{before, after} {
+		if n := utf8.RuneCountInString(near); n == 0 || n > searchNearRunes {
+			t.Errorf("a line beside it is %d runes", n)
+		}
 	}
 }
 
@@ -329,9 +390,265 @@ func TestSearchFindsWordsOutsideASCII(t *testing.T) {
 		event.ToolCall{ToolCallID: "c1", Tool: "bash", ToolKind: event.ToolKindExecute, Title: "run", Status: event.ToolCompleted,
 			RawInput: []byte(`{"command":"echo \u8acb\u6c42"}`), RawOutput: []byte(`{"output":"a \"quoted\" && b"}`)},
 	)
-	for _, word := range []string{"март", "ОТЧЁТ", "請求", "&&", `"`} {
+	for _, word := range []string{"март", "ОТЧЁТ", "請求", "請", "&&", `"quoted`} {
 		if got := search(t, c, word); len(got) != 1 {
 			t.Errorf("%q found %v", word, hitIDs(got))
 		}
+	}
+}
+
+// The quick look through a log's bytes must not pass over what decoding would find.
+func TestSearchFindsWhatALogWritesAnotherWay(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("owner")
+	s := h.session(c, "s")
+	escaped := string(rune(92)) + "u0062anana"
+	h.seed(s.ID,
+		event.ToolCall{ToolCallID: "c1", Tool: "bash", ToolKind: event.ToolKindExecute, Title: "run", Status: event.ToolCompleted,
+			RawInput: []byte(`{"command":"echo ` + escaped + `"}`)},
+		typed("\u212Aelvin scale"), typed("\u0130stanbul office"),
+	)
+	for _, word := range []string{"banana", "kelvin", "istanbul"} {
+		if got := search(t, c, word); len(got) != 1 {
+			t.Errorf("%q found %v", word, hitIDs(got))
+		}
+	}
+}
+
+func TestSearchPassesOverWhatIsTooBigToShow(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("owner")
+	s := h.session(c, "s")
+	h.seed(s.ID, typed("hugeword "+strings.Repeat("x ", readBudget/2)), typed("smallword"))
+	if got := search(t, c, "hugeword"); len(got) != 0 {
+		t.Errorf("found an entry that is shown as a notice: %v", hitIDs(got))
+	}
+	if got := search(t, c, "smallword"); len(got) != 1 {
+		t.Errorf("found %v", hitIDs(got))
+	}
+}
+
+// Every kind of entry that is searched has its words found.
+func TestSearchReadsEveryKindItNames(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("owner")
+	said := map[event.Kind]event.Body{
+		event.KindUserMessage:      typed("word0x"),
+		event.KindAssistantMessage: said("word1x"),
+		event.KindReasoning:        event.Reasoning{Summary: "word2x"},
+		event.KindToolCall:         event.ToolCall{ToolCallID: "c1", Tool: "bash", ToolKind: event.ToolKindExecute, Title: "word3x", Status: event.ToolCompleted},
+		event.KindDiff:             event.Diff{Changes: []event.FileChange{{Path: "word4x.txt", Change: "modify"}}},
+		event.KindApprovalRequest:  event.ApprovalRequest{ApprovalID: "a1", Title: "word5x", Subject: event.Subject{Type: "command"}},
+		event.KindPeerMessage:      event.PeerMessage{From: "other", Type: "note", Authority: "peer", Body: []byte(`{"text":"word6x"}`)},
+		event.KindTodo:             event.Todo{Steps: []event.TodoStep{{Text: "word7x", Status: "pending"}}},
+		event.KindResult:           event.Result{Summary: "word8x", Status: "success"},
+		event.KindNotice:           event.Notice{Level: "info", Code: "note", Text: "word9x"},
+		event.KindDocumentCheck:    event.DocumentCheck{Turn: "t1", Files: []event.DocumentFile{{Path: "word10x.docx"}}},
+	}
+	if len(said) != len(searchedKinds) {
+		t.Fatalf("%d kinds are searched, and there are entries here for %d", len(searchedKinds), len(said))
+	}
+	for kind, body := range said {
+		s := h.session(c, string(kind))
+		h.seed(s.ID, body)
+		if got := search(t, c, searchText(event.Item{Body: body})); len(got) != 1 || got[0].Kind != kind {
+			t.Errorf("%s found %+v", kind, got)
+		}
+	}
+}
+
+func TestSearchCapsWhatOneCallAsks(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("owner")
+	for i := range 101 {
+		h.seed(h.session(c, "s"+strconv.Itoa(i)).ID, typed("common budget"))
+	}
+	got := rpc[SearchSessionsResult](t, c, "session.search", SearchSessionsParams{Query: "budget", Limit: 1000})
+	if len(got.Hits) != 100 || !got.More {
+		t.Errorf("%d hits, more %v", len(got.Hits), got.More)
+	}
+	// A lone letter narrows nothing, and is left out.
+	if got := search(t, c, "q budget"); len(got) != searchDefaultHits {
+		t.Errorf("with a lone letter: %d hits", len(got))
+	}
+	refused(t, c, "session.search", SearchSessionsParams{Query: "a b ?"}, CodeInvalidParams)
+	words := make([]string, 17)
+	for i := range words {
+		words[i] = "word" + strconv.Itoa(i)
+	}
+	search(t, c, strings.Join(words[:16], " "))
+	refused(t, c, "session.search", SearchSessionsParams{Query: strings.Join(words, " ")}, CodeInvalidParams)
+}
+
+// held is a hook on the reading of sessions, which can hold the first read until
+// it is let go.
+type heldReads struct {
+	reads          atomic.Int32
+	entered, letGo chan struct{}
+}
+
+func holdFirstRead(srv *Server) *heldReads {
+	held := &heldReads{entered: make(chan struct{}), letGo: make(chan struct{})}
+	srv.searching.reading = func(event.SessionID) {
+		if held.reads.Add(1) == 1 {
+			close(held.entered)
+			<-held.letGo
+		}
+	}
+	return held
+}
+
+type searchAnswer struct {
+	got SearchSessionsResult
+	err error
+}
+
+func goSearch(c *Client, query string) chan searchAnswer {
+	out := make(chan searchAnswer, 1)
+	go func() {
+		got, err := tryCall(c, "session.search", SearchSessionsParams{Query: query})
+		out <- searchAnswer{got, err}
+	}()
+	return out
+}
+
+func await[T any](t *testing.T, c <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-c:
+		return v
+	case <-time.After(testTimeout):
+		t.Fatalf("no %s", what)
+		panic("unreachable")
+	}
+}
+
+// While a shared client's search reads, what is shared can be changed, and what
+// stops being shared isn't in its answer.
+func TestSearchHoldsNoLockWhileItReads(t *testing.T) {
+	h := newSharingHarness(t)
+	owner := h.client("owner")
+	r := h.enroll(owner, "reviewer")
+	s := h.session(owner, "s")
+	h.seed(s.ID, typed("payroll"))
+	h.shareProject(s.ProjectID, entry(r.Name, "view"))
+	held := holdFirstRead(h.srv)
+	c := h.shared(r)
+	answer := goSearch(c, "payroll")
+	await(t, held.entered, "search")
+	var letGo sync.Once
+	defer letGo.Do(func() { close(held.letGo) })
+
+	// Its connection goes on answering, and the owner can stop sharing, which cuts
+	// the shared client off.
+	rpc[ListSessionsResult](t, c, "session.list", ListSessionsParams{})
+	h.shareProject(s.ProjectID)
+	letGo.Do(func() { close(held.letGo) })
+	if got := await(t, answer, "answer"); len(got.got.Hits) != 0 {
+		t.Errorf("after sharing ended: %v", hitIDs(got.got.Hits))
+	}
+}
+
+// What a shared client may see is asked again before it is answered, whether or
+// not a change to it cut the client off.
+func TestSearchAsksAgainBeforeItAnswers(t *testing.T) {
+	h := newSharingHarness(t)
+	owner := h.client("owner")
+	r := h.enroll(owner, "reviewer")
+	s := h.session(owner, "s")
+	h.seed(s.ID, typed("payroll"))
+	h.shareProject(s.ProjectID, entry(r.Name, "view"))
+	// Runs once the sessions are chosen, and leaves this one shared with nobody.
+	h.srv.searching.reading = func(id event.SessionID) {
+		h.srv.sharing.mu.Lock()
+		defer h.srv.sharing.mu.Unlock()
+		if h.srv.sharing.sessions == nil {
+			h.srv.sharing.sessions = map[event.SessionID]sharedSession{}
+		}
+		h.srv.sharing.sessions[id] = sharedSession{list: sharedList{ok: true}}
+	}
+	got := rpc[SearchSessionsResult](t, h.shared(r), "session.search", SearchSessionsParams{Query: "payroll"})
+	if len(got.Hits) != 0 || got.More {
+		t.Errorf("answer = %+v", got)
+	}
+}
+
+// Shared clients together run one search at a time, which holds up none of the
+// owner's.
+func TestSearchRunsOneSharedSearchAtATime(t *testing.T) {
+	h := newSharingHarness(t)
+	owner := h.client("owner")
+	r := h.enroll(owner, "reviewer")
+	s := h.session(owner, "s")
+	h.seed(s.ID, typed("payroll"))
+	h.shareProject(s.ProjectID, entry(r.Name, "view"))
+	held := holdFirstRead(h.srv)
+	first := goSearch(h.shared(r), "payroll")
+	await(t, held.entered, "search")
+
+	if got := search(t, owner, "payroll"); len(got) != 1 {
+		t.Errorf("the owner found %v", hitIDs(got))
+	}
+	second := goSearch(h.shared(r), "payroll")
+	select {
+	case <-second:
+		t.Error("a second shared search ran beside the first")
+	case <-time.After(200 * time.Millisecond):
+	}
+	if n := held.reads.Load(); n != 2 {
+		t.Errorf("%d reads, want the first shared search's and the owner's", n)
+	}
+	close(held.letGo)
+	for _, answer := range []chan searchAnswer{first, second} {
+		if got := await(t, answer, "answer"); got.err != nil || len(got.got.Hits) != 1 {
+			t.Errorf("answer = %+v %v", got.got, got.err)
+		}
+	}
+}
+
+func TestSearchEndsTheOneBefore(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("owner")
+	h.seed(h.session(c, "s").ID, typed("payroll"))
+	held := holdFirstRead(h.srv)
+	first := goSearch(c, "payroll")
+	await(t, held.entered, "search")
+	second := await(t, goSearch(c, "payroll"), "second answer")
+	close(held.letGo)
+	if second.err != nil || len(second.got.Hits) != 1 || second.got.Partial {
+		t.Errorf("the second = %+v %v", second.got, second.err)
+	}
+	if got := await(t, first, "first answer"); got.err != nil || !got.got.Partial || got.got.Unread != 0 {
+		t.Errorf("the first = %+v %v", got.got, got.err)
+	}
+}
+
+func TestSearchStopsAtItsTimeLimit(t *testing.T) {
+	h := newHarness(t)
+	h.srv.searching.limit = time.Nanosecond
+	c := h.client("owner")
+	h.seed(h.session(c, "s").ID, typed("payroll"))
+	got := rpc[SearchSessionsResult](t, c, "session.search", SearchSessionsParams{Query: "payroll"})
+	if !got.Partial || len(got.Hits) != 0 || got.Unread != 0 {
+		t.Errorf("answer = %+v", got)
+	}
+}
+
+func TestSearchStopsOnceNothingNewerIsLeft(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("owner")
+	for i := range searchWorkers * 8 {
+		h.seed(h.session(c, "old"+strconv.Itoa(i)).ID, typed("payroll"))
+	}
+	tick()
+	h.seed(h.session(c, "new").ID, typed("payroll"))
+	var reads atomic.Int32
+	h.srv.searching.reading = func(event.SessionID) { reads.Add(1) }
+	got := rpc[SearchSessionsResult](t, c, "session.search", SearchSessionsParams{Query: "payroll", Limit: 1})
+	if len(got.Hits) != 1 || !got.More {
+		t.Fatalf("answer = %+v", got)
+	}
+	if n := int(reads.Load()); n > searchWorkers*4 {
+		t.Errorf("read %d sessions for one hit", n)
 	}
 }

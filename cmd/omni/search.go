@@ -68,6 +68,9 @@ func runSearch(args []string) int {
 	if asJSON {
 		return printJSON(searchDocument{SchemaVersion: 1, SearchSessionsResult: got})
 	}
+	if got.Partial {
+		fmt.Fprintln(os.Stderr, "note: the search ran out of time before it had read every session; matches may be missing")
+	}
 	if len(got.Hits) == 0 {
 		fmt.Fprintln(os.Stderr, "nothing found")
 		return exitOK

@@ -66,7 +66,8 @@ Press **⌘K**, or click **Search** in the sidebar, and type a few words you rem
 as `invoice spreadsheet`. Sessions whose name matches are listed first. Under **Said or
 done** are the sessions where every word was said or done: in a message, a command and
 what it printed, or a change to a file. The newest comes first, with the line that matched.
-Choose one and the session opens at that line.
+Choose one and the session opens at that line. If the
+line is very far back in a long session, the app says so and loads it when you ask.
 
 From a terminal:
 
@@ -75,7 +76,9 @@ omni session search invoice spreadsheet
 ```
 
 A word matches inside a longer one, in any case, so `fix` finds `fixed`. All the words
-have to be somewhere in the session, not necessarily on one line.
+have to be somewhere in the session, not necessarily on one line. A single letter or
+symbol is ignored. A search that takes more than 20 seconds stops there and says that
+some sessions weren't read.
 
 Search finds only what you could read by opening the session. A secret omni
 [redacted](../redaction/) can't be found, and a client you shared one project with finds

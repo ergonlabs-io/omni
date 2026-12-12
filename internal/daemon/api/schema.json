@@ -10735,6 +10735,16 @@
             }
           ]
         },
+        "partial": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "unread": {
           "anyOf": [
             {

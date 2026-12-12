@@ -7,6 +7,7 @@ package api
 // reads or writes, and nothing else is taken or waited on under them.
 //
 //	sharingMu (RW)  outermost: a named client's whole call, or a change to sharing
+//	                (session.search lets go of it while it reads the logs)
 //	  -> wakeMu       one wake's ending at a time
 //	       -> mailMu  released before the wake writes anything
 //	  -> s.mu         Server's own state: running, stops, settling, children

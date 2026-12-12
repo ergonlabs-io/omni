@@ -353,6 +353,7 @@ type Server struct {
 	// until it is done and they are cut off. The owner's own calls never take it.
 	sharingMu sync.RWMutex
 	sharing   sharingCache
+	searching searching
 	// orgPolicy is the last read of the org's policy, for what goes out.
 	orgPolicy orgCache
 	// watching is who follows each session from a shared client or paired device.
@@ -462,6 +463,7 @@ func New(cfg Config) *Server {
 	s := &Server{
 		runs:          runs,
 		stop:          stop,
+		searching:     newSearching(),
 		running:       map[event.SessionID]bool{},
 		tasks:         map[event.SessionID]*tools.Processes{},
 		stops:         map[event.SessionID]*runStop{},
