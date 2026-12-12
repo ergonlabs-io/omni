@@ -445,6 +445,47 @@ func mainLogMarks(t *testing.T, d *streamDaemon, id string) []string {
 	return marks
 }
 
+// Two messages can be waiting by the time the peer's model is asked, as on a busy
+// machine, and the CI peer sends on both.
+func TestThePeerSendsEveryMessageThatWaits(t *testing.T) {
+	peer := httptest.NewServer(PeerScripted{})
+	defer peer.Close()
+	ask := func(messages ...map[string]any) string {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{"model": PeerModel, "messages": messages})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.Post(peer.URL+"/v1/messages", "application/json", bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		reply, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(reply)
+	}
+	text := func(s string) map[string]any { return map[string]any{"type": "text", "text": s} }
+	user := func(blocks ...map[string]any) map[string]any {
+		return map[string]any{"role": "user", "content": blocks}
+	}
+	sent := map[string]any{"role": "assistant", "content": []map[string]any{{"type": "tool_use", "id": "t1", "name": "message", "input": map[string]any{}}}}
+	result := map[string]any{"type": "tool_result", "tool_use_id": "t1", "content": "sent"}
+	waiting := user(text(relayMark+"ses_main\nCI: first"), text(relayMark+"ses_main\nCI: second"))
+
+	if got := ask(waiting); !strings.Contains(got, "CI: first") || strings.Contains(got, "CI: second") {
+		t.Errorf("the first call: %s", got)
+	}
+	if got := ask(waiting, sent, user(result)); !strings.Contains(got, "CI: second") {
+		t.Errorf("the second call: %s", got)
+	}
+	if got := ask(waiting, sent, user(result), sent, user(result)); strings.Contains(got, "CI:") || !strings.Contains(got, "Sent.") {
+		t.Errorf("with both sent: %s", got)
+	}
+}
+
 func TestTheSameStreamDeliversTheSameMessagesAtTheSameOffsets(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs a stream twice in real time")
@@ -466,7 +507,18 @@ func TestTheSameStreamDeliversTheSameMessagesAtTheSameOffsets(t *testing.T) {
 			t.Errorf("the run didn't settle: %+v", out.Requests)
 		}
 		runs = append(runs, out)
-		marks = append(marks, mainLogMarks(t, d, out.Session))
+		// The run settles when its work is done, which can be before the peer has sent
+		// on the last message it was given.
+		var got []string
+		for deadline := time.Now().Add(30 * time.Second); ; {
+			got = mainLogMarks(t, d, out.Session)
+			if len(got) >= len(fx.Messages) || time.Now().After(deadline) {
+				break
+			}
+			// sleep: polls for the peer's turn to put its message on the main log.
+			time.Sleep(20 * time.Millisecond)
+		}
+		marks = append(marks, got)
 	}
 	a, b := runs[0], runs[1]
 	if len(a.Deliveries) != len(fx.Messages) || len(b.Deliveries) != len(fx.Messages) {

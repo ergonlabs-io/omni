@@ -219,8 +219,10 @@ func streamStep(c conversation, delegate bool) Step {
 	return Step{Text: "Noted."}
 }
 
-// PeerScripted is the CI peer's model. Its input is "RELAY <session>\n<text>", which
-// it sends on with the message tool, then says it has.
+// PeerScripted is the CI peer's model. Each of its inputs is "RELAY <session>\n<text>",
+// which it sends on with the message tool, then says it has. It sends every one, in
+// the order they came: more than one can be waiting by the time the peer's model is
+// asked.
 type PeerScripted struct{}
 
 // ServeHTTP implements [http.Handler].
@@ -234,28 +236,30 @@ func (PeerScripted) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{"input_tokens":%d}`, len(body)/4)
 		return
 	}
-	conv, err := readLastUser(body)
+	conv, err := readRelays(body)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	step := Step{Text: "Sent."}
-	if head, text, ok := strings.Cut(conv.last, "\n"); ok && !conv.answered {
-		if to, ok := strings.CutPrefix(head, relayMark); ok {
-			step = Step{Tool: "message", Input: map[string]any{"to": strings.TrimSpace(to), "type": "chat", "text": text}}
+	if conv.sent < len(conv.relays) {
+		if head, text, ok := strings.Cut(conv.relays[conv.sent], "\n"); ok {
+			if to, ok := strings.CutPrefix(head, relayMark); ok {
+				step = Step{Tool: "message", Input: map[string]any{"to": strings.TrimSpace(to), "type": "chat", "text": text}}
+			}
 		}
 	}
 	(&Scripted{Model: PeerModel}).stream(w, conv.turns, len(body)/4, step)
 }
 
-type lastUser struct {
-	last     string
-	turns    int
-	answered bool // the last user message is a tool's result
+type relays struct {
+	relays []string // the requests, oldest first
+	sent   int      // how many the message tool has been called for
+	turns  int
 }
 
-// readLastUser finds the newest relay request. A peer session gets one at a time.
-func readLastUser(body []byte) (lastUser, error) {
+// readRelays reads a peer session's conversation so far.
+func readRelays(body []byte) (relays, error) {
 	var req struct {
 		Messages []struct {
 			Role    string          `json:"role"`
@@ -263,22 +267,22 @@ func readLastUser(body []byte) (lastUser, error) {
 		} `json:"messages"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
-		return lastUser{}, err
+		return relays{}, err
 	}
-	var l lastUser
+	var l relays
 	for _, m := range req.Messages {
 		if m.Role == "assistant" {
 			l.turns++
+			for _, b := range contentBlocks(m.Content) {
+				if b.Type == "tool_use" && b.Name == "message" {
+					l.sent++
+				}
+			}
 			continue
 		}
 		for _, b := range contentBlocks(m.Content) {
-			switch b.Type {
-			case "tool_result":
-				l.answered = true
-			case "text":
-				if strings.HasPrefix(b.Text, relayMark) {
-					l.last, l.answered = b.Text, false
-				}
+			if b.Type == "text" && strings.HasPrefix(b.Text, relayMark) {
+				l.relays = append(l.relays, b.Text)
 			}
 		}
 	}
