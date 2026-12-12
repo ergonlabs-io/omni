@@ -436,3 +436,20 @@ func TestWholeIsForTheList(t *testing.T) {
 		t.Errorf("%+v", a)
 	}
 }
+
+// omni approve answers the request it listed just now, by its digest: one that has
+// taken the same ID since is refused, not answered.
+func TestApproveNamesTheRequestItListed(t *testing.T) {
+	a := &approveArgs{id: "apr_2", decision: event.AllowOnce}
+	pending := []api.PendingApproval{
+		{SessionID: "ses_1", Request: event.ApprovalRequest{ApprovalID: "apr_1"}, Digest: "one"},
+		{SessionID: "ses_1", Request: event.ApprovalRequest{ApprovalID: "apr_2"}, Digest: "two"},
+	}
+	p := answerFor(a, "ses_1", pending, "tok")
+	if p.RequestDigest != "two" || p.Token != "tok" || p.ApprovalID != "apr_2" || p.ClientMsgID == "" {
+		t.Fatalf("answer %+v", p)
+	}
+	if p := answerFor(&approveArgs{id: "apr_9", decision: event.AllowOnce}, "", pending, ""); p.RequestDigest != "" {
+		t.Fatalf("named a request it didn't list: %+v", p)
+	}
+}

@@ -504,7 +504,7 @@ const approvalRefusedReason = "This session took in something from outside, so o
 
 // grantRefusedReason is why a client with no token can't open a tainted session's
 // network or git config, or widen its folders.
-const grantRefusedReason = "This session took in something from outside, so only you can give it more access: in the omni app, or in a terminal of your own, outside any session."
+const grantRefusedReason = "This session took in something from outside, so only a person at a terminal of their own can give it more access."
 
 // personOnlyReason is why a person-only question waits for a person's own client,
 // whatever the session's taint.

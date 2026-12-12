@@ -269,7 +269,7 @@ var methodTable = func() map[string]method {
 		anySession(shared(def("approval.list", grantApproval, (*call).approvalList))),
 		shared(def("approval.decide", grantApproval, (*call).approvalDecide)),
 		scopeChecked(def("approval.authenticate", grantApproval, (*call).approvalAuthenticate), (*conn).authenticateRefused),
-		scopeChecked(def("approval.authenticateApp", grantApproval, (*call).approvalAuthenticateApp), (*conn).authenticateRefused),
+		scopeChecked(def("approval.confirm", grantApproval, (*call).approvalConfirm), (*conn).authenticateRefused),
 		renounceApp(),
 		def("remote.connect", grantRemoteConnect, (*call).remoteConnect),
 
@@ -339,7 +339,7 @@ func hello() method {
 // renounceApp may come before hello, as it is the first thing the app's main process
 // sends on a connection it hands a page, ahead of anything the page sends.
 func renounceApp() method {
-	m := def("approval.renounceApp", "", (*call).approvalRenounceApp)
+	m := def("approval.renounceApp", "", (*call).approvalRenounce)
 	m.beforeHello = true
 	return m
 }
@@ -2030,7 +2030,7 @@ func (c *call) approvalList(p ListApprovalsParams) (ListApprovalsResult, error) 
 	err := c.eachSession(p.SessionID, func(meta event.SessionMeta, f *fold) bool {
 		var pending []PendingApproval
 		for _, r := range f.pending {
-			pending = append(pending, PendingApproval{SessionID: meta.ID, Request: r})
+			pending = append(pending, pendingOf(meta.ID, r))
 		}
 		out.Approvals = append(out.Approvals, c.c.shownPending(pending)...)
 		return false
@@ -2093,9 +2093,12 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 	if session == "" {
 		return SeqResult{}, fail(rpcServerError, CodeNotFound, "no approval %q", p.ApprovalID)
 	}
-	g := guardDecision
-	if p.Token == "" || !c.holdsToken(p.Token) {
-		g = guardCleanDecision
+	// With a digest, the answer goes in only for the request it names, in the same
+	// step as the write: omni approve sends one, so a request that has taken the same
+	// ID since it was listed is refused, not answered.
+	person := p.Token != "" && c.holdsToken(p.Token)
+	g := decisionGuard(person, p.RequestDigest)
+	if !person {
 		// A child only hears of a parent's taint when it looks, so look.
 		if err := c.s.inherit(c.ctx, found); err != nil {
 			return SeqResult{}, err

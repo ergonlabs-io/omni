@@ -23,6 +23,3 @@ func Snapshot() (map[int]Process, error) { return nil, errUnsupported }
 
 // Get always fails here.
 func Get(int) (Process, error) { return Process{}, errUnsupported }
-
-// Exec always fails here.
-func Exec(int) (Image, error) { return Image{}, errUnsupported }

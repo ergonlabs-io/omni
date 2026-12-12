@@ -1235,6 +1235,10 @@ type (
 	PendingApproval struct {
 		SessionID event.SessionID       `json:"sessionId"`
 		Request   event.ApprovalRequest `json:"request"`
+		// Digest names this exact request, as the daemon has it. A yes that needs a
+		// person names it back, so it answers what was shown and nothing that has
+		// since taken the same approval ID.
+		Digest string `json:"digest"`
 	}
 	// ListApprovalsResult is every pending request in scope.
 	ListApprovalsResult struct {
@@ -1273,14 +1277,27 @@ type (
 		// Response answers an "ask". Anything else takes none.
 		Response json.RawMessage `json:"response,omitempty"`
 		// Token is what approval.authenticate gave. Saying yes to a tainted session's
-		// approval needs one.
+		// approval needs one, or approval.confirm.
 		Token string `json:"token,omitempty"`
+		// RequestDigest is the digest approval.list gave for the request this answers.
+		// With it, the answer goes in only if that request is still the one waiting.
+		RequestDigest string `json:"requestDigest,omitempty"`
 	}
-	// AuthenticateResult is a token for answering a tainted session's approvals. One
-	// from approval.authenticate works only from the terminal it was given to, and
-	// only for a few minutes, so keep it in memory and ask again. One from
-	// approval.authenticateApp, which only the omni app's main process gets, works
-	// once, only on the connection it was given on, for two minutes.
+	// ConfirmParams asks the daemon to ask the person, in a prompt of its own, whether
+	// to say yes to one approval that only a person may answer.
+	ConfirmParams struct {
+		ApprovalID  event.ApprovalID     `json:"approvalId"`
+		ClientMsgID string               `json:"clientMsgId"`
+		Decision    event.ApprovalOption `json:"decision"`
+		SessionID   event.SessionID      `json:"sessionId,omitempty"`
+		// RequestDigest is the digest approval.list gave for the request shown.
+		RequestDigest string `json:"requestDigest"`
+		// Response answers an "ask". The prompt shows it.
+		Response json.RawMessage `json:"response,omitempty"`
+	}
+	// AuthenticateResult is a token for answering a tainted session's approvals. It
+	// works only from the terminal it was given to, and only for a few minutes, so
+	// keep it in memory and ask again.
 	AuthenticateResult struct {
 		Token string `json:"token"`
 	}

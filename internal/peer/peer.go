@@ -15,12 +15,3 @@ type Process struct {
 
 // Foreground reports whether it has a terminal and is what that terminal is running.
 func (p Process) Foreground() bool { return p.TTY != 0 && p.PGID == p.TPGID }
-
-// Image is what a process is running, as the kernel says: the file it executed and
-// what it was started with. Path is the file itself, with links resolved, so naming
-// a copy of a program by a link to it doesn't make it that program.
-type Image struct {
-	Path string
-	Args []string
-	Env  []string
-}

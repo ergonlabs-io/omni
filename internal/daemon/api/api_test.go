@@ -186,6 +186,11 @@ func (h *harness) start() {
 	}
 	h.artifacts = store
 	srv := New(Config{Sessions: h.store, Projects: fake, Native: h.native, Artifacts: store, Writers: filepath.Join(h.home, "w"), WriterSecret: testSecret, Version: "1.2.3", Device: "laptop", Logger: log.New(h, "", 0), SummaryFile: h.summaryFile, Status: h.status, Changed: h.changed})
+	// No test puts a real prompt on the screen: one that wants a prompt gives its own.
+	srv.askPerson = func(context.Context, string) (bool, error) {
+		h.t.Errorf("the daemon would have shown the person a real prompt")
+		return false, errors.New("no real prompts in tests")
+	}
 	if h.tune != nil {
 		h.tune(srv)
 	}

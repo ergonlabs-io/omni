@@ -11,7 +11,6 @@ import (
 	"os"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/websocket"
@@ -388,11 +387,10 @@ type Server struct {
 	self     int
 	tokenKey []byte
 	now      func() time.Time
-	// images and appTokens are how the desktop app's main process is told from
-	// everything else, and its tokens used once: see appclient.go.
-	images     func(pid int) (peer.Image, error)
-	appTokens  usedTokens
-	connSerial atomic.Uint64
+	// askPerson asks the person in a prompt of the daemon's own, nil where there is
+	// none; confirms keeps those prompts from piling up (confirm.go).
+	askPerson func(context.Context, string) (bool, error)
+	confirms  confirms
 
 	// createMu makes "find it or make it" one step, so that a retry overlapping
 	// the first attempt finds a whole session. Every session.create and
@@ -496,7 +494,7 @@ func New(cfg Config) *Server {
 		self:          os.Getpid(),
 		tokenKey:      newTokenKey(),
 		now:           time.Now,
-		images:        peer.Exec,
+		askPerson:     askPersonFor(),
 	}
 	if cfg.Now != nil {
 		s.now = cfg.Now

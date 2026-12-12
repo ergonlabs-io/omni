@@ -66,6 +66,7 @@ ClientInfo?: ClientInfo
 CompactParams?: CompactParams
 CompactResult?: CompactResult
 Compaction?: Compaction
+ConfirmParams?: ConfirmParams
 Conflict?: Conflict
 Consequence?: Consequence
 ConsequenceValue?: ConsequenceValue
@@ -874,6 +875,14 @@ export interface SeqRange {
 from: number
 to: number
 }
+export interface ConfirmParams {
+approvalId: string
+clientMsgId: string
+decision: string
+requestDigest: string
+response?: unknown
+sessionId?: (string | null)
+}
 export interface Conflict {
 fixed?: (boolean | null)
 path: string
@@ -971,6 +980,7 @@ amendPolicy?: unknown
 approvalId: string
 clientMsgId: string
 decision: string
+requestDigest?: (string | null)
 response?: unknown
 sessionId?: (string | null)
 token?: (string | null)
@@ -1470,6 +1480,7 @@ export interface ListApprovalsResult {
 approvals: (PendingApproval[] | null)
 }
 export interface PendingApproval {
+digest: string
 request: ApprovalRequest
 sessionId: string
 }
@@ -2746,7 +2757,7 @@ export interface Methods {
   'agent.link': { params: AgentLinkParams; result: AgentStatus }
   'agent.status': { params: Empty; result: AgentStatusResult }
   'approval.authenticate': { params: Empty; result: AuthenticateResult }
-  'approval.authenticateApp': { params: Empty; result: AuthenticateResult }
+  'approval.confirm': { params: ConfirmParams; result: SeqResult }
   'approval.decide': { params: DecideParams; result: SeqResult }
   'approval.list': { params: ListApprovalsParams; result: ListApprovalsResult }
   'approval.renounceApp': { params: Empty; result: Empty }

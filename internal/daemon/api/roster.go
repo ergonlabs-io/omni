@@ -199,7 +199,7 @@ func (r *roster) rowOf(sum *summary) *rosterRow {
 		row.session.UnverifiedWriter = &UnverifiedWriter{Reason: why}
 	}
 	for _, req := range f.pending {
-		row.approvals = append(row.approvals, PendingApproval{SessionID: id, Request: req})
+		row.approvals = append(row.approvals, pendingOf(id, req))
 	}
 	return row
 }

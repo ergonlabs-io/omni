@@ -332,14 +332,7 @@ func decide(ctx context.Context, d *daemonConn, a *approveArgs, session event.Se
 		return authErr
 	}
 	var result api.SeqResult
-	err := d.call(ctx, "approval.decide", api.DecideParams{
-		ApprovalID:  a.id,
-		ClientMsgID: rand.Text(),
-		Decision:    a.decision,
-		SessionID:   session,
-		Response:    a.response,
-		Token:       auth.Token,
-	}, &result)
+	err := d.call(ctx, "approval.decide", answerFor(a, session, pending, auth.Token), &result)
 	if err != nil {
 		var denied *api.Error
 		if authErr != nil && errors.As(err, &denied) && denied.Data.Code == api.CodeNotPermitted {
@@ -349,6 +342,23 @@ func decide(ctx context.Context, d *daemonConn, a *approveArgs, session event.Se
 	}
 	fmt.Fprintf(os.Stdout, "%s: %s\n", a.id, a.decision)
 	return nil
+}
+
+// answerFor is what decide sends. It names the request as listed just now, so one
+// that has taken the same ID since is refused, not answered.
+func answerFor(a *approveArgs, session event.SessionID, pending []api.PendingApproval, token string) api.DecideParams {
+	p := api.DecideParams{
+		ApprovalID:  a.id,
+		ClientMsgID: rand.Text(),
+		Decision:    a.decision,
+		SessionID:   session,
+		Response:    a.response,
+		Token:       token,
+	}
+	if i := slices.IndexFunc(pending, func(p api.PendingApproval) bool { return p.Request.ApprovalID == a.id }); i >= 0 {
+		p.RequestDigest = pending[i].Digest
+	}
+	return p
 }
 
 func joinOptions(options []event.ApprovalOption) string {

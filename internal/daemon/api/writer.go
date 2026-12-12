@@ -136,6 +136,11 @@ const (
 	// On a tainted session it goes in only if no folder grant has come since, as one
 	// that narrowed could make it give something after all.
 	guardCleanFolderGrant guard = "clean-folder-grant:"
+	// guardDecisionOf and guardCleanDecisionOf, with a request's digest, are
+	// guardDecision and guardCleanDecision for that exact request: a request that has
+	// since taken the same approval ID, with anything else in it, is refused.
+	guardDecisionOf      guard = "decision-of:"
+	guardCleanDecisionOf guard = "clean-decision-of:"
 	// guardSwitchFrom, with the model a person last chose as the caller read it (""
 	// for none), is a model switch: it goes in only on a session that hasn't ended and
 	// whose model no other switch has changed since, so its From is the model it
@@ -149,7 +154,33 @@ func folderGrantGuard(after uint64) guard {
 	return guardCleanFolderGrant + guard(strconv.FormatUint(after, 10))
 }
 
+// decisionGuard is the guard a decision goes in with: whether its client showed it
+// holds a person's word, and the digest of the request it answers, if it named one.
+func decisionGuard(person bool, digest string) guard {
+	switch {
+	case digest == "" && person:
+		return guardDecision
+	case digest == "":
+		return guardCleanDecision
+	case person:
+		return guardDecisionOf + guard(digest)
+	}
+	return guardCleanDecisionOf + guard(digest)
+}
+
+// answers reports a guard a decision goes in with.
+func (g guard) answers() bool {
+	return g == guardDecision || g == guardCleanDecision ||
+		strings.HasPrefix(string(g), string(guardDecisionOf)) || strings.HasPrefix(string(g), string(guardCleanDecisionOf))
+}
+
 func (g guard) check(f *fold, item event.Item) error {
+	if digest, ok := strings.CutPrefix(string(g), string(guardCleanDecisionOf)); ok {
+		return checkDecision(f, item, true, digest)
+	}
+	if digest, ok := strings.CutPrefix(string(g), string(guardDecisionOf)); ok {
+		return checkDecision(f, item, false, digest)
+	}
 	if was, ok := strings.CutPrefix(string(g), string(guardSwitchFrom)); ok {
 		if f.ended {
 			return fail(rpcServerError, CodeSessionBusy, "the session has ended; session.resume reopens it")
@@ -178,38 +209,7 @@ func (g guard) check(f *fold, item event.Item) error {
 		}
 		return nil
 	case guardDecision, guardCleanDecision:
-		d, ok := item.Body.(event.ApprovalDecision)
-		if !ok {
-			return invalidParams("only a decision can answer an approval")
-		}
-		if winner, done := f.decided[d.ApprovalID]; done {
-			err := fail(rpcServerError, CodeAlreadyDecided, "already answered: %s by %s", winner.Decision, winner.By)
-			if winner.IsAutomatic && winner.ReasonCode == event.ReasonPlanExpired {
-				// A late yes: the step it would allow can't be taken now, whatever is said.
-				err = fail(rpcServerError, CodeAlreadyDecided, "this question expired before it was answered, as a browser step's approval lasts no longer than its plan, so nothing was done; the agent was told to try the step again, which asks again")
-			}
-			err.Data.Decision = &winner
-			return err
-		}
-		i := slices.IndexFunc(f.pending, func(r event.ApprovalRequest) bool { return r.ApprovalID == d.ApprovalID })
-		if i < 0 {
-			return fail(rpcServerError, CodeNotFound, "no approval %q", d.ApprovalID)
-		}
-		if !slices.Contains(f.pending[i].Options, d.Decision) {
-			return invalidParams("%q is not one of this request's options", d.Decision)
-		}
-		if len(d.Response) > 0 && f.pending[i].Subject.Type != "ask" {
-			return invalidParams("only a question takes a response")
-		}
-		if g == guardCleanDecision && f.tainted && !plainNo(d) {
-			return fail(rpcServerError, CodeNotPermitted, "%s", approvalRefusedReason)
-		}
-		// A person-only question is the same in a clean session: a rule chose it for
-		// what it would do, so nothing a session could run may say yes to it.
-		if g == guardCleanDecision && f.pending[i].ReasonCode == event.ReasonPersonOnly && !plainNo(d) {
-			return fail(rpcServerError, CodeNotPermitted, "%s", personOnlyReason)
-		}
-		return nil
+		return checkDecision(f, item, g == guardCleanDecision, "")
 	case guardCleanGrant:
 		if f.tainted && opensAccess(item.Body) {
 			return fail(rpcServerError, CodeNotPermitted, "%s", grantRefusedReason)
@@ -218,6 +218,46 @@ func (g guard) check(f *fold, item event.Item) error {
 	}
 	// A daemon newer than this writer. Letting it through would drop the check.
 	return invalidParams("unknown guard %q", string(g))
+}
+
+// checkDecision is the check for an item that answers an approval. clean is a client
+// that showed no person's word; digest, if not "", is the request it was shown.
+func checkDecision(f *fold, item event.Item, clean bool, digest string) error {
+	d, ok := item.Body.(event.ApprovalDecision)
+	if !ok {
+		return invalidParams("only a decision can answer an approval")
+	}
+	if winner, done := f.decided[d.ApprovalID]; done {
+		err := fail(rpcServerError, CodeAlreadyDecided, "already answered: %s by %s", winner.Decision, winner.By)
+		if winner.IsAutomatic && winner.ReasonCode == event.ReasonPlanExpired {
+			// A late yes: the step it would allow can't be taken now, whatever is said.
+			err = fail(rpcServerError, CodeAlreadyDecided, "this question expired before it was answered, as a browser step's approval lasts no longer than its plan, so nothing was done; the agent was told to try the step again, which asks again")
+		}
+		err.Data.Decision = &winner
+		return err
+	}
+	i := slices.IndexFunc(f.pending, func(r event.ApprovalRequest) bool { return r.ApprovalID == d.ApprovalID })
+	if i < 0 {
+		return fail(rpcServerError, CodeNotFound, "no approval %q", d.ApprovalID)
+	}
+	if digest != "" && requestDigest(f.pending[i]) != digest {
+		return fail(rpcServerError, CodeNotPermitted, "this approval's request changed after it was shown: look at it again")
+	}
+	if !slices.Contains(f.pending[i].Options, d.Decision) {
+		return invalidParams("%q is not one of this request's options", d.Decision)
+	}
+	if len(d.Response) > 0 && f.pending[i].Subject.Type != "ask" {
+		return invalidParams("only a question takes a response")
+	}
+	if clean && f.tainted && !plainNo(d) {
+		return fail(rpcServerError, CodeNotPermitted, "%s", approvalRefusedReason)
+	}
+	// A person-only question is the same in a clean session: a rule chose it for
+	// what it would do, so nothing a session could run may say yes to it.
+	if clean && f.pending[i].ReasonCode == event.ReasonPersonOnly && !plainNo(d) {
+		return fail(rpcServerError, CodeNotPermitted, "%s", personOnlyReason)
+	}
+	return nil
 }
 
 // lastFolderGrant is the seq of a session's last folder grant, 0 for none.
@@ -265,7 +305,7 @@ func (w *writer) once(ctx context.Context, item event.Item, g guard) (uint64, er
 	// A decision has to hear what a client would: a request whose run has died can't
 	// be answered, even if nothing has written that down yet.
 	f := w.fold
-	if g == guardDecision || g == guardCleanDecision {
+	if g.answers() {
 		f = w.viewLocked()
 	}
 	if err := g.check(f, item); err != nil {

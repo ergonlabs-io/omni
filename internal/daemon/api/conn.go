@@ -79,13 +79,10 @@ type conn struct {
 	ready       bool
 
 	peer connPeer // who opened this connection, which never changes
-	// serial tells this connection from every other this daemon has had, so a token
-	// given on it is no use on another, even from the same process (appclient.go).
-	serial uint64
-	// noAppToken is set for good by approval.renounceApp: the desktop app's main
-	// process says so first thing on each connection it carries a page's frames on,
-	// so nothing a page sends there gets an app token (appclient.go).
-	noAppToken atomic.Bool
+	// renounced is set for good by approval.renounceApp: the desktop app's main
+	// process says so first thing on each connection it carries its window's frames
+	// on, so nothing a page sends there can have omni ask the person (confirm.go).
+	renounced atomic.Bool
 	// personCheck is whether that process counts as a person (person.go).
 	personCheck personCheck
 	// remote, for a connection from a paired device over the relay, is that device
@@ -111,7 +108,6 @@ type conn struct {
 func newConn(s *Server, t FrameConn, ctx context.Context, cancel context.CancelFunc) *conn {
 	return &conn{
 		s:      s,
-		serial: s.connSerial.Add(1),
 		t:      t,
 		ctx:    ctx,
 		cancel: cancel,

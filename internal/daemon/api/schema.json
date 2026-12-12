@@ -2407,6 +2407,46 @@
       ],
       "type": "object"
     },
+    "ConfirmParams": {
+      "properties": {
+        "approvalId": {
+          "type": "string"
+        },
+        "clientMsgId": {
+          "type": "string"
+        },
+        "decision": {
+          "examples": [
+            "allow_once",
+            "allow_always",
+            "reject_once",
+            "reject_always"
+          ],
+          "type": "string"
+        },
+        "requestDigest": {
+          "type": "string"
+        },
+        "response": {},
+        "sessionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "approvalId",
+        "clientMsgId",
+        "decision",
+        "requestDigest"
+      ],
+      "type": "object"
+    },
     "Conflict": {
       "properties": {
         "fixed": {
@@ -2914,6 +2954,16 @@
             "reject_always"
           ],
           "type": "string"
+        },
+        "requestDigest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "response": {},
         "sessionId": {
@@ -8548,6 +8598,9 @@
     },
     "PendingApproval": {
       "properties": {
+        "digest": {
+          "type": "string"
+        },
         "request": {
           "$ref": "#/$defs/ApprovalRequest"
         },
@@ -8557,7 +8610,8 @@
       },
       "required": [
         "sessionId",
-        "request"
+        "request",
+        "digest"
       ],
       "type": "object"
     },
@@ -15376,12 +15430,12 @@
       },
       "x-grant": "approval.decide"
     },
-    "approval.authenticateApp": {
+    "approval.confirm": {
       "params": {
-        "$ref": "#/$defs/Empty"
+        "$ref": "#/$defs/ConfirmParams"
       },
       "result": {
-        "$ref": "#/$defs/AuthenticateResult"
+        "$ref": "#/$defs/SeqResult"
       },
       "x-grant": "approval.decide"
     },
