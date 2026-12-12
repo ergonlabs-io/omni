@@ -55,6 +55,7 @@ var layers = map[string]layer{
 	"internal/sessionbus":   layerCore,
 	"internal/sessionlog":   layerCore,
 	"internal/suggest":      layerCore,
+	"internal/trash":        layerCore, // moves a deleted file to the Trash; imports nothing of omni's
 
 	"internal/identity":  layerProtocol,
 	"internal/peer":      layerProtocol,
