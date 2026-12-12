@@ -42,8 +42,11 @@ const (
 )
 
 const (
-	// searchTimeLimit is how long one call looks before it answers with what it has.
+	// searchTimeLimit is how long one call looks, once it has a slot, before it
+	// answers with what it has.
 	searchTimeLimit = 20 * time.Second
+	// searchQueueWait is how long it waits for a slot before it gives up.
+	searchQueueWait = 5 * time.Second
 	// How many searches run at once: the owner's, and apart from them those of all
 	// scoped clients together, which so can't hold up the owner's.
 	searchOwnerSlots  = 2
@@ -53,16 +56,81 @@ const (
 // searching is the daemon's state for session.search.
 type searching struct {
 	owner, shared chan struct{}
-	limit         time.Duration
+	limit, wait   time.Duration
 	// reading, if a test sets it, is called before each session is read.
 	reading func(event.SessionID)
+
+	mu sync.Mutex
+	// live is each asker's latest search, and damaged the logs already reported.
+	live    map[any]*liveSearch
+	damaged map[event.SessionID]bool
 }
 
-func newSearching() searching {
-	return searching{owner: make(chan struct{}, searchOwnerSlots), shared: make(chan struct{}, searchSharedSlots), limit: searchTimeLimit}
+type liveSearch struct{ end context.CancelFunc }
+
+func newSearching() *searching {
+	return &searching{owner: make(chan struct{}, searchOwnerSlots), shared: make(chan struct{}, searchSharedSlots),
+		limit: searchTimeLimit, wait: searchQueueWait, live: map[any]*liveSearch{}, damaged: map[event.SessionID]bool{}}
+}
+
+// asker is whose searches replace one another. The owner's are a connection's own.
+// A scoped client's are the client's, however many connections it makes, so that
+// it has one place in the queue and others get their turn: a channel serves those
+// waiting on it in the order they came.
+func (c *conn) asker() any {
+	switch {
+	case c.sharingName != "":
+		return sharingClientPrefix + c.sharingName
+	case c.remote != nil:
+		return remoteClientPrefix + c.remote.Key + "/" + c.remote.Peer
+	}
+	return c
+}
+
+// begin is the context of an asker's next search. It ends the one before, whose
+// answer whoever typed on no longer wants.
+func (s *searching) begin(parent context.Context, asker any) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(parent)
+	mine := &liveSearch{cancel}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if old := s.live[asker]; old != nil {
+		old.end()
+	}
+	s.live[asker] = mine
+	return ctx, func() {
+		cancel()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.live[asker] == mine {
+			delete(s.live, asker)
+		}
+	}
+}
+
+// stop ends the search an asker has running.
+func (s *searching) stop(asker any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if old := s.live[asker]; old != nil {
+		old.end()
+	}
+}
+
+// firstReport says a damaged log has not been reported before.
+func (s *searching) firstReport(id event.SessionID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	first := !s.damaged[id]
+	s.damaged[id] = true
+	return first
 }
 
 func (c *call) sessionSearch(p SearchSessionsParams) (SearchSessionsResult, error) {
+	if p.Cancel {
+		c.s.searching.stop(c.c.asker())
+		return SearchSessionsResult{Hits: []SearchHit{}}, nil
+	}
 	q, err := searchQueryOf(p.Query)
 	if err != nil {
 		return SearchSessionsResult{}, err
@@ -75,25 +143,12 @@ func (c *call) sessionSearch(p SearchSessionsParams) (SearchSessionsResult, erro
 		limit = searchDefaultHits
 	}
 	limit = min(limit, searchMaxHits)
-	ctx, done := c.c.newSearch(c.s.searching.limit)
+	ctx, done := c.s.searching.begin(c.ctx, c.c.asker())
 	c.later = func() (any, error) {
 		defer done()
 		return c.search(ctx, q, p.ProjectID, limit)
 	}
 	return SearchSessionsResult{}, nil
-}
-
-// newSearch is the context of a connection's next search. It ends the one before,
-// whose answer whoever typed on no longer wants.
-func (c *conn) newSearch(limit time.Duration) (context.Context, context.CancelFunc) {
-	ctx, cancel := context.WithTimeout(c.ctx, limit)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.endSearch != nil {
-		c.endSearch()
-	}
-	c.endSearch = cancel
-	return ctx, cancel
 }
 
 // underSharing runs fn with sharing held still, for a client that sharing limits.
@@ -121,13 +176,21 @@ func (c *call) search(ctx context.Context, q searchQuery, project event.ProjectI
 	if c.c.scoped() {
 		slots = c.s.searching.shared
 	}
+	queued := time.NewTimer(c.s.searching.wait)
+	defer queued.Stop()
 	select {
 	case slots <- struct{}{}:
 		defer func() { <-slots }()
+	case <-queued.C:
+		out.Partial = true
+		return out, nil
 	case <-ctx.Done():
 		out.Partial = true
 		return out, nil
 	}
+	// The time to look starts now, so a wait behind another's search takes none of it.
+	ctx, cancel := context.WithTimeout(ctx, c.s.searching.limit)
+	defer cancel()
 
 	sums, err := c.s.sums.all(ctx)
 	if err != nil {
@@ -193,7 +256,9 @@ func (c *call) search(ctx context.Context, q searchQuery, project event.ProjectI
 			if err := failed[n]; err != nil && !skippable(err) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 				// One damaged log must not hide every other session, and the answer
 				// says that it isn't whole.
-				c.s.logf("api: search of %s: %v", group[n].meta.ID, err)
+				if c.s.searching.firstReport(group[n].meta.ID) {
+					c.s.logf("api: search of %s: %v", group[n].meta.ID, err)
+				}
 				out.Unread++
 			}
 			if f != nil {
@@ -331,10 +396,13 @@ var searchedKinds = map[event.Kind]bool{
 	event.KindNotice: true, event.KindDocumentCheck: true,
 }
 
-// searchedQuietNotices are notices a transcript doesn't show.
+// searchedQuietNotices are notices whose words aren't searched: those a
+// transcript doesn't show, and those that stand in for an entry a client may not
+// have. A hit on a stand-in would name the kind of the entry it hides.
 var searchedQuietNotices = map[string]bool{
 	loop.NoticeTurnStarted: true, loop.NoticeTurnCompleted: true, loop.NoticeInterrupt: true,
 	loop.NoticeCancelled: true, loop.NoticeResumed: true,
+	noticeSharingOmitted: true, noticeSharingWithheld: true, NoticeCaptureLeftOut: true,
 }
 
 // searchText is what of an item a transcript shows as text, a line to each part.

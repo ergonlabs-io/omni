@@ -880,6 +880,8 @@ type (
 		Query     string          `json:"query"`
 		ProjectID event.ProjectID `json:"projectId,omitempty"`
 		Limit     int             `json:"limit,omitempty"`
+		// Cancel ends the search this client has running, and searches for nothing.
+		Cancel bool `json:"cancel,omitempty"`
 	}
 	// SearchSessionsResult is the newest matches first, one to a session.
 	SearchSessionsResult struct {

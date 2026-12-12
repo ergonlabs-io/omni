@@ -10681,6 +10681,16 @@
     },
     "SearchSessionsParams": {
       "properties": {
+        "cancel": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "limit": {
           "anyOf": [
             {

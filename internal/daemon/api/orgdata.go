@@ -211,13 +211,13 @@ func orgTextNames(p *org.Policy, text string) bool {
 // orgWithheld stands in for a shared entry the org's policy keeps back, keeping its
 // place in the log.
 func orgWithheld(item event.Item) event.Item {
-	return event.Item{ID: item.ID, Version: item.Version, Body: event.Notice{Level: "info", Code: "sharing_entry_withheld",
+	return event.Item{ID: item.ID, Version: item.Version, Body: event.Notice{Level: "info", Code: noticeSharingWithheld,
 		Text: "An entry that names a path the organization's policy keeps from being shared was withheld."}}
 }
 
 // orgUnreadableEntry stands in for every shared entry while the org's policy can't be
 // trusted: nothing can say which of them it would keep back.
 func orgUnreadableEntry(item event.Item) event.Item {
-	return event.Item{ID: item.ID, Version: item.Version, Body: event.Notice{Level: "info", Code: "sharing_entry_withheld",
+	return event.Item{ID: item.ID, Version: item.Version, Body: event.Notice{Level: "info", Code: noticeSharingWithheld,
 		Text: "An entry was withheld: this device's organization policy can't be read."}}
 }

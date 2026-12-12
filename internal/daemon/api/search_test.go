@@ -358,6 +358,12 @@ func TestSearchSaysWhenALogCannotBeRead(t *testing.T) {
 	if !slices.Equal(hitIDs(got.Hits), []event.SessionID{good.ID}) || got.Unread != 1 {
 		t.Errorf("hits %v, unread %d", hitIDs(got.Hits), got.Unread)
 	}
+	search(t, c, "minutes")
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if n := strings.Count(h.logs.String(), "api: search of "+string(bad.ID)); n != 1 {
+		t.Errorf("the damaged log was reported %d times", n)
+	}
 }
 
 func TestSearchCutsALongLineAroundTheWord(t *testing.T) {
@@ -581,7 +587,8 @@ func TestSearchRunsOneSharedSearchAtATime(t *testing.T) {
 	r := h.enroll(owner, "reviewer")
 	s := h.session(owner, "s")
 	h.seed(s.ID, typed("payroll"))
-	h.shareProject(s.ProjectID, entry(r.Name, "view"))
+	other := h.enroll(owner, "other")
+	h.shareProject(s.ProjectID, entry(r.Name, "view"), entry(other.Name, "view"))
 	held := holdFirstRead(h.srv)
 	first := goSearch(h.shared(r), "payroll")
 	await(t, held.entered, "search")
@@ -589,7 +596,7 @@ func TestSearchRunsOneSharedSearchAtATime(t *testing.T) {
 	if got := search(t, owner, "payroll"); len(got) != 1 {
 		t.Errorf("the owner found %v", hitIDs(got))
 	}
-	second := goSearch(h.shared(r), "payroll")
+	second := goSearch(h.shared(other), "payroll")
 	select {
 	case <-second:
 		t.Error("a second shared search ran beside the first")
@@ -650,5 +657,150 @@ func TestSearchStopsOnceNothingNewerIsLeft(t *testing.T) {
 	}
 	if n := int(reads.Load()); n > searchWorkers*4 {
 		t.Errorf("read %d sessions for one hit", n)
+	}
+}
+
+// A notice standing in for a hidden entry is not found: a hit would tell that the
+// entry is there, and its kind.
+func TestSearchNeverMatchesAStandIn(t *testing.T) {
+	item := event.Item{ID: "itm", Body: typed("x")}
+	for _, standIn := range []event.Item{sharedEntryOmitted(item), orgWithheld(item), orgUnreadableEntry(item), capturesLeftOut(item)} {
+		if text := searchText(standIn); text != "" {
+			t.Errorf("a stand-in is searched as %q", text)
+		}
+	}
+	h := newSharingHarness(t)
+	owner := h.client("owner")
+	r := h.enroll(owner, "reviewer")
+	s := h.session(owner, "s")
+	h.seed(s.ID, event.PeerMessage{From: "other", Type: "note", Authority: "peer", Body: []byte(`{"text":"hello"}`)})
+	h.shareProject(s.ProjectID, entry(r.Name, "view"))
+	for _, word := range []string{"omitted", "outside", "scope"} {
+		if got := search(t, h.shared(r), word); len(got) != 0 {
+			t.Errorf("%q found %+v", word, got)
+		}
+	}
+}
+
+// heldAll is a hook that holds every read of a session until letGo is closed, and
+// says as each one starts.
+func heldAll(srv *Server) (entered chan struct{}, letGo func()) {
+	entered = make(chan struct{}, 100)
+	gate := make(chan struct{})
+	srv.searching.reading = func(event.SessionID) {
+		entered <- struct{}{}
+		<-gate
+	}
+	var once sync.Once
+	return entered, func() { once.Do(func() { close(gate) }) }
+}
+
+func TestSearchRunsTwoOfTheOwnersAtATime(t *testing.T) {
+	h := newHarness(t)
+	entered, letGo := heldAll(h.srv)
+	defer letGo()
+	c := h.client("owner")
+	h.seed(h.session(c, "s").ID, typed("payroll"))
+	var answers []chan searchAnswer
+	for _, name := range []string{"first", "second", "third"} {
+		answers = append(answers, goSearch(h.client(name), "payroll"))
+	}
+	await(t, entered, "first search")
+	await(t, entered, "second search")
+	select {
+	case <-entered:
+		t.Error("a third search ran beside two")
+	case <-time.After(200 * time.Millisecond):
+	}
+	letGo()
+	for _, answer := range answers {
+		if got := await(t, answer, "answer"); got.err != nil || len(got.got.Hits) != 1 {
+			t.Errorf("answer = %+v %v", got.got, got.err)
+		}
+	}
+}
+
+// The time a search has to look starts once it has a slot, not while it waits.
+func TestSearchTimeStartsWithItsTurn(t *testing.T) {
+	h := newSharingHarness(t)
+	h.srv.searching.limit, h.srv.searching.wait = 2*time.Second, testTimeout
+	owner := h.client("owner")
+	r, other := h.enroll(owner, "reviewer"), h.enroll(owner, "other")
+	s := h.session(owner, "s")
+	h.seed(s.ID, typed("payroll"))
+	h.shareProject(s.ProjectID, entry(r.Name, "view"), entry(other.Name, "view"))
+	held := holdFirstRead(h.srv)
+	first := goSearch(h.shared(r), "payroll")
+	await(t, held.entered, "search")
+	second := goSearch(h.shared(other), "payroll")
+	// sleep: the second search has to wait longer than its time limit.
+	<-time.After(2500 * time.Millisecond)
+	close(held.letGo)
+	await(t, first, "first answer")
+	if got := await(t, second, "second answer"); got.err != nil || got.got.Partial || len(got.got.Hits) != 1 {
+		t.Errorf("after waiting its turn: %+v %v", got.got, got.err)
+	}
+}
+
+func TestSearchGivesUpWaitingForASlot(t *testing.T) {
+	h := newSharingHarness(t)
+	h.srv.searching.wait = 50 * time.Millisecond
+	owner := h.client("owner")
+	r, other := h.enroll(owner, "reviewer"), h.enroll(owner, "other")
+	s := h.session(owner, "s")
+	h.seed(s.ID, typed("payroll"))
+	h.shareProject(s.ProjectID, entry(r.Name, "view"), entry(other.Name, "view"))
+	held := holdFirstRead(h.srv)
+	var once sync.Once
+	letGo := func() { once.Do(func() { close(held.letGo) }) }
+	defer letGo()
+	first := goSearch(h.shared(r), "payroll")
+	await(t, held.entered, "search")
+	got := await(t, goSearch(h.shared(other), "payroll"), "answer while the slot is taken")
+	if got.err != nil || !got.got.Partial || len(got.got.Hits) != 0 {
+		t.Errorf("answer = %+v %v", got.got, got.err)
+	}
+	letGo()
+	await(t, first, "first answer")
+}
+
+// A scoped client has one search however many connections it makes, so it takes
+// one place in the queue.
+func TestSearchGivesAClientOnePlace(t *testing.T) {
+	h := newSharingHarness(t)
+	owner := h.client("owner")
+	r := h.enroll(owner, "reviewer")
+	s := h.session(owner, "s")
+	h.seed(s.ID, typed("payroll"))
+	h.shareProject(s.ProjectID, entry(r.Name, "view"))
+	held := holdFirstRead(h.srv)
+	first := goSearch(h.shared(r), "payroll")
+	await(t, held.entered, "search")
+	second := goSearch(h.shared(r), "payroll")
+	// sleep: nothing says a search has joined the queue.
+	<-time.After(200 * time.Millisecond)
+	close(held.letGo)
+	if got := await(t, first, "first answer"); got.err != nil || !got.got.Partial {
+		t.Errorf("the first = %+v %v", got.got, got.err)
+	}
+	if got := await(t, second, "second answer"); got.err != nil || got.got.Partial || len(got.got.Hits) != 1 {
+		t.Errorf("the second = %+v %v", got.got, got.err)
+	}
+}
+
+func TestSearchCanBeCancelled(t *testing.T) {
+	h := newHarness(t)
+	c := h.client("owner")
+	h.seed(h.session(c, "s").ID, typed("payroll"))
+	held := holdFirstRead(h.srv)
+	first := goSearch(c, "payroll")
+	await(t, held.entered, "search")
+	stopped := rpc[SearchSessionsResult](t, c, "session.search", SearchSessionsParams{Cancel: true})
+	close(held.letGo)
+	if len(stopped.Hits) != 0 {
+		t.Errorf("cancelling answered %+v", stopped)
+	}
+	if got := await(t, first, "answer"); got.err != nil || !got.got.Partial {
+		t.Errorf("the cancelled search = %+v %v", got.got, got.err)
 	}
 }

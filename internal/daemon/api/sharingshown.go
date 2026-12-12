@@ -94,10 +94,16 @@ func (c *conn) sharedItem(session event.SessionID, item event.Item) event.Item {
 	return c.redactShared(session, item)
 }
 
+// The codes of the notices that stand in for an entry a client may not have.
+const (
+	noticeSharingOmitted  = "sharing_entry_omitted"
+	noticeSharingWithheld = "sharing_entry_withheld"
+)
+
 // sharedEntryOmitted stands in for an entry a named client may not have, keeping
 // its place in the log.
 func sharedEntryOmitted(item event.Item) event.Item {
-	return event.Item{ID: item.ID, Version: item.Version, Body: event.Notice{Level: "info", Code: "sharing_entry_omitted", Text: "An entry outside this client's scope was omitted."}}
+	return event.Item{ID: item.ID, Version: item.Version, Body: event.Notice{Level: "info", Code: noticeSharingOmitted, Text: "An entry outside this client's scope was omitted."}}
 }
 
 // sessionKeys are the fields that name a session. One that names a session this

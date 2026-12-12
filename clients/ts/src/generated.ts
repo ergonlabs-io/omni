@@ -2198,6 +2198,7 @@ seq?: (number | null)
 session: Session
 }
 export interface SearchSessionsParams {
+cancel?: (boolean | null)
 limit?: (number | null)
 projectId?: (string | null)
 query: string

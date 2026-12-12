@@ -353,7 +353,7 @@ type Server struct {
 	// until it is done and they are cut off. The owner's own calls never take it.
 	sharingMu sync.RWMutex
 	sharing   sharingCache
-	searching searching
+	searching *searching
 	// orgPolicy is the last read of the org's policy, for what goes out.
 	orgPolicy orgCache
 	// watching is who follows each session from a shared client or paired device.
