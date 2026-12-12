@@ -56,20 +56,30 @@ usage() {
 
 cleanup() { rm -rf "$tmp"; }
 
-# `omni init` starts the daemon without waiting for it, so wait a moment and say
-# what is there. An omni too old to answer `daemon status` is left unmentioned.
+# The daemon `omni init` starts may not be answering yet: releases before 1.0
+# don't wait for it, and `daemon status` says it isn't running, or fails, until it
+# is. So ask until it answers, a few times over. An omni with no daemon command
+# (exit 64, a usage error) is left unmentioned.
 say_daemon() {
-	for _ in 1 2 3 4 5; do
-		daemon=$("$INSTALL_DIR/$BIN" daemon status 2>/dev/null) || return 0
+	tries=0
+	while :; do
+		status=0
+		daemon=$("$INSTALL_DIR/$BIN" daemon status 2>"$tmp/daemon.err") || status=$?
 		case "$daemon" in
 			"the daemon is running"*)
 				info "the omni daemon is running in the background (stop it: \`$BIN daemon stop\`)"
 				return 0
 				;;
 		esac
+		[ "$status" != 64 ] || return 0
+		tries=$((tries + 1))
+		[ "$tries" -lt 5 ] || break
 		sleep 1
 	done
-	warn "the omni daemon hasn't answered yet; see \`$BIN daemon status\`"
+	warn "the omni daemon isn't answering. omni is installed, but its sessions need the daemon.
+  Check again with \`$BIN daemon status\`; to see why it won't start, run \`$BIN serve\`.
+  The last check said:"
+	{ [ -z "$daemon" ] || printf '%s\n' "$daemon"; cat "$tmp/daemon.err"; } | sed 's/^/    /' >&2
 }
 
 main() {

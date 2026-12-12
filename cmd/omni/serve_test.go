@@ -189,6 +189,11 @@ func TestCommandsAutostartTheDaemon(t *testing.T) {
 			if _, stderr, err := omni(t, env, args...); err != nil {
 				t.Fatalf("%v: %q", err, stderr)
 			}
+			// init is followed at once by commands that want the daemon, install.sh's
+			// among them, so it doesn't return before the daemon answers.
+			if args[0] == "init" && !daemon.Ready(home) {
+				t.Error("init returned before the daemon answered")
+			}
 			waitUntil(t, "autostart", func() bool { return daemon.Ready(home) })
 			pid := lockPid(home)
 

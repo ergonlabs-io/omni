@@ -130,7 +130,8 @@ func installService(home string) int {
 	return exitOK
 }
 
-// autostartDaemon starts the daemon in the background if it isn't running. A
+// autostartDaemon starts the daemon in the background if it isn't running, and
+// waits for it to answer, so that the next command finds it. A
 // failure is only worth a mention under --verbose: no command calling this
 // needs the daemon, so its absence must not change what they do or print.
 //
@@ -141,11 +142,7 @@ func autostartDaemon(inv *Invocation) {
 		if err != nil {
 			return err
 		}
-		exe, err := os.Executable()
-		if err != nil {
-			return err
-		}
-		return daemon.Autostart(home, exe)
+		return reachDaemon(home)
 	}()
 	if err != nil && (inv.Has("--verbose") || inv.Has("-v")) {
 		errorf("warning: daemon not started: %v", err)

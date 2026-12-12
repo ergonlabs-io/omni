@@ -26,7 +26,18 @@ const fakeOmni = `#!/bin/sh
 echo "$*" >>"$FAKE_LOG"
 case "$*" in
 	--version) echo "omni 9.9.9" ;;
-	"daemon status") echo "the daemon is running: omni 9.9.9, pid 1, for $HOME/.omni" ;;
+	"daemon status")
+		# FAKE_DAEMON_SLOW is how many times it is asked before the daemon is up.
+		echo . >>"$HOME/asked"
+		asked=$(wc -l <"$HOME/asked")
+		if [ "$asked" -le "${FAKE_DAEMON_SLOW:-0}" ]; then
+			# As omni does: first no daemon holds the lock, then one does and isn't listening.
+			if [ "$asked" -eq 1 ]; then echo "the daemon isn't running"; exit 0; fi
+			echo "omni: a daemon, pid 1 by its lock file, is there and doesn't answer" >&2
+			exit "${FAKE_DAEMON_EXIT:-69}"
+		fi
+		echo "the daemon is running: omni 9.9.9, pid 1, for $HOME/.omni"
+		;;
 esac
 `
 
@@ -170,6 +181,55 @@ func TestInstallSaysWhatItDid(t *testing.T) {
 	}
 	if got, want := r.commands(t), []string{"--version", "init", "daemon status"}; !slices.Equal(got, want) {
 		t.Errorf("omni was run with %q, want %q", got, want)
+	}
+}
+
+func TestInstallWaitsForASlowDaemon(t *testing.T) {
+	needCurl(t)
+	release := fakeRelease(t)
+	// A sleep that returns at once: the waiting is counted in questions, not seconds.
+	quick := t.TempDir()
+	if err := os.WriteFile(filepath.Join(quick, "sleep"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const running = "the omni daemon is running in the background"
+	for name, c := range map[string]struct {
+		env    []string
+		asked  int
+		want   []string
+		absent string
+	}{
+		"up on the third question": {[]string{"FAKE_DAEMON_SLOW=2"}, 3, []string{running}, "warning: the omni daemon"},
+		"never up": {[]string{"FAKE_DAEMON_SLOW=99"}, 5, []string{
+			"the omni daemon isn't answering", "`omni daemon status`", "`omni serve`", "is there and doesn't answer", "done. Next steps:",
+		}, running},
+		// Asked once more after "isn't running", it gives the usage error an omni
+		// with no daemon command does.
+		"an omni with no daemon command": {[]string{"FAKE_DAEMON_SLOW=99", "FAKE_DAEMON_EXIT=64"}, 2, []string{"done. Next steps:"}, "omni daemon"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, out, err := install(t, release, quick, c.env)
+			if err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			for _, want := range c.want {
+				if !strings.Contains(out, want) {
+					t.Errorf("the output lacks %q:\n%s", want, out)
+				}
+			}
+			if strings.Contains(out, c.absent) {
+				t.Errorf("the output has %q:\n%s", c.absent, out)
+			}
+			asked := 0
+			for _, command := range r.commands(t) {
+				if command == "daemon status" {
+					asked++
+				}
+			}
+			if asked != c.asked {
+				t.Errorf("the daemon was asked %d times, want %d", asked, c.asked)
+			}
+		})
 	}
 }
 
