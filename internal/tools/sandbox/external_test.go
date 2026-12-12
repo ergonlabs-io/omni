@@ -53,6 +53,9 @@ func TestExternalRunsCommandsAsTheyAre(t *testing.T) {
 	if !e.sb.External() {
 		t.Fatal("External() is false")
 	}
+	if e.sb.ShutsOwnPorts() {
+		t.Error("a session omni doesn't sandbox says omni's ports are shut to it")
+	}
 	argv := []string{"/bin/sh", "-c", "echo hi"}
 	got, err := e.sb.Confine(tools.Command{Argv: argv, Dir: e.rw, Env: []string{"PATH=/usr/bin:/bin"}})
 	if err != nil {

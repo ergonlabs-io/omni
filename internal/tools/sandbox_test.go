@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -458,18 +457,18 @@ func TestWhatTheSandboxCouldntTakeBackReachesThePerson(t *testing.T) {
 	}
 }
 
-type externalSandbox struct{ Unconfined }
+type shuttingSandbox struct{ Unconfined }
 
-func (externalSandbox) External() bool { return true }
+func (shuttingSandbox) ShutsOwnPorts() bool { return true }
 
-// The approval says omni's own ports are shut only where Seatbelt shuts them: on
-// macOS, and not for a session omni doesn't sandbox.
+// The approval says omni's own ports are shut only when the sandbox says it shuts
+// them: never for one that doesn't, whatever the machine.
 func TestApprovalSaysOmnisPortsAreShutOnlyWhereTheyAre(t *testing.T) {
 	const shut = "not omni's own services"
-	if got := EscalationReach(EscalateFull, Unconfined{}); strings.Contains(got, shut) != (runtime.GOOS == "darwin") {
-		t.Errorf("%s: %q", runtime.GOOS, got)
+	if got := EscalationReach(EscalateFull, Unconfined{}); strings.Contains(got, shut) {
+		t.Errorf("a sandbox that shuts nothing: %q", got)
 	}
-	if got := EscalationReach(EscalateFull, externalSandbox{}); strings.Contains(got, shut) {
-		t.Errorf("sandbox.external: %q", got)
+	if got := EscalationReach(EscalateFull, shuttingSandbox{}); !strings.Contains(got, shut) {
+		t.Errorf("a sandbox that shuts them: %q", got)
 	}
 }

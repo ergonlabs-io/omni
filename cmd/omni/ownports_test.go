@@ -49,6 +49,20 @@ func TestHoldProxyPort(t *testing.T) {
 		t.Fatal("served with a run directory it couldn't note the port in")
 	}
 
+	// No run directory, and none can be made: a home in a folder that can't be
+	// written. No daemon can be there either.
+	locked := t.TempDir()
+	if err := os.Chmod(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o700) })
+	missing := filepath.Join(locked, "omni")
+	if release, err := holdProxyPort(missing, "127.0.0.1:4242"); err != nil {
+		t.Fatalf("refused with no run directory: %v", err)
+	} else {
+		release()
+	}
+
 	// Something else where the run directory goes: no daemon can be there.
 	none := t.TempDir()
 	if err := os.WriteFile(daemon.PathsFor(none).Dir, nil, 0o600); err != nil {

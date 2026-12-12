@@ -867,8 +867,9 @@ func holdProxyPort(home, addr string) (func(), error) {
 	if err == nil {
 		return release, nil
 	}
+	// The daemon's socket is in the run directory, so without one there is no daemon.
 	info, statErr := os.Stat(daemon.PathsFor(home).Dir)
-	if (statErr == nil && info.IsDir()) || daemon.Ready(home) {
+	if statErr == nil && info.IsDir() {
 		return nil, fmt.Errorf("omni's commands with full access can't be kept from it: %w", err)
 	}
 	return func() {}, nil

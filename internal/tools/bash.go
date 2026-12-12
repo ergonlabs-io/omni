@@ -576,12 +576,13 @@ func compileWatch(pattern string) (*regexp.Regexp, error) {
 // EscalationReach says what a level opens on this machine, for a command in sb.
 func EscalationReach(esc Escalation, sb Sandbox) string {
 	busOpen := runtime.GOOS == "linux" && sessionbus.Find(os.Getenv, os.Getuid()).Unhidden
-	// Only Seatbelt shuts omni's own ports, and not for a session omni doesn't sandbox.
-	external := false
-	if x, ok := sb.(interface{ External() bool }); ok {
-		external = x.External()
+	// Only a sandbox that says so shuts omni's own ports: Seatbelt does, and nothing
+	// else, a session omni doesn't sandbox among them.
+	shut := false
+	if x, ok := sb.(interface{ ShutsOwnPorts() bool }); ok {
+		shut = x.ShutsOwnPorts()
 	}
-	return escalationReach(runtime.GOOS, esc, busOpen, runtime.GOOS == "darwin" && !external)
+	return escalationReach(runtime.GOOS, esc, busOpen, shut)
 }
 
 // egressReach is what network is short of full: see sandbox.Egress.

@@ -584,8 +584,9 @@ them. Those are the ports on loopback that omni listens on: the model proxy that
 your API key, the taint gate, the hooks that tell omni an agent is idle, the egress
 proxies of sessions and browsers, an MCP sign-in's callback and practice sites. omni
 notes each port as it starts listening, in a folder no command can read or change,
-and the sandbox reads the list as each command starts. If the list can't be read,
-the command doesn't run.
+and the sandbox reads the list as each command starts. If the list's folder exists
+but can't be read, the command doesn't run. No folder means omni hasn't listened on
+anything yet, so there is nothing to shut.
 
 - A port is shut on every address, not only on loopback, and for TCP and UDP alike.
   A port you pinned with `listen_port` is shut to these commands on other machines
@@ -593,7 +594,10 @@ the command doesn't run.
 - The list is the one at the moment the command starts. A command that keeps running,
   such as a background command or an MCP server started with full access, can reach a
   port omni starts listening on after it, such as a sign-in you begin later or a new
-  `omni` launch.
+  `omni` launch. Such a command can also take a port omni will want before omni does:
+  a `listen_port` you pinned, which stops the launch, or the port an MCP server's
+  sign-in was registered with, which makes omni register a new one. Either way omni
+  doesn't listen there, so none of its traffic goes to the command.
 - A launch's model proxy is noted in omni's run directory. A launch with no run
   directory, or something other than a directory where it goes, runs without the
   note, since no daemon can run there to start a command. Otherwise a port that can't

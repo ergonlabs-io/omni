@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestHoldListsAPortUntilReleased(t *testing.T) {
@@ -32,7 +33,8 @@ func TestADeadProcesssNoteIsPassedOverAndCleared(t *testing.T) {
 		t.Fatal(err)
 	}
 	// No process has a pid this high on macOS or Linux.
-	stale := filepath.Join(Dir(home), "5555.2147483646."+here())
+	self, _ := here()
+	stale := filepath.Join(Dir(home), "5555.2147483646."+self)
 	if err := os.WriteFile(stale, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -106,5 +108,33 @@ func TestAliveCountsAnotherUsersProcess(t *testing.T) {
 	}
 	if alive(2147483646) {
 		t.Error("a pid nobody has is alive")
+	}
+}
+
+// A note written before this machine last started was left by a process of an
+// earlier boot, which can't be running, whatever its pid and wherever it was made:
+// after a power cut, say. It is cleared rather than shut a port for good.
+func TestANoteFromAnEarlierBootIsCleared(t *testing.T) {
+	_, boot := here()
+	if boot.IsZero() || !boot.Before(time.Now()) {
+		t.Fatalf("this machine's boot time isn't known: %v", boot)
+	}
+	home := t.TempDir()
+	if err := os.MkdirAll(Dir(home), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(Dir(home), "7777.1.0123456789abcdef")
+	if err := os.WriteFile(old, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	then := boot.Add(-time.Hour)
+	if err := os.Chtimes(old, then, then); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Ports(home); err != nil || len(got) != 0 {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Errorf("the note from an earlier boot is still there: %v", err)
 	}
 }

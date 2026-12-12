@@ -2012,6 +2012,10 @@ func serveLoopback(t *testing.T) string {
 func TestFullCantReachOmnisOwnPorts(t *testing.T) {
 	linux := runtime.GOOS == "linux"
 	b := newBox(t)
+	// What the approval says follows this.
+	if b.sb.ShutsOwnPorts() == linux {
+		t.Errorf("ShutsOwnPorts is %v on %s", b.sb.ShutsOwnPorts(), runtime.GOOS)
+	}
 	own, other := serveLoopback(t), serveLoopback(t)
 	release, err := ownports.Hold(b.omniHome, own)
 	if err != nil {

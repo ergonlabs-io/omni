@@ -375,6 +375,13 @@ func (s *Sandbox) External() bool {
 	return ok
 }
 
+// ShutsOwnPorts says a command escalated to full still can't reach omni's own ports
+// that are noted when it starts: see ownports. Only Seatbelt can shut a port.
+func (s *Sandbox) ShutsOwnPorts() bool {
+	_, ok := s.backend.(seatbelt)
+	return ok
+}
+
 // Scratch is the directory commands get for temporary files. It is a good place
 // for a tool's own output, because anything there can be read back.
 func (s *Sandbox) Scratch() string { return s.scratch }
