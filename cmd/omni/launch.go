@@ -279,19 +279,15 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		return exitUnavailable
 	}
 	// It holds the key, so no command of omni's that a person let out to the whole
-	// network may reach it. With no home there is no daemon to run one, and the note
-	// goes where the daemon keeps its socket: a run directory that can't hold it can't
-	// hold a daemon either, so the agent goes ahead, as it does with no daemon.
+	// network may reach it. With no home there is no daemon to run one.
 	if home != "" {
-		if release, err := ownports.Hold(home, srv.Addr()); err != nil {
-			// A broken run directory has been reported already, as clients can't see the
-			// session; one that is a directory may still have a daemon in it.
-			if info, statErr := os.Stat(daemon.PathsFor(home).Dir); statErr == nil && info.IsDir() {
-				errorf("warning: omni's commands with full access aren't kept from this session's model proxy: %v", err)
-			}
-		} else {
-			defer release()
+		release, err := holdProxyPort(home, srv.Addr())
+		if err != nil {
+			_ = srv.Shutdown(context.Background())
+			errorf("cannot start proxy: %v", err)
+			return exitUnavailable
 		}
+		defer release()
 	}
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -859,4 +855,21 @@ func orgDirectProvider(eff *config.Effective, environ []string) error {
 		return fmt.Errorf("the organization's policy checks where model requests go and which models they ask for, and %s is set, which sends the agent's requests to its provider without passing omni, where they can't be checked: unset it, or reach that provider through omni", name)
 	}
 	return nil
+}
+
+// holdProxyPort notes the model proxy's port as omni's own. The note goes where the
+// daemon keeps its socket, so with no run directory there, or something else in its
+// place, there is no daemon to run a command that could reach the proxy, and the
+// agent goes ahead, as it does with no daemon. Otherwise a port that can't be noted
+// refuses the launch.
+func holdProxyPort(home, addr string) (func(), error) {
+	release, err := ownports.Hold(home, addr)
+	if err == nil {
+		return release, nil
+	}
+	info, statErr := os.Stat(daemon.PathsFor(home).Dir)
+	if (statErr == nil && info.IsDir()) || daemon.Ready(home) {
+		return nil, fmt.Errorf("omni's commands with full access can't be kept from it: %w", err)
+	}
+	return func() {}, nil
 }

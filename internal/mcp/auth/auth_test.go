@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/mcp/auth"
 	"github.com/ergonlabs-io/omni/internal/mcp/auth/authtest"
+	"github.com/ergonlabs-io/omni/internal/ownports"
 )
 
 func manager(t *testing.T, opts ...func(*auth.Options)) (*auth.Manager, *authtest.Keychain) {
@@ -1585,5 +1587,26 @@ func TestTokenErrorsNeverQuoteTheServer(t *testing.T) {
 	text := err.Error() + strings.Join(logged, "\n")
 	if strings.Contains(text, "refresh-0") {
 		t.Fatalf("%s", text)
+	}
+}
+
+// A sign-in's callback is omni's own port while it waits, which a command with full
+// access can't reach, and stops being so when it ends.
+func TestSignInCallbackIsOmnisOwnPort(t *testing.T) {
+	home := t.TempDir()
+	w := authtest.NewWorld(t)
+	m, _ := manager(t, func(o *auth.Options) { o.Home = home })
+	prompt, _, q := openSignIn(t, w, m)
+	back, _ := url.Parse(q.Get("redirect_uri"))
+	port, _ := strconv.Atoi(back.Port())
+	if held, err := ownports.Ports(home); err != nil || !slices.Contains(held, port) {
+		t.Fatalf("the callback's port %d isn't noted: %v %v", port, held, err)
+	}
+	if err := m.Cancel(prompt.SignIn); err != nil {
+		t.Fatal(err)
+	}
+	authtest.WaitSignIn(t, m, prompt.SignIn)
+	if held, _ := ownports.Ports(home); slices.Contains(held, port) {
+		t.Fatalf("the callback's port %d is still noted: %v", port, held)
 	}
 }

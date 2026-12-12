@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -101,6 +102,25 @@ func helper(op, arg string) error {
 		return syscall.Sendto(fd, echo, 0, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}})
 	case "udp":
 		return udpRoundTrip(arg)
+	case "tcp6":
+		// A connect from an IPv6 socket, to an address as written: Go would make an
+		// IPv4 socket for one mapped from IPv4, such as ::ffff:0.0.0.0.
+		host, port, err := net.SplitHostPort(arg)
+		if err != nil {
+			return err
+		}
+		n, err := strconv.Atoi(port)
+		if err != nil {
+			return err
+		}
+		sa := &syscall.SockaddrInet6{Port: n}
+		copy(sa.Addr[:], net.ParseIP(host).To16())
+		fd, err := syscall.Socket(syscall.AF_INET6, syscall.SOCK_STREAM, 0)
+		if err != nil {
+			return err
+		}
+		defer syscall.Close(fd)
+		return syscall.Connect(fd, sa)
 	case "bind":
 		l, err := net.Listen("tcp", arg)
 		if err != nil {

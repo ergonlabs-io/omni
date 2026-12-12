@@ -21,6 +21,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/firstpartytest"
+	"github.com/ergonlabs-io/omni/internal/ownports"
 )
 
 func TestEachLevelHasTheReachItsControlsAllow(t *testing.T) {
@@ -343,5 +344,34 @@ func TestTheShippedBrowserReachesAPublicSiteThroughItsEgressRulesAndNothingElse(
 		if got != want {
 			t.Errorf("%s: refused for %q, want %q", target, got, want)
 		}
+	}
+}
+
+// A browser's egress proxy is omni's own port while the browser runs, which a command
+// with full access can't reach, and stops being so when it stops.
+func TestABrowsersEgressProxyIsOmnisOwnPort(t *testing.T) {
+	r := newRig(t)
+	home := t.TempDir()
+	def := firstpartytest.Install(t, r.root, name)
+	def.Tier = event.TierBrowse
+	l := firstparty.New(firstparty.Options{
+		Home: home, Dir: r.dir, Root: r.root, Catalog: []firstparty.Definition{def},
+		Enabled: func() []string { return *r.on.Load() },
+	})
+	t.Cleanup(l.Close)
+	p := r.launch(t, l)
+	args := firstpartytest.Whoami(t, p).Args
+	i := slices.Index(args, "--egress")
+	if i < 0 || i+1 >= len(args) {
+		t.Fatalf("no --egress in %q", args)
+	}
+	_, ps, _ := net.SplitHostPort(args[i+1])
+	port, _ := strconv.Atoi(ps)
+	if held, err := ownports.Ports(home); err != nil || !slices.Contains(held, port) {
+		t.Fatalf("the egress proxy's port %d isn't noted: %v %v", port, held, err)
+	}
+	p.Stop()
+	if held, _ := ownports.Ports(home); slices.Contains(held, port) {
+		t.Fatalf("the egress proxy's port %d is still noted: %v", port, held)
 	}
 }

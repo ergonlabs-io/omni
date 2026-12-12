@@ -888,7 +888,7 @@ func approveStart(ctx context.Context, call tools.Call, s Server, in input, env 
 		subject.Command = shellLine(argv(s))
 		title = fmt.Sprintf("Start MCP server %s from %s, a command in the sandbox with the session's folders and no network.", s.Name, s.origin())
 		if in.Escalate != tools.EscalateNone {
-			title = fmt.Sprintf("Start MCP server %s from %s, a command in the sandbox with %s", s.Name, s.origin(), tools.EscalationReach(in.Escalate))
+			title = fmt.Sprintf("Start MCP server %s from %s, a command in the sandbox with %s", s.Name, s.origin(), tools.EscalationReach(in.Escalate, env.Sandbox))
 		}
 		title += secretNote
 	}

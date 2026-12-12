@@ -9,6 +9,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -19,6 +22,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/headless/fakeagent"
+	"github.com/ergonlabs-io/omni/internal/ownports"
 )
 
 // gateSettings reads back the one --settings a Claude launch got.
@@ -291,4 +295,47 @@ func refusedLaunch(t *testing.T, agent string, args []string, env ...string) str
 		t.Fatalf("%s", stderr.String())
 	}
 	return stderr.String()
+}
+
+// A launch's model proxy and taint gate are omni's own ports while it runs, which a
+// command with full access can't reach, and stop being so when it ends.
+func TestALaunchNotesItsPortsAsOmnis(t *testing.T) {
+	home := socketHome(t)
+	dir, userHome := agentHome(t, home)
+	cwd := t.TempDir()
+	turnOnForProject(t, home, cwd)
+	r := launchFake(t, os.Args[0], home, cwd, dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "claude")
+	settings := gateSettings(t, r.args())
+	env, err := os.ReadFile(filepath.Join(dir, "env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := regexp.MustCompile(`http://127\.0\.0\.1:(\d+)`)
+	base := regexp.MustCompile(`(?m)^ANTHROPIC_BASE_URL=http://127\.0\.0\.1:(\d+)`).FindSubmatch(env)
+	hooks, _ := json.Marshal(settings["hooks"])
+	gate := port.FindSubmatch(hooks)
+	if base == nil || gate == nil {
+		t.Fatalf("no proxy (%q) or gate (%s)", base, hooks)
+	}
+	want := map[int]string{}
+	for what, m := range map[string][]byte{"the model proxy": base[1], "the taint gate": gate[1]} {
+		n, _ := strconv.Atoi(string(m))
+		want[n] = what
+	}
+	held, err := ownports.Ports(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n, what := range want {
+		if !slices.Contains(held, n) {
+			t.Errorf("%s's port %d isn't omni's own: %v", what, n, held)
+		}
+	}
+	r.stop()
+	held, _ = ownports.Ports(home)
+	for n, what := range want {
+		if slices.Contains(held, n) {
+			t.Errorf("%s's port %d is still noted after the launch: %v", what, n, held)
+		}
+	}
 }

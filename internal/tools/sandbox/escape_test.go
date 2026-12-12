@@ -2005,10 +2005,10 @@ func serveLoopback(t *testing.T) string {
 	return l.Addr().String()
 }
 
-// Full is the whole network but omni's own ports on loopback, where the model
-// proxy holds a key: on macOS. On Linux full keeps the host's network, where no
-// filter of a command's can tell one port from another, so omni's ports stay in
-// reach there, as the approval says.
+// Full is the whole network but omni's own ports, where the model proxy holds a
+// key: on macOS, by any address that leads to loopback, over TCP and UDP. On Linux
+// full keeps the host's network, where no filter of a command's can tell one port
+// from another, so omni's ports stay in reach there, as the approval says.
 func TestFullCantReachOmnisOwnPorts(t *testing.T) {
 	linux := runtime.GOOS == "linux"
 	b := newBox(t)
@@ -2019,30 +2019,72 @@ func TestFullCantReachOmnisOwnPorts(t *testing.T) {
 	}
 	defer release()
 	_, port, _ := net.SplitHostPort(own)
+	echo := func(p []byte) []byte { return p }
+	ownUDP, _ := udpServer(t, echo)
+	otherUDP, _ := udpServer(t, echo)
+	releaseUDP, err := ownports.Hold(b.omniHome, ownUDP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseUDP()
 
-	if out, code := b.helper(t, tools.EscalateFull, "tcp", other); code != 0 {
-		t.Errorf("full couldn't reach a port on loopback that isn't omni's: %s", out)
-	}
-	if out, code := b.helper(t, tools.EscalateFull, "tcp", own); (code == 0) != linux {
-		t.Errorf("full and omni's own port, exit %d: %s", code, out)
-	}
-	if out, code := b.helper(t, tools.EscalateFull, "tcp", "localhost:"+port); (code == 0) != linux {
-		t.Errorf("full and omni's own port by name, exit %d: %s", code, out)
-	}
-	// Nor can it take the port over on the addresses omni didn't bind.
-	if !linux {
-		if out, code := b.helper(t, tools.EscalateFull, "bind", "0.0.0.0:"+port); code == 0 {
-			t.Errorf("full bound omni's own port: %s", out)
+	reach := func(what, op, addr string, want bool) {
+		t.Helper()
+		if out, code := b.helper(t, tools.EscalateFull, op, addr); (code == 0) != want {
+			t.Errorf("full and %s (%s %s), exit %d: %s", what, op, addr, code, out)
 		}
 	}
-	// The session's egress proxy is omni's own as well.
-	if out, code := b.helper(t, tools.EscalateFull, "tcp", b.sb.proxy.Addr()); (code == 0) != linux {
-		t.Errorf("full and the session's egress proxy, exit %d: %s", code, out)
+	reach("another port on loopback", "tcp", other, true)
+	reach("another port by an IPv4 address mapped to IPv6", "tcp6", "[::ffff:127.0.0.1]:"+portOf(other), true)
+	reach("another port over UDP", "udp", otherUDP, true)
+	for _, addr := range []string{own, "localhost:" + port, "0.0.0.0:" + port} {
+		reach("omni's own port", "tcp", addr, linux)
 	}
+	// An IPv6 socket, to the addresses macOS delivers to a listener on 127.0.0.1.
+	for _, host := range []string{"::ffff:0.0.0.0", "::ffff:127.0.0.1"} {
+		reach("omni's own port", "tcp6", net.JoinHostPort(host, port), linux)
+	}
+	// ::1 is no way to 127.0.0.1 anywhere: refused by the sandbox or by nobody listening.
+	reach("omni's own port", "tcp6", net.JoinHostPort("::1", port), false)
+	reach("omni's own port over UDP", "udp", ownUDP, linux)
+	// Nor can it take the port over on the addresses omni didn't bind, which Linux
+	// refuses of itself while omni listens.
+	for _, addr := range []string{"0.0.0.0:" + port, "[::]:" + port} {
+		reach("binding omni's own port", "bind", addr, false)
+	}
+	if !linux {
+		reach("binding omni's own port for UDP", "bind-udp", "0.0.0.0:"+port, false)
+	}
+	// The session's egress proxy is omni's own as well.
+	reach("the session's egress proxy", "tcp", b.sb.proxy.Addr(), linux)
 
 	// Each command gets the list as it is when it starts.
 	release()
-	if out, code := b.helper(t, tools.EscalateFull, "tcp", own); code != 0 {
-		t.Errorf("a port omni let go of stayed shut: %s", out)
+	reach("a port omni let go of", "tcp", own, true)
+}
+
+func portOf(addr string) string {
+	_, port, _ := net.SplitHostPort(addr)
+	return port
+}
+
+// A list of omni's own ports that can't be read refuses full on macOS, where it would
+// shut them, rather than let a command reach them. Linux shuts none, so it goes on.
+func TestFullWithNoListOfOmnisPorts(t *testing.T) {
+	linux := runtime.GOOS == "linux"
+	b := newBox(t)
+	// The session's egress proxy has noted its port there already.
+	if err := os.RemoveAll(ownports.Dir(b.omniHome)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ownports.Dir(b.omniHome), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.sb.plan(tools.EscalateFull); (err == nil) != linux {
+		t.Fatalf("full with a list that can't be read: %v", err)
+	}
+	// Short of full nothing is reached on loopback, so the list isn't needed.
+	if _, err := b.sb.plan(tools.EscalateNetwork); err != nil {
+		t.Fatalf("network: %v", err)
 	}
 }

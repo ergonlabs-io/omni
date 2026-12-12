@@ -573,10 +573,15 @@ func compileWatch(pattern string) (*regexp.Regexp, error) {
 	return watch, nil
 }
 
-// EscalationReach says what a level opens on this machine.
-func EscalationReach(esc Escalation) string {
+// EscalationReach says what a level opens on this machine, for a command in sb.
+func EscalationReach(esc Escalation, sb Sandbox) string {
 	busOpen := runtime.GOOS == "linux" && sessionbus.Find(os.Getenv, os.Getuid()).Unhidden
-	return escalationReach(runtime.GOOS, esc, busOpen)
+	// Only Seatbelt shuts omni's own ports, and not for a session omni doesn't sandbox.
+	external := false
+	if x, ok := sb.(interface{ External() bool }); ok {
+		external = x.External()
+	}
+	return escalationReach(runtime.GOOS, esc, busOpen, runtime.GOOS == "darwin" && !external)
 }
 
 // egressReach is what network is short of full: see sandbox.Egress.
@@ -589,17 +594,19 @@ const egressReach = "network for this command, through omni's egress proxy, with
 // sandbox covers, since the keychain answers there. busOpen says the bus has an
 // address no mount can cover. macOS keeps every socket shut. Full has no egress
 // proxy, so it reaches what this computer does: its own services on loopback, the
-// local network, and a cloud machine's metadata address. On macOS omni's own ports on
-// loopback, the model proxy's among them, are shut to it (see ownports); on Linux
-// nothing a command runs under can tell one port from another, so they stay open.
-func escalationReach(goos string, esc Escalation, busOpen bool) string {
+// local network, and a cloud machine's metadata address. portsShut says omni's own
+// ports, the model proxy's among them, are shut to it, which Seatbelt does (see
+// ownports) as the command starts: a server or a background command that runs on
+// can reach one omni starts later. On Linux nothing a command runs under can tell one
+// port from another, so they stay open.
+func escalationReach(goos string, esc Escalation, busOpen, portsShut bool) string {
 	const floor = "Protected paths stay closed."
 	network := "network to anything this computer can reach, including services running on it " +
-		"(such as databases and dev servers), your local network and cloud metadata addresses, " +
-		"but not omni's own services on it, such as its model proxy, "
-	if goos == "linux" {
+		"(such as omni's model proxy, databases and dev servers), your local network and cloud metadata addresses, "
+	if portsShut {
 		network = "network to anything this computer can reach, including services running on it " +
-			"(such as omni's model proxy, databases and dev servers), your local network and cloud metadata addresses, "
+			"(such as databases and dev servers), your local network and cloud metadata addresses, " +
+			"but not omni's own services that are running when it starts, such as its model proxy, "
 	}
 	switch {
 	case esc == EscalateNetwork && goos == "linux":
@@ -650,7 +657,7 @@ func approveEscalation(ctx context.Context, call Call, in bashInput, env Env) (R
 		ApprovalID: event.ApprovalID("apr-" + call.ID),
 		ToolCallID: call.ID,
 		Subject:    subject,
-		Title:      fmt.Sprintf("Run with %s access: %s", in.Escalate, EscalationReach(in.Escalate)),
+		Title:      fmt.Sprintf("Run with %s access: %s", in.Escalate, EscalationReach(in.Escalate, env.Sandbox)),
 		ReasonCode: event.ReasonSandboxEscalation,
 		// Only this field carries the model's words. The rest is checked above or
 		// fixed here, and in.Escalate is the value run hands the sandbox.

@@ -308,8 +308,8 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		retireChromeForTesting(filepath.Join(home, shippedServers), logger.Printf)
 	}()
 	defer func() { <-settled }()
-	launchOpts := firstparty.Options{Dir: p.Servers, Root: filepath.Join(home, shippedServers), Home: home, Catalog: firstparty.Catalog(), Enabled: models.FirstParty, Driver: browserDriver, DocumentEngine: documentEngine,
-		Prepare: prepareBrowser(home, models.BrowserHeaded), Temp: p.Temp, Logf: logger.Printf}
+	launchOpts := shippedOptions(home, p, models, browserDriver, logger.Printf)
+	launchOpts.DocumentEngine = documentEngine
 	// Only a bench build (the omnibench tag) changes anything here: see benchbrowser_on.go.
 	if err := benchLauncher(&launchOpts, logger.Printf); err != nil {
 		return err
@@ -743,4 +743,11 @@ func sweepCaptures(ctx context.Context, srv *api.Server, logf func(string, ...an
 		case <-tick.C:
 		}
 	}
+}
+
+// shippedOptions are the launcher's for the servers omni ships, at home. Home is in
+// them so a browser's egress proxy is one of omni's own ports.
+func shippedOptions(home string, p Paths, models Models, drv driver.Bundle, logf func(string, ...any)) firstparty.Options {
+	return firstparty.Options{Dir: p.Servers, Root: filepath.Join(home, shippedServers), Home: home, Catalog: firstparty.Catalog(), Enabled: models.FirstParty, Driver: drv,
+		Prepare: prepareBrowser(home, models.BrowserHeaded), Temp: p.Temp, Logf: logf}
 }

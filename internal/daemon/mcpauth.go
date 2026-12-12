@@ -22,6 +22,12 @@ import (
 // hands out or is given goes to secrets, so that what sessions' tools say is
 // redacted of it.
 func NewMCPAuth(home string, logger *log.Logger, secrets *tools.Secrets, keys *apikeys.Store) *auth.Manager {
+	return auth.New(mcpAuthOptions(home, logger, secrets, keys))
+}
+
+// mcpAuthOptions are NewMCPAuth's. Home is in them so a sign-in's callback is one of
+// omni's own ports.
+func mcpAuthOptions(home string, logger *log.Logger, secrets *tools.Secrets, keys *apikeys.Store) auth.Options {
 	opts := auth.Options{
 		Keychain:          auth.OSKeychain(),
 		ClientMetadataURL: auth.DefaultClientMetadataURL,
@@ -39,7 +45,7 @@ func NewMCPAuth(home string, logger *log.Logger, secrets *tools.Secrets, keys *a
 	if secrets != nil {
 		opts.Seen = func(value string) { secrets.Add(value) }
 	}
-	return auth.New(opts)
+	return opts
 }
 
 // heldKeys are the provider keys this machine holds, wherever a provider would look

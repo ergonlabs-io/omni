@@ -148,10 +148,13 @@ func renderSeatbelt(p *plan) (string, []string) {
 	case p.network:
 		// Only under full, which is the whole machine but omni's own ports on
 		// loopback: the model proxy that holds a key, the gate, the egress proxies.
-		// Numbers, so nothing can be written into the profile through them.
+		// Numbers, so nothing can be written into the profile through them. On any
+		// host: "localhost" misses an IPv6 socket's ::ffff:0.0.0.0, which macOS
+		// delivers to a listener on 127.0.0.1, so the port is shut everywhere, a
+		// remote host's included, and TCP and UDP alike.
 		b.rules.WriteString(seatbeltNetwork)
 		for _, port := range p.ownPorts {
-			fmt.Fprintf(&b.rules, "(deny network-outbound (remote ip \"localhost:%d\"))\n", port)
+			fmt.Fprintf(&b.rules, "(deny network-outbound (remote ip \"*:%d\"))\n", port)
 			// Nor take the port over, should omni's listener go and come back.
 			fmt.Fprintf(&b.rules, "(deny network-bind (local ip \"*:%d\"))\n", port)
 		}

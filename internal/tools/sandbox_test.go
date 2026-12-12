@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -277,7 +278,7 @@ func TestJustificationCantPassForADaemonFact(t *testing.T) {
 				t.Errorf("title %q", asked.Title)
 			}
 			lines := strings.Split(event.Item{Body: asked}.Text(), "\n")
-			if len(lines) != 2 || lines[0] != "approval needed: grants full: Run with full access: "+EscalationReach(EscalateFull)+" (sandbox_escalation)" || !strings.HasPrefix(lines[1], "  the agent says: ") {
+			if len(lines) != 2 || lines[0] != "approval needed: grants full: Run with full access: "+EscalationReach(EscalateFull, env.Sandbox)+" (sandbox_escalation)" || !strings.HasPrefix(lines[1], "  the agent says: ") {
 				t.Errorf("row %q", lines)
 			}
 		})
@@ -289,16 +290,19 @@ func TestEscalationReachOnEachPlatform(t *testing.T) {
 		goos    string
 		esc     Escalation
 		busOpen bool
+		shut    bool
 		want    []string
 		not     []string
 	}{
-		{"linux", EscalateNetwork, false, []string{"egress proxy", "registries", "github.com, which taints", "Unix sockets outside the session's folders stay closed", "Protected paths"}, []string{"docker.sock"}},
-		{"darwin", EscalateNetwork, false, []string{"egress proxy", "registries", "Unix sockets stay closed", "Protected paths"}, []string{"docker.sock"}},
-		{"linux", EscalateFull, false, []string{"network", "services running on it", "omni's model proxy", "local network", "cloud metadata", "whole machine", "every Unix socket", "docker.sock", "root", "session bus", "stays closed", "Protected paths"}, []string{"Unix sockets stay closed", "MCP sign-ins"}},
-		{"linux", EscalateFull, true, []string{"network", "services running on it", "omni's model proxy", "local network", "cloud metadata", "whole machine", "every Unix socket", "docker.sock", "session bus", "keychain and MCP sign-ins", "Protected paths"}, []string{"stays closed"}},
-		{"darwin", EscalateFull, false, []string{"network", "services running on it", "not omni's own services", "model proxy", "local network", "cloud metadata", "whole machine", "Unix sockets stay closed", "Protected paths"}, []string{"docker", "such as omni's model proxy"}},
+		{"linux", EscalateNetwork, false, false, []string{"egress proxy", "registries", "github.com, which taints", "Unix sockets outside the session's folders stay closed", "Protected paths"}, []string{"docker.sock"}},
+		{"darwin", EscalateNetwork, false, true, []string{"egress proxy", "registries", "Unix sockets stay closed", "Protected paths"}, []string{"docker.sock"}},
+		{"linux", EscalateFull, false, false, []string{"network", "services running on it", "omni's model proxy", "local network", "cloud metadata", "whole machine", "every Unix socket", "docker.sock", "root", "session bus", "stays closed", "Protected paths"}, []string{"Unix sockets stay closed", "MCP sign-ins"}},
+		{"linux", EscalateFull, true, false, []string{"network", "services running on it", "omni's model proxy", "local network", "cloud metadata", "whole machine", "every Unix socket", "docker.sock", "session bus", "keychain and MCP sign-ins", "Protected paths"}, []string{"stays closed"}},
+		{"darwin", EscalateFull, false, true, []string{"network", "services running on it", "not omni's own services that are running when it starts", "model proxy", "local network", "cloud metadata", "whole machine", "Unix sockets stay closed", "Protected paths"}, []string{"docker", "such as omni's model proxy"}},
+		// sandbox.external: omni shuts nothing, so the approval doesn't say it does.
+		{"darwin", EscalateFull, false, false, []string{"network", "omni's model proxy", "whole machine"}, []string{"not omni's own services"}},
 	} {
-		got := escalationReach(c.goos, c.esc, c.busOpen)
+		got := escalationReach(c.goos, c.esc, c.busOpen, c.shut)
 		for _, want := range c.want {
 			if !strings.Contains(got, want) {
 				t.Errorf("%s %s: %q lacks %q", c.goos, c.esc, got, want)
@@ -451,5 +455,21 @@ func TestWhatTheSandboxCouldntTakeBackReachesThePerson(t *testing.T) {
 	eventually(t, "the background task's notice", func() bool { return len(alerts()) >= 2 })
 	if got := alerts(); len(got) != 2 || got[1] != "remove .git/commondir yourself" {
 		t.Errorf("notices %q", got)
+	}
+}
+
+type externalSandbox struct{ Unconfined }
+
+func (externalSandbox) External() bool { return true }
+
+// The approval says omni's own ports are shut only where Seatbelt shuts them: on
+// macOS, and not for a session omni doesn't sandbox.
+func TestApprovalSaysOmnisPortsAreShutOnlyWhereTheyAre(t *testing.T) {
+	const shut = "not omni's own services"
+	if got := EscalationReach(EscalateFull, Unconfined{}); strings.Contains(got, shut) != (runtime.GOOS == "darwin") {
+		t.Errorf("%s: %q", runtime.GOOS, got)
+	}
+	if got := EscalationReach(EscalateFull, externalSandbox{}); strings.Contains(got, shut) {
+		t.Errorf("sandbox.external: %q", got)
 	}
 }

@@ -37,6 +37,8 @@ that can only take access away. See
 | `chatgpt_routing` | bool | `false` | agent (`codex` only) | `OMNI_AGENTS__CODEX__CHATGPT_ROUTING` |
 
 `listen_port` pins the proxy's loopback port, for an agent you point at a fixed URL.
+On macOS, while the proxy runs, a command omni runs with full access can't use that port
+number on any machine (see Permissions).
 `chatgpt_routing` sends the model calls of a Codex signed in with ChatGPT through omni.
 The other tables are below.
 

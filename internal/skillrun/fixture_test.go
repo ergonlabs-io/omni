@@ -9,10 +9,17 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/ergonlabs-io/omni/internal/ownports"
 )
 
 const fixtureToday = "2026-11-14"
@@ -321,4 +328,34 @@ func newCounting(t *testing.T) (*counting, string) {
 	}
 	t.Cleanup(func() { x.Close() })
 	return c, x.Origin()
+}
+
+// A practice site is omni's own port while it runs, which a command with full access
+// can't reach, and stops being so when it closes.
+func TestPracticeSiteIsOmnisOwnPort(t *testing.T) {
+	home := t.TempDir()
+	f := &Fixtures{Home: home}
+	x, err := f.Start(http.NotFoundHandler())
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(x.Origin())
+	port, _ := strconv.Atoi(u.Port())
+	if held, err := ownports.Ports(home); err != nil || !slices.Contains(held, port) {
+		t.Fatalf("the site's port %d isn't noted: %v %v", port, held, err)
+	}
+	x.Close()
+	x.Close()
+	if held, _ := ownports.Ports(home); slices.Contains(held, port) {
+		t.Fatalf("the site's port %d is still noted: %v", port, held)
+	}
+	// A home that can't take the note gets no site.
+	bad := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bad, "run"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if x, err := (&Fixtures{Home: bad}).Start(http.NotFoundHandler()); err == nil {
+		x.Close()
+		t.Fatal("a site served without its port noted")
+	}
 }

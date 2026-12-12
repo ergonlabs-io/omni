@@ -223,12 +223,15 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 		p.network = true
 		p.folders = append(p.folders, access{"/", true})
 		// What omni listens on is as it is now: a listener that starts after the
-		// command does isn't on the list it runs with.
-		ports, err := ownports.Ports(s.omniHome)
-		if err != nil {
-			return nil, fmt.Errorf("sandbox: omni's own ports, which full can't reach, can't be listed: %w", err)
+		// command does isn't on the list it runs with. Only Seatbelt can shut a port,
+		// so only there does a list that can't be read refuse the command.
+		if _, ok := s.backend.(seatbelt); ok {
+			ports, err := ownports.Ports(s.omniHome)
+			if err != nil {
+				return nil, fmt.Errorf("sandbox: omni's own ports, which full can't reach, can't be listed: %w", err)
+			}
+			p.ownPorts = ports
 		}
-		p.ownPorts = ports
 	default:
 		return nil, fmt.Errorf("sandbox: unknown escalation %q", esc)
 	}
