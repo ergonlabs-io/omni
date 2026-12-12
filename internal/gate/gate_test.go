@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -473,8 +472,8 @@ func TestTheConversationIsToldBeforeTheCallIsDecided(t *testing.T) {
 	s := &fakeSession{}
 	g := gateFor(Claude, s, true)
 	var told []string
-	g.Conversation = func(ctx context.Context, id string, child bool) error {
-		told = append(told, fmt.Sprintf("%s %t", id, child))
+	g.Conversation = func(ctx context.Context, id string) error {
+		told = append(told, id)
 		if id == "tainted" {
 			return s.Mark(ctx, "resume", "resume")
 		}
@@ -500,18 +499,39 @@ func TestTheConversationIsToldBeforeTheCallIsDecided(t *testing.T) {
 	}
 	c.Conversation = ""
 	g.Decide(context.Background(), c)
-	g.Agent = Codex
-	for _, tool := range []string{"spawn_agent", "collaborationspawn_agent", "multi_agent_v1resume_agent", "wait_agent", "list_agents", "Bash"} {
-		g.Decide(context.Background(), Call{Event: "PreToolUse", Tool: tool, Conversation: tool})
-	}
-	g.Agent = Claude
-	for _, tool := range []string{"Task", "Agent", "Read"} {
-		g.Decide(context.Background(), Call{Event: "PreToolUse", Tool: tool, Conversation: tool})
-	}
-	want := "clean false,tainted false,unreadable false," +
-		"spawn_agent true,collaborationspawn_agent true,multi_agent_v1resume_agent true,wait_agent false,list_agents false,Bash false," +
-		"Task true,Agent true,Read false"
-	if strings.Join(told, ",") != want {
+	if strings.Join(told, ",") != "clean,tainted,unreadable" {
 		t.Fatalf("told %q", told)
+	}
+}
+
+// A start event is told to Started, with its source, and asks nothing: it is answered
+// with no objection, and no tool call is decided.
+func TestAStartIsToldAndAnsweredWithNothing(t *testing.T) {
+	s := &fakeSession{tainted: true}
+	g := gateFor(Codex, s, false)
+	var starts []Start
+	g.Started = func(_ context.Context, st Start) { starts = append(starts, st) }
+	g.Conversation = func(context.Context, string) error {
+		t.Fatal("a start isn't a call")
+		return nil
+	}
+	for _, body := range []string{
+		`{"session_id":"a","hook_event_name":"SessionStart","source":"resume","cwd":"/","model":"m","permission_mode":"default","transcript_path":null}`,
+		`{"session_id":"b","hook_event_name":"SubagentStart","turn_id":"t","agent_id":"x","agent_type":"default"}`,
+		`{"session_id":"","hook_event_name":"SessionStart","source":"startup"}`,
+	} {
+		var c Call
+		if err := json.Unmarshal([]byte(body), &c); err != nil {
+			t.Fatal(err)
+		}
+		if a := g.Decide(context.Background(), c); !a.Allow || string(Reply(a)) != "{}" {
+			t.Fatalf("%s: %+v", body, a)
+		}
+	}
+	if len(starts) != 2 || starts[0] != (Start{Conversation: "a", Source: "resume"}) || starts[1] != (Start{Conversation: "b", Subagent: true}) {
+		t.Fatalf("%+v", starts)
+	}
+	if len(s.asked) != 0 || len(s.marks) != 0 {
+		t.Fatalf("a start asked or marked: %+v %+v", s.asked, s.marks)
 	}
 }

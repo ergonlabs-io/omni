@@ -92,3 +92,25 @@ func TestStoreRefusesWhatIsntAName(t *testing.T) {
 		t.Fatalf("%v", entries)
 	}
 }
+
+// A file past maxFile counts as tainted, whatever it holds.
+func TestAFileTooLongIsTainted(t *testing.T) {
+	s := Open(t.TempDir())
+	if err := s.Tie("claude", "c1", "s1"); err != nil {
+		t.Fatal(err)
+	}
+	path, _ := s.path("claude", "c1")
+	line := `{"session":"s1","event":"tied"}` + "\n"
+	if err := os.WriteFile(path, []byte(strings.Repeat(line, maxFile/len(line)+1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := s.Look("claude", "c1", "s2"); err == nil || !p.Tainted {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Repeat(line, maxFile/len(line))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := s.Look("claude", "c1", "s2"); err != nil || p.Tainted {
+		t.Fatalf("a file just under the cap: %+v %v", p, err)
+	}
+}

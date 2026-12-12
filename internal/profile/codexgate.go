@@ -23,6 +23,9 @@ const (
 	// codexHookKey is where Codex keeps the trust of the first handler of the first
 	// PreToolUse group set with -c.
 	codexHookKey = "/<session-flags>/config.toml:pre_tool_use:0:0"
+	// codexStartKeys is the same for the start hooks, by Codex's label for each.
+	codexSessionStartKey  = "/<session-flags>/config.toml:session_start:0:0"
+	codexSubagentStartKey = "/<session-flags>/config.toml:subagent_start:0:0"
 	// codexPreflightTimeout bounds the hooks/list check.
 	codexPreflightTimeout = 30 * time.Second
 )
@@ -44,7 +47,8 @@ func codexGate(spec GateSpec) (GateLaunch, error) {
 		return GateLaunch{}, refuse("omni couldn't find its own executable for Codex's hook")
 	}
 	command := shellQuote(spec.Self) + " gate " + shellQuote(spec.URL)
-	hook := codexHook{command: command, hash: codexHookHash(command)}
+	hook := codexHook{command: command, hash: codexHookHash(command),
+		sessionHash: codexEventHash("session_start", command, startHookTimeout), subagentHash: codexEventHash("subagent_start", command, startHookTimeout)}
 	return GateLaunch{
 		Args: hook.args(),
 		Preflight: func(ctx context.Context, run PreflightRun) ([]string, []string, error) {
@@ -53,17 +57,32 @@ func codexGate(spec GateSpec) (GateLaunch, error) {
 	}, nil
 }
 
+// codexHook is omni's hooks for one Codex launch: the gate's PreToolUse, and the
+// SessionStart and SubagentStart that tell it how each conversation began. A launch
+// with no start hook still runs, with every conversation counted as resumed.
 type codexHook struct {
 	command string
-	hash    string
+	// hash, sessionHash and subagentHash are the trust hashes seeded for each.
+	hash         string
+	sessionHash  string
+	subagentHash string
+	// noStarts leaves the start hooks out, for a Codex that won't run them.
+	noStarts bool
 }
 
 func (h codexHook) args() []string {
-	command, hash, key := tomlString(h.command), tomlString(h.hash), tomlString(codexHookKey)
+	command := tomlString(h.command)
+	pre := fmt.Sprintf(`PreToolUse=[{matcher="*",hooks=[{type="command",command=%s,timeout=%d}]}]`, command, codexHookTimeout)
+	state := fmt.Sprintf(`%s={trusted_hash=%s}`, tomlString(codexHookKey), tomlString(h.hash))
+	if !h.noStarts {
+		start := fmt.Sprintf(`[{matcher="*",hooks=[{type="command",command=%s,timeout=%d}]}]`, command, startHookTimeout)
+		pre += ",SessionStart=" + start + ",SubagentStart=" + start
+		state += fmt.Sprintf(`,%s={trusted_hash=%s},%s={trusted_hash=%s}`,
+			tomlString(codexSessionStartKey), tomlString(h.sessionHash), tomlString(codexSubagentStartKey), tomlString(h.subagentHash))
+	}
 	return []string{
 		"-c", "features.hooks=true",
-		"-c", fmt.Sprintf(`hooks={PreToolUse=[{matcher="*",hooks=[{type="command",command=%s,timeout=%d}]}],state={%s={trusted_hash=%s}}}`,
-			command, codexHookTimeout, key, hash),
+		"-c", fmt.Sprintf(`hooks={%s,state={%s}}`, pre, state),
 	}
 }
 
@@ -81,6 +100,11 @@ func tomlString(s string) string {
 // identity as compact JSON with sorted keys. Codex has changed how it hashes
 // since, so the preflight takes the hash Codex reports when this one is off.
 func codexHookHash(command string) string {
+	return codexEventHash("pre_tool_use", command, codexHookTimeout)
+}
+
+// codexEventHash is codexHookHash for the hook on event, by Codex's label for it.
+func codexEventHash(event, command string, timeout int) string {
 	type handler struct {
 		Async   bool   `json:"async"`
 		Command string `json:"command"`
@@ -91,7 +115,7 @@ func codexHookHash(command string) string {
 		EventName string    `json:"event_name"`
 		Hooks     []handler `json:"hooks"`
 		Matcher   string    `json:"matcher"`
-	}{"pre_tool_use", []handler{{Command: command, Timeout: codexHookTimeout, Type: "command"}}, "*"}
+	}{event, []handler{{Command: command, Timeout: timeout, Type: "command"}}, "*"}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf) // serde_json escapes no HTML, so neither does this
 	enc.SetEscapeHTML(false)
@@ -151,17 +175,34 @@ func codexPreflight(ctx context.Context, run PreflightRun, hook codexHook, user 
 		if err != nil {
 			return nil, nil, refuse("omni couldn't check that Codex will run its hook: %v", err)
 		}
-		var ours *codexHookInfo
+		var ours, session, subagent *codexHookInfo
 		var others []string
 		for i := range hooks {
 			h := &hooks[i]
-			if h.EventName != "preToolUse" {
-				continue
-			}
-			if h.HandlerType == "command" && h.Command == hook.command && ours == nil {
+			mine := h.HandlerType == "command" && h.Command == hook.command
+			switch {
+			case h.EventName == "sessionStart" && mine && session == nil:
+				session = h
+			case h.EventName == "subagentStart" && mine && subagent == nil:
+				subagent = h
+			case h.EventName != "preToolUse":
+			case mine && ours == nil:
 				ours = h
-			} else if h.Enabled {
+			case h.Enabled:
 				others = append(others, h.Key)
+			}
+		}
+		// A start hook Codex lists under another hash is seeded again with Codex's,
+		// once, as the gate's is.
+		reseed := false
+		if attempt == 0 && !hook.noStarts {
+			for _, h := range []struct {
+				info *codexHookInfo
+				hash *string
+			}{{session, &hook.sessionHash}, {subagent, &hook.subagentHash}} {
+				if h.info != nil && strings.HasPrefix(h.info.CurrentHash, "sha256:") && h.info.CurrentHash != *h.hash && !hookTrusted(h.info) {
+					*h.hash, reseed = h.info.CurrentHash, true
+				}
 			}
 		}
 		switch {
@@ -169,7 +210,7 @@ func codexPreflight(ctx context.Context, run PreflightRun, hook codexHook, user 
 			return nil, nil, refuse("Codex doesn't list omni's hook, so hooks are switched off for it, by a managed setting or your config")
 		case !ours.Enabled:
 			return nil, nil, refuse("Codex lists omni's hook as disabled")
-		case ours.TrustStatus == "trusted" || ours.TrustStatus == "managed":
+		case hookTrusted(ours) && !reseed:
 			if err := codexProbe(ctx, run, hook.command); err != nil {
 				return nil, nil, err
 			}
@@ -177,13 +218,24 @@ func codexPreflight(ctx context.Context, run PreflightRun, hook codexHook, user 
 			if len(others) > 0 {
 				warnings = append(warnings, fmt.Sprintf("Codex runs other PreToolUse hooks beside omni's gate (%s), and one that changes a call's input could change it after the gate saw it", strings.Join(others, ", ")))
 			}
+			if !hook.noStarts && (session == nil || !session.Enabled || !hookTrusted(session) || subagent == nil || !subagent.Enabled || !hookTrusted(subagent)) {
+				// Without them every conversation counts as resumed, which only ever
+				// taints: the launch goes on, and says so.
+				hook.noStarts = true
+				warnings = append(warnings, "Codex won't run omni's SessionStart and SubagentStart hooks, so omni can't tell a new conversation from a resumed one, and this session will be tainted by its first tool call unless it resumes a conversation omni saw clean")
+			}
 			return hook.args(), warnings, nil
+		case reseed && hookTrusted(ours):
 		case attempt == 0 && strings.HasPrefix(ours.CurrentHash, "sha256:") && ours.CurrentHash != hook.hash:
 			hook.hash = ours.CurrentHash
 		default:
 			return nil, nil, refuse("Codex doesn't trust omni's hook (%s)", ours.TrustStatus)
 		}
 	}
+}
+
+func hookTrusted(h *codexHookInfo) bool {
+	return h.TrustStatus == "trusted" || h.TrustStatus == "managed"
 }
 
 // codexProbe runs the hook's command the way Codex does, through $SHELL -lc, with a

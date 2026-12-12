@@ -78,25 +78,47 @@ type Config struct {
 	Folders []string
 	// Conversation is told the agent's conversation each call comes from, before the
 	// call is decided, so a conversation an earlier session took untrusted content
-	// into taints this one first, and whether the call starts or resumes a child,
-	// whose calls may come from a conversation of its own. An error refuses the call.
-	// Nil for nobody.
-	Conversation func(ctx context.Context, id string, startsChild bool) error
+	// into taints this one first. An error refuses the call. Nil for nobody.
+	Conversation func(ctx context.Context, id string) error
+	// Started is told each SessionStart and SubagentStart the agent's hooks report:
+	// a conversation starting, and how. Nil for nobody.
+	Started func(ctx context.Context, s Start)
 }
 
 // Call is one hook call, as both agents send it. session_id is the agent's
-// conversation, which only Config.Conversation reads; agent_id and the like aren't
-// read: the gate is this launch's, and a child's calls come with its parent's
-// conversation.
+// conversation, which only Config.Conversation and Config.Started read, and source
+// how a SessionStart's conversation began. agent_id and the like aren't read: the
+// gate is this launch's.
 type Call struct {
 	Event        string          `json:"hook_event_name"`
 	Tool         string          `json:"tool_name"`
 	Input        json.RawMessage `json:"tool_input"`
 	Conversation string          `json:"session_id"`
+	Source       string          `json:"source"`
 	// Cwd is the folder the agent's tool runs in, where its hook says: Claude Code's
 	// Bash keeps one across calls.
 	Cwd string `json:"cwd,omitempty"`
 }
+
+// Start is a conversation the agent says is starting.
+type Start struct {
+	Conversation string
+	// Source is how, for a SessionStart: startup, resume, clear, compact or fork.
+	Source string
+	// Subagent says it is a child the agent started, its own conversation (Codex's
+	// SubagentStart).
+	Subagent bool
+}
+
+// Start events are the hook events that announce a conversation. They are told to
+// Config.Started and answered with no objection: they ask nothing.
+const (
+	EventSessionStart  = "SessionStart"
+	EventSubagentStart = "SubagentStart"
+)
+
+// startEvent says the hook event announces a conversation.
+func startEvent(name string) bool { return name == EventSessionStart || name == EventSubagentStart }
 
 // Answer is the gate's decision on a call.
 type Answer struct {
@@ -109,6 +131,12 @@ func deny(why string) Answer { return Answer{Reason: "omni: " + why} }
 
 // Decide answers a call. It is the whole of the gate's policy.
 func (c *Config) Decide(ctx context.Context, call Call) Answer {
+	if startEvent(call.Event) {
+		if c.Started != nil && call.Conversation != "" {
+			c.Started(ctx, Start{Conversation: call.Conversation, Source: call.Source, Subagent: call.Event == EventSubagentStart})
+		}
+		return Answer{Allow: true}
+	}
 	if call.Tool == "" {
 		return deny("this call names no tool")
 	}
@@ -117,7 +145,7 @@ func (c *Config) Decide(ctx context.Context, call Call) Answer {
 	}
 	t := classify(c.Agent, call.Tool, c.Own, c.Browser)
 	if c.Conversation != nil && call.Conversation != "" {
-		if err := c.Conversation(ctx, call.Conversation, t.kind == spawn && startsChild(call.Tool)); err != nil {
+		if err := c.Conversation(ctx, call.Conversation); err != nil {
 			return deny("omni couldn't check what earlier sessions took into this conversation")
 		}
 	}
@@ -183,12 +211,6 @@ func (c *Config) Decide(ctx context.Context, call Call) Answer {
 		}
 	}
 	return Answer{Allow: true}
-}
-
-// startsChild says a spawn tool starts a child or takes one up again, rather than
-// waiting on or messaging one.
-func startsChild(name string) bool {
-	return name == "Agent" || name == "Task" || strings.HasSuffix(name, "spawn_agent") || strings.HasSuffix(name, "resume_agent")
 }
 
 // ask puts a tainted session's call to a person.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -24,6 +25,16 @@ func Hook(ctx context.Context, url string, stdin io.Reader, deadline time.Durati
 	call, err := io.ReadAll(io.LimitReader(stdin, maxCall+1))
 	if err != nil || len(call) > maxCall {
 		return Reply(deny("the gate couldn't read this call"))
+	}
+	// A start event asks nothing, so it has nothing to refuse: whatever happens, it
+	// is answered with nothing. One that doesn't reach the gate leaves its
+	// conversation unannounced, which the gate treats as a resume.
+	var head struct {
+		Event string `json:"hook_event_name"`
+	}
+	if json.Unmarshal(call, &head) == nil && startEvent(head.Event) {
+		_ = postStart(ctx, url, call)
+		return nil
 	}
 	if !strings.HasPrefix(url, "http://127.0.0.1:") {
 		return Reply(deny("the gate's address isn't omni's"))
@@ -74,4 +85,23 @@ func isDeny(body []byte) bool {
 		return false
 	}
 	return out.Specific.Event == "PreToolUse" && out.Specific.Decision == "deny" && strings.TrimSpace(out.Specific.Reason) != ""
+}
+
+// postStart sends a start event to the gate at url and drops the answer.
+func postStart(ctx context.Context, url string, call []byte) error {
+	if !strings.HasPrefix(url, "http://127.0.0.1:") {
+		return errors.New("the gate's address isn't omni's")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(call))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	return resp.Body.Close()
 }

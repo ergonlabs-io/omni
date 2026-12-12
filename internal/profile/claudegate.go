@@ -17,6 +17,10 @@ import (
 // gate.CommandDeadline, ahead of it.
 const claudeHookTimeout = 3600
 
+// startHookTimeout is the start hooks' timeout in seconds, on both agents. A start
+// hook only tells the gate, which answers at once.
+const startHookTimeout = 30
+
 // claudeGateMinVersion is the oldest Claude Code omni can gate. Claude Code 2.1.296
 // is the first seen to read onFailure on a command hook, which makes a hook that
 // fails or times out block the tool. Before it, such a hook let the tool run.
@@ -25,7 +29,8 @@ var claudeGateMinVersion = [3]int{2, 1, 296}
 // claudeVersionTimeout bounds `claude --version`.
 const claudeVersionTimeout = 30 * time.Second
 
-// claudeGate injects a PreToolUse command hook that matches every tool, with
+// claudeGate injects a PreToolUse command hook that matches every tool, and a
+// SessionStart one that tells the gate how each conversation began, with
 // --settings, which writes no file and sits above the person's and the project's
 // settings. The command is `omni gate <url>`, which passes the call to the gate and
 // its answer back. onFailure block makes a hook that fails, exits nonzero or times
@@ -52,17 +57,30 @@ func claudeGate(spec GateSpec) (GateLaunch, error) {
 	if !strings.HasPrefix(spec.URL, "http://127.0.0.1:") {
 		return GateLaunch{}, refuse("omni can't tell where its gate is")
 	}
+	command := shellQuote(spec.Self) + " gate " + shellQuote(spec.URL)
 	settings := map[string]any{
 		"disableAllHooks": false,
-		"hooks": map[string]any{"PreToolUse": []any{map[string]any{
-			"matcher": "*",
-			"hooks": []any{map[string]any{
-				"type":      "command",
-				"command":   shellQuote(spec.Self) + " gate " + shellQuote(spec.URL),
-				"timeout":   claudeHookTimeout,
-				"onFailure": "block",
+		"hooks": map[string]any{
+			"PreToolUse": []any{map[string]any{
+				"matcher": "*",
+				"hooks": []any{map[string]any{
+					"type":      "command",
+					"command":   command,
+					"timeout":   claudeHookTimeout,
+					"onFailure": "block",
+				}},
 			}},
-		}}},
+			// Every start, of each source: startup, resume, clear and compact. It tells
+			// the gate which conversations are new, so a conversation the gate hears of
+			// without one counts as resumed. A failed one blocks nothing.
+			"SessionStart": []any{map[string]any{
+				"hooks": []any{map[string]any{
+					"type":    "command",
+					"command": command,
+					"timeout": startHookTimeout,
+				}},
+			}},
+		},
 	}
 	data, err := json.Marshal(settings)
 	if err != nil {

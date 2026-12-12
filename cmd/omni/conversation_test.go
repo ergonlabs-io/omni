@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/gate"
 	"github.com/ergonlabs-io/omni/internal/record"
 )
 
@@ -32,6 +34,18 @@ func TestWhatALaunchAsksOfAnEarlierConversation(t *testing.T) {
 		{"claude", "--fork-session", resumeAsk{}},
 		{"claude", "--from-pr 12", resumeAsk{asked: true, how: "claude --from-pr"}},
 		{"claude", "-- --resume abc", resumeAsk{}},
+		{"claude", "-pc", resumeAsk{asked: true, how: "claude -pc"}},
+		{"claude", "-cp hi", resumeAsk{asked: true, how: "claude -cp"}},
+		{"claude", "-rabc", resumeAsk{asked: true, how: "claude -rabc"}},
+		{"claude", "-pr abc", resumeAsk{asked: true, how: "claude -pr"}},
+		{"claude", "-pv", resumeAsk{}},
+		{"claude", "--teleport", resumeAsk{asked: true, how: "claude --teleport"}},
+		{"claude", "--teleport abc", resumeAsk{asked: true, how: "claude --teleport"}},
+		// The last flag that resumes is the one that counts.
+		{"claude", "--resume abc --resume", resumeAsk{asked: true, how: "claude --resume"}},
+		{"claude", "--resume abc -c", resumeAsk{asked: true, how: "claude -c"}},
+		{"claude", "--resume abc --from-pr", resumeAsk{asked: true, how: "claude --from-pr"}},
+		{"claude", "-c --resume abc", resumeAsk{asked: true, id: "abc", how: "claude --resume"}},
 
 		{"codex", "", resumeAsk{}},
 		{"codex", "exec hello", resumeAsk{}},
@@ -49,6 +63,9 @@ func TestWhatALaunchAsksOfAnEarlierConversation(t *testing.T) {
 		// A value omni doesn't know takes one is read as a command: a resume after it
 		// is still one, though omni can't tell which conversation.
 		{"codex", "--new-flag x resume abc", resumeAsk{asked: true, how: "codex resume"}},
+		{"codex", "-c experimental_resume=/x.jsonl", resumeAsk{asked: true, how: "codex -c experimental_resume"}},
+		{"codex", "--config=experimental_resume=/x.jsonl exec hi", resumeAsk{asked: true, how: "codex -c experimental_resume"}},
+		{"codex", "-c model=x exec hi", resumeAsk{}},
 		{"other", "--resume abc", resumeAsk{}},
 	}
 	for _, c := range cases {
@@ -136,14 +153,10 @@ func TestAResumedConversationCarriesItsTaint(t *testing.T) {
 			home := conversationHome(t)
 			// One run holds a conversation and is tainted; another holds one and isn't.
 			dirty, c := launchWith(t, home, agent.name)
-			if err := c.seen(context.Background(), "dirty", false); err != nil {
-				t.Fatal(err)
-			}
+			begin(t, c, "startup", "dirty")
 			taintIt(t, dirty)
 			clean, c := launchWith(t, home, agent.name)
-			if err := c.seen(context.Background(), "clean", false); err != nil {
-				t.Fatal(err)
-			}
+			begin(t, c, "startup", "clean")
 			if clean.Tainted() {
 				t.Fatal("a new conversation tainted its session")
 			}
@@ -183,53 +196,192 @@ func TestAResumedConversationCarriesItsTaint(t *testing.T) {
 	}
 }
 
-// A conversation reported by the agent's hooks carries in its taint too, so an ID
-// reused without a resume flag can't start clean. A second conversation in one run may
-// be an earlier one, so unless omni saw it clean, the session is tainted.
-func TestAConversationAHookReportsCarriesItsTaint(t *testing.T) {
+// begin is a conversation starting as the agent's hooks say, then a tool call from it.
+func begin(t *testing.T, c *conversations, source, id string) {
+	t.Helper()
+	c.started(context.Background(), gate.Start{Conversation: id, Source: source})
+	if err := c.seen(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// conversationsWith is a home where one run took untrusted content into "dirty", and
+// another held "clean" and didn't.
+func conversationsWith(t *testing.T, agent string) string {
+	t.Helper()
 	home := conversationHome(t)
-	dirty, c := launchWith(t, home, "claude")
-	if err := c.seen(context.Background(), "dirty", false); err != nil {
-		t.Fatal(err)
-	}
+	dirty, c := launchWith(t, home, agent)
+	begin(t, c, "startup", "dirty")
 	taintIt(t, dirty)
-	_, c = launchWith(t, home, "claude")
-	if err := c.seen(context.Background(), "clean", false); err != nil {
-		t.Fatal(err)
+	clean, c := launchWith(t, home, agent)
+	begin(t, c, "startup", "clean")
+	if clean.Tainted() {
+		t.Fatal("a new conversation tainted its session")
 	}
+	return home
+}
 
-	host, c := launchWith(t, home, "claude")
-	if err := c.seen(context.Background(), "dirty", false); err != nil {
-		t.Fatal(err)
+// What the agent's start hooks say decides what a conversation carries in. startup
+// and clear are new; resume, compact of one not held, an in-run fork and a
+// conversation no start announced are earlier ones: their taint comes in, and one omni
+// hasn't seen taints.
+func TestAStartSaysWhichConversationsAreNew(t *testing.T) {
+	for _, agent := range []string{"claude", "codex"} {
+		home := conversationsWith(t, agent)
+		for _, run := range []struct {
+			what    string
+			starts  [][2]string // source and conversation, each then called from
+			tainted bool
+			says    string
+		}{
+			{"a new conversation", [][2]string{{"startup", "a"}}, false, ""},
+			{"clear, then another new one", [][2]string{{"startup", "a"}, {"clear", "b"}}, false, ""},
+			{"compact of the one held", [][2]string{{"startup", "a"}, {"compact", "a"}}, false, ""},
+			{"resume of a clean one", [][2]string{{"startup", "a"}, {"resume", "clean"}}, false, ""},
+			{"resume of a tainted one", [][2]string{{"startup", "a"}, {"resume", "dirty"}}, true, "took in untrusted content"},
+			{"resume of one omni hasn't seen", [][2]string{{"startup", "a"}, {"resume", "never"}}, true, "hasn't seen"},
+			{"compact of one not held", [][2]string{{"compact", "never"}}, true, "hasn't seen"},
+			{"a fork in the run", [][2]string{{"startup", "a"}, {"fork", "f"}}, true, "hasn't seen"},
+			{"a source omni doesn't know", [][2]string{{"teleport", "t"}}, true, "hasn't seen"},
+			{"no start at all", [][2]string{{"", "quiet"}}, true, "hasn't seen"},
+			// A start can't make an earlier conversation clean by calling it new.
+			{"startup of a tainted one", [][2]string{{"startup", "dirty"}}, true, "took in untrusted content"},
+		} {
+			host, c := launchWith(t, home, agent)
+			for _, st := range run.starts {
+				if st[1] != "clean" && st[1] != "dirty" {
+					// Each run's own, as a tainted run's conversations are tainted.
+					st[1] += "-" + run.what
+				}
+				if st[0] == "" {
+					if err := c.seen(context.Background(), st[1]); err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				begin(t, c, st[0], st[1])
+			}
+			said := conversationNotices(t, host)
+			if host.Tainted() != run.tainted || run.says != "" && (len(said) != 1 || !strings.Contains(said[0].Text, run.says)) {
+				t.Errorf("%s, %s: tainted %t, %+v", agent, run.what, host.Tainted(), said)
+			}
+		}
 	}
-	if !host.Tainted() || len(conversationNotices(t, host)) != 1 {
-		t.Fatalf("a tainted conversation came back clean: %+v", conversationNotices(t, host))
-	}
+}
 
-	host, c = launchWith(t, home, "claude")
-	for _, id := range []string{"new", "new", "clean"} {
-		if err := c.seen(context.Background(), id, false); err != nil {
+// The first conversation a launch hears of isn't trusted as new: a plain launch that
+// picks up a tainted or unseen conversation with /resume is tainted.
+func TestAResumeInAPlainLaunchCarriesItsTaint(t *testing.T) {
+	home := conversationsWith(t, "claude")
+	for _, id := range []string{"dirty", "never"} {
+		host, c := launchWith(t, home, "claude")
+		c.started(context.Background(), gate.Start{Conversation: id, Source: "resume"})
+		if !host.Tainted() {
+			t.Errorf("/resume of %s in a plain launch stayed clean", id)
+		}
+		// With no start hook at all, the same.
+		host, c = launchWith(t, home, "claude")
+		if err := c.seen(context.Background(), id); err != nil {
+			t.Fatal(err)
+		}
+		if !host.Tainted() {
+			t.Errorf("a call from %s, unannounced, stayed clean", id)
+		}
+	}
+}
+
+// A child's conversation is new only when the agent's SubagentStart says so, and only
+// up to maxChildren: spawn calls are no credit, and an unseen conversation is never
+// written down as clean on their account.
+func TestOnlyASubagentStartMakesAChildsConversationNew(t *testing.T) {
+	home := conversationHome(t)
+	host, c := launchWith(t, home, "codex")
+	begin(t, c, "startup", "parent")
+	for i := range 2 {
+		_ = i
+		if err := c.seen(context.Background(), "parent"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if host.Tainted() {
-		t.Fatal("moving to a conversation omni saw clean tainted the session")
-	}
-	if err := c.seen(context.Background(), "other", false); err != nil {
+	if err := c.seen(context.Background(), "unseen"); err != nil {
 		t.Fatal(err)
 	}
-	if said := conversationNotices(t, host); !host.Tainted() || len(said) != 1 || !strings.Contains(said[0].Text, "moved to another conversation") {
-		t.Fatalf("moving to a conversation omni hasn't seen: %t %+v", host.Tainted(), said)
+	if !host.Tainted() {
+		t.Fatal("an unannounced conversation after spawns stayed clean")
 	}
-	// Every conversation the session held now carries its taint.
-	for _, id := range []string{"new", "clean", "other"} {
-		if next, _ := launchWith(t, home, "claude", "--resume", id); !next.Tainted() {
-			t.Errorf("%s doesn't carry the taint of the session that held it", id)
+
+	host, c = launchWith(t, home, "codex")
+	begin(t, c, "startup", "parent2")
+	for i := range maxChildren {
+		c.started(context.Background(), gate.Start{Conversation: fmt.Sprint("child", i), Subagent: true})
+	}
+	if host.Tainted() {
+		t.Fatal("a child's conversation tainted the session")
+	}
+	c.started(context.Background(), gate.Start{Conversation: "one too many", Subagent: true})
+	if !host.Tainted() {
+		t.Fatal("children past the cap were taken as new")
+	}
+	// A child's start is no way to call a tainted conversation new.
+	host, c = launchWith(t, home, "codex")
+	c.started(context.Background(), gate.Start{Conversation: "parent", Subagent: true})
+	if !host.Tainted() {
+		t.Fatal("a child's start cleaned a conversation a tainted session held")
+	}
+}
+
+// A conversation held is looked at again on each call, so a taint another session
+// has since noted against it comes in.
+func TestAHeldConversationIsLookedAtAgain(t *testing.T) {
+	home := conversationHome(t)
+	host, c := launchWith(t, home, "claude")
+	begin(t, c, "startup", "shared")
+	other, oc := launchWith(t, home, "claude", "--resume", "shared")
+	taintIt(t, other)
+	_ = oc
+	if host.Tainted() {
+		t.Fatal("tainted before its next call")
+	}
+	if err := c.seen(context.Background(), "shared"); err != nil {
+		t.Fatal(err)
+	}
+	if !host.Tainted() {
+		t.Fatal("another session's taint of a conversation held didn't come in")
+	}
+}
+
+// While the store can't take the session's taint, calls are refused, and go on once
+// it can.
+func TestCallsWaitForTheTaintToBeNoted(t *testing.T) {
+	home := conversationHome(t)
+	host, c := launchWith(t, home, "claude")
+	begin(t, c, "startup", "c1")
+	dir := filepath.Join(home, "run", "conversations", "claude")
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		os.Chmod(filepath.Join(dir, e.Name()), 0o400)
+	}
+	taintIt(t, host)
+	if !host.Tainted() {
+		t.Fatal("the taint has to go in whatever the store says")
+	}
+	if os.Geteuid() != 0 {
+		if err := c.seen(context.Background(), "c1"); err == nil {
+			t.Fatal("a call went on with the taint not noted against its conversation")
 		}
 	}
-	// Another agent's conversation of the same ID is another conversation.
-	if next, _ := launchWith(t, home, "codex", "resume", "dirty"); !next.Tainted() {
-		t.Error("codex has never seen dirty, so its resume is one omni can't tell")
+	os.Chmod(dir, 0o700)
+	for _, e := range entries {
+		os.Chmod(filepath.Join(dir, e.Name()), 0o600)
+	}
+	if err := c.seen(context.Background(), "c1"); err != nil {
+		t.Fatal(err)
+	}
+	if past, _ := c.store.Look("claude", "c1", "someone else"); !past.Tainted {
+		t.Fatal("the taint wasn't noted once the store could take it")
 	}
 }
 
@@ -238,7 +390,8 @@ func TestAConversationAHookReportsCarriesItsTaint(t *testing.T) {
 func TestATaintIsNotedAgainstEveryConversationHeld(t *testing.T) {
 	home := conversationHome(t)
 	host, c := launchWith(t, home, "codex")
-	if err := c.seen(context.Background(), "before", false); err != nil {
+	begin(t, c, "startup", "before")
+	if err := c.seen(context.Background(), "before"); err != nil {
 		t.Fatal(err)
 	}
 	past, _ := c.store.Look("codex", "before", "someone else")
@@ -249,7 +402,8 @@ func TestATaintIsNotedAgainstEveryConversationHeld(t *testing.T) {
 	if past, _ := c.store.Look("codex", "before", "someone else"); !past.Tainted {
 		t.Fatal("the taint wasn't noted against the conversation held")
 	}
-	if err := c.seen(context.Background(), "after", false); err != nil {
+	c.started(context.Background(), gate.Start{Conversation: "after", Source: "startup"})
+	if err := c.seen(context.Background(), "after"); err != nil {
 		t.Fatal(err)
 	}
 	if past, _ := c.store.Look("codex", "after", "someone else"); !past.Tainted {
@@ -266,31 +420,39 @@ func TestNoConversationsWithoutASession(t *testing.T) {
 	if err := c.atLaunch(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.seen(context.Background(), "x", false); err != nil {
+	if err := c.seen(context.Background(), "x"); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// A child the agent starts may call from a conversation of its own, which is new and
-// doesn't taint the session: one for each child started, and no more.
-func TestAChildsConversationIsNotASwitch(t *testing.T) {
-	home := conversationHome(t)
-	host, c := launchWith(t, home, "codex")
-	for _, call := range []struct {
-		id    string
-		spawn bool
-	}{{"parent", false}, {"parent", true}, {"child", false}, {"child", false}, {"parent", false}} {
-		if err := c.seen(context.Background(), call.id, call.spawn); err != nil {
-			t.Fatal(err)
+// A fork goes on under an ID of its own, so what it takes in isn't written against
+// the conversation it came from.
+func TestAForkDoesntHoldItsSource(t *testing.T) {
+	for _, args := range [][]string{{"claude", "--resume", "clean", "--fork-session"}, {"codex", "fork", "clean"}} {
+		home := conversationsWith(t, args[0])
+		host, c := launchWith(t, home, args[0], args[1:]...)
+		c.started(context.Background(), gate.Start{Conversation: "the-fork", Source: "fork"})
+		if host.Tainted() {
+			t.Fatalf("%q: the fork's own conversation tainted it", args)
+		}
+		taintIt(t, host)
+		if past, _ := c.store.Look(args[0], "clean", "someone else"); past.Tainted {
+			t.Errorf("%q: a fork's taint was written against its source", args)
+		}
+		if past, _ := c.store.Look(args[0], "the-fork", "someone else"); !past.Tainted {
+			t.Errorf("%q: the fork's taint wasn't written against it", args)
 		}
 	}
-	if host.Tainted() {
-		t.Fatal("a child's conversation tainted the session")
-	}
-	if err := c.seen(context.Background(), "another", false); err != nil {
-		t.Fatal(err)
-	}
-	if !host.Tainted() {
-		t.Fatal("a second new conversation with one child started didn't taint the session")
+}
+
+// A session tainted before the launch took it up holds every conversation as tainted.
+func TestASessionTaintedBeforeItsConversationsHoldsThemTainted(t *testing.T) {
+	home := conversationHome(t)
+	host := launchHost(t, home)
+	taintIt(t, host)
+	c := planConversations(home, "claude", nil, host)
+	c.started(context.Background(), gate.Start{Conversation: "late", Source: "startup"})
+	if past, _ := c.store.Look("claude", "late", "someone else"); !past.Tainted {
+		t.Fatal("a conversation held by a tainted session reads as clean")
 	}
 }

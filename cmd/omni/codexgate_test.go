@@ -57,6 +57,13 @@ func TestCodexWithTheBridgeIsGated(t *testing.T) {
 		}
 		return string(out)
 	}
+	// A new conversation, as Codex starts one, so it isn't taken as resumed.
+	start := exec.Command("/bin/sh", "-c", command)
+	start.Env = append(os.Environ(), config.HomeEnvVar+"="+home, leashEnv(t))
+	start.Stdin = strings.NewReader(`{"session_id":"s","hook_event_name":"SessionStart","source":"startup"}`)
+	if out, err := start.Output(); err != nil || len(out) != 0 {
+		t.Fatalf("a start prints nothing: %v %q", err, out)
+	}
 	if got := hook("Bash"); got != "" {
 		t.Fatalf("an allow prints nothing: %q", got)
 	}

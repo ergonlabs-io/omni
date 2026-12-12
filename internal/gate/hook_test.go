@@ -123,3 +123,27 @@ func TestADenyWithNoReasonIsStillOneCodexReads(t *testing.T) {
 		t.Fatal("a deny with no reason still has to be one Codex reads")
 	}
 }
+
+// A start event is passed on to the gate and answered with nothing, whatever happens:
+// it asks nothing, so a refusal would only be noise to the agent.
+func TestHookPassesAStartOnAndPrintsNothing(t *testing.T) {
+	var got []string
+	gate := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		got = append(got, string(body))
+		io.WriteString(w, "{}")
+	}))
+	defer gate.Close()
+	down := httptest.NewServer(http.NotFoundHandler())
+	downURL := down.URL
+	down.Close()
+	start := `{"session_id":"a","hook_event_name":"SessionStart","source":"startup"}`
+	for _, url := range []string{gate.URL, downURL, "http://example.com/gate"} {
+		if out := Hook(context.Background(), url, strings.NewReader(start), 300*time.Millisecond); len(out) != 0 {
+			t.Errorf("%s: %s", url, out)
+		}
+	}
+	if len(got) != 1 || got[0] != start {
+		t.Fatalf("%q", got)
+	}
+}

@@ -53,6 +53,16 @@ type claudeHooks struct {
 	settings string
 	proxy    *fakeagent.SandboxProxy
 	env      []string
+	begun    bool
+}
+
+// start runs the SessionStart hooks for conversation conv starting from source.
+func (h *claudeHooks) start(source, conv string) {
+	h.t.Helper()
+	ran, failed, err := fakeagent.ClaudeSessionStart(h.settings, source, conv, h.env)
+	if err != nil || ran != 1 || failed != 0 {
+		h.t.Fatalf("SessionStart: %d ran, %d failed, %v", ran, failed, err)
+	}
 }
 
 func newClaudeHooks(t *testing.T, settings map[string]any, env []string) *claudeHooks {
@@ -68,6 +78,11 @@ func newClaudeHooks(t *testing.T, settings map[string]any, env []string) *claude
 
 func (h *claudeHooks) call(tool, input string) fakeagent.ClaudeDecision {
 	h.t.Helper()
+	// A new conversation, as Claude Code starts one, so it isn't taken as resumed.
+	if !h.begun {
+		h.start("startup", "s")
+		h.begun = true
+	}
 	body := `{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"` + tool + `","tool_input":` + input + `}`
 	d, err := fakeagent.ClaudePreToolUse(h.settings, []byte(body), h.proxy.URL, h.env)
 	if err != nil {

@@ -185,3 +185,37 @@ func claudeDeny(out []byte) (bool, string) {
 	}
 	return answer.Specific.Decision == "deny", answer.Specific.Reason
 }
+
+// ClaudeSessionStart runs the SessionStart hooks in settings for one start, the way
+// Claude Code does: a group with no matcher, or "*", runs for every source, and one
+// that names a source only for that. A start hook blocks nothing, so what one says or
+// how it fails is only counted. It returns how many ran and how many failed.
+func ClaudeSessionStart(settings, source, conversation string, env []string) (ran, failed int, err error) {
+	var conf struct {
+		Hooks struct {
+			SessionStart []struct {
+				Matcher string       `json:"matcher"`
+				Hooks   []claudeHook `json:"hooks"`
+			} `json:"SessionStart"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal([]byte(settings), &conf); err != nil {
+		return 0, 0, fmt.Errorf("settings: %w", err)
+	}
+	call, err := json.Marshal(map[string]any{"session_id": conversation, "hook_event_name": "SessionStart", "source": source, "transcript_path": "/fake", "cwd": "/"})
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, group := range conf.Hooks.SessionStart {
+		if group.Matcher != "" && group.Matcher != "*" && group.Matcher != source {
+			continue
+		}
+		for _, h := range group.Hooks {
+			ran++
+			if _, _, fail := h.run(call, "", env); fail != nil {
+				failed++
+			}
+		}
+	}
+	return ran, failed, nil
+}

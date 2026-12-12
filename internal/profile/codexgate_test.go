@@ -194,3 +194,54 @@ func TestCodexPreflightWithAnAgentThatDoesntKnowHooksRefuses(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// The start hooks go in beside the gate and are trusted the same way, a hash Codex
+// computes differently included. A Codex that won't run them still starts, with a
+// warning: without them every conversation counts as resumed, which only taints.
+func TestCodexPreflightTrustsTheStartHooks(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		env    []string
+		starts bool
+	}{
+		{"seeded", nil, true},
+		{"a later Codex hashes differently", []string{fakeagent.HashEnv + "=drifted"}, true},
+		{"a Codex without them", []string{fakeagent.NoStartHooksEnv + "=1"}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			run := fakeCodex(t, "", c.env...)
+			command := fakeGate(t, denyAnswer)
+			hook := codexHook{command: command, hash: codexHookHash(command),
+				sessionHash: codexEventHash("session_start", command, startHookTimeout), subagentHash: codexEventHash("subagent_start", command, startHookTimeout)}
+			args, warnings, err := codexPreflight(context.Background(), run, hook, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			joined := strings.Join(args, " ")
+			has := strings.Contains(joined, "SessionStart=[") && strings.Contains(joined, "SubagentStart=[") &&
+				strings.Contains(joined, codexSessionStartKey) && strings.Contains(joined, codexSubagentStartKey)
+			if has != c.starts || (len(warnings) > 0) == c.starts {
+				t.Fatalf("%q %q", args, warnings)
+			}
+			if !c.starts && !strings.Contains(warnings[0], "tainted by its first tool call") {
+				t.Fatalf("%q", warnings)
+			}
+			// What comes back is what Codex trusts: asked again, it says so with no
+			// warning about the start hooks.
+			if c.starts {
+				again, err := codexHooksList(context.Background(), run, args)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, h := range again {
+					if h.TrustStatus != "trusted" || h.Command != command {
+						t.Fatalf("%+v", h)
+					}
+				}
+				if len(again) != 3 {
+					t.Fatalf("%v", again)
+				}
+			}
+		})
+	}
+}

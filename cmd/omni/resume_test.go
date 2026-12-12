@@ -32,6 +32,24 @@ func (h *claudeHooks) callIn(conv, tool, input string) fakeagent.ClaudeDecision 
 // as Codex would, and returns what it printed: nothing for an allow.
 func codexHook(t *testing.T, home string, args []string, conv, tool string) string {
 	t.Helper()
+	return codexSend(t, home, args, `{"session_id":"`+conv+`","hook_event_name":"PreToolUse","tool_name":"`+tool+`","tool_input":{"command":"ls"}}`)
+}
+
+// codexStart runs the hook command for a start: a SessionStart from source, or with
+// source "subagent" a SubagentStart.
+func codexStart(t *testing.T, home string, args []string, conv, source string) {
+	t.Helper()
+	body := `{"session_id":"` + conv + `","hook_event_name":"SessionStart","source":"` + source + `"}`
+	if source == "subagent" {
+		body = `{"session_id":"` + conv + `","hook_event_name":"SubagentStart","agent_id":"a","agent_type":"default","turn_id":"t"}`
+	}
+	if out := codexSend(t, home, args, body); out != "" {
+		t.Fatalf("a start prints nothing: %q", out)
+	}
+}
+
+func codexSend(t *testing.T, home string, args []string, body string) string {
+	t.Helper()
 	_, rest := codexProfile(t, args)
 	var command string
 	for _, a := range rest {
@@ -45,7 +63,7 @@ func codexHook(t *testing.T, home string, args []string, conv, tool string) stri
 	}
 	cmd := exec.Command("/bin/sh", "-c", command)
 	cmd.Env = append(os.Environ(), config.HomeEnvVar+"="+home, leashEnv(t))
-	cmd.Stdin = strings.NewReader(`{"session_id":"` + conv + `","hook_event_name":"PreToolUse","tool_name":"` + tool + `","tool_input":{"command":"ls"}}`)
+	cmd.Stdin = strings.NewReader(body)
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("the hook command always exits 0: %v", err)
@@ -144,6 +162,7 @@ func TestAClaudeResumeKeepsTheConversationsTaint(t *testing.T) {
 	hooks := newClaudeHooks(t, gateSettings(t, first.args()), hookEnv)
 	waitUntil(t, "the daemon", func() bool { return daemon.Ready(home) })
 	s := onlySession(t, home)
+	hooks.start("startup", "clean-conv")
 	if d := hooks.callIn("clean-conv", "Bash", `{"command":"ls"}`); d.Deny {
 		t.Fatal(d.Reason)
 	}
@@ -153,6 +172,7 @@ func TestAClaudeResumeKeepsTheConversationsTaint(t *testing.T) {
 	second := launchFake(t, os.Args[0], home, cwd, t.TempDir(), userHome, []string{leashEnv(t), openGateEnv + "=1"}, "claude")
 	hooks = newClaudeHooks(t, gateSettings(t, second.args()), hookEnv)
 	s = launchedSession(t, home, before)
+	hooks.start("startup", "dirty-conv")
 	if d := hooks.callIn("dirty-conv", "WebFetch", `{"url":"https://example.com"}`); d.Deny {
 		t.Fatal(d.Reason)
 	}
@@ -168,6 +188,22 @@ func TestAClaudeResumeKeepsTheConversationsTaint(t *testing.T) {
 		h := newClaudeHooks(t, gateSettings(t, r.args()), hookEnv)
 		return !h.callIn("clean-conv", "Bash", `{"command":"ls"}`).Deny
 	})
+
+	// In a plain launch, /clear starts a new conversation and asks nothing, and
+	// /resume of a tainted one taints the session.
+	before = sessionIDs(t, home)
+	plain := launchFake(t, os.Args[0], home, cwd, t.TempDir(), userHome, []string{leashEnv(t), openGateEnv + "=1"}, "claude")
+	hooks = newClaudeHooks(t, gateSettings(t, plain.args()), hookEnv)
+	s = launchedSession(t, home, before)
+	for _, st := range [][2]string{{"startup", "plain-1"}, {"clear", "plain-2"}, {"compact", "plain-2"}} {
+		hooks.start(st[0], st[1])
+		if !answersSoon(func() bool { return !hooks.callIn(st[1], "Bash", `{"command":"ls"}`).Deny }) {
+			t.Fatalf("%s of %s: a command didn't run", st[0], st[1])
+		}
+	}
+	hooks.start("resume", "dirty-conv")
+	waitUntil(t, "/resume of a tainted conversation to taint the session", func() bool { return sessionByID(t, home, s.ID).Tainted })
+	plain.stop()
 }
 
 // Codex from end to end, as for Claude Code: `codex resume` with an ID or --last.
@@ -181,6 +217,7 @@ func TestACodexResumeKeepsTheConversationsTaint(t *testing.T) {
 	args := first.args()
 	waitUntil(t, "the daemon", func() bool { return daemon.Ready(home) })
 	onlySession(t, home)
+	codexStart(t, home, args, "clean-thread", "startup")
 	if got := codexHook(t, home, args, "clean-thread", "Bash"); got != "" {
 		t.Fatal(got)
 	}
@@ -190,6 +227,7 @@ func TestACodexResumeKeepsTheConversationsTaint(t *testing.T) {
 	second := launchFake(t, os.Args[0], home, cwd, t.TempDir(), userHome, []string{leashEnv(t), openGateEnv + "=1"}, "codex")
 	args = second.args()
 	s := launchedSession(t, home, before)
+	codexStart(t, home, args, "dirty-thread", "startup")
 	if got := codexHook(t, home, args, "dirty-thread", "mcp__demo__echo"); got != "" {
 		t.Fatal(got)
 	}
@@ -204,4 +242,20 @@ func TestACodexResumeKeepsTheConversationsTaint(t *testing.T) {
 	}, func(r *fakeAgentRun) bool {
 		return codexHook(t, home, r.args(), "clean-thread", "Bash") == ""
 	})
+
+	// In a plain launch, a child's own thread asks nothing, and a resume of a tainted
+	// thread, as app-server's thread/resume reports it too, taints the session.
+	before = sessionIDs(t, home)
+	plain := launchFake(t, os.Args[0], home, cwd, t.TempDir(), userHome, []string{leashEnv(t), openGateEnv + "=1"}, "codex")
+	args = plain.args()
+	s = launchedSession(t, home, before)
+	for _, st := range [][2]string{{"startup", "plain-1"}, {"subagent", "child-1"}, {"clear", "plain-2"}} {
+		codexStart(t, home, args, st[1], st[0])
+		if !answersSoon(func() bool { return codexHook(t, home, args, st[1], "Bash") == "" }) {
+			t.Fatalf("%s of %s: a command didn't run", st[0], st[1])
+		}
+	}
+	codexStart(t, home, args, "dirty-thread", "resume")
+	waitUntil(t, "a resume of a tainted thread to taint the session", func() bool { return sessionByID(t, home, s.ID).Tainted })
+	plain.stop()
 }

@@ -963,3 +963,24 @@ func TestWriterChildProcess(t *testing.T) {
 	host.w.mu.Lock() // what a hung fsync does to it
 	select {}
 }
+
+// BeforeTaint is told before each taint is in the log, whichever way it comes, and
+// for nothing else.
+func TestBeforeTaintIsToldBeforeTheTaintIsInTheLog(t *testing.T) {
+	h := newHarness(t)
+	w := h.wrap("ses_before_taint")
+	var heads []uint64
+	w.host.BeforeTaint(func() { heads = append(heads, w.host.Log.Head()) })
+	w.append(t, event.Notice{Level: "info", Code: "x", Text: "not a taint"})
+	if len(heads) != 0 {
+		t.Fatalf("told of a notice: %v", heads)
+	}
+	if err := w.host.Mark(context.Background(), "tool", "mcp:x"); err != nil {
+		t.Fatal(err)
+	}
+	marked := w.host.Log.Head()
+	e := w.append(t, event.Taint{Reason: "r", Source: "web"})
+	if len(heads) != 2 || heads[0] != marked-1 || heads[1] != e.Seq-1 {
+		t.Fatalf("told at heads %v, the taints went in at %d and %d", heads, marked, e.Seq)
+	}
+}

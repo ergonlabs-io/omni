@@ -31,30 +31,45 @@ Each `omni claude` or `omni codex` is a new omni session, but Claude Code and Co
 their own conversations. When you pick one up again, the agent reloads everything it
 took in before, a web page someone wrote to steer it included. So omni remembers, for
 each conversation, which sessions held it and whether any of them took in untrusted
-content, and a session that resumes it starts with that taint:
+content, and a session that resumes it starts with that taint. Along with the gate,
+omni gives the agent a start hook, so the agent tells omni whenever a conversation
+starts and how:
 
 - `claude --resume <id>` and `codex resume <id>` (or `codex exec resume <id>`): the new
   session is tainted if any earlier session that held the conversation was.
 - `claude --resume <id> --fork-session` and `codex fork <id>`: the same. The copy
   starts with what the conversation it came from had.
 - `claude --continue`, `claude --resume` with no ID or with words to search by,
-  `claude --from-pr`, and `codex resume --last` or with no ID: omni can't tell which
-  conversation the agent will load, so the session starts tainted.
+  `claude --from-pr`, `claude --teleport`, and `codex resume --last` or with no ID:
+  omni can't tell which conversation the agent will load, so the session starts
+  tainted.
 - A conversation omni has never seen, such as one you had before you used omni or
   outside it: the session starts tainted, as omni can't tell what's in it.
-- A conversation the agent reports as it works: if an earlier session took untrusted
-  content into it, this session is tainted before the call is decided, with or without
-  a resume flag. If the agent moves to a second conversation in the same run, with
-  `/resume`, `/clear` or `/new`, and omni hasn't seen that one clean, the session is
-  tainted, as omni can't tell a new conversation from an earlier one there. A helper
-  agent it starts may work in a conversation of its own, and that one doesn't count.
+- Inside a run: `/clear` and `/new` start a new conversation and ask nothing more of
+  you, and compacting goes on with the same one. `/resume` brings in the taint of the
+  conversation it picks up, or taints the session if omni hasn't seen that one, and so
+  does `/fork`, as omni can't tell which conversation it copied. A helper agent Codex
+  starts works in a conversation of its own, which counts as new.
+- A conversation the agent works in that no start announced counts as resumed. So does
+  every conversation when the agent doesn't run omni's start hook: an agent too old to
+  have one, or a Codex that won't trust it, which omni warns about as it starts.
+- A conversation another session holds at the same time: if that session takes in
+  untrusted content, this one is tainted at its next tool call.
 
 A session that starts tainted says why, on the terminal before the agent starts and in
 the session itself. Taint only ever carries in: resuming a clean conversation doesn't
 clear a session, and nothing a later session does makes an earlier one clean. What omni
-remembers is kept in its run directory, which the agents' sandboxes keep them out of.
-With `--no-bridge` there is no gate, so a tainted session's actions don't wait for you
-either way.
+remembers is kept in its run directory, which the agent's sandbox keeps its commands
+out of where the sandbox holds. Where it doesn't, as with Codex's `danger-full-access`
+or a Claude Code command its sandbox doesn't cover, a command the agent runs can reach
+those files too: see
+[how far sessions can reach omni's own files](../../configuration/permissions/#how-far-sessions-can-reach-omnis-own-files).
+
+The conversations themselves are the agent's files, in your home folder, and a command
+the agent runs can write them. omni's taint covers what a conversation took in through
+the agent's tools, but a command you allowed could also change what a conversation's
+file holds, and omni wouldn't see that. With `--no-bridge` there is no gate, so a
+tainted session's actions don't wait for you either way.
 
 ## Compared with omni's own sessions
 

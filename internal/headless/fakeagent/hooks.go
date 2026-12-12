@@ -27,9 +27,7 @@ func codexHooks(args []string) []any {
 		Features struct {
 			Hooks *bool `toml:"hooks"`
 		} `toml:"features"`
-		Hooks struct {
-			PreToolUse []hookGroup `toml:"PreToolUse"`
-		} `toml:"hooks"`
+		Hooks hookEvents `toml:"hooks"`
 	}
 	home := os.Getenv("CODEX_HOME")
 	if home == "" {
@@ -38,7 +36,7 @@ func codexHooks(args []string) []any {
 	if _, err := toml.DecodeFile(filepath.Join(home, "config.toml"), &conf); err == nil && conf.Features.Hooks != nil {
 		enabled = *conf.Features.Hooks
 	}
-	var flagGroups []hookGroup
+	var flagGroups hookEvents
 	state := map[string]string{}
 	for i := 0; i+1 < len(args); i++ {
 		if args[i] != "-c" && args[i] != "--config" {
@@ -52,14 +50,14 @@ func codexHooks(args []string) []any {
 		case "hooks":
 			var doc struct {
 				Hooks struct {
-					PreToolUse []hookGroup                  `toml:"PreToolUse"`
-					State      map[string]map[string]string `toml:"state"`
+					hookEvents
+					State map[string]map[string]string `toml:"state"`
 				} `toml:"hooks"`
 			}
 			if _, err := toml.Decode("hooks="+value, &doc); err != nil {
 				continue
 			}
-			flagGroups = doc.Hooks.PreToolUse
+			flagGroups = doc.Hooks.hookEvents
 			for k, v := range doc.Hooks.State {
 				state[k] = v["trusted_hash"]
 			}
@@ -69,11 +67,11 @@ func codexHooks(args []string) []any {
 		return []any{}
 	}
 	out := []any{}
-	list := func(groups []hookGroup, source, prefix string) {
+	list := func(groups []hookGroup, source, prefix, label, event string) {
 		for g, group := range groups {
 			for h, hook := range group.Hooks {
-				key := prefix + ":pre_tool_use:" + itoa(g) + ":" + itoa(h)
-				hash := fakeHash(group.Matcher, hook)
+				key := prefix + ":" + label + ":" + itoa(g) + ":" + itoa(h)
+				hash := fakeHash(label, group.Matcher, hook)
 				trust := "untrusted"
 				if t, ok := state[key]; ok && t == hash {
 					trust = "trusted"
@@ -84,16 +82,35 @@ func codexHooks(args []string) []any {
 					trust = "trusted"
 				}
 				out = append(out, map[string]any{
-					"key": key, "eventName": "preToolUse", "matcher": group.Matcher, "handlerType": hook.Type,
+					"key": key, "eventName": event, "matcher": group.Matcher, "handlerType": hook.Type,
 					"command": hook.Command, "async": false, "timeoutSec": hook.Timeout, "source": source,
 					"enabled": true, "isManaged": false, "currentHash": hash, "trustStatus": trust,
 				})
 			}
 		}
 	}
-	list(conf.Hooks.PreToolUse, "user", filepath.Join(home, "config.toml"))
-	list(flagGroups, "sessionFlags", "/<session-flags>/config.toml")
+	for _, events := range []struct {
+		e              hookEvents
+		source, prefix string
+	}{{conf.Hooks, "user", filepath.Join(home, "config.toml")}, {flagGroups, "sessionFlags", "/<session-flags>/config.toml"}} {
+		list(events.e.PreToolUse, events.source, events.prefix, "pre_tool_use", "preToolUse")
+		if os.Getenv(NoStartHooksEnv) == "" {
+			list(events.e.SessionStart, events.source, events.prefix, "session_start", "sessionStart")
+			list(events.e.SubagentStart, events.source, events.prefix, "subagent_start", "subagentStart")
+		}
+	}
 	return out
+}
+
+// NoStartHooksEnv, if set, makes the fake a Codex with no SessionStart or
+// SubagentStart, which lists neither.
+const NoStartHooksEnv = "FAKE_CODEX_NO_START_HOOKS"
+
+// hookEvents are the hook events the fake knows, each a list of groups.
+type hookEvents struct {
+	PreToolUse    []hookGroup `toml:"PreToolUse"`
+	SessionStart  []hookGroup `toml:"SessionStart"`
+	SubagentStart []hookGroup `toml:"SubagentStart"`
 }
 
 type hookGroup struct {
@@ -106,7 +123,7 @@ type hookGroup struct {
 }
 
 // fakeHash is a hook's hash as Codex computes it: sha256 of the identity as compact, key-sorted JSON.
-func fakeHash(matcher string, hook struct {
+func fakeHash(label, matcher string, hook struct {
 	Type    string `toml:"type"`
 	Command string `toml:"command"`
 	Timeout int    `toml:"timeout"`
@@ -121,7 +138,7 @@ func fakeHash(matcher string, hook struct {
 		EventName string    `json:"event_name"`
 		Hooks     []handler `json:"hooks"`
 		Matcher   string    `json:"matcher"`
-	}{"pre_tool_use", []handler{{Command: hook.Command, Timeout: hook.Timeout, Type: hook.Type}}, matcher}
+	}{label, []handler{{Command: hook.Command, Timeout: hook.Timeout, Type: hook.Type}}, matcher}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf) // serde_json escapes no HTML, so neither does this
 	enc.SetEscapeHTML(false)

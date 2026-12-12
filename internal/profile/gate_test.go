@@ -67,7 +67,17 @@ func TestClaudeGateMatchesEveryToolAndFailsClosed(t *testing.T) {
 		hook["timeout"] != float64(3600) || hook["onFailure"] != "block" || hook["async"] != nil {
 		t.Fatalf("%v", hook)
 	}
-	if len(m) != 2 {
+	// Every start, of any source, tells the gate the same way. It never blocks: a
+	// start the gate doesn't hear of counts as a resume.
+	starts := m["hooks"].(map[string]any)["SessionStart"].([]any)
+	if len(starts) != 1 || starts[0].(map[string]any)["matcher"] != nil {
+		t.Fatalf("%v", starts)
+	}
+	start := starts[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)
+	if start["type"] != "command" || start["command"] != hook["command"] || start["timeout"] != float64(startHookTimeout) || start["onFailure"] != nil {
+		t.Fatalf("%v", start)
+	}
+	if len(m) != 2 || len(m["hooks"].(map[string]any)) != 2 {
 		t.Fatalf("the gate sets nothing else of the person's: %v", m)
 	}
 }

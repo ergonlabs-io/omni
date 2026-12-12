@@ -13,6 +13,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/daemon"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/gate"
 )
 
 // A wrapped agent keeps its own conversations, and a launch that resumes one reloads
@@ -20,8 +21,12 @@ import (
 // what that session knows of the conversation comes from here: each launch writes
 // down the conversations it holds and whether it was tainted while holding them, and
 // one that resumes a conversation starts with the taint of every session that held it.
-// Where omni can't tell which conversation is being resumed, the session starts
-// tainted.
+//
+// Which conversations are new, the agent says through its SessionStart hook (and
+// Codex's SubagentStart for a child's): startup and clear start one, and resume picks
+// an earlier one up. Any conversation omni hears of without a start that says it is
+// new counts as resumed. A resumed conversation that an earlier session took
+// untrusted content into, or that omni has never seen, taints the session.
 
 // resumeAsk is what a launch's arguments ask of an earlier conversation.
 type resumeAsk struct {
@@ -47,38 +52,44 @@ func resumeOf(agent string, args []string) resumeAsk {
 	return resumeAsk{}
 }
 
-// claudeResume reads Claude Code's --continue, --resume, --from-pr and
-// --fork-session. --resume and --from-pr take a value only if one follows that isn't
-// a flag; what follows --resume may be an ID or words to search by, and only an ID
-// some session held is one omni knows.
+// claudeResume reads Claude Code's --continue, --resume, --from-pr, --teleport and
+// --fork-session. --resume, --from-pr and --teleport take a value only if one follows
+// that isn't a flag; what follows --resume may be an ID or words to search by, and
+// only an ID some session held is one omni knows. The last flag that resumes is the
+// one that counts. Short options run together (-pc, -r<id>) are read as a resume
+// omni can't place whenever they hold c or r.
 func claudeResume(args []string) resumeAsk {
 	var r resumeAsk
 	fork := false
+	value := func(i *int, v string, has bool) string {
+		if !has && *i+1 < len(args) && !strings.HasPrefix(args[*i+1], "-") {
+			*i++
+			return args[*i]
+		}
+		return v
+	}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
 			break
 		}
-		name, value, hasValue := strings.Cut(a, "=")
+		if len(a) > 2 && a[0] == '-' && a[1] != '-' {
+			if strings.ContainsAny(a[1:], "cr") {
+				r.asked, r.how, r.id = true, "claude "+a, ""
+			}
+			continue
+		}
+		name, v, has := strings.Cut(a, "=")
 		switch name {
 		case "-c", "--continue":
-			r.asked, r.how = true, "claude "+name
-		case "-r", "--resume":
-			r.asked, r.how = true, "claude "+name
-			if !hasValue && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
-				value, hasValue = args[i+1], true
-				i++
-			}
-			if hasValue {
-				r.id = value
-			}
-		case "--from-pr":
-			// The session tied to a pull request: Claude Code picks it, so omni can't
-			// tell which it is.
 			r.asked, r.how, r.id = true, "claude "+name, ""
-			if !hasValue && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
-				i++
-			}
+		case "-r", "--resume":
+			r.asked, r.how, r.id = true, "claude "+name, value(&i, v, has)
+		case "--from-pr", "--teleport":
+			// A session Claude Code picks, by a pull request or from the web: omni
+			// can't tell which it is.
+			r.asked, r.how, r.id = true, "claude "+name, ""
+			value(&i, v, has)
 		case "--fork-session":
 			fork = true
 		}
@@ -97,9 +108,10 @@ var codexValueFlags = []string{
 }
 
 // codexResume reads `codex resume`, `codex exec resume` and `codex fork`, with a
-// conversation's ID or --last. Anything else that says resume or fork where omni
-// didn't expect it still counts as a resume omni can't place, as a value omni read
-// as a command, or the other way round, mustn't leave a resume unseen.
+// conversation's ID or --last, and experimental_resume set with -c. Anything else that
+// says resume or fork where omni didn't expect it still counts as a resume omni can't
+// place, as a value omni read as a command, or the other way round, mustn't leave a
+// resume unseen.
 func codexResume(args []string) resumeAsk {
 	var positional []string
 	for i := 0; i < len(args); i++ {
@@ -108,8 +120,13 @@ func codexResume(args []string) resumeAsk {
 			break
 		}
 		if strings.HasPrefix(a, "-") {
-			if !strings.Contains(a, "=") && slices.Contains(codexValueFlags, a) {
+			name, v, has := strings.Cut(a, "=")
+			if !has && slices.Contains(codexValueFlags, a) && i+1 < len(args) {
 				i++
+				v = args[i]
+			}
+			if (name == "-c" || name == "--config") && strings.TrimSpace(strings.SplitN(v, "=", 2)[0]) == "experimental_resume" {
+				return resumeAsk{asked: true, how: "codex -c experimental_resume"}
 			}
 			continue
 		}
@@ -136,6 +153,10 @@ func codexResume(args []string) resumeAsk {
 	return resumeAsk{}
 }
 
+// maxChildren is how many children's conversations a launch takes as new on the
+// agent's word. Past it, a child's conversation counts as resumed.
+const maxChildren = 64
+
 // conversations is a launch's part in the store: the conversations its session has
 // held, and the taint they carry in and out.
 type conversations struct {
@@ -150,10 +171,10 @@ type conversations struct {
 	// marked are the held conversations whose store already says this session
 	// was tainted.
 	marked map[string]bool
-	// children are how many children the agent started or took up again and no
-	// conversation of theirs has been heard from yet. A child may call from a
-	// conversation of its own.
+	// children counts the children's conversations taken as new.
 	children int
+	// forked says the conversation a forking launch made has been heard of.
+	forked bool
 	// tainted is set before a taint reaches the log, and read after a conversation is
 	// held, so a conversation and a taint at once can't miss each other.
 	tainted atomic.Bool
@@ -213,45 +234,89 @@ func (c *conversations) atLaunch(ctx context.Context) error {
 	return nil
 }
 
-// seen is told the conversation a hook call came from, and whether the call starts a
-// child or takes one up again. The first conversation a launch hears of is its own,
-// new or the one it resumed, unless an earlier session held it. One after it is a
-// child's, as many as the agent started, and any other is one the agent switched to
-// in the same run: a new one or an earlier one omni can't tell apart, so unless an
-// earlier session held it clean, the session is tainted.
-func (c *conversations) seen(ctx context.Context, id string, startsChild bool) error {
+// started is told a conversation the agent says is starting. startup and clear start
+// a new one, as does a child's start, up to maxChildren, and the first start of a
+// launch that forks, whose source's taint atLaunch carried in. compact goes on with
+// one already held. Anything else, resume and an in-run fork included, picks up an
+// earlier conversation. A start that can't be taken in leaves the conversation
+// unheld, so the next call from it tries again, and is refused if it can't.
+func (c *conversations) started(ctx context.Context, s gate.Start) {
+	if c == nil || s.Conversation == "" {
+		return
+	}
+	c.mu.Lock()
+	if slices.Contains(c.held, s.Conversation) {
+		c.mu.Unlock()
+		return
+	}
+	isNew := false
+	switch {
+	case s.Subagent:
+		if c.children < maxChildren {
+			c.children++
+			isNew = true
+		}
+	case c.resume.fork && !c.forked && (s.Source == "fork" || s.Source == "resume" || s.Source == "startup"):
+		c.forked, isNew = true, true
+	case s.Source == "startup" || s.Source == "clear":
+		isNew = true
+	}
+	c.mu.Unlock()
+	_ = c.admit(ctx, s.Conversation, isNew)
+}
+
+// seen is told the conversation a tool call comes from, before the call is decided.
+// One the launch hasn't taken in, which no start announced, counts as resumed. One it
+// holds is looked at again, so a taint another session has since noted against it
+// comes in. While the session is tainted, every conversation it holds has to say so
+// before a call goes on.
+func (c *conversations) seen(ctx context.Context, id string) error {
 	if c == nil || id == "" {
 		return nil
 	}
 	c.mu.Lock()
-	known, first := slices.Contains(c.held, id), len(c.held) == 0
-	if known && startsChild {
-		c.children++
-	}
-	child := !known && !first && c.children > 0
-	if child {
-		c.children--
-	}
+	known := slices.Contains(c.held, id)
 	c.mu.Unlock()
-	if known {
-		return nil
+	if !known {
+		if err := c.admit(ctx, id, false); err != nil {
+			return err
+		}
+	} else if !c.tainted.Load() && !c.host.Tainted() {
+		if err := c.carry(ctx, id, true); err != nil {
+			return err
+		}
 	}
-	past, err := c.store.Look(c.agent, id, c.session)
-	switch {
-	case err != nil:
-		err = c.mark(ctx, false, "conversation_unreadable", taintResumeUnknown,
-			fmt.Sprintf("%s is in a conversation, and omni couldn't read what earlier sessions took into it (%v). So this session is tainted: risky actions need a person's yes", c.agent, err))
-	case past.Tainted:
-		err = c.mark(ctx, false, "conversation_tainted", taintResumeCarried,
-			fmt.Sprintf("%s is in a conversation that took in untrusted content in an earlier session. So this session is tainted: risky actions need a person's yes", c.agent))
-	case !past.Seen && !first && !child:
-		err = c.mark(ctx, false, "conversation_switched", taintResumeUnknown,
-			fmt.Sprintf("%s moved to another conversation, which may be an earlier one omni hasn't seen. So this session is tainted: risky actions need a person's yes", c.agent))
+	if c.tainted.Load() || c.host.Tainted() {
+		return c.markHeld()
 	}
-	if err != nil {
+	return nil
+}
+
+// admit takes conversation id in: what an earlier session took into it comes with
+// it, and so does one omni has never seen, unless the agent said it is new.
+func (c *conversations) admit(ctx context.Context, id string, isNew bool) error {
+	if err := c.carry(ctx, id, isNew); err != nil {
 		return err
 	}
 	return c.hold(id)
+}
+
+// carry taints the session with what other sessions left of conversation id: their
+// taint, or, unless it is new, that there is nothing of it to read.
+func (c *conversations) carry(ctx context.Context, id string, isNew bool) error {
+	past, err := c.store.Look(c.agent, id, c.session)
+	switch {
+	case err != nil:
+		return c.mark(ctx, false, "conversation_unreadable", taintResumeUnknown,
+			fmt.Sprintf("%s is in a conversation, and omni couldn't read what earlier sessions took into it (%v). So this session is tainted: risky actions need a person's yes", c.agent, err))
+	case past.Tainted:
+		return c.mark(ctx, false, "conversation_tainted", taintResumeCarried,
+			fmt.Sprintf("%s is in a conversation that took in untrusted content in an earlier session. So this session is tainted: risky actions need a person's yes", c.agent))
+	case !past.Seen && !isNew:
+		return c.mark(ctx, false, "conversation_unknown", taintResumeUnknown,
+			fmt.Sprintf("%s picked up a conversation omni hasn't seen, so omni can't tell what an earlier run took into it. So this session is tainted: risky actions need a person's yes", c.agent))
+	}
+	return nil
 }
 
 // hold ties the session to conversation id, and if it is tainted already, says so.
@@ -274,13 +339,12 @@ func (c *conversations) hold(id string) error {
 
 // taint is the Host's BeforeTaint: before the session's first taint is in its log,
 // every conversation it holds says so. It runs with the writer held, so it doesn't
-// ask the Host anything.
+// ask the Host anything. If the store can't be written now, every tool call tries
+// again, and is refused until it can (seen).
 func (c *conversations) taint() {
 	c.tainted.Store(true)
 	if err := c.markHeld(); err != nil {
-		// The taint still goes in. What a resume reads would be cleaner than this
-		// session, so the person is told.
-		errorf("warning: omni couldn't note this session's taint against its conversation, so resuming it later may start clean: %v", err)
+		errorf("warning: omni couldn't note this session's taint against its conversation, and refuses the agent's tools until it can: %v", err)
 	}
 }
 
