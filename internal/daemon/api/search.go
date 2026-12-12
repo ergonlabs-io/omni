@@ -117,6 +117,13 @@ func (s *searching) stop(asker any) {
 	}
 }
 
+// healed forgets that a log was damaged, so damage to it again is reported.
+func (s *searching) healed(id event.SessionID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.damaged, id)
+}
+
 // firstReport says a damaged log has not been reported before.
 func (s *searching) firstReport(id event.SessionID) bool {
 	s.mu.Lock()
@@ -253,6 +260,9 @@ func (c *call) search(ctx context.Context, q searchQuery, project event.ProjectI
 		wg.Wait()
 		out.Partial = ctx.Err() != nil
 		for n, f := range got {
+			if failed[n] == nil && !out.Partial {
+				c.s.searching.healed(group[n].meta.ID)
+			}
 			if err := failed[n]; err != nil && !skippable(err) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 				// One damaged log must not hide every other session, and the answer
 				// says that it isn't whole.
@@ -343,7 +353,8 @@ func (c *call) searchSession(ctx context.Context, sum *summary, q searchQuery, l
 			return err
 		}
 		if len(data) <= readBudget {
-			matches[l.ID] = searchMatch{words: words, seq: l.Seq, atMs: l.EmittedAtMs, id: l.ID, kind: l.Kind}
+			// The kind is that of what is shown, never of an entry kept from this client.
+			matches[l.ID] = searchMatch{words: words, seq: l.Seq, atMs: l.EmittedAtMs, id: l.ID, kind: e.Item.Kind()}
 		}
 		return nil
 	})
@@ -402,7 +413,7 @@ var searchedKinds = map[event.Kind]bool{
 var searchedQuietNotices = map[string]bool{
 	loop.NoticeTurnStarted: true, loop.NoticeTurnCompleted: true, loop.NoticeInterrupt: true,
 	loop.NoticeCancelled: true, loop.NoticeResumed: true,
-	noticeSharingOmitted: true, noticeSharingWithheld: true, NoticeCaptureLeftOut: true,
+	noticeSharingOmitted: true, noticeSharingWithheld: true, NoticeCaptureLeftOut: true, NoticeEntryTooBig: true,
 }
 
 // searchText is what of an item a transcript shows as text, a line to each part.

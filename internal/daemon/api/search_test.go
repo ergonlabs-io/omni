@@ -2,6 +2,9 @@ package api
 
 import (
 	"context"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"slices"
@@ -364,6 +367,18 @@ func TestSearchSaysWhenALogCannotBeRead(t *testing.T) {
 	if n := strings.Count(h.logs.String(), "api: search of "+string(bad.ID)); n != 1 {
 		t.Errorf("the damaged log was reported %d times", n)
 	}
+	h.mu.Unlock()
+	whole := append([]byte{'{'}, data[1:]...)
+	for _, b := range [][]byte{whole, data} {
+		if err := os.WriteFile(seg, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		search(t, c, "minutes")
+	}
+	h.mu.Lock()
+	if n := strings.Count(h.logs.String(), "api: search of "+string(bad.ID)); n != 2 {
+		t.Errorf("damaged again, the log was reported %d times in all", n)
+	}
 }
 
 func TestSearchCutsALongLineAroundTheWord(t *testing.T) {
@@ -663,10 +678,10 @@ func TestSearchStopsOnceNothingNewerIsLeft(t *testing.T) {
 // A notice standing in for a hidden entry is not found: a hit would tell that the
 // entry is there, and its kind.
 func TestSearchNeverMatchesAStandIn(t *testing.T) {
-	item := event.Item{ID: "itm", Body: typed("x")}
-	for _, standIn := range []event.Item{sharedEntryOmitted(item), orgWithheld(item), orgUnreadableEntry(item), capturesLeftOut(item)} {
-		if text := searchText(standIn); text != "" {
-			t.Errorf("a stand-in is searched as %q", text)
+	codes := standInCodes(t)
+	for _, code := range codes {
+		if text := searchText(event.Item{ID: "itm", Body: event.Notice{Level: "info", Code: code, Text: "words"}}); text != "" {
+			t.Errorf("the stand-in %s is searched as %q", code, text)
 		}
 	}
 	h := newSharingHarness(t)
@@ -680,6 +695,81 @@ func TestSearchNeverMatchesAStandIn(t *testing.T) {
 			t.Errorf("%q found %+v", word, got)
 		}
 	}
+	// Were one searched after all, its hit would still not name the hidden kind.
+	delete(searchedQuietNotices, noticeSharingOmitted)
+	defer func() { searchedQuietNotices[noticeSharingOmitted] = true }()
+	got := search(t, h.shared(r), "omitted")
+	if len(got) != 1 || got[0].Kind != event.KindNotice {
+		t.Errorf("a searched stand-in gives %+v, want a hit of kind notice", got)
+	}
+}
+
+// standInCodes is the code of every notice the package puts in an entry's place,
+// read from the source: a notice that takes another item's ID stands in for it.
+func standInCodes(t *testing.T) []string {
+	t.Helper()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	consts, used := map[string]string{}, []ast.Expr{}
+	// field is the value a composite literal gives a field.
+	field := func(lit *ast.CompositeLit, name string) ast.Expr {
+		for _, e := range lit.Elts {
+			if kv, ok := e.(*ast.KeyValueExpr); ok {
+				if key, ok := kv.Key.(*ast.Ident); ok && key.Name == name {
+					return kv.Value
+				}
+			}
+		}
+		return nil
+	}
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.ValueSpec:
+				for i, id := range n.Names {
+					if i < len(n.Values) {
+						if v, ok := n.Values[i].(*ast.BasicLit); ok && v.Kind == token.STRING {
+							consts[id.Name], _ = strconv.Unquote(v.Value)
+						}
+					}
+				}
+			case *ast.CompositeLit:
+				id, ok := field(n, "ID").(*ast.SelectorExpr)
+				if !ok || id.Sel.Name != "ID" {
+					return true
+				}
+				if body, ok := field(n, "Body").(*ast.CompositeLit); ok {
+					if sel, ok := body.Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "Notice" {
+						used = append(used, field(body, "Code"))
+					}
+				}
+			}
+			return true
+		})
+	}
+	// Those of sharing (two), the organization's policy (two), captures and size.
+	if len(used) < 6 {
+		t.Fatalf("found %d stand-ins in the source", len(used))
+	}
+	var codes []string
+	for _, e := range used {
+		id, ok := e.(*ast.Ident)
+		if !ok || consts[id.Name] == "" {
+			t.Fatalf("a stand-in's code at %s isn't a constant of this package", fset.Position(e.Pos()))
+		}
+		codes = append(codes, consts[id.Name])
+	}
+	return codes
 }
 
 // heldAll is a hook that holds every read of a session until letGo is closed, and
