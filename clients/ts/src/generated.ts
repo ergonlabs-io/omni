@@ -498,6 +498,7 @@ sha256: string
 size: number
 }
 export interface ConsequenceValue {
+cut?: (number | null)
 label: string
 value: string
 }
