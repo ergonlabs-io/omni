@@ -127,7 +127,7 @@ func documentMethods() []method {
 	return []method{
 		def("document.pages", grantDocument, (*call).documentPages),
 		def("document.passwordAsks", grantDocumentPassword, (*call).documentPasswordAsks),
-		def("document.password", grantDocumentPassword, (*call).documentPassword),
+		needsPerson(personsDocuments, def("document.password", grantDocumentPassword, (*call).documentPassword)),
 	}
 }
 

@@ -48,11 +48,13 @@ func needsPerson(why string, m method) method {
 
 // The reasons a method is a person's, as the refusal says them.
 const (
-	personsBrowser = "the browser pane and what a browser showed are theirs"
-	personsSetup   = "this machine's setup is theirs"
-	personsProject = "what a project's sessions may reach is theirs to say"
-	personsSignIns = "their keys and sign-ins are theirs"
-	personsSharing = "who may connect, and what they see, is theirs to say"
+	personsBrowser   = "the browser pane and what a browser showed are theirs"
+	personsSetup     = "this machine's setup is theirs"
+	personsProject   = "what a project's sessions may reach is theirs to say"
+	personsSignIns   = "their keys and sign-ins are theirs"
+	personsSharing   = "who may connect, and what they see, is theirs to say"
+	personsHistory   = "the record of past sessions is theirs"
+	personsDocuments = "their documents' passwords are theirs"
 )
 
 // notAPerson says why this connection doesn't count as a person, or "" if it does.

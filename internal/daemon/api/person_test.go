@@ -216,7 +216,6 @@ const (
 	tokenGuard  = "has its own check: a person's terminal token, or omni's own dialog"
 	drives      = "drives a session within what it may already do"
 	callerGuard = "places its caller in a session and gives it no more than that session's"
-	notYet      = "not decided in this change"
 )
 
 var readsOrTakesAway = map[string]string{
@@ -254,13 +253,9 @@ var readsOrTakesAway = map[string]string{
 	"session.revert": drives, "session.setModel": drives, "task.writeStdin": drives,
 	"artifact.begin": drives, "artifact.write": drives, "artifact.finish": drives, "artifact.discard": drives,
 
-	"session.create":        "needs a person when it has a path, which finds or makes a project; checked in the call",
-	"session.submit":        "a prompt is a session's input, which its own rules and questions then judge",
-	"gateway.remove":        "only takes away; removing the gateway in use leaves the next one the person saved",
-	"session.grantNetwork":  notYet + " (it has its own guard)",
-	"session.grantGitWrite": notYet + " (it has its own guard)",
-	"session.delete":        notYet + " (takes away a person's history)",
-	"document.password":     notYet + " (unlocks a file a session is reading)",
+	"session.create": "needs a person when it has a path, which finds or makes a project; checked in the call",
+	"session.submit": "a prompt is a session's input, which its own rules and questions then judge",
+	"gateway.remove": "only takes away; removing the gateway in use leaves the next one the person saved",
 }
 
 func TestEveryMethodThatDoesMoreThanObserveIsDecided(t *testing.T) {
@@ -281,7 +276,7 @@ func TestEveryMethodThatDoesMoreThanObserveIsDecided(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"project.config.set", "project.config.unset", "project.config.replace", "project.create", "project.update",
-		"project.remove", "session.grantFolder",
+		"project.remove", "session.grantFolder", "session.grantNetwork", "session.grantGitWrite", "session.delete", "document.password",
 		"gateway.save", "gateway.select", "gateway.setKey", "gateway.setCerts", "key.add", "key.scope", "client.register", "daemon.setModel"} {
 		if m := methodTable[name]; !m.person {
 			t.Errorf("%s needs no person", name)
@@ -351,5 +346,68 @@ func TestASessionsProcessCantMakeAProjectOrGiveAFolder(t *testing.T) {
 	defer cancel()
 	if err := person.Call(ctx, "project.remove", gone, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// agentAndPerson is a daemon with a person's desktop app and a command the daemon
+// runs for a session, both connected, and a session the person made.
+func agentAndPerson(t *testing.T, native Native, tune func(*Server)) (agent, person *Client, s Session) {
+	t.Helper()
+	f := newFakeProcs()
+	h := unstartedHarness(t, native)
+	h.tune = func(s *Server) {
+		s.procs, s.peerOf, s.self, s.now = f, f.connected, theDaemon, f.now
+		tune(s)
+	}
+	h.start()
+	f.put(peer.Process{PID: desktopApp, PPID: 1, PGID: desktopApp, TPGID: -1}, desktopApp)
+	f.put(peer.Process{PID: agentsTool, PPID: theDaemon, PGID: agentsTool, TPGID: -1}, agentsTool)
+	person = h.clientAs(f, desktopApp, "desktop")
+	s = h.session(person, "m1")
+	return h.clientAs(f, agentsTool, "sh"), person, s
+}
+
+// buryingNames is someNames for a daemon that deletes sessions.
+type buryingNames struct{ someNames }
+
+func (buryingNames) Bury(map[event.SessionID]event.ProjectID) error { return nil }
+
+// Opening a session's network or git config widens what its commands reach, and
+// deleting a session takes away the person's history, so a session's process gets
+// none of them, and the person's client gets all three.
+func TestASessionsProcessCantGrantAccessOrDeleteASession(t *testing.T) {
+	agent, person, s := agentAndPerson(t, newFakeNative(), func(s *Server) { s.cfg.Names = buryingNames{} })
+	for _, tc := range []struct {
+		method string
+		params any
+	}{
+		{"session.grantNetwork", GrantNetworkParams{SessionID: s.ID, ClientMsgID: "n", Allow: true}},
+		{"session.grantGitWrite", GrantGitWriteParams{SessionID: s.ID, ClientMsgID: "g", Allow: true}},
+		{"session.delete", SessionRef{SessionID: s.ID}},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			refused(t, agent, tc.method, tc.params, CodeNotPermitted)
+			ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+			defer cancel()
+			if err := person.Call(ctx, tc.method, tc.params, nil); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	refused(t, person, "session.get", SessionRef{SessionID: s.ID}, CodeNotFound)
+}
+
+// A PDF's password is the person's to give.
+func TestASessionsProcessCantGiveADocumentsPassword(t *testing.T) {
+	k := &keyedNative{fakeNative: newFakeNative()}
+	agent, person, s := agentAndPerson(t, k, func(*Server) {})
+	give := DocumentPasswordParams{SessionID: s.ID, Hash: askedHash, Password: testPassword}
+	refused(t, agent, "document.password", give, CodeNotPermitted)
+	if len(k.given) != 0 {
+		t.Fatal("a refused password reached the document")
+	}
+	rpc[Empty](t, person, "document.password", give)
+	if len(k.given) != 1 {
+		t.Fatalf("the person's password was tried %d times", len(k.given))
 	}
 }

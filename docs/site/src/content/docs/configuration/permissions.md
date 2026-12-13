@@ -692,8 +692,10 @@ devices and named clients, and a project's folders and settings. The daemon take
 these only from a program it can't trace to a session, such as your own terminal or
 the omni app, and refuses one a session or the daemon started or one on a terminal a
 session is using. So are starting a session in a new folder, giving a session a
-folder, and removing a project. Taking something away, such as removing a key or a
-gateway, needs nothing.
+folder, turning its network or git config writes on or off, deleting a session
+(`omni session delete`), giving a PDF's password (`omni unlock`), and removing a
+project. Removing a key or a gateway, among other things that only take away, needs
+nothing.
 
 This check keeps out a native session's commands while they run in omni's sandbox,
 which they can't leave (not with `[sandbox] external`). It is not a wall against a
