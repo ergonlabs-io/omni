@@ -5,11 +5,12 @@
 //
 // The notes are files under omni's home, which the sandbox's floor hides from every
 // command, so none can take a port off the list. A note names the process that
-// holds the port and where that process's number means it: its boot and, on Linux,
-// its pid namespace. A note from here whose process is gone is passed over and
-// cleared, and so is any note written before this machine last started, whose
-// process can't be running. A note from anywhere else, such as another container
-// sharing the home, counts.
+// holds the port, and the machine, boot and (on Linux) pid namespace it runs in. A
+// note from this boot and namespace whose process is gone is passed over and
+// cleared, and so is one from an earlier boot of this machine, whose process can't
+// be running. No clock decides it. A note from anywhere else, such as another
+// machine or container sharing the home, or one where an id couldn't be read,
+// counts until the process that made it removes it.
 package ownports
 
 import (
@@ -25,7 +26,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 )
 
 // Dir is where the notes for omni's home are.
@@ -50,8 +50,7 @@ func Hold(home, addr string) (release func(), err error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("ownports: %w", err)
 	}
-	self, _ := here()
-	path := filepath.Join(dir, fmt.Sprintf("%d.%d.%s", port, os.Getpid(), self))
+	path := filepath.Join(dir, fmt.Sprintf("%d.%d.%s", port, os.Getpid(), here()))
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("ownports: %w", err)
@@ -73,13 +72,13 @@ func Ports(home string) ([]int, error) {
 		return nil, fmt.Errorf("ownports: %w", err)
 	}
 	var out []int
-	self, boot := here()
+	self := here()
 	for _, e := range entries {
-		port, pid, scope, ok := parse(e.Name())
+		port, pid, at, ok := parse(e.Name())
 		if !ok {
 			continue
 		}
-		if (scope == self && !alive(pid)) || before(e, boot) {
+		if stale(at, self, pid) {
 			_ = os.Remove(filepath.Join(Dir(home), e.Name()))
 			continue
 		}
@@ -89,36 +88,52 @@ func Ports(home string) ([]int, error) {
 	return slices.Compact(out), nil
 }
 
-func parse(name string) (port, pid int, scope string, ok bool) {
+// place is where a note was made: hashes of the machine, its boot and the pid
+// namespace, each "-" if it couldn't be read.
+type place struct{ machine, boot, ns string }
+
+func (p place) String() string { return p.machine + "." + p.boot + "." + p.ns }
+
+func parse(name string) (port, pid int, at place, ok bool) {
 	parts := strings.Split(name, ".")
-	if len(parts) != 3 || parts[2] == "" {
-		return 0, 0, "", false
+	if len(parts) != 5 || slices.Contains(parts[2:], "") {
+		return 0, 0, place{}, false
 	}
 	port, err1 := strconv.Atoi(parts[0])
 	pid, err2 := strconv.Atoi(parts[1])
 	if err1 != nil || err2 != nil || port <= 0 || port > 65535 || pid <= 0 {
-		return 0, 0, "", false
+		return 0, 0, place{}, false
 	}
-	return port, pid, parts[2], true
+	return port, pid, place{parts[2], parts[3], parts[4]}, true
 }
 
-// here names where this process's pid means what it says, short and safe in a file
-// name: a hash of this boot, and on Linux the pid namespace. It also says when the
-// boot began, which is zero if that can't be told.
-func here() (string, time.Time) {
-	s, boot := scope()
-	h := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(h[:8]), boot
-}
-
-// before reports whether a note was written before boot, so by a process of an
-// earlier one. A note's time is when it was made, as Hold never rewrites one.
-func before(e fs.DirEntry, boot time.Time) bool {
-	if boot.IsZero() {
+// stale reports whether a note made at at, by pid, is one whose process is gone,
+// as seen from self. A boot's id is new and random each boot, so a note from this
+// boot and pid namespace goes if pid has no process. One from an earlier boot goes
+// whatever its pid, but only if both know the machine is this one: without that,
+// two machines sharing the home would take each other's notes for their own.
+func stale(at, self place, pid int) bool {
+	if at.boot == "-" || self.boot == "-" {
 		return false
 	}
-	info, err := e.Info()
-	return err == nil && info.ModTime().Before(boot)
+	if at.boot == self.boot {
+		return at.ns == self.ns && !alive(pid)
+	}
+	return at.machine != "-" && at.machine == self.machine
+}
+
+// here is where this process is, by hashes short and safe in a file name.
+var here = func() place {
+	m, b, n := machineAndBoot()
+	return place{hash(m), hash(b), hash(n)}
+}
+
+func hash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:8])
 }
 
 // Listener is ln with its port noted as omni's own until it is closed.

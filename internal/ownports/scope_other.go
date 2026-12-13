@@ -2,14 +2,6 @@
 
 package ownports
 
-import (
-	"os"
-	"time"
-)
-
-// scope is the machine, with no boot time known. Neither sandbox runs on such a
-// system.
-func scope() (string, time.Time) {
-	host, _ := os.Hostname()
-	return host, time.Time{}
-}
+// machineAndBoot knows nothing here, so no note is ever found stale but by its
+// process. Neither sandbox runs on such a system.
+func machineAndBoot() (machine, boot, ns string) { return "", "", "" }

@@ -50,18 +50,26 @@ func TestHoldProxyPort(t *testing.T) {
 	}
 
 	// No run directory, and none can be made: a home in a folder that can't be
-	// written. No daemon can be there either.
-	locked := t.TempDir()
-	if err := os.Chmod(locked, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chmod(locked, 0o700) })
-	missing := filepath.Join(locked, "omni")
-	if release, err := holdProxyPort(missing, "127.0.0.1:4242"); err != nil {
-		t.Fatalf("refused with no run directory: %v", err)
-	} else {
-		release()
-	}
+	// written. No daemon can be there either. Root writes there all the same.
+	t.Run("no run directory", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root can write a folder that is shut to writing")
+		}
+		locked := t.TempDir()
+		if err := os.Chmod(locked, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(locked, 0o700) })
+		missing := filepath.Join(locked, "omni")
+		if release, err := holdProxyPort(missing, "127.0.0.1:4242"); err != nil {
+			t.Fatalf("refused with no run directory: %v", err)
+		} else {
+			release()
+		}
+		if _, err := os.Stat(daemon.PathsFor(missing).Dir); err == nil {
+			t.Fatal("a run directory was made after all")
+		}
+	})
 
 	// Something else where the run directory goes: no daemon can be there.
 	none := t.TempDir()

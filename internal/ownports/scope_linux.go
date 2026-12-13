@@ -1,33 +1,20 @@
 package ownports
 
 import (
-	"bufio"
-	"bytes"
 	"os"
-	"strconv"
-	"time"
+	"strings"
 )
 
-// scope is this boot and this process's pid namespace, and when the boot began.
-func scope() (string, time.Time) {
-	boot, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
-	ns, _ := os.Readlink("/proc/self/ns/pid")
-	return string(boot) + "\x00" + ns, bootTime()
-}
-
-// bootTime is btime in /proc/stat, in seconds since the epoch.
-func bootTime() time.Time {
-	data, err := os.ReadFile("/proc/stat")
-	if err != nil {
-		return time.Time{}
-	}
-	sc := bufio.NewScanner(bytes.NewReader(data))
-	for sc.Scan() {
-		if v, ok := bytes.CutPrefix(sc.Bytes(), []byte("btime ")); ok {
-			if n, err := strconv.ParseInt(string(bytes.TrimSpace(v)), 10, 64); err == nil {
-				return time.Unix(n, 0)
-			}
+// machineAndBoot are this machine's id, its boot's, and this process's pid
+// namespace. Either id is "" if it can't be read.
+func machineAndBoot() (machine, boot, ns string) {
+	for _, path := range []string{"/etc/machine-id", "/var/lib/dbus/machine-id"} {
+		if data, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(data)) != "" {
+			machine = strings.TrimSpace(string(data))
+			break
 		}
 	}
-	return time.Time{}
+	data, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	ns, _ = os.Readlink("/proc/self/ns/pid")
+	return machine, strings.TrimSpace(string(data)), ns
 }
