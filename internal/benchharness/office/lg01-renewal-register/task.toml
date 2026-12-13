@@ -1,0 +1,25 @@
+[metadata]
+difficulty = "hard"
+category = "document"
+# Made-up parties, agreement numbers, dates and amounts: safe to send to a hosted model.
+visibility = "public"
+# The split was fixed before the task was written: the last hex digit of sha256 of the task id,
+# even = dev, odd = held-out. sha256("lg01-renewal-register") ends in 5.
+split = "held-out"
+source = "legal task written for legal-evals-v1 (obligation and renewal register from a data room; workflow 6 of the business-teams research); made-up content"
+
+[agent]
+# Sixteen files to read and one workbook to fill: run its campaign with --max-calls 60.
+timeout_sec = 1500.0
+
+[verifier]
+timeout_sec = 300.0
+
+[environment]
+cpus = 2
+memory_mb = 3072
+gpus = 0
+
+[drill]
+par = 24
+writes = ["register.xlsx"]

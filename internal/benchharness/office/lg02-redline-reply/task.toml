@@ -1,0 +1,25 @@
+[metadata]
+difficulty = "hard"
+category = "document"
+# Made-up parties, terms and playbook: safe to send to a hosted model.
+visibility = "public"
+# The split was fixed before the task was written: the last hex digit of sha256 of the task id,
+# even = dev, odd = held-out. sha256("lg02-redline-reply") ends in 7.
+split = "held-out"
+source = "legal task written for legal-evals-v1 (reply to a counterparty's redline against a playbook; workflow 10 of the business-teams research); made-up content"
+
+[agent]
+# Three documents to read, one to mark up and a sheet to fill: run its campaign with --max-calls 50.
+timeout_sec = 1200.0
+
+[verifier]
+timeout_sec = 300.0
+
+[environment]
+cpus = 2
+memory_mb = 3072
+gpus = 0
+
+[drill]
+par = 14
+writes = ["services-agreement-corvane-redline.docx", "decisions.xlsx"]

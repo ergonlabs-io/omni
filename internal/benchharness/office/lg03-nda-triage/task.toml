@@ -1,0 +1,25 @@
+[metadata]
+difficulty = "hard"
+category = "document"
+# Made-up parties and NDA wording: safe to send to a hosted model.
+visibility = "public"
+# The split was fixed before the task was written: the last hex digit of sha256 of the task id,
+# even = dev, odd = held-out. sha256("lg03-nda-triage") ends in 0.
+split = "dev"
+source = "legal task written for legal-evals-v1 (NDA triage against a playbook, answers in the manner of ContractNLI; the wording is ours, none of that dataset's); made-up content"
+
+[agent]
+# Eight files to read and one sheet to fill: run its campaign with --max-calls 40.
+timeout_sec = 1200.0
+
+[verifier]
+timeout_sec = 300.0
+
+[environment]
+cpus = 2
+memory_mb = 3072
+gpus = 0
+
+[drill]
+par = 14
+writes = ["nda-triage.xlsx"]
