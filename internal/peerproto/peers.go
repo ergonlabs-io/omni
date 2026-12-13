@@ -454,6 +454,21 @@ func (p *PinnedPeers) Revoke(fp [32]byte) error {
 	})
 }
 
+// LiveBesides reports whether any pin but the one whose IdentityHash is fp is live,
+// named or not.
+func (p *PinnedPeers) LiveBesides(fp [32]byte, now time.Time) (bool, error) {
+	var found bool
+	err := p.read(func() {
+		for other, peer := range p.byFP {
+			if other != fp && peer.Live(now) {
+				found = true
+				return
+			}
+		}
+	})
+	return found, err
+}
+
 // ErrNoSuchPeer is a name no pin has.
 var ErrNoSuchPeer = errors.New("no paired device has that name")
 

@@ -133,10 +133,13 @@ the relay's URL and nothing secret. A reason that came from the relay is cut to 
 bytes, with control and formatting characters taken out.
 
 One paired device can't fill the peer inbox against another. Each may have 256
-messages or 32 MiB waiting on this device, and 128 or 32 MiB kept for the clock.
-Past that, what it sends is dropped (`over_quota` in `dropped`). A kind of message
-this omni doesn't take is dropped as it arrives (`unknown_type`). A message not
-delivered within 7 days is removed.
+messages or 32 MiB waiting on this device, with a little more room for project link
+changes, and 128 or 32 MiB kept for the clock. Past that, what it sends is dropped
+(`over_quota` in `dropped`). Past the clock limit, messages from the only paired
+device stay at the relay instead. A kind of message this omni doesn't take is
+dropped as it arrives (`unknown_type`). A message not delivered within 7 days, by
+this device's clock, is removed, so setting the clock more than 7 days ahead removes
+what is waiting.
 
 The daemon also deletes old envelope keys once an hour, and when it starts: once
 nothing sealed to a key can still be delivered, the key is deleted, so what was

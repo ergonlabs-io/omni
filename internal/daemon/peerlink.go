@@ -513,6 +513,9 @@ func (p *PeerLink) notify() {
 // of envelopes to open later, and acknowledged. The relay sends what isn't
 // acknowledged oldest first, so leaving such envelopes there would fill its window
 // on every connection, and nothing newer would get through.
+//
+// A device may have only so many kept. Past that, they are left at the relay when no
+// other device is paired to be held up behind them, and dropped otherwise.
 func (p *PeerLink) receive(l *relayLink, env []byte) (ack bool, held string) {
 	p.inMu.Lock()
 	defer p.inMu.Unlock()
@@ -531,7 +534,9 @@ func (p *PeerLink) receive(l *relayLink, env []byte) (ack bool, held string) {
 			l.logs.log(p.opts.Log, "peer envelope kept to open later", why, rid, len(env), cleanReason(err.Error()))
 			return true, ""
 		} else if errors.Is(herr, errPeerQuota) {
-			why = heldOverQuota
+			if !p.onlyPeer(from) {
+				why = heldOverQuota
+			}
 		} else if !errors.Is(herr, errHoldFull) {
 			err = herr
 			why = heldNotStored
@@ -550,6 +555,19 @@ func (p *PeerLink) receive(l *relayLink, env []byte) (ack bool, held string) {
 	p.countHeld(why)
 	l.logs.log(p.opts.Log, "peer envelope not stored", why, rid, len(env), cleanReason(err.Error()))
 	return false, why
+}
+
+// onlyPeer reports whether from, an identity hash, is the one device paired here, so
+// that what waits at the relay from it is in no other device's way.
+func (p *PeerLink) onlyPeer(from []byte) bool {
+	pins, ok := p.opts.Peers.(interface {
+		LiveBesides([32]byte, time.Time) (bool, error)
+	})
+	if !ok || len(from) != 32 {
+		return false
+	}
+	others, err := pins.LiveBesides([32]byte(from), p.opts.now())
+	return err == nil && !others
 }
 
 // retryHeld opens again what receive kept to open later. What opens is stored, what
@@ -700,7 +718,8 @@ func (p *PeerLink) take(logs *dropLog, env []byte) (ack bool, why string, err er
 	switch {
 	case errors.Is(err, peerproto.ErrClock):
 		// The send time is out of range by this device's clock. If the clock is what's
-		// wrong, dropping it would lose every message until it was set right.
+		// wrong, dropping it would lose every message until it was set right. (receive
+		// keeps it, and past the sender's quota for those, see there.)
 		return false, heldClock, err
 	case errors.Is(err, errInboxFull):
 		return false, heldInboxFull, err

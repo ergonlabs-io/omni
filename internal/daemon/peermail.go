@@ -141,7 +141,7 @@ func (p *PeerLink) deliverWaiting(ctx context.Context) {
 	}
 }
 
-// expireMail drops what waited too long to be delivered.
+// expireMail drops what waited too long to be delivered. The caller holds deliverMu.
 func (p *PeerLink) expireMail(now time.Time) {
 	n, err := p.inbox.expire(now)
 	if n > 0 {

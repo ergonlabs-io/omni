@@ -113,7 +113,9 @@ func prunePeerKeysOnce(home string, link *PeerLink, now time.Time, logf func(str
 			inbox, err = openPeerInbox(home, time.Now)
 		}
 		if err == nil && link != nil {
+			link.deliverMu.Lock() // not while a pass has one in hand
 			link.expireMail(now)
+			link.deliverMu.Unlock()
 		} else if err == nil {
 			var n int
 			if n, err = inbox.expire(now); n > 0 {

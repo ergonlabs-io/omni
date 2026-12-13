@@ -34,7 +34,9 @@ import (
 // replay state records it, then committed after; see peerproto.Receiver.OpenKeep.
 // Only committed messages are read. A message that has been read and removed leaves
 // a tombstone while its envelope could still come again, so a replay of it, or a
-// staged twin a crash left, is never stored a second time.
+// staged twin a crash left, is never stored a second time. Each device keeps only its
+// newest maxPeerGone of them: a replayed envelope is refused without one, by the
+// replay state.
 //
 // Only what something here takes out again is stored (storedTypes), each paired
 // device has a quota of its own, and what is never delivered expires, so one device
@@ -52,7 +54,8 @@ const (
 	stagedFor = identity.Retention + 2*identity.ClockSkew
 
 	// mailExpiry is how long a message waits to be delivered before it is dropped.
-	// Project link statements don't expire: one of them may be a revoke.
+	// Project link statements don't expire: one of them may be a revoke. Its age is by
+	// this device's clock, so setting that far ahead expires what is waiting.
 	mailExpiry = identity.Retention
 )
 
@@ -67,6 +70,13 @@ var (
 	maxPeerBytes     = 32 << 20
 	maxPeerHeld      = 128
 	maxPeerHeldBytes = 32 << 20
+	// peerLinkReserve and peerLinkReserveBytes are room over the quota for project
+	// link statements alone, so a device's revoke, which it sends once, still gets
+	// in when its messages have filled its quota.
+	peerLinkReserve      = 16
+	peerLinkReserveBytes = 1 << 20
+	// maxPeerGone is how many tombstones are kept for one device.
+	maxPeerGone = 1024
 )
 
 var errPeerQuota = errors.New("the sending device has too much waiting here")
@@ -119,6 +129,8 @@ type PeerInbox struct {
 	room chan struct{}
 	// index is every staged or committed message, by key.
 	index map[string]*mailEntry
+	// gone is each sender's tombstoned keys, oldest first.
+	gone map[string][]string
 	// recovered is what opening cleared away.
 	recovered inboxRecovery
 	// reads counts the message files read, for tests.
@@ -148,7 +160,7 @@ func openPeerInbox(home string, now func() time.Time) (*PeerInbox, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open the peer inbox: %w", err)
 	}
-	in := &PeerInbox{dir: d, now: now, room: make(chan struct{}), index: map[string]*mailEntry{}}
+	in := &PeerInbox{dir: d, now: now, room: make(chan struct{}), index: map[string]*mailEntry{}, gone: map[string][]string{}}
 	if err := in.load(); err != nil {
 		return nil, fmt.Errorf("open the peer inbox: %w", err)
 	}
@@ -171,7 +183,14 @@ func (in *PeerInbox) load() error {
 		}
 		return nil
 	}
+	var tombs []tombstone
 	for _, name := range names {
+		if key, ok := strings.CutPrefix(name, gonePrefix); ok {
+			if info, err := os.Lstat(filepath.Join(in.dir.Path(), name)); err == nil {
+				tombs = append(tombs, tombstone{key, info.ModTime()})
+			}
+			continue
+		}
 		key, kept := strings.CutPrefix(name, keptPrefix)
 		if !kept {
 			var staged bool
@@ -216,6 +235,8 @@ func (in *PeerInbox) load() error {
 			delete(in.index, key)
 		}
 	}
+	// After the files above, which a tombstone removes, have gone.
+	in.setGone(tombs)
 	// Each sender keeps its link statements and then its oldest, up to its quota.
 	keys := slices.Collect(maps.Keys(in.index))
 	slices.SortFunc(keys, func(a, b string) int {
@@ -229,9 +250,12 @@ func (in *PeerInbox) load() error {
 		return cmp.Or(x.received.Compare(y.received), strings.Compare(a, b))
 	})
 	count, size := map[string]int{}, map[string]int{}
+	messages, messageBytes := map[string]int{}, map[string]int{} // without link statements
 	for _, key := range keys {
 		peer, n := peerOf(key), in.index[key].size
-		if count[peer] >= maxPeerMessages || size[peer]+n > maxPeerBytes {
+		link := in.index[key].typ == projectlink.MessageType
+		if count[peer] >= maxPeerMessages+peerLinkReserve || size[peer]+n > maxPeerBytes+peerLinkReserveBytes ||
+			!link && (messages[peer] >= maxPeerMessages || messageBytes[peer]+n > maxPeerBytes) {
 			in.recovered.overQuota++
 			if err := errors.Join(drop(stagedPrefix+key), drop(keptPrefix+key)); err != nil {
 				return err
@@ -241,8 +265,43 @@ func (in *PeerInbox) load() error {
 		}
 		count[peer]++
 		size[peer] += n
+		if !link {
+			messages[peer]++
+			messageBytes[peer] += n
+		}
 	}
 	return nil
+}
+
+type tombstone struct {
+	key string
+	at  time.Time
+}
+
+// setGone takes all as the tombstones there are, and drops each sender's oldest
+// past maxPeerGone. mu is held, or nothing else has the inbox yet.
+func (in *PeerInbox) setGone(all []tombstone) {
+	slices.SortFunc(all, func(a, b tombstone) int {
+		return cmp.Or(a.at.Compare(b.at), strings.Compare(a.key, b.key))
+	})
+	clear(in.gone)
+	for _, t := range all {
+		in.gone[peerOf(t.key)] = append(in.gone[peerOf(t.key)], t.key)
+	}
+	for peer := range in.gone {
+		in.trimGone(peer)
+	}
+}
+
+// trimGone drops peer's oldest tombstones past maxPeerGone. One that can't be
+// removed is found again by the next sweep. mu is held.
+func (in *PeerInbox) trimGone(peer string) {
+	keys := in.gone[peer]
+	for len(keys) > maxPeerGone {
+		_ = os.Remove(filepath.Join(in.dir.Path(), gonePrefix+keys[0]))
+		keys = keys[1:]
+	}
+	in.gone[peer] = keys
 }
 
 // notAMessage is a file whose contents aren't a message's.
@@ -348,7 +407,11 @@ func (in *PeerInbox) stage(d *peerproto.Delivered) (stageResult, error) {
 			size += e.size
 		}
 	}
-	if count >= maxPeerMessages || size+len(data) > maxPeerBytes {
+	limit, limitBytes := maxPeerMessages, maxPeerBytes
+	if m.Type == projectlink.MessageType {
+		limit, limitBytes = limit+peerLinkReserve, limitBytes+peerLinkReserveBytes
+	}
+	if count >= limit || size+len(data) > limitBytes {
 		return r, errPeerQuota
 	}
 	if len(in.index) >= maxInboxMessages {
@@ -501,6 +564,7 @@ func (in *PeerInbox) Remove(key string) error {
 
 // remove is Remove with mu held.
 func (in *PeerInbox) remove(key string) error {
+	had := in.exists(gonePrefix + key)
 	if err := in.dir.WriteFile(gonePrefix+key, []byte(in.now().UTC().Format(time.RFC3339)+"\n")); err != nil {
 		return err
 	}
@@ -511,6 +575,10 @@ func (in *PeerInbox) remove(key string) error {
 		return err
 	}
 	delete(in.index, key)
+	if peer := peerOf(key); !had {
+		in.gone[peer] = append(in.gone[peer], key)
+		in.trimGone(peer)
+	}
 	in.freed()
 	return nil
 }
@@ -623,6 +691,7 @@ func (in *PeerInbox) sweep(now time.Time) error {
 		return err
 	}
 	var errs []error
+	var tombs []tombstone
 	for _, name := range names {
 		info, err := os.Lstat(filepath.Join(in.dir.Path(), name))
 		if err != nil {
@@ -635,8 +704,11 @@ func (in *PeerInbox) sweep(now time.Time) error {
 			}
 		} else if (strings.HasPrefix(name, gonePrefix) || strings.HasPrefix(name, heldPrefix)) && old {
 			errs = append(errs, in.dir.Remove(name))
+		} else if key, ok := strings.CutPrefix(name, gonePrefix); ok {
+			tombs = append(tombs, tombstone{key, info.ModTime()})
 		}
 	}
+	in.setGone(tombs)
 	for key := range in.index {
 		if !in.exists(stagedPrefix+key) && !in.exists(keptPrefix+key) {
 			delete(in.index, key)

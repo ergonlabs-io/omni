@@ -404,7 +404,7 @@ func TestAFullInboxFromBeforeRecoversOnOpen(t *testing.T) {
 	want = append(want, leftover(t, d, flood, keptPrefix, projectlink.MessageType, now))
 	for i := range 4 {
 		key := leftover(t, d, flood, keptPrefix, inbox.RemoteType, now.Add(time.Duration(i-10)*time.Minute))
-		if i < 2 {
+		if i < 3 { // the statement is over and above them
 			want = append(want, key)
 		}
 	}
@@ -430,7 +430,7 @@ func TestAFullInboxFromBeforeRecoversOnOpen(t *testing.T) {
 			t.Errorf("%s was removed", k)
 		}
 	}
-	if (in.recovered != inboxRecovery{unusable: 10, expired: 1, overQuota: 2}) {
+	if (in.recovered != inboxRecovery{unusable: 10, expired: 1, overQuota: 1}) {
 		t.Errorf("recovered %+v", in.recovered)
 	}
 	if !strings.Contains(logs.String(), "unusable=10") {
@@ -477,5 +477,243 @@ func TestADamagedMessageIsDropped(t *testing.T) {
 	link.deliverWaiting(context.Background())
 	if in.exists(keptPrefix+key) || taker.n != 0 || len(in.due()) != 0 {
 		t.Error("it is still there")
+	}
+}
+
+func tombstones(t *testing.T, in *PeerInbox) int {
+	t.Helper()
+	return in.countPrefix(gonePrefix)
+}
+
+func TestEachDeviceKeepsOnlySoManyTombstones(t *testing.T) {
+	lower(t, &maxPeerGone, 3)
+	home := t.TempDir()
+	in, err := openPeerInbox(home, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flood, other := newTestDevice(t, "flood-mac"), newTestDevice(t, "other-mac")
+	otherKey := keep(t, in, delivered(other, "test.note", 10))
+	if err := in.Remove(otherKey); err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	for range 5 {
+		key := keep(t, in, delivered(flood, "test.note", 10))
+		if err := in.Remove(key); err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, key)
+	}
+	if n := tombstones(t, in); n != 4 {
+		t.Fatalf("%d tombstones, want 3 of the flooder's and the other's", n)
+	}
+	if in.exists(gonePrefix+keys[0]) || !in.exists(gonePrefix+keys[4]) || !in.exists(gonePrefix+otherKey) {
+		t.Error("the flooder's oldest should be the one dropped")
+	}
+	// Removing one again is not another tombstone.
+	if err := in.Remove(keys[4]); err != nil {
+		t.Fatal(err)
+	}
+	if n := tombstones(t, in); n != 4 {
+		t.Fatalf("%d tombstones after removing one twice", n)
+	}
+	// What was there already is trimmed by a sweep, and on open.
+	lower(t, &maxPeerGone, 2)
+	if err := in.sweep(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if n := tombstones(t, in); n != 3 {
+		t.Errorf("%d tombstones after a sweep, want 3", n)
+	}
+	lower(t, &maxPeerGone, 1)
+	if in, err = openPeerInbox(home, time.Now); err != nil {
+		t.Fatal(err)
+	}
+	if n := tombstones(t, in); n != 2 {
+		t.Errorf("%d tombstones after opening, want 2", n)
+	}
+}
+
+func TestARevokeGetsInPastAFullQuota(t *testing.T) {
+	lower(t, &maxPeerMessages, 2)
+	lower(t, &peerLinkReserve, 1)
+	home := t.TempDir()
+	in, err := openPeerInbox(home, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := newTestDevice(t, "peer-mac")
+	keep(t, in, delivered(peer, "test.note", 10))
+	keep(t, in, delivered(peer, "test.note", 10))
+	if _, err := in.stage(delivered(peer, "test.note", 10)); err != errPeerQuota {
+		t.Fatalf("err %v, want the quota", err)
+	}
+	keep(t, in, delivered(peer, projectlink.MessageType, 10))
+	if _, err := in.stage(delivered(peer, projectlink.MessageType, 10)); err != errPeerQuota {
+		t.Fatalf("err %v: the reserve is bounded", err)
+	}
+	// Opening again keeps all that was accepted.
+	if in, err = openPeerInbox(home, time.Now); err != nil {
+		t.Fatal(err)
+	}
+	if n := mailFiles(t, in); n != 3 {
+		t.Errorf("%d messages after opening, want 3", n)
+	}
+	lower(t, &peerLinkReserve, 0)
+	if in, err = openPeerInbox(home, time.Now); err != nil {
+		t.Fatal(err)
+	}
+	if n := mailFiles(t, in); n != 2 {
+		t.Errorf("%d messages with no reserve, want 2", n)
+	}
+}
+
+func TestARevokeHasRoomInBytesToo(t *testing.T) {
+	lower(t, &maxPeerBytes, 1_000)
+	home := t.TempDir()
+	in, err := openPeerInbox(home, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := newTestDevice(t, "peer-mac")
+	keep(t, in, delivered(peer, "test.note", 300))
+	if _, err := in.stage(delivered(peer, "test.note", 300)); err != errPeerQuota {
+		t.Fatalf("err %v, want the quota", err)
+	}
+	keep(t, in, delivered(peer, projectlink.MessageType, 300))
+	if in, err = openPeerInbox(home, time.Now); err != nil {
+		t.Fatal(err)
+	}
+	if n := mailFiles(t, in); n != 2 {
+		t.Errorf("%d messages after opening, want 2", n)
+	}
+}
+
+func TestHeldPastTheQuotaStaysAtTheRelayForTheOnlyDevice(t *testing.T) {
+	lower(t, &maxPeerHeld, 2)
+	me, peer, gone := newTestDevice(t, "me-mac"), newTestDevice(t, "peer-mac"), newTestDevice(t, "gone-mac")
+	me.pin(t, peer)
+	me.pin(t, gone)
+	// A revoked device has nothing to be held up.
+	if err := me.peers.Revoke(identity.IdentityHash(gone.key.Public())); err != nil {
+		t.Fatal(err)
+	}
+	r := runRelay(t, "", "")
+	s := peer.sender(t)
+	s.SetClock(func() time.Time { return time.Now().Add(time.Hour) })
+	peer.sendTo(t, s, peer.dial(t, r.origin), me, "ahead", 5)
+	var skew atomic.Int64
+	link := startLink(t, me, []string{r.origin}, func(o *PeerLinkOptions) {
+		o.now = func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }
+		o.recheck = 50 * time.Millisecond
+	})
+	waitUntil(t, "two held here and three at the relay", 10*time.Second, func() bool {
+		_, in := link.Status()
+		return in.Waiting == 2 && len(waiting(r, me)) == 3 && in.Held[heldClock] > 2
+	})
+	if n := droppedFor(link, dropOverQuota); n != 0 {
+		t.Fatalf("%d dropped", n)
+	}
+	skew.Store(int64(time.Hour)) // the clock is set right
+	waitUntil(t, "all five", 20*time.Second, func() bool { return len(inboxBodies(t, link)) == 5 })
+}
+
+// blockingTaker holds a delivery until release is closed.
+type blockingTaker struct{ in, release chan struct{} }
+
+func (b *blockingTaker) TakeRemote(context.Context, api.RemoteInbound) (api.RemoteDelivered, error) {
+	b.in <- struct{}{}
+	<-b.release
+	return api.RemoteDelivered{}, nil
+}
+
+func TestPruneDoesNotExpireAMessageBeingDelivered(t *testing.T) {
+	me, peer := newTestDevice(t, "me-mac"), newTestDevice(t, "peer-mac")
+	pinNamed(t, me, peer)
+	link, _ := deliveringLink(t, me, time.Now)
+	keep(t, link.Inbox(), delivered(peer, inbox.RemoteType, 10))
+	taker := &blockingTaker{in: make(chan struct{}), release: make(chan struct{})}
+	var rt RemoteTaker = taker
+	link.taker.Store(&rt)
+	passed, pruned := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(passed)
+		link.deliverWaiting(context.Background())
+	}()
+	<-taker.in
+	go func() {
+		defer close(pruned)
+		prunePeerKeysOnce(me.home, link, time.Now().Add(mailExpiry+time.Hour), t.Logf)
+	}()
+	select {
+	case <-pruned:
+		t.Error("pruning didn't wait for the delivery in hand")
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(taker.release)
+	<-passed
+	<-pruned
+	_, in := link.Status()
+	if in.Delivered != 1 || in.Refused[remoteExpired] != 0 {
+		t.Errorf("delivered %d, expired %d", in.Delivered, in.Refused[remoteExpired])
+	}
+}
+
+func TestARefusedMessageLeavesNothingAgainstTheQuota(t *testing.T) {
+	lower(t, &maxPeerMessages, 1)
+	in, err := openPeerInbox(t.TempDir(), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := newTestDevice(t, "peer-mac")
+	st, err := in.stage(delivered(peer, "test.note", 10))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := in.unstage(st.key); err != nil {
+		t.Fatal(err)
+	}
+	// Nor does a staged twin of one already removed, which commit clears.
+	if st, err = in.stage(delivered(peer, "test.note", 10)); err != nil {
+		t.Fatal(err)
+	}
+	if err := in.dir.CreateFile(gonePrefix+st.key, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := in.commit(st.key); err != nil {
+		t.Fatal(err)
+	}
+	keep(t, in, delivered(peer, "test.note", 10))
+}
+
+func TestOpeningAppliesTheByteBounds(t *testing.T) {
+	home := t.TempDir()
+	in, err := openPeerInbox(home, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := newTestDevice(t, "peer-mac")
+	key := leftover(t, in.dir, peer, keptPrefix, "test.note", time.Now())
+	leftover(t, in.dir, peer, keptPrefix, "test.note", time.Now())
+	info, err := in.dir.Stat(keptPrefix + key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := int(info.Size())
+	lower(t, &maxPeerBytes, size+size/2)
+	if in, err = openPeerInbox(home, time.Now); err != nil {
+		t.Fatal(err)
+	}
+	if n := mailFiles(t, in); n != 1 || in.recovered.overQuota != 1 {
+		t.Fatalf("%d messages, %+v: want one, by bytes", n, in.recovered)
+	}
+	// One longer than any message can be. Its type is still within what is read.
+	lower(t, &maxInboxFile, size-4)
+	if in, err = openPeerInbox(home, time.Now); err != nil {
+		t.Fatal(err)
+	}
+	if n := mailFiles(t, in); n != 0 || in.recovered.unusable != 1 {
+		t.Errorf("%d messages, %+v: want the oversize one gone", n, in.recovered)
 	}
 }
