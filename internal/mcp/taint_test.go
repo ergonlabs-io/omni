@@ -16,13 +16,15 @@ func TestAStepsWordsArePagesOnlyWhenPagesAloneTainted(t *testing.T) {
 	const origin = "http://127.0.0.1:8080"
 	typed := input{Arguments: json.RawMessage(`{"ref":"e1","text":"x"}`)}
 	for name, c := range map[string]struct {
-		tainted bool
-		by      []event.TaintKind
-		nilBy   bool
-		want    event.ActionFlow
+		tainted   bool
+		by        []event.TaintKind
+		nilBy     bool
+		elsewhere bool // this browser has shown another site too
+		want      event.ActionFlow
 	}{
 		"clean":                  {want: event.FlowRequest},
 		"a page":                 {tainted: true, by: []event.TaintKind{event.TaintPage}, want: event.FlowPage},
+		"a page of another site": {tainted: true, by: []event.TaintKind{event.TaintPage}, elsewhere: true, want: event.FlowCrossOrigin},
 		"a file":                 {tainted: true, by: []event.TaintKind{event.TaintFile}, want: event.FlowCrossOrigin},
 		"a peer":                 {tainted: true, by: []event.TaintKind{event.TaintPeer}, want: event.FlowCrossOrigin},
 		"a page and a file":      {tainted: true, by: []event.TaintKind{event.TaintPage, event.TaintFile}, want: event.FlowCrossOrigin},
@@ -35,7 +37,11 @@ func TestAStepsWordsArePagesOnlyWhenPagesAloneTainted(t *testing.T) {
 			if !c.nilBy {
 				m.opts.TaintedBy = func() []event.TaintKind { return c.by }
 			}
-			conn := &connection{browsing: &browsing{seen: map[string]bool{origin: true}, typed: map[string]event.ActionFlow{}}}
+			seen := map[string]bool{origin: true}
+			if c.elsewhere {
+				seen["http://127.0.0.1:8081"] = true
+			}
+			conn := &connection{browsing: &browsing{seen: seen, typed: map[string]event.ActionFlow{}}}
 			if got := m.flow(conn, typeTool, typed, origin, stepPlan{}); got != c.want {
 				t.Errorf("flow %q, want %q", got, c.want)
 			}

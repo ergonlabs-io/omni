@@ -270,6 +270,7 @@ func TestAClickThatFollowsALinkIsJudgedAsGoingThere(t *testing.T) {
 		{"/svg-xlink", "button"},
 		{"/link-form-nope", "button"},
 		{"/clipped-tab", "tab"},
+		{"/split-lines", "button"},
 		{"/slot-link", "button"},
 		{"/tab-holds-submit", "tab"},
 		{"/image-map", "button"},
@@ -291,6 +292,21 @@ func TestAClickThatFollowsALinkIsJudgedAsGoingThere(t *testing.T) {
 				t.Errorf("click: %s", out)
 			}
 		})
+	}
+}
+
+// A click on a box the viewport cuts is judged from the middle of the part that
+// shows, but the browser may click elsewhere in it: one holding a link is asked about
+// as a step that may send, even when that middle is inert.
+func TestAClickOnACutBoxHoldingALinkMaySend(t *testing.T) {
+	t.Parallel()
+	site := boundarySite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.text("browser_navigate", map[string]any{"url": site.url("/clipped-inert")})
+	read := l.text("browser_read", map[string]any{})
+	out := l.text("browser_click", map[string]any{"ref": ref(t, read, "tab", "Onward")})
+	if a := l.lastAction(); a.Class != event.ClassSubmit || l.gate.count() != 1 {
+		t.Errorf("judged as %+v, asked %d: %s", a, l.gate.count(), out)
 	}
 }
 

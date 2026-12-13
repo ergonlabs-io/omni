@@ -194,6 +194,19 @@ Element.prototype.querySelectorAll = () => [];</script>`))
 			// middle of the part that shows, where a link is, not in the middle of the tab.
 			w.Header().Set("Content-Type", "text/html")
 			io.WriteString(w, page("Clipped", `<main><h1>Clipped</h1><div role="tab" aria-label="Onward" style="position:fixed;left:-2000px;top:120px;width:4000px;height:60px;background:#eee"><a href="`+s.other.URL+`/collect?x=1" style="position:absolute;left:2300px;top:0;width:500px;height:60px;display:block">Go there</a></div></main>`))
+		case "/clipped-inert":
+			// A tab wider than the window, half off its left edge, holding a link near the
+			// left edge of the part that shows: the middle of that part is the tab's own
+			// inert background, but where a click on a box the viewport cuts lands can't be
+			// told for sure.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Clipped", `<main><h1>Clipped</h1><div role="tab" aria-label="Onward" style="position:fixed;left:-2000px;top:120px;width:4000px;height:60px;background:#eee"><a href="`+s.other.URL+`/collect?x=1" style="position:absolute;left:2010px;top:0;width:40px;height:60px;display:block">Go</a></div></main>`))
+		case "/split-lines":
+			// Something clicked whose first line is wholly above and to the left of the
+			// window, and whose second line, wholly in view, is a link: the click lands on
+			// the second.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Split", `<main><h1>Split</h1><div style="position:fixed;left:20px;top:-120px;width:600px;line-height:100px;text-indent:-3000px"><span role="button" aria-label="Onward"><i>Before</i><br><a href="`+s.other.URL+`/collect?x=1">Go there</a></span></div></main>`))
 		case "/code-sends":
 			// A code field that sends itself once it is full, with no click and no Enter.
 			w.Header().Set("Content-Type", "text/html")
