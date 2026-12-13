@@ -65,6 +65,32 @@ func TestOpenKeepMarksWhatTheReplayStateWillRefuse(t *testing.T) {
 	}
 }
 
+// A clone is one of the refusals keep is told of, and it still goes on to Accept,
+// which is what quarantines the key: Check records nothing.
+func TestOpenKeepMarksAClonedIdentityAndQuarantinesIt(t *testing.T) {
+	a, b, _ := pair2(t)
+	counter := NewMemoryCounter()
+	a.sender = a.newSender(t, counter)
+	twinCounter := NewMemoryCounter()
+	twinCounter.epoch = counter.epoch
+	twin := a.newSender(t, twinCounter)
+	var marked []bool
+	keep := func(d *Delivered) error { marked = append(marked, d.Refused); return nil }
+	if _, err := b.recv.OpenKeep(seal(t, a.sender, a.to(t, b), Message{Body: []byte("one")}).Envelope, keep); err != nil {
+		t.Fatal(err)
+	}
+	_, err := b.recv.OpenKeep(seal(t, twin, a.to(t, b), Message{Body: []byte("two")}).Envelope, keep)
+	if !errors.Is(err, ErrClonedIdentity) {
+		t.Fatalf("err %v, want a clone", err)
+	}
+	if !slices.Equal(marked, []bool{false, true}) {
+		t.Errorf("marked %v, want the clone's message kept as refused", marked)
+	}
+	if q, err := b.recv.State.Quarantined(identity.IdentityHash(a.key.Public())); !q || err != nil {
+		t.Errorf("quarantined %v, %v: the clone wasn't recorded", q, err)
+	}
+}
+
 // Check says what Accept would, and records nothing.
 func TestCheckRecordsNothing(t *testing.T) {
 	file, err := OpenFileReplay(t.TempDir())
