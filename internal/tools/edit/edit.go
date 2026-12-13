@@ -342,7 +342,7 @@ func (t *Tool) run(ctx context.Context, call tools.Call, env tools.Env) (tools.R
 	_ = env.Sink.Emit(event.Item{ID: event.ItemID(string(call.ID) + "-diff"), Version: event.Version, Body: diff})
 	out := outcome{Status: StatusApplied, Files: files}
 	if req.format == FormatHashline && len(plan.changes) == 1 && !plan.changes[0].deleted {
-		out.Anchors = changedAnchors(plan.changes[0].new, plan.changes[0].splices, env.Secrets.FileLines(plan.changes[0].abs))
+		out.Anchors = changedAnchors(plan.changes[0].new, plan.changes[0].splices, env.Secrets.FileLines(plan.changes[0].abs, plan.changes[0].source(), plan.changes[0].old.at))
 		out.Message = "Line numbers below an edit have moved; use these anchors, not older ones."
 	}
 	return result(out)
@@ -369,13 +369,22 @@ func (t *Tool) prepare(env tools.Env, req *request, root string) (*plan, *Failur
 		if f != nil {
 			return nil, f
 		}
-		// A refusal can quote the file, so one from outside the project taints first.
-		if err := tools.MarkOutside(env, toolName, abs); err != nil {
-			return nil, fail(CodeDenied, rel, "this session's taint could not be recorded, so nothing was read or written: %v", err)
-		}
 		snap, f := readSnapshot(abs, rel)
 		if f != nil {
 			return nil, f
+		}
+		// The file in hand is held to the check its path passed: a command can flip
+		// a link on the way to it between the two, and a refusal can quote it.
+		held := abs
+		if snap.exists {
+			held = snap.at
+			if err := sb.CheckWrite(held); err != nil {
+				return nil, fail(CodeDenied, rel, "%v", err)
+			}
+		}
+		// A refusal can quote the file, so one from outside the project taints first.
+		if err := tools.MarkOutside(env, toolName, held); err != nil {
+			return nil, fail(CodeDenied, rel, "this session's taint could not be recorded, so nothing was read or written: %v", err)
 		}
 		// So does a file a browser or a mail client saved, wherever it is: its lines
 		// can reach the model in a refusal, in fresh anchors or in the diff.
@@ -421,7 +430,9 @@ func (t *Tool) prepare(env tools.Env, req *request, root string) (*plan, *Failur
 		if !tg.snap.exists {
 			return nil, fail(CodeNotFound, tg.rel, "no such file")
 		}
-		hide := env.Secrets.FileLines(tg.abs)
+		// The name asked for and the file in hand both decide how strictly lines are
+		// hidden: a link can give a secrets file a harmless name.
+		hide := env.Secrets.FileLines(tg.abs, tg.snap.at)
 		if f := t.checkPrecondition(tg.abs, tg.rel, tg.snap, o, hide); f != nil {
 			if f.Code != CodeNotRead || t.ledger.wasRestored() || !quotesTheFile(sb, tg.abs, tg.snap, o) {
 				return nil, f
@@ -547,10 +558,10 @@ func (t *Tool) checkPrecondition(abs, rel string, snap snapshot, o op, hide func
 // an edit whose diff never reached the log would quote what it left, and apply twice.
 //
 // A file the model may not read stays one it can't probe or copy out. As for a read,
-// the sandbox is asked once the file is open, about the file in hand, which also has
-// to be what is at the path itself and not behind a link put there since.
+// the sandbox is asked once the file is open, about where the file in hand is, which
+// also has to be what is at the path itself and not behind a link put there since.
 func quotesTheFile(sb tools.Sandbox, abs string, snap snapshot, o op) bool {
-	if o.quoted == "" || looksBinary(snap.data) || len(findOld(snap.data, o.quoted)) != 1 || sb.CheckRead(abs) != nil {
+	if o.quoted == "" || looksBinary(snap.data) || len(findOld(snap.data, o.quoted)) != 1 || sb.CheckRead(snap.at) != nil {
 		return false
 	}
 	current, err := os.Lstat(abs)

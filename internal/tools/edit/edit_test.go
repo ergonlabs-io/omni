@@ -1249,26 +1249,113 @@ func TestEditHoldsUpAgainstAConcurrentSwap(t *testing.T) {
 	}
 }
 
-// The check is made on where a path leads now, so it says nothing unless that is
-// also the directory in hand.
-func TestPinRefusesADirectoryThatMovedAfterOpening(t *testing.T) {
+// afterWrite runs flip after each write check, where a racing command would act.
+type afterWrite struct {
+	tools.Sandbox
+	flip func()
+}
+
+func (s afterWrite) CheckWrite(path string) error {
+	defer s.flip()
+	return s.Sandbox.CheckWrite(path)
+}
+
+// relink makes link lead to target in one step: a new link renamed over it.
+func relink(t *testing.T, target, link string) {
+	t.Helper()
+	os.Remove(link + ".new")
+	if err := os.Symlink(target, link+".new"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(link+".new", link); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A directory opened through a link to outside, which is a plain folder of the
+// session's when the path is looked at and the link again by the time it is
+// compared, passes every check made by path. The check is of where the open
+// directory is, so it is refused.
+func TestPinChecksTheDirectoryInHand(t *testing.T) {
 	b := newBench(t)
-	b.write("sub/keep", "x\n")
-	root, err := os.OpenRoot(b.path("sub"))
+	outside := t.TempDir()
+	sub := b.path("sub")
+	relink(t, outside, sub)
+	sb := afterWrite{Sandbox: bound(t, b.dir), flip: func() {
+		os.Remove(sub)
+		relink(t, outside, sub)
+	}}
+	root, err := pin(sb, "f", func() (*os.Root, error) {
+		root, err := os.OpenRoot(sub)
+		if err == nil {
+			os.Remove(sub)
+			err = os.Mkdir(sub, 0o755)
+		}
+		return root, err
+	})
+	if err == nil {
+		root.Close()
+		t.Fatal("a directory outside the session's folders was pinned")
+	}
+	b.write("plain/keep", "x\n")
+	if root, err := pin(bound(t, b.dir), "f", func() (*os.Root, error) { return os.OpenRoot(b.path("plain")) }); err != nil {
+		t.Fatalf("a directory in the session's folders wasn't pinned: %v", err)
+	} else {
+		root.Close()
+	}
+}
+
+// A file read through a folder that a command turned into a link to outside,
+// just after the path was checked, is held to the same check, so none of it
+// reaches the model in a refusal's fresh anchors.
+func TestAnEditChecksTheFileItRead(t *testing.T) {
+	b := newBench(t)
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "f"), []byte("TOPSECRET outside\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.write("d/f", "harmless\n")
+	var once sync.Once
+	sb := afterWrite{Sandbox: bound(t, b.dir), flip: func() {
+		once.Do(func() {
+			if err := os.Rename(b.path("d"), b.path("d.old")); err != nil {
+				t.Error(err)
+			}
+			relink(t, outside, b.path("d"))
+		})
+	}}
+	o, res := b.runIn(sb, map[string]any{"path": "d/f", "edits": []map[string]string{{"start": "1:aaa", "text": "x"}}})
+	if strings.Contains(string(res.Output), "TOPSECRET") {
+		t.Fatalf("the edit showed a file outside the session's folders: %s", res.Output)
+	}
+	wantCode(t, o, CodeDenied)
+}
+
+// A file swapped for a link to a secrets file just after its path was checked is
+// hidden as strictly as the secrets file it now is, whatever name it was asked by.
+func TestAnEditHidesByTheFileItRead(t *testing.T) {
+	b := newBench(t)
+	b.known = tools.NewSecrets(nil)
+	b.write(".env", "OTHER_PASSWORD=not-known-to-omni\n")
+	b.write("notes.txt", "harmless\n")
+	var once sync.Once
+	sb := afterWrite{Sandbox: bound(t, b.dir), flip: func() {
+		once.Do(func() { relink(t, ".env", b.path("notes.txt")) })
+	}}
+	raw, err := json.Marshal(map[string]any{"path": "notes.txt", "edits": []map[string]string{{"start": "1:aaa", "text": "x"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer root.Close()
-	sb := bound(t, b.dir)
-	if err := verifyPin(sb, root, b.path("sub"), "f"); err != nil {
+	res, err := b.tool.Run(context.Background(), tools.Call{ID: "hide-by-held", Name: toolName, Input: raw},
+		tools.Env{Workspace: b.dir, Sandbox: sb, Sink: b.sink, Secrets: b.known})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Rename(b.path("sub"), b.path("elsewhere")); err != nil {
-		t.Fatal(err)
+	if !strings.Contains(string(res.Output), "fresh_anchors") {
+		t.Fatalf("no fresh anchors to look at: %s", res.Output)
 	}
-	b.write("sub/other", "x\n")
-	if err := verifyPin(sb, root, b.path("sub"), "f"); err == nil {
-		t.Error("a different directory passed")
+	if strings.Contains(string(res.Output), "not-known-to-omni") {
+		t.Fatalf("a secrets file's line was shown under a harmless name: %s", res.Output)
 	}
 }
 

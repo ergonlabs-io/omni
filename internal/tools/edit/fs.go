@@ -96,15 +96,14 @@ func resolve(sb tools.Sandbox, root, workdir, path string) (abs, rel string, f *
 // pin opens a directory for a file about to be written in it, and proves that
 // the handle is what the sandbox allows. From here on the commit works by single
 // names relative to the handle, so swapping a directory on the way to it for a
-// symlink changes nothing: no path is looked up again. name is the file in dir.
-// open opens dir; the check is made on where the path leads now, and has to be
-// the directory in hand.
-func pin(sb tools.Sandbox, dir, name string, open func() (*os.Root, error)) (*os.Root, error) {
+// symlink changes nothing: no path is looked up again. name is the file in the
+// directory open opens.
+func pin(sb tools.Sandbox, name string, open func() (*os.Root, error)) (*os.Root, error) {
 	root, err := open()
 	if err != nil {
 		return nil, err
 	}
-	err = verifyPin(sb, root, dir, name)
+	err = verifyPin(sb, root, name)
 	if err != nil {
 		root.Close()
 		return nil, err
@@ -112,31 +111,26 @@ func pin(sb tools.Sandbox, dir, name string, open func() (*os.Root, error)) (*os
 	return root, nil
 }
 
-func verifyPin(sb tools.Sandbox, root *os.Root, dir, name string) error {
-	real, err := filepath.EvalSymlinks(dir)
+// verifyPin asks the sandbox about the directory in hand, by where the system
+// says the open directory is. A check of the path it was opened by, however
+// often repeated, can be passed by a command that flips a link under it between
+// the open and each look.
+func verifyPin(sb tools.Sandbox, root *os.Root, name string) error {
+	dir, err := root.Open(".")
 	if err != nil {
 		return err
 	}
-	if err := sb.CheckWrite(filepath.Join(real, name)); err != nil {
-		return err
-	}
-	held, err := root.Stat(".")
+	defer dir.Close()
+	at, err := tools.OpenedPath(dir)
 	if err != nil {
 		return err
 	}
-	current, err := os.Stat(real)
-	if err != nil {
-		return err
-	}
-	if !os.SameFile(held, current) {
-		return fmt.Errorf("%s changed while it was being opened", dir)
-	}
-	return nil
+	return sb.CheckWrite(filepath.Join(at, name))
 }
 
 func pinParent(sb tools.Sandbox, path string) (*os.Root, error) {
 	dir := filepath.Dir(path)
-	return pin(sb, dir, filepath.Base(path), func() (*os.Root, error) { return os.OpenRoot(dir) })
+	return pin(sb, filepath.Base(path), func() (*os.Root, error) { return os.OpenRoot(dir) })
 }
 
 // snapshot is a file as read. exists is false for a path with no file. marks are
@@ -147,6 +141,7 @@ type snapshot struct {
 	hash   string
 	info   fs.FileInfo
 	marks  []downloadmark.Mark
+	at     string // where the system says the file read is
 }
 
 // downloaded says the file carried a download mark when it was read.
@@ -170,6 +165,10 @@ func readSnapshot(abs, rel string) (snapshot, *Failure) {
 	if !info.Mode().IsRegular() {
 		return snapshot{}, fail(CodeNotRegular, rel, "not a regular file")
 	}
+	at, err := tools.OpenedPath(file)
+	if err != nil {
+		return snapshot{}, fail(CodeBadPath, rel, "cannot tell where it is: %v", err)
+	}
 	if info.Size() > maxFileSize {
 		return snapshot{}, fail(CodeTooLarge, rel, "file is %d bytes; the limit is %d", info.Size(), maxFileSize)
 	}
@@ -188,7 +187,7 @@ func readSnapshot(abs, rel string) (snapshot, *Failure) {
 	if len(data) > maxFileSize {
 		return snapshot{}, fail(CodeTooLarge, rel, "file is over the %d byte limit", maxFileSize)
 	}
-	return snapshot{exists: true, data: data, hash: Hash(data), info: info, marks: marks}, nil
+	return snapshot{exists: true, data: data, hash: Hash(data), info: info, marks: marks, at: at}, nil
 }
 
 // change is one file's part of a verified edit. new is computed once, before
@@ -362,10 +361,10 @@ func pinDir(sb tools.Sandbox, dir, name string) (*os.Root, []string, error) {
 		existing = parent
 	}
 	if len(missing) == 0 {
-		root, err := pin(sb, dir, name, func() (*os.Root, error) { return os.OpenRoot(dir) })
+		root, err := pin(sb, name, func() (*os.Root, error) { return os.OpenRoot(dir) })
 		return root, nil, err
 	}
-	base, err := pin(sb, existing, filepath.Join(filepath.Join(missing...), name),
+	base, err := pin(sb, filepath.Join(filepath.Join(missing...), name),
 		func() (*os.Root, error) { return os.OpenRoot(existing) })
 	if err != nil {
 		return nil, nil, err
@@ -380,7 +379,7 @@ func pinDir(sb tools.Sandbox, dir, name string) (*os.Root, []string, error) {
 		}
 		made = append(made, filepath.Join(existing, rel))
 	}
-	root, err := pin(sb, dir, name, func() (*os.Root, error) { return base.OpenRoot(rel) })
+	root, err := pin(sb, name, func() (*os.Root, error) { return base.OpenRoot(rel) })
 	return root, made, err
 }
 
