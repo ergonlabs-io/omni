@@ -152,7 +152,7 @@
    "customer": "Sandpiper Dental",
    "group": 87,
    "test": false,
-   "text": "I cannot take a card payment from the phone app, only from the website. Two of our clients complained about it on Friday.",
+   "text": "The payment screen in the phone app freezes every time I open it, so I take cards on the website instead. Two of our clients complained about it on Friday.",
    "theme": "Mobile app"
   },
   "F-007": {
@@ -257,7 +257,7 @@
    "customer": "Sandpiper Dental",
    "group": 87,
    "test": false,
-   "text": "I cannot take a card payment from the phone app, only from the website. Two of our clients complained about it on Friday.",
+   "text": "The payment screen in the phone app freezes every time I open it, so I take cards on the website instead. Two of our clients complained about it on Friday.",
    "theme": "Mobile app"
   },
   "F-022": {
@@ -572,7 +572,7 @@
    "customer": "Greyfriars Hair and Beauty",
    "group": 70,
    "test": false,
-   "text": "I cannot take a card payment from the phone app, only from the website. Several of my staff have raised it too.",
+   "text": "The payment screen in the phone app freezes every time I open it, so I take cards on the website instead. Several of my staff have raised it too.",
    "theme": "Mobile app"
   },
   "F-067": {

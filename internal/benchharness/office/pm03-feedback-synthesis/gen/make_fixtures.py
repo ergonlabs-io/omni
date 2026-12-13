@@ -61,7 +61,7 @@ THEMES = {
         "The app logs me out every time I switch to another app.",
         "Scrolling the week view on my phone is so jerky that I gave up.",
         "The app on my tablet freezes when I rotate the screen.",
-        "I cannot take a card payment from the phone app, only from the website.",
+        "The payment screen in the phone app freezes every time I open it, so I take cards on the website instead.",
         "Notifications from the phone app arrive without any sound.",
         "The latest app update made the buttons too small to tap.",
         "Searching for a client in the phone app returns nothing unless I type the full name.",
