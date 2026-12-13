@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -790,6 +792,40 @@ func TestAStagedTwinGoesWithItsTombstone(t *testing.T) {
 	}
 }
 
+// A message file that can't be removed keeps its tombstone: without it, what is
+// left would be read, or committed by the next replay.
+func TestATombstoneStaysWhileAMessageFileCantBeRemoved(t *testing.T) {
+	for name, prefix := range map[string]string{"staged": stagedPrefix, "committed": keptPrefix} {
+		t.Run(name, func(t *testing.T) {
+			link, _, peer, _, key := replayed(t)
+			in := link.Inbox()
+			// A directory with something in it can't be removed as a file is.
+			stuck := filepath.Join(in.dir.Path(), prefix+key)
+			if err := os.MkdirAll(filepath.Join(stuck, "in-the-way"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := in.Remove(keep(t, in, delivered(peer, "test.note", 10))); err != nil {
+				t.Fatal(err)
+			}
+			if !in.exists(gonePrefix + key) {
+				t.Error("the tombstone went and left its message file")
+			}
+		})
+	}
+}
+
+func TestACommittedTwinGoesWithItsTombstone(t *testing.T) {
+	link, _, peer, _, key := replayed(t)
+	in := link.Inbox()
+	if err := in.dir.CreateFile(keptPrefix+key, []byte(`{"type":"test.note","body":"b25jZQ=="}`)); err != nil {
+		t.Fatal(err)
+	}
+	evict(t, link, peer, key)
+	if in.exists(keptPrefix + key) {
+		t.Error("the committed file outlived its tombstone, and would be read")
+	}
+}
+
 func TestNothingIsStagedForWhatTheReplayStateWillRefuse(t *testing.T) {
 	lower(t, &maxPeerMessages, 1)
 	in, err := openPeerInbox(t.TempDir(), time.Now)
@@ -816,6 +852,87 @@ type failingState struct {
 }
 
 func (s failingState) Accept(peerproto.Pair, peerproto.Arrival, time.Time) error { return s.fail() }
+
+// watchingState looks, at each arrival the replay state refuses, for what was
+// staged for it.
+type watchingState struct {
+	peerproto.ReplayState
+	in      *PeerInbox
+	refused func(err error, staged bool)
+}
+
+func (s watchingState) Accept(p peerproto.Pair, a peerproto.Arrival, now time.Time) error {
+	staged := s.in.exists(stagedPrefix + hex.EncodeToString(p.From[:16]) + "-" + hex.EncodeToString(a.MsgID[:]))
+	err := s.ReplayState.Accept(p, a, now)
+	if err != nil {
+		s.refused(err, staged)
+	}
+	return err
+}
+
+// twinCounter numbers from one under another counter's epoch, as a copy of a
+// running sender would.
+type twinCounter struct {
+	epoch peerproto.Epoch
+	next  uint64
+}
+
+func (c *twinCounter) Epoch() peerproto.Epoch { return c.epoch }
+
+func (c *twinCounter) Next(peerproto.Pair) (uint64, error) {
+	c.next++
+	return c.next, nil
+}
+
+// Staged before the record and unstaged after the refusal would look the same from
+// outside, until a crash between the two left it to be committed by the next replay.
+func TestARefusedArrivalIsNeverStaged(t *testing.T) {
+	lower(t, &maxPeerGone, 1)
+	me, peer := newTestDevice(t, "me-mac"), newTestDevice(t, "peer-mac")
+	me.pin(t, peer)
+	link := startLink(t, me, []string{deadRelay(t)}, nil)
+	in := link.Inbox()
+	var got []error
+	link.recv.State = watchingState{link.recv.State, in, func(err error, staged bool) {
+		got = append(got, err)
+		if staged {
+			t.Errorf("staged when refused: %v", err)
+		}
+	}}
+	counter := peerproto.NewMemoryCounter()
+	sender := func(c peerproto.Counter) *peerproto.Sender {
+		s, err := peerproto.NewSender(peer.key, peer.device, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	seal := func(s *peerproto.Sender, m peerproto.Message) peerproto.Sealed {
+		m.Type = "test.note"
+		sealed, err := s.Seal(me.recipient(), m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sealed
+	}
+	s := sender(counter)
+	first := seal(s, peerproto.Message{Body: []byte("once")})
+	receive(t, link, first.Envelope, true)
+	key := inboxKey(peer.key.Public(), hex.EncodeToString(first.MsgID[:]))
+	if err := in.Remove(key); err != nil {
+		t.Fatal(err)
+	}
+	// With its tombstone gone, only the replay state knows the message.
+	evict(t, link, peer, key)
+	receive(t, link, first.Envelope, true)
+	receive(t, link, seal(s, peerproto.Message{Body: []byte("once"), MsgID: first.MsgID}).Envelope, true)
+	clone := sender(&twinCounter{epoch: counter.Epoch()})
+	receive(t, link, seal(clone, peerproto.Message{Body: []byte("twin")}).Envelope, true)
+	want := []error{peerproto.ErrReplay, peerproto.ErrDuplicate, peerproto.ErrClonedIdentity}
+	if !slices.EqualFunc(got, want, errors.Is) {
+		t.Errorf("refused %v, want %v", got, want)
+	}
+}
 
 func TestAStagedMessageThatCantBeDroppedIsNotAcknowledged(t *testing.T) {
 	me, peer := newTestDevice(t, "me-mac"), newTestDevice(t, "peer-mac")
