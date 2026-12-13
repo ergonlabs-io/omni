@@ -31,11 +31,27 @@ type personCheck struct {
 	why string
 }
 
-// needsPerson marks a method only a person's client may call.
-func needsPerson(m method) method {
-	m.person = true
+// Config is the same. Where prompts go, which keys and sign-ins are handed over, which
+// clients may connect and what a project's sessions may reach are the person's setup,
+// and each is a standing say over every session to come. A session that could change
+// them would widen its own reach, or send every later prompt somewhere else, with
+// nobody asked. So the methods that change them need a person too, by the same test.
+
+// needsPerson marks a method only a person's client may call, for why: what it
+// touches, in words that end "...are theirs".
+func needsPerson(why string, m method) method {
+	m.person, m.personWhy = true, why
 	return m
 }
+
+// The reasons a method is a person's, as the refusal says them.
+const (
+	personsBrowser = "the browser pane and what a browser showed are theirs"
+	personsSetup   = "this machine's setup is theirs"
+	personsProject = "what a project's sessions may reach is theirs to say"
+	personsSignIns = "their keys and sign-ins are theirs"
+	personsSharing = "who may connect, and what they see, is theirs to say"
+)
 
 // notAPerson says why this connection doesn't count as a person, or "" if it does.
 func (c *conn) notAPerson(ctx context.Context) string {
@@ -64,9 +80,9 @@ func (s *Server) notAPerson(ctx context.Context, who connPeer) string {
 }
 
 // person refuses a method from a client that isn't a person's.
-func (c *conn) person(ctx context.Context, method string) error {
+func (c *conn) person(ctx context.Context, m method) error {
 	if why := c.notAPerson(ctx); why != "" {
-		return fail(rpcServerError, CodeNotPermitted, "Only a person's own client can use %s, as the browser pane and what a browser showed are theirs: %s.", method, why)
+		return fail(rpcServerError, CodeNotPermitted, "Only a person's own client can use %s, as %s: %s.", m.name, m.personWhy, why)
 	}
 	return nil
 }

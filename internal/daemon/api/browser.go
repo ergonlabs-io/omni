@@ -256,22 +256,22 @@ func init() {
 
 func browserMethods() []method {
 	return []method{
-		needsPerson(streams(def("browser.watch", grantBrowser, (*call).browserWatch))),
+		needsPerson(personsBrowser, streams(def("browser.watch", grantBrowser, (*call).browserWatch))),
 		def("browser.unwatch", grantBrowser, (*call).browserUnwatch),
-		needsPerson(def("browser.open", grantBrowser, (*call).browserOpen)),
-		needsPerson(def("browser.navigate", grantBrowser, (*call).browserNavigate)),
-		needsPerson(def("browser.back", grantBrowser, (*call).browserBack)),
-		needsPerson(def("browser.forward", grantBrowser, (*call).browserForward)),
-		needsPerson(def("browser.reload", grantBrowser, (*call).browserReload)),
-		needsPerson(def("browser.selectTab", grantBrowser, (*call).browserSelectTab)),
-		needsPerson(def("browser.closeTab", grantBrowser, (*call).browserCloseTab)),
-		needsPerson(def("browser.takeover", grantBrowser, (*call).browserTakeover)),
-		needsPerson(def("browser.handBack", grantBrowser, (*call).browserHandBack)),
-		needsPerson(def("browser.input", grantBrowser, (*call).browserInput)),
-		needsPerson(def("browser.popOut", grantBrowser, (*call).browserPopOut)),
-		needsPerson(def("browser.resize", grantBrowser, (*call).browserResize)),
-		needsPerson(def("browser.signIns", grantBrowser, (*call).browserSignIns)),
-		needsPerson(def("browser.signOut", grantBrowser, (*call).browserSignOut)),
+		needsPerson(personsBrowser, def("browser.open", grantBrowser, (*call).browserOpen)),
+		needsPerson(personsBrowser, def("browser.navigate", grantBrowser, (*call).browserNavigate)),
+		needsPerson(personsBrowser, def("browser.back", grantBrowser, (*call).browserBack)),
+		needsPerson(personsBrowser, def("browser.forward", grantBrowser, (*call).browserForward)),
+		needsPerson(personsBrowser, def("browser.reload", grantBrowser, (*call).browserReload)),
+		needsPerson(personsBrowser, def("browser.selectTab", grantBrowser, (*call).browserSelectTab)),
+		needsPerson(personsBrowser, def("browser.closeTab", grantBrowser, (*call).browserCloseTab)),
+		needsPerson(personsBrowser, def("browser.takeover", grantBrowser, (*call).browserTakeover)),
+		needsPerson(personsBrowser, def("browser.handBack", grantBrowser, (*call).browserHandBack)),
+		needsPerson(personsBrowser, def("browser.input", grantBrowser, (*call).browserInput)),
+		needsPerson(personsBrowser, def("browser.popOut", grantBrowser, (*call).browserPopOut)),
+		needsPerson(personsBrowser, def("browser.resize", grantBrowser, (*call).browserResize)),
+		needsPerson(personsBrowser, def("browser.signIns", grantBrowser, (*call).browserSignIns)),
+		needsPerson(personsBrowser, def("browser.signOut", grantBrowser, (*call).browserSignOut)),
 	}
 }
 

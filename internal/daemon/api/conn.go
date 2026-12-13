@@ -279,7 +279,7 @@ func (c *conn) dispatch(call *call, req request) (any, error) {
 		return nil, notServed(f.missing)
 	}
 	if m.person {
-		if err := c.person(call.ctx, req.Method); err != nil {
+		if err := c.person(call.ctx, m); err != nil {
 			return nil, err
 		}
 	}

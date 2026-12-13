@@ -109,8 +109,9 @@ type method struct {
 	// reply is out (call.after). Sent as a notification, it would get neither, so
 	// dispatch refuses it.
 	stream bool
-	// person says only a person's client may call it (person.go).
-	person bool
+	// person says only a person's client may call it, and personWhy why (person.go).
+	person    bool
+	personWhy string
 	// scope is what a named client or a paired device needs for a call to get
 	// through; the owner's grants alone decide for the owner (sharing.go).
 	scope scope
@@ -180,41 +181,41 @@ var methodTable = func() map[string]method {
 		version(),
 		def("daemon.status", grantObserve, (*call).daemonStatus),
 		def("daemon.settings", grantConfigure, (*call).daemonSettings),
-		def("daemon.setModel", grantConfigure, (*call).daemonSetModel),
+		needsPerson(personsSetup, def("daemon.setModel", grantConfigure, (*call).daemonSetModel)),
 		def("agent.status", grantConfigure, (*call).agentStatus),
-		def("agent.link", grantConfigure, (*call).agentLink),
+		needsPerson(personsSetup, def("agent.link", grantConfigure, (*call).agentLink)),
 		def("agent.command", grantConfigure, (*call).agentCommand),
 		def("model.list", grantObserve, (*call).modelList),
 		def("model.refresh", grantConfigure, (*call).modelRefresh),
 		def("gateway.list", grantGateway, (*call).gatewayList),
-		def("gateway.save", grantGateway, (*call).gatewaySave),
-		def("gateway.setKey", grantGateway, (*call).gatewaySetKey),
-		def("gateway.setCerts", grantGateway, (*call).gatewaySetCerts),
+		needsPerson(personsSetup, def("gateway.save", grantGateway, (*call).gatewaySave)),
+		needsPerson(personsSignIns, def("gateway.setKey", grantGateway, (*call).gatewaySetKey)),
+		needsPerson(personsSetup, def("gateway.setCerts", grantGateway, (*call).gatewaySetCerts)),
 		def("gateway.test", grantGateway, (*call).gatewayTest),
 		def("gateway.refresh", grantGateway, (*call).gatewayRefresh),
 		def("gateway.remove", grantGateway, (*call).gatewayRemove),
-		def("gateway.select", grantGateway, (*call).gatewaySelect),
+		needsPerson(personsSetup, def("gateway.select", grantGateway, (*call).gatewaySelect)),
 		// A provider key, and the spend cap shown with the first one, are handed over
 		// as a gateway's key is, so they take its grant.
 		def("key.list", grantConfigure, (*call).keyList),
-		def("key.add", grantGateway, (*call).keyAdd),
-		def("key.scope", grantGateway, (*call).keyScope),
+		needsPerson(personsSignIns, def("key.add", grantGateway, (*call).keyAdd)),
+		needsPerson(personsSignIns, def("key.scope", grantGateway, (*call).keyScope)),
 		def("key.remove", grantGateway, (*call).keyRemove),
-		def("budget.setDayCap", grantGateway, (*call).budgetSetDayCap),
+		needsPerson(personsSetup, def("budget.setDayCap", grantGateway, (*call).budgetSetDayCap)),
 		// Vouching speaks for this device to another, so it's the local owner's.
-		def("peer.vouch", grantConfigure, (*call).peerVouch),
+		needsPerson(personsSharing, def("peer.vouch", grantConfigure, (*call).peerVouch)),
 		// A link grants a paired device what it may do in a project, so it is the
 		// local owner's to make or end.
 		def("peer.links", grantConfigure, (*call).peerLinks),
-		def("peer.linkOffer", grantConfigure, (*call).peerLinkOffer),
-		def("peer.linkAccept", grantConfigure, (*call).peerLinkAccept),
+		needsPerson(personsSharing, def("peer.linkOffer", grantConfigure, (*call).peerLinkOffer)),
+		needsPerson(personsSharing, def("peer.linkAccept", grantConfigure, (*call).peerLinkAccept)),
 		def("peer.linkRevoke", grantConfigure, (*call).peerLinkRevoke),
 		listing(streams(def("daemon.watch", grantObserve, (*call).daemonWatch))),
 		listing(def("daemon.unwatch", grantObserve, (*call).daemonUnwatch)),
 
-		sharingChange(def("client.register", grantConfigure, (*call).clientRegister)),
+		needsPerson(personsSharing, sharingChange(def("client.register", grantConfigure, (*call).clientRegister))),
 		sharingChange(def("client.revoke", grantConfigure, (*call).clientRevoke)),
-		sharingChange(def("session.sharing", grantConfigure, (*call).sessionSharing)),
+		needsPerson(personsSharing, sharingChange(def("session.sharing", grantConfigure, (*call).sessionSharing))),
 		listing(def("session.list", grantObserve, (*call).sessionList)),
 		listing(def("session.search", grantObserve, (*call).sessionSearch)),
 		shared(def("session.get", grantObserve, (*call).sessionGet)),
@@ -223,7 +224,7 @@ var methodTable = func() map[string]method {
 		scopeChecked(shared(def("session.fork", grantManage, (*call).sessionFork)), (*conn).forkMay),
 		shared(streams(def("session.subscribe", grantObserve, (*call).sessionSubscribe))),
 		shared(def("session.read", grantObserve, (*call).sessionRead)),
-		needsPerson(def("session.readCapture", grantCapture, (*call).sessionReadCapture)),
+		needsPerson(personsBrowser, def("session.readCapture", grantCapture, (*call).sessionReadCapture)),
 		listing(def("session.unsubscribe", grantObserve, (*call).sessionUnsubscribe)),
 		shared(def("session.submit", grantPrompt, (*call).sessionSubmit)),
 		sharedToControl(def("session.interrupt", grantPrompt, (*call).sessionInterrupt)),
@@ -254,16 +255,16 @@ var methodTable = func() map[string]method {
 		def("project.list", grantObserve, (*call).projectList),
 		def("project.get", grantObserve, (*call).projectGet),
 		def("project.resolve", grantObserve, (*call).projectResolve),
-		def("project.create", grantManage, (*call).projectCreate),
-		def("project.update", grantManage, (*call).projectUpdate),
+		needsPerson(personsProject, def("project.create", grantManage, (*call).projectCreate)),
+		needsPerson(personsProject, def("project.update", grantManage, (*call).projectUpdate)),
 		def("project.remove", grantManage, (*call).projectRemove),
 		def("project.clearBrowser", grantManage, (*call).projectClearBrowser),
 		// Settings can loosen what every session in a project may do, so changing them
 		// takes the grant that changes the daemon's own.
 		def("project.config.get", grantObserve, (*call).projectConfigGet),
-		sharingChange(def("project.config.set", grantConfigure, (*call).projectConfigSet)),
-		sharingChange(def("project.config.unset", grantConfigure, (*call).projectConfigUnset)),
-		sharingChange(def("project.config.replace", grantConfigure, (*call).projectConfigReplace)),
+		needsPerson(personsProject, sharingChange(def("project.config.set", grantConfigure, (*call).projectConfigSet))),
+		needsPerson(personsProject, sharingChange(def("project.config.unset", grantConfigure, (*call).projectConfigUnset))),
+		needsPerson(personsProject, sharingChange(def("project.config.replace", grantConfigure, (*call).projectConfigReplace))),
 		def("project.config.history", grantObserve, (*call).projectConfigHistory),
 
 		anySession(shared(def("approval.list", grantApproval, (*call).approvalList))),
@@ -301,14 +302,14 @@ var methodTable = func() map[string]method {
 		def("task.readOutput", grantTask, (*call).taskReadOutput),
 
 		def("mcpAuth.list", grantMCPAuth, (*call).mcpAuthList),
-		def("mcpAuth.begin", grantMCPAuth, (*call).mcpAuthBegin),
-		def("mcpAuth.open", grantMCPAuth, (*call).mcpAuthOpen),
+		needsPerson(personsSignIns, def("mcpAuth.begin", grantMCPAuth, (*call).mcpAuthBegin)),
+		needsPerson(personsSignIns, def("mcpAuth.open", grantMCPAuth, (*call).mcpAuthOpen)),
 		def("mcpAuth.status", grantMCPAuth, (*call).mcpAuthStatus),
 		def("mcpAuth.cancel", grantMCPAuth, (*call).mcpAuthCancel),
-		def("mcpAuth.setToken", grantMCPAuth, (*call).mcpAuthSetToken),
+		needsPerson(personsSignIns, def("mcpAuth.setToken", grantMCPAuth, (*call).mcpAuthSetToken)),
 		def("mcpAuth.signOut", grantMCPAuth, (*call).mcpAuthSignOut),
 		def("mcpAuth.findCommand", grantMCPAuth, (*call).mcpAuthFindCommand),
-		def("mcpAuth.setEnv", grantMCPAuth, (*call).mcpAuthSetEnv),
+		needsPerson(personsSignIns, def("mcpAuth.setEnv", grantMCPAuth, (*call).mcpAuthSetEnv)),
 		def("mcpAuth.unsetEnv", grantMCPAuth, (*call).mcpAuthUnsetEnv),
 	}
 	all = append(all, browserMethods()...)

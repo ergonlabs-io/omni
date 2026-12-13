@@ -686,6 +686,14 @@ anywhere else the daemon refuses, and says why. The token lasts ten minutes, wor
 only from the terminal it was given to, ends when the daemon restarts, and is kept
 only in the memory of the client that asked for it.
 
+Changing omni's setup is yours in the same way, without a token: where prompts go
+(`omni gateway`, `omni setup`), keys and sign-ins (`omni key`, `omni mcp`), paired
+devices and named clients, and a project's folders and settings. The daemon takes
+these only from a program it can't trace to a session, such as your own terminal or
+the omni app, and refuses one a session or the daemon started or one on a terminal a
+session is using. Taking something away, such as removing a key or a gateway, needs
+nothing.
+
 On a Mac you can also say yes in the omni app. The app doesn't give the yes itself: it
 asks the daemon, and the daemon asks you, in a system dialog of its own. The dialog
 shows what the daemon has, as `omni approve` shows it, not what the app says. First

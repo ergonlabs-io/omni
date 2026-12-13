@@ -2,9 +2,11 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -199,6 +201,88 @@ func TestAnAgentThatLeavesItsTreeAndTerminalStillReachesThePane(t *testing.T) {
 		c := pc.clientAs(pc.procs, p.PID, "escaped")
 		if st := rpc[BrowserState](t, c, "browser.takeover", BrowserRef{SessionID: pc.id}); st.Takeover != TakeoverYou {
 			t.Fatalf("pid %d: if this changed, the permissions docs need to say so: %+v", p.PID, st)
+		}
+	}
+}
+
+// Changing this machine's setup, its keys and sign-ins, who may connect, or what a
+// project's sessions may reach, is a person's, as a session that could would widen
+// its own reach or send every later prompt elsewhere. Every method of those kinds
+// either needs a person or is named here as one that only reads or takes away, so a
+// new one can't come in without someone deciding which it is.
+var readsOrTakesAway = []string{
+	"daemon.settings", "agent.status", "agent.command", "model.refresh", "key.list",
+	"gateway.list", "gateway.test", "gateway.refresh", "gateway.remove", "key.remove",
+	"peer.links", "peer.linkRevoke", "client.revoke", "subscription.list", "channel.list",
+	"project.remove", "project.clearBrowser",
+	"mcpAuth.list", "mcpAuth.status", "mcpAuth.cancel", "mcpAuth.signOut", "mcpAuth.findCommand", "mcpAuth.unsetEnv",
+}
+
+// setsUp says a method is of the kinds above.
+func setsUp(m method) bool {
+	switch m.grant {
+	case grantConfigure, grantGateway, grantMCPAuth:
+		return true
+	}
+	return strings.HasPrefix(m.name, "project.") && m.grant != grantObserve
+}
+
+func TestEveryMethodThatChangesSetupNeedsAPerson(t *testing.T) {
+	for _, name := range readsOrTakesAway {
+		if m, ok := methodTable[name]; !ok || !setsUp(m) || m.person {
+			t.Errorf("%s is listed as reading or taking away, and isn't a method of setup that anyone may call", name)
+		}
+	}
+	n := 0
+	for name, m := range methodTable {
+		if !setsUp(m) || slices.Contains(readsOrTakesAway, name) {
+			continue
+		}
+		n++
+		if !m.person {
+			t.Errorf("%s changes setup and anything that opens the socket can call it", name)
+		}
+		if !strings.HasSuffix(m.personWhy, "theirs") && !strings.HasSuffix(m.personWhy, "theirs to say") {
+			t.Errorf("%s's refusal says %q", name, m.personWhy)
+		}
+	}
+	for _, name := range []string{"project.config.set", "project.config.unset", "project.config.replace", "project.create", "project.update",
+		"gateway.save", "gateway.select", "gateway.setKey", "gateway.setCerts", "key.add", "key.scope", "client.register", "daemon.setModel"} {
+		if m := methodTable[name]; !m.person {
+			t.Errorf("%s needs no person", name)
+		}
+	}
+	if n < 20 {
+		t.Fatalf("only %d methods of setup were found", n)
+	}
+}
+
+// The check is the one dispatch makes: a session's process is refused before the call
+// is read, saying why, and the person's own clients get through to the call.
+func TestASessionsProcessCantChangeSetup(t *testing.T) {
+	pc := newPaneCase(t)
+	agent := pc.clientAs(pc.procs, agentsTool, "sh")
+	left := pc.clientAs(pc.procs, leftTree, "sh")
+	desktop := pc.clientAs(pc.procs, desktopApp, "desktop")
+	cli := pc.clientAs(pc.procs, theirClient, "cli")
+	for name, m := range methodTable {
+		// What this daemon doesn't serve is refused for that, before anyone is asked.
+		if f := featureOf(name); !m.person || m.personWhy == personsBrowser || (f != nil && !f.served(pc.srv.cfg)) {
+			continue
+		}
+		for _, c := range []*Client{agent, left} {
+			e := refused(t, c, name, struct{}{}, CodeNotPermitted)
+			if !strings.Contains(e.Message, "Only a person's own client can use "+name+", as "+m.personWhy) {
+				t.Errorf("%s: %s", name, e.Message)
+			}
+		}
+		for _, c := range []*Client{desktop, cli} {
+			ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+			err := c.Call(ctx, name, struct{}{}, nil)
+			cancel()
+			if err != nil && strings.Contains(err.Error(), "Only a person's own client") {
+				t.Errorf("%s: a person was refused: %v", name, err)
+			}
 		}
 	}
 }
