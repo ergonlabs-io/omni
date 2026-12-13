@@ -109,7 +109,8 @@ func parse(name string) (port, pid int, at place, ok bool) {
 
 // stale reports whether a note made at at, by pid, is one whose process is gone,
 // as seen from self. A boot's id is new and random each boot, so a note from this
-// boot and pid namespace goes if pid has no process. One from an earlier boot goes
+// boot and pid namespace goes if pid has no process; a namespace that couldn't be
+// read is no namespace to look in. One from an earlier boot goes
 // whatever its pid, but only if both know the machine is this one: without that,
 // two machines sharing the home would take each other's notes for their own.
 func stale(at, self place, pid int) bool {
@@ -117,7 +118,7 @@ func stale(at, self place, pid int) bool {
 		return false
 	}
 	if at.boot == self.boot {
-		return at.ns == self.ns && !alive(pid)
+		return at.ns != "-" && at.ns == self.ns && !alive(pid)
 	}
 	return at.machine != "-" && at.machine == self.machine
 }

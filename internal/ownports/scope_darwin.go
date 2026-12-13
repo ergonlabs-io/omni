@@ -9,7 +9,8 @@ import (
 
 // machineAndBoot are this Mac's hardware UUID, from gethostuuid, and this boot's
 // session UUID, which is new each boot whatever the clock does. macOS has no pid
-// namespaces. Either is "" if it can't be read.
+// namespaces, so every process is in the one named here. Either id is "" if it
+// can't be read.
 func machineAndBoot() (machine, boot, ns string) {
 	var id [16]byte
 	var wait unix.Timespec
@@ -17,5 +18,5 @@ func machineAndBoot() (machine, boot, ns string) {
 		machine = fmt.Sprintf("%x", id)
 	}
 	boot, _ = unix.Sysctl("kern.bootsessionuuid")
-	return machine, boot, ""
+	return machine, boot, "darwin"
 }

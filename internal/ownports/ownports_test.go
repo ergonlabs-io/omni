@@ -104,6 +104,9 @@ func TestANoteFromElsewhereIsKept(t *testing.T) {
 // A process of another user's answers EPERM, and is running all the same: pid 1 is
 // root's on macOS, and the container's init in the Linux tests.
 func TestAliveCountsAnotherUsersProcess(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may signal pid 1, so there is no EPERM to see")
+	}
 	if !alive(1) {
 		t.Error("pid 1 isn't alive")
 	}
@@ -173,9 +176,10 @@ func TestWhichNotesAreStale(t *testing.T) {
 // Where this process's boot can't be read, no note of another boot is taken for one
 // of an earlier boot of this machine.
 func TestNoBootNoEarlierBoot(t *testing.T) {
-	self := here()
-	t.Cleanup(func() { here = func() place { return self } })
-	here = func() place { return place{self.machine, "-", self.ns} }
+	real := here()
+	t.Cleanup(func() { here = func() place { return real } })
+	self := place{"aaaaaaaaaaaaaaaa", "-", "cccccccccccccccc"}
+	here = func() place { return self }
 	home := t.TempDir()
 	note(t, home, 8888, os.Getpid(), place{self.machine, "0123456789abcdef", self.ns}, time.Now())
 	if got, _ := Ports(home); !slices.Equal(got, []int{8888}) {
@@ -205,5 +209,39 @@ func TestThisMachineAndBootAreKnown(t *testing.T) {
 	}
 	if runtime.GOOS == "darwin" && self.machine == "-" {
 		t.Errorf("this Mac's id can't be read: %+v", self)
+	}
+}
+
+// A name with a part missing, or of another shape, is no note, and is passed over
+// and left alone.
+func TestANameThatIsNoNoteIsPassedOver(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(Dir(home), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"5555.2147483646..b.c", "5555.2147483646.a.b.", "5555.2147483646.a.b", "5555.2147483646.a.b.c.d", "0.1.a.b.c", "x.1.a.b.c"} {
+		if err := os.WriteFile(filepath.Join(Dir(home), name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := Ports(home); err != nil || len(got) != 0 {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	if entries, _ := os.ReadDir(Dir(home)); len(entries) != 6 {
+		t.Errorf("%d of 6 left", len(entries))
+	}
+}
+
+// Nor is a note of this boot taken for stale where neither it nor this process
+// could read its pid namespace: the two may be in different ones.
+func TestNoNamespaceNoStaleNote(t *testing.T) {
+	real := here()
+	t.Cleanup(func() { here = func() place { return real } })
+	self := place{"aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb", "-"}
+	here = func() place { return self }
+	home := t.TempDir()
+	note(t, home, 6543, 2147483646, self, time.Now())
+	if got, _ := Ports(home); !slices.Equal(got, []int{6543}) {
+		t.Fatalf("got %v", got)
 	}
 }
