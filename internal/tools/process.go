@@ -28,13 +28,21 @@ const (
 	// drainWait bounds waiting for output once the process group is gone. A
 	// daemon that left the group can hold the pipe open forever.
 	drainWait = time.Second
-	// markQuiet sweeps in a row, over markQuietSpan at least, have to find nothing
-	// carrying a command's mark before it is taken as all gone.
-	markQuiet     = 3
-	markQuietSpan = 20 * time.Millisecond
+	// markQuiet sweeps in a row have to find nothing carrying a command's mark, and
+	// be whole, before it is taken as all gone. With markGap between them that is
+	// a stretch of time as well as a count.
+	markQuiet = 3
+	markGap   = 10 * time.Millisecond
 	// drainLimit bounds how much is read once the group is gone: more than a pipe
 	// holds, so more than that is being written by something still running.
 	drainLimit = 4 << 20
+)
+
+// sweepMarks is sweepMarked, and markGiveUp how long endMarked keeps at it. Tests
+// replace them.
+var (
+	sweepMarks = sweepMarked
+	markGiveUp = killWait
 )
 
 // drainStuck bounds one write of output once the group is gone: a service's output
@@ -294,7 +302,7 @@ func (p *process) reap() {
 	if found && !p.stopped.Load() {
 		p.stragglers = true
 	}
-	p.leftRunning = !gone
+	p.leftRunning = !gone // never so when nothing was found: see endMarked
 
 	p.drain()
 	p.stream.Close()
@@ -386,35 +394,47 @@ func (p *process) identify() (event.ProcessRef, error) {
 }
 
 // endMarked ends every process carrying mark, as each is found: see sweepMarked. It
-// takes them all as gone only after markQuiet sweeps in a row, over markQuietSpan at
-// least, find none and are whole, since one that forks and exits as fast as it can
-// may slip one sweep. It says whether there was anything, and whether all of it has
-// gone; it stops trying after killWait. What carries the mark left the command's
-// group on purpose, so it gets no SIGTERM to finish with: what the command was
-// allowed ends with the command.
+// takes them all as gone only after markQuiet sweeps in a row find none and are
+// whole, since one that forks and exits as fast as it can may slip one sweep. It
+// says whether there was anything, and whether all of it has gone; it stops trying
+// after markGiveUp. What carries the mark left the command's group on purpose, so it
+// gets no SIGTERM to finish with: what the command was allowed ends with the command.
+//
+// When nothing carrying the mark was ever found it says all has gone, even if no
+// sweep was whole by then: a sweep that isn't whole only might have missed one, and
+// with nothing seen there is nothing to tell anyone is running.
 func endMarked(mark string) (found, gone bool) {
 	if mark == "" {
 		return false, true
 	}
-	deadline := time.Now().Add(killWait)
-	quiet, quietFrom := 0, time.Time{}
+	deadline := time.Now().Add(markGiveUp)
+	quiet := 0
 	for {
-		seen, whole := sweepMarked(mark)
+		seen, whole := sweepMarks(mark)
 		found = found || seen > 0
 		if seen == 0 && whole {
-			if quiet == 0 {
-				quietFrom = time.Now()
-			}
-			if quiet++; quiet >= markQuiet && time.Since(quietFrom) >= markQuietSpan {
+			if quiet++; quiet >= markQuiet {
 				return found, true
 			}
 		} else {
 			quiet = 0
 		}
 		if time.Now().After(deadline) {
-			return found, false
+			return found, !found
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(markGap)
+	}
+}
+
+// endOnSight ends a process the moment a sweep finds it: SIGSTOP, so it can fork no
+// more, then SIGKILL. still says, just before each, that it is the same process
+// carrying the mark: its number may have gone to something else since.
+func endOnSight(still func() bool, signal func(syscall.Signal)) {
+	for _, sig := range []syscall.Signal{syscall.SIGSTOP, syscall.SIGKILL} {
+		if !still() {
+			return
+		}
+		signal(sig)
 	}
 }
 

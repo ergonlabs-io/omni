@@ -1,8 +1,11 @@
 package tools
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -119,30 +122,102 @@ func TestCandidatesAreTheUsersOwnLiveOnesNewestFirst(t *testing.T) {
 // sweep never looks at: the group is only how the test sees it, and cleans up.
 func TestAForkHopperCarryingTheMarkEnds(t *testing.T) {
 	const mark = "io.ergonlabs.omni.command.test-hopper"
+	pgid := startHopper(t, mark)
+	eventually(t, "the hopper to carry the mark", func() bool { return groupAlive(pgid) && len(markedBy(mark)) > 0 })
+	found, gone := endMarked(mark)
+	if !found || !gone {
+		t.Errorf("found %v, gone %v", found, gone)
+	}
+	if gone && groupAlive(pgid) {
+		t.Fatal("still hopping once the sweep said it had gone")
+	}
+}
+
+// A scan that says it is whole and found nothing carrying the mark is almost always
+// right, however fast what carries it hops, and never markQuiet times in a row,
+// which is what endMarked waits for. This one only looks: nothing is signalled, so
+// the hopper runs throughout.
+func TestWholeScansMissNoHopperMarkQuietTimesInARow(t *testing.T) {
+	const mark = "io.ergonlabs.omni.command.test-hopper-scan"
+	const scans = 500
+	pgid := startHopper(t, mark)
+	eventually(t, "the hopper to carry the mark", func() bool { return len(markedBy(mark)) > 0 })
+	var missed, inARow, most, whole int
+	for range scans {
+		seen, ok := scanMarked(mark, func(int, string) {})
+		if ok {
+			whole++
+		}
+		if ok && seen == 0 {
+			missed++
+			inARow++
+			most = max(most, inARow)
+		} else {
+			inARow = 0
+		}
+	}
+	if !groupAlive(pgid) {
+		t.Fatal("the hopper stopped, so this proves nothing")
+	}
+	t.Logf("%d of %d scans whole, %d of them missing the hopper, at most %d in a row", whole, scans, missed, most)
+	if most >= markQuiet || missed > scans/100 || whole < scans/10 {
+		t.Errorf("%d of %d scans whole, %d of them missing the hopper, %d in a row", whole, scans, missed, most)
+	}
+}
+
+// startHopper starts a hopper carrying mark in a group of its own, and returns the
+// group, which the test cleans up after.
+func startHopper(t *testing.T, mark string) int {
+	t.Helper()
 	profile := `(version 1)(deny default)(allow process-exec process-fork file-read* file-map-executable sysctl-read)(allow mach-lookup (global-name (param "MARK")))`
-	cmd := exec.Command("/usr/bin/sandbox-exec", "-p", profile, "-DMARK="+mark, "/usr/bin/perl", "-e", `while (1) { exit if fork }`)
+	cmd := exec.Command("/usr/bin/sandbox-exec", append([]string{"-p", profile, "-DMARK=" + mark}, hopper(t)...)...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	pgid := cmd.Process.Pid
+	// The first of them exits as soon as it has forked: the rest are its children,
+	// which are launchd's to reap.
+	_ = cmd.Wait()
+	// A signal to the group misses whatever forks while it is delivered, so it can
+	// take thousands to empty it.
 	t.Cleanup(func() {
-		_ = signalGroup(pgid, syscall.SIGKILL)
-		_ = cmd.Wait()
+		deadline := time.Now().Add(30 * time.Second)
+		for syscall.Kill(-pgid, syscall.SIGKILL) != syscall.ESRCH {
+			if time.Now().After(deadline) {
+				t.Errorf("the hopper in process group %d is still running: kill that group", pgid)
+				return
+			}
+		}
 	})
-	// sleep: the sandbox is applied and the hopping under way well before the sweep
-	time.Sleep(300 * time.Millisecond)
-	if !groupAlive(pgid) {
-		t.Fatal("the hopper isn't running")
+	return pgid
+}
+
+// hopper is a command that forks and exits as fast as it can, forever. In C where
+// there is a compiler, since that is how fast an attacker's would be.
+//
+// It races omni's sweep, which a race build makes many times slower than omni's
+// own, so the tests that use it skip there.
+func hopper(t *testing.T) []string {
+	t.Helper()
+	if raceBuild {
+		t.Skip("a race build's sweep is too slow to race a fork hopper: run without -race")
 	}
-	found, gone := endMarked(mark)
-	if !found || !gone {
-		t.Errorf("found %v, gone %v", found, gone)
+	cc, err := exec.LookPath("cc")
+	if err != nil {
+		t.Log("no C compiler, so the hopper is perl, which hops far slower")
+		return []string{"/usr/bin/perl", "-e", `while (1) { exit if fork }`}
 	}
-	_ = cmd.Wait() // the first of them, which this test started, is reaped here
-	if groupAlive(pgid) {
-		t.Fatal("still hopping once the sweep said it had gone")
+	dir := t.TempDir()
+	src := filepath.Join(dir, "hop.c")
+	if err := os.WriteFile(src, []byte("#include <unistd.h>\nint main(void) { for (;;) if (fork() > 0) _exit(0); }\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
+	bin := filepath.Join(dir, "hop")
+	if out, err := exec.Command(cc, "-O2", "-o", bin, src).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	return []string{bin}
 }
 
 // markedBy lists the live processes carrying mark.
@@ -150,4 +225,54 @@ func markedBy(mark string) []int {
 	var pids []int
 	scanMarked(mark, func(pid int, _ string) { pids = append(pids, pid) })
 	return pids
+}
+
+// Processes that come and go beside a command, as a build's do, or another
+// command's in a sandbox of its own, don't hold its end up and aren't mistaken for
+// the command's: each scan is whole, and a sweep with nothing to find is done well
+// before it would give up, and has nothing to tell.
+func TestASweepIsQuickAmidChurn(t *testing.T) {
+	const mark = "io.ergonlabs.omni.command.test-churn"
+	other := `(version 1)(deny default)(allow process-exec process-fork file-read* file-map-executable sysctl-read)`
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range 4 {
+		argv := []string{"/usr/bin/true"}
+		if i%2 == 1 {
+			argv = []string{"/usr/bin/sandbox-exec", "-p", other, "/usr/bin/true"}
+		}
+		wg.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				_ = exec.Command(argv[0], argv[1:]...).Run()
+			}
+		})
+	}
+	defer func() {
+		close(stop)
+		wg.Wait()
+	}()
+	partial := 0
+	for range 200 {
+		if _, whole := scanMarked(mark, func(int, string) {}); !whole {
+			partial++
+		}
+	}
+	var worst time.Duration
+	for range 5 {
+		start := time.Now()
+		found, gone := endMarked(mark)
+		worst = max(worst, time.Since(start))
+		if found || !gone {
+			t.Fatalf("found %v, gone %v", found, gone)
+		}
+	}
+	t.Logf("%d of 200 scans not whole, sweeps took %v at worst", partial, worst)
+	if partial > 0 || worst > markGiveUp/2 {
+		t.Errorf("%d of 200 scans not whole, sweeps took %v at worst", partial, worst)
+	}
 }
