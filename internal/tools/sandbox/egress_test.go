@@ -323,6 +323,7 @@ func wantRefused(t *testing.T, out string, code int, what string) {
 // why, and gets through on a retry once a person says yes. The name it was refused
 // was never looked up.
 func TestEgressRegistriesOpenOthersAsk(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	out, code := b.helper(t, tools.EscalateNetwork, "connect", "registry.npmjs.org:443")
 	wantReached(t, out, code, "npm")
@@ -366,6 +367,7 @@ func TestEgressRegistriesOpenOthersAsk(t *testing.T) {
 // Opening a host opens a name: an address it resolves to that is this computer, a
 // private network or a cloud's metadata is refused, after it is looked up.
 func TestEgressRefusesPrivateAddressesAfterDNS(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	for _, host := range []string{"private.example.org", "metadata.example.org"} {
 		b.sb.Answer(host+":443", true)
@@ -390,6 +392,7 @@ func TestEgressRefusesPrivateAddressesAfterDNS(t *testing.T) {
 // Once the session is tainted a registry needs a yes too, and a command that was
 // running before is held to that from its next connection.
 func TestEgressFollowsTaintPerConnection(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	flags := mkdir(t, filepath.Join(b.rw, "flags"))
 	done := make(chan struct{})
@@ -428,6 +431,7 @@ func TestEgressFollowsTaintPerConnection(t *testing.T) {
 // connection goes through, over HTTP and SOCKS alike, and then a registry is
 // refused and waits for a person.
 func TestEgressGitHubTaints(t *testing.T) {
+	t.Parallel()
 	for _, op := range []string{"connect", "socks"} {
 		b := newBox(t)
 		out, code := b.helper(t, tools.EscalateNetwork, op, "registry.npmjs.org:443")
@@ -454,6 +458,7 @@ func TestEgressGitHubTaints(t *testing.T) {
 // A command with network reaches the proxy and nothing else: not the upstream on
 // loopback the proxy itself dials, not a name server, nothing over UDP.
 func TestEgressRawSocketsGetNowhere(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	udp, seen := udpServer(t, func(p []byte) []byte { return p })
 	dns, asked := udpServer(t, dnsAnswer)
@@ -480,6 +485,7 @@ func TestEgressRawSocketsGetNowhere(t *testing.T) {
 // A command with no network isn't told of a proxy and can't reach one, and a
 // command with network can't reach another sandbox's.
 func TestEgressOnlyItsOwnProxy(t *testing.T) {
+	t.Parallel()
 	a, other := newBox(t), newBox(t)
 	out, code := a.helper(t, tools.EscalateNone, "env", "x")
 	if code != 0 || out != "helper: ok\n" {
@@ -514,6 +520,7 @@ func TestEgressOnlyItsOwnProxy(t *testing.T) {
 
 // The bridge keeps the command's exit and its output, and ends with it.
 func TestEgressCommandRunsAsBefore(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	out, code := b.shEsc(t, tools.EscalateNetwork, "echo out; echo err >&2; exit 7")
 	if code != 7 || !strings.Contains(out, "out\n") || !strings.Contains(out, "err\n") {

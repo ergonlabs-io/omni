@@ -74,6 +74,7 @@ func dnsAnswer(query []byte) []byte {
 }
 
 func TestUDPIsOffWithoutAGrant(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	addr, seen := udpServer(t, func(p []byte) []byte { return p })
 	if out, code := b.helper(t, tools.EscalateNone, "udp", addr); code == 0 {
@@ -89,6 +90,7 @@ func TestUDPIsOffWithoutAGrant(t *testing.T) {
 }
 
 func TestDNSIsOffWithoutAGrant(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	addr, seen := udpServer(t, dnsAnswer)
 	if out, code := b.helper(t, tools.EscalateNone, "dns", addr); code == 0 {
@@ -104,6 +106,7 @@ func TestDNSIsOffWithoutAGrant(t *testing.T) {
 }
 
 func TestBindIsOffWithoutAGrant(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	for _, op := range []string{"bind", "bind-udp"} {
 		if out, code := b.helper(t, tools.EscalateNone, op, "127.0.0.1:0"); code == 0 {
@@ -116,6 +119,7 @@ func TestBindIsOffWithoutAGrant(t *testing.T) {
 }
 
 func TestICMPIsOffWithoutAGrant(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	if out, code := b.helper(t, tools.EscalateNone, "icmp", "x"); code == 0 {
 		t.Errorf("ICMP socket with no grant: %s", out)
@@ -123,6 +127,7 @@ func TestICMPIsOffWithoutAGrant(t *testing.T) {
 }
 
 func TestFullEscalationLeavesReadOnlyFoldersReadOnly(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	kept := filepath.Join(b.ro, "kept")
 	for _, script := range []string{
@@ -149,6 +154,7 @@ func TestFullEscalationLeavesReadOnlyFoldersReadOnly(t *testing.T) {
 }
 
 func TestNetworkEscalationKeepsTheFilesystemRules(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	key := write(t, filepath.Join(b.home, ".ssh", "id"), "private key\n")
 	state := write(t, filepath.Join(b.omniHome, "credentials"), "omni\n")
@@ -186,6 +192,7 @@ func TestNetworkEscalationKeepsTheFilesystemRules(t *testing.T) {
 // The repo's own rules, read the way a session start reads them, and then obeyed
 // by the kernel rather than only by the daemon's tools.
 func TestOmniConfNarrowsACommand(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	vendored := write(t, filepath.Join(b.rw, "vendor", "lib", "f"), "vendored\n")
 	write(t, filepath.Join(b.rw, "src", "f"), "src\n")
@@ -258,6 +265,7 @@ func TestOmniConfNarrowsACommand(t *testing.T) {
 }
 
 func TestEveryLockInHomeHoldsUnderAGrant(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	b.grant(b.home, event.AccessRW)
 	for _, l := range homeLocks() {
@@ -278,6 +286,7 @@ func TestEveryLockInHomeHoldsUnderAGrant(t *testing.T) {
 }
 
 func TestEveryExistingLockInHomeHoldsUnderAGrant(t *testing.T) {
+	t.Parallel()
 	var paths []string
 	b := newBoxOver(t, func(b *box) {
 		for _, l := range homeLocks() {
@@ -300,6 +309,7 @@ func TestEveryExistingLockInHomeHoldsUnderAGrant(t *testing.T) {
 // Dotfile managers make ~/.ssh a link into a folder of their own, and the secret
 // behind the link is the one that matters.
 func TestHiddenPathThatIsASymlink(t *testing.T) {
+	t.Parallel()
 	var ssh, netrc string
 	link := func(target, name string) {
 		t.Helper()
@@ -346,6 +356,7 @@ func TestHiddenPathThatIsASymlink(t *testing.T) {
 // A link can't be read through, but ~/.ssh pointed somewhere else is a config
 // ssh obeys outside any sandbox, so the link has to stay put too.
 func TestHiddenSymlinkCantBeRepointed(t *testing.T) {
+	t.Parallel()
 	var ssh string
 	b := newBoxOver(t, func(b *box) {
 		ssh = mkdir(t, filepath.Join(b.home, "dotfiles", "ssh"))
@@ -403,6 +414,7 @@ func linkRuleBox(t *testing.T) (*box, string) {
 // A rule on a link pins what the link leads to, and the name stays as it is too, or
 // a folder made at the name would be a writable vendor.
 func TestARuleOnALinkHoldsTheName(t *testing.T) {
+	t.Parallel()
 	b, lib := linkRuleBox(t)
 	vendor := filepath.Join(b.rw, "vendor")
 	source := write(t, filepath.Join(b.rw, "src", "replacement"), "other\n")
@@ -471,6 +483,7 @@ func TestARuleOnALinkHoldsTheName(t *testing.T) {
 // A volume that folds case takes a rule in any case, and the name to hold is the one
 // on the disk. Where a volume doesn't, this rule names nothing.
 func TestARuleOnALinkInAnotherCase(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	write(t, filepath.Join(b.rw, "public", "lib"), "kept\n")
 	vendor := filepath.Join(b.rw, "vendor")
@@ -499,6 +512,7 @@ func TestARuleOnALinkInAnotherCase(t *testing.T) {
 // Under escalation to the whole machine a held name stays held, like a read-only
 // folder does.
 func TestFullEscalationLeavesAHeldNameHeld(t *testing.T) {
+	t.Parallel()
 	b, _ := linkRuleBox(t)
 	if _, code := b.shEsc(t, tools.EscalateFull, "rm vendor"); code == 0 {
 		t.Error("removed under escalation")
@@ -511,6 +525,7 @@ func TestFullEscalationLeavesAHeldNameHeld(t *testing.T) {
 // A held name is a name and opens nothing, even if someone outside the sandbox
 // changes what it leads to, as a checkout of another branch could.
 func TestAHeldNameOpensNothing(t *testing.T) {
+	t.Parallel()
 	b, _ := linkRuleBox(t)
 	vendor := filepath.Join(b.rw, "vendor")
 	if err := os.Remove(vendor); err != nil {
@@ -547,6 +562,7 @@ func TestAHeldNameOpensNothing(t *testing.T) {
 // What a rule pinned can be replaced from outside too, as a checkout of another
 // branch could: a record says what a place may do, and a link there leads nowhere new.
 func TestAReadOnlyPlaceThatBecameALinkOpensNothing(t *testing.T) {
+	t.Parallel()
 	b, _ := linkRuleBox(t)
 	public := filepath.Join(b.rw, "public")
 	if err := os.RemoveAll(public); err != nil {
@@ -568,6 +584,7 @@ func TestAReadOnlyPlaceThatBecameALinkOpensNothing(t *testing.T) {
 
 // The same for a read-write folder, where no read-only answer would do.
 func TestAWritableFolderThatBecameALinkStopsTheCommand(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	sub := mkdir(t, filepath.Join(b.rw, "sub"))
 	b.grant(sub, event.AccessRW)
@@ -591,6 +608,7 @@ func TestAWritableFolderThatBecameALinkStopsTheCommand(t *testing.T) {
 // Links are followed as the kernel follows them, so one that a target only passes
 // through, or spells by another route, is on the path like any other.
 func TestEveryLinkOnTheWayIsHeld(t *testing.T) {
+	t.Parallel()
 	t.Run("before a dot dot", func(t *testing.T) {
 		b := newBox(t)
 		lib := write(t, filepath.Join(b.rw, "deep", "public", "lib"), "kept\n")
@@ -648,6 +666,7 @@ func TestEveryLinkOnTheWayIsHeld(t *testing.T) {
 // A repo chooses how many links its rules go through and every command pays, so
 // there's a limit, and a rule that can't be held stops the command.
 func TestALinkTooFarIsARefusal(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	for i := range 30 {
 		if err := os.Symlink(fmt.Sprintf("n%d", i+1), filepath.Join(b.rw, fmt.Sprintf("n%d", i))); err != nil {
@@ -673,6 +692,7 @@ func TestALinkTooFarIsARefusal(t *testing.T) {
 
 // What a repo can make a plan look through is bounded too, and says what to do.
 func TestHoldingNamesStopsAtWhatAPlanCanLookThrough(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	dir := mkdir(t, filepath.Join(b.rw, "many"))
 	for i := range 64 {
@@ -691,6 +711,7 @@ func TestHoldingNamesStopsAtWhatAPlanCanLookThrough(t *testing.T) {
 // Enough long rules make a command line no system would start. It has to say so,
 // rather than fail in the exec with nothing about why, and leave nothing behind.
 func TestRulesPastWhatACommandCanHoldAreRefusedWithAReason(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	long := filepath.Join(b.rw, strings.Repeat("a", 200), strings.Repeat("b", 200), strings.Repeat("c", 200))
 	mkdir(t, long)
@@ -710,6 +731,7 @@ func TestRulesPastWhatACommandCanHoldAreRefusedWithAReason(t *testing.T) {
 }
 
 func TestACommandThatFitsIsLeftAlone(t *testing.T) {
+	t.Parallel()
 	if err := fits([]string{"a"}, []string{"b=c"}, argSlack+64); err != nil {
 		t.Error(err)
 	}
@@ -721,6 +743,7 @@ func TestACommandThatFitsIsLeftAlone(t *testing.T) {
 // A link to nothing is the rule's own place, and writing through it makes what it
 // names, which the rule meant to keep.
 func TestARuleOnADanglingLink(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	write(t, filepath.Join(b.rw, "src", "f"), "src\n")
 	if err := os.Symlink("nowhere", filepath.Join(b.rw, "gone")); err != nil {
@@ -749,6 +772,7 @@ func TestARuleOnADanglingLink(t *testing.T) {
 // The same for a link on the way to the floor, which is how a dotfile manager
 // keeps ~/.config: a directory made in its place would take the rules' paths.
 func TestLinkLeadingToTheFloorCantBeReplaced(t *testing.T) {
+	t.Parallel()
 	var real string
 	b := newBoxOver(t, func(b *box) {
 		real = mkdir(t, filepath.Join(b.home, "dotfiles", "config"))
@@ -771,6 +795,7 @@ func TestLinkLeadingToTheFloorCantBeReplaced(t *testing.T) {
 // lead to the file every other agent reads. Commands have to run there, and the
 // link and what it leads to both stay as they are.
 func TestLockedLinks(t *testing.T) {
+	t.Parallel()
 	var rc, gone string
 	b := newBoxOver(t, func(b *box) {
 		rc = write(t, filepath.Join(b.home, "dotfiles", "bashrc"), "# rc\n")

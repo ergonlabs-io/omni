@@ -34,6 +34,7 @@ func envMap(env []string) map[string]string {
 // This is what a command gets with no [sandbox.env]. It was the whole of what commands
 // inherited before there was one, and changing it is a decision about credentials.
 func TestWhatACommandInheritsByDefault(t *testing.T) {
+	t.Parallel()
 	inherited := []string{
 		"PATH", "USER", "LOGNAME", "SHELL", "TZ",
 		"TERM", "COLORTERM", "NO_COLOR", "LANG", "LC_ALL", "LC_CTYPE",
@@ -69,6 +70,7 @@ func TestWhatACommandInheritsByDefault(t *testing.T) {
 
 // config refuses a setting that names one of omni's own, so it has to know them all.
 func TestConfigKnowsWhatTheSandboxSets(t *testing.T) {
+	t.Parallel()
 	s := &Sandbox{scratch: "/scratch", gitConfig: "/gitconfig"}
 	for _, name := range envNames(s.stripEnv(nil)) {
 		if config.RefusedCommandEnv(name) == "" {
@@ -83,6 +85,7 @@ func TestConfigKnowsWhatTheSandboxSets(t *testing.T) {
 }
 
 func TestSandboxEnvOrder(t *testing.T) {
+	t.Parallel()
 	s := &Sandbox{scratch: "/scratch", env: config.SandboxEnv{
 		Inherit: []string{"KEPT", "DROPPED", "UNSET"},
 		Exclude: []string{"DROP*", "LC_?LL", "EDITOR", "RESET"},
@@ -106,6 +109,7 @@ func TestSandboxEnvOrder(t *testing.T) {
 
 // Everything can be excluded except what confines a command.
 func TestExcludingEverythingLeavesOmnisOwn(t *testing.T) {
+	t.Parallel()
 	s := &Sandbox{scratch: "/scratch", gitConfig: "/gitconfig", env: config.SandboxEnv{Exclude: []string{"*"}}}
 	got := s.stripEnv([]string{"PATH=/x", "TERM=dumb"})
 	if !slices.Equal(envNames(got), envNames(s.stripEnv(nil))) {
@@ -118,6 +122,7 @@ func TestExcludingEverythingLeavesOmnisOwn(t *testing.T) {
 
 // The floor holds for whatever gets here, not only what came through config's checks.
 func TestTheFloorHoldsWithoutConfig(t *testing.T) {
+	t.Parallel()
 	refused := []string{
 		"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES",
 		"BASH_ENV", "OMNI_HOME", "HOME", "GIT_CONFIG_GLOBAL",
@@ -137,6 +142,7 @@ func TestTheFloorHoldsWithoutConfig(t *testing.T) {
 }
 
 func TestAKeyUnderAnotherNameIsNotInherited(t *testing.T) {
+	t.Parallel()
 	s := &Sandbox{scratch: "/scratch", env: config.SandboxEnv{Inherit: []string{"PLAIN", "FINE"}}}
 	got := envMap(s.stripEnv([]string{"PLAIN=sk-ant-api03-abcdefghijklmnop", "FINE=value"}))
 	if _, ok := got["PLAIN"]; ok {

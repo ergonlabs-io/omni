@@ -28,6 +28,7 @@ func gitWriteBox(t *testing.T) (*box, string) {
 
 // What git-write is for: the three commands the grant names, at a repository's top.
 func TestGitWriteOpensConfig(t *testing.T) {
+	t.Parallel()
 	b, repo := gitWriteBox(t)
 	b.mustPass(t, "git -C repo config omni.test yes")
 	b.mustPass(t, "git -C repo remote add origin https://example.invalid/repo.git")
@@ -49,6 +50,7 @@ func TestGitWriteOpensConfig(t *testing.T) {
 
 // Hooks, and what chooses which hooks apply, stay locked under the grant.
 func TestGitWriteKeepsHooksClosed(t *testing.T) {
+	t.Parallel()
 	b, repo := gitWriteBox(t)
 	hook := filepath.Join(repo, ".git", "hooks", "pre-commit")
 	scripts := []string{
@@ -97,6 +99,7 @@ func TestGitWriteKeepsHooksClosed(t *testing.T) {
 // A linked worktree's and a submodule's git directory get the same: config opens,
 // and hooks, commondir and gitdir don't.
 func TestGitWriteInAWorktreeKeepsItsPointers(t *testing.T) {
+	t.Parallel()
 	b, kid := worktreeBox(t)
 	b.set(func(p *Policy) { p.GitWrite = true })
 	commondir := read(t, filepath.Join(kid, "commondir"))
@@ -113,6 +116,7 @@ func TestGitWriteInAWorktreeKeepsItsPointers(t *testing.T) {
 
 // Without the grant config stays locked, and the note says what would open it.
 func TestGitConfigNeedsTheGrant(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	repo := newRepo(t, filepath.Join(b.rw, "repo"))
 	config := read(t, filepath.Join(repo, ".git", "config"))
@@ -137,6 +141,7 @@ func TestGitConfigNeedsTheGrant(t *testing.T) {
 // The grants reach the policy from the log: the latest of each wins, a folder grant
 // is unaffected, and a restart, which reads the log afresh, sees the same.
 func TestGrantsFromLog(t *testing.T) {
+	t.Parallel()
 	log := &memLog{}
 	folders := []event.Folder{{Path: "/w", Access: event.AccessRW}}
 	policy := FromLog(log, folders, false, nil)
@@ -216,6 +221,7 @@ func gitGet(t *testing.T, config, key string) (string, bool) {
 // something later. Each is undone when the command ends, and the session is told
 // which; ordinary settings stay.
 func TestGitWriteUndoesConfigThatRunsPrograms(t *testing.T) {
+	t.Parallel()
 	b, repo := gitWriteBox(t)
 	config := filepath.Join(repo, ".git", "config")
 	for _, set := range []struct{ script, key string }{
@@ -261,6 +267,7 @@ func TestGitWriteUndoesConfigThatRunsPrograms(t *testing.T) {
 
 // What was there before the command stays, and a change to it goes back.
 func TestGitWriteKeepsConfigThatWasThere(t *testing.T) {
+	t.Parallel()
 	b, repo := gitWriteBox(t)
 	config := filepath.Join(repo, ".git", "config")
 	gitIn(t, repo, "config", "core.hooksPath", ".githooks")
@@ -296,6 +303,7 @@ func TestGitWriteKeepsConfigThatWasThere(t *testing.T) {
 // A linked worktree's config.worktree is checked as the repository's config is,
 // and config git can't read goes back whole.
 func TestGitWriteChecksWorktreeConfig(t *testing.T) {
+	t.Parallel()
 	b, kid := worktreeBox(t)
 	b.set(func(p *Policy) { p.GitWrite = true })
 	wt := filepath.Join(kid, "config.worktree")
@@ -322,6 +330,7 @@ func TestGitWriteChecksWorktreeConfig(t *testing.T) {
 // Without the grant config isn't checked, since nothing could be written. Linux
 // still sweeps what has nothing to mount over, which says nothing here.
 func TestNoGrantNoConfigCheck(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	newRepo(t, filepath.Join(b.rw, "repo"))
 	cmd, err := b.sb.Confine(tools.Command{Argv: []string{bash(t), "-c", "true"}, Env: os.Environ(), Dir: b.rw})
@@ -344,6 +353,7 @@ func TestNoGrantNoConfigCheck(t *testing.T) {
 // A repository the command made had no config before it, so every listed setting
 // in it goes, wherever in the folders the command made it; the rest stays.
 func TestGitWriteChecksRepositoriesTheCommandMade(t *testing.T) {
+	t.Parallel()
 	b, _ := gitWriteBox(t)
 	_, notice := b.shNotice(t, "git init -q x && git -C x config core.hooksPath ../evil && git -C x config user.name New && "+
 		"mkdir -p deep/.hidden/node_modules/y && git init -q deep/.hidden/node_modules/y && git -C deep/.hidden/node_modules/y config filter.z.smudge evil && "+
@@ -373,6 +383,7 @@ func TestGitWriteChecksRepositoriesTheCommandMade(t *testing.T) {
 // What git-write can't leave behind either: a setting that sends the person's next
 // fetch or push somewhere else, or lets it go unchecked.
 func TestGitWriteUndoesConfigThatRedirects(t *testing.T) {
+	t.Parallel()
 	b, repo := gitWriteBox(t)
 	config := filepath.Join(repo, ".git", "config")
 	gitIn(t, repo, "remote", "add", "origin", "https://example.invalid/mine.git")
@@ -411,6 +422,7 @@ func TestGitWriteUndoesConfigThatRedirects(t *testing.T) {
 // git submodule puts core.worktree in the submodule's git directory, pointing at
 // its checkout in the repository, and that one stays.
 func TestGitWriteKeepsASubmodulesWorktree(t *testing.T) {
+	t.Parallel()
 	b, repo := gitWriteBox(t)
 	newRepo(t, filepath.Join(b.rw, "lib-src"))
 	_, notice := b.shNotice(t, "git -C repo -c protocol.file.allow=always submodule --quiet add ../lib-src lib")
@@ -426,6 +438,7 @@ func TestGitWriteKeepsASubmodulesWorktree(t *testing.T) {
 // A repository's own config gets no new core.worktree: git reset --hard would
 // write wherever it points, through a link in the tree too.
 func TestGitWriteKeepsTheRepositorysWorktree(t *testing.T) {
+	t.Parallel()
 	b, repo := gitWriteBox(t)
 	if err := os.Symlink(b.home, filepath.Join(repo, "link")); err != nil {
 		t.Fatal(err)

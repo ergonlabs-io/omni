@@ -19,6 +19,7 @@ import (
 
 // The system resolver is a Unix socket here, so turning IP off isn't enough.
 func TestSystemResolverIsOffWithoutAGrant(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	const resolver = "/private/var/run/mDNSResponder"
 	c, err := net.Dial("unix", resolver)
@@ -35,6 +36,7 @@ func TestSystemResolverIsOffWithoutAGrant(t *testing.T) {
 // it. What keeps them from a session is that the tool can't open the keychain from
 // here. This uses a keychain made for the test, where a real one would be.
 func TestKeychainIsOutOfReach(t *testing.T) {
+	t.Parallel()
 	const tool, value = "/usr/bin/security", "planted-keychain-value"
 	var path string
 	b := newBoxOver(t, func(b *box) {
@@ -66,6 +68,7 @@ func foldLast(path string) string {
 // APFS finds a file under any case and either Unicode form, while a Seatbelt
 // rule is a string. Every spelling has to land on the same rule.
 func TestFoldedSpellingsLandOnTheSameRules(t *testing.T) {
+	t.Parallel()
 	const nfc, nfd = "café", "café"
 	var key string
 	b := newBoxOver(t, func(b *box) {
@@ -122,6 +125,7 @@ func TestFoldedSpellingsLandOnTheSameRules(t *testing.T) {
 
 // Homebrew keeps database files here, which /opt would otherwise make readable.
 func TestHomebrewDataIsHidden(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	for _, dir := range []string{"/opt/homebrew/var", "/usr/local/var"} {
 		if err := b.sb.CheckRead(filepath.Join(dir, "postgresql", "pg_hba.conf")); !errorsIs(err, ErrProtected) {
@@ -134,6 +138,7 @@ func TestHomebrewDataIsHidden(t *testing.T) {
 }
 
 func TestCaseDoesNotHideAHookManager(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	if _, err := os.Stat(strings.ToUpper(b.ro)); err != nil {
 		unmet(t, "%s is on a case-sensitive volume, so there is nothing to fold", b.ro)
@@ -147,6 +152,7 @@ func TestCaseDoesNotHideAHookManager(t *testing.T) {
 }
 
 func TestCaseDoesNotHideARepository(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	config := write(t, filepath.Join(b.rw, "vendor", "dep", ".git", "config"), "[core]\n")
 	for _, spelling := range []string{".GIT/config", ".Git/Config", ".git/CONFIG"} {
@@ -170,6 +176,7 @@ func TestCaseDoesNotHideARepository(t *testing.T) {
 }
 
 func TestCaseDoesNotHelpSwapAWorktree(t *testing.T) {
+	t.Parallel()
 	b, kid := worktreeBox(t)
 	b.mustFail(t, "mv repo/.GIT/WORKTREES/W repo/.git/worktrees/X")
 	if !exists(filepath.Join(kid, "commondir")) {
@@ -181,6 +188,7 @@ func TestCaseDoesNotHelpSwapAWorktree(t *testing.T) {
 // and /Library the device-management, network and VPN settings anyone can read. The
 // rest of Homebrew's etc, which builds read, stays open.
 func TestSystemSecretsOnMacAreHidden(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	var paths []string
 	for _, etc := range []string{"/opt/homebrew/etc", "/usr/local/etc"} {
@@ -307,6 +315,7 @@ func TestFilesByNumberMeetTheFloor(t *testing.T) {
 // A folder a session stored the long way, through the data volume, is the same
 // place: commands still write it.
 func TestAFolderStoredTheLongWayStillWorks(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	extra := mkdir(t, filepath.Join(b.root, "extra"))
 	long := "/System/Volumes/Data" + extra
@@ -321,6 +330,7 @@ func TestAFolderStoredTheLongWayStillWorks(t *testing.T) {
 // from the mark it wrote down. Nothing else ties those processes to the command: here
 // the command ran with no omni process above it at all.
 func TestAStoppedOrphanTakesWhatCarriesItsMark(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	token := newToken(t)
 	killLeftAtEnd(t, token)

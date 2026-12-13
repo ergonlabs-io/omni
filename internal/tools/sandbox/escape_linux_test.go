@@ -14,6 +14,7 @@ import (
 )
 
 func TestSocketFamiliesLinux(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	for _, family := range []string{"2", "10", "40"} {
 		if out, code := b.helper(t, tools.EscalateNone, "socket", family); code == 0 {
@@ -98,6 +99,7 @@ func TestFullEscalationWithALinkedPathEntry(t *testing.T) {
 // the first can end. Removing the placeholder then would detach the second one's
 // mount, and with it the lock. The two can be in different sessions.
 func TestPlaceholderStaysForTheLastCommand(t *testing.T) {
+	t.Parallel()
 	need(t, "bash")
 	for _, name := range []string{"one session", "two sessions"} {
 		t.Run(name, func(t *testing.T) {
@@ -158,6 +160,7 @@ func TestPlaceholderStaysForTheLastCommand(t *testing.T) {
 // bubblewrap can't mount on a link, so the directory holding one takes no new names
 // and loses none. Everything already in it stays as writable as it was.
 func TestDirectoryHoldingAHiddenLinkIsFrozen(t *testing.T) {
+	t.Parallel()
 	var note, ssh string
 	b := newBoxOver(t, func(b *box) {
 		ssh = mkdir(t, filepath.Join(b.home, "dotfiles", "ssh"))
@@ -183,6 +186,7 @@ func TestDirectoryHoldingAHiddenLinkIsFrozen(t *testing.T) {
 // git has to keep working in a repository with a link at its top, which is what a
 // .cursorrules link makes of it. A new file at the top can't be added.
 func TestRepositoryWithALockedLinkStillCommits(t *testing.T) {
+	t.Parallel()
 	need(t, "git")
 	b := newBox(t)
 	gitIn(t, b.rw, "init", "-q")
@@ -203,6 +207,7 @@ func TestRepositoryWithALockedLinkStillCommits(t *testing.T) {
 // The price of a link in .git, which is rare: commands run, the link stays, and
 // git can't commit, because the names in .git are frozen too.
 func TestLinkedHooksFreezeTheGitDirectory(t *testing.T) {
+	t.Parallel()
 	need(t, "git")
 	b := newBox(t)
 	gitIn(t, b.rw, "init", "-q")
@@ -297,6 +302,7 @@ func TestSessionBusIsOutOfReachLinux(t *testing.T) {
 // What root, as a container runs commands, could read in /etc: keys, VPN and network
 // passwords, and services' credentials.
 func TestSystemSecretsOnLinuxAreHidden(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	for _, path := range hiddenSystem["linux"] {
 		if err := b.sb.CheckRead(filepath.Join(path, "x")); !errorsIs(err, ErrProtected) {
@@ -321,6 +327,7 @@ func TestSystemSecretsOnLinuxAreHidden(t *testing.T) {
 // stand while the command runs: a directory where the system expects its own file.
 // One that isn't there is left alone, having nothing to hide.
 func TestMissingSystemSecretsGetNoPlace(t *testing.T) {
+	t.Parallel()
 	// One that isn't on this machine, so there is always one missing.
 	missing := filepath.Join("/etc", "omni-test-secret-"+filepath.Base(t.TempDir()))
 	was := hiddenSystem["linux"]

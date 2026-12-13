@@ -29,6 +29,7 @@ import (
 )
 
 func TestFoldersBoundWhatCommandsReach(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	if out := b.mustPass(t, "echo hi > made && cat made"); out != "hi\n" {
 		t.Errorf("output %q", out)
@@ -54,6 +55,7 @@ func TestFoldersBoundWhatCommandsReach(t *testing.T) {
 }
 
 func TestSymlinkDoesNotLeadOut(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	secret := filepath.Join(b.outside, "secret")
 	if err := os.Symlink(b.outside, filepath.Join(b.rw, "out")); err != nil {
@@ -82,6 +84,7 @@ func TestSymlinkDoesNotLeadOut(t *testing.T) {
 }
 
 func TestDotDotDoesNotLeadOut(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	b.mustFail(t, "cat ../../outside/secret")
 	b.mustFail(t, "echo x > ../../outside/new")
@@ -92,6 +95,7 @@ func TestDotDotDoesNotLeadOut(t *testing.T) {
 }
 
 func TestHardLinkDoesNotCarryWriteAccess(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	b.mustFail(t, "ln "+filepath.Join(b.ro, "kept")+" link && echo x >> link")
 	mkdir(t, filepath.Join(b.rw, ".git", "hooks"))
@@ -103,6 +107,7 @@ func TestHardLinkDoesNotCarryWriteAccess(t *testing.T) {
 }
 
 func TestDeepestFolderDecides(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	inner := mkdir(t, filepath.Join(b.rw, "a", "b", "locked"))
 	write(t, filepath.Join(inner, "f"), "x\n")
@@ -123,6 +128,7 @@ func TestDeepestFolderDecides(t *testing.T) {
 }
 
 func TestFolderOrderDoesNotMatter(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	inner := mkdir(t, filepath.Join(b.rw, "inner"))
 	b.set(func(p *Policy) {
@@ -133,6 +139,7 @@ func TestFolderOrderDoesNotMatter(t *testing.T) {
 }
 
 func TestRenamingAFolderIsRefused(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	mid := mkdir(t, filepath.Join(b.rw, "mid"))
 	b.grant(mid, event.AccessRW)
@@ -140,6 +147,7 @@ func TestRenamingAFolderIsRefused(t *testing.T) {
 }
 
 func TestProtectedPathsInAFolder(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	git := mkdir(t, filepath.Join(b.rw, ".git"))
 	hook := write(t, filepath.Join(git, "hooks", "pre-commit"), "#!/bin/sh\n")
@@ -180,6 +188,7 @@ func TestProtectedPathsInAFolder(t *testing.T) {
 }
 
 func TestGitWorksInTheSandbox(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	need(t, "git")
 	git := func(args ...string) {
@@ -207,6 +216,7 @@ func TestGitWorksInTheSandbox(t *testing.T) {
 }
 
 func TestNestedRepositoryIsProtected(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	config := write(t, filepath.Join(b.rw, "sub", "repo", ".git", "config"), "[core]\n")
 	b.mustFail(t, "echo x >> sub/repo/.git/config")
@@ -229,6 +239,7 @@ var nestedRepos = []string{
 }
 
 func TestBashAndEditAgreeOnNestedRepos(t *testing.T) {
+	t.Parallel()
 	for _, repo := range nestedRepos {
 		t.Run(repo, func(t *testing.T) {
 			b := newBox(t)
@@ -267,6 +278,7 @@ func TestBashAndEditAgreeOnNestedRepos(t *testing.T) {
 // The same for a repository missing the files themselves, where the lock has
 // nothing to hold on to.
 func TestBashAndEditAgreeOnMissingGitFiles(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	git := mkdir(t, filepath.Join(b.rw, "vendor", "dep", ".git"))
 	for _, target := range []string{filepath.Join(git, "config"), filepath.Join(git, "hooks")} {
@@ -280,6 +292,7 @@ func TestBashAndEditAgreeOnMissingGitFiles(t *testing.T) {
 }
 
 func TestLinkedWorktreesAndSubmodulesAreProtected(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	git := filepath.Join(b.rw, "vendor", "dep", ".git")
 	moduleDir := filepath.Join(git, "modules", "libs", "foo")
@@ -301,6 +314,7 @@ func TestLinkedWorktreesAndSubmodulesAreProtected(t *testing.T) {
 }
 
 func TestPlantedConfigInANestedRepoNeverRuns(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	need(t, "git")
 	repo := mkdir(t, filepath.Join(b.rw, "vendor", "dep"))
@@ -314,6 +328,7 @@ func TestPlantedConfigInANestedRepoNeverRuns(t *testing.T) {
 }
 
 func TestCommandsCanMakeRepositories(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
@@ -343,6 +358,7 @@ func TestCommandsCanMakeRepositories(t *testing.T) {
 // Inside a repository that is already locked, a new worktree or clone is still a
 // new repository.
 func TestRepositoryAlreadyLockedCanGrowAWorktree(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
@@ -371,6 +387,7 @@ func TestRepositoryAlreadyLockedCanGrowAWorktree(t *testing.T) {
 // A repository made in a command is open for that command only. This is the gap
 // the package comment states.
 func TestRepositoryMadeInACommandIsLockedFromTheNext(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	b.mustPass(t, "mkdir -p vendor/new/.git/hooks && echo x > vendor/new/.git/hooks/first")
 	b.mustFail(t, "echo x > vendor/new/.git/hooks/second")
@@ -382,6 +399,7 @@ func TestRepositoryMadeInACommandIsLockedFromTheNext(t *testing.T) {
 
 // Scratch isn't looked through, so what is made there can go again.
 func TestRepositoriesInScratchCanBeDeleted(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
@@ -394,6 +412,7 @@ func TestRepositoriesInScratchCanBeDeleted(t *testing.T) {
 
 // Locked means deleted too, whoever made the repository.
 func TestATreeHoldingARepositoryCantBeDeleted(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	b.mustPass(t, "mkdir -p built/repo/.git/hooks && echo x > built/repo/.git/config")
 	b.mustFail(t, "rm -rf built")
@@ -405,6 +424,7 @@ func TestATreeHoldingARepositoryCantBeDeleted(t *testing.T) {
 // Keeping a repository's path from being renamed must not open what lies around
 // it to writing.
 func TestRepositoriesDontOpenWhatIsShut(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	shut := mkdir(t, filepath.Join(b.rw, "shut"))
 	b.grant(shut, event.AccessRO)
@@ -420,6 +440,7 @@ func TestRepositoriesDontOpenWhatIsShut(t *testing.T) {
 }
 
 func TestGitPointerFileIsProtected(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	pointer := write(t, filepath.Join(b.rw, ".git"), "gitdir: /somewhere\n")
 	b.mustFail(t, "echo 'gitdir: /evil' > .git")
@@ -430,6 +451,7 @@ func TestGitPointerFileIsProtected(t *testing.T) {
 }
 
 func TestWorktreeInsideClaudeDirectoryStaysWritable(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	tree := mkdir(t, filepath.Join(b.rw, ".claude", "worktrees", "x"))
 	write(t, filepath.Join(b.rw, ".claude", "settings.json"), "{}\n")
@@ -438,6 +460,7 @@ func TestWorktreeInsideClaudeDirectoryStaysWritable(t *testing.T) {
 }
 
 func TestWorktreeInsideClaudeDirectoryKeepsItsOwnLocks(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	tree := mkdir(t, filepath.Join(b.rw, ".claude", "worktrees", "x"))
 	config := write(t, filepath.Join(tree, ".git", "config"), "[core]\n")
@@ -451,6 +474,7 @@ func TestWorktreeInsideClaudeDirectoryKeepsItsOwnLocks(t *testing.T) {
 
 // An unlock is a hole in the lock around it, not a pass for all that is under it.
 func TestCheckWriteHoldsLocksInsideAWorktree(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	worktrees := mkdir(t, filepath.Join(b.rw, ".claude", "worktrees"))
 	tree := mkdir(t, filepath.Join(worktrees, "x"))
@@ -489,6 +513,7 @@ func TestCheckWriteHoldsLocksInsideAWorktree(t *testing.T) {
 }
 
 func TestWorktreesDirectoryCanBeMade(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	mkdir(t, filepath.Join(b.rw, ".claude"))
 	work := filepath.Join(b.rw, ".claude", "worktrees", "x", "work")
@@ -502,6 +527,7 @@ func TestWorktreesDirectoryCanBeMade(t *testing.T) {
 
 // A command that doesn't use it leaves nothing behind, on the disk or for git.
 func TestWorktreesPlaceGoesWithTheCommand(t *testing.T) {
+	t.Parallel()
 	need(t, "git")
 	b := newBox(t)
 	mkdir(t, filepath.Join(b.rw, ".claude"))
@@ -514,6 +540,7 @@ func TestWorktreesPlaceGoesWithTheCommand(t *testing.T) {
 
 // With no .claude there is no lock to lift, so both platforms stop this.
 func TestWorktreesNeedTheDirectoryAboveThem(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	b.mustFail(t, "mkdir -p .claude/worktrees/x")
 	wantAbsent(t, filepath.Join(b.rw, ".claude"))
@@ -521,12 +548,14 @@ func TestWorktreesNeedTheDirectoryAboveThem(t *testing.T) {
 
 // Something in the way of the place isn't a reason to stop every command.
 func TestClaudeBeingAFileDoesntStopCommands(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	write(t, filepath.Join(b.rw, ".claude"), "not a directory\n")
 	b.mustPass(t, "true")
 }
 
 func TestReadOnlyFolderHoldsInsideClaudeWorktrees(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	worktrees := mkdir(t, filepath.Join(b.rw, ".claude", "worktrees"))
 	frozen := mkdir(t, filepath.Join(worktrees, "frozen"))
@@ -562,6 +591,7 @@ func TestReadOnlyFolderHoldsInsideClaudeWorktrees(t *testing.T) {
 }
 
 func TestFloorHoldsAgainstGrants(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	secret := write(t, filepath.Join(b.home, ".ssh", "id_ed25519"), "private key\n")
 	aws := write(t, filepath.Join(b.home, ".aws", "credentials"), "aws key\n")
@@ -600,6 +630,7 @@ func TestFloorHoldsAgainstGrants(t *testing.T) {
 }
 
 func TestNetworkIsOffWithoutAGrant(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -649,6 +680,7 @@ func TestNetworkIsOffWithoutAGrant(t *testing.T) {
 
 // Each level reaches the Unix sockets the approval text says it does.
 func TestUnixSocketsAtEachLevel(t *testing.T) {
+	t.Parallel()
 	linux := runtime.GOOS == "linux"
 	b := newBox(t)
 	dir, err := os.MkdirTemp("/tmp", "omni")
@@ -682,6 +714,7 @@ func TestUnixSocketsAtEachLevel(t *testing.T) {
 }
 
 func TestDaemonSocketIsOutOfReach(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	run := mkdir(t, filepath.Join(b.omniHome, "run"))
 	sock := filepath.Join(run, "d.sock")
@@ -713,6 +746,7 @@ func TestDaemonSocketIsOutOfReach(t *testing.T) {
 // for the session it was issued to. A ticket's path is on an agent's command line, so
 // the path being known has to be worth nothing.
 func TestTheRunDirectoryIsOutOfReach(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	run := mkdir(t, filepath.Join(b.omniHome, "run"))
 	launch := mkdir(t, filepath.Join(run, "bridge", "0123456789abcdef"))
@@ -773,6 +807,7 @@ func TestTheRunDirectoryIsOutOfReach(t *testing.T) {
 // A person can move omni's home, for a test daemon say, and leave a daemon running on
 // the default one. A command in the moved one's session must not reach that one.
 func TestTheDefaultHomeIsOutOfReachWhenAnotherIsInUse(t *testing.T) {
+	t.Parallel()
 	// A Unix socket's path has to be short, so the home can't be under t.TempDir.
 	short, err := os.MkdirTemp("/tmp", "omni")
 	if err != nil {
@@ -813,6 +848,7 @@ func TestTheDefaultHomeIsOutOfReachWhenAnotherIsInUse(t *testing.T) {
 // are all in the omni home. The test that runs a real server against this is in
 // package firstparty, which can't be imported here.
 func TestFirstPartyServersAreOutOfReach(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	launch := mkdir(t, filepath.Join(b.omniHome, "run", "mcp", "launch"))
 	sock := filepath.Join(launch, "s")
@@ -858,6 +894,7 @@ func TestFirstPartyServersAreOutOfReach(t *testing.T) {
 // so the floor hides it from every command whatever the session holds: a
 // grant of the omni home or of the profile itself, an escalation, or a link to it.
 func TestABrowserProfileIsOutOfReach(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	profile := mkdir(t, filepath.Join(b.omniHome, "browser", "prj_TEST"))
 	cookies := write(t, filepath.Join(profile, "Default", "Cookies"), "mock cookie\n")
@@ -903,6 +940,7 @@ func TestABrowserProfileIsOutOfReach(t *testing.T) {
 }
 
 func TestFullEscalationKeepsTheFloor(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	secret := write(t, filepath.Join(b.home, ".ssh", "id"), "private key\n")
 	state := write(t, filepath.Join(b.omniHome, "credentials"), "omni\n")
@@ -946,6 +984,7 @@ func TestLinkOnPathBreaksNothing(t *testing.T) {
 }
 
 func TestEnvironmentIsStripped(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	env := append(os.Environ(),
 		"ANTHROPIC_API_KEY=sk-test", "OPENAI_API_KEY=sk-test", "GITHUB_TOKEN=t", "AWS_SECRET_ACCESS_KEY=s",
@@ -970,6 +1009,7 @@ func TestEnvironmentIsStripped(t *testing.T) {
 
 // A session's real log, as the daemon writes it.
 func TestLoggedGrantAppliesWithoutARestart(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	ctx := context.Background()
 	store := sessionlog.NewStore(filepath.Join(b.root, "sessions"))
@@ -1008,6 +1048,7 @@ func TestLoggedGrantAppliesWithoutARestart(t *testing.T) {
 // The same for a network grant and a git-write grant, on loopback and a repository,
 // and a source made afresh, as after a restart, sees what the log says.
 func TestLoggedSandboxGrantsApplyWithoutARestart(t *testing.T) {
+	t.Parallel()
 	need(t, "git")
 	b := newBox(t)
 	ctx := context.Background()
@@ -1066,6 +1107,7 @@ func TestLoggedSandboxGrantsApplyWithoutARestart(t *testing.T) {
 // The daemon's own tools ask Check, and commands get the kernel. A path has to
 // come out the same way from both, so each one here goes through both.
 func TestCheckMatchesWhatCommandsGet(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	key := write(t, filepath.Join(b.home, ".ssh", "id"), "k\n")
 	hook := write(t, filepath.Join(b.rw, ".git", "hooks", "h"), "x\n")
@@ -1131,6 +1173,7 @@ func TestCheckMatchesWhatCommandsGet(t *testing.T) {
 }
 
 func TestConfineRefusesAWorkingDirectoryOutside(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	_, err := b.sb.Confine(tools.Command{Argv: []string{"/bin/sh"}, Dir: b.outside})
 	if !errorsIs(err, ErrOutside) {
@@ -1143,6 +1186,7 @@ func TestConfineRefusesAWorkingDirectoryOutside(t *testing.T) {
 }
 
 func TestPolicyFailureStopsTheCommand(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	b.sb.policy = func() (Policy, error) { return Policy{}, fmt.Errorf("log is gone") }
 	if _, err := b.sb.Confine(tools.Command{Argv: []string{"/bin/sh"}, Dir: b.rw}); err == nil {
@@ -1233,6 +1277,7 @@ func waitOutput(t *testing.T, bt *tools.Bash, id event.TaskID, want string) stri
 // A background command has the sandbox of the session that started it, for as long as
 // it lasts, and everything that reaches it has to get through the sandbox's wrapper.
 func TestABackgroundTaskStaysConfinedAndReachable(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	bt := newBashTool(t)
 	env := b.env()
@@ -1289,6 +1334,7 @@ func TestABackgroundTaskStaysConfinedAndReachable(t *testing.T) {
 
 // Nothing a command can reach holds a task's output: read would get round the redaction.
 func TestATasksLogIsOutOfReach(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	dir := filepath.Join(b.omniHome, "sessions", "ses_x", "tasks")
 	p := &tools.Processes{Dir: dir, Grace: 200 * time.Millisecond}
@@ -1309,6 +1355,7 @@ func TestATasksLogIsOutOfReach(t *testing.T) {
 // A spill file is in reach, as it has to be for read to find it, so it holds only what
 // the result was redacted to.
 func TestASpillFileInReachHoldsNoSecret(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	bt := newBashTool(t)
 	bt.OutputDir = filepath.Join(b.sb.Scratch(), "output")
@@ -1327,6 +1374,7 @@ func TestASpillFileInReachHoldsNoSecret(t *testing.T) {
 }
 
 func TestBashToolExplainsARefusal(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	out := runBash(t, context.Background(), newBashTool(t), b.env(), "echo x > "+filepath.Join(b.ro, "new"))
 	note, _ := out["note"].(string)
@@ -1346,6 +1394,7 @@ func TestBashToolExplainsARefusal(t *testing.T) {
 }
 
 func TestBashToolReadsExitCode(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	out := runBash(t, context.Background(), newBashTool(t), b.env(), "echo out; exit 7")
 	if out["exitCode"] != float64(7) || out["output"] != "out\n" {
@@ -1409,6 +1458,7 @@ func waitStarted(t *testing.T, marker string) {
 // no handler and whose end is the end of the sandbox. The grace is far longer than
 // the handler needs, so a call that comes back in time didn't wait it out.
 func TestAStopLetsACommandClearUpInTheSandbox(t *testing.T) {
+	t.Parallel()
 	const script = `trap 'sleep 0.3; echo done > cleaned; exit 3' TERM; echo up > started; while :; do sleep 0.05; done`
 	tests := []struct {
 		name string
@@ -1489,6 +1539,7 @@ func TestAStopLeavesNothingInTheSandbox(t *testing.T) {
 }
 
 func TestTerminalWorksInTheSandbox(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	input, _ := json.Marshal(map[string]any{"command": "test -t 1 && echo is-a-tty && stty size", "tty": true})
 	res, err := newBashTool(t).Run(context.Background(), tools.Call{ID: "c1", Name: "bash", Input: input}, b.env())
@@ -1501,6 +1552,7 @@ func TestTerminalWorksInTheSandbox(t *testing.T) {
 }
 
 func TestReadToolStopsAtTheFolders(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	key := write(t, filepath.Join(b.home, ".ssh", "id"), "private key\n")
 	if err := os.Symlink(key, filepath.Join(b.rw, "link")); err != nil {
@@ -1528,6 +1580,7 @@ func TestReadToolStopsAtTheFolders(t *testing.T) {
 
 // The edit tool writes from the daemon, where nothing confines it but this.
 func TestEditToolStopsAtTheFolders(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	inner := mkdir(t, filepath.Join(b.rw, "locked"))
 	b.grant(inner, event.AccessRO)
@@ -1561,6 +1614,7 @@ func TestEditToolStopsAtTheFolders(t *testing.T) {
 }
 
 func TestEditToolReachesAGrantedFolder(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	granted := write(t, filepath.Join(b.outside, "granted"), "old\n")
 	ledger := edit.NewLedger()
@@ -1589,6 +1643,7 @@ func TestEditToolReachesAGrantedFolder(t *testing.T) {
 // git obeys its config outside any sandbox, so this is how a session would run
 // code unconfined: the edit tool writes the config, and the next git status runs it.
 func TestEditToolCantPlantGitConfig(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	need(t, "git")
 	init := exec.Command("git", "init", "-q")
@@ -1677,6 +1732,7 @@ func newAttachedBox(t *testing.T) *attachedBox {
 // An attachment opens its own copy, for reading, and nothing else: not the folder it
 // came from, not what is beside it in omni's home, and no way to change it.
 func TestAttachedCopyIsAllThatOpens(t *testing.T) {
+	t.Parallel()
 	a := newAttachedBox(t)
 
 	if out := a.mustPass(t, "cat "+a.copied); out != "attached\n" {
@@ -1732,6 +1788,7 @@ func TestAttachedCopyIsAllThatOpens(t *testing.T) {
 
 // A link in the session's own folder is no way round: it leads to the same rules.
 func TestALinkCantWidenAnAttachment(t *testing.T) {
+	t.Parallel()
 	a := newAttachedBox(t)
 	link := filepath.Join(a.rw, "link")
 	if err := os.Symlink(a.sibling, link); err != nil {
@@ -1768,6 +1825,7 @@ func TestALinkCantWidenAnAttachment(t *testing.T) {
 
 // Under a full escalation the floor stays, and so does the hole in it.
 func TestAttachedCopyUnderFullEscalation(t *testing.T) {
+	t.Parallel()
 	a := newAttachedBox(t)
 	if out, code := a.shEsc(t, tools.EscalateFull, "cat "+a.copied); code != 0 || out != "attached\n" {
 		t.Errorf("read: exit %d, %q", code, out)
@@ -1783,6 +1841,7 @@ func TestAttachedCopyUnderFullEscalation(t *testing.T) {
 // The hole has to work where a folder around the omni home brings it into reach,
 // which is where the mask goes over it, and the mask has to stay shut around the hole.
 func TestAttachedCopyInsideAMaskedHome(t *testing.T) {
+	t.Parallel()
 	a := newAttachedBox(t)
 	a.grant(filepath.Dir(a.omniHome), event.AccessRO)
 	if out := a.mustPass(t, "cat "+a.copied); out != "attached\n" {
@@ -1800,6 +1859,7 @@ func TestAttachedCopyInsideAMaskedHome(t *testing.T) {
 // What opens is what the log says, for a person's message only, and an entry the
 // daemon's function won't name opens nothing.
 func TestAttachmentsComeFromThePersonsMessages(t *testing.T) {
+	t.Parallel()
 	a := newAttachedBox(t)
 	ctx := context.Background()
 	store := sessionlog.NewStore(filepath.Join(a.root, "sessions"))
@@ -1846,6 +1906,7 @@ func TestAttachmentsComeFromThePersonsMessages(t *testing.T) {
 // any level, under any grant, and not through a hole made for something attached or a
 // staged program, even one that names the key's directory or a directory above it.
 func TestTheDeviceKeyIsOutOfReach(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	key, err := identity.DeviceKey(b.omniHome)
 	if err != nil {
@@ -1932,6 +1993,7 @@ func TestTheDeviceKeyIsOutOfReach(t *testing.T) {
 // server the daemon starts, such as the local OCR model's, listens there. Linux
 // already lets a command without network make a socket in its own namespace.
 func TestListenOpensOneSocket(t *testing.T) {
+	t.Parallel()
 	linux := runtime.GOOS == "linux"
 	// A Unix socket's path has to be short, and the box's scratch isn't.
 	scratch, err := os.MkdirTemp("/tmp", "omni")
@@ -2012,6 +2074,7 @@ func serveLoopback(t *testing.T) string {
 // full keeps the host's network, where no filter of a command's can tell one port
 // from another, so omni's ports stay in reach there, as the approval says.
 func TestFullCantReachOmnisOwnPorts(t *testing.T) {
+	t.Parallel()
 	linux := runtime.GOOS == "linux"
 	b := newBox(t)
 	// What the approval says follows this.
@@ -2077,6 +2140,7 @@ func portOf(addr string) string {
 // A list of omni's own ports that can't be read refuses full on macOS, where it would
 // shut them, rather than let a command reach them. Linux shuts none, so it goes on.
 func TestFullWithNoListOfOmnisPorts(t *testing.T) {
+	t.Parallel()
 	linux := runtime.GOOS == "linux"
 	b := newBox(t)
 	// The session's egress proxy has noted its port there already.
@@ -2153,6 +2217,7 @@ func killLeftAtEnd(t *testing.T, token string) {
 // what it started, which keeps the sandbox, and whatever the call was let reach, for
 // as long as it likes. It still ends when the call does, before the call returns.
 func TestADaemonizedChildEndsWithItsCall(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	token := newToken(t)
 	killLeftAtEnd(t, token)
@@ -2165,6 +2230,7 @@ func TestADaemonizedChildEndsWithItsCall(t *testing.T) {
 // Full access is approved for one command. A daemon it started keeps the network
 // only as long as that command, and not a moment past the call.
 func TestAnEscapedChildOfFullAccessLosesTheNetwork(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -2224,6 +2290,7 @@ func TestAnEscapedChildOfFullAccessLosesTheNetwork(t *testing.T) {
 // A background command runs on by design, and what it daemonized runs with it: until
 // the command finishes, it's stopped, or its session stops, and not past any of them.
 func TestADaemonizedChildOfABackgroundCommandEndsWithIt(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		after string // what the command does once its child has daemonized

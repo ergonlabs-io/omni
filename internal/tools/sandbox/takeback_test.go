@@ -125,6 +125,7 @@ func TestAsOwnerDoesntFollowAFolderSwappedForALink(t *testing.T) {
 // which os.RemoveAll alone can't do, and the read-only folder holding it gets its
 // mode back.
 func TestRemoveMadeTakesAReadOnlyTreeAway(t *testing.T) {
+	t.Parallel()
 	folder, _ := takeBackDirs(t)
 	git := filepath.Join(folder, ".git")
 	made := filepath.Join(git, "hooks-made")
@@ -197,6 +198,7 @@ func TestRemoveMadeDoesntFollowADirectorySwappedForALink(t *testing.T) {
 // A folder made writable for a try that fails again gets its mode back, the
 // special bits too, and was writable for that try.
 func TestAsOwnerPutsModesBackWhenTheSecondTryFails(t *testing.T) {
+	t.Parallel()
 	folder, _ := takeBackDirs(t)
 	git := filepath.Join(folder, ".git")
 	objects := filepath.Join(git, "objects")
@@ -248,6 +250,7 @@ func TestAsOwnerPutsModesBackWhenTheSecondTryFails(t *testing.T) {
 // Nothing above the deepest session folder holding a path is made writable, even
 // when the try fails for want of it there.
 func TestAsOwnerChangesNothingAboveTheDeepestFolder(t *testing.T) {
+	t.Parallel()
 	folder, _ := takeBackDirs(t)
 	inner := filepath.Join(folder, "inner")
 	git := filepath.Join(inner, ".git")

@@ -35,6 +35,7 @@ func testPlan() *plan {
 // The one allow past the floor's locks can only unlink, only in a worktree's
 // entry, and has to come before an anchor can stop it.
 func TestWorktreeEntriesAllowUnlinkingAlone(t *testing.T) {
+	t.Parallel()
 	p := testPlan()
 	p.gitDirs = []string{"/work/.git", "/work/ro/.git", "/work/mixed/.git", "/work/sub/.git"}
 	p.gitKids = []string{
@@ -64,6 +65,7 @@ func TestWorktreeEntriesAllowUnlinkingAlone(t *testing.T) {
 // Each of these rules closed a real hole, so each is pinned here as well as
 // being attacked in the escape tests.
 func TestSeatbeltBaseProfile(t *testing.T) {
+	t.Parallel()
 	for _, want := range []string{
 		"(deny default)",
 		"(allow signal (target same-sandbox))",
@@ -89,6 +91,7 @@ func TestSeatbeltBaseProfile(t *testing.T) {
 }
 
 func TestSeatbeltOrderIsThePolicy(t *testing.T) {
+	t.Parallel()
 	p := testPlan()
 	p.locked = append(p.locked, "/work/.claude")
 	profile, params := renderSeatbelt(p)
@@ -134,6 +137,7 @@ func TestSeatbeltOrderIsThePolicy(t *testing.T) {
 // the driver's two clients, after the floor so that the floor doesn't shut them
 // again, and nothing else.
 func TestSeatbeltGPUOnlyWithItsGrant(t *testing.T) {
+	t.Parallel()
 	gpuRules := []string{
 		`(allow iokit-open (iokit-user-client-class "AGXDeviceUserClient" "IOSurfaceRootUserClient"))`,
 		`(allow mach-lookup (xpc-service-name "com.apple.MTLCompilerService"))`,
@@ -166,6 +170,7 @@ func TestSeatbeltGPUOnlyWithItsGrant(t *testing.T) {
 }
 
 func TestSeatbeltNetworkComesBeforeTheFloor(t *testing.T) {
+	t.Parallel()
 	p := testPlan()
 	p.network = true
 	profile, _ := renderSeatbelt(p)
@@ -176,6 +181,7 @@ func TestSeatbeltNetworkComesBeforeTheFloor(t *testing.T) {
 
 // A path is data. Whatever it holds, it stays out of the profile's text.
 func TestSeatbeltPathsCantInjectRules(t *testing.T) {
+	t.Parallel()
 	p := testPlan()
 	evil := `/work/x")) (allow default) ;`
 	p.folders = append(p.folders, access{evil, true})
@@ -190,6 +196,7 @@ func TestSeatbeltPathsCantInjectRules(t *testing.T) {
 }
 
 func TestSeatbeltUsesAnAbsolutePath(t *testing.T) {
+	t.Parallel()
 	argv, _, err := seatbelt{}.wrap(nil, testPlan(), []string{"/bin/sh", "-c", "x"}, "/work")
 	if err != nil {
 		t.Fatal(err)
@@ -204,6 +211,7 @@ func TestSeatbeltUsesAnAbsolutePath(t *testing.T) {
 }
 
 func TestBubblewrapBaseProfile(t *testing.T) {
+	t.Parallel()
 	args, _, _ := bubblewrapArgs(testPlan(), "/work", holdNothing)
 	joined := " " + strings.Join(args, " ") + " "
 	for _, want := range []string{"--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-net", "--die-with-parent", "--cap-drop ALL", "--chdir /work"} {
@@ -221,6 +229,7 @@ func TestBubblewrapBaseProfile(t *testing.T) {
 }
 
 func TestBubblewrapNetworkFlag(t *testing.T) {
+	t.Parallel()
 	p := testPlan()
 	p.network = true
 	args, _, _ := bubblewrapArgs(p, "/work", holdNothing)
@@ -230,6 +239,7 @@ func TestBubblewrapNetworkFlag(t *testing.T) {
 }
 
 func TestBubblewrapLeavesLinksInPlace(t *testing.T) {
+	t.Parallel()
 	root := canonical(t, t.TempDir())
 	mounted, target := mkdir(t, filepath.Join(root, "mounted")), mkdir(t, filepath.Join(root, "target"))
 	symlink := func(path string) string {
@@ -282,6 +292,7 @@ func TestBubblewrapLeavesLinksInPlace(t *testing.T) {
 }
 
 func TestBubblewrapOrderIsThePolicy(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	mk := func(rel string) string { return mkdir(t, filepath.Join(root, rel)) }
 	work, ro := mk("work"), mk("work/ro")
@@ -326,6 +337,7 @@ func TestBubblewrapOrderIsThePolicy(t *testing.T) {
 // An unlock only lifts a lock. Whether the path can be written is the folders'
 // to say, at the unlock and around it.
 func TestBubblewrapUnlockLeavesAccessToTheFolders(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	work := mkdir(t, filepath.Join(root, "work"))
 	claude := mkdir(t, filepath.Join(work, ".claude"))
@@ -369,6 +381,7 @@ func TestBubblewrapUnlockLeavesAccessToTheFolders(t *testing.T) {
 }
 
 func TestMissingLocksGetAPlaceholder(t *testing.T) {
+	t.Parallel()
 	root := canonical(t, t.TempDir())
 	s := &Sandbox{placeholders: map[string]int{}}
 	dir := lockedName{filepath.Join(root, ".codex"), true}
@@ -401,6 +414,7 @@ func TestMissingLocksGetAPlaceholder(t *testing.T) {
 // ~/.ssh/rc is locked and hidden. The mask covers it, and an empty file left in
 // the real ~/.ssh by a daemon that died would be one sshd runs.
 func TestNoPlaceholderUnderAMask(t *testing.T) {
+	t.Parallel()
 	root := canonical(t, t.TempDir())
 	ssh := mkdir(t, filepath.Join(root, ".ssh"))
 	rc := lockedName{filepath.Join(ssh, "rc"), false}
@@ -415,6 +429,7 @@ func TestNoPlaceholderUnderAMask(t *testing.T) {
 }
 
 func TestPlaceholdersDontStandInForGitFiles(t *testing.T) {
+	t.Parallel()
 	root := canonical(t, t.TempDir())
 	git := mkdir(t, filepath.Join(root, ".git"))
 	p := &plan{folders: []access{{root, true}}, scratch: root}
@@ -433,6 +448,7 @@ func TestPlaceholdersDontStandInForGitFiles(t *testing.T) {
 }
 
 func TestGitPatternRefusesWhatGitObeys(t *testing.T) {
+	t.Parallel()
 	for path, locked := range map[string]bool{
 		"/w/.git":                             true,
 		"/w/.git/config":                      true,
@@ -473,6 +489,7 @@ func TestGitPatternRefusesWhatGitObeys(t *testing.T) {
 }
 
 func TestFindGitDirsLooksEverywhere(t *testing.T) {
+	t.Parallel()
 	root := canonical(t, t.TempDir())
 	var want []string
 	for _, repo := range []string{"", "vendor/a", "node_modules/b", ".hidden/c", "1/2/3/4/5/6"} {
@@ -491,6 +508,7 @@ func TestFindGitDirsLooksEverywhere(t *testing.T) {
 }
 
 func TestFindGitDirsSpendsItsBudgetOnTheShallowest(t *testing.T) {
+	t.Parallel()
 	root := canonical(t, t.TempDir())
 	mkdir(t, filepath.Join(root, "a", "b", "c", "d", ".git"))
 	shallow := mkdir(t, filepath.Join(root, "z", ".git"))
@@ -502,6 +520,7 @@ func TestFindGitDirsSpendsItsBudgetOnTheShallowest(t *testing.T) {
 // Rules are what Seatbelt's compile time grows with, so more repositories must
 // not mean more of them.
 func TestSeatbeltRulesDontGrowWithRepositories(t *testing.T) {
+	t.Parallel()
 	count := func(repos int) int {
 		p := testPlan()
 		for i := range repos {
@@ -562,6 +581,7 @@ func pairCall(audit, nr, kind uint32) [32]byte {
 }
 
 func TestSeccompFilter(t *testing.T) {
+	t.Parallel()
 	const refused = retErrno | uint32(syscall.EPERM)
 	for arch, a := range seccompArches {
 		off, err := seccompProgram(arch, false, false)
@@ -622,6 +642,7 @@ func TestSeccompFilter(t *testing.T) {
 }
 
 func TestSeccompFileHasNoName(t *testing.T) {
+	t.Parallel()
 	f, err := seccompFile("arm64", false, false)
 	if err != nil {
 		t.Fatal(err)
@@ -648,6 +669,7 @@ func (f fakeBackend) wrap(*Sandbox, *plan, []string, string) ([]string, []*os.Fi
 }
 
 func TestProbeCatchesASandboxThatRunsNothing(t *testing.T) {
+	t.Parallel()
 	for name, argv := range map[string][]string{
 		"exits 0 without running anything": {"/usr/bin/true"},
 		"fails":                            {"/usr/bin/false"},
@@ -686,6 +708,7 @@ func TestNewRefusesASandboxThatDoesntWork(t *testing.T) {
 }
 
 func TestNoBackendIsAnError(t *testing.T) {
+	t.Parallel()
 	if _, err := newBackend("plan9"); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("got %v", err)
 	}
@@ -695,6 +718,7 @@ func TestNoBackendIsAnError(t *testing.T) {
 }
 
 func TestExplainNeverAsksForMoreThanItCanSay(t *testing.T) {
+	t.Parallel()
 	s, err := build(Options{
 		Policy: func() (Policy, error) {
 			return Policy{Folders: []event.Folder{{Path: "/work", Access: event.AccessRW}}}, nil
@@ -724,6 +748,7 @@ func TestExplainNeverAsksForMoreThanItCanSay(t *testing.T) {
 }
 
 func TestExplainDoesNotAskForNetworkForASocket(t *testing.T) {
+	t.Parallel()
 	s, err := build(Options{
 		Policy: func() (Policy, error) {
 			return Policy{Folders: []event.Folder{{Path: "/work", Access: event.AccessRW}}}, nil
@@ -744,6 +769,7 @@ func TestExplainDoesNotAskForNetworkForASocket(t *testing.T) {
 }
 
 func TestConfineOnEveryEscalation(t *testing.T) {
+	t.Parallel()
 	s, err := build(Options{
 		Policy:   func() (Policy, error) { return Policy{}, nil },
 		Home:     t.TempDir(),
@@ -763,6 +789,7 @@ func TestConfineOnEveryEscalation(t *testing.T) {
 
 // An approval states these, so a person reads the same thing the plan does.
 func TestEscalationPlansWhatAnApprovalStates(t *testing.T) {
+	t.Parallel()
 	s, err := build(Options{
 		Policy:   func() (Policy, error) { return Policy{}, nil },
 		Home:     t.TempDir(),
@@ -805,6 +832,7 @@ func TestEscalationPlansWhatAnApprovalStates(t *testing.T) {
 }
 
 func TestProfilesNameNoHomeDirectory(t *testing.T) {
+	t.Parallel()
 	re := regexp.MustCompile(`/(Users|home)/`)
 	for name, text := range map[string]string{"base": seatbeltBase, "network": seatbeltNetwork, "floor": seatbeltFloor, "gpu": seatbeltGPU, "bwrap": bubblewrapBase} {
 		if re.MatchString(text) {
@@ -816,6 +844,7 @@ func TestProfilesNameNoHomeDirectory(t *testing.T) {
 // A place another command holds looks like any folder, and it goes when the last
 // user gives it back, so each command has to take a share of it.
 func TestAFrozenRepositoryTakesAShareInItsPlace(t *testing.T) {
+	t.Parallel()
 	root := canonical(t, t.TempDir())
 	mkdir(t, filepath.Join(root, ".git"))
 	mkdir(t, filepath.Join(root, ".omni"))

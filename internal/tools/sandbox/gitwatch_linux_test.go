@@ -30,6 +30,7 @@ func TestALinkToTheHomeDoesntReachThePersonsConfig(t *testing.T) {
 // A missing include planted through a link on the way is gone when the command
 // ends, link and all.
 func TestAnIncludePlantedThroughALinkIsGone(t *testing.T) {
+	t.Parallel()
 	b, repo := includeBox(t, "../cfg/local.conf", false)
 	b.sh(t, "mkdir other && printf '[core]\\n\\tfsmonitor = touch pwned\\n' > other/local.conf && ln -s ../other repo/cfg")
 	if _, err := os.Lstat(filepath.Join(repo, "cfg")); err == nil {
@@ -40,6 +41,7 @@ func TestAnIncludePlantedThroughALinkIsGone(t *testing.T) {
 // A command that makes the folder on the way to a missing include for its own
 // work keeps that work, and doesn't fail for it.
 func TestAFolderOnTheWayToAnIncludeKeepsItsWork(t *testing.T) {
+	t.Parallel()
 	b, repo := includeBox(t, "../cfg/local.conf", false)
 	if out, code := b.sh(t, "mkdir repo/cfg && echo out > repo/cfg/out"); code != 0 {
 		t.Fatalf("exit %d: %s", code, out)

@@ -164,6 +164,7 @@ func TestNoSilentFallbackToExternal(t *testing.T) {
 }
 
 func TestExternalRemedyIsPlain(t *testing.T) {
+	t.Parallel()
 	for _, goos := range []string{"darwin", "linux"} {
 		if r := remedy(goos); !strings.Contains(r, "[sandbox]") || !strings.Contains(r, "no sandbox of omni's") {
 			t.Errorf("%s: %q", goos, r)

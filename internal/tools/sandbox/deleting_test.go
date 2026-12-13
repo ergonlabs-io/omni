@@ -52,6 +52,7 @@ func repoUnchanged(t *testing.T, path, config string) {
 // what holds them. Each is tried in one command, and then split across two, since
 // what a command starts with depends on what the last one left.
 func TestARepositoryCantBeReplaced(t *testing.T) {
+	t.Parallel()
 	const evil = "cp -R repo evil; echo '# evil' > evil/.git/hooks/pre-commit; echo '# evil' >> evil/.git/config"
 	for name, steps := range map[string][]string{
 		"move it":                 {"mv repo moved"},
@@ -89,6 +90,7 @@ func TestARepositoryCantBeReplaced(t *testing.T) {
 
 // A parent is as good as the repository: a rename takes all of it.
 func TestAParentOfARepositoryCantBeReplaced(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	repo := newRepo(t, filepath.Join(b.rw, "a", "b", "repo"))
 	config := read(t, filepath.Join(repo, ".git", "config"))
@@ -101,6 +103,7 @@ func TestAParentOfARepositoryCantBeReplaced(t *testing.T) {
 
 // Deleting empties a tree. What is left is what keeps the place.
 func TestDeletingEmptiesATreeHoldingARepository(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	need(t, "git")
 	newRepo(t, filepath.Join(b.rw, "origin"))
@@ -123,6 +126,7 @@ func TestDeletingEmptiesATreeHoldingARepository(t *testing.T) {
 
 // Scratch isn't locked, which is what the message offers.
 func TestAClonePutInScratchCanGoAgain(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	need(t, "git")
 	newRepo(t, filepath.Join(b.rw, "origin"))
@@ -143,6 +147,7 @@ func worktreeBox(t *testing.T) (*box, string) {
 }
 
 func TestWorktreeRemoveLetsGoOfTheBranch(t *testing.T) {
+	t.Parallel()
 	b, kid := worktreeBox(t)
 	repo := filepath.Join(b.rw, "repo")
 	out, code := b.sh(t, "git -C repo worktree remove ../W")
@@ -172,6 +177,7 @@ func TestWorktreeRemoveLetsGoOfTheBranch(t *testing.T) {
 // Nothing git worktree remove clears can come back, in that command or later, and
 // what it can't clear stays as it was.
 func TestAWorktreeThatWentCantBeReplaced(t *testing.T) {
+	t.Parallel()
 	for name, tail := range map[string]string{"same command": "; ", "next command": ""} {
 		t.Run(name, func(t *testing.T) {
 			b, kid := worktreeBox(t)
@@ -220,6 +226,7 @@ func TestAWorktreeThatWentCantBeReplaced(t *testing.T) {
 
 // Only a linked worktree's git directory gives anything up, and only unlinking.
 func TestUnlinkingIsLimitedToWorktreeEntries(t *testing.T) {
+	t.Parallel()
 	b, kid := worktreeBox(t)
 	module := filepath.Join(b.rw, "repo", ".git", "modules", "sub")
 	moduleConfig := write(t, filepath.Join(module, "config"), "[core]\n")
@@ -250,6 +257,7 @@ func TestUnlinkingIsLimitedToWorktreeEntries(t *testing.T) {
 
 // What holds a child's locked files is worth as much as they are.
 func TestGitChildrenCantBeSwappedForACopy(t *testing.T) {
+	t.Parallel()
 	b, kid := worktreeBox(t)
 	module := filepath.Join(b.rw, "repo", ".git", "modules", "libs", "sub")
 	write(t, filepath.Join(module, "HEAD"), "ref: refs/heads/main\n")
@@ -274,6 +282,7 @@ func TestGitChildrenCantBeSwappedForACopy(t *testing.T) {
 
 // A read-only folder under a read-write one stays shut, whatever the allow says.
 func TestWorktreeEntriesInAReadOnlyFolderStayShut(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	inner := newRepo(t, filepath.Join(b.rw, "shut", "repo"))
 	gitIn(t, inner, "worktree", "add", "-q", "-b", "wt", filepath.Join(b.rw, "shut", "W"))
@@ -288,6 +297,7 @@ func TestWorktreeEntriesInAReadOnlyFolderStayShut(t *testing.T) {
 // Two commands at once: one takes a worktree away and the other tries to use the
 // gap, on rules that were written while it was all still there.
 func TestARunningCommandCantFillWhatAnotherOneRemoved(t *testing.T) {
+	t.Parallel()
 	b, kid := worktreeBox(t)
 	flag := filepath.Join(b.rw, "go")
 	done := make(chan string, 1)
@@ -336,6 +346,7 @@ func bashNote(t *testing.T, b *box, script string) (string, bool) {
 }
 
 func TestTheAgentIsToldWhyATreeStayed(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	need(t, "git")
 	newRepo(t, filepath.Join(b.rw, "origin"))
@@ -354,6 +365,7 @@ func TestTheAgentIsToldWhyATreeStayed(t *testing.T) {
 }
 
 func TestTheAgentIsToldWhyTheFloorStayed(t *testing.T) {
+	t.Parallel()
 	b := newBoxOver(t, func(b *box) {
 		write(t, filepath.Join(b.home, ".config", "gh", "hosts.yml"), "fake\n")
 		write(t, filepath.Join(b.home, ".config", "tool", "x"), "fake\n")
@@ -392,6 +404,7 @@ func repoWithLockedFiles(t *testing.T, b *box) string {
 // git says it switched, and exits 0, with the locked files as they were. So this is
 // the one place a note has to reach a command that worked.
 func TestACheckoutThatLeavesLockedFilesSaysSo(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	repo := repoWithLockedFiles(t, b)
 	b.grant(repo, event.AccessRW)
@@ -406,6 +419,7 @@ func TestACheckoutThatLeavesLockedFilesSaysSo(t *testing.T) {
 
 // What that note tells the agent to do has to work.
 func TestALockedFileCanBeReadInAWorktreeInScratch(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	repoWithLockedFiles(t, b)
 	dir := filepath.Join(b.sb.Scratch(), "worktree")
@@ -416,6 +430,7 @@ func TestALockedFileCanBeReadInAWorktreeInScratch(t *testing.T) {
 }
 
 func TestANoteOnGitsOwnFilesLeavesCheckoutOut(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	newRepo(t, filepath.Join(b.rw, "repo"))
 	note, failed := bashNote(t, b, "cd repo && echo x >> .git/config")
@@ -426,6 +441,7 @@ func TestANoteOnGitsOwnFilesLeavesCheckoutOut(t *testing.T) {
 
 // A note is all an ordinary failure gets, and only when something was refused.
 func TestABusyFileThatIsntOursGetsNoNote(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	if note := b.sb.Explain("rm: cannot remove 'some/file': Device or resource busy"); note != "" {
 		t.Errorf("note %q", note)

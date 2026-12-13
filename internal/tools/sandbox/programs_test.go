@@ -36,6 +36,7 @@ func copyProgram(t *testing.T, dir string) string {
 // in Programs, and nothing else there can, and it can't be changed. An attached
 // file's directory, by contrast, is for reading only.
 func TestProgramsInOmniHomeRunButStayShut(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	engine := filepath.Join(b.omniHome, "run", "docs-1", "engine")
 	program := copyProgram(t, filepath.Join(engine, "bin"))

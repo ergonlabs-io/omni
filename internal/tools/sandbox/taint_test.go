@@ -16,6 +16,7 @@ import (
 // A command's network is what the plan it was confined by gives it, which is what
 // taints a session: its grant, an escalation, or no sandbox of omni's at all.
 func TestAConfinedCommandSaysWhetherItHasTheNetwork(t *testing.T) {
+	t.Parallel()
 	dir := canonical(t, t.TempDir())
 	for name, c := range map[string]struct {
 		granted, external bool
@@ -59,6 +60,7 @@ func TestAConfinedCommandSaysWhetherItHasTheNetwork(t *testing.T) {
 // The project is the folders a session started with, its scratch, and what a person
 // attached. A folder granted later, the system, and a link out of the project aren't.
 func TestOutsideIsAnythingButTheProject(t *testing.T) {
+	t.Parallel()
 	root := canonical(t, t.TempDir())
 	work := mkdir(t, filepath.Join(root, "work"))
 	docs := mkdir(t, filepath.Join(root, "docs"))
@@ -106,6 +108,7 @@ func TestOutsideIsAnythingButTheProject(t *testing.T) {
 
 // A project folder that a link has come to stand on the way to isn't the project.
 func TestAProjectFolderThatMovedIsOutside(t *testing.T) {
+	t.Parallel()
 	root := canonical(t, t.TempDir())
 	elsewhere := mkdir(t, filepath.Join(root, "elsewhere"))
 	write(t, filepath.Join(elsewhere, "x.txt"), "x\n")
@@ -126,6 +129,7 @@ func TestAProjectFolderThatMovedIsOutside(t *testing.T) {
 }
 
 func TestTheLogNamesTheProject(t *testing.T) {
+	t.Parallel()
 	folders := []event.Folder{{Path: "/work", Access: event.AccessRW}}
 	p, err := FromLog(emptyLog{}, folders, false, nil)()
 	if err != nil {
@@ -144,6 +148,7 @@ func (emptyLog) Read(context.Context, uint64, int) ([]event.Entry, error) { retu
 // too, and so is a toolchain's cache. Nothing else outside the project is, and a link
 // out of one isn't.
 func TestDependenciesAreForReading(t *testing.T) {
+	t.Parallel()
 	root := canonical(t, t.TempDir())
 	work := mkdir(t, filepath.Join(root, "work"))
 	granted := mkdir(t, filepath.Join(root, "granted"))
@@ -191,6 +196,7 @@ func TestDependenciesAreForReading(t *testing.T) {
 // all of it under a full escalation or with no sandbox of omni's. The project, a
 // folder inside it, scratch, attachments and the system aren't in it.
 func TestAConfinedCommandSaysWhatItCanReadOutsideTheProject(t *testing.T) {
+	t.Parallel()
 	root := canonical(t, t.TempDir())
 	work := mkdir(t, filepath.Join(root, "home", "work"))
 	inside := mkdir(t, filepath.Join(work, "vendor-copy"))

@@ -19,6 +19,7 @@ import (
 )
 
 func TestEveryHiddenPathHoldsUnderAGrant(t *testing.T) {
+	t.Parallel()
 	names := slices.Concat(hiddenInHome, hiddenInHomeOn[runtime.GOOS])
 	var paths []string
 	b := newBoxOver(t, func(b *box) {
@@ -40,6 +41,7 @@ func TestEveryHiddenPathHoldsUnderAGrant(t *testing.T) {
 // Rules and mounts go by path, so moving a directory that holds a floor path
 // would take it out of their reach.
 func TestRenamingAParentDoesntOpenTheFloor(t *testing.T) {
+	t.Parallel()
 	var token, config string
 	b := newBoxOver(t, func(b *box) {
 		token = write(t, filepath.Join(b.home, ".config", "gh", "hosts.yml"), "fake token\n")
@@ -69,6 +71,7 @@ func TestRenamingAParentDoesntOpenTheFloor(t *testing.T) {
 }
 
 func TestWhatRunsOnOpeningAFolderIsLocked(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{".vscode/tasks.json", ".vscode/settings.json", ".idea/watcherTasks.xml", ".cursor/rules/a.mdc"} {
 		t.Run(name, func(t *testing.T) {
 			b := newBox(t)
@@ -90,6 +93,7 @@ func TestWhatRunsOnOpeningAFolderIsLocked(t *testing.T) {
 
 // Each of these needs someone to ask first, and a session has work to do there.
 func TestWhatRunsWhenAskedStaysOpen(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	for _, name := range []string{".envrc", ".mise.toml", ".tool-versions", ".devcontainer/devcontainer.json", ".githooks/pre-commit", "Makefile"} {
 		b.mustPass(t, "mkdir -p "+filepath.Dir(name)+" && echo x > "+name)
@@ -101,6 +105,7 @@ func TestWhatRunsWhenAskedStaysOpen(t *testing.T) {
 
 // A placeholder can't be allowed to end up in a commit.
 func TestLocksLeaveNothingForGitToAdd(t *testing.T) {
+	t.Parallel()
 	need(t, "git")
 	b := newBox(t)
 	gitIn(t, b.rw, "init", "-q")
@@ -121,6 +126,7 @@ func TestLocksLeaveNothingForGitToAdd(t *testing.T) {
 
 // What stands in for them is a directory, which is no use for getting past it.
 func TestMissingFolderConfigsCantBeCreated(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	for _, name := range []string{".mcp.json", ".omni.conf"} {
 		for _, script := range []string{
@@ -142,6 +148,7 @@ func TestMissingFolderConfigsCantBeCreated(t *testing.T) {
 }
 
 func TestHookManagersAreLocked(t *testing.T) {
+	t.Parallel()
 	for _, repo := range slices.Concat([]string{"."}, nestedRepos) {
 		t.Run(repo, func(t *testing.T) {
 			b := newBox(t)
@@ -173,6 +180,7 @@ func TestHookManagersAreLocked(t *testing.T) {
 }
 
 func TestMissingHuskyIsLocked(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	write(t, filepath.Join(b.rw, "sub", "repo", ".git", "config"), "[core]\n")
 	b.mustFail(t, "mkdir -p sub/repo/.husky/x")
@@ -180,6 +188,7 @@ func TestMissingHuskyIsLocked(t *testing.T) {
 }
 
 func TestHooksPathIsLocked(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, config, dir string }{
 		{"relative", "[core]\n\thooksPath = .githooks\n", "repo/.githooks"},
 		{"deep", "[core]\n\thooksPath = tools/git/hooks\n", "repo/tools/git/hooks"},
@@ -221,6 +230,7 @@ func testHooksLocked(t *testing.T, b *box, hook string) {
 }
 
 func TestHooksPathThatDoesntExistIsLocked(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	write(t, filepath.Join(b.rw, "repo", ".git", "config"), "[core]\n\thooksPath = ci/hooks\n")
 	dir := filepath.Join(b.rw, "repo", "ci", "hooks")
@@ -239,6 +249,7 @@ func TestHooksPathThatDoesntExistIsLocked(t *testing.T) {
 }
 
 func TestHooksPathOutsideTheRepository(t *testing.T) {
+	t.Parallel()
 	var hook string
 	b := newBoxOver(t, func(b *box) {
 		hook = write(t, filepath.Join(b.rw, "shared", "pre-commit"), "#!/bin/sh\n")
@@ -254,6 +265,7 @@ func TestHooksPathOutsideTheRepository(t *testing.T) {
 }
 
 func TestHooksPathInHomeIsLocked(t *testing.T) {
+	t.Parallel()
 	var hook string
 	b := newBoxOver(t, func(b *box) {
 		hook = write(t, filepath.Join(b.home, ".githooks", "pre-commit"), "#!/bin/sh\n")
@@ -264,6 +276,7 @@ func TestHooksPathInHomeIsLocked(t *testing.T) {
 }
 
 func TestUserHooksPathInXDGConfigIsLocked(t *testing.T) {
+	t.Parallel()
 	var hook string
 	b := newBoxOver(t, func(b *box) {
 		hook = write(t, filepath.Join(b.home, "hooks", "pre-commit"), "#!/bin/sh\n")
@@ -275,6 +288,7 @@ func TestUserHooksPathInXDGConfigIsLocked(t *testing.T) {
 
 // A linked worktree has its hooks at its own top, from the config it shares.
 func TestHooksPathInALinkedWorktree(t *testing.T) {
+	t.Parallel()
 	need(t, "git")
 	b := newBox(t)
 	repo := filepath.Join(b.rw, "repo")
@@ -288,6 +302,7 @@ func TestHooksPathInALinkedWorktree(t *testing.T) {
 
 // The folder can be part of a repository the walk never starts from.
 func TestHooksPathInAFolderInsideARepository(t *testing.T) {
+	t.Parallel()
 	var hook string
 	b := newBoxOver(t, func(b *box) {
 		write(t, filepath.Join(b.root, "work", ".git", "config"), "[core]\n\thooksPath = rw/hooks\n")
@@ -297,6 +312,7 @@ func TestHooksPathInAFolderInsideARepository(t *testing.T) {
 }
 
 func TestGitWorksWithItsHooksMoved(t *testing.T) {
+	t.Parallel()
 	need(t, "git")
 	b := newBox(t)
 	gitIn(t, b.rw, "init", "-q")
@@ -317,6 +333,7 @@ func TestGitWorksWithItsHooksMoved(t *testing.T) {
 
 // The daemon reads these, and a command can have put anything there.
 func TestHostileGitFilesCantStopACommand(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	fifo := filepath.Join(b.rw, "a", ".git", "config")
 	mkdir(t, filepath.Dir(fifo))
@@ -355,6 +372,7 @@ func TestHostileGitFilesCantStopACommand(t *testing.T) {
 }
 
 func TestHooksPathIn(t *testing.T) {
+	t.Parallel()
 	for config, want := range map[string]string{
 		"":                                         "",
 		"[core]\n":                                 "",
@@ -385,6 +403,7 @@ func TestHooksPathIn(t *testing.T) {
 // A repository that clears the user's hooks doesn't get them, and one with
 // nothing of its own does, from its own top if the path is relative.
 func TestHookDirsFollowsGit(t *testing.T) {
+	t.Parallel()
 	root := canonical(t, t.TempDir())
 	home := mkdir(t, filepath.Join(root, "home"))
 	write(t, filepath.Join(home, ".gitconfig"), "[core]\n\thooksPath = rel\n")
@@ -399,6 +418,7 @@ func TestHookDirsFollowsGit(t *testing.T) {
 }
 
 func TestSeatbeltRulesDontGrowWithHookDirectories(t *testing.T) {
+	t.Parallel()
 	count := func(repos int) int {
 		p := testPlan()
 		for i := range repos {
@@ -415,6 +435,7 @@ func TestSeatbeltRulesDontGrowWithHookDirectories(t *testing.T) {
 // The profile denies by default, so a session pays only for the floor it reaches.
 // A root inside a floor path counts, as a tool on PATH under ~/.fly does.
 func TestSeatbeltRulesOnlyWhatIsInReach(t *testing.T) {
+	t.Parallel()
 	hidden := []string{"/home/u/.ssh", "/home/u/.fly", "/work/.ssh", "/opt/homebrew/var"}
 	p := testPlan()
 	p.system = []string{"/opt"}
@@ -450,6 +471,7 @@ func gitIn(t *testing.T, dir string, args ...string) {
 // Keys and tokens a home granted to read would otherwise give out: each is a tool's
 // own credential, which no build reads.
 func TestMoreCredentialsInTheHomeAreHidden(t *testing.T) {
+	t.Parallel()
 	names := []string{
 		".config/git/credentials", ".okta/config", ".tsh/keys", ".config/rclone/rclone.conf",
 		".cache/huggingface/token", ".huggingface/token", ".config/hub", ".config/glab-cli/config.yml",
@@ -480,6 +502,7 @@ func TestMoreCredentialsInTheHomeAreHidden(t *testing.T) {
 // so that pyenv install, gem install, asdf reshim, volta, bun add -g and deno
 // install -g work once a person approves them.
 func TestStartupFilesInTheHomeAreLocked(t *testing.T) {
+	t.Parallel()
 	names := []string{
 		".zshrc.local", ".bashrc.local", ".zshrc.d/x.zsh", ".bashrc.d/x.sh",
 		".oh-my-zsh/oh-my-zsh.sh", ".oh-my-zsh/plugins/git/git.plugin.zsh", ".oh-my-zsh/custom/x.zsh",
@@ -522,6 +545,7 @@ func TestStartupFilesInTheHomeAreLocked(t *testing.T) {
 // The secrets in Linux's /etc that root, as a container runs commands, could read.
 // The list is checked here on any platform; escape_linux_test reads them there.
 func TestLinuxSystemSecretsAreListed(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{
 		"/etc/shadow-", "/etc/gshadow-", "/etc/sudoers.d", "/etc/security/opasswd",
 		"/etc/ssl/private", "/etc/pki/tls/private", "/etc/letsencrypt", "/etc/kubernetes", "/etc/rancher",

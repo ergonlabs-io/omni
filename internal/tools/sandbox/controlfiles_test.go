@@ -28,6 +28,7 @@ func gitOutside(t *testing.T, dir string, args ...string) {
 // points git at it. A commondir that wasn't there can't be made, so the person's
 // next git status, outside the sandbox, runs nothing.
 func TestAMissingCommondirCantBeMade(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	repo := newRepo(t, filepath.Join(b.rw, "repo"))
 	ran := filepath.Join(t.TempDir(), "ran")
@@ -80,6 +81,7 @@ func TestAMissingCommondirCantBeMade(t *testing.T) {
 // The rest that has no placeholder on Linux: config.worktree without the grant,
 // a linked worktree's pointers, the hook managers' files and .cursorrules.
 func TestMissingControlFilesCantBeMade(t *testing.T) {
+	t.Parallel()
 	b, kid := worktreeBox(t)
 	repo := filepath.Join(b.rw, "repo")
 	paths := []string{
@@ -131,6 +133,7 @@ func chmodBack(t *testing.T, paths ...string) {
 // a-w .git, doesn't keep it: the folder is the person's, and so the sandbox's to
 // make writable for as long as removing it takes. Its mode is put back.
 func TestSweepTakesBackWhatIsInAReadOnlyFolder(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	git := filepath.Join(root, "repo", ".git")
 	if err := os.MkdirAll(git, 0o755); err != nil {
@@ -170,6 +173,7 @@ func TestSweepTakesBackWhatIsInAReadOnlyFolder(t *testing.T) {
 // A folder further up made unsearchable and read-only is made usable too, top
 // down, and put back.
 func TestSweepTakesBackWhatIsUnderAReadOnlyGrandparent(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
 	git := filepath.Join(repo, ".git")
@@ -208,6 +212,7 @@ func TestSweepTakesBackWhatIsUnderAReadOnlyGrandparent(t *testing.T) {
 // writable: that can be outside the session's folders. What is there stays, and
 // the person, not only the model, is told.
 func TestSweepWontChangeAFolderThroughALink(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	outside := t.TempDir()
 	hooks := filepath.Join(outside, "lefthook.yml")
@@ -241,6 +246,7 @@ func TestSweepWontChangeAFolderThroughALink(t *testing.T) {
 // Nothing above the session's folder is made writable, even to remove what a
 // command made.
 func TestSweepWontChangeAFolderAboveTheSessions(t *testing.T) {
+	t.Parallel()
 	above := t.TempDir()
 	root := filepath.Join(above, "project")
 	if err := os.MkdirAll(root, 0o755); err != nil {
@@ -282,6 +288,7 @@ func TestSweepWontChangeAFolderAboveTheSessions(t *testing.T) {
 // A git setting a command makes under the grant, in a .git it then makes
 // read-only, is undone all the same.
 func TestUndoConfigInAReadOnlyGitDir(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	git := filepath.Join(root, "repo", ".git")
 	if err := os.MkdirAll(git, 0o755); err != nil {

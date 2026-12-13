@@ -16,6 +16,7 @@ import (
 // reach it: under omni's home, at every escalation and with folder grants over the
 // home and omni's home. Only the session's model is shown it, as a tool result.
 func TestACommandCantReadWhatABrowserShowed(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	const planted = "PLANTED-page-3b9e41d7"
 	sessions := filepath.Join(b.omniHome, "sessions")

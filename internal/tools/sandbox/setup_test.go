@@ -41,6 +41,7 @@ func TestBwrapOnPathIsIgnored(t *testing.T) {
 }
 
 func TestFindBwrap(t *testing.T) {
+	t.Parallel()
 	root := canonical(t, t.TempDir())
 	system := mkdir(t, filepath.Join(root, "system"))
 	agent := mkdir(t, filepath.Join(root, "agent"))
@@ -121,6 +122,7 @@ func TestProbeRefusesAWrapperThatConfinesNothing(t *testing.T) {
 }
 
 func TestProbeRefusesAWrapperScript(t *testing.T) {
+	t.Parallel()
 	wrapper := write(t, filepath.Join(t.TempDir(), "wrapper"), "#!/bin/sh\nexec \"$@\"\n")
 	if err := os.Chmod(wrapper, 0o755); err != nil {
 		t.Fatal(err)
@@ -150,6 +152,7 @@ func (w wrapping) wrap(_ *Sandbox, _ *plan, argv []string, _ string) ([]string, 
 }
 
 func TestLockThatCantBeAppliedStops(t *testing.T) {
+	t.Parallel()
 	root := canonical(t, t.TempDir())
 	p := &plan{folders: []access{{root, true}}, scratch: root}
 	p.lockFolder(root)
@@ -171,6 +174,7 @@ func TestLockThatCantBeAppliedStops(t *testing.T) {
 }
 
 func TestMaskThatCantBeAppliedStops(t *testing.T) {
+	t.Parallel()
 	root := canonical(t, t.TempDir())
 	secret := filepath.Join(root, ".aws")
 	p := &plan{folders: []access{{root, true}}, scratch: root, hidden: []string{secret}}
@@ -187,6 +191,7 @@ func TestMaskThatCantBeAppliedStops(t *testing.T) {
 }
 
 func TestMaskOverAnythingButALink(t *testing.T) {
+	t.Parallel()
 	root := canonical(t, t.TempDir())
 	fifo := filepath.Join(root, "fifo")
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
@@ -203,6 +208,7 @@ func TestMaskOverAnythingButALink(t *testing.T) {
 }
 
 func TestHiddenLinkStopsOnceItPointsElsewhere(t *testing.T) {
+	t.Parallel()
 	root := canonical(t, t.TempDir())
 	target, other := mkdir(t, filepath.Join(root, "target")), mkdir(t, filepath.Join(root, "other"))
 	name := filepath.Join(root, ".aws")
@@ -243,6 +249,7 @@ func linuxBox(t *testing.T, rw string) *Sandbox {
 }
 
 func TestConfineGivesPlacesBackWhenItStops(t *testing.T) {
+	t.Parallel()
 	home := canonical(t, t.TempDir())
 	// Nothing can be made under a file, and the masks come after the locks.
 	write(t, filepath.Join(home, ".config"), "a file\n")
@@ -261,6 +268,7 @@ func TestConfineGivesPlacesBackWhenItStops(t *testing.T) {
 // A command can shut its own folder, so that isn't a reason to skip a lock: it
 // could open the folder again and make the file.
 func TestShuttingOurOwnFolderDoesntSkipLocks(t *testing.T) {
+	t.Parallel()
 	if os.Getuid() == 0 {
 		t.Skip("root isn't stopped by a mode")
 	}
@@ -276,6 +284,7 @@ func TestShuttingOurOwnFolderDoesntSkipLocks(t *testing.T) {
 }
 
 func TestOutOfReach(t *testing.T) {
+	t.Parallel()
 	mine := filepath.Join(canonical(t, t.TempDir()), "a", "b")
 	denied := fmt.Errorf("make: %w", fs.ErrPermission)
 	if !outOfReach(mine, syscall.EROFS) {
@@ -293,6 +302,7 @@ func TestOutOfReach(t *testing.T) {
 }
 
 func TestSomeoneElsesDirectoryNeedsNoPlaceholder(t *testing.T) {
+	t.Parallel()
 	if os.Getuid() == 0 {
 		t.Skip("root can write there")
 	}
@@ -307,6 +317,7 @@ func TestSomeoneElsesDirectoryNeedsNoPlaceholder(t *testing.T) {
 }
 
 func TestPlaceholdersMakeTheirParents(t *testing.T) {
+	t.Parallel()
 	root := canonical(t, t.TempDir())
 	config := filepath.Join(root, ".config")
 	gh, gcloud := filepath.Join(config, "gh"), filepath.Join(config, "deep", "gcloud")
@@ -350,6 +361,7 @@ func TestPlaceholdersMakeTheirParents(t *testing.T) {
 }
 
 func TestMissingHiddenPathsUnderAHomeGrant(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	b.grant(b.home, event.AccessRW)
 	config := filepath.Join(b.home, ".config")

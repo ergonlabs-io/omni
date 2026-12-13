@@ -35,6 +35,7 @@ func store(t *testing.T, b *box) (dir string, s *checkpoint.Store) {
 // which runs in the daemon, would write whatever it was told. So nothing may reach
 // it: not to read, write, list, move or link, and not with an escalation either.
 func TestACommandCantReachAStore(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	dir, s := store(t, b)
 	refs := filepath.Join(dir, "refs/checkpoints")
@@ -103,6 +104,7 @@ func storeText(t *testing.T, dir string) string {
 // An attached file's directory is the one hole in the floor. It must not be the
 // session's directory, or the store would come with it.
 func TestAttachedFilesOpenNoStore(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	dir, _ := store(t, b)
 	attached := filepath.Join(b.omniHome, "sessions", "ses_1", "artifacts", "art_1")
@@ -120,6 +122,7 @@ func TestAttachedFilesOpenNoStore(t *testing.T) {
 // lists live apart, so this is what keeps them the same. The daemon reads files no
 // sandbox holds it from, so a store is as good a way to a secret as any other.
 func TestTheFloorStaysOutOfStores(t *testing.T) {
+	t.Parallel()
 	// What's under Library only means anything in a home, and Held has that.
 	covered := func(p string) bool {
 		first, _, _ := strings.Cut(p, "/")
@@ -162,6 +165,7 @@ func TestTheFloorStaysOutOfStores(t *testing.T) {
 }
 
 func TestHeldListsWhatASessionCantChange(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	inside := mkdir(t, filepath.Join(b.rw, "vendor"))
 	b.set(func(p *Policy) { p.Folders = append(p.Folders, event.Folder{Path: inside, Access: event.AccessRO}) })
@@ -184,6 +188,7 @@ func TestHeldListsWhatASessionCantChange(t *testing.T) {
 // A walk of a folder the floor reaches into leaves that out, even a folder as wide
 // as a home directory.
 func TestAStoreOfAHomeLeavesTheFloorOut(t *testing.T) {
+	t.Parallel()
 	const bait = "OMNI-BAIT-home"
 	b := newBox(t)
 	write(t, filepath.Join(b.home, ".ssh", "id_rsa"), bait)

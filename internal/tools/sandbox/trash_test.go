@@ -27,6 +27,7 @@ func trashFiles(bin string) string {
 // escalation. A command that could would have the daemon follow a link it planted
 // there, or read back a deleted secret. These are the box's fake home's Trash.
 func TestTheTrashIsShutToCommands(t *testing.T) {
+	t.Parallel()
 	var bin, old string
 	b := newBoxOver(t, func(b *box) {
 		bin = trash.Dir(b.home)
@@ -70,6 +71,7 @@ func TestTheTrashIsShutToCommands(t *testing.T) {
 
 // A home with no Trash yet: a command can't make one for the daemon to use later.
 func TestACommandCantMakeTheTrash(t *testing.T) {
+	t.Parallel()
 	b := newBoxOver(t, nil)
 	b.grant(b.home, event.AccessRW)
 	bin := trash.Dir(b.home)

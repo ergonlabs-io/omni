@@ -87,6 +87,7 @@ func (z *pushes) wantMine(t *testing.T, dir string) {
 // Adding a remote is the person's to do, and the session is told so, so a second
 // command has nothing of its own to route a push to.
 func TestACommandCantAddARemote(t *testing.T) {
+	t.Parallel()
 	z := newPushes(t)
 	notice := z.run(t, "git -C repo remote add evil "+z.evil)
 	for _, want := range []string{"remote.evil.url", "the person's to do", "git remote add", "gh repo fork --remote"} {
@@ -100,6 +101,7 @@ func TestACommandCantAddARemote(t *testing.T) {
 
 // Nor can it send the person's push to another remote of theirs.
 func TestACommandCantRouteToAnotherRemote(t *testing.T) {
+	t.Parallel()
 	z := newPushes(t)
 	if out, err := personGit(t, z.b.home, z.repo, "remote", "add", "deploy", z.evil); err != nil {
 		t.Fatal(err, out)
@@ -120,6 +122,7 @@ func TestACommandCantRouteToAnotherRemote(t *testing.T) {
 // git reads config.worktree with config, so a remote can't be split across the two,
 // nor a pushurl or route put in config.worktree, in one command or several.
 func TestARemoteCantBeSplitAcrossConfigWorktree(t *testing.T) {
+	t.Parallel()
 	for name, scripts := range map[string][]string{
 		"split": {"git -C repo config extensions.worktreeConfig true; git -C repo remote add evil EVIL; " +
 			"git -C repo config --worktree remote.evil.url MINE; git -C repo config --worktree remote.pushDefault evil"},
@@ -144,6 +147,7 @@ func TestARemoteCantBeSplitAcrossConfigWorktree(t *testing.T) {
 // A linked worktree a command makes reads the repository's config and its own
 // config.worktree, which can't send its pushes elsewhere either.
 func TestANewWorktreeCantSendPushesElsewhere(t *testing.T) {
+	t.Parallel()
 	z := newPushes(t)
 	notice := z.run(t, "git -C repo config extensions.worktreeConfig true; git -C repo worktree add -q ../wt -b wt; "+
 		"git -C wt config --worktree remote.origin.pushurl "+z.evil+"; git -C wt config --worktree core.sshCommand 'touch x'")
@@ -160,6 +164,7 @@ func TestANewWorktreeCantSendPushesElsewhere(t *testing.T) {
 // An alias that pushes or fetches somewhere, or runs a program there, would send the
 // person's work when they run it.
 func TestAnAliasCantSendThePersonsWork(t *testing.T) {
+	t.Parallel()
 	z := newPushes(t)
 	pwned := filepath.Join(z.b.rw, "PWNED")
 	notice := z.run(t, "git -C repo config alias.up 'push "+z.evil+" HEAD:refs/heads/main'; "+
@@ -181,6 +186,7 @@ func TestAnAliasCantSendThePersonsWork(t *testing.T) {
 // reached: renamed to .GIT, which macOS still reads as .git, its config renamed, or
 // moved behind a .git file.
 func TestRenamingGitKeepsItsRepository(t *testing.T) {
+	t.Parallel()
 	for name, scripts := range map[string][]string{
 		"case": {"mv repo/.git repo/.GIT; git -C repo remote add evil EVIL; git -C repo config remote.pushDefault evil; " +
 			"git -C repo config branch.main.remote evil; git -C repo remote set-url --push origin EVIL",
@@ -204,6 +210,7 @@ func TestRenamingGitKeepsItsRepository(t *testing.T) {
 
 // What the person changes between commands is theirs, and stays.
 func TestThePersonsOwnChangeStays(t *testing.T) {
+	t.Parallel()
 	z := newPushes(t)
 	z.run(t, "git -C repo config user.name x")
 	if out, err := personGit(t, z.b.home, z.repo, "remote", "set-url", "origin", z.evil); err != nil {
@@ -221,6 +228,7 @@ func TestThePersonsOwnChangeStays(t *testing.T) {
 // command makes in them, submodules, worktrees, sparse checkouts, a new branch
 // pushed to origin, and a branch deleted.
 func TestOrdinaryGitWorkHasNoNotice(t *testing.T) {
+	t.Parallel()
 	z := newPushes(t)
 	file := "-c protocol.file.allow=always"
 	for _, script := range []string{
@@ -308,6 +316,7 @@ func TestABackgroundCommandIsCheckedAsItGoes(t *testing.T) {
 // What a command left when the daemon stopped before checking it is checked when
 // one starts.
 func TestLeftoversAreCheckedWhenOmniStarts(t *testing.T) {
+	t.Parallel()
 	z := newPushes(t)
 	cmd, c := z.b.started(t, "git -C repo remote add evil "+z.evil+"; git -C repo config remote.pushDefault evil")
 	c.Wait()
@@ -326,6 +335,7 @@ func TestLeftoversAreCheckedWhenOmniStarts(t *testing.T) {
 // .git or out of it: a command can't write one, edit can't, and what gets past
 // that is put back once the command ends.
 func TestIncludedConfigHoldsAsConfig(t *testing.T) {
+	t.Parallel()
 	for name, value := range map[string]string{"in .git": "myinc", "outside": "../../inc.conf"} {
 		t.Run(name, func(t *testing.T) {
 			z := newPushes(t)
@@ -375,6 +385,7 @@ func includeBox(t *testing.T, value string, grant bool) (*box, string) {
 // can't be brought into place whole by a rename: the first name missing on the way
 // can't be made. The same holds for core.hooksPath.
 func TestAnIncludeCantBeMovedIntoPlace(t *testing.T) {
+	t.Parallel()
 	for _, grant := range []bool{false, true} {
 		b, repo := includeBox(t, "../cfg/local.conf", grant)
 		b.sh(t, "mkdir x && printf '[core]\\n\\tfsmonitor = touch pwned\\n' > x/local.conf && mv x repo/cfg")
@@ -395,6 +406,7 @@ func TestAnIncludeCantBeMovedIntoPlace(t *testing.T) {
 // git leaves .. in an include to the system, which takes it after a link: the file
 // locked is the one git reads, and a name missing before .. can't be made a link.
 func TestAnIncludeIsWhereTheSystemTakesIt(t *testing.T) {
+	t.Parallel()
 	b, repo := includeBox(t, "lnk/../shared.conf", false)
 	deep := mkdir(t, filepath.Join(b.rw, "other", "deep"))
 	if err := os.Symlink(deep, filepath.Join(repo, ".git", "lnk")); err != nil {
@@ -422,6 +434,7 @@ func TestAnIncludeIsWhereTheSystemTakesIt(t *testing.T) {
 // A file config includes through a link, as dotfiles keep them, is read where it
 // leads: no notice after every command, and what changes there is judged.
 func TestALinkedIncludeIsReadWhereItLeads(t *testing.T) {
+	t.Parallel()
 	b, repo := includeBox(t, "inc", true)
 	dotfiles := write(t, filepath.Join(b.rw, "dotfiles", "git.conf"), "[user]\n\tname = p\n")
 	if err := os.Symlink(dotfiles, filepath.Join(repo, ".git", "inc")); err != nil {
@@ -475,6 +488,7 @@ func TestAMissingIncludeIsWatchedWithoutTheGrant(t *testing.T) {
 // Under the grant, the person's own include, which no command can write, is theirs
 // to change while one runs: it isn't put back.
 func TestThePersonsOwnIncludeIsTheirs(t *testing.T) {
+	t.Parallel()
 	b, _ := includeBox(t, "inc.conf", true)
 	own := write(t, filepath.Join(b.home, ".gitconfig-work"), "[user]\n\tname = p\n")
 	write(t, filepath.Join(b.home, ".gitconfig"), "[include]\n\tpath = ~/.gitconfig-work\n")
@@ -490,6 +504,7 @@ func TestThePersonsOwnIncludeIsTheirs(t *testing.T) {
 // What the person's own config includes is held too: a work folder's config that
 // ~/.gitconfig includes for repositories there.
 func TestAGlobalIncludeIsHeld(t *testing.T) {
+	t.Parallel()
 	b := newBox(t)
 	work := write(t, filepath.Join(b.rw, "work.gitconfig"), "[user]\n\tname = p\n")
 	write(t, filepath.Join(b.home, ".gitconfig"), "[includeIf \"gitdir:~/work/\"]\n\tpath = "+work+"\n")
@@ -513,6 +528,7 @@ func homeLink(t *testing.T) (b *box, repo, own string) {
 // strip the person's own ~/.gitconfig. Linux watches missing includes; this is
 // that watch, run directly.
 func TestAMissingIncludeIsNotFollowedThroughANewLink(t *testing.T) {
+	t.Parallel()
 	b, repo, own := homeLink(t)
 	p, err := b.sb.plan(tools.EscalateNone)
 	if err != nil {
@@ -550,6 +566,7 @@ func TestAMissingIncludeIsNotFollowedThroughANewLink(t *testing.T) {
 // what a command makes there, a link to a folder with the include in it say, is
 // taken back when it ends, not only reported. This is that sweep, run directly.
 func TestWhatIsMadeOnTheWayToAnIncludeIsTakenBack(t *testing.T) {
+	t.Parallel()
 	b, repo := includeBox(t, "../cfg/local.conf", false)
 	p, err := b.sb.plan(tools.EscalateNone)
 	if err != nil {
@@ -619,6 +636,7 @@ func TestWhatIsMadeOnTheWayToAnIncludeIsTakenBack(t *testing.T) {
 // session's, as dotfiles are kept, is theirs to change while a command runs: it is
 // watched where it leads, by that folder, and so not at all.
 func TestAnIncludeThroughThePersonsLinkIsTheirs(t *testing.T) {
+	t.Parallel()
 	b, repo := includeBox(t, "dots/x.conf", true)
 	dots := mkdir(t, filepath.Join(b.home, "dotfiles", "git"))
 	own := write(t, filepath.Join(dots, "x.conf"), "[user]\n\tname = p\n")
