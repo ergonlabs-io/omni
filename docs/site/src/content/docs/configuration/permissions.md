@@ -708,14 +708,18 @@ is marked before any of the file reaches the model:
 
 Checking a command's text is a best effort: it catches the common ways of naming a
 file, and leaves alone the commands that show nothing of one. A command made only of
-programs that list, copy, move or remove files, or test them, such as `ls`, `cp`,
-`mv`, `rm`, `echo`, `test`, `du`, `file`, `chmod`, `find` without `-exec`, or
-`git add` and `git status`, doesn't taint, even with `2>/dev/null` or `| head` after
-it. `git add -p` and `git status -v` show changes, so they are checked. A name counts
-only as a word of its own: `my_statement.csv` doesn't name `statement.csv`. A command
-that would take too long to check, with more than 256 files in its globs, wildcards
-more than two folders deep, or folders of more than 20,000 names, counts as naming a
-download.
+system programs that list, move or remove files, or test them, such as `ls`, `mv`,
+`rm`, `echo`, `test`, `du`, `file`, `chmod`, `find` without `-exec`, or `git add`
+and `git status`, doesn't taint, even with `2>/dev/null` or `| head` after it. On
+macOS `cp` is one of them too, as the copy keeps the mark; on Linux the copy loses
+it, so `cp` is checked. Some of these do show content when told to, and are checked
+then: `git add -p` and `git status -v` (or `--pat`, `--verb`), `file -f` and
+`file -m`, `cp` to `/dev/stdout` or another device, and `--files0-from`. A program
+of the project's that has one of these names, such as `./cp` or `scripts/test`, is
+checked. A name counts only as a word of its own: `my_statement.csv` doesn't name
+`statement.csv`. A command that would take too long to check, with more than 256
+files in its globs, wildcards more than two folders deep, or folders of more than
+20,000 names, counts as naming a download.
 
 An edit with `edit` or `omni doc` keeps the mark on the file, and so do `cp`, `mv`
 and `tar` on macOS, so a later session that reads it is tainted too.

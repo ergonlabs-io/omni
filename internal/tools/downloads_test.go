@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -280,6 +281,22 @@ func TestACommandNamingADownload(t *testing.T) {
 		"ls statements; cat statements/december.csv",
 		"ls $(cat statements/december.csv)",
 		"ls `cat statements/december.csv`",
+		// A program of the project's, under a system program's name.
+		"./cp statements/december.csv x",
+		"scripts/test statements/december.csv",
+		"bin/find statements/december.csv",
+		// System programs made to show content by what they are given.
+		"file -f statements/december.csv",
+		"file --files-from statements/december.csv",
+		"file -m statements/december.csv x",
+		"cp statements/december.csv /dev/stdout",
+		"cp statements/december.csv /dev/fd/1",
+		"sort --files0-from=statements/december.csv",
+		"wc --files0-from statements/december.csv",
+		"find . -files0-from statements/december.csv",
+		"git add --pat statements/december.csv",
+		"git status --verb statements/december.csv",
+		"git add --interactive=yes statements/december.csv",
 	} {
 		if !NamesDownload(env.Workspace, command, own) {
 			t.Errorf("%q: not seen", command)
@@ -299,7 +316,9 @@ func TestACommandNamingADownload(t *testing.T) {
 		"cat /nonexistent/*.csv",
 		"cat \"$f\"",
 		// Programs that show no content, with plumbing around them.
-		"cp statements/december.csv old.csv",
+		"/bin/ls statements/december.csv",
+		"/usr/bin/file -b statements/december.csv",
+		"git add -- --patch statements/december.csv",
 		"test -f statements/december.csv && echo yes",
 		"[ -f statements/december.csv ]",
 		"du -sh statements/december.csv",
@@ -320,6 +339,54 @@ func TestACommandNamingADownload(t *testing.T) {
 	} {
 		if NamesDownload(env.Workspace, command, own) {
 			t.Errorf("%q: counted", command)
+		}
+	}
+}
+
+// cp keeps a download's mark on macOS, so a copy shows nothing and stays a
+// download. On Linux the copy loses it, so cp is checked as a reader would be.
+func TestCopyingADownload(t *testing.T) {
+	env, _ := newEnv(t)
+	statements(t, env)
+	own := func(path string) bool { out, err := Outside(env, path); return err == nil && !out }
+	got := NamesDownload(env.Workspace, "cp statements/december.csv old.csv", own)
+	if want := runtime.GOOS == "linux"; got != want {
+		t.Fatalf("on %s: counted %v, want %v", runtime.GOOS, got, want)
+	}
+	if NamesDownload(env.Workspace, "cp budget.csv old.csv", own) {
+		t.Fatal("the person's own file")
+	}
+}
+
+// A glob after a cd is from the folder the cd went to. Nothing in the project's own
+// folder is marked, so only that folder can make these count.
+func TestAGlobAfterACd(t *testing.T) {
+	env, _ := newEnv(t)
+	statements(t, env)
+	writeFile(t, env.Workspace, "mine/clean.csv", "a\n")
+	elsewhere := t.TempDir()
+	marktest.Mark(t, writeFile(t, elsewhere, "mail.csv", statement))
+	writeFile(t, elsewhere, "notes.txt", "a\n")
+	own := func(path string) bool { out, err := Outside(env, path); return err == nil && !out }
+	for _, c := range []struct {
+		command string
+		own     func(string) bool
+		want    bool
+	}{
+		{"cd statements && cat dec*", own, true},
+		{"cd statements && head *.csv", own, true},
+		{`cd statements && for f in *.csv; do cat "$f"; done`, own, true},
+		{"cd statements && cat {nov,dec}ember.csv", own, true},
+		{"cd " + elsewhere + " && cat mail*", nil, true},
+		{"cd " + elsewhere + " && head -3 *.csv", nil, true},
+		// Outside the roots, a native session's read taints by itself.
+		{"cd " + elsewhere + " && cat mail*", own, false},
+		{"cd mine && cat *.csv", own, false},
+		{"cd " + elsewhere + " && cat *.txt", nil, false},
+		{"cd statements && ls *.csv", own, false},
+	} {
+		if got := NamesDownload(env.Workspace, c.command, c.own); got != c.want {
+			t.Errorf("%q (everywhere %v): counted %v, want %v", c.command, c.own == nil, got, c.want)
 		}
 	}
 }
@@ -378,11 +445,11 @@ func TestACommandPastTheBoundsCounts(t *testing.T) {
 			}
 		}
 		command := "ls sub1 sub2; cat a/b c/d"
-		maxJoined = 4 // two folders, two paths
+		maxJoined = 12 // two folders, six words: ls, sub1, sub2, cat, a/b, c/d
 		if NamesDownload(env.Workspace, command, own) {
 			t.Fatal("within the bound")
 		}
-		maxJoined = 3
+		maxJoined = 11
 		if !NamesDownload(env.Workspace, command, own) {
 			t.Fatal("past the bound")
 		}

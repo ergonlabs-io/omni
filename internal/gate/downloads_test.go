@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -48,6 +49,10 @@ func TestACallNamingADownloadTaints(t *testing.T) {
 	abs := strings.ReplaceAll(filepath.Join(project, "statement.csv"), `\`, `\\`)
 	sub := strings.ReplaceAll(filepath.Join(project, "sub"), `\`, `\\`)
 	const mark = "a file that was downloaded or came by email/file:downloaded:"
+	cpMark := ""
+	if runtime.GOOS == "linux" {
+		cpMark = mark + "shell"
+	}
 	cases := []struct {
 		agent, tool, input, cwd, mark string
 	}{
@@ -96,7 +101,9 @@ func TestACallNamingADownloadTaints(t *testing.T) {
 		{Claude, "Bash", `{"command":"ls ~/Downloads 2>/dev/null | head"}`, "", ""},
 		// Codex's argv of a program that shows no content, whatever it names.
 		{Codex, "shell", `{"command":["ls","-l","` + abs + `"]}`, "", ""},
-		{Codex, "shell", `{"command":["cp","` + abs + `","copy.csv"]}`, "", ""},
+		{Codex, "shell", `{"command":["mv","` + abs + `","moved.csv"]}`, "", ""},
+		// cp keeps the mark on macOS; on Linux the copy loses it, so cp is checked.
+		{Codex, "shell", `{"command":["cp","` + abs + `","copy.csv"]}`, "", cpMark},
 		{Codex, "write_stdin", `{"session_id":1,"chars":"cat budget.csv\n"}`, "", ""},
 		// A folder: what Grep finds in it isn't seen. See the docs.
 		{Claude, "Grep", `{"pattern":"x"}`, "", ""},
@@ -135,5 +142,47 @@ func TestTheHooksFolderIsRead(t *testing.T) {
 	var c Call
 	if err := json.Unmarshal([]byte(`{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{},"cwd":"/a/b"}`), &c); err != nil || c.Cwd != "/a/b" {
 		t.Fatal(c, err)
+	}
+}
+
+// A glob after a cd is from the folder the cd went to, wherever that is. Nothing in
+// the project is marked, so only that folder can make these taint.
+func TestAGlobAfterACdTaints(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	project := t.TempDir()
+	for _, f := range []struct {
+		path   string
+		marked bool
+	}{
+		{filepath.Join(project, "budget.csv"), false},
+		{filepath.Join(home, "Downloads", "bank-december.csv"), true},
+		{filepath.Join(home, "Mine", "clean.csv"), false},
+	} {
+		if err := os.MkdirAll(filepath.Dir(f.path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f.path, []byte("date,amount\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if f.marked {
+			marktest.Mark(t, f.path)
+		}
+	}
+	for command, taints := range map[string]bool{
+		"cd ~/Downloads && cat bank*":                       true,
+		"cd ~/Downloads && head *.csv":                      true,
+		`cd ~/Downloads; for f in *.csv; do cat "$f"; done`: true,
+		"cd ~/Mine && head *.csv":                           false,
+		"cd ~/Downloads && ls *.csv":                        false,
+	} {
+		s := &fakeSession{answer: event.AllowOnce}
+		g := gateFor(Claude, s, true)
+		g.Dir = project
+		in, _ := json.Marshal(map[string]string{"command": command})
+		g.Decide(context.Background(), call("Bash", string(in)))
+		if got := len(s.marks) == 1; got != taints {
+			t.Errorf("%q: marked %v, want %v", command, s.marks, taints)
+		}
 	}
 }

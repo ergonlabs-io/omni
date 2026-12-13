@@ -167,9 +167,15 @@ func TestACheckThatWouldTaintMarksTheSessionAndStops(t *testing.T) {
 	if tainted, err := h.srv.sched.tainted(context.Background(), s.ID); err != nil || !tainted {
 		t.Fatal("the session wasn't marked", err)
 	}
+	// Stopped there, not at its next check: the person is told now.
 	if got := h.get(sch.ID); got.State != schedule.Paused || !strings.Contains(got.Reason, "outside content") {
 		t.Fatalf("%+v", got)
 	}
+	if h.notice(s.ID, noticeSchedulePaused) == nil {
+		t.Fatal("nothing was said")
+	}
+	h.tick(tenMinutes(3))
+	h.wantChecks(2)
 }
 
 func TestAWatchWakesAsItSays(t *testing.T) {

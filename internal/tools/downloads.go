@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -88,6 +89,11 @@ func NamesDownload(dir, command string, own func(path string) bool) bool {
 			if strings.ContainsAny(v, "*?[") {
 				globs = append(globs, v)
 			}
+			// A path from the folder the command runs in may be one from a folder
+			// it went to, as in `cd ~/Downloads && cat *.csv`.
+			if r, ok := strings.CutPrefix(v, dir+string(filepath.Separator)); ok && dir != "" && !filepath.IsAbs(w) {
+				relative = append(relative, r)
+			}
 		}
 		if r := strings.TrimPrefix(w, "./"); strings.Contains(r, "/") && !filepath.IsAbs(r) && !strings.HasPrefix(r, "~") && !strings.ContainsAny(r, "$*?[{") {
 			relative = append(relative, r)
@@ -168,8 +174,9 @@ func (n *namer) glob(pattern string) bool {
 	return false
 }
 
-// joined tries each relative path in each folder the text names, as for
-// `cd ~/Downloads && cat bank/december.csv`.
+// joined tries each relative path, and each relative glob, in each folder the text
+// names, as for `cd ~/Downloads && cat bank/december.csv` or `cd ~/Downloads &&
+// head *.csv`. A glob's files count against the same bound as the command's own.
 func (n *namer) joined(relative []string) bool {
 	for _, folder := range n.folders {
 		for _, r := range relative {
@@ -181,7 +188,11 @@ func (n *namer) joined(relative []string) bool {
 			if n.joins++; n.joins > maxJoined {
 				return true
 			}
-			if n.literal(path) {
+			if strings.ContainsAny(r, "*?[") {
+				if n.glob(path) {
+					return true
+				}
+			} else if n.literal(path) {
 				return true
 			}
 		}
@@ -377,14 +388,16 @@ func splitLoose(text string) []string {
 	})
 }
 
-// noContent are programs that show the model no file's content, whatever they are
-// given: names, sizes, dates, types and paths at most. find, git and the filters
-// are by their arguments (showsNoContent).
+// noContent are programs that show the model no file's content, as long as none of
+// the arguments contentArgs looks for is given: names, sizes, dates, types and paths
+// at most. cp is left out on Linux, where its copy loses the mark and would make a
+// download look like the person's own without a word; macOS keeps it on the copy.
+// find, git and the filters are by their arguments (showsNoContent).
 var noContent = map[string]bool{
-	"ls": true, "rm": true, "rmdir": true, "mv": true, "cp": true, "mkdir": true,
+	"ls": true, "rm": true, "rmdir": true, "mv": true, "mkdir": true,
 	"touch": true, "echo": true, "pwd": true, "cd": true, "stat": true, "du": true,
 	"file": true, "test": true, "[": true, "basename": true, "dirname": true,
-	"realpath": true, "chmod": true, "tr": true,
+	"realpath": true, "chmod": true, "tr": true, "cp": runtime.GOOS != "linux",
 }
 
 // filters read what is piped to them unless they are given a file, so they show no
@@ -394,7 +407,47 @@ var filters = map[string]bool{"head": true, "tail": true, "wc": true, "sort": tr
 // findActs are what makes find run something, or write somewhere, for what it finds.
 var findActs = map[string]bool{
 	"-exec": true, "-execdir": true, "-ok": true, "-okdir": true, "-delete": true,
-	"-fprint": true, "-fprint0": true, "-fprintf": true, "-fls": true,
+	"-fprint": true, "-fprint0": true, "-fprintf": true, "-fls": true, "-files0-from": true,
+}
+
+// systemBins are the folders a program named by its whole path may be in and still
+// be the system's own. Anywhere else, ./cp or scripts/test, it is a program of the
+// project's, which can do anything.
+var systemBins = []string{"/bin", "/usr/bin", "/sbin", "/usr/sbin", "/usr/local/bin", "/opt/homebrew/bin"}
+
+// systemProgram is the name of the program a command runs, if it is one of the
+// system's: a bare name, or a whole path in one of systemBins.
+func systemProgram(name string) (string, bool) {
+	if !strings.Contains(name, "/") {
+		return name, true
+	}
+	if slices.Contains(systemBins, filepath.Dir(name)) {
+		return filepath.Base(name), true
+	}
+	return "", false
+}
+
+// contentArgs says an argument makes a program that otherwise shows no content show
+// some: a file of names to read (file -f, --files0-from), a magic file whose lines
+// file prints (file -m), or, for cp, a copy to a device such as /dev/stdout.
+func contentArgs(program string, args []string) bool {
+	for _, a := range args {
+		if strings.HasPrefix(a, "--files0-from") {
+			return true
+		}
+		switch program {
+		case "file":
+			if strings.HasPrefix(a, "--files-from") || strings.HasPrefix(a, "--magic-file") ||
+				(strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.ContainsAny(a[1:], "fm")) {
+				return true
+			}
+		case "cp":
+			if strings.HasPrefix(a, "/dev/") && a != "/dev/null" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // gitNoContent are git's subcommands that show no file's content, with the one-letter
@@ -402,14 +455,20 @@ var findActs = map[string]bool{
 // status -v.
 var gitNoContent = map[string]string{"add": "pie", "rm": "", "mv": "", "status": "v"}
 
-var gitContentFlags = map[string]bool{"--patch": true, "--interactive": true, "--edit": true, "--verbose": true}
+// gitContentFlags are the long flags that make them show some. git takes any
+// unambiguous start of one, such as --pat, so a start counts as the flag.
+var gitContentFlags = []string{"--patch", "--interactive", "--edit", "--verbose"}
 
 // showsNoContent says every command in a line is one that shows no file's content.
 func showsNoContent(commands []simpleCommand) bool {
 	for _, c := range commands {
 		name, args := program(c)
-		base := filepath.Base(name)
+		base, ok := systemProgram(name)
 		switch {
+		case !ok:
+			return false
+		case contentArgs(base, args):
+			return false
 		case noContent[base]:
 		case base == "find" && !slices.ContainsFunc(args, func(a string) bool { return findActs[a] }):
 		case filters[base] && !slices.ContainsFunc(args, positional):
@@ -435,10 +494,14 @@ func gitShowsNoContent(sub string, args []string) bool {
 		return false
 	}
 	for _, a := range args {
-		if gitContentFlags[a] {
+		if a == "--" {
+			break
+		}
+		if flag, _, _ := strings.Cut(a, "="); strings.HasPrefix(flag, "--") && len(flag) > 2 &&
+			slices.ContainsFunc(gitContentFlags, func(f string) bool { return strings.HasPrefix(f, flag) }) {
 			return false
 		}
-		if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.ContainsAny(a[1:], letters) && letters != "" {
+		if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && letters != "" && strings.ContainsAny(a[1:], letters) {
 			return false
 		}
 	}

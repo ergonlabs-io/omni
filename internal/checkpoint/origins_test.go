@@ -219,3 +219,78 @@ func TestAStoreThatCantSayDoesntVouchForOtherFiles(t *testing.T) {
 		t.Fatalf("a state past the limit vouched: %+v", r)
 	}
 }
+
+// What a walk read is asked about only if the name still leads to that file: one
+// gone, swapped for a folder or a link, unreadable, or written since counts as
+// marked, as its lines can still be shown and nothing vouches for them.
+func TestAFileThatChangedUnderTheWalkCountsAsMarked(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	write := func(name, data string) statKey {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return keyOf(info)
+	}
+	var answer error
+	marked := false
+	w := &walker{s: &Store{opts: Options{Downloaded: func(*os.File) (bool, error) { return marked, answer }}}}
+
+	clean := write("clean.txt", "a")
+	if w.asked(root, "clean.txt", clean) {
+		t.Fatal("a clean file, as it was read")
+	}
+	marked = true
+	if !w.asked(root, "clean.txt", clean) {
+		t.Fatal("a marked file")
+	}
+	marked, answer = false, errors.New("no attributes here")
+	if !w.asked(root, "clean.txt", clean) {
+		t.Fatal("a mark that can't be read")
+	}
+	answer = nil
+
+	if !w.asked(root, "gone.txt", clean) {
+		t.Fatal("a file that is gone")
+	}
+	if err := os.Mkdir(filepath.Join(dir, "folder"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if !w.asked(root, "folder", clean) {
+		t.Fatal("a folder")
+	}
+	if err := os.Symlink("clean.txt", filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if !w.asked(root, "link", clean) {
+		t.Fatal("a link")
+	}
+	written := write("written.txt", "a")
+	write("written.txt", "a longer file")
+	if !w.asked(root, "written.txt", written) {
+		t.Fatal("a file written since")
+	}
+	if os.Geteuid() != 0 {
+		write("shut.txt", "a")
+		if err := os.Chmod(filepath.Join(dir, "shut.txt"), 0); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(filepath.Join(dir, "shut.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !w.asked(root, "shut.txt", keyOf(info)) {
+			t.Fatal("a file that can't be opened")
+		}
+	}
+}

@@ -160,6 +160,7 @@ func TestACheckSaysWhatItsOutputWouldTaint(t *testing.T) {
 	work := t.TempDir()
 	writeFile(t, work, "notes.txt", "mine\n")
 	marktest.Mark(t, writeFile(t, work, "statement.csv", "amount\n"))
+	marktest.Mark(t, writeFile(t, work, "bank/december.csv", "amount\n"))
 	granted, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -173,6 +174,7 @@ func TestACheckSaysWhatItsOutputWouldTaint(t *testing.T) {
 		{"the person's own file", "cat notes.txt", nil, ""},
 		{"a download", "cat statement.csv", nil, "file:downloaded:check"},
 		{"a download, by a glob", "cat *.csv", nil, "file:downloaded:check"},
+		{"a download, by a glob after a cd", "cd bank && head *.csv", nil, "file:downloaded:check"},
 		{"a folder beyond the project", "cat " + filepath.Join(granted, "x") + " notes.txt", []string{granted}, "file:check"},
 		{"a command that plainly reads only the project", "cat notes.txt", []string{granted}, ""},
 	} {
