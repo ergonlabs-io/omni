@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/peer"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 )
@@ -139,29 +140,48 @@ func (s *Server) sessionsReach(ctx context.Context, table map[int]peer.Process, 
 
 // descends reports whether anything above pid is in roots.
 func descends(table map[int]peer.Process, pid int, roots map[int]bool) bool {
+	_, ok := ancestorIn(table, pid, roots)
+	return ok
+}
+
+// ancestorIn is the nearest process above pid that is in roots.
+func ancestorIn[V any](table map[int]peer.Process, pid int, roots map[int]V) (int, bool) {
 	for range len(table) {
 		p, ok := table[pid]
 		if !ok {
-			return false
+			return 0, false
 		}
-		if roots[p.PPID] {
-			return true
+		if _, ok := roots[p.PPID]; ok {
+			return p.PPID, true
 		}
 		pid = p.PPID
 	}
-	return false
+	return 0, false
 }
 
 // launches returns the launch processes holding sessions, not counting this daemon.
-// Holder takes a session's lease for a moment, so it is asked only about sessions
-// that haven't ended: a session that ended has let go of its lease, and a client
-// can't be started by what is no longer running.
 func (s *Server) launches(ctx context.Context) (map[int]bool, error) {
+	held, err := s.holders(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int]bool, len(held))
+	for pid := range held {
+		out[pid] = true
+	}
+	return out, nil
+}
+
+// holders returns each launch process holding a session, not counting this daemon,
+// with the session it holds. Holder takes a session's lease for a moment, so it is
+// asked only about sessions that haven't ended: a session that ended has let go of
+// its lease, and a client can't be started by what is no longer running.
+func (s *Server) holders(ctx context.Context) (map[int]event.SessionID, error) {
 	sums, err := s.sums.all(ctx)
 	if err != nil {
 		return nil, err
 	}
-	holders := map[int]bool{}
+	holders := map[int]event.SessionID{}
 	for _, sum := range sums {
 		if sum.fold.ended {
 			continue
@@ -172,7 +192,7 @@ func (s *Server) launches(ctx context.Context) (map[int]bool, error) {
 		case err != nil:
 			return nil, err
 		case holder.PID > 0 && holder.PID != s.self:
-			holders[holder.PID] = true
+			holders[holder.PID] = sum.meta.ID
 		}
 	}
 	return holders, nil

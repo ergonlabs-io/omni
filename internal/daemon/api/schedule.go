@@ -121,7 +121,10 @@ type scheduler struct {
 	broken   error // the store can't be read, so it mustn't be written
 	all      map[string]*schedule.Schedule
 	approved map[string]bool
-	firings  map[event.SessionID]*firing
+	// selfPaused is the schedules their own session paused since this daemon started,
+	// the one pause that session may undo: a restart leaves them for a person.
+	selfPaused map[string]bool
+	firings    map[event.SessionID]*firing
 	// interrupted is the sessions the last daemon stopped in the middle of a firing.
 	interrupted map[event.SessionID]bool
 	// checks is the watches with a check going, or one whose result no look has taken.
@@ -172,7 +175,7 @@ type firing struct {
 func newScheduler(s *Server) *scheduler {
 	return &scheduler{
 		s: s, wake: make(chan struct{}, 1),
-		all: map[string]*schedule.Schedule{}, approved: map[string]bool{}, firings: map[event.SessionID]*firing{},
+		all: map[string]*schedule.Schedule{}, approved: map[string]bool{}, selfPaused: map[string]bool{}, firings: map[event.SessionID]*firing{},
 		interrupted: map[event.SessionID]bool{}, checks: map[string]*checkRun{},
 	}
 }
@@ -1368,7 +1371,8 @@ func (c *call) scheduleCreate(p CreateScheduleParams) (ScheduleResult, error) {
 	if err != nil {
 		return ScheduleResult{}, err
 	}
-	if err := c.approvesSchedules(); err != nil {
+	who, err := c.callerOf("make a schedule")
+	if err != nil {
 		return ScheduleResult{}, err
 	}
 	p.ClientMsgID = ""
@@ -1385,6 +1389,15 @@ func (c *call) scheduleCreate(p CreateScheduleParams) (ScheduleResult, error) {
 			return ScheduleResult{}, errKeyReused
 		}
 		return ScheduleResult{e.view(*found)}, nil
+	}
+	if !who.person {
+		if err := who.makes(p); err != nil {
+			return ScheduleResult{}, err
+		}
+		if err := e.within(c.ctx, who.session, p.Path); err != nil {
+			return ScheduleResult{}, err
+		}
+		p.SessionID = who.session
 	}
 	sch, err := schedule.Plan(p.Spec, c.s.now())
 	if err != nil {
@@ -1412,8 +1425,16 @@ func (c *call) scheduleCreate(p CreateScheduleParams) (ScheduleResult, error) {
 	if sch.Folders, err = e.reach(c.ctx, sch); err != nil {
 		return ScheduleResult{}, err
 	}
-	sch.Author = schedule.Author{Kind: schedule.AuthorPerson, Client: c.c.identity}
-	sch.ApprovedBy = c.c.identity
+	if who.person {
+		sch.Author = schedule.Author{Kind: schedule.AuthorPerson, Client: c.c.identity}
+		sch.ApprovedBy = c.c.identity
+	} else {
+		// Taint never clears, and a session can take some in while this was planned.
+		if tainted, err := e.tainted(c.ctx, who.session); err != nil || tainted {
+			return ScheduleResult{}, cmp.Or(err, errTaintedMakes())
+		}
+		sch.Author = schedule.Author{Kind: schedule.AuthorAgent, Session: who.session}
+	}
 	if err := e.add(sch); err != nil {
 		return ScheduleResult{}, err
 	}
@@ -1463,18 +1484,32 @@ func (c *call) scheduleUpdate(p UpdateScheduleParams) (ScheduleResult, error) {
 	if p.Action != schedulePause && !c.c.may(grantSchedule) {
 		return ScheduleResult{}, fail(rpcServerError, CodeNotPermitted, "schedule.update with action %s needs the %s grant", p.Action, grantSchedule)
 	}
-	if p.Action != schedulePause {
-		if err := c.approvesSchedules(); err != nil {
-			return ScheduleResult{}, err
-		}
-	}
 	switch p.Action {
 	case schedulePause:
-		err = e.pauseBy("paused by "+c.c.identity, p.ScheduleID)
-	case scheduleResume:
-		err = e.resume(c.ctx, p.ScheduleID, c.c.identity)
-	case scheduleExtend:
-		err = e.extend(p.ScheduleID, p.By)
+		// Anything may take a schedule away. The session that wrote one pausing it is
+		// told apart, as that is the one pause it may undo itself.
+		why := "paused by " + c.c.identity
+		if sch, err := e.get(p.ScheduleID); err == nil && sch.Author.Kind == schedule.AuthorAgent {
+			if who, err := c.callerOf("pause a schedule"); err == nil && who.session == sch.Author.Session {
+				why = pausedByWriter
+			}
+		}
+		err = e.pauseBy(why, p.ScheduleID)
+	case scheduleResume, scheduleExtend:
+		var who caller
+		if who, err = c.callerOf("resume or extend a schedule"); err != nil {
+			return ScheduleResult{}, err
+		}
+		if !who.person {
+			if err := who.runsOn(e, p); err != nil {
+				return ScheduleResult{}, err
+			}
+		}
+		if p.Action == scheduleResume {
+			err = e.resume(c.ctx, p.ScheduleID, who, c.c.identity)
+		} else {
+			err = e.extend(p.ScheduleID, p.By)
+		}
 	default:
 		err = invalidParams("action %q isn't one of pause, resume and extend", p.Action)
 	}
@@ -1485,14 +1520,91 @@ func (c *call) scheduleUpdate(p UpdateScheduleParams) (ScheduleResult, error) {
 	return ScheduleResult{e.view(sch)}, err
 }
 
-// approvesSchedules refuses a client that isn't a person's. Saying a schedule may run
-// with nobody there is a person's to say, and the grant alone can't keep it to one, as
-// anything running as this user can open the socket, a session's commands included.
-func (c *call) approvesSchedules() error {
-	if why := c.c.notAPerson(c.ctx); why != "" {
-		return fail(rpcServerError, CodeNotPermitted, "Only a person's own client can make, resume or extend a schedule, as it then runs with nobody there: %s.", why)
+// pausedByWriter is the reason a schedule's own session gives when it pauses one.
+const pausedByWriter = "paused by the session that wrote it"
+
+// errTaintedMakes refuses a tainted session's process a schedule. The socket has no way
+// to ask the person, and the session's schedule tools do.
+func errTaintedMakes() error {
+	return fail(rpcServerError, CodeNotPermitted,
+		"this session holds outside content, so a schedule it makes, resumes or extends needs a person's yes: ask through the session's schedule tools, which ask them")
+}
+
+// errFiringMakes refuses a turn a schedule started. Nobody is there, and a schedule it
+// made would run on with no person ever having looked at it.
+func errFiringMakes() error {
+	return fail(rpcServerError, CodeNotPermitted,
+		"a schedule's run is going on in this session, with nobody there, so it can't make, resume or extend a schedule")
+}
+
+// unattended is what keeps a session from saying, for itself, that something may run
+// with nobody there: holding outside content, or being a turn nobody started.
+func (who caller) unattended() error {
+	switch {
+	case who.tainted:
+		return errTaintedMakes()
+	case who.firing:
+		return errFiringMakes()
 	}
 	return nil
+}
+
+// makes is whether a session's process may make the schedule p asks for. It makes one
+// for that session, as its schedule tools would, so it can't name a project or another
+// session.
+func (who caller) makes(p CreateScheduleParams) error {
+	if (p.SessionID != "" && p.SessionID != who.session) || p.ProjectID != "" {
+		return fail(rpcServerError, CodeNotPermitted,
+			"session %s's process can make a schedule only for that session, with its folders: leave out projectId, and give no other sessionId", who.session)
+	}
+	return who.unattended()
+}
+
+// within refuses a path outside a session's folders. A session's schedule has that
+// session's folders whatever path says, so one inside them, such as the folder the
+// command ran in, which `omni schedule create` sends when nothing else is named, says
+// nothing more; one outside them would be a schedule somewhere it was never let in.
+func (e *scheduler) within(ctx context.Context, id event.SessionID, path string) error {
+	if path == "" {
+		return nil
+	}
+	folders, err := e.reach(ctx, schedule.Schedule{SessionID: id})
+	if err != nil {
+		return err
+	}
+	canon, err := project.Canonical(path)
+	if err != nil || project.Widens(folders, event.FolderGrant{Path: canon, Access: event.AccessRO}) {
+		return fail(rpcServerError, CodeNotPermitted,
+			"session %s's process can make a schedule only for that session, with its folders, and %s isn't in them", id, path)
+	}
+	return nil
+}
+
+// runsOn is whether a session's process may resume or extend a schedule. Only the one
+// it wrote, and of pauses only its own: what a person paused, a restart held, or omni
+// stopped for reaching more, failing or spending is a person's to turn back on.
+func (who caller) runsOn(e *scheduler, p UpdateScheduleParams) error {
+	sch, err := e.get(p.ScheduleID)
+	if err != nil {
+		return err
+	}
+	if sch.Author.Kind != schedule.AuthorAgent || sch.Author.Session != who.session {
+		return fail(rpcServerError, CodeNotPermitted, "session %s didn't write schedule %s, so only a person can %s it", who.session, sch.ID, p.Action)
+	}
+	if err := who.unattended(); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	self := e.selfPaused[sch.ID]
+	e.mu.Unlock()
+	if p.Action == scheduleResume && (!self || sch.State != schedule.Paused) {
+		return notSelfPaused(sch)
+	}
+	return nil
+}
+
+func notSelfPaused(sch schedule.Schedule) error {
+	return fail(rpcServerError, CodeNotPermitted, "schedule %s wasn't paused by its own session since the daemon started, so only a person can resume it: %s", sch.ID, cmp.Or(sch.Reason, sch.State))
 }
 
 func (e *scheduler) get(id string) (schedule.Schedule, error) {
@@ -1527,13 +1639,21 @@ func (e *scheduler) pauseBy(why, id string) error {
 	e.dropCheck(id)
 	e.mu.Lock()
 	delete(e.approved, id)
+	if why == pausedByWriter {
+		e.selfPaused[id] = true
+	} else {
+		delete(e.selfPaused, id)
+	}
 	e.mu.Unlock()
 	return e.update(id, func(c *schedule.Schedule) { c.State, c.Reason = schedule.Paused, why })
 }
 
-// resume is a person approving a schedule again. It then runs once if it missed a time,
-// which is a time it has left in the past, unless it says to skip those.
-func (e *scheduler) resume(ctx context.Context, id, by string) error {
+// resume turns a schedule on again. A person's resume approves it again, with what it
+// can reach now. A session undoing its own pause approves nothing: the schedule keeps
+// the folders it was approved with, so if its session reaches more by now it pauses
+// again, for a person. It then runs once if it missed a time, which is a time it has
+// left in the past, unless it says to skip those.
+func (e *scheduler) resume(ctx context.Context, id string, who caller, identity string) error {
 	sch, err := e.get(id)
 	if err != nil {
 		return err
@@ -1552,20 +1672,28 @@ func (e *scheduler) resume(ctx context.Context, id, by string) error {
 			return fail(rpcServerError, CodeInternal, "schedule %s's last firing can't be closed: %v", id, err)
 		}
 	}
-	// Resuming approves it again, with what it can reach now.
-	folders, err := e.reach(ctx, sch)
-	if err != nil {
-		return err
+	folders, by := sch.Folders, sch.ApprovedBy
+	if who.person {
+		if folders, err = e.reach(ctx, sch); err != nil {
+			return err
+		}
+		by = identity
 	}
+	lost := false
 	err = e.update(id, func(c *schedule.Schedule) {
-		c.State, c.Reason, c.Failures, c.ApprovedBy, c.Folders = schedule.Active, "", 0, by, folders
+		// Someone else's pause can come in since the session's was checked.
+		if lost = !who.person && !(e.selfPaused[id] && c.State == schedule.Paused); !lost {
+			c.State, c.Reason, c.Failures, c.ApprovedBy, c.Folders = schedule.Active, "", 0, by, folders
+			delete(e.selfPaused, id)
+			e.approved[id] = true
+		}
 	})
 	if err != nil {
 		return err
 	}
-	e.mu.Lock()
-	e.approved[id] = true
-	e.mu.Unlock()
+	if lost {
+		return notSelfPaused(sch)
+	}
 	e.nudge()
 	return nil
 }
@@ -1614,6 +1742,7 @@ func (e *scheduler) remove(id string) error {
 	e.mu.Lock()
 	delete(e.all, id)
 	delete(e.approved, id)
+	delete(e.selfPaused, id)
 	e.mu.Unlock()
 	return e.save()
 }

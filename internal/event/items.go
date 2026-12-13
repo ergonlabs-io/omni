@@ -639,8 +639,9 @@ type ScheduleFiring struct {
 	// WrittenBy is the session that wrote the prompt, or the client of the person who did.
 	WrittenBy      string `json:"writtenBy"`
 	WrittenByAgent bool   `json:"writtenByAgent,omitempty"`
-	// ApprovedBy is the client of the person who approved it. It is empty for a short
-	// one-shot a session set with a person there, the one case that takes no approval.
+	// ApprovedBy is the client of the person who approved it. It is empty for one a
+	// session made for itself that nobody had to be asked about: one that holds no
+	// outside content, in a turn a person started.
 	ApprovedBy string `json:"approvedBy,omitempty"`
 	// Check is what a watch's check found, which is why this fired.
 	Check *ScheduleCheck `json:"check,omitempty"`

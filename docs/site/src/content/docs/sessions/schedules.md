@@ -81,8 +81,11 @@ A run has nobody sitting with it, so it gets no more than you gave it:
   for it.
 - It stops at its spending limit and at its time limit.
 
-Only you can make a schedule or turn one on: a command that omni runs for a session
-can't. See [Permissions](../../configuration/permissions/).
+A session can also make a schedule for itself, as part of its work: one that runs with
+that session's folders and no more. If the session has read something from outside,
+such as a web page, omni asks you first. A session can turn back on only a schedule it
+wrote and paused itself; anything you or omni paused waits for you. See
+[Permissions](../../configuration/permissions/).
 
 ## From the command line
 

@@ -346,3 +346,24 @@ func TestTermsSayWhatAWatchDoes(t *testing.T) {
 		t.Error(s.Terms())
 	}
 }
+
+// A person agreeing to a session's schedule is told how long each run can go on, in
+// words, and never as less than it is.
+func TestTheTermsSayTheTimeLimit(t *testing.T) {
+	now := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
+	for limit, want := range map[string]string{
+		"":      "up to 1 hour ",
+		"24h":   "up to 24 hours ",
+		"90m":   "up to 90 minutes ",
+		"1m":    "up to 1 minute ",
+		"1m30s": "up to 1m30s ",
+	} {
+		s, err := Plan(Spec{Prompt: "p", Cron: "0 9 * * *", TimeLimit: limit}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(s.Terms(), "Each run can go on for "+want) {
+			t.Errorf("%q: %s", limit, s.Terms())
+		}
+	}
+}

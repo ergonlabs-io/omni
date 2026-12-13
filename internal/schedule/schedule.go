@@ -57,10 +57,6 @@ const (
 	// MaxRuns is how many runs a schedule remembers.
 	MaxRuns = 20
 
-	// Short is how far off a one-shot can be for a session to set it on its own, while
-	// a person is there.
-	Short = time.Hour
-
 	// MaxFailures is how many firings can fail in a row before a schedule pauses.
 	MaxFailures = 3
 
@@ -229,7 +225,7 @@ type Schedule struct {
 	TimeZone   string `json:"timeZone,omitempty"`
 	OnMissed   string `json:"onMissed"`
 	Author     Author `json:"author"`
-	ApprovedBy string `json:"approvedBy,omitempty"` // empty only for a short one-shot with a person there
+	ApprovedBy string `json:"approvedBy,omitempty"` // empty when its session made it and nobody had to be asked
 
 	CreatedAtMs int64     `json:"createdAtMs"`
 	ExpiresAtMs int64     `json:"expiresAtMs,omitempty"` // a one-shot has none
@@ -546,9 +542,26 @@ func (s Schedule) Terms() string {
 	if s.NewSession {
 		target = "each time in a new session with this session's folders and model"
 	}
-	return fmt.Sprintf("Let this session schedule a prompt it wrote, to run %s, %s. It can spend up to %d tokens a firing and %d in all. %s"+
+	return fmt.Sprintf("Let this session schedule a prompt it wrote, to run %s, %s. Each run can go on for up to %s and spend up to %d tokens, and %d in all. %s"+
 		"It only runs while the daemon is running on an awake machine, and a daemon restart holds it until a person resumes it.",
-		s.When(), target, s.Limits.FiringTokens, s.Limits.TotalTokens, s.checkTerms())
+		s.When(), target, spell(s.TimeLimit()), s.Limits.FiringTokens, s.Limits.TotalTokens, s.checkTerms())
+}
+
+// spell is a time limit in words: whole hours or whole minutes, else as Go writes it,
+// never rounded down to look shorter than it is.
+func spell(d time.Duration) string {
+	n, unit := int64(d/time.Hour), "hour"
+	switch {
+	case d%time.Hour == 0:
+	case d%time.Minute == 0:
+		n, unit = int64(d/time.Minute), "minute"
+	default:
+		return d.String()
+	}
+	if n != 1 {
+		unit += "s"
+	}
+	return fmt.Sprintf("%d %s", n, unit)
 }
 
 // checkTerms is what a person is agreeing to of a watch.

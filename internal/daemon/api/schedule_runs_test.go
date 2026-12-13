@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
-	"github.com/ergonlabs-io/omni/internal/peer"
 	"github.com/ergonlabs-io/omni/internal/schedule"
 )
 
@@ -221,36 +220,6 @@ func TestATimeLimitHasBounds(t *testing.T) {
 	if err != nil || sch.TimeLimit() != schedule.DefaultTimeLimit {
 		t.Fatalf("%v %v", sch.TimeLimit(), err)
 	}
-}
-
-// A process a session started has the socket and the owner's grants. It still can't
-// say that something may run with nobody there.
-func TestOnlyAPersonMakesOrResumesASchedule(t *testing.T) {
-	const fromSession = agentsTool
-	f := newFakeProcs()
-	h := schedulingHarness(t)
-	h.c.Close()
-	before := h.tune
-	h.tune = func(s *Server) {
-		before(s)
-		s.procs, s.peerOf, s.self = f, f.connected, theDaemon
-	}
-	h.restart()
-	f.put(peer.Process{PID: fromSession, PPID: theDaemon, PGID: fromSession, TPGID: -1}, fromSession)
-	person := h.clientAs(f, theirClient, "cli")
-	agent := h.clientAs(f, fromSession, "sh")
-
-	dir := filepath.Join(h.home, "work", "d")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	create := CreateScheduleParams{ClientMsgID: "k", Path: dir, Spec: schedule.Spec{Prompt: "p", Cron: hourly}}
-	refused(t, agent, "schedule.create", create, CodeNotPermitted)
-	sch := rpc[ScheduleResult](t, person, "schedule.create", create).Schedule
-	rpc[ScheduleResult](t, agent, "schedule.update", UpdateScheduleParams{ScheduleID: sch.ID, Action: schedulePause})
-	refused(t, agent, "schedule.update", UpdateScheduleParams{ScheduleID: sch.ID, Action: scheduleResume}, CodeNotPermitted)
-	refused(t, agent, "schedule.update", UpdateScheduleParams{ScheduleID: sch.ID, Action: scheduleExtend, By: "1h"}, CodeNotPermitted)
-	rpc[ScheduleResult](t, person, "schedule.update", UpdateScheduleParams{ScheduleID: sch.ID, Action: scheduleResume})
 }
 
 func (h *scheduling) grant(id event.SessionID, msg, path string, access event.FolderAccess) {

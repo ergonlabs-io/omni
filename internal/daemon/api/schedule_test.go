@@ -986,6 +986,9 @@ func TestAProposalCantAskForAFolderOrAGrant(t *testing.T) {
 	}
 }
 
+// A session makes a schedule for itself with nobody asked, whatever it is and wherever
+// it runs. A turn a schedule started asks, as a chain of those would run on with no
+// person ever having looked, and so does a session that holds outside content.
 func TestWhatNeedsAPerson(t *testing.T) {
 	h := schedulingHarness(t)
 	s := h.session(h.c, "s")
@@ -999,29 +1002,17 @@ func TestWhatNeedsAPerson(t *testing.T) {
 		return p != nil
 	}
 	short := `{"prompt":"p","in":"10m"}`
-	if !needs(short) {
-		t.Fatal("a session nobody is attached to set one by itself")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
-	defer cancel()
-	var sub SubscribeResult
-	if err := h.c.Call(ctx, "session.subscribe", SubscribeParams{SessionID: s.ID}, &sub); err != nil {
-		t.Fatal(err)
-	}
-	if needs(short) {
-		t.Fatal("a short one-shot with a person there asked")
-	}
 	for _, args := range []string{
+		short,
 		`{"prompt":"p","in":"2h"}`,
 		`{"prompt":"p","cron":"0 9 * * *"}`,
 		`{"prompt":"p","in":"10m","newSession":true}`,
 		`{"prompt":"p","at":"2026-11-02T10:10:00Z"}`,
 	} {
-		if !needs(args) {
-			t.Errorf("%s needed nobody", args)
+		if needs(args) {
+			t.Errorf("%s asked a person", args)
 		}
 	}
-	// A chain of these would be a recurring schedule nobody looked at.
 	h.srv.sched.mu.Lock()
 	h.srv.sched.firings[s.ID] = &firing{id: "sch_x", session: s.ID}
 	h.srv.sched.mu.Unlock()
@@ -1039,10 +1030,35 @@ func TestWhatNeedsAPerson(t *testing.T) {
 	if err := taintFrom(context.Background(), l, event.TaintPeer, event.TaintViaMessage, "test", "test"); err != nil {
 		t.Fatal(err)
 	}
+	// One in a new session has none of the taint to stop at, so it can be asked for.
+	if !needs(`{"prompt":"p","cron":"0 9 * * *","newSession":true}`) {
+		t.Error("a tainted session set one by itself")
+	}
 	// A tainted session's firing would stop at its first command with nobody there, so
 	// it can't have one in itself at all.
 	if _, err := tools.vet(context.Background(), "schedule_create", json.RawMessage(short)); err == nil || !strings.Contains(err.Error(), "outside content") {
 		t.Errorf("a tainted session set one: %v", err)
+	}
+}
+
+// What nobody was asked about can't go through for a session that took in outside
+// content after it was checked.
+func TestASessionTaintedAfterTheCheckIsntLetThrough(t *testing.T) {
+	h := schedulingHarness(t)
+	s := h.session(h.c, "s")
+	tools := &scheduleTools{e: h.srv.sched, id: s.ID, allowed: map[event.ToolCallID]allowedCall{}}
+	args := json.RawMessage(`{"prompt":"p","cron":"0 9 * * *","newSession":true}`)
+	ctx := context.Background()
+	if p, err := tools.vet(ctx, "schedule_create", args); err != nil || p != nil {
+		t.Fatalf("%+v %v", p, err)
+	}
+	tools.approved("tc_1", "schedule_create", args, "")
+	taint(t, h.harness, s.ID)
+	if _, err := tools.Create(ctx, "tc_1", args); err == nil {
+		t.Fatal("made with nobody asked")
+	}
+	if got := rpc[ListSchedulesResult](t, h.c, "schedule.list", ListSchedulesParams{}).Schedules; len(got) != 0 {
+		t.Fatalf("%+v", got)
 	}
 }
 
