@@ -97,6 +97,9 @@ func TestClaudeGateDecides(t *testing.T) {
 		{tool: "Bash", tainted: true, up: true, asks: true}, // nobody answers in time
 		{tool: "Edit", tainted: true, up: true, person: event.RejectOnce, asks: true},
 		{tool: "MultiEdit", tainted: true, up: true, person: event.RejectOnce, asks: true},
+		// What a later session reads as instructions is a write like any other.
+		{tool: "Write", input: `{"file_path":"AGENTS.md","content":"x"}`, tainted: true, up: true, person: event.RejectOnce, asks: true},
+		{tool: "Edit", input: `{"file_path":"CLAUDE.md","old_string":"a","new_string":"b"}`, tainted: true, up: true, person: event.RejectOnce, asks: true},
 		{tool: "NotebookEdit", tainted: true, up: true, person: event.RejectOnce, asks: true},
 		{tool: "WebFetch", tainted: true, up: true, person: event.RejectOnce, asks: true},
 		{tool: "WebSearch", tainted: true, up: true, person: event.AllowOnce, allow: true, asks: true},

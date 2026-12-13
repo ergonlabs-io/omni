@@ -587,6 +587,10 @@ func compileWatch(pattern string) (*regexp.Regexp, error) {
 
 // EscalationReach says what a level opens on this machine, for a command in sb.
 func EscalationReach(esc Escalation, sb Sandbox) string {
+	// With no sandbox of omni's, nothing below holds, whichever level was asked for.
+	if x, ok := sb.(interface{ External() bool }); ok && x.External() && (esc == EscalateNetwork || esc == EscalateFull) {
+		return externalReach
+	}
 	busOpen := runtime.GOOS == "linux" && sessionbus.Find(os.Getenv, os.Getuid()).Unhidden
 	// Only a sandbox that says so shuts omni's own ports: Seatbelt does, and nothing
 	// else, a session omni doesn't sandbox among them.
@@ -596,6 +600,17 @@ func EscalationReach(esc Escalation, sb Sandbox) string {
 	}
 	return escalationReach(runtime.GOOS, esc, busOpen, shut)
 }
+
+// externalReach is what a command reaches under sandbox.external.
+const externalReach = "no limits from omni: its sandbox is turned off on this machine (sandbox.external), so the command " +
+	"can reach and change whatever the machine lets it, and nothing omni protects stays closed."
+
+// fullFloor is what full access leaves of the floor. The locks in a folder, git
+// hooks among them, go only in the folders the session can write: full opens the
+// rest of the machine with none, so the person approving is told.
+const fullFloor = "Protected paths such as SSH keys, omni's own data and your shell startup files stay closed. " +
+	"Git hooks and folders such as .vscode and .claude are protected only in this session's folders, " +
+	"so the command can change them in other projects."
 
 // egressReach is what network is short of full: see sandbox.Egress.
 const egressReach = "network for this command, through omni's egress proxy, with the same folders: the package registries " +
@@ -629,13 +644,13 @@ func escalationReach(goos string, esc Escalation, busOpen, portsShut bool) strin
 	case esc == EscalateFull && goos == "linux" && busOpen:
 		return network + "write access to the whole machine, and every Unix socket, " +
 			"such as docker.sock, which can mean root, and the session bus, " +
-			"which can read the keychain and MCP sign-ins. " + floor
+			"which can read the keychain and MCP sign-ins. " + fullFloor
 	case esc == EscalateFull && goos == "linux":
 		return network + "write access to the whole machine, and every Unix socket, " +
 			"such as docker.sock, which can mean root. The session bus, where the keychain answers, " +
-			"stays closed. " + floor
+			"stays closed. " + fullFloor
 	case esc == EscalateFull:
-		return network + "and write access to the whole machine. Unix sockets stay closed. " + floor
+		return network + "and write access to the whole machine. Unix sockets stay closed. " + fullFloor
 	}
 	return ""
 }

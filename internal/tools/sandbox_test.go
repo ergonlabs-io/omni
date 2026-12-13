@@ -259,6 +259,23 @@ func TestJustificationCantPassForADaemonFact(t *testing.T) {
 	}
 }
 
+type externalSandbox struct{ Sandbox }
+
+func (externalSandbox) External() bool { return true }
+
+// With no sandbox of omni's, the person approving isn't told anything stays closed.
+func TestEscalationReachSaysNothingIsClosedUnderAnExternalSandbox(t *testing.T) {
+	for _, esc := range []Escalation{EscalateNetwork, EscalateFull} {
+		got := EscalationReach(esc, externalSandbox{Unconfined{}})
+		if !strings.Contains(got, "turned off") || !strings.Contains(got, "nothing omni protects stays closed") || strings.Contains(got, "Protected paths") || strings.Contains(got, "Unix sockets") {
+			t.Errorf("%s: %q", esc, got)
+		}
+	}
+	if got := EscalationReach(EscalateNone, externalSandbox{Unconfined{}}); got != "" {
+		t.Errorf("no escalation: %q", got)
+	}
+}
+
 func TestEscalationReachOnEachPlatform(t *testing.T) {
 	for _, c := range []struct {
 		goos    string
@@ -270,9 +287,9 @@ func TestEscalationReachOnEachPlatform(t *testing.T) {
 	}{
 		{"linux", EscalateNetwork, false, false, []string{"egress proxy", "registries", "github.com, which taints", "Unix sockets outside the session's folders stay closed", "Protected paths"}, []string{"docker.sock"}},
 		{"darwin", EscalateNetwork, false, true, []string{"egress proxy", "registries", "Unix sockets stay closed", "Protected paths"}, []string{"docker.sock"}},
-		{"linux", EscalateFull, false, false, []string{"network", "services running on it", "omni's model proxy", "local network", "cloud metadata", "whole machine", "every Unix socket", "docker.sock", "root", "session bus", "stays closed", "Protected paths"}, []string{"Unix sockets stay closed", "MCP sign-ins"}},
-		{"linux", EscalateFull, true, false, []string{"network", "services running on it", "omni's model proxy", "local network", "cloud metadata", "whole machine", "every Unix socket", "docker.sock", "session bus", "keychain and MCP sign-ins", "Protected paths"}, []string{"stays closed"}},
-		{"darwin", EscalateFull, false, true, []string{"network", "services running on it", "not omni's own services that are running when it starts", "model proxy", "local network", "cloud metadata", "whole machine", "Unix sockets stay closed", "Protected paths"}, []string{"docker", "such as omni's model proxy"}},
+		{"linux", EscalateFull, false, false, []string{"network", "services running on it", "omni's model proxy", "local network", "cloud metadata", "whole machine", "every Unix socket", "docker.sock", "root", "session bus", "stays closed", "Protected paths", "only in this session's folders", "other projects"}, []string{"Unix sockets stay closed", "MCP sign-ins"}},
+		{"linux", EscalateFull, true, false, []string{"network", "services running on it", "omni's model proxy", "local network", "cloud metadata", "whole machine", "every Unix socket", "docker.sock", "session bus", "keychain and MCP sign-ins", "Protected paths", "only in this session's folders", "other projects"}, []string{"stays closed"}},
+		{"darwin", EscalateFull, false, true, []string{"network", "services running on it", "not omni's own services that are running when it starts", "model proxy", "local network", "cloud metadata", "whole machine", "Unix sockets stay closed", "Protected paths", "only in this session's folders", "other projects"}, []string{"docker", "such as omni's model proxy"}},
 		// sandbox.external: omni shuts nothing, so the approval doesn't say it does.
 		{"darwin", EscalateFull, false, false, []string{"network", "omni's model proxy", "whole machine"}, []string{"not omni's own services"}},
 	} {

@@ -476,3 +476,51 @@ func TestALaterKindOfTaintReachesTheRules(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// Instruction and config files of agents aren't locked names, and every later
+// session reads AGENTS.md or CLAUDE.md as its instructions. So what stands between
+// outside content and those files is this gate, whatever a rule allows.
+func TestATaintedSessionsWriteToAnInstructionFileWaitsForAPerson(t *testing.T) {
+	const rules = "tool bash tainted allow\ntool bash * allow\ntool edit tainted allow\ntool edit * allow"
+	for _, name := range []string{"AGENTS.md", "CLAUDE.md", ".gemini/settings.json", "opencode.json", ".zed/settings.json"} {
+		for _, by := range []string{"edit", "bash"} {
+			for _, answer := range []event.ApprovalOption{event.RejectOnce, event.AllowOnce} {
+				t.Run(name+" "+by+" "+string(answer), func(t *testing.T) {
+					write := reply(call("c1", "bash", `{"command":"echo y > `+name+`"}`))
+					script := []replaybackend.Exchange{write}
+					if by == "edit" {
+						write = reply(call("c1", "edit", `{"path":"`+name+`","old_str":"x","new_str":"y"}`))
+						script = []replaybackend.Exchange{reply(call("c0", "read", `{"path":"`+name+`"}`)), write}
+					}
+					b := newBench(t, append(script, reply(text("done")))...)
+					b.file(name, "x\n")
+					b.gate = true
+					b.taint()
+					s := b.session()
+					s.cfg.Policy = policyOf(t, rules)
+					stop := b.start(s)
+					b.say("go")
+					req := b.waitForRequest()
+					if got := b.content(name); got != "x\n" {
+						t.Fatalf("written before anyone answered: %q", got)
+					}
+					if req.Subject.Tool != by || !strings.Contains(req.Title, "outside content") || slices.Contains(req.Options, event.AllowAlways) {
+						t.Fatalf("%+v", req)
+					}
+					b.decide(req.ApprovalID, answer)
+					b.waitTurns(1)
+					if err := stop(); err != nil {
+						t.Fatal(err)
+					}
+					want := "x\n"
+					if answer == event.AllowOnce {
+						want = "y\n"
+					}
+					if got := b.content(name); got != want {
+						t.Fatalf("content = %q, want %q", got, want)
+					}
+				})
+			}
+		}
+	}
+}

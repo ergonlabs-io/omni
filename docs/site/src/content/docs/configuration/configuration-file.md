@@ -416,7 +416,8 @@ your own computer.
 
 What still holds: commands get the short list of environment variables above, and
 omni's own `read` and `edit` tools keep to the session's folders and stay away from
-keys and omni's own files.
+keys and omni's own files. A command that asks for more access is still put to you, and
+the question says that omni keeps nothing closed.
 
 It's never turned on for you, even when the sandbox fails. Only `omni.conf` can set
 it: not `omni serve -c`, a repo's `.omni.conf`, or an `OMNI_*` variable. It applies to

@@ -441,6 +441,18 @@ Commands already running when a session becomes tainted keep running with the ac
 they had, except for the network: their next connection follows the tainted rules
 below. A warning on the session names them, and only a person can stop them.
 
+### Instruction files
+
+A session may change a project's `AGENTS.md` and `CLAUDE.md`, and other agents'
+instruction and config files such as `.gemini/`, `.zed/` and `opencode.json`, like any
+other file in its folders. They aren't protected paths. Some of them can also name
+programs that the other tool runs when you open the project with it, and every later
+session in the project reads `AGENTS.md` or `CLAUDE.md` as its instructions.
+
+In a tainted session, changing one is an edit or a `bash` call, so it waits for your
+yes like any other. No rule lifts that. In a session that isn't tainted it goes ahead
+under your rules, as a change to source code does.
+
 ### What taints a session
 
 A native session is tainted by any of these:
@@ -586,6 +598,12 @@ pass it on.
 `escalate:full` is the whole machine, and goes around the proxy: services running on
 this computer, your local network and cloud metadata addresses are all in reach, and
 the approval says so.
+
+Full access still leaves protected paths closed, such as your SSH keys, omni's own
+data and your shell's startup files. What is locked inside a folder, such as git hooks,
+`.vscode` and `.claude`, is locked only in the session's own folders: a command with
+full access can change them in your other projects. With `sandbox.external`, omni
+closes nothing to commands, and the approval says that instead.
 
 On macOS, a command with full access still can't connect to omni's own ports or bind
 them. Those are the ports on loopback that omni listens on: the model proxy that holds

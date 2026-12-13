@@ -113,7 +113,8 @@ yourself. That has a few costs you will meet:
   in every project loads `CLAUDE.md`, and every subagent of that type loads its
   agent memory. Edit them yourself. A project's own `CLAUDE.md` and its subagents'
   `agent-memory` and `agent-memory-local` are notes, not commands, and stay
-  writable.
+  writable. With the bridge on, a tainted session's change to them waits for your
+  yes, as its other edits and commands do.
 - On Linux, a command can't create `.claude`, or `.claude/worktrees`, in a
   folder that has no `.claude`: Claude Code's sandbox keeps what is denied
   from being made there. Create `.claude` first.
