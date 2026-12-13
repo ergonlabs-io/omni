@@ -103,6 +103,7 @@ git_write_grant (entire kind)
 git_write_grant.allow
 mcp_server (entire kind)
 mcp_server.process.boot
+mcp_server.process.mark
 mcp_server.process.pgid
 mcp_server.process.start
 mcp_server.server
@@ -221,6 +222,7 @@ tool_call.images[].session
 tool_call.images[].sha256
 tool_call.images[].size
 tool_call.process.boot
+tool_call.process.mark
 tool_call.process.pgid
 tool_call.process.start
 tool_call.seen.hash
