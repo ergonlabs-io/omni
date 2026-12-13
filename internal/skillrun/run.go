@@ -207,6 +207,12 @@ func Run(ctx context.Context, p *Plan, o Options) (*Result, error) {
 	}
 	in.res.Params = maps.Clone(in.params)
 	in.env = o.Env
+	if o.Env.Sink != nil {
+		in.env.Sink = shownSink{o.Env.Sink, in}
+	}
+	if o.Env.Gate != nil {
+		in.env.Gate = shownGate{o.Env.Gate, in}
+	}
 	base := o.Env.Policy
 	in.env.Policy = func(ctx context.Context, q policy.Query) (policy.Verdict, error) {
 		v := policy.Verdict{Decision: policy.Ask}
@@ -757,6 +763,15 @@ func (in *interp) checkIdentity(stepID string) error {
 // template is a path as it may be shown: any segment that is the account's identifier
 // is {account}, so the identifier never reaches a review, a log or a question.
 func (in *interp) template(p string) string {
+	return in.templateOn(in.logical(originOf(in.url)), p)
+}
+
+// templateOn is template for a path on a plan origin: "" is none of the skill's,
+// where only the identity's path pattern marks the account.
+func (in *interp) templateOn(origin, p string) string {
+	if in.p.Identity == nil || in.p.Identity.Account == nil {
+		return p
+	}
 	a := in.p.Identity.Account
 	if a.Source.Kind == "path" {
 		re := regexp.MustCompile("^" + strings.Replace(regexp.QuoteMeta(a.Source.Pattern), regexp.QuoteMeta("{account}"), "[^/]+", 1) + "(/|$)")
@@ -769,7 +784,6 @@ func (in *interp) template(p string) string {
 			p = a.Source.Pattern + tail
 		}
 	}
-	origin := in.logical(originOf(in.url))
 	segs := strings.Split(p, "/")
 	for i, seg := range segs {
 		if seg == "" {
@@ -783,4 +797,71 @@ func (in *interp) template(p string) string {
 		}
 	}
 	return strings.Join(segs, "/")
+}
+
+// shownAddress is an address a step's question shows, as the run's log may hold it:
+// its path as template has it, so the account's identifier is {account} there, as
+// it is in every other path the run writes. The site, the page and the mark for a
+// query left out stay as the question had them. What isn't a web address (omni's
+// words for one it couldn't read) is left as it is.
+func (in *interp) shownAddress(a string) string {
+	origin := originOf(a)
+	if origin == "" || !strings.HasPrefix(a, origin) {
+		return a
+	}
+	tail := a[len(origin):]
+	end := len(tail)
+	if i := strings.IndexAny(tail, "?#"); i >= 0 {
+		end = i
+	}
+	return origin + in.templateOn(in.logical(origin), tail[:end]) + tail[end:]
+}
+
+// shown is a question as the run's log holds it and its gate is asked it. A step's
+// approval names the address it goes to among its values, and a recorded skill's
+// run goes to the account's own pages, whose addresses hold its identifier, which the
+// run never writes down. The question shows the address as the run's other records
+// do, with {account} where the identifier is: the same page, on the account the run
+// has just checked it is on, in words the person saw when they accepted the skill.
+// Withheld typed text is left as it is.
+func (in *interp) shown(r event.ApprovalRequest) event.ApprovalRequest {
+	c := r.Subject.Consequence
+	if c == nil {
+		return r
+	}
+	cc := *c
+	cc.Values = slices.Clone(c.Values)
+	for i, v := range cc.Values {
+		if v.Label == event.ValueAddress {
+			cc.Values[i].Value = in.shownAddress(v.Value)
+		}
+	}
+	if cc.SendsTo != "" {
+		cc.SendsTo = in.shownAddress(cc.SendsTo)
+	}
+	r.Subject.Consequence = &cc
+	return r
+}
+
+// shownSink is the host session's log, with each question as shown has it.
+type shownSink struct {
+	event.Sink
+	in *interp
+}
+
+func (s shownSink) Emit(i event.Item) error {
+	if r, ok := i.Body.(event.ApprovalRequest); ok {
+		i.Body = s.in.shown(r)
+	}
+	return s.Sink.Emit(i)
+}
+
+// shownGate is the host session's gate, asked each question as shown has it.
+type shownGate struct {
+	tools.Gate
+	in *interp
+}
+
+func (g shownGate) Wait(ctx context.Context, r event.ApprovalRequest) (event.ApprovalDecision, error) {
+	return g.Gate.Wait(ctx, g.in.shown(r))
 }

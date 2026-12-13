@@ -217,10 +217,30 @@ func TestTeachByDemonstrationEndToEnd(t *testing.T) {
 	if all := plainText(got.log.all()); strings.Contains(all, want) || strings.Contains(all, practicesite.AccountID) || strings.Contains(all, "AAPL") {
 		t.Fatalf("the run's log holds an output or the account: %s", all)
 	}
+	// A step that goes to the account's page shows the page it goes to, with
+	// {account} where the identifier is, on the log and to the person asked.
+	var shown []string
+	for _, it := range got.log.all() {
+		if r, ok := it.Body.(event.ApprovalRequest); ok && r.Subject.Consequence != nil {
+			for _, v := range r.Subject.Consequence.Values {
+				if v.Label == event.ValueAddress {
+					shown = append(shown, v.Value)
+				}
+			}
+		}
+	}
+	if !slices.ContainsFunc(shown, func(a string) bool {
+		return strings.HasPrefix(a, "http://127.0.0.1:") && strings.HasSuffix(a, "/accounts/{account}/holdings")
+	}) {
+		t.Fatalf("addresses the run's questions showed: %q", shown)
+	}
 	// Every question the run asked was one a person answers, in plain words.
 	for _, q := range got.gate.asked {
 		if !strings.Contains(q.Title, "practice") || !strings.HasSuffix(q.Title, ".") || strings.Contains(q.Title, practicesite.AccountID) {
 			t.Fatalf("question: %q", q.Title)
+		}
+		if j, _ := json.Marshal(q); strings.Contains(string(j), practicesite.AccountID) {
+			t.Fatalf("the person was asked with the account's identifier: %s", j)
 		}
 	}
 	// No trial or run wrote to a practice site.
