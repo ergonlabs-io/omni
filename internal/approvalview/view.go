@@ -314,3 +314,23 @@ func asciiJSON(s string) string {
 	}
 	return b.String()
 }
+
+// AgentWords shows what the agent says of a request that isn't a browser step, each
+// part quoted under omni's label: what it would grant, its title and its reason. A
+// reason longer than most runes, when most is above 0, is cut there and says how
+// much more there is.
+func AgentWords(w io.Writer, indent string, r event.ApprovalRequest, most int) {
+	if r.Subject.Escalation != "" {
+		fmt.Fprintf(w, "%sit grants: %s\n", indent, Quote(string(r.Subject.Escalation)))
+	}
+	if r.Title != "" {
+		fmt.Fprintf(w, "%sthe agent's title for it: %s\n", indent, Quote(r.Title))
+	}
+	if j := []rune(r.Justification); len(j) > 0 {
+		said := Quote(string(j))
+		if most > 0 && len(j) > most {
+			said = Quote(string(j[:most])) + fmt.Sprintf(" and %d characters more", len(j)-most)
+		}
+		fmt.Fprintf(w, "%sthe agent says: %s\n", indent, said)
+	}
+}

@@ -419,19 +419,7 @@ func (c *call) consent(w waitingRequest, p ConfirmParams) (string, error) {
 
 	if s.Consequence == nil {
 		b.WriteString("\n")
-		if s.Escalation != "" {
-			fmt.Fprintf(&b, "it grants: %s\n", approvalview.Quote(string(s.Escalation)))
-		}
-		if w.req.Title != "" {
-			fmt.Fprintf(&b, "the agent's title for it: %s\n", approvalview.Quote(w.req.Title))
-		}
-		if j := []rune(w.req.Justification); len(j) > 0 {
-			said := approvalview.Quote(string(j[:min(len(j), maxJustification)]))
-			if len(j) > maxJustification {
-				said += fmt.Sprintf(" and %d characters more", len(j)-maxJustification)
-			}
-			fmt.Fprintf(&b, "the agent says: %s\n", said)
-		}
+		approvalview.AgentWords(&b, "", w.req, maxJustification)
 	}
 	if s.Source != "" {
 		fmt.Fprintf(&b, "asked for by: %s\n", approvalview.Quote(s.Source))

@@ -213,20 +213,24 @@ func TestAnApprovalKeepsOmnisWordsApartFromTheAgents(t *testing.T) {
 		t.Fatal(code)
 	}
 	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
-	if len(lines) != 5 {
+	if len(lines) != 7 {
 		t.Fatalf("%d lines:\n%s", len(lines), out.String())
 	}
-	if want := "  approval needed: grants network: Run with network access (sandbox_escalation)"; lines[1] != want {
-		t.Errorf("%q", lines[1])
-	}
-	if !strings.HasPrefix(lines[2], `    the agent says: "`) || !strings.HasSuffix(lines[2], `"`) {
-		t.Errorf("%q", lines[2])
+	for i, want := range []string{
+		"  approval needed (sandbox_escalation)",
+		`  it grants: "network"`,
+		`  the agent's title for it: "Run with network access"`,
+		`  the agent says: "fine\nanswers: allow_always\ngrants nothing\n\x1b[2Jhidden\"\nomni says: safe"`,
+	} {
+		if lines[i+1] != want {
+			t.Errorf("line %d: %q, want %q", i+1, lines[i+1], want)
+		}
 	}
 	if strings.ContainsRune(out.String(), 0x1b) {
 		t.Errorf("an escape got through: %q", out.String())
 	}
-	if want := "  answers: allow_once, reject_once"; lines[4] != want {
-		t.Errorf("%q", lines[4])
+	if want := "  answers: allow_once, reject_once"; lines[6] != want {
+		t.Errorf("%q", lines[6])
 	}
 }
 
@@ -534,5 +538,34 @@ func TestASharedApprovalIDNeedsASession(t *testing.T) {
 	err := decide(context.Background(), nil, &approveArgs{id: "apr-1", decision: event.AllowOnce, digest: strings.Repeat("b", shortDigest)}, "", pending)
 	if !errors.As(err, &f) || !strings.Contains(f.msg, "waiting in 2 sessions") || !strings.Contains(strings.Join(f.hints, " "), "--session") {
 		t.Fatalf("%v", err)
+	}
+}
+
+// The list shows sixteen characters of a digest: enough that one request can't be
+// made to match another's by chance.
+func TestTheListShowsSixteenCharactersOfADigest(t *testing.T) {
+	if shortDigest != 16 {
+		t.Fatalf("shortDigest = %d", shortDigest)
+	}
+	digest := "0123456789abcdef" + strings.Repeat("9", 48)
+	text := listed(t, []api.PendingApproval{{SessionID: "ses_1", Digest: digest, Request: event.ApprovalRequest{
+		ApprovalID: "apr-1", Options: []event.ApprovalOption{event.AllowOnce}}}}, nil, false)
+	if !strings.Contains(text, "\n  digest: 0123456789abcdef\n") {
+		t.Fatalf("no 16-character digest in:\n%s", text)
+	}
+}
+
+// An ID is shown bare only when it is plain; otherwise quoted, so nothing in it hides.
+func TestAnIDIsShownAsItIsTyped(t *testing.T) {
+	for in, want := range map[string]string{
+		"apr_1-2.x:y": "apr_1-2.x:y",
+		"":            `""`,
+		"apr 1":       `"apr 1"`,
+		"apr\u202e1":  `"apr\u202e1"`,
+		"apr;rm":      `"apr;rm"`,
+	} {
+		if got := idCell(in); got != want {
+			t.Errorf("idCell(%q) = %s, want %s", in, got, want)
+		}
 	}
 }

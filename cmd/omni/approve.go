@@ -196,8 +196,19 @@ func listApprovals(w io.Writer, pending []api.PendingApproval, asJSON bool, read
 			continue
 		}
 		fmt.Fprintf(w, "%s  session %s\n", idCell(string(p.Request.ApprovalID)), idCell(string(p.SessionID)))
-		fmt.Fprintf(w, "  %s\n", strings.ReplaceAll(event.Item{Body: p.Request}.Text(), "\n", "\n  "))
 		s := p.Request.Subject
+		if s.Consequence != nil {
+			// omni's own words for a step, its values quoted to ASCII in them.
+			fmt.Fprintf(w, "  %s\n", strings.ReplaceAll(event.Item{Body: p.Request}.Text(), "\n", "\n  "))
+		} else {
+			// Only omni's words are bare; the agent's are quoted, whole.
+			fmt.Fprint(w, "  approval needed")
+			if p.Request.ReasonCode != "" {
+				fmt.Fprintf(w, " (%s)", idCell(string(p.Request.ReasonCode)))
+			}
+			fmt.Fprintln(w)
+			approvalview.AgentWords(w, "  ", p.Request, 0)
+		}
 		// A step's consequence says what it does in omni's words, with its exact
 		// values; the raw call would only say how.
 		if s.Command != "" && s.Consequence == nil {
@@ -213,7 +224,7 @@ func listApprovals(w io.Writer, pending []api.PendingApproval, asJSON bool, read
 			approvalview.Document(w, "  ", *s.Document)
 		}
 		if len(s.ResponseSchema) > 0 {
-			fmt.Fprintf(w, "  --response takes: %s\n", cell(string(s.ResponseSchema)))
+			fmt.Fprintf(w, "  --response takes: %s\n", approvalview.Quote(string(s.ResponseSchema)))
 		}
 		fmt.Fprintf(w, "  answers: %s\n", joinOptions(p.Request.Options))
 		if len(p.Digest) >= shortDigest {
@@ -272,7 +283,11 @@ func decide(ctx context.Context, d *daemonConn, a *approveArgs, session event.Se
 		if what == "" || p.Request.Subject.Consequence != nil {
 			what = event.Item{Body: p.Request}.Text()
 		}
-		fmt.Fprintf(os.Stderr, "answering %s, digest %s: %s\n", idCell(string(a.id)), cell(p.Digest[:min(len(p.Digest), shortDigest)]), event.Excerpt(what, 200))
+		said := approvalview.Quote(what)
+		if r := []rune(what); len(r) > 200 {
+			said = approvalview.Quote(string(r[:200])) + fmt.Sprintf(" and %d characters more", len(r)-200)
+		}
+		fmt.Fprintf(os.Stderr, "answering %s, digest %s: %s\n", idCell(string(a.id)), idCell(p.Digest[:min(len(p.Digest), shortDigest)]), said)
 		if offered := pending[i].Request.Options; !slices.Contains(offered, a.decision) {
 			return &failure{code: exitUsage, msg: fmt.Sprintf("approval %s doesn't offer %s", a.id, a.decision),
 				hints: []string{"it offers: " + joinOptions(offered)}}

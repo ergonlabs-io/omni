@@ -141,3 +141,42 @@ func TestASpaceRunsMarkIsUnambiguous(t *testing.T) {
 		t.Fatalf("%s and %s", a, b)
 	}
 }
+
+// A new document's source, like an edited one's, is quoted: nothing in it hides or
+// turns the text around. A patch's last line break makes no line of its own.
+func TestADocumentsSourceIsQuoted(t *testing.T) {
+	for _, tt := range []struct {
+		d    event.DocumentPreview
+		want string
+	}{
+		{event.DocumentPreview{Path: "a\u202eb.md", Source: "c\u202ed.docx", New: true, Changes: 1, Patch: "+ x\n"},
+			"document: makes \"a\\u202eb.md\" from \"c\\u202ed.docx\", 1 change\n  | \"+ x\"\n"},
+		{event.DocumentPreview{Path: "a.md", Source: "c\u202ed.docx", Changes: 2, Patch: "+ x\n- y\n"},
+			"document: edits \"a.md\" from \"c\\u202ed.docx\", 2 changes\n  | \"+ x\"\n  | \"- y\"\n"},
+	} {
+		var b strings.Builder
+		if !Document(&b, "", tt.d) {
+			t.Fatal("not whole")
+		}
+		if b.String() != tt.want {
+			t.Errorf("got:\n%s\nwant:\n%s", b.String(), tt.want)
+		}
+	}
+}
+
+// AgentWords quotes the agent's own words, and cuts a long reason only where asked.
+func TestAgentWordsQuoteTheAgent(t *testing.T) {
+	r := event.ApprovalRequest{Title: "t\u202e", Justification: strings.Repeat("x", 5) + "\n"}
+	r.Subject.Escalation = "net"
+	var b strings.Builder
+	AgentWords(&b, "  ", r, 3)
+	want := "  it grants: \"net\"\n  the agent's title for it: \"t\\u202e\"\n  the agent says: \"xxx\" and 3 characters more\n"
+	if b.String() != want {
+		t.Fatalf("got:\n%s", b.String())
+	}
+	b.Reset()
+	AgentWords(&b, "", r, 0)
+	if !strings.Contains(b.String(), `the agent says: "xxxxx\n"`) {
+		t.Fatalf("got:\n%s", b.String())
+	}
+}
