@@ -60,6 +60,9 @@ or Codex session the menu only says which agent chooses its model.
 The home screen lists sessions that need you first. Approvals appear in the session, where
 you can say yes or no. The side panes show what changed, documents and the browser.
 
+To have a task run by itself at set times, choose **Schedules** in the sidebar. See
+[Schedules](../schedules/).
+
 ## Find an earlier session
 
 Press **⌘K**, or click **Search** in the sidebar, and type a few words you remember, such

@@ -609,6 +609,10 @@ func asks(v policy.Verdict) bool {
 	return v.Decision.Asks() || (v.Decision == policy.Allow && len(v.Budgets) > 0)
 }
 
+// DeniedText starts the error of a call policy refused, which is how a reader of the
+// log tells a safety check's no from a tool that failed.
+const DeniedText = "local policy does not allow "
+
 // permit acts on a verdict. what names the action in the error that stops it, which
 // the model reads.
 func permit(ctx context.Context, env tools.Env, verdict policy.Verdict, id event.ItemID, req event.ApprovalRequest, what string) error {
@@ -618,7 +622,7 @@ func permit(ctx context.Context, env tools.Env, verdict policy.Verdict, id event
 	case verdict.Decision == policy.Allow, verdict.Decision.Asks():
 		// An allow with a budget nothing counts would be an allow without one.
 	default:
-		return fmt.Errorf("local policy does not allow %s (%s)", what, verdict.Source)
+		return fmt.Errorf(DeniedText+"%s (%s)", what, verdict.Source)
 	}
 	if env.Gate == nil {
 		return fmt.Errorf("local policy asks about %s, and this session has nobody to ask, so it did not happen", what)

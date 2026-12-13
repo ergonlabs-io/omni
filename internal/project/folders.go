@@ -451,6 +451,40 @@ func Taken(have, now []event.Folder) []event.FolderGrant {
 	return out
 }
 
+// AtMost is the folders of now with nothing that approved didn't give: a place
+// approved didn't reach is left out, one it let be read and now lets be written is
+// read only again, and the read-only places and held names approved had inside what
+// is left are kept. What now has taken away stays taken. It is for something a person
+// approved against one set of folders and that runs later against another.
+func AtMost(now, approved []event.Folder) []event.Folder {
+	out := []event.Folder{}
+	for _, f := range now {
+		if f.Access != event.AccessName && !slices.Contains(approved, f) {
+			// A name approved held stays held, which the loop below sees to.
+			if slices.ContainsFunc(approved, func(a event.Folder) bool { return a.Access == event.AccessName && contains(a.Path, f.Path) }) {
+				continue
+			}
+			held, ok := longest(approved, f.Path)
+			switch {
+			case !ok:
+				continue
+			case held.Access != event.AccessRW:
+				f.Access = held.Access
+			}
+		}
+		out = append(out, f)
+	}
+	for _, f := range approved {
+		if f.Access == event.AccessRW || slices.ContainsFunc(out, func(o event.Folder) bool { return o.Path == f.Path }) {
+			continue
+		}
+		if held, ok := longest(out, f.Path); ok && held.Access == event.AccessRW {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 // Inherit is what a session made from source records of where it came from: every
 // folder source could write, grants included, and what it had recorded itself. A
 // repo's rules follow a session from these, and a source can be deleted later.

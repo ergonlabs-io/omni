@@ -13,6 +13,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,6 +46,16 @@ const (
 	// it says otherwise, as loop.Spend counts it.
 	DefaultFiringTokens = 1_000_000
 	DefaultTotalTokens  = 10_000_000
+
+	// DefaultTimeLimit is how long a run can take before it is stopped, unless the
+	// schedule says otherwise. It is what keeps a question nobody answers from holding a
+	// run for good.
+	DefaultTimeLimit = time.Hour
+	// MinTimeLimit and MaxTimeLimit bound what a schedule can ask for.
+	MinTimeLimit = time.Minute
+	MaxTimeLimit = 24 * time.Hour
+	// MaxRuns is how many runs a schedule remembers.
+	MaxRuns = 20
 
 	// Short is how far off a one-shot can be for a session to set it on its own, while
 	// a person is there.
@@ -86,6 +97,41 @@ const (
 	WakeFailure = "failure" // it exited with anything else
 )
 
+// How a run went, or is going.
+const (
+	RunRunning  = "running"
+	RunWaiting  = "needs_input" // a question is waiting for a person
+	RunDone     = "done"
+	RunFailed   = "failed"
+	RunBlocked  = "blocked" // it finished, but a safety check stopped a step
+	RunMissed   = "missed"  // it didn't run
+	RunTimedOut = "timed_out"
+	RunStopped  = "stopped" // a person stopped it
+)
+
+// RunStep is one line of what happened in a run, in words for a person.
+type RunStep struct {
+	AtMs int64  `json:"atMs,omitempty"`
+	Text string `json:"text"`
+}
+
+// Run is one time a schedule ran, or didn't.
+type Run struct {
+	ID          string          `json:"id"`
+	SlotMs      int64           `json:"slotMs"` // the time it was for
+	StartedAtMs int64           `json:"startedAtMs,omitempty"`
+	EndedAtMs   int64           `json:"endedAtMs,omitempty"`
+	SessionID   event.SessionID `json:"sessionId,omitempty"`
+	Status      string          `json:"status"`
+	Detail      string          `json:"detail,omitempty"` // why, in words for a person
+	// Times is how many times a missed run stands for.
+	Times  int       `json:"times,omitempty"`
+	LateMs int64     `json:"lateMs,omitempty"`
+	Log    []RunStep `json:"log,omitempty"`
+	// Answer is the start of the last thing the model said.
+	Answer string `json:"answer,omitempty"`
+}
+
 // Who can write a prompt.
 const (
 	AuthorPerson = "person"
@@ -108,6 +154,8 @@ type Spec struct {
 	ExpiresIn          string `json:"expiresIn,omitempty"`
 	MaxTokensPerFiring int64  `json:"maxTokensPerFiring,omitempty"`
 	MaxTokensTotal     int64  `json:"maxTokensTotal,omitempty"`
+	// TimeLimit is how long one run can take, as a Go duration.
+	TimeLimit string `json:"timeLimit,omitempty"`
 }
 
 // Allowance is what a schedule may spend. The daemon reads these in one place, with
@@ -164,6 +212,11 @@ type Schedule struct {
 	// folders and model each new one starts with. Empty means the project's.
 	SessionID  event.SessionID `json:"sessionId,omitempty"`
 	NewSession bool            `json:"newSession,omitempty"`
+	// Folder is the folder a new session starts in, when a person picked one.
+	Folder string `json:"folder,omitempty"`
+	// Folders is what it could reach when a person last approved it. It never runs
+	// with more.
+	Folders []event.Folder `json:"folders,omitempty"`
 	// Request is what made it, which tells a retry from a key used for something else.
 	Request string `json:"request,omitempty"`
 
@@ -181,6 +234,10 @@ type Schedule struct {
 	CreatedAtMs int64     `json:"createdAtMs"`
 	ExpiresAtMs int64     `json:"expiresAtMs,omitempty"` // a one-shot has none
 	Limits      Allowance `json:"limits"`
+	// TimeLimitMs is how long one run can take. Zero is DefaultTimeLimit.
+	TimeLimitMs int64 `json:"timeLimitMs,omitempty"`
+	// Runs is the latest runs, oldest first. It is replaced, never changed in place.
+	Runs []Run `json:"runs,omitempty"`
 
 	State     string   `json:"state"`
 	Reason    string   `json:"reason,omitempty"` // why it isn't running
@@ -251,6 +308,13 @@ func Plan(spec Spec, now time.Time) (Schedule, error) {
 	}
 	if out.Limits.FiringTokens < 0 || out.Limits.TotalTokens < 0 {
 		return out, errors.New("a schedule's spending limits can't be negative")
+	}
+	if spec.TimeLimit != "" {
+		limit, err := time.ParseDuration(spec.TimeLimit)
+		if err != nil || limit < MinTimeLimit || limit > MaxTimeLimit {
+			return out, fmt.Errorf("timeLimit %q isn't a duration from %s to %s, such as 30m", spec.TimeLimit, MinTimeLimit, MaxTimeLimit)
+		}
+		out.TimeLimitMs = limit.Milliseconds()
 	}
 	if spec.Cron == "" {
 		return oneShot(out, spec, now)
@@ -381,6 +445,53 @@ func (s Schedule) After(at time.Time) time.Time {
 func Jitter(id string, slot time.Time) time.Duration {
 	sum := sha256.Sum256([]byte(id + "\x00" + strconv.FormatInt(slot.UnixMilli(), 10)))
 	return time.Duration(binary.BigEndian.Uint64(sum[:8]) % uint64(maxJitter))
+}
+
+// TimeLimit is how long one of its runs can take.
+func (s Schedule) TimeLimit() time.Duration {
+	if s.TimeLimitMs <= 0 {
+		return DefaultTimeLimit
+	}
+	return time.Duration(s.TimeLimitMs) * time.Millisecond
+}
+
+// Overdue reports whether its next time has gone by for long enough that a run now
+// would be late.
+func (s Schedule) Overdue(now time.Time) bool {
+	return s.NextAtMs != 0 && now.Sub(time.UnixMilli(s.NextAtMs)) > lateAfter
+}
+
+// Missed is how many of its times came round before slot and didn't run.
+func (s Schedule) Missed(slot time.Time) int {
+	n := 0
+	if !s.Recurring() || s.NextAtMs == 0 {
+		return n
+	}
+	for at := time.UnixMilli(s.NextAtMs); !at.IsZero() && at.Before(slot); at = s.After(at) {
+		n++
+	}
+	return n
+}
+
+// WithRun returns its runs with one added, or put in place of the run of the same ID,
+// keeping the latest MaxRuns. The schedule's own slice is left as it was.
+func (s Schedule) WithRun(run Run) []Run {
+	out := slices.Clone(s.Runs)
+	if i := slices.IndexFunc(out, func(r Run) bool { return r.ID == run.ID }); i >= 0 {
+		out[i] = run
+	} else {
+		out = append(out, run)
+	}
+	return out[max(0, len(out)-MaxRuns):]
+}
+
+// Run is its run of an ID, if it remembers it.
+func (s Schedule) Run(id string) (Run, bool) {
+	i := slices.IndexFunc(s.Runs, func(r Run) bool { return r.ID == id })
+	if i < 0 {
+		return Run{}, false
+	}
+	return s.Runs[i], true
 }
 
 // Due is the moment a schedule should fire for, if it should fire now, and whether that

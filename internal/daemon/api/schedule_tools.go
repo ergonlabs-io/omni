@@ -187,6 +187,9 @@ func (t *scheduleTools) Create(ctx context.Context, call event.ToolCallID, args 
 	sch.ID = scheduleID("session\x00" + string(t.id) + "\x00" + string(call))
 	sch.Author = schedule.Author{Kind: schedule.AuthorAgent, Session: t.id, Tainted: tainted}
 	sch.ApprovedBy = by
+	if sch.Folders, err = t.e.reach(ctx, sch); err != nil {
+		return "", err
+	}
 	if err := t.e.add(sch); err != nil {
 		return "", err
 	}

@@ -37,6 +37,8 @@ A schedule fires only while the daemon is running on an awake machine: nothing
 runs on a closed laptop. A daemon restart holds every schedule, and a held
 schedule runs nothing until a person resumes it. Resuming one approves it again,
 and it then runs once if it missed a time.
+Creating, resuming and extending are a person's: a session's commands can't.
+A schedule never runs with more folders than it could reach when last approved.
 
 A recurring schedule ends: after 7 days unless --expires says otherwise. It
 pauses itself at a spending limit, or after 3 failures in a row. A prompt can't
@@ -68,6 +70,8 @@ FLAGS (create)
     --expires <duration>           how long a recurring schedule lasts
     --max-tokens-per-firing <n>    what one firing may spend
     --max-tokens <n>               what the schedule may spend in all
+    --time-limit <duration>        stop a run that is still going after this long,
+                                   one waiting for an approval included (default 1h)
 
 FLAGS (list)
     --session <session>            only those that run in this session
@@ -220,7 +224,7 @@ func scheduleCreate(args []string) int {
 	bare, problem := scheduleFlags(args, map[string]*string{
 		"--at": &p.Spec.At, "--in": &p.Spec.In, "--cron": &p.Spec.Cron, "--tz": &p.Spec.TimeZone,
 		"--session": &named, "--path": &p.Path, "--on-missed": &p.Spec.OnMissed, "--expires": &p.Spec.ExpiresIn,
-		"--check": &p.Spec.Check, "--wake": &p.Spec.Wake,
+		"--check": &p.Spec.Check, "--wake": &p.Spec.Wake, "--time-limit": &p.Spec.TimeLimit,
 		"--max-tokens-per-firing": &firing, "--max-tokens": &total,
 	}, map[string]*bool{"--new": &p.NewSession})
 	if problem != "" {

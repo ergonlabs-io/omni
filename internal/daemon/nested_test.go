@@ -43,10 +43,11 @@ import (
 // tree is a daemon whose model answers from what it is asked, because which session
 // asks when is what these tests are about.
 type tree struct {
-	c       *api.Client
-	store   sessionlog.Store
-	backend *replaybackend.Backend
-	home    string
+	defaultModel string
+	c            *api.Client
+	store        sessionlog.Store
+	backend      *replaybackend.Backend
+	home         string
 	// restart stops the daemon as a machine going down would, and starts another on the
 	// same files.
 	restart func(t *testing.T)
@@ -120,6 +121,8 @@ func budgetDaemon(t *testing.T, limits api.TreeLimits, confine func(api.NativeSe
 	boot := func(t *testing.T) {
 		t.Helper()
 		projects := NewProjects(home, func(id event.SessionID) sessionlog.Writer { return srv.Live(id) })
+		// For a session a schedule starts, which nothing names a model for.
+		projects.DefaultModel = func(event.ProjectID) (string, bool) { return tr.defaultModel, false }
 		srv = api.New(api.Config{
 			Sessions:  store,
 			Projects:  projects,

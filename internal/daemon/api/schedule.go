@@ -44,6 +44,9 @@ const (
 	// taintedFiring is why a schedule that fires in a session stops, and why a session
 	// can't be given one.
 	taintedFiring = "its session has taken in outside content, where a command waits for a person each time, and a firing has nobody there: start a clean session, or have the schedule start a new session each time"
+	// widened is why a schedule stops when what it would run in can reach more than
+	// when a person approved it.
+	widened = "its session can reach more folders than when this was approved: resume it to approve them"
 )
 
 type (
@@ -157,6 +160,13 @@ type firing struct {
 	stopped bool                 // the run is over, whatever it left behind
 	why     string               // what it ended with
 	check   *event.ScheduleCheck // what woke it, if a check did
+
+	started time.Time
+	limit   time.Duration
+	own     bool      // the run started its session
+	stopAt  time.Time // when its time limit's interrupt went in
+	// timedOut is why its time limit stopped it.
+	timedOut string
 }
 
 func newScheduler(s *Server) *scheduler {
@@ -249,7 +259,10 @@ func (e *scheduler) recover(ctx context.Context, sch schedule.Schedule) error {
 	posted := slices.ContainsFunc(entries, func(e event.Entry) bool { return e.Item.ID == item })
 	delivered := slices.ContainsFunc(entries, func(e event.Entry) bool { return e.Item.ID == inbox.DeliveryID(item) })
 	var spent spending
+	var report runReport
 	if delivered {
+		i := slices.IndexFunc(entries, func(e event.Entry) bool { return e.Item.ID == inbox.DeliveryID(item) })
+		report.read(entries[i:], true)
 		use, err := e.s.treeUse(ctx, f.Session)
 		if err != nil {
 			return err
@@ -262,6 +275,18 @@ func (e *scheduler) recover(ctx context.Context, sch schedule.Schedule) error {
 	}
 	return e.update(sch.ID, func(c *schedule.Schedule) {
 		closeFiring(c, delivered)
+		if run, ok := c.Run(string(item)); ok {
+			if delivered {
+				failure := ""
+				if !report.done && !report.stopped {
+					failure = "omni stopped before this run finished"
+				}
+				c.Runs = c.WithRun(finished(run, report, "", "", failure, e.s.now()))
+			} else {
+				// It never began, and its time is still to come.
+				c.Runs = slices.DeleteFunc(slices.Clone(c.Runs), func(r schedule.Run) bool { return r.ID == run.ID })
+			}
+		}
 		switch {
 		case !delivered:
 			c.NextAtMs = f.SlotMs
@@ -360,6 +385,14 @@ func (e *scheduler) view(sch schedule.Schedule) schedule.Schedule {
 	defer e.mu.Unlock()
 	if sch.State == schedule.Active && !e.approved[sch.ID] {
 		sch.State, sch.Reason = schedule.Held, heldReason
+		// A time that has gone by while it was held didn't run, whatever comes next.
+		if now := e.s.now(); sch.Overdue(now) {
+			slot := time.UnixMilli(sch.NextAtMs)
+			sch.Runs = sch.WithRun(schedule.Run{
+				ID: "held:" + slotKey(slot), SlotMs: sch.NextAtMs, Status: schedule.RunMissed, Times: 1,
+				Detail: "it is waiting for you to turn it on again",
+			})
+		}
 	}
 	return sch
 }
@@ -457,7 +490,7 @@ func (e *scheduler) current(id string) (schedule.Schedule, bool) {
 // claim says a firing is going ahead and saves that first, which it can only do of a
 // schedule that is still free to run. What it can't save it leaves as it was, so the
 // next look tries the same time again.
-func (e *scheduler) claim(id string, intent *schedule.Firing, next int64) (bool, error) {
+func (e *scheduler) claim(id string, intent *schedule.Firing, next int64, run schedule.Run) (bool, error) {
 	e.mu.Lock()
 	sch := e.all[id]
 	if sch == nil || sch.State != schedule.Active || !e.approved[id] {
@@ -466,6 +499,7 @@ func (e *scheduler) claim(id string, intent *schedule.Firing, next int64) (bool,
 	}
 	before := *sch
 	sch.Firing, sch.NextAtMs, sch.LastAtMs = intent, next, intent.SlotMs
+	sch.Runs = sch.WithRun(run)
 	e.mu.Unlock()
 	if err := e.save(); err != nil {
 		e.mu.Lock()
@@ -528,6 +562,15 @@ func (e *scheduler) pass(ctx context.Context) time.Duration {
 			wait = min(wait, max(at.Sub(now), time.Second))
 		}
 	}
+	e.mu.Lock()
+	for _, f := range e.firings {
+		at := f.started.Add(f.limit)
+		if !f.stopAt.IsZero() {
+			at = f.stopAt.Add(stopGrace)
+		}
+		wait = min(wait, max(at.Sub(now), time.Second))
+	}
+	e.mu.Unlock()
 	return wait
 }
 
@@ -549,18 +592,35 @@ func (e *scheduler) look(ctx context.Context, sch schedule.Schedule) {
 		return
 	}
 	next := nextMs(sch, slot)
+	earlier := 0
+	if late {
+		earlier = sch.Missed(slot)
+	}
+	const away = "your Mac was asleep, omni wasn't running, or the schedule was off"
+	skip := func(times int, why string) {
+		e.change(sch.ID, func(c *schedule.Schedule) {
+			c.NextAtMs = next
+			missed(c, slot, times, why, now)
+		})
+	}
 	switch {
 	case e.checking(sch.ID):
 		e.change(sch.ID, func(c *schedule.Schedule) { c.NextAtMs = next })
 	case e.running(sch.ID):
-		e.change(sch.ID, func(c *schedule.Schedule) { c.NextAtMs = next })
+		skip(earlier+1, "the last run was still going")
 		e.tell(ctx, sch, noticeScheduleSkipped, "skip:"+slotKey(slot), fmt.Sprintf("schedule %s was due, and its last firing is still running, so this one was skipped", sch.ID))
 	case late && sch.OnMissed == schedule.MissedSkip:
-		e.change(sch.ID, func(c *schedule.Schedule) { c.NextAtMs = next })
+		skip(earlier+1, away)
+		if !sch.Recurring() {
+			e.change(sch.ID, func(c *schedule.Schedule) { finish(c, schedule.Done, now) })
+		}
 		e.tell(ctx, sch, noticeScheduleSkipped, "skip:"+slotKey(slot), fmt.Sprintf("schedule %s missed a time, and it says to skip those", sch.ID))
 	case sch.Check != "":
 		e.startCheck(ctx, sch, slot, late, next)
 	default:
+		if earlier > 0 {
+			e.change(sch.ID, func(c *schedule.Schedule) { missed(c, time.UnixMilli(c.NextAtMs), earlier, away, now) })
+		}
 		e.fire(ctx, sch, slot, late, next, nil, nil)
 	}
 }
@@ -651,6 +711,15 @@ func (e *scheduler) fire(ctx context.Context, sch schedule.Schedule, slot time.T
 			e.pause(ctx, sch, taintedFiring)
 			return
 		}
+		more, err := e.reachesMore(ctx, sch)
+		if err != nil {
+			e.change(sch.ID, func(c *schedule.Schedule) { c.LastError = err.Error() })
+			return
+		}
+		if more {
+			e.pause(ctx, sch, widened)
+			return
+		}
 		use, err := s.treeUse(ctx, target)
 		if err != nil {
 			e.change(sch.ID, func(c *schedule.Schedule) { c.LastError = err.Error() })
@@ -659,13 +728,22 @@ func (e *scheduler) fire(ctx context.Context, sch schedule.Schedule, slot time.T
 		before = use.whole
 	}
 	if e.firingIn(target) {
-		e.change(sch.ID, func(c *schedule.Schedule) { c.NextAtMs = next })
+		e.change(sch.ID, func(c *schedule.Schedule) {
+			c.NextAtMs = next
+			missed(c, slot, 1, "another scheduled run was still going in this session", s.now())
+		})
 		e.tell(ctx, sch, noticeScheduleSkipped, "skip:"+slotKey(slot), fmt.Sprintf("schedule %s was due, and another schedule's firing is still running in this session, so this one was skipped", sch.ID))
 		return
 	}
 	// Before anything happens: from here, a crash leaves something to go on.
 	intent := schedule.Firing{SlotMs: slot.UnixMilli(), Session: target, Before: schedule.Spending(before), Check: state}
-	claimed, err := e.claim(sch.ID, &intent, next)
+	item := firingItem(sch.ID, slot, sch.Retries)
+	started := s.now()
+	run := schedule.Run{ID: string(item), SlotMs: slot.UnixMilli(), StartedAtMs: started.UnixMilli(), SessionID: target, Status: schedule.RunRunning}
+	if late {
+		run.LateMs = started.Sub(slot).Milliseconds()
+	}
+	claimed, err := e.claim(sch.ID, &intent, next, run)
 	if err != nil {
 		s.logf("schedule %s: not fired, as it can't be recorded: %v", sch.ID, err)
 	}
@@ -673,7 +751,8 @@ func (e *scheduler) fire(ctx context.Context, sch schedule.Schedule, slot time.T
 		return
 	}
 	sch.Firing = &intent
-	f := &firing{id: sch.ID, session: target, item: firingItem(sch.ID, slot, sch.Retries), before: before, limits: sch.Limits, spent: sch.Spent, check: check}
+	sch.Runs = sch.WithRun(run)
+	f := &firing{id: sch.ID, session: target, item: item, before: before, limits: sch.Limits, spent: sch.Spent, check: check, started: started, limit: sch.TimeLimit(), own: sch.NewSession}
 	e.mu.Lock()
 	e.firings[target] = f
 	e.mu.Unlock()
@@ -807,6 +886,36 @@ func (e *scheduler) markTaint(ctx context.Context, id event.SessionID, t event.T
 	return l.w.SetTaint(ctx, t)
 }
 
+// reach is the folders a schedule would have if it ran now: its session's, or for one
+// with no session, what a new one in its project would start with.
+func (e *scheduler) reach(ctx context.Context, sch schedule.Schedule) ([]event.Folder, error) {
+	s := e.s
+	if sch.SessionID == "" {
+		meta, _, err := s.cfg.Projects.PlanSession(event.SessionMeta{ProjectID: sch.ProjectID}, sch.Folder)
+		return meta.Folders, err
+	}
+	meta, err := s.cfg.Sessions.Get(ctx, sch.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := s.cfg.Sessions.Peek(ctx, sch.SessionID, 0)
+	if err != nil {
+		return nil, err
+	}
+	return project.WithGrants(meta.Folders, entries), nil
+}
+
+// reachesMore says a schedule's session can reach something it couldn't when the
+// schedule was approved. A firing into a session, and a check, run with all of that
+// session's folders, so there is no running them with less.
+func (e *scheduler) reachesMore(ctx context.Context, sch schedule.Schedule) (bool, error) {
+	now, err := e.reach(ctx, sch)
+	if err != nil {
+		return false, err
+	}
+	return !slices.Equal(project.AtMost(now, sch.Folders), slices.Concat([]event.Folder{}, now)), nil
+}
+
 // tainted says whether a session holds outside content as of now.
 func (e *scheduler) tainted(ctx context.Context, id event.SessionID) (bool, error) {
 	s := e.s
@@ -831,6 +940,11 @@ func (e *scheduler) checkFailed(ctx context.Context, sch schedule.Schedule, why 
 	pause := ""
 	e.change(sch.ID, func(c *schedule.Schedule) {
 		c.Failures, c.LastError = c.Failures+1, why
+		now := e.s.now()
+		c.Runs = c.WithRun(schedule.Run{
+			ID: "check:" + slotKey(now), SlotMs: now.UnixMilli(), EndedAtMs: now.UnixMilli(),
+			Status: schedule.RunFailed, Detail: why,
+		})
 		if c.Failures >= schedule.MaxFailures {
 			pause = fmt.Sprintf("it failed %d times in a row, most recently: %s", c.Failures, why)
 		}
@@ -861,6 +975,15 @@ func (e *scheduler) startCheck(ctx context.Context, sch schedule.Schedule, slot 
 		e.pause(ctx, sch, taintedCheck)
 		return
 	}
+	more, err := e.reachesMore(ctx, sch)
+	if err != nil {
+		e.checkFailed(ctx, sch, "the check couldn't run: "+err.Error())
+		return
+	}
+	if more {
+		e.pause(ctx, sch, widened)
+		return
+	}
 	native, ok := s.cfg.Native.(Checks)
 	if !ok {
 		e.checkFailed(ctx, sch, "this daemon can't run a check")
@@ -870,6 +993,7 @@ func (e *scheduler) startCheck(ctx context.Context, sch schedule.Schedule, slot 
 	admitted, err := n.AdmitCommand(ctx)
 	var limit *loop.LimitError
 	if errors.As(err, &limit) {
+		e.change(sch.ID, func(c *schedule.Schedule) { missed(c, slot, 1, "there was no room to run it: "+limit.Text, e.s.now()) })
 		e.tell(ctx, sch, noticeScheduleSkipped, "skip:"+slotKey(slot), fmt.Sprintf("schedule %s was due, and its check found no room: %s", sch.ID, limit.Text))
 		return
 	}
@@ -989,10 +1113,11 @@ func (e *scheduler) open(ctx context.Context, sch schedule.Schedule, id event.Se
 		}
 	} else {
 		var err error
-		if meta, ignored, err = s.cfg.Projects.PlanSession(meta, ""); err != nil {
+		if meta, ignored, err = s.cfg.Projects.PlanSession(meta, sch.Folder); err != nil {
 			return nil, err
 		}
 	}
+	meta.Folders = project.AtMost(meta.Folders, sch.Folders)
 	s.sandboxMode(&meta)
 	s.createMu.Lock()
 	defer s.createMu.Unlock()
@@ -1026,6 +1151,7 @@ func (e *scheduler) settle(ctx context.Context) {
 	for _, f := range running {
 		over, failure, delivered := e.over(ctx, f)
 		if !over {
+			e.watchRun(ctx, f, delivered)
 			continue
 		}
 		e.mu.Lock()
@@ -1149,15 +1275,22 @@ func (e *scheduler) end(ctx context.Context, sch schedule.Schedule, f *firing, f
 	} else {
 		e.s.logf("schedule %s: what firing spent: %v", sch.ID, err)
 	}
+	report := e.report(ctx, f.session, f.from+1)
 	e.mu.Lock()
-	over := f.over
+	over, timedOut := f.over, f.timedOut
 	delete(e.firings, f.session)
 	e.mu.Unlock()
+	if timedOut != "" {
+		failure = timedOut
+	}
 	pause := over
 	now := e.s.now()
 	e.change(sch.ID, func(c *schedule.Schedule) {
 		closeFiring(c, delivered)
 		addSpent(c, spent)
+		if run, ok := c.Run(string(f.item)); ok {
+			c.Runs = c.WithRun(finished(run, report, timedOut, over, failure, now))
+		}
 		c.Failures, c.LastError = c.Failures+1, failure
 		if failure == "" {
 			c.Failures = 0
@@ -1235,6 +1368,9 @@ func (c *call) scheduleCreate(p CreateScheduleParams) (ScheduleResult, error) {
 	if err != nil {
 		return ScheduleResult{}, err
 	}
+	if err := c.approvesSchedules(); err != nil {
+		return ScheduleResult{}, err
+	}
 	p.ClientMsgID = ""
 	request, err := fingerprint(p)
 	if err != nil {
@@ -1267,7 +1403,13 @@ func (c *call) scheduleCreate(p CreateScheduleParams) (ScheduleResult, error) {
 		}
 	}
 	sch.ID, sch.Request, sch.ProjectID, sch.SessionID, sch.NewSession = id, request, projectID, p.SessionID, newSession
+	if p.SessionID == "" {
+		sch.Folder = p.Path
+	}
 	if err := e.mayRun(c.ctx, sch); err != nil {
+		return ScheduleResult{}, err
+	}
+	if sch.Folders, err = e.reach(c.ctx, sch); err != nil {
 		return ScheduleResult{}, err
 	}
 	sch.Author = schedule.Author{Kind: schedule.AuthorPerson, Client: c.c.identity}
@@ -1321,6 +1463,11 @@ func (c *call) scheduleUpdate(p UpdateScheduleParams) (ScheduleResult, error) {
 	if p.Action != schedulePause && !c.c.may(grantSchedule) {
 		return ScheduleResult{}, fail(rpcServerError, CodeNotPermitted, "schedule.update with action %s needs the %s grant", p.Action, grantSchedule)
 	}
+	if p.Action != schedulePause {
+		if err := c.approvesSchedules(); err != nil {
+			return ScheduleResult{}, err
+		}
+	}
 	switch p.Action {
 	case schedulePause:
 		err = e.pauseBy("paused by "+c.c.identity, p.ScheduleID)
@@ -1336,6 +1483,16 @@ func (c *call) scheduleUpdate(p UpdateScheduleParams) (ScheduleResult, error) {
 	}
 	sch, err := e.get(p.ScheduleID)
 	return ScheduleResult{e.view(sch)}, err
+}
+
+// approvesSchedules refuses a client that isn't a person's. Saying a schedule may run
+// with nobody there is a person's to say, and the grant alone can't keep it to one, as
+// anything running as this user can open the socket, a session's commands included.
+func (c *call) approvesSchedules() error {
+	if why := c.c.notAPerson(c.ctx); why != "" {
+		return fail(rpcServerError, CodeNotPermitted, "Only a person's own client can make, resume or extend a schedule, as it then runs with nobody there: %s.", why)
+	}
+	return nil
 }
 
 func (e *scheduler) get(id string) (schedule.Schedule, error) {
@@ -1395,8 +1552,13 @@ func (e *scheduler) resume(ctx context.Context, id, by string) error {
 			return fail(rpcServerError, CodeInternal, "schedule %s's last firing can't be closed: %v", id, err)
 		}
 	}
+	// Resuming approves it again, with what it can reach now.
+	folders, err := e.reach(ctx, sch)
+	if err != nil {
+		return err
+	}
 	err = e.update(id, func(c *schedule.Schedule) {
-		c.State, c.Reason, c.Failures, c.ApprovedBy = schedule.Active, "", 0, by
+		c.State, c.Reason, c.Failures, c.ApprovedBy, c.Folders = schedule.Active, "", 0, by, folders
 	})
 	if err != nil {
 		return err

@@ -88,9 +88,9 @@ Windows version. See [Install the command line](#install-the-command-line).
   and it asks you before signing in, deleting or paying. In 1.0, omni's own
   assistant can use it only with a model that runs on your computer, or through
   Claude Code or Codex. It can't sign in to websites for you.
-- **Schedules are set from the command line.** `omni schedule` runs a task later
-  or again and again, and pauses it at a spending limit. The desktop app doesn't
-  make schedules yet.
+- **Schedules need an awake Mac.** A task you schedule runs only while your Mac is
+  awake and omni is running, and after a restart you turn it on again. See
+  [Schedules](docs/site/src/content/docs/sessions/schedules.md).
 - **The desktop app doesn't show what tasks cost.** `omni report` does, from the
   command line.
 - **The desktop app is for macOS only**, and you update it by hand.

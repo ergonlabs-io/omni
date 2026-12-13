@@ -261,6 +261,8 @@ Result?: Result
 ResumeParams?: ResumeParams
 RevertParams?: RevertParams
 Route?: Route
+Run?: Run
+RunStep?: RunStep
 SandboxSettings?: SandboxSettings
 SandboxStatus?: SandboxStatus
 Schedule?: Schedule
@@ -929,6 +931,7 @@ maxTokensPerFiring?: (number | null)
 maxTokensTotal?: (number | null)
 onMissed?: (string | null)
 prompt: string
+timeLimit?: (string | null)
 timeZone?: (string | null)
 wake?: (string | null)
 }
@@ -1578,6 +1581,8 @@ expiresAtMs?: (number | null)
 failures?: (number | null)
 finalAtMs?: (number | null)
 firing?: (Firing | null)
+folder?: (string | null)
+folders?: (Folder[] | null)
 id: string
 lastAtMs?: (number | null)
 lastCheck?: (CheckState | null)
@@ -1591,11 +1596,30 @@ prompt: string
 reason?: (string | null)
 request?: (string | null)
 retries?: (number | null)
+runs?: (Run[] | null)
 sessionId?: (string | null)
 spent: Spending
 state: string
+timeLimitMs?: (number | null)
 timeZone?: (string | null)
 wake?: (string | null)
+}
+export interface Run {
+answer?: (string | null)
+detail?: (string | null)
+endedAtMs?: (number | null)
+id: string
+lateMs?: (number | null)
+log?: (RunStep[] | null)
+sessionId?: (string | null)
+slotMs: number
+startedAtMs?: (number | null)
+status: string
+times?: (number | null)
+}
+export interface RunStep {
+atMs?: (number | null)
+text: string
 }
 export interface ListSessionsParams {
 cursor?: (string | null)

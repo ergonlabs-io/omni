@@ -1294,12 +1294,12 @@ func TestAFiringCantClaimAPausedSchedule(t *testing.T) {
 	s := h.session(h.c, "s")
 	sch := h.create(schedule.Spec{Prompt: "p", In: "10m"}, s.ID, false)
 	h.update(sch.ID, schedulePause, "")
-	claimed, err := h.srv.sched.claim(sch.ID, &schedule.Firing{SlotMs: sch.NextAtMs, Session: s.ID}, 0)
+	claimed, err := h.srv.sched.claim(sch.ID, &schedule.Firing{SlotMs: sch.NextAtMs, Session: s.ID}, 0, schedule.Run{})
 	if err != nil || claimed {
 		t.Fatalf("%v, %v", claimed, err)
 	}
 	rpc[Empty](t, h.c, "schedule.delete", ScheduleRef{ScheduleID: sch.ID})
-	if claimed, err = h.srv.sched.claim(sch.ID, &schedule.Firing{}, 0); err != nil || claimed {
+	if claimed, err = h.srv.sched.claim(sch.ID, &schedule.Firing{}, 0, schedule.Run{}); err != nil || claimed {
 		t.Fatalf("%v, %v", claimed, err)
 	}
 }
