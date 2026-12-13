@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -122,21 +124,26 @@ func (r Read) run(ctx context.Context, in readInput, env Env) (Result, error) {
 		limit = defaultReadLines
 	}
 
-	if info, err := os.Stat(path); err == nil && info.IsDir() {
-		return listDirectory(in.Path, path, env)
-	}
-	f, size, err := openRegular(path)
+	f, info, err := openForRead(path)
 	if err != nil {
 		return failure("%v", err)
 	}
 	defer f.Close()
-	if err := checkOpened(env.Sandbox, path, f); err != nil {
+	at, err := checkOpened(env.Sandbox, path, f)
+	if err != nil {
 		return failure("%v", err)
 	}
+	if info.IsDir() {
+		return listDirectory(in.Path, at, f, env)
+	}
+	if !info.Mode().IsRegular() {
+		return failure("%s is not a regular file", path)
+	}
+	size := info.Size()
 	// A file from outside the project isn't the person's, so it taints, before any of
-	// it is read, unless it is a toolchain's or a dependency's. Asked once the file is
-	// open, so it is about the file in hand.
-	if err := MarkOutsideRead(env, "read", path); err != nil {
+	// it is read, unless it is a toolchain's or a dependency's. Asked of where the
+	// open file is, so it is about the file in hand.
+	if err := MarkOutsideRead(env, "read", at); err != nil {
 		return TaintFailed(err)
 	}
 	// So does a file a browser or a mail client saved, wherever it is, whatever its
@@ -177,7 +184,9 @@ func (r Read) run(ctx context.Context, in readInput, env Env) (Result, error) {
 	var cutLines int
 	var hidden bool
 	known := env.Secrets.current()
-	hide := known.FileLines(path)
+	// The name it was asked by and the file in hand both decide how strictly its
+	// lines are hidden: a link can give a secrets file a harmless name.
+	hide := known.FileLines(path, at)
 	lineNo := 0
 	lineLimit := maxReadLineBytes
 	if r.Label != nil {
@@ -325,17 +334,27 @@ func nextLine(ctx context.Context, br *bufio.Reader, buf []byte, limit int) (lin
 	}
 }
 
-// openRegular opens path for reading, and refuses anything but a regular
-// file. Opening without blocking matters: a plain open of a FIFO hangs until
-// a writer turns up, and reading a device may never end.
-func openRegular(path string) (*os.File, int64, error) {
+// openForRead opens path for reading, a file or a directory. Opening without
+// blocking matters: a plain open of a FIFO hangs until a writer turns up. What
+// it is comes from the open handle, so it is the thing in hand.
+func openForRead(path string) (*os.File, os.FileInfo, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, err
 	}
 	info, err := f.Stat()
 	if err != nil {
 		f.Close()
+		return nil, nil, err
+	}
+	return f, info, nil
+}
+
+// openRegular opens path for reading, and refuses anything but a regular
+// file, since reading a device may never end.
+func openRegular(path string) (*os.File, int64, error) {
+	f, info, err := openForRead(path)
+	if err != nil {
 		return nil, 0, err
 	}
 	switch {
@@ -349,26 +368,23 @@ func openRegular(path string) (*os.File, int64, error) {
 	return f, info.Size(), nil
 }
 
-// checkOpened asks the sandbox again about a file that is now open. Asking only
-// beforehand would leave a moment for a command to swap a symlink under the
-// path, so the answer is taken for where the path leads now, and has to be the
-// file in hand.
-func checkOpened(sb Sandbox, path string, f *os.File) error {
-	if err := sb.CheckRead(path); err != nil {
-		return err
-	}
-	opened, err := f.Stat()
+// checkOpened asks the sandbox about a file that is now open, by where the
+// system says the open file is, and returns that path. Asking of the path it was
+// opened by, before or after, leaves a moment for a command to flip a link under
+// it: a check that sees a harmless file then would pass the secret in hand.
+func checkOpened(sb Sandbox, path string, f *os.File) (string, error) {
+	at, err := OpenedPath(f)
 	if err != nil {
-		return err
+		return "", fmt.Errorf("%s: can't tell where the opened file is: %w", path, err)
 	}
-	current, err := os.Stat(path)
-	if err != nil {
-		return err
+	if err := sb.CheckRead(at); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			// Moved or replaced since it was opened: say which file, not a bare ENOENT.
+			return "", fmt.Errorf("%s changed while it was being opened", path)
+		}
+		return "", err
 	}
-	if !os.SameFile(opened, current) {
-		return fmt.Errorf("%s changed while it was being opened", path)
-	}
-	return nil
+	return at, nil
 }
 
 // resolve makes a path from a tool call absolute. Whether it may be touched
@@ -388,15 +404,18 @@ func resolve(workspace, path string) (string, error) {
 // list them, and the answer is one call instead of a failure and a second. It is
 // said to be a listing, not file contents, in the note, and a cut one says how many
 // there are. The directory is held to the same checks as a file: the sandbox's
-// answer is taken already, and one outside the project taints as a file there would.
-func listDirectory(shown, path string, env Env) (Result, error) {
+// answer is taken already, of the open directory dir, which is at path, and one
+// outside the project taints as a file there would. The entries are read from dir
+// itself, not looked up by path again.
+func listDirectory(shown, path string, dir *os.File, env Env) (Result, error) {
 	if err := MarkOutsideRead(env, "read", path); err != nil {
 		return TaintFailed(err)
 	}
-	entries, err := os.ReadDir(path)
+	entries, err := dir.ReadDir(-1)
 	if err != nil {
 		return failure("read %s: %v", shown, err)
 	}
+	slices.SortFunc(entries, func(a, b os.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	var content strings.Builder
 	for i, e := range entries {
 		if i == maxListedEntries {

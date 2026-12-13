@@ -4,11 +4,26 @@
 package fdpath
 
 import (
+	"errors"
 	"os"
 	"strconv"
+	"strings"
 )
 
-// Of is where an open file or directory is, as the system says of it.
+// errDeleted is a file with no name left: Linux shows its old one with
+// " (deleted)" after it, which names nothing, or something else by now.
+var errDeleted = errors.New("the open file has been deleted")
+
+// Of is where an open file or directory is, as the system says of it. One that
+// was deleted since it was opened has no such place, and is an error rather than
+// a path that a check would be asked of.
 func Of(fd int) (string, error) {
-	return os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
+	at, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
+	if err != nil {
+		return "", err
+	}
+	if strings.HasSuffix(at, " (deleted)") {
+		return "", errDeleted
+	}
+	return at, nil
 }

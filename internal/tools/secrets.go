@@ -135,8 +135,16 @@ func (s *Secrets) output() *redactor { return &redactor{known: s.current()} }
 // only do by copying it, so it takes out what is known to be secret and leaves anything
 // that may be code: values, private keys and the shapes of credentials go, and the
 // patterns for an assignment only apply to a file named like one holding secrets.
-func (s *Secrets) FileLines(path string) func(string) string {
-	return (&redactor{known: s.current(), exact: !secretFile(path)}).fileLine
+// paths are every name the file goes by, the one it was asked for and where the open
+// file really is: if any is named like a secrets file, the patterns apply.
+func (s *Secrets) FileLines(paths ...string) func(string) string {
+	exact := true
+	for _, p := range paths {
+		if p != "" && secretFile(p) {
+			exact = false
+		}
+	}
+	return (&redactor{known: s.current(), exact: exact}).fileLine
 }
 
 // Patch takes secrets out of a file's diff, as FileLines would out of the file.

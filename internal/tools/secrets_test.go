@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -182,6 +183,23 @@ func TestReadOfASecretFileGetsEveryPattern(t *testing.T) {
 	out, _ := runRead(t, env, readInput{Path: ".env"})
 	if strings.Contains(out.Content, "not-known-to-omni") || !strings.Contains(out.Content, "NAME=app") {
 		t.Fatal(out.Content)
+	}
+}
+
+// A link gives a file a second name; either one being a secrets file's is enough.
+func TestReadOfASecretFileByAnotherNameGetsEveryPattern(t *testing.T) {
+	env, _ := newEnv(t)
+	env.Secrets = knowing()
+	writeFile(t, env.Workspace, ".env", "OTHER_PASSWORD=not-known-to-omni\n")
+	writeFile(t, env.Workspace, "plain.txt", "OTHER_PASSWORD=also-not-known\n")
+	for link, target := range map[string]string{"notes.txt": ".env", ".env.local": "plain.txt"} {
+		if err := os.Symlink(target, filepath.Join(env.Workspace, link)); err != nil {
+			t.Fatal(err)
+		}
+		out, res := runRead(t, env, readInput{Path: link})
+		if res.IsError || strings.Contains(out.Content, "not-known") {
+			t.Fatalf("%s -> %s: %q", link, target, out.Content)
+		}
 	}
 }
 

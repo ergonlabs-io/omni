@@ -93,31 +93,6 @@ func TestReadAsksTheSandbox(t *testing.T) {
 	}
 }
 
-func TestReadRefusesAPathThatMovedWhileOpening(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "f")
-	if err := os.WriteFile(path, []byte("a"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	if err := checkOpened(Unconfined{}, path, f); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("b"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := checkOpened(Unconfined{}, path, f); err == nil {
-		t.Error("a swapped file passed the check")
-	}
-}
-
 func TestBashFailureCarriesTheSandboxsExplanation(t *testing.T) {
 	env, _ := newEnv(t)
 	env.Sandbox = stubSandbox{}

@@ -94,7 +94,7 @@ func loadEditsFile(a *docwire.Args, env Env) error {
 		return err
 	}
 	defer f.Close()
-	if err := checkOpened(env.Sandbox, path, f); err != nil {
+	if _, err := checkOpened(env.Sandbox, path, f); err != nil {
 		return err
 	}
 	return a.LoadEdits(f)
