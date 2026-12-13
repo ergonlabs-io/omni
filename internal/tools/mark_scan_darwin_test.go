@@ -17,7 +17,7 @@ type fakeSystem struct {
 	child func(reading int) unix.KinfoProc
 	reads int
 	// later is what a process's own line says when it is read after its answer, if
-	// that differs from the table.
+	// that differs from the table; an empty line is a process gone by then.
 	later map[int]unix.KinfoProc
 	// sandboxes says how each process answers: "none" (no sandbox), "refuses" (a
 	// sandbox refusing every name, so unsure) or "gone"; 0 is for any other.
@@ -37,6 +37,9 @@ func (f *fakeSystem) use(t *testing.T) {
 	}
 	readProc = func(pid int) (*unix.KinfoProc, error) {
 		if p, ok := f.later[pid]; ok {
+			if p.Proc.P_pid == 0 {
+				return nil, syscall.ESRCH // gone
+			}
 			return &p, nil
 		}
 		for _, p := range f.table {
