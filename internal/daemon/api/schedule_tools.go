@@ -119,8 +119,8 @@ func (t *scheduleTools) vet(ctx context.Context, tool string, args json.RawMessa
 
 // asks says making a schedule needs a person's yes in this session now.
 func (t *scheduleTools) asks(ctx context.Context) (bool, error) {
-	if t.e.firingIn(t.id) {
-		return true, nil
+	if firing, err := t.e.firingTree(ctx, t.id); err != nil || firing {
+		return firing, err
 	}
 	return t.e.tainted(ctx, t.id)
 }

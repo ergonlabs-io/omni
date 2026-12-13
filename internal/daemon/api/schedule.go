@@ -455,6 +455,19 @@ func (e *scheduler) wasFiring(id event.SessionID) bool {
 	return e.interrupted[id]
 }
 
+// firingTree says a schedule's run is going on in this session's tree: in it, or in the
+// session that started it, as a child a run started has nobody there either.
+func (e *scheduler) firingTree(ctx context.Context, id event.SessionID) (bool, error) {
+	if e.firingIn(id) {
+		return true, nil
+	}
+	meta, err := e.s.cfg.Sessions.Get(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	return e.scheduleOf(ctx, meta) != "", nil
+}
+
 // scheduleOf is the schedule a new child of this session belongs to, if any.
 func (e *scheduler) scheduleOf(ctx context.Context, parent event.SessionMeta) string {
 	if parent.Parent != nil && parent.Parent.Schedule != "" {
@@ -1429,7 +1442,7 @@ func (c *call) scheduleCreate(p CreateScheduleParams) (ScheduleResult, error) {
 		sch.Author = schedule.Author{Kind: schedule.AuthorPerson, Client: c.c.identity}
 		sch.ApprovedBy = c.c.identity
 	} else {
-		// Taint never clears, and a session can take some in while this was planned.
+		// Taint never clears, so this is the last thing read before the schedule is kept.
 		if tainted, err := e.tainted(c.ctx, who.session); err != nil || tainted {
 			return ScheduleResult{}, cmp.Or(err, errTaintedMakes())
 		}
@@ -1551,13 +1564,17 @@ func (who caller) unattended() error {
 
 // makes is whether a session's process may make the schedule p asks for. It makes one
 // for that session, as its schedule tools would, so it can't name a project or another
-// session.
+// session. Its taint is read last of all, just before the schedule is kept, as a
+// session can take some in while this is planned.
 func (who caller) makes(p CreateScheduleParams) error {
 	if (p.SessionID != "" && p.SessionID != who.session) || p.ProjectID != "" {
 		return fail(rpcServerError, CodeNotPermitted,
 			"session %s's process can make a schedule only for that session, with its folders: leave out projectId, and give no other sessionId", who.session)
 	}
-	return who.unattended()
+	if who.firing {
+		return errFiringMakes()
+	}
+	return nil
 }
 
 // within refuses a path outside a session's folders. A session's schedule has that
@@ -1637,15 +1654,24 @@ func (e *scheduler) pauseBy(why, id string) error {
 		return err
 	}
 	e.dropCheck(id)
-	e.mu.Lock()
-	delete(e.approved, id)
-	if why == pausedByWriter {
-		e.selfPaused[id] = true
-	} else {
-		delete(e.selfPaused, id)
-	}
-	e.mu.Unlock()
-	return e.update(id, func(c *schedule.Schedule) { c.State, c.Reason = schedule.Paused, why })
+	writer := why == pausedByWriter
+	return e.update(id, func(c *schedule.Schedule) {
+		// Only a schedule that is running can become one its session paused, which is the
+		// pause it may undo. Over a pause or a hold already there, a session's pause changes
+		// nothing about whose it is to turn back on.
+		running := c.State == schedule.Active && e.approved[id]
+		switch {
+		case !writer:
+			c.State, c.Reason = schedule.Paused, why
+			delete(e.selfPaused, id)
+		case running:
+			c.State, c.Reason = schedule.Paused, why
+			e.selfPaused[id] = true
+		case c.State == schedule.Active:
+			c.State, c.Reason = schedule.Paused, heldReason
+		}
+		delete(e.approved, id)
+	})
 }
 
 // resume turns a schedule on again. A person's resume approves it again, with what it

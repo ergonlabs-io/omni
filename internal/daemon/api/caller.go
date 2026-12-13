@@ -32,7 +32,7 @@ type caller struct {
 	person  bool            // a person's own client, or a device they marked as their own
 	session event.SessionID // else the session whose process this is
 	tainted bool            // that session holds outside content
-	firing  bool            // a schedule's firing is running in that session now
+	firing  bool            // a schedule's run is going on in that session's tree now
 }
 
 // callerOf places this call's client, or refuses it, saying what it was asking to do.
@@ -53,8 +53,11 @@ func (c *call) callerOf(doing string) (caller, error) {
 	if id == "" {
 		return caller{}, fail(rpcServerError, CodeNotPermitted, "Only a person's own client, or a session for itself, can %s: %s, and %s.", doing, why, unplaced)
 	}
-	who := caller{session: id, firing: c.s.sched.firingIn(id)}
+	who := caller{session: id}
 	var err error
+	if who.firing, err = c.s.sched.firingTree(c.ctx, id); err != nil {
+		return caller{}, err
+	}
 	if who.tainted, err = c.s.sched.tainted(c.ctx, id); err != nil {
 		return caller{}, err
 	}
@@ -114,8 +117,10 @@ func (s *Server) sessionOf(ctx context.Context, who connPeer) (event.SessionID, 
 
 // commandOf is the native session one of whose commands me is part of: a process from
 // me up to this daemon is the live leader of a group a call in that session's log
-// started, or is in that group. A group whose leader has gone can't be told from a pid
-// used again, so it places nothing.
+// started. Each command is a child of this daemon that leads its own group, and the
+// daemon reaps no one else's orphans, so a process whose ancestry reaches the daemon
+// passes through its command's leader. A group whose leader has gone can't be told
+// from a pid used again, so it places nothing.
 func (s *Server) commandOf(ctx context.Context, table map[int]peer.Process, me peer.Process) (event.SessionID, error) {
 	var chain []peer.Process
 	for p, ok := me, true; ok && p.PID != s.self && len(chain) < len(table); p, ok = table[p.PPID] {
@@ -129,7 +134,7 @@ func (s *Server) commandOf(ctx context.Context, table map[int]peer.Process, me p
 		if !ok || leader.Start != ref.Start {
 			return false
 		}
-		return slices.ContainsFunc(chain, func(p peer.Process) bool { return p.PID == ref.PGID || p.PGID == ref.PGID })
+		return slices.ContainsFunc(chain, func(p peer.Process) bool { return p.PID == ref.PGID })
 	}
 	sums, err := s.sums.all(ctx)
 	if err != nil {

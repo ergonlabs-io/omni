@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -27,7 +28,6 @@ const (
 	stray      = 502 // something the daemon started that is no session's command
 	reusedPID  = 503 // a pid a session's command once had, now something else's
 	underReuse = 504
-	orphaned   = 505 // in aCommand's group, its parent gone, taken in by the daemon
 	noTerminal = 506 // something the wrapped agent started with no terminal
 )
 
@@ -56,7 +56,6 @@ func newCallerCase(t *testing.T) *callerCase {
 	f.put(peer.Process{PID: stray, PPID: theDaemon, PGID: stray, TPGID: -1}, stray)
 	f.put(peer.Process{PID: reusedPID, PPID: theDaemon, PGID: reusedPID, TPGID: -1, Start: "now"}, reusedPID)
 	f.put(peer.Process{PID: underReuse, PPID: reusedPID, PGID: reusedPID, TPGID: -1}, reusedPID)
-	f.put(peer.Process{PID: orphaned, PPID: theDaemon, PGID: aCommand, TPGID: -1}, aCommand)
 	h.seed(s.ID,
 		event.ToolCall{ToolCallID: "tc_1", Tool: "bash", ToolKind: event.ToolKindExecute, Status: event.ToolInProgress,
 			Process: &event.ProcessRef{PGID: aCommand, Start: "x500"}},
@@ -118,10 +117,6 @@ func TestASessionsCommandMakesAScheduleForThatSession(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	sch := h.made("k")
-	orphan := h.clientAs(h.procs, orphaned, "sh")
-	if got := rpc[ScheduleResult](t, orphan, "schedule.create", asAgent("k2", CreateScheduleParams{NewSession: true})).Schedule; got.SessionID != h.s.ID {
-		t.Fatalf("%+v", got)
-	}
 	if sch.SessionID != h.s.ID || sch.Author != (schedule.Author{Kind: schedule.AuthorAgent, Session: h.s.ID}) || sch.ApprovedBy != "" {
 		t.Fatalf("%+v", sch)
 	}
@@ -275,5 +270,87 @@ func TestARestartLeavesASessionsOwnPauseToAPerson(t *testing.T) {
 	wantRefused(t, err, CodeNotPermitted)
 	if _, err := h.act(h.c, sch.ID, scheduleResume); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A session's pause over one already there, a person's, a restart's hold or omni's own,
+// doesn't make that pause the session's to undo.
+func TestASessionsPauseDoesntTakeOverAnotherPause(t *testing.T) {
+	for name, before := range map[string]func(h *callerCase, sch schedule.Schedule){
+		"a person's pause": func(h *callerCase, sch schedule.Schedule) {
+			if _, err := h.act(h.c, sch.ID, schedulePause); err != nil {
+				h.t.Fatal(err)
+			}
+		},
+		"a restart's hold": func(h *callerCase, _ schedule.Schedule) {
+			h.c.Close()
+			h.agent.Close()
+			h.restart()
+			h.c = h.clientAs(h.procs, theirClient, "cli")
+			h.agent = h.clientAs(h.procs, inCommand, "sh")
+		},
+		"omni's own pause": func(h *callerCase, sch schedule.Schedule) {
+			h.srv.sched.pause(context.Background(), sch, "it failed 3 times in a row")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newCallerCase(t)
+			sch := h.made("k")
+			before(h, sch)
+			was := h.get(sch.ID)
+			// Through the socket, and through the session's own tool.
+			if _, err := h.act(h.agent, sch.ID, schedulePause); err != nil {
+				t.Fatal(err)
+			}
+			tools := &scheduleTools{e: h.srv.sched, id: h.s.ID, allowed: map[event.ToolCallID]allowedCall{}}
+			if _, err := tools.Pause(context.Background(), sch.ID); err != nil {
+				t.Fatal(err)
+			}
+			_, err := h.act(h.agent, sch.ID, scheduleResume)
+			wantRefused(t, err, CodeNotPermitted)
+			if got := h.get(sch.ID); got.State != schedule.Paused || (was.State == schedule.Paused && got.Reason != was.Reason) {
+				t.Fatalf("%+v, was %+v", got, was)
+			}
+			if _, err := h.act(h.c, sch.ID, scheduleResume); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// A child a schedule's run started has nobody there either.
+func TestAChildOfARunCantMakeASchedule(t *testing.T) {
+	const kid, kidsCommand, inKids = event.SessionID("ses_kid"), 600, 601
+	h := newCallerCase(t)
+	h.newChild(h.s.ID, kid, event.ToolCall{ToolCallID: "tc_k", Tool: "bash", ToolKind: event.ToolKindExecute, Status: event.ToolInProgress,
+		Process: &event.ProcessRef{PGID: kidsCommand, Start: "x600"}})
+	h.procs.put(peer.Process{PID: kidsCommand, PPID: theDaemon, PGID: kidsCommand, TPGID: -1}, kidsCommand)
+	h.procs.put(peer.Process{PID: inKids, PPID: kidsCommand, PGID: kidsCommand, TPGID: -1}, kidsCommand)
+	c := h.clientAs(h.procs, inKids, "sh")
+	tools := &scheduleTools{e: h.srv.sched, id: kid, allowed: map[event.ToolCallID]allowedCall{}}
+	recurring := json.RawMessage(`{"prompt":"p","cron":"0 9 * * *","newSession":true}`)
+	asks := func() bool {
+		t.Helper()
+		p, err := tools.vet(context.Background(), "schedule_create", recurring)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p != nil
+	}
+	if asks() {
+		t.Fatal("a clean child was asked")
+	}
+	h.srv.sched.mu.Lock()
+	h.srv.sched.firings[h.s.ID] = &firing{id: "sch_x", session: h.s.ID}
+	h.srv.sched.mu.Unlock()
+	if !asks() {
+		t.Fatal("a child under a run made a recurring schedule with nobody asked")
+	}
+	refused(t, c, "schedule.create", asAgent("k", CreateScheduleParams{NewSession: true}), CodeNotPermitted)
+	h.srv.sched.mu.Lock()
+	delete(h.srv.sched.firings, h.s.ID)
+	h.srv.sched.mu.Unlock()
+	if got := rpc[ScheduleResult](t, c, "schedule.create", asAgent("k2", CreateScheduleParams{NewSession: true})).Schedule; got.SessionID != kid {
+		t.Fatalf("%+v", got)
 	}
 }
