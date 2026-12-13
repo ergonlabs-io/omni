@@ -315,9 +315,13 @@ var lockedInHomeOn = map[string][]lockedName{
 // someone asks stays open, because a session has work to do there:
 // .devcontainer needs a rebuild, launch configurations need a start, and .envrc
 // and mise's files need the user to trust them, which any change to .envrc undoes.
-// .mcp.json and .omni.conf are files, but only a directory can stand in for them:
-// git add would commit an empty file, and creating either is too good to leave
-// open as noStandIn does.
+// .mcp.json, .omni.conf, opencode.json and .gemini/settings.json are files, but
+// only a directory can stand in for them: git add would commit an empty file, and
+// creating any is too good to leave open as noStandIn does. Of .gemini only the
+// settings file, which names programs Gemini CLI runs, is locked.
+//
+// AGENTS.md and CLAUDE.md aren't here: a session keeps them up to date, and the
+// taint gate is what stands between outside content and them.
 //
 // internal/profile's claudeRiskyFiles and claudeRiskyDirs (claudesettings.go) are
 // what a wrapped Claude Code is kept from in .claude: not all of it, as it keeps its
@@ -329,10 +333,13 @@ var lockedInFolder = []lockedName{
 	{".codex", true},
 	{".cursor", true},
 	{".cursorrules", false},
+	{".gemini/settings.json", true},
 	{".idea", true},
 	{".mcp.json", true},
 	{".omni.conf", true},
 	{".vscode", true},
+	{".zed", true},
+	{"opencode.json", true},
 }
 
 // noStandIn are locks that get no placeholder, so Linux mounts over them only once

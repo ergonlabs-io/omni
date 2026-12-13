@@ -13,8 +13,8 @@
 // then it is there for any git run outside the sandbox, and a daemon that dies
 // first removes nothing; one the person makes there meanwhile goes too. If a
 // placeholder can't be made a command doesn't run, unless nothing running as the user could make that path either. What stands
-// in for .mcp.json and .omni.conf is an empty directory, which git doesn't see and
-// omni reads as no file. So while a command runs, anything else reading one gets a
+// in for .mcp.json, .omni.conf, opencode.json and .gemini/settings.json is an empty
+// directory, which git doesn't see and omni reads as no file. So while a command runs, anything else reading one gets a
 // directory, and writing one from outside the sandbox fails.
 //
 // Links on Linux. bubblewrap can't mount on a link, and only a mount keeps a name

@@ -364,7 +364,19 @@ func (p *plan) holdPath(path string) string {
 }
 
 func (p *plan) lockFolder(folder string) {
-	p.addLocks(folderLocks(folder))
+	locks := folderLocks(folder)
+	p.addLocks(locks)
+	// A lock under a folder that isn't there, as .gemini/settings.json can be, could
+	// be got round by making the folder elsewhere, file and all, and renaming it into
+	// place, which a rule on the file's path never sees. So the folder isn't a
+	// command's to make. Only Seatbelt reads this: on Linux a placeholder holds it.
+	for _, l := range locks {
+		for _, dir := range parents(folder, l.name) {
+			if !exists(dir) {
+				p.unmade = appendBoth(p.unmade, dir)
+			}
+		}
+	}
 	p.repoRoots = append(p.repoRoots, folder)
 	for _, name := range unlockedInFolder {
 		p.unlocked = append(p.unlocked, filepath.Join(folder, name))

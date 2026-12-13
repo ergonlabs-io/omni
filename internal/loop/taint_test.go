@@ -477,12 +477,12 @@ func TestALaterKindOfTaintReachesTheRules(t *testing.T) {
 	}
 }
 
-// Instruction and config files of agents aren't locked names, and every later
-// session reads AGENTS.md or CLAUDE.md as its instructions. So what stands between
+// AGENTS.md and CLAUDE.md aren't locked names, and every later session reads them
+// as its instructions. So what stands between
 // outside content and those files is this gate, whatever a rule allows.
 func TestATaintedSessionsWriteToAnInstructionFileWaitsForAPerson(t *testing.T) {
 	const rules = "tool bash tainted allow\ntool bash * allow\ntool edit tainted allow\ntool edit * allow"
-	for _, name := range []string{"AGENTS.md", "CLAUDE.md", ".gemini/settings.json", "opencode.json", ".zed/settings.json"} {
+	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
 		for _, by := range []string{"edit", "bash"} {
 			for _, answer := range []event.ApprovalOption{event.RejectOnce, event.AllowOnce} {
 				t.Run(name+" "+by+" "+string(answer), func(t *testing.T) {

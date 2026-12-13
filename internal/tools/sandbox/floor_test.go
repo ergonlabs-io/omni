@@ -111,7 +111,8 @@ func TestLocksLeaveNothingForGitToAdd(t *testing.T) {
 	gitIn(t, b.rw, "init", "-q")
 	out := b.mustPass(t, "git status --short --untracked-files=all")
 	if strings.Contains(out, ".cursorrules") || strings.Contains(out, ".pre-commit") || strings.Contains(out, "lefthook") ||
-		strings.Contains(out, ".mcp.json") || strings.Contains(out, ".omni.conf") {
+		strings.Contains(out, ".mcp.json") || strings.Contains(out, ".omni.conf") || strings.Contains(out, "opencode.json") ||
+		strings.Contains(out, ".gemini") || strings.Contains(out, ".zed") {
 		t.Errorf("placeholders showed up: %s", out)
 	}
 	wantAbsent(t, filepath.Join(b.rw, ".husky"))

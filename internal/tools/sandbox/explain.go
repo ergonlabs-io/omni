@@ -146,8 +146,7 @@ func isConfigName(path string) bool {
 
 // lockedByName says a relative path is locked in every read-write folder.
 func (p *plan) lockedByName(path string) bool {
-	top, _, _ := strings.Cut(path, "/")
-	return slices.ContainsFunc(lockedInFolder, func(l lockedName) bool { return l.name == top })
+	return slices.ContainsFunc(lockedInFolder, func(l lockedName) bool { return path == l.name || strings.HasPrefix(path, l.name+"/") })
 }
 
 // atFolders returns where a path a program named can be, under each read-write folder.

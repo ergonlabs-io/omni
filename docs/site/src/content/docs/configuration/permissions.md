@@ -441,17 +441,19 @@ Commands already running when a session becomes tainted keep running with the ac
 they had, except for the network: their next connection follows the tainted rules
 below. A warning on the session names them, and only a person can stop them.
 
-### Instruction files
+### Instruction files and other agents' config
 
-A session may change a project's `AGENTS.md` and `CLAUDE.md`, and other agents'
-instruction and config files such as `.gemini/`, `.zed/` and `opencode.json`, like any
-other file in its folders. They aren't protected paths. Some of them can also name
-programs that the other tool runs when you open the project with it, and every later
-session in the project reads `AGENTS.md` or `CLAUDE.md` as its instructions.
+A session may change a project's `AGENTS.md` and `CLAUDE.md` like any other file in
+its folders. They aren't protected paths, and every later session in the project reads
+them as its instructions. In a tainted session, changing one is an edit or a `bash`
+call, so it waits for your yes like any other. No rule lifts that. In a session that
+isn't tainted it goes ahead under your rules, as a change to source code does.
 
-In a tainted session, changing one is an edit or a `bash` call, so it waits for your
-yes like any other. No rule lifts that. In a session that isn't tainted it goes ahead
-under your rules, as a change to source code does.
+Other agents' files that name programs they run are protected: `.gemini/settings.json`,
+`opencode.json` and `.zed`, at the top of each folder a native session can write to, as
+`.vscode` and `.claude` are. No session changes them there, tainted or not, and no
+approval opens them: edit them yourself. The rest of `.gemini` stays writable, except
+that on macOS a command can't create the `.gemini` folder where there is none.
 
 ### What taints a session
 

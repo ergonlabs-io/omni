@@ -29,7 +29,7 @@ var (
 		".config", ".copilot", ".cursor", ".docker", ".fly", ".gcloud", ".gem", ".gemini",
 		".gnupg", ".husky", ".idea", ".kube", ".lima", ".m2", ".mcp.json", ".nuget", ".omni", ".omni.conf",
 		".op", ".openai", ".orbstack", ".password-store", ".secrets", ".ssh", ".supabase",
-		".terraform.d", ".vercel", ".vscode", ".wrangler", "secrets",
+		".terraform.d", ".vercel", ".vscode", ".wrangler", ".zed", "secrets",
 	}
 	secretFiles = []string{
 		".bash_history", ".boto", ".claude.json", ".cursorrules", ".dockercfg", ".envrc", ".git-credentials", ".git-askpass",
@@ -38,7 +38,7 @@ var (
 		".pre-commit-config.yaml", ".psql_history", ".pypirc", ".python_history", ".s3cfg",
 		".terraformrc", ".vault-token", ".yarnrc", ".yarnrc.yml", ".zsh_history",
 		"credentials", "credentials.json", "credentials.toml", "credentials.yaml", "credentials.yml",
-		"lefthook.json", "lefthook.toml", "lefthook.yaml", "lefthook.yml",
+		"lefthook.json", "lefthook.toml", "lefthook.yaml", "lefthook.yml", "opencode.json",
 		"secrets.json", "secrets.toml", "secrets.yaml", "secrets.yml",
 		"service-account.json", "terraform.tfstate",
 	}
