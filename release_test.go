@@ -417,3 +417,66 @@ func TestAReleaseHasNoTestPrompt(t *testing.T) {
 		t.Fatalf("a plain build of personprompt has %s", out)
 	}
 }
+
+// A release is cut only from a commit that is on main.
+func TestOnlyACommitOnMainIsReleased(t *testing.T) {
+	root := t.TempDir()
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %q: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	origin, clone := filepath.Join(root, "origin"), filepath.Join(root, "clone")
+	git(root, "init", "-q", "-b", "main", origin)
+	git(origin, "commit", "-q", "--allow-empty", "-m", "first")
+	first := git(origin, "rev-parse", "HEAD")
+	git(origin, "commit", "-q", "--allow-empty", "-m", "second")
+	git(origin, "switch", "-q", "-c", "side")
+	git(origin, "commit", "-q", "--allow-empty", "-m", "never merged")
+	side := git(origin, "rev-parse", "HEAD")
+	git(origin, "tag", "-a", "-m", "v", "v1.0.0", "main")
+	git(origin, "tag", "-a", "-m", "v", "v2.0.0", "side")
+	git(root, "clone", "-q", origin, clone)
+	// Names that could be taken for main's, pointing off it.
+	git(clone, "tag", "origin/main", side)
+	git(clone, "branch", "origin/main", side)
+
+	check := func(dir, commit string) (string, error) {
+		out, err := exec.Command("sh", "scripts/release/on-main.sh", commit, dir).CombinedOutput()
+		return string(out), err
+	}
+	for _, commit := range []string{first, "v1.0.0"} {
+		if out, err := check(clone, commit); err != nil {
+			t.Errorf("%s was refused: %v\n%s", commit, err, out)
+		}
+	}
+	for _, commit := range []string{side, "v2.0.0", strings.Repeat("0", 40)} {
+		if out, err := check(clone, commit); err == nil {
+			t.Errorf("%s was let through:\n%s", commit, out)
+		}
+	}
+	// No origin at all.
+	if out, err := check(origin, first); err == nil {
+		t.Errorf("a checkout with no origin/main was let through:\n%s", out)
+	}
+}
+
+// The release builds nothing from an earlier run's cache, and checks its tag.
+func TestTheReleaseWorkflowIsStrict(t *testing.T) {
+	b, err := os.ReadFile(".github/workflows/release.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflow := string(b)
+	if strings.Contains(workflow, "cache: true") || strings.Count(workflow, "cache: false") != strings.Count(workflow, "actions/setup-go@") {
+		t.Error("a release job restores the Go cache")
+	}
+	if !strings.Contains(workflow, "run: scripts/release/on-main.sh HEAD") {
+		t.Error("the release doesn't check that its tag is on main")
+	}
+}

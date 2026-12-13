@@ -42,6 +42,18 @@ jobs:
       bare: ${{ steps.v.outputs.bare }}
       prerelease: ${{ steps.v.outputs.prerelease }}
     steps:
+      # All of history, so the tag's commit can be looked for on main.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # A tag only, because a manual run publishes nothing and is how a release is
+      # rehearsed before the commit reaches main.
+      - name: Check the tag is on main
+        if: github.event_name == 'push'
+        run: scripts/release/on-main.sh HEAD
+
       # The tag is the version. `make dist` would otherwise derive it from
       # `git describe`, which in a CI checkout can silently produce a commit hash.
       - name: Resolve version
@@ -76,10 +88,12 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
+      # No cache: a release is compiled from the sources go.sum names, not from
+      # what an earlier run left behind.
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
 
       # DATE comes from the tagged commit rather than `date -u`, so
       # re-running this workflow on the same tag produces the same binaries.
@@ -203,10 +217,12 @@ jobs:
         with:
           persist-credentials: false
 
+      # No cache: a release is compiled from the sources go.sum names, not from
+      # what an earlier run left behind.
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
 
       - name: Download the draft's files
         env:
