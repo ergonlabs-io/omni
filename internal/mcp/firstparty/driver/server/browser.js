@@ -1873,6 +1873,7 @@ function switched() {
 
 function watch(page) {
   tabID(page);
+  page.on('request', (r) => ownRedirect(page, r));
   // Only a new document counts for navCount: a pushState or a hash change keeps the
   // page a step is reading. Page.frameNavigated is the cross-document one.
   cdpFor(page).then((c) => {
@@ -2208,13 +2209,15 @@ function inPage(el, req) {
         const vw = win.innerWidth;
         const vh = win.innerHeight;
         let point = null;
+        let clipped = false;
         for (const r of el.getClientRects()) {
           const l = Math.max(r.left, 0);
           const tp = Math.max(r.top, 0);
           const rt = Math.min(r.right, vw);
           const bt = Math.min(r.bottom, vh);
-          if ((rt - l) * (bt - tp) > 0.99) {
+          if (Math.max(rt - l, 0) * Math.max(bt - tp, 0) > 0.99) {
             point = [(l + rt) / 2, (tp + bt) / 2];
+            clipped = r.left < 0 || r.top < 0 || r.right > vw || r.bottom > vh;
             break;
           }
         }
@@ -2230,9 +2233,9 @@ function inPage(el, req) {
         // An image map's area is in its map, not in the image it is drawn over.
         if (hit && hit.tagName === 'AREA' && (el.tagName === 'IMG' || E.querySelector.call(el, 'img[usemap]'))) inside = true;
         if (inside) start = hit;
-        else {
-          // Where the click lands can't be told: something inside that would send
-          // makes the step one that may.
+        if (!inside || clipped) {
+          // Where the click lands can't be told, or is told from a box the viewport
+          // cuts: something inside that would send makes the step one that may.
           const inner = E.querySelectorAll.call(el, 'a,area,button,input');
           unsure = [...inner].some((e) => linkHref(e) !== null || (e.tagName === 'BUTTON' && typeOf(e) === 'submit') ||
             (e.tagName === 'INPUT' && ['submit', 'image'].includes(typeOf(e))));
@@ -2280,7 +2283,6 @@ function inPage(el, req) {
         }
       };
       let formWords = '';
-      let formScript = false;
       let formAction = '';
       let formPassword = false;
       if (form) {
@@ -2296,11 +2298,8 @@ function inPage(el, req) {
         const own = by && attr(by, 'formaction');
         formAction = address(own !== null && own !== undefined ? own : attr(form, 'action'));
         // A javascript: action runs the page's script, as such a link does, and the
-        // form goes nowhere by itself.
-        if (/^javascript:/i.test(formAction)) {
-          formAction = '';
-          formScript = true;
-        }
+        // form goes to no address by itself; it is still a submit, a sign-in's included.
+        if (/^javascript:/i.test(formAction)) formAction = '';
         formPassword = !!E.querySelector.call(form, 'input[type=password i]');
         formWords = [...E.querySelectorAll.call(form, 'button,input[type=submit i],input[type=image i]')].map(say).join(' ').slice(0, 300);
       }
@@ -2317,7 +2316,7 @@ function inPage(el, req) {
         // The same of the control a click on something inside it activates.
         actCheckable: (actTag === 'INPUT' && (actType === 'checkbox' || actType === 'radio')) || actTag === 'SELECT' || actTag === 'SUMMARY',
         actEditable: (actTag === 'INPUT' && !['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'image', 'hidden', 'range', 'color'].includes(actType)) || actTag === 'TEXTAREA',
-        submits: submitter(act) && !!form && !formScript,
+        submits: submitter(act) && !!form,
         // A click on something inside a control is that control's: its own role,
         // which the page chose, says nothing of what the click does.
         inControl: act !== el,
@@ -2741,7 +2740,7 @@ const TYPED_WINDOW = 10000;
 function leaving(p, url) {
   const own = ownGotos.get(p);
   ownGotos.delete(p);
-  if (own && own.doc === navCount(p) && noFragment(url) === own.url) {
+  if (own && own.doc === navCount(p) && own.urls.has(noFragment(url))) {
     // omni's own navigation has replaced the document: what was typed there goes
     // nowhere with it. One that never replaced it (a fragment, a 204, a download, a
     // failure) leaves the typed document typed.
@@ -2754,18 +2753,44 @@ function leaving(p, url) {
   noteSites([url]);
 }
 
-// ownGotos are omni's own navigations: from which document of the page, to which
-// address. One holds until the page's next new document, which is that navigation's
-// or not: the event for it can come after the navigation has returned. A page's redirect elsewhere isn't the address omni went to, so it is
-// counted as the page's own move. The pane's back, forward and reload, a recording's
-// start and the practice browser's putting a page back aren't in here: from a
-// document typed into they count as the page's move too, which only refuses more
-// screenshots.
+// ownGotos are omni's own navigations: from which document of the page, and the
+// addresses its request went to, redirects included (http to https, a sign-in's
+// bounce). One holds until the page's next new document, which is that
+// navigation's or not: the event for it can come after the navigation has returned.
+// One that made no new document (a fragment, a 204, a download, a failure) is dropped
+// when it returns, so the page's own next document isn't taken for it. A page's
+// script moving it elsewhere isn't on the chain, so it is the page's own move. The
+// pane's back, forward and reload, a recording's start and the practice browser's
+// putting a page back aren't in here: from a document typed into they count as the
+// page's move too, which only refuses more screenshots.
 const ownGotos = new WeakMap();
 
 function ownGoto(p, url, go) {
-  ownGotos.set(p, { doc: navCount(p), url: noFragment(url) });
-  return go();
+  const mark = { doc: navCount(p), urls: new Set([noFragment(url)]) };
+  ownGotos.set(p, mark);
+  const drop = () => {
+    if (ownGotos.get(p) === mark && navCount(p) === mark.doc) ownGotos.delete(p);
+  };
+  return go().then((res) => {
+    if (!res) drop();
+    return res;
+  }, (e) => {
+    drop();
+    throw e;
+  });
+}
+
+// ownRedirect adds a redirect of omni's own navigation to its chain.
+function ownRedirect(page, r) {
+  const own = ownGotos.get(page);
+  if (!own) return;
+  try {
+    const from = r.redirectedFrom();
+    if (!from || !r.isNavigationRequest() || r.frame() !== page.mainFrame()) return;
+    if (own.urls.has(noFragment(from.url()))) own.urls.add(noFragment(r.url()));
+  } catch {
+    // A request with no frame isn't a navigation of the page.
+  }
 }
 
 function noFragment(url) {
@@ -3146,8 +3171,8 @@ function usable(tool, f, args) {
     } catch {
       refuse(`omni can't read the address ${ref} sends to, so it won't act on it.`);
     }
-    // Only the web is followed: a file, data or blob address, or a form whose action
-    // is a script, is not a step omni shows anyone.
+    // Only the web is followed: a file, data or blob address is not a step omni shows
+    // anyone. (A javascript: link or action has no address here: it is a script.)
     if (u && u.protocol !== 'http:' && u.protocol !== 'https:') refuse(`${ref} sends to a ${u.protocol.replace(/:$/, '')} address, which omni won't follow.`);
     // A user name before the host makes an address read as another site's.
     if (u && (u.username || u.password)) refuse(`${ref} sends to an address with a user name or password in it, which omni won't follow.`);

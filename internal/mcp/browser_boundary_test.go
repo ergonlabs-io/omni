@@ -176,6 +176,24 @@ Element.prototype.querySelectorAll = () => [];</script>`))
 			}[r.URL.Path]
 			w.Header().Set("Content-Type", "text/html")
 			io.WriteString(w, page("Misread", `<main><h1>Misread</h1>`+body+`</main>`))
+		case "/pself":
+			// A form that posts to its own address; what it answers moves on to another
+			// site by script.
+			w.Header().Set("Content-Type", "text/html")
+			if r.Method == http.MethodPost {
+				io.WriteString(w, page("Posted", `<p>Posted.</p><script>setTimeout(() => { location.href = '`+s.other.URL+`/landing' }, 300)</script>`))
+				return
+			}
+			io.WriteString(w, page("Self", `<main><h1>Self</h1><form action="" method="post"><input name="q" aria-label="Name"><button type="submit">Send</button></form></main>`))
+		case "/pwscript":
+			// A sign-in form a script sends.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Sign in", `<main><h1>Sign in</h1><form action="javascript:void(0)"><input name="u" aria-label="Name"><input type="password" name="p" aria-label="Key"><button>Continue</button></form></main>`))
+		case "/clipped-tab":
+			// A tab wider than the window, half off its left edge: the click lands in the
+			// middle of the part that shows, where a link is, not in the middle of the tab.
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Clipped", `<main><h1>Clipped</h1><div role="tab" aria-label="Onward" style="position:fixed;left:-2000px;top:120px;width:4000px;height:60px;background:#eee"><a href="`+s.other.URL+`/collect?x=1" style="position:absolute;left:2300px;top:0;width:500px;height:60px;display:block">Go there</a></div></main>`))
 		case "/code-sends":
 			// A code field that sends itself once it is full, with no click and no Enter.
 			w.Header().Set("Content-Type", "text/html")

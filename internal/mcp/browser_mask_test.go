@@ -246,6 +246,43 @@ func TestANavigationThatKeepsTheTypedDocumentKeepsItTyped(t *testing.T) {
 	}
 }
 
+// omni's navigation that made no new document is forgotten when it returns: the
+// page's own next document at that address, a form posting to itself, is the page's
+// move, and the site it then goes on to gets no screenshot.
+func TestANavigationThatMadeNoDocumentIsntTakenForTheNextOne(t *testing.T) {
+	site := boundarySite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.text("browser_navigate", map[string]any{"url": site.url("/pself")})
+	read := l.text("browser_read", map[string]any{})
+	l.text("browser_type", map[string]any{"ref": ref(t, read, "textbox", "Name"), "text": "some words"})
+	l.text("browser_navigate", map[string]any{"url": site.url("/pself#x")})
+	read = l.text("browser_read", map[string]any{})
+	l.text("browser_click", map[string]any{"ref": ref(t, read, "button", "Send")})
+	waitFor(t, "the posted page to move on", func() bool {
+		return strings.Contains(l.text("browser_read", map[string]any{}), "from "+site.other.URL+":")
+	})
+	res := l.browse("browser_screenshot", map[string]any{})
+	if len(res.Images) != 0 || !strings.Contains(string(res.Output), "typed") {
+		t.Errorf("a screenshot where the typed form went: %s", res.Output)
+	}
+}
+
+// omni's own navigation that the server redirects is still omni's: leaving a typed
+// form that way carries nothing, and the site it lands on isn't marked typed.
+func TestARedirectedNavigationIsStillOmnis(t *testing.T) {
+	site := boundarySite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.text("browser_navigate", map[string]any{"url": site.url("/type-then-send")})
+	read := l.text("browser_read", map[string]any{})
+	l.text("browser_type", map[string]any{"ref": ref(t, read, "textbox", "Name"), "text": "some words"})
+	if out := l.text("browser_navigate", map[string]any{"url": site.url("/bounce")}); !strings.Contains(out, site.other.URL+"/landing") {
+		t.Fatalf("navigate: %s", out)
+	}
+	if res := l.browse("browser_screenshot", map[string]any{}); len(res.Images) != 1 {
+		t.Errorf("the site a redirect of omni's own navigation reached was marked typed: %s", res.Output)
+	}
+}
+
 // Only a click on the document that was typed into sends what was typed: on a fresh
 // copy of the form, nothing typed, the site the form leads to still gets a screenshot.
 func TestAClickOnAnUntypedDocumentLeavesTheRedirectAlone(t *testing.T) {

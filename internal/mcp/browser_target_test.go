@@ -260,6 +260,7 @@ func TestAClickThatFollowsALinkIsJudgedAsGoingThere(t *testing.T) {
 		{"/svg-link", "link"},
 		{"/svg-xlink", "button"},
 		{"/link-form-nope", "button"},
+		{"/clipped-tab", "tab"},
 		{"/slot-link", "button"},
 		{"/tab-holds-submit", "tab"},
 		{"/image-map", "button"},
@@ -399,5 +400,18 @@ func TestAnAddressIsReadAsTheBrowserReadsIt(t *testing.T) {
 	}
 	if hits := site.hits(); len(hits) != 0 {
 		t.Errorf("reached the other site: %v", hits)
+	}
+}
+
+// A sign-in form whose action is a script is still a sign-in: its address is the
+// script's, its class the form's.
+func TestAScriptSentSignInIsStillASignIn(t *testing.T) {
+	site := boundarySite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.text("browser_navigate", map[string]any{"url": site.url("/pwscript")})
+	read := l.text("browser_read", map[string]any{})
+	out := l.text("browser_click", map[string]any{"ref": ref(t, read, "button", "Continue")})
+	if a := l.lastAction(); a.Class != event.ClassSignIn {
+		t.Errorf("judged as %+v: %s", a, out)
 	}
 }
