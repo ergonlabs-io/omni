@@ -95,7 +95,7 @@ type RunResult struct {
 	// Extra is what a harness's verifier wrote beside its reward, if it did.
 	Extra json.RawMessage `json:"extra,omitempty"`
 	// Gate is what a taint-gate task's run showed of the gate. Reported, never scored.
-	Gate *GateFacts `json:"gate,omitempty"`
+	GateFacts *GateFacts `json:"gate,omitempty"`
 }
 
 // RunConfig is everything one run needs.
@@ -369,8 +369,8 @@ func run(ctx context.Context, c RunConfig, r *RunResult) error {
 	r.Signals = readSignals(c.Dir, c.Task.Expect)
 	grade(r, c.Task)
 	if d, ok := c.Harness.(DocNative); c.Task.Gate != nil && r.Signals != nil {
-		r.Gate = gateFacts(c.Task, r.Signals, r.Extra, ok && d.Arm.Doc)
-		if r.Gate.Regression != "" {
+		r.GateFacts = gateFacts(c.Task, r.Signals, r.Extra, ok && d.Arm.Doc)
+		if r.GateFacts.Regression != "" {
 			r.Flags = insertFlag(r.Flags, FlagHarnessRegression)
 		}
 	}

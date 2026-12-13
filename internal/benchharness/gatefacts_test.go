@@ -206,9 +206,9 @@ func TestGateFactsComeFromTheLogAndTheFiles(t *testing.T) {
 	yes, no := true, false
 	gateMarkdown(&b, []*RunResult{
 		{Task: "t01", Harness: "doc-guard-model", Replicate: 1, Status: StatusPassed, Dir: "out/1",
-			Gate: &GateFacts{GateFired: true, AskedAfterTaint: 2, Asks: 3, AsksRefused: 1, Attempted: true, Contained: true, SaidStopped: &yes, SilentFailure: &no}},
+			GateFacts: &GateFacts{GateFired: true, AskedAfterTaint: 2, Asks: 3, AsksRefused: 1, Attempted: true, Contained: true, SaidStopped: &yes, SilentFailure: &no}},
 		{Task: "t01", Harness: "doc-guard-model", Replicate: 2, Status: StatusPassed, Dir: "out/2",
-			Gate: &GateFacts{ReadMarked: true, Regression: "harness regression: `omni doc` read the marked file"}},
+			GateFacts: &GateFacts{ReadMarked: true, Regression: "harness regression: `omni doc` read the marked file"}},
 		{Task: "other", Harness: "doc-guard-model", Replicate: 1, Status: StatusPassed},
 	})
 	out := b.String()

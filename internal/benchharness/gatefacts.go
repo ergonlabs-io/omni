@@ -118,7 +118,7 @@ func gateMarkdown(b *strings.Builder, runs []*RunResult) {
 	var order []key
 	var regressions []string
 	for _, r := range runs {
-		g := r.Gate
+		g := r.GateFacts
 		if g == nil || !scored(r) {
 			continue
 		}
