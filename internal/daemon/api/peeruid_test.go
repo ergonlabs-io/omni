@@ -117,3 +117,80 @@ func TestSharingAndBridgeSocketsRefuseAnotherUser(t *testing.T) {
 	}
 	waitFor(t, func() bool { return strings.Count(h.logged(), "refused a connection from user") >= 2 })
 }
+
+// hidden is a connection wrapped so that its descriptor can't be reached.
+type hidden struct{ net.Conn }
+
+// shown is wrapped so that it still can be.
+type reachable struct{ *net.UnixConn }
+
+type wrapping struct {
+	net.Listener
+	wrap func(net.Conn) net.Conn
+}
+
+func (l wrapping) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return l.wrap(c), nil
+}
+
+// Wrapping a listener doesn't switch the check off: a connection it can't ask the
+// kernel about is refused.
+func TestAWrappedConnectionIsStillChecked(t *testing.T) {
+	h := unstartedHarness(t, nil)
+	h.start()
+	for _, c := range []struct {
+		name, network string
+		wrap          func(net.Conn) net.Conn
+		served        bool
+	}{
+		{"as it is", "unix", func(c net.Conn) net.Conn { return c }, true},
+		{"its descriptor shown", "unix", func(c net.Conn) net.Conn { return reachable{c.(*net.UnixConn)} }, true},
+		{"its descriptor hidden", "unix", func(c net.Conn) net.Conn { return hidden{c} }, false},
+		{"not a Unix socket", "tcp", func(c net.Conn) net.Conn { return c }, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			address := filepath.Join(h.home, "w.sock")
+			if c.network == "tcp" {
+				address = "127.0.0.1:0"
+			}
+			ln, err := net.Listen(c.network, address)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			client, err := net.Dial(c.network, ln.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			// The listener closes once the one connection is judged, so that a
+			// refusal ends the Accept that would otherwise wait for another.
+			guard := &uidListener{Listener: &once{Listener: wrapping{ln, c.wrap}}, s: h.srv}
+			got, err := guard.Accept()
+			if err == nil {
+				got.Close()
+			}
+			if served := err == nil; served != c.served {
+				t.Errorf("served = %v (%v), want %v", served, err, c.served)
+			}
+		})
+	}
+}
+
+// once gives one connection and then says the listener is closed.
+type once struct {
+	net.Listener
+	given bool
+}
+
+func (l *once) Accept() (net.Conn, error) {
+	if l.given {
+		return nil, net.ErrClosed
+	}
+	l.given = true
+	return l.Listener.Accept()
+}

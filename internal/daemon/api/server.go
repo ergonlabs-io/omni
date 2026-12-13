@@ -1002,11 +1002,14 @@ func (s *Server) logf(format string, args ...any) {
 	}
 }
 
-// uidListener is on each of the daemon's sockets. It refuses a connection from another
-// user, as a second line behind the socket's 0700 directory and 0600 mode: if those are
-// ever loosened, or the socket is reached through a descriptor passed on, the kernel's
-// word on who connected still holds. A Unix socket whose peer the kernel won't name is
-// refused too; a listener of another kind has no uid to check.
+// uidListener is on each socket this server is given to serve: the owner's, the
+// sharing one and the bridge's. The daemon's other sockets (writers', MCP, egress)
+// aren't behind it and rely on directory modes and secrets. It refuses a connection
+// from another user, as a second line behind the socket's 0700 directory and 0600
+// mode: if those are ever loosened, or the socket is reached through a descriptor
+// passed on, the kernel's word on who connected still holds. A connection whose user
+// the kernel won't name is refused too, and so is one that isn't a Unix socket's or
+// that hides its descriptor, so that wrapping a listener can't switch this off.
 type uidListener struct {
 	net.Listener
 	s *Server
@@ -1018,10 +1021,13 @@ func (l *uidListener) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, unix := c.(*net.UnixConn); !unix {
-			return c, nil
+		// Another network is never asked: what a TCP socket says to the question
+		// means nothing.
+		var uid uint32
+		var ok bool
+		if addr := c.LocalAddr(); addr != nil && addr.Network() == "unix" {
+			uid, ok = l.s.uidOf(c)
 		}
-		uid, ok := l.s.uidOf(c)
 		if ok && uid == l.s.uid {
 			return c, nil
 		}
