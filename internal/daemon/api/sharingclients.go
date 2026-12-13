@@ -223,9 +223,10 @@ func (c *call) clientRevoke(p RegisterClientParams) (Empty, error) {
 }
 
 // ServeSharing serves credential-only local connections. An unknown name or a
-// missing credential never falls back to the owner's Unix-socket privileges.
+// missing credential never falls back to the owner's Unix-socket privileges. A
+// credential is no use to another user: see uidListener.
 func (s *Server) ServeSharing(ln net.Listener) error {
-	err := s.sharingHTTP.Serve(ln)
+	err := s.sharingHTTP.Serve(&uidListener{Listener: ln, s: s})
 	if errors.Is(err, http.ErrServerClosed) || errors.Is(err, net.ErrClosed) {
 		return nil
 	}

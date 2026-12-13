@@ -55,7 +55,8 @@ func (s *Server) bridgeLine(ctx context.Context, id event.SessionID) (*remote, f
 }
 
 // ServeBridge answers wrapped agents' relays on ln, until Close. It refuses to start
-// with the gate shut, and the handler asks again for every request.
+// with the gate shut, and the handler asks again for every request. Another user is
+// refused before any request is read: see uidListener.
 func (s *Server) ServeBridge(ln net.Listener) error {
 	if err := s.bridgeGate(); err != nil {
 		ln.Close()
@@ -75,7 +76,7 @@ func (s *Server) ServeBridge(ln net.Listener) error {
 	}
 	s.bridges = append(s.bridges, server)
 	s.mu.Unlock()
-	return server.Serve(ln)
+	return server.Serve(&uidListener{Listener: ln, s: s})
 }
 
 // serveBridge lets a request through only with the secret of the session it names, so

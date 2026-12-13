@@ -1002,11 +1002,11 @@ func (s *Server) logf(format string, args ...any) {
 	}
 }
 
-// uidListener refuses a connection from another user, as a second line behind the
-// socket's 0700 directory and 0600 mode: if those are ever loosened, or the socket is
-// reached through a descriptor passed on, the kernel's word on who connected still
-// holds. A Unix socket whose peer the kernel won't name is refused too; a listener of
-// another kind has no uid to check.
+// uidListener is on each of the daemon's sockets. It refuses a connection from another
+// user, as a second line behind the socket's 0700 directory and 0600 mode: if those are
+// ever loosened, or the socket is reached through a descriptor passed on, the kernel's
+// word on who connected still holds. A Unix socket whose peer the kernel won't name is
+// refused too; a listener of another kind has no uid to check.
 type uidListener struct {
 	net.Listener
 	s *Server
