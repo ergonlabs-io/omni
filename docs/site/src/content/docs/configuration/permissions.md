@@ -717,9 +717,14 @@ then: `git add -p` and `git status -v` (or `--pat`, `--verb`), `file -f` and
 `file -m`, `cp` to `/dev/stdout` or another device, and `--files0-from`. A program
 of the project's that has one of these names, such as `./cp` or `scripts/test`, is
 checked. A name counts only as a word of its own: `my_statement.csv` doesn't name
-`statement.csv`. A command that would take too long to check, with more than 256
-files in its globs, wildcards more than two folders deep, or folders of more than
-20,000 names, counts as naming a download.
+`statement.csv`. The text of a heredoc, such as a file a command writes with
+`cat > main.go <<EOF`, is checked for names but not for folders or wildcards, as
+code is full of `/` and `*`; a lone `*` after a `cd` isn't read as a wildcard
+either, and a wildcard doesn't match names starting with a dot, as in the shell. A
+command that would take too long to check counts as naming a download: more than
+256 files in its globs, wildcards more than two folders deep, folders of more than
+20,000 names between them, or more than 4,096 paths to try in the folders it
+goes to.
 
 An edit with `edit` or `omni doc` keeps the mark on the file, and so do `cp`, `mv`
 and `tar` on macOS, so a later session that reads it is tainted too.
@@ -737,6 +742,9 @@ What omni can't see:
   `key:statement.csv`, doesn't taint the session for a download. Neither does a
   command that was already running when the file arrived, an alias or a function in
   a shell that is already running, or a `cd` in an earlier line sent to one.
+- **Some ways of changing folder.** A path after `cd` with no folder, `cd -`, or
+  `cd $HOME/...` is read from the folder the command started in. A chain of `cd`s
+  with plain folder names is followed.
 - **What git shows.** `git diff`, `git show`, `git log -p` and `git stash show -p`
   print changes to files without naming them, so a download among them isn't seen
   unless the command names it. Checking would mean running git for every command,

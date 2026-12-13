@@ -186,3 +186,34 @@ func TestAGlobAfterACdTaints(t *testing.T) {
 		}
 	}
 }
+
+// A folder given with a slash at its end, by the hook or by Codex's workdir, is the
+// same folder: a glob after a cd from it is still looked into.
+func TestAFolderWithATrailingSlash(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	project := t.TempDir()
+	path := filepath.Join(home, "Downloads", "bank", "december.csv")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("date,amount\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	marktest.Mark(t, path)
+	downloads := filepath.Join(home, "Downloads") + "/"
+	for _, c := range []struct{ agent, tool, input, cwd string }{
+		{Claude, "Bash", `{"command":"cd bank && cat *.csv"}`, downloads},
+		{Codex, "exec_command", `{"cmd":"cd bank && cat *.csv","workdir":"` + downloads + `"}`, ""},
+	} {
+		s := &fakeSession{answer: event.AllowOnce}
+		g := gateFor(c.agent, s, true)
+		g.Dir = project
+		cl := call(c.tool, c.input)
+		cl.Cwd = c.cwd
+		g.Decide(context.Background(), cl)
+		if len(s.marks) != 1 {
+			t.Errorf("%s %s: marked %v", c.tool, c.input, s.marks)
+		}
+	}
+}

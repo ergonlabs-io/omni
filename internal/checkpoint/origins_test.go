@@ -266,14 +266,30 @@ func TestAFileThatChangedUnderTheWalkCountsAsMarked(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, "folder"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if !w.asked(root, "folder", clean) {
+	// Each with the key of what it is, so that only its kind can make it count.
+	keyAt := func(name string, follow bool) statKey {
+		t.Helper()
+		stat := os.Lstat
+		if follow {
+			stat = os.Stat
+		}
+		info, err := stat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return keyOf(info)
+	}
+	if !w.asked(root, "folder", keyAt("folder", false)) {
 		t.Fatal("a folder")
 	}
 	if err := os.Symlink("clean.txt", filepath.Join(dir, "link")); err != nil {
 		t.Fatal(err)
 	}
-	if !w.asked(root, "link", clean) {
-		t.Fatal("a link")
+	if !w.asked(root, "link", keyAt("link", true)) {
+		t.Fatal("a link, with the key of the file it leads to")
+	}
+	if !w.asked(root, "link", keyAt("link", false)) {
+		t.Fatal("a link, with its own key")
 	}
 	written := write("written.txt", "a")
 	write("written.txt", "a longer file")

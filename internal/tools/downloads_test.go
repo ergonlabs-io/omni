@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -297,6 +296,15 @@ func TestACommandNamingADownload(t *testing.T) {
 		"git add --pat statements/december.csv",
 		"git status --verb statements/december.csv",
 		"git add --interactive=yes statements/december.csv",
+		"git add --pathspec-from-file=statements/december.csv",
+		"git rm --pathspec-f statements/december.csv",
+		"file --files-f statements/december.csv",
+		"file --magic-file statements/december.csv x",
+		"file --mag statements/december.csv x",
+		"du --files0-from=statements/december.csv",
+		"du --files0 statements/december.csv",
+		// A body is text given to a command: a name in it still counts.
+		"python3 - <<'EOF'\nprint(open('statements/december.csv').read())\nEOF",
 	} {
 		if !NamesDownload(env.Workspace, command, own) {
 			t.Errorf("%q: not seen", command)
@@ -344,17 +352,85 @@ func TestACommandNamingADownload(t *testing.T) {
 }
 
 // cp keeps a download's mark on macOS, so a copy shows nothing and stays a
-// download. On Linux the copy loses it, so cp is checked as a reader would be.
+// download. On Linux the copy loses it, so cp is checked as a reader would be. A
+// copy to /dev/null shows nothing either way; one to a device shows the file.
 func TestCopyingADownload(t *testing.T) {
 	env, _ := newEnv(t)
 	statements(t, env)
 	own := func(path string) bool { out, err := Outside(env, path); return err == nil && !out }
-	got := NamesDownload(env.Workspace, "cp statements/december.csv old.csv", own)
-	if want := runtime.GOOS == "linux"; got != want {
-		t.Fatalf("on %s: counted %v, want %v", runtime.GOOS, got, want)
+	was := cpChecked
+	t.Cleanup(func() { cpChecked = was })
+	for _, checked := range []bool{false, true} {
+		cpChecked = checked
+		if got := NamesDownload(env.Workspace, "cp statements/december.csv old.csv", own); got != checked {
+			t.Errorf("cp checked %v: counted %v", checked, got)
+		}
+		if NamesDownload(env.Workspace, "cp budget.csv old.csv", own) {
+			t.Errorf("cp checked %v: the person's own file", checked)
+		}
 	}
-	if NamesDownload(env.Workspace, "cp budget.csv old.csv", own) {
-		t.Fatal("the person's own file")
+	cpChecked = false
+	if NamesDownload(env.Workspace, "cp statements/december.csv /dev/null", own) {
+		t.Error("a copy to /dev/null")
+	}
+	if !NamesDownload(env.Workspace, "cp statements/december.csv -- /dev/stdout", own) {
+		t.Error("a copy to a device, after --")
+	}
+}
+
+// Code is full of / and *: in a heredoc's body, or a comment, they name no folder
+// and no glob. The project's own folder holds nothing marked.
+func TestCodeInACommandIsNoGlob(t *testing.T) {
+	env, _ := newEnv(t)
+	writeFile(t, env.Workspace, "budget.csv", "a\n")
+	marktest.Mark(t, writeFile(t, env.Workspace, "sub/statement.csv", statement))
+	marktest.Mark(t, writeFile(t, env.Workspace, "hidden/.statement.csv", statement))
+	for _, command := range []string{
+		"cat > main.go <<'EOF'\npackage main\n// a comment\nconst wait = 2 * time.Minute\n/* a block */\nvar x = a / b\nEOF",
+		"cat > notes.md <<-EOF\n\tsee sub/ for the *.csv files\n\tEOF\necho done",
+		`node -e "/* a block */ console.log(2 * 3)"`,
+		"cd sub && echo $((2 * 3))",
+		"cat hidden/*",
+		"cd hidden && cat *.csv",
+	} {
+		if NamesDownload(env.Workspace, command, nil) {
+			t.Errorf("%q: counted", command)
+		}
+	}
+	for _, command := range []string{
+		"cd sub && cat *.csv",
+		"cat hidden/.*",
+		"cat > x <<EOF\nhi\nEOF\ncd sub && cat *.csv",
+		"cat > x <<-EOF\n\thi\n\tEOF\ncd sub && cat *.csv",
+	} {
+		if !NamesDownload(env.Workspace, command, nil) {
+			t.Errorf("%q: not seen", command)
+		}
+	}
+	// The file system's root is no folder to look in: // in code names it.
+	n := namer{inside: func(string) bool { return true }, tried: map[string]bool{}}
+	if n.literal(string(filepath.Separator)); len(n.folders) != 0 {
+		t.Errorf("the root kept as a folder: %v", n.folders)
+	}
+	if folder, bodies := heredocs("a <<<word\nb"); folder != "a <<<word\nb" || bodies != "" {
+		t.Errorf("a here-string: %q %q", folder, bodies)
+	}
+}
+
+// A folder the command runs in is the same with a slash at its end, and a second
+// cd is followed from the first.
+func TestTheFolderAsSpelled(t *testing.T) {
+	env, _ := newEnv(t)
+	writeFile(t, env.Workspace, "budget.csv", "a\n")
+	marktest.Mark(t, writeFile(t, env.Workspace, "statements/2026/december.csv", statement))
+	for dir, command := range map[string]string{
+		env.Workspace + "/": "cd statements/2026 && cat *.csv",
+		filepath.Join(env.Workspace, "statements") + "/": "cd 2026 && cat dec*",
+		env.Workspace: "cd statements && cd 2026 && cat *.csv",
+	} {
+		if !NamesDownload(dir, command, nil) {
+			t.Errorf("%q in %q: not seen", command, dir)
+		}
 	}
 }
 
@@ -434,6 +510,10 @@ func TestACommandPastTheBoundsCounts(t *testing.T) {
 		maxListedNames = len(entries)
 		if NamesDownload(env.Workspace, "python3 x.py", own) {
 			t.Fatal("within the bound")
+		}
+		// The folder is read once, however many globs and checks look in it.
+		if NamesDownload(env.Workspace, "python3 x.py a00?.txt a01?.txt", own) {
+			t.Fatal("a folder counted twice")
 		}
 	})
 	t.Run("past the bound on paths tried after a cd", func(t *testing.T) {

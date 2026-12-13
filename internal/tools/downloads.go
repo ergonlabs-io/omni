@@ -57,6 +57,9 @@ var (
 // doesn't count, unless it takes download marks off files: that counts whatever it
 // names (removesMarks).
 func NamesDownload(dir, command string, own func(path string) bool) bool {
+	if dir != "" {
+		dir = filepath.Clean(dir)
+	}
 	text := strings.ReplaceAll(command, "\\\n", "")
 	commands, _ := lexShell(text)
 	if removesMarks(commands) {
@@ -68,13 +71,28 @@ func NamesDownload(dir, command string, own func(path string) bool) bool {
 	if own == nil {
 		own = func(string) bool { return true }
 	}
-	n := namer{dir: dir, inside: own, tried: map[string]bool{}}
+	n := namer{dir: dir, inside: own, tried: map[string]bool{}, listings: map[string][]os.DirEntry{}}
 
+	// A heredoc's body is text a command is given, often a file being written: its
+	// words are tried as paths, but taken as no folder, glob or path after a cd, as
+	// code is full of / and *.
+	outer, bodies := heredocs(text)
+	outerCommands, _ := lexShell(outer)
 	var words []string
-	for _, c := range commands {
+	for _, c := range outerCommands {
 		words = append(words, c.words...)
 	}
-	words = append(words, splitLoose(text)...)
+	words = append(words, splitLoose(outer)...)
+	for _, w := range splitLoose(bodies) {
+		for _, v := range variants(dir, w) {
+			if !n.tried[v] && !strings.ContainsAny(v, "*?[") {
+				n.tried[v] = true
+				if n.file(v) {
+					return true
+				}
+			}
+		}
+	}
 
 	var globs, relative []string
 	for _, w := range words {
@@ -90,8 +108,9 @@ func NamesDownload(dir, command string, own func(path string) bool) bool {
 				globs = append(globs, v)
 			}
 			// A path from the folder the command runs in may be one from a folder
-			// it went to, as in `cd ~/Downloads && cat *.csv`.
-			if r, ok := strings.CutPrefix(v, dir+string(filepath.Separator)); ok && dir != "" && !filepath.IsAbs(w) {
+			// it went to, as in `cd ~/Downloads && cat *.csv`. A bare * is left to
+			// the folder the command runs in: it is as often arithmetic as a glob.
+			if r, ok := strings.CutPrefix(v, dir+string(filepath.Separator)); ok && dir != "" && !filepath.IsAbs(w) && strings.Trim(r, "*?") != "" {
 				relative = append(relative, r)
 			}
 		}
@@ -110,30 +129,103 @@ func NamesDownload(dir, command string, own func(path string) bool) bool {
 	return n.mentioned(text)
 }
 
-// namer checks the paths a command's text could name, within its bounds.
-type namer struct {
-	dir     string
-	inside  func(path string) bool
-	tried   map[string]bool // the paths already checked, each once
-	globbed int
-	listed  int
-	joins   int
-	folders []string // folders inside the roots that the text names
+// heredoc is the start of a heredoc: <<WORD, <<-WORD, <<'WORD' or <<"WORD". A
+// here-string, <<<, isn't one.
+var heredoc = regexp.MustCompile(`(?:^|[^<])<<(-?)[ \t]*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?`)
+
+// heredocs splits a command's text into what is outside its heredocs' bodies and
+// the bodies. A body runs from the line after its <<WORD to a line that is only
+// WORD, or to the end.
+func heredocs(text string) (outer, bodies string) {
+	var o, b strings.Builder
+	for {
+		m := heredoc.FindStringSubmatchIndex(text)
+		if m == nil {
+			o.WriteString(text)
+			return o.String(), b.String()
+		}
+		strip, word := text[m[2]:m[3]] == "-", text[m[4]:m[5]]
+		eol := strings.IndexByte(text[m[1]:], '\n')
+		if eol < 0 {
+			o.WriteString(text)
+			return o.String(), b.String()
+		}
+		start := m[1] + eol + 1
+		o.WriteString(text[:start])
+		rest, end := text[start:], len(text)-start
+		for i := 0; i < len(rest); {
+			line, _, _ := strings.Cut(rest[i:], "\n")
+			if l := line; (strip && strings.TrimLeft(l, "\t") == word) || l == word {
+				end = i
+				break
+			}
+			i += len(line) + 1
+		}
+		b.WriteString(rest[:end])
+		b.WriteByte('\n')
+		text = rest[end:]
+	}
 }
 
-// literal checks a path as it is. A folder inside the roots is kept, for mentioned.
+// namer checks the paths a command's text could name, within its bounds.
+type namer struct {
+	dir      string
+	inside   func(path string) bool
+	tried    map[string]bool // the paths already checked, each once
+	globbed  int
+	listed   int
+	joins    int
+	folders  []string                 // folders inside the roots that the text names
+	listings map[string][]os.DirEntry // each folder read once, against maxListedNames
+}
+
+// file checks a path as it is, if it is a file.
+func (n *namer) file(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && marked(path)
+}
+
+// literal checks a path as it is. A folder inside the roots is kept, for mentioned
+// and joined, unless it is the file system's root: a // in code names it as well.
 func (n *namer) literal(path string) bool {
 	info, err := os.Stat(path)
 	if err != nil {
 		return false
 	}
 	if info.IsDir() {
-		if n.inside(path) && !slices.Contains(n.folders, path) {
+		if path != string(filepath.Separator) && n.inside(path) && !slices.Contains(n.folders, path) {
 			n.folders = append(n.folders, path)
 		}
 		return false
 	}
 	return info.Mode().IsRegular() && marked(path)
+}
+
+// listing is a folder's entries, read once a call, counted against maxListedNames.
+// over says the bound is passed.
+func (n *namer) listing(folder string) (entries []os.DirEntry, over bool) {
+	if e, ok := n.listings[folder]; ok {
+		return e, false
+	}
+	entries, _ = os.ReadDir(folder)
+	n.listings[folder] = entries
+	n.listed += len(entries)
+	return entries, n.listed > maxListedNames
+}
+
+// hidden says a glob's match has a name starting with a dot where the pattern's
+// part doesn't, which the shell doesn't match: /* isn't /.file.
+func hidden(pattern, match string) bool {
+	parts, got := strings.Split(pattern, string(filepath.Separator)), strings.Split(match, string(filepath.Separator))
+	if len(parts) != len(got) {
+		return false
+	}
+	for i, part := range parts {
+		if strings.HasPrefix(got[i], ".") && !strings.HasPrefix(part, ".") && strings.ContainsAny(part, "*?[") {
+			return true
+		}
+	}
+	return false
 }
 
 // glob checks what a pattern matches, inside the roots only. A file is counted once
@@ -151,12 +243,29 @@ func (n *namer) glob(pattern string) bool {
 	if depth > maxGlobDepth {
 		return true
 	}
-	matches, err := filepath.Glob(pattern)
-	if err != nil {
-		return false // a malformed pattern matches nothing, for the shell too
+	var matches []string
+	if folder, base := filepath.Split(pattern); depth == 1 && strings.ContainsAny(base, "*?[") {
+		// One folder's names: read it once for every glob of this command.
+		folder = filepath.Clean(folder)
+		entries, over := n.listing(folder)
+		if over {
+			return true
+		}
+		for _, e := range entries {
+			if ok, err := filepath.Match(base, e.Name()); err != nil {
+				return false // a malformed pattern matches nothing, for the shell too
+			} else if ok {
+				matches = append(matches, filepath.Join(folder, e.Name()))
+			}
+		}
+	} else {
+		var err error
+		if matches, err = filepath.Glob(pattern); err != nil {
+			return false
+		}
 	}
 	for _, m := range matches {
-		if n.tried[m] {
+		if n.tried[m] || hidden(pattern, m) {
 			continue
 		}
 		n.tried[m] = true
@@ -176,9 +285,11 @@ func (n *namer) glob(pattern string) bool {
 
 // joined tries each relative path, and each relative glob, in each folder the text
 // names, as for `cd ~/Downloads && cat bank/december.csv` or `cd ~/Downloads &&
-// head *.csv`. A glob's files count against the same bound as the command's own.
+// head *.csv`. A folder found that way is tried in turn, for a second cd. A glob's
+// files count against the same bound as the command's own.
 func (n *namer) joined(relative []string) bool {
-	for _, folder := range n.folders {
+	for i := 0; i < len(n.folders); i++ {
+		folder := n.folders[i]
 		for _, r := range relative {
 			path := filepath.Join(folder, r)
 			if n.tried[path] {
@@ -208,11 +319,8 @@ func (n *namer) mentioned(text string) bool {
 		folders = append([]string{n.dir}, folders...)
 	}
 	for _, folder := range folders {
-		entries, err := os.ReadDir(folder)
-		if err != nil {
-			continue
-		}
-		if n.listed += len(entries); n.listed > maxListedNames {
+		entries, over := n.listing(folder)
+		if over {
 			return true
 		}
 		for _, e := range entries {
@@ -390,15 +498,20 @@ func splitLoose(text string) []string {
 
 // noContent are programs that show the model no file's content, as long as none of
 // the arguments contentArgs looks for is given: names, sizes, dates, types and paths
-// at most. cp is left out on Linux, where its copy loses the mark and would make a
-// download look like the person's own without a word; macOS keeps it on the copy.
-// find, git and the filters are by their arguments (showsNoContent).
+// at most. cp is by cpChecked. find, git and the filters are by their arguments
+// (showsNoContent).
 var noContent = map[string]bool{
 	"ls": true, "rm": true, "rmdir": true, "mv": true, "mkdir": true,
 	"touch": true, "echo": true, "pwd": true, "cd": true, "stat": true, "du": true,
 	"file": true, "test": true, "[": true, "basename": true, "dirname": true,
-	"realpath": true, "chmod": true, "tr": true, "cp": runtime.GOOS != "linux",
+	"realpath": true, "chmod": true, "tr": true,
 }
+
+// cpChecked says cp is checked as a reader would be. It is on Linux, where the copy
+// loses the download mark and would make a download look like the person's own
+// without a word; macOS keeps the mark on the copy, so there cp shows nothing. A
+// variable so that both can be tested on either.
+var cpChecked = runtime.GOOS == "linux"
 
 // filters read what is piped to them unless they are given a file, so they show no
 // file's content when every argument is a flag or a number (head -n 5, wc -l).
@@ -427,22 +540,38 @@ func systemProgram(name string) (string, bool) {
 	return "", false
 }
 
+// flagStart says an argument is one of flags, or a start of one long enough to say
+// which, as GNU programs and git take --files0 for --files0-from.
+func flagStart(arg string, flags ...string) bool {
+	flag, _, _ := strings.Cut(arg, "=")
+	if !strings.HasPrefix(flag, "--") || len(flag) <= 2 {
+		return false
+	}
+	return slices.ContainsFunc(flags, func(f string) bool { return strings.HasPrefix(f, flag) })
+}
+
 // contentArgs says an argument makes a program that otherwise shows no content show
 // some: a file of names to read (file -f, --files0-from), a magic file whose lines
 // file prints (file -m), or, for cp, a copy to a device such as /dev/stdout.
 func contentArgs(program string, args []string) bool {
+	flags := true // before a --, past which nothing is a flag
 	for _, a := range args {
-		if strings.HasPrefix(a, "--files0-from") {
-			return true
+		if a == "--" {
+			flags = false
+			continue
 		}
 		switch program {
 		case "file":
-			if strings.HasPrefix(a, "--files-from") || strings.HasPrefix(a, "--magic-file") ||
-				(strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.ContainsAny(a[1:], "fm")) {
+			short := strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.ContainsAny(a[1:], "fm")
+			if flags && (short || flagStart(a, "--files-from", "--magic-file")) {
 				return true
 			}
 		case "cp":
 			if strings.HasPrefix(a, "/dev/") && a != "/dev/null" {
+				return true
+			}
+		case "du", "wc", "sort":
+			if flags && flagStart(a, "--files0-from") {
 				return true
 			}
 		}
@@ -457,7 +586,7 @@ var gitNoContent = map[string]string{"add": "pie", "rm": "", "mv": "", "status":
 
 // gitContentFlags are the long flags that make them show some. git takes any
 // unambiguous start of one, such as --pat, so a start counts as the flag.
-var gitContentFlags = []string{"--patch", "--interactive", "--edit", "--verbose"}
+var gitContentFlags = []string{"--patch", "--interactive", "--edit", "--verbose", "--pathspec-from-file"}
 
 // showsNoContent says every command in a line is one that shows no file's content.
 func showsNoContent(commands []simpleCommand) bool {
@@ -469,7 +598,7 @@ func showsNoContent(commands []simpleCommand) bool {
 			return false
 		case contentArgs(base, args):
 			return false
-		case noContent[base]:
+		case noContent[base], base == "cp" && !cpChecked:
 		case base == "find" && !slices.ContainsFunc(args, func(a string) bool { return findActs[a] }):
 		case filters[base] && !slices.ContainsFunc(args, positional):
 		case base == "git" && len(args) > 0 && gitShowsNoContent(args[0], args[1:]):
@@ -497,8 +626,7 @@ func gitShowsNoContent(sub string, args []string) bool {
 		if a == "--" {
 			break
 		}
-		if flag, _, _ := strings.Cut(a, "="); strings.HasPrefix(flag, "--") && len(flag) > 2 &&
-			slices.ContainsFunc(gitContentFlags, func(f string) bool { return strings.HasPrefix(f, flag) }) {
+		if flagStart(a, gitContentFlags...) {
 			return false
 		}
 		if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && letters != "" && strings.ContainsAny(a[1:], letters) {
