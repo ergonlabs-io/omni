@@ -61,7 +61,6 @@ func (t *treeWriter) Close() { unix.Close(t.top) }
 type treeDir struct {
 	fd  int
 	rel string // its path in the tree, for messages
-	at  string // where the system says it is
 }
 
 func (d *treeDir) Close() { unix.Close(d.fd) }
@@ -98,12 +97,7 @@ func (t *treeWriter) parent(rel string, make bool) (*treeDir, string, error) {
 		}
 		fd = next
 	}
-	at, err := fdpath.Of(fd)
-	if err != nil {
-		unix.Close(fd)
-		return nil, "", err
-	}
-	return &treeDir{fd: fd, rel: path.Dir(rel), at: at}, path.Base(rel), nil
+	return &treeDir{fd: fd, rel: path.Dir(rel)}, path.Base(rel), nil
 }
 
 // openDir opens the folder name in dir, never through a link.
@@ -134,12 +128,10 @@ func (t *treeWriter) allowed(dir int, name string) error {
 	return t.check(filepath.Join(at, name))
 }
 
-// allowed asks the check about name in d.
+// allowed asks the check about name in d, where d is as the system says now: a
+// folder moved since it was opened is asked of where it went.
 func (d *treeDir) allowed(t *treeWriter, name string) error {
-	if t.check == nil {
-		return nil
-	}
-	return t.check(filepath.Join(d.at, name))
+	return t.allowed(d.fd, name)
 }
 
 // lstat is what name in d is, not following a link.
@@ -176,7 +168,7 @@ func (d *treeDir) file() (*os.File, error) {
 		return nil, err
 	}
 	unix.CloseOnExec(fd)
-	return os.NewFile(uintptr(fd), d.at), nil
+	return os.NewFile(uintptr(fd), d.rel), nil
 }
 
 // mkdir makes the folder name in d. One already there is fine.

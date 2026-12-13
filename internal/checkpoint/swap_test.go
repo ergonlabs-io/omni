@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -337,7 +338,7 @@ func TestTheCheckIsAskedAgainOfTheFolderHeld(t *testing.T) {
 		}
 		return nil
 	}})
-	if err == nil || !strings.Contains(err.Error(), "not any more") {
+	if err != nil || !slices.ContainsFunc(out.Conflicts, func(c Conflict) bool { return c.Path == "a/x" && strings.Contains(c.Why, "not any more") }) || slices.Contains(out.Restored, "a/x") {
 		t.Fatalf("%+v %v", out, err)
 	}
 	if f.read("a/x") != "1" {
@@ -345,5 +346,81 @@ func TestTheCheckIsAskedAgainOfTheFolderHeld(t *testing.T) {
 	}
 	if len(asked) != 2 || asked[1] != filepath.Join(f.root, "a", "x") {
 		t.Errorf("asked %v", asked)
+	}
+}
+
+// The last name is never written through either: a file swapped for a hard link or
+// a link to a file outside is replaced, and what it led to stays as it was.
+func TestTheLastNameIsReplacedNotWrittenThrough(t *testing.T) {
+	for _, kind := range []string{"hard", "sym"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newFixture(t)
+			withTrash(t, f)
+			outside := filepath.Join(t.TempDir(), "secret")
+			if err := os.WriteFile(outside, []byte(seed), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			f.write("a/x", "0")
+			f.turn()
+			f.call(func() { f.write("a/x", "1") })
+			os.Remove(f.path("a/x"))
+			link := os.Symlink
+			if kind == "hard" {
+				link = os.Link
+			}
+			if err := link(outside, f.path("a/x")); err != nil {
+				t.Fatal(err)
+			}
+			f.store.Revert(context.Background(), RevertOptions{Turns: f.turns, Force: true})
+			b, err := os.ReadFile(outside)
+			info, serr := os.Stat(outside)
+			if err != nil || serr != nil || string(b) != seed || info.Mode().Perm() != 0o600 {
+				t.Fatalf("the file outside was changed: %q %v %v", b, err, serr)
+			}
+		})
+	}
+}
+
+// A real folder, no link, moved into .git after the revert opened it: only asking
+// the check of where the open folder is now stops the write.
+func TestAFolderMovedIntoAProtectedPlaceIsAskedWhereItIs(t *testing.T) {
+	f := newFixture(t)
+	if err := os.MkdirAll(f.path(".git/hooks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.write("a/b/pre-commit", "#!/bin/sh\necho mine\n")
+	f.turn()
+	f.call(func() { f.write("a/b/pre-commit", "#!/bin/sh\necho changed\n") })
+	moved := f.path(".git/hooks/a")
+	beforeOpen = func(rel string) {
+		// a is held by now: it goes, with b in it, into .git/hooks.
+		if rel == "a/b" {
+			if err := os.Rename(f.path("a"), moved); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	t.Cleanup(func() { beforeOpen = nil })
+	out, err := f.store.Revert(context.Background(), RevertOptions{Turns: f.turns, Force: true, Check: guard(f)})
+	b, rerr := os.ReadFile(filepath.Join(moved, "b", "pre-commit"))
+	if rerr != nil || string(b) != "#!/bin/sh\necho changed\n" {
+		t.Fatalf("written in .git/hooks: %q %v", b, rerr)
+	}
+	if slices.Contains(out.Restored, "a/b/pre-commit") || !slices.ContainsFunc(out.Conflicts, func(c Conflict) bool { return c.Path == "a/b/pre-commit" }) {
+		t.Fatalf("the outcome: %+v %v", out, err)
+	}
+}
+
+// A path a swap stopped is a conflict, and isn't counted as put back.
+func TestAPathASwapStoppedIsntCountedAsRestored(t *testing.T) {
+	f := newFixture(t)
+	outside := t.TempDir()
+	f.write("a/x", "0")
+	f.turn()
+	f.call(func() { f.write("a/x", "1") })
+	swapAt(t, f, "a", outside)
+	out, err := f.store.Revert(context.Background(), RevertOptions{Turns: f.turns, Force: true})
+	if err != nil || slices.Contains(out.Restored, "a/x") || !slices.ContainsFunc(out.Conflicts, func(c Conflict) bool { return c.Path == "a/x" }) {
+		t.Fatalf("%+v %v", out, err)
 	}
 }

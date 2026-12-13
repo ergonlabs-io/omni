@@ -706,6 +706,18 @@ func (s *Store) apply(root *os.Root, tw *treeWriter, p *revertPlan, force bool, 
 		drop(w, "it changed while the revert ran")
 		return true
 	}
+	// put restores a path. One a link or the check stopped, when it came to it, is
+	// a conflict like any other, and isn't counted as put back.
+	put := func(w write) {
+		err := s.restore(tw, w)
+		switch {
+		case err == nil:
+		case errors.Is(err, errNotAFolder), errors.Is(err, errRefused):
+			drop(w, err.Error())
+		default:
+			failed = append(failed, fmt.Errorf("%s: %w", w.path, err))
+		}
+	}
 	backward := slices.Clone(p.writes)
 	slices.Reverse(backward)
 	for _, w := range backward {
@@ -740,18 +752,14 @@ func (s *Store) apply(root *os.Root, tw *treeWriter, p *revertPlan, force bool, 
 		if !w.want.exists() {
 			continue
 		}
-		if err := s.restore(tw, w); err != nil {
-			failed = append(failed, fmt.Errorf("%s: %w", w.path, err))
-		}
+		put(w)
 	}
 	// On a disk that folds case, or Unicode, a rename of A to a looks like A being
 	// fine and a having to go, and they're one file. So what was right is looked at
 	// again now, and put back if a removal took it with it.
 	for _, w := range p.held {
 		if cur, err := s.current(root, w.path); err == nil && !cur.exists() {
-			if err := s.restore(tw, w); err != nil {
-				failed = append(failed, fmt.Errorf("%s: %w", w.path, err))
-			}
+			put(w)
 		}
 	}
 	return errors.Join(failed...)
@@ -825,7 +833,7 @@ func (s *Store) restore(tw *treeWriter, w write) error {
 	}
 	defer dir.Close()
 	if err := dir.allowed(tw, name); err != nil {
-		return fmt.Errorf("%w: %w", errRefused, err)
+		return fmt.Errorf("%s %w: %w", w.path, errRefused, err)
 	}
 	if w.want.isDir() {
 		return dir.mkdir(name)
