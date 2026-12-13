@@ -1,0 +1,25 @@
+package tools
+
+import (
+	"reflect"
+	"slices"
+	"testing"
+)
+
+// With is written field by field, so a field added to Env must be added there too, or
+// a wrapper that passes its own sink and gate on drops it. This list fails first.
+func TestWithCopiesEveryField(t *testing.T) {
+	var got []string
+	for f := range reflect.TypeFor[Env]().Fields() {
+		got = append(got, f.Name)
+	}
+	want := []string{"Turn", "Workspace", "Sandbox", "Sink", "Gate", "Policy", "Images", "Captures", "Secrets", "Documents", "Shown"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("Env's fields are %v; copy the new one in With, then list it here", got)
+	}
+	e := Env{Turn: "t", Workspace: "w", Images: &ImageStore{}, Captures: &CaptureStore{}, Secrets: &Secrets{}, Shown: &Shown{}}
+	w := e.With(nil, nil)
+	if w.Turn != e.Turn || w.Workspace != e.Workspace || w.Images != e.Images || w.Captures != e.Captures || w.Secrets != e.Secrets || w.Shown != e.Shown {
+		t.Fatalf("With dropped a field: %+v", w)
+	}
+}

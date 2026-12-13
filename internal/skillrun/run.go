@@ -206,13 +206,14 @@ func Run(ctx context.Context, p *Plan, o Options) (*Result, error) {
 		}
 	}
 	in.res.Params = maps.Clone(in.params)
-	in.env = o.Env
-	if o.Env.Sink != nil {
-		in.env.Sink = shownSink{o.Env.Sink, in}
+	sink, gate := o.Env.Sink, o.Env.Gate
+	if sink != nil {
+		sink = shownSink{sink, in}
 	}
-	if o.Env.Gate != nil {
-		in.env.Gate = shownGate{o.Env.Gate, in}
+	if gate != nil {
+		gate = shownGate{gate, in}
 	}
+	in.env = o.Env.With(sink, gate)
 	base := o.Env.Policy
 	in.env.Policy = func(ctx context.Context, q policy.Query) (policy.Verdict, error) {
 		v := policy.Verdict{Decision: policy.Ask}

@@ -108,6 +108,25 @@ type Env struct {
 	Shown *Shown
 }
 
+// With is e with its sink and gate replaced, made whole, field by field: a wrapper
+// passes its own sink and gate on this way, never by setting the field, so nothing
+// in the tree assigns a gate.
+func (e Env) With(sink event.Sink, gate Gate) Env {
+	return Env{
+		Turn:      e.Turn,
+		Workspace: e.Workspace,
+		Sandbox:   e.Sandbox,
+		Sink:      sink,
+		Gate:      gate,
+		Policy:    e.Policy,
+		Images:    e.Images,
+		Captures:  e.Captures,
+		Secrets:   e.Secrets,
+		Documents: e.Documents,
+		Shown:     e.Shown,
+	}
+}
+
 // Shown is the images a command's `omni doc` calls put in the session's image
 // store, for the command's result to carry. They are in Images already.
 type Shown struct {

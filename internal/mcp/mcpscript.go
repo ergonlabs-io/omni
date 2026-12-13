@@ -686,7 +686,7 @@ func withPreview(env tools.Env, doc event.DocumentPreview) tools.Env {
 	if gate != nil {
 		gate = previewGate{gate, doc}
 	}
-	return envWith(env, sink, gate)
+	return env.With(sink, gate)
 }
 
 func withDocument(req event.ApprovalRequest, doc event.DocumentPreview) event.ApprovalRequest {
@@ -828,24 +828,7 @@ func scriptStepEnv(env tools.Env, parent event.ToolCallID, hold scriptrun.Hold) 
 	if env.Gate != nil {
 		gate = heldGate{env.Gate, hold, parent}
 	}
-	return envWith(env, parentSink{env.Sink, parent}, gate)
-}
-
-// envWith is env with its sink and gate replaced, made whole, field by field.
-func envWith(env tools.Env, sink event.Sink, gate tools.Gate) tools.Env {
-	return tools.Env{
-		Turn:      env.Turn,
-		Workspace: env.Workspace,
-		Sandbox:   env.Sandbox,
-		Sink:      sink,
-		Gate:      gate,
-		Policy:    env.Policy,
-		Images:    env.Images,
-		Captures:  env.Captures,
-		Secrets:   env.Secrets,
-		Documents: env.Documents,
-		Shown:     env.Shown,
-	}
+	return env.With(parentSink{env.Sink, parent}, gate)
 }
 
 // heldGate is a session's gate for a script's step: the script's clock is held while
