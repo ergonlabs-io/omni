@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -207,43 +206,80 @@ func TestAnAgentThatLeavesItsTreeAndTerminalStillReachesThePane(t *testing.T) {
 
 // Changing this machine's setup, its keys and sign-ins, who may connect, or what a
 // project's sessions may reach, is a person's, as a session that could would widen
-// its own reach or send every later prompt elsewhere. Every method of those kinds
-// either needs a person or is named here as one that only reads or takes away, so a
-// new one can't come in without someone deciding which it is.
-var readsOrTakesAway = []string{
-	"daemon.settings", "agent.status", "agent.command", "model.refresh", "key.list",
-	"gateway.list", "gateway.test", "gateway.refresh", "gateway.remove", "key.remove",
-	"peer.links", "peer.linkRevoke", "client.revoke", "subscription.list", "channel.list",
-	"project.remove", "project.clearBrowser",
-	"mcpAuth.list", "mcpAuth.status", "mcpAuth.cancel", "mcpAuth.signOut", "mcpAuth.findCommand", "mcpAuth.unsetEnv",
+// its own reach or send every later prompt elsewhere. Every method that does more than
+// observe either needs a person or is named here with why it doesn't, so a new one
+// can't come in without someone deciding which it is.
+const (
+	reads       = "reads, and changes nothing"
+	takesAway   = "only takes away or stops"
+	connects    = "sets up the connection itself"
+	tokenGuard  = "has its own check: a person's terminal token, or omni's own dialog"
+	drives      = "drives a session within what it may already do"
+	callerGuard = "places its caller in a session and gives it no more than that session's"
+	undecided   = "waits on the owner's decision whether it needs a person"
+)
+
+var readsOrTakesAway = map[string]string{
+	"agent.command": reads, "agent.status": reads, "channel.list": reads, "daemon.settings": reads,
+	"key.list": reads, "peer.links": reads, "subscription.list": reads, "gateway.list": reads,
+	"gateway.test":    "sends one test request to a gateway already saved, and saves nothing",
+	"model.refresh":   "asks the saved providers for their models again, and changes where nothing goes",
+	"gateway.refresh": "asks a saved gateway for its models again, and changes where nothing goes",
+	"mcpAuth.list":    reads, "mcpAuth.status": reads, "mcpAuth.findCommand": reads,
+	"approval.list": reads, "document.pages": reads, "document.passwordAsks": reads, "task.readOutput": reads,
+
+	"client.revoke": takesAway, "key.remove": takesAway, "peer.linkRevoke": takesAway,
+	"mcpAuth.cancel": takesAway, "mcpAuth.signOut": takesAway, "mcpAuth.unsetEnv": takesAway,
+	"project.clearBrowser": takesAway, "session.cancel": takesAway, "session.interrupt": takesAway,
+	"session.stop": takesAway, "session.killWriter": takesAway, "session.gc": takesAway,
+	"session.scrub": takesAway, "task.cancel": takesAway, "schedule.delete": takesAway,
+	"escalation.dismiss": takesAway, "browser.unwatch": takesAway,
+	"schedule.update": "pausing only takes away, and resume and extend place their caller as schedule.create does",
+
+	"daemon.hello": connects, "daemon.version": connects, "approval.renounceApp": connects,
+	"remote.connect": "reaches a paired device, whose own daemon judges what it may do",
+
+	"approval.authenticate": tokenGuard, "approval.confirm": tokenGuard, "approval.decide": tokenGuard,
+	"memory.decide": tokenGuard, "memory.forget": tokenGuard, "memory.update": tokenGuard,
+	"skill.accept": tokenGuard, "skill.archive": tokenGuard, "skill.generate": tokenGuard,
+	"skill.generate.prepare": tokenGuard, "skill.list": tokenGuard, "skill.purge": tokenGuard,
+	"skill.record.control": tokenGuard, "skill.record.start": tokenGuard, "skill.record.stop": tokenGuard,
+	"skill.reject": tokenGuard, "skill.result": tokenGuard, "skill.review": tokenGuard,
+	"skill.rollback": tokenGuard, "skill.run": tokenGuard, "skill.scrub.prepare": tokenGuard,
+	"skill.show": tokenGuard, "skill.trial.confirm": tokenGuard, "skill.try": tokenGuard,
+
+	"schedule.create": callerGuard,
+
+	"session.compact": drives, "session.fork": drives, "session.rename": drives, "session.resume": drives,
+	"session.revert": drives, "session.setModel": drives, "task.writeStdin": drives,
+	"artifact.begin": drives, "artifact.write": drives, "artifact.finish": drives, "artifact.discard": drives,
+
+	"session.create":        undecided + " (a path names the folders it gets)",
+	"session.grantFolder":   undecided + " (it has its own guard, with a token for widening)",
+	"session.grantNetwork":  undecided + " (it has its own guard)",
+	"session.grantGitWrite": undecided + " (it has its own guard)",
+	"session.submit":        undecided + " (a prompt into another session)",
+	"session.delete":        undecided + " (takes away a person's history)",
+	"project.remove":        undecided + " (takes away a person's project)",
+	"gateway.remove":        undecided + " (removing the gateway in use moves prompts to the next one)",
+	"document.password":     undecided + " (unlocks a file a session is reading)",
 }
 
-// setsUp says a method is of the kinds above.
-func setsUp(m method) bool {
-	switch m.grant {
-	case grantConfigure, grantGateway, grantMCPAuth:
-		return true
-	}
-	return strings.HasPrefix(m.name, "project.") && m.grant != grantObserve
-}
-
-func TestEveryMethodThatChangesSetupNeedsAPerson(t *testing.T) {
-	for _, name := range readsOrTakesAway {
-		if m, ok := methodTable[name]; !ok || !setsUp(m) || m.person {
-			t.Errorf("%s is listed as reading or taking away, and isn't a method of setup that anyone may call", name)
+func TestEveryMethodThatDoesMoreThanObserveIsDecided(t *testing.T) {
+	for name, why := range readsOrTakesAway {
+		if m, ok := methodTable[name]; !ok || m.person || m.grant == grantObserve || why == "" {
+			t.Errorf("%s is listed as needing no person, and isn't a method that anyone may call to do more than observe", name)
 		}
 	}
-	n := 0
 	for name, m := range methodTable {
-		if !setsUp(m) || slices.Contains(readsOrTakesAway, name) {
+		if m.person {
+			if !strings.HasSuffix(m.personWhy, "theirs") && !strings.HasSuffix(m.personWhy, "theirs to say") {
+				t.Errorf("%s's refusal says %q", name, m.personWhy)
+			}
 			continue
 		}
-		n++
-		if !m.person {
-			t.Errorf("%s changes setup and anything that opens the socket can call it", name)
-		}
-		if !strings.HasSuffix(m.personWhy, "theirs") && !strings.HasSuffix(m.personWhy, "theirs to say") {
-			t.Errorf("%s's refusal says %q", name, m.personWhy)
+		if _, listed := readsOrTakesAway[name]; !listed && m.grant != grantObserve {
+			t.Errorf("%s does more than observe, anything that opens the socket can call it, and nobody has said why that's right", name)
 		}
 	}
 	for _, name := range []string{"project.config.set", "project.config.unset", "project.config.replace", "project.create", "project.update",
@@ -251,9 +287,6 @@ func TestEveryMethodThatChangesSetupNeedsAPerson(t *testing.T) {
 		if m := methodTable[name]; !m.person {
 			t.Errorf("%s needs no person", name)
 		}
-	}
-	if n < 20 {
-		t.Fatalf("only %d methods of setup were found", n)
 	}
 }
 
