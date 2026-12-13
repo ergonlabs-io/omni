@@ -18,7 +18,7 @@ LDFLAGS := -s -w \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(DATE)
 
-.PHONY: all bench-fixtures bench-scale bench-scale-linux browser-driver build check check-built-bundles check-bundles check-test-sleeps clean client-check dist dist-bundles docs-build docs-dev document-engine fmt fmt-check gate install node-check notices relay relay-chart-check relay-image release-smoke release-verify sample-dialog smoke test test-cover test-linux test-linux-gate test-linux-pkgs test-linux-quick test-live test-mcp-real test-race test-realagent test-sandbox test-sandbox-linux test-search vet
+.PHONY: all bench-fixtures bench-scale bench-scale-linux browser-driver build check check-built-bundles check-bundles check-test-sleeps clean client-check dist dist-bundles docs-build docs-dev document-engine fmt fmt-check gate install node-check notices relay relay-chart-check relay-image release-smoke release-verify sample-dialog smoke test test-cover test-linux test-linux-gate test-linux-pkgs test-linux-quick test-live test-mcp-real test-race test-realagent test-changed test-sandbox test-sandbox-linux test-search vet
 
 # The default ten minutes per package isn't enough on a machine that's busy, and a
 # gate lost to it costs a full rerun. It's a flag rather than GOFLAGS because the
@@ -89,6 +89,13 @@ check: fmt-check vet check-test-sleeps test test-search
 # No time.Sleep in a test unless a "// sleep: reason" comment says why (scripts/checksleeps).
 check-test-sleeps:
 	@go run ./scripts/checksleeps
+
+# What a branch changed against origin/main, and everything in the module that depends
+# on it, under race, with the sandbox's escape tests and the root guards when they
+# apply: the check a session runs before handing off. It prints each package and why
+# it is in. TESTCHANGED_FLAGS=-n prints the set without running it.
+test-changed:
+	go run ./scripts/testchanged $(TESTCHANGED_FLAGS)
 
 # The gate a change passes before it merges: every step of check, the client,
 # the built bundles in dist/ against their pins, vet for Linux, the race runs, the

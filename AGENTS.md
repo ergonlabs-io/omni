@@ -39,11 +39,15 @@ A new package fails that test until it is given a layer there.
 ```sh
 make build        # bin/omni
 make check        # fmt-check, vet, test-sleep check, tests, search tests (+ sandbox tests on macOS)
+make test-changed # what the branch changed and all that depends on it, under race
 make test-race
 make smoke
 make gate         # the full gate a change passes before it merges (scripts/gate.sh)
 ```
 
+- **`make test-changed` before handing off.** It tests what the branch changed
+  against `origin/main` and every package that depends on it, under race, and
+  says why each package is in. The full `make gate` runs once per merge.
 - **`make gate` before pushing any change to Go code.** Targeted tests are not
   enough: whole-module guards (layering, nothing assigns a `Gate`, stale
   generated client) only fail there. It takes 25 to 30 minutes. Use
