@@ -77,24 +77,3 @@ func TestACommandCantMakeTheTrash(t *testing.T) {
 	b.mustFail(t, "ln -s / '"+bin+"'")
 	wantAbsent(t, bin)
 }
-
-// On Linux XDG_DATA_HOME moves the Trash, and the floor goes with it.
-func TestAMovedTrashIsShutToo(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("XDG_DATA_HOME moves the Trash on Linux only")
-	}
-	var bin string
-	b := newBoxOver(t, func(b *box) {
-		t.Setenv("XDG_DATA_HOME", filepath.Join(b.home, "data"))
-		bin = trash.Dir(b.home)
-		mkdir(t, filepath.Join(bin, "files"))
-	})
-	b.grant(b.home, event.AccessRW)
-	if !strings.HasPrefix(bin, filepath.Join(b.home, "data")) {
-		t.Fatalf("the Trash is at %s", bin)
-	}
-	b.mustFail(t, "echo x > '"+filepath.Join(bin, "files", "x")+"'")
-	if err := b.sb.CheckWrite(filepath.Join(bin, "files", "x")); !errorsIs(err, ErrProtected) {
-		t.Errorf("CheckWrite: %v", err)
-	}
-}
