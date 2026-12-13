@@ -12,7 +12,7 @@ import (
 // A question is shown as it is or not at all: one with a character in it that
 // wouldn't draw isn't asked about, as dropping it would show something else.
 func TestCheckRefusesWhatWouldntDraw(t *testing.T) {
-	for _, r := range []rune{0x1b, '\t', 0x200b, 0x202e, 0x2066, 0xfe0f, 0xe0041, 0x0301, 0x3164, 0x2800, 0x061c, 0x00ad, 0x115f, 0xffa0, 0x2028, 0xa0, 0xe000} {
+	for _, r := range []rune{0x1b, '\t', 0x200b, 0x202e, 0x2066, 0xfe0f, 0xe0041, 0x0301, 0x3164, 0x2800, 0x061c, 0x00ad, 0x115f, 0xffa0, 0x2028, 0xa0, 0xe000, 0xe0080, 0x2065, 0xfff0, 0xfffe, 0xfdd0, 0x1fffe, 0x180b, 0x0378, 0x0380} {
 		if err := Check("run ./deploy" + string(r) + ".sh"); err != ErrHidden {
 			t.Errorf("U+%04X: Check = %v", r, err)
 		}
@@ -49,6 +49,37 @@ func TestCheckRefusesWhatCantBeShownWhole(t *testing.T) {
 	}
 	if !regexp.MustCompile(`too long`).MatchString(ErrTooLong.Error()) {
 		t.Fatal(ErrTooLong)
+	}
+}
+
+// Rows lays text out as the dialog does, so it never counts low: a line wraps at a
+// space, a wide letter takes more of a row than a narrow one, and anything past ASCII
+// is counted as wide as the widest.
+func TestRowsCountsAsTheDialogWraps(t *testing.T) {
+	word := strings.Repeat("a", 26)
+	for _, tt := range []struct {
+		name string
+		text string
+		min  int
+	}{
+		// Two 26-letter words don't fit a row of 50, so each takes one.
+		{"words", strings.TrimSpace(strings.Repeat(word+" ", 55)), 55},
+		{"wide letters", strings.Repeat("W", 1500), 60},
+		{"emoji", strings.Repeat("\u26a1\u2705\U0001F1E6\U0001F004", 375), 60},
+		{"lines", "a\n\nb", 3},
+	} {
+		if got := Rows(tt.text); got < tt.min {
+			t.Errorf("%s: Rows = %d, want at least %d", tt.name, got, tt.min)
+		}
+	}
+	if got := Rows(strings.Repeat("ab ", 16) + "ab"); got != 1 {
+		t.Errorf("a short line takes %d rows", got)
+	}
+	if got := Rows(strings.Repeat("x", 2*Columns)); got != 2 {
+		t.Errorf("a word two rows long takes %d rows", got)
+	}
+	if err := Check(strings.TrimSpace(strings.Repeat(word+" ", 55))); err != ErrTooLong {
+		t.Errorf("55 long words: %v", err)
 	}
 }
 

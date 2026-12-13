@@ -32,13 +32,15 @@ var ErrTooLong = errors.New("this is too long to show whole in a dialog: answer 
 // visibly (as the daemon does, \u{...}), and one left in isn't asked about.
 var ErrHidden = errors.New("this has a character in it that wouldn't show in a dialog: answer it with omni approve in a terminal of your own, outside any session")
 
-// ErrTooFast is an Allow chosen within MinRead of the dialog appearing. It was most
+// ErrTooFast is an Allow chosen within MinRead of omni asking for the dialog. It was most
 // likely a click meant for something else, landing where the dialog came up, so it
 // counts as no.
-var ErrTooFast = errors.New("Allow was chosen too soon after the dialog appeared, so it counted as no: look at the request, then ask again")
+var ErrTooFast = errors.New("Allow was chosen within two seconds of omni asking for the dialog, so it counted as no: read the request, then ask again")
 
-// MinRead is how long the dialog has to be up before an Allow counts.
-const MinRead = time.Second
+// MinRead is how long after omni asks the system for the dialog an Allow has to come
+// to count. It is timed from the request to show it, not from when it is drawn, which
+// omni can't see; drawing takes a fraction of it.
+const MinRead = 2 * time.Second
 
 // How much a prompt shows: a question that would take more than MaxRows rows, at
 // about Columns characters a row, isn't asked (ErrTooLong). A wide character, as in
@@ -52,7 +54,9 @@ const (
 // controls (all but a line break), formatting characters such as zero widths, joiners
 // and bidi controls, combining marks and variation selectors, line and paragraph
 // separators, spaces other than the plain one, private-use and unpaired surrogate
-// code points, tags, and the letters and symbols that draw as blank.
+// code points, tags, the letters and symbols that draw as blank, the other characters
+// Unicode says to ignore when drawing, and code points with no character (unassigned
+// ones and noncharacters), which a system may draw as nothing.
 func Hidden(r rune) bool {
 	switch {
 	case r == '\n', r == ' ':
@@ -62,28 +66,57 @@ func Hidden(r rune) bool {
 	case r == 0x115f, r == 0x1160, r == 0x17b4, r == 0x17b5, r == 0x2800, r == 0x3164, r == 0xffa0, r == 0xfffc:
 		return true
 	}
-	return unicode.In(r, unicode.Cf, unicode.Mn, unicode.Me, unicode.Co, unicode.Cs, unicode.Zl, unicode.Zp, unicode.Zs)
+	return unicode.In(r, unicode.Cf, unicode.Mn, unicode.Me, unicode.Co, unicode.Cs, unicode.Zl, unicode.Zp, unicode.Zs,
+		unicode.Other_Default_Ignorable_Code_Point, unicode.Noncharacter_Code_Point) ||
+		// Unassigned: in no category. Not unicode.C, whose table holds them too.
+		!unicode.In(r, unicode.L, unicode.M, unicode.N, unicode.P, unicode.S, unicode.Z, unicode.Cc, unicode.Cf, unicode.Co, unicode.Cs)
 }
 
-// wide says whether r takes two columns.
-func wide(r rune) bool {
-	return r >= 0x1100 && r <= 0x115f || r >= 0x2e80 && r <= 0xa4cf || r >= 0xac00 && r <= 0xd7a3 ||
-		r >= 0xf900 && r <= 0xfaff || r >= 0xfe30 && r <= 0xfe4f || r >= 0xff00 && r <= 0xff60 ||
-		r >= 0xffe0 && r <= 0xffe6 || r >= 0x1f300 && r <= 0x1faff || r >= 0x20000 && r <= 0x3fffd
+// width is how much of a row r takes, in half columns, counted high so that a
+// question that fits by this count fits on the screen: the dialog's font is
+// proportional, so a wide letter (W, M, @) takes more than an i, and anything past
+// ASCII, an emoji or a Chinese character among them, is counted as wide as the widest.
+func width(r rune) int {
+	switch {
+	case strings.ContainsRune("WMmw@%&#QOGDHNU", r):
+		return 4
+	case r >= 'A' && r <= 'Z':
+		return 3
+	case r > 0x7e:
+		return 4
+	}
+	return 2
 }
 
-// Rows is about how many rows text takes in a dialog.
+// Rows is how many rows text takes in a dialog, by laying it out as the dialog does:
+// a line wraps at the last space that fits, and a word longer than a row is broken.
+// Each row is Columns columns, by width's count.
 func Rows(text string) int {
+	const room = 2 * Columns
 	rows := 0
 	for _, line := range strings.Split(text, "\n") {
-		cols := 0
-		for _, r := range line {
-			cols++
-			if wide(r) {
-				cols++
+		rows++
+		used := 0
+		for i, word := range strings.Split(line, " ") {
+			w := 0
+			for _, r := range word {
+				w += width(r)
 			}
+			if i > 0 {
+				if used+2+w <= room {
+					used += 2 + w
+					continue
+				}
+				// The space ends the row, and the word starts the next.
+				rows++
+				used = 0
+			}
+			for w > room {
+				rows++
+				w -= room
+			}
+			used += w
 		}
-		rows += max(1, (cols+Columns-1)/Columns)
 	}
 	return rows
 }

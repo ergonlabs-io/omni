@@ -195,7 +195,7 @@ func listApprovals(w io.Writer, pending []api.PendingApproval, asJSON bool, read
 			fmt.Fprintf(w, "%s\n", line)
 			continue
 		}
-		fmt.Fprintf(w, "%s  session %s\n", cell(string(p.Request.ApprovalID)), cell(string(p.SessionID)))
+		fmt.Fprintf(w, "%s  session %s\n", idCell(string(p.Request.ApprovalID)), idCell(string(p.SessionID)))
 		fmt.Fprintf(w, "  %s\n", strings.ReplaceAll(event.Item{Body: p.Request}.Text(), "\n", "\n  "))
 		s := p.Request.Subject
 		// A step's consequence says what it does in omni's words, with its exact
@@ -226,8 +226,17 @@ func listApprovals(w io.Writer, pending []api.PendingApproval, asJSON bool, read
 	return exitOK
 }
 
+// idCell shows an ID as it has to be typed back: bare if it is plain, quoted to ASCII
+// if anything in it isn't, so nothing in it hides.
+func idCell(id string) string {
+	if id != "" && strings.Trim(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.:-") == "" {
+		return id
+	}
+	return approvalview.Quote(id)
+}
+
 // shortDigest is how much of a request's digest the list shows, and --digest needs.
-const shortDigest = 12
+const shortDigest = 16
 
 // wholeEnds is how much of each end of a whole address the list shows, unless --whole
 // asks for all of it.
@@ -238,6 +247,16 @@ const wholeEnds = approvalview.WholeEnds
 // isn't listed goes to the daemon anyway, which says whether it was ever there.
 func decide(ctx context.Context, d *daemonConn, a *approveArgs, session event.SessionID, pending []api.PendingApproval) error {
 	i := slices.IndexFunc(pending, func(p api.PendingApproval) bool { return p.Request.ApprovalID == a.id })
+	shared := 0
+	for _, p := range pending {
+		if p.Request.ApprovalID == a.id {
+			shared++
+		}
+	}
+	if shared > 1 {
+		return &failure{code: exitUsage, msg: fmt.Sprintf("approval %s is waiting in %d sessions", idCell(string(a.id)), shared),
+			hints: []string{"name one with --session: omni approve lists the session of each"}}
+	}
 	if i < 0 && a.digest != "" {
 		return &failure{code: exitUnavailable, msg: fmt.Sprintf("approval %s isn't waiting, so it isn't the request with digest %s", a.id, a.digest)}
 	}
@@ -253,7 +272,7 @@ func decide(ctx context.Context, d *daemonConn, a *approveArgs, session event.Se
 		if what == "" || p.Request.Subject.Consequence != nil {
 			what = event.Item{Body: p.Request}.Text()
 		}
-		fmt.Fprintf(os.Stderr, "answering %s, digest %s: %s\n", cell(string(a.id)), cell(p.Digest[:min(len(p.Digest), shortDigest)]), event.Excerpt(what, 200))
+		fmt.Fprintf(os.Stderr, "answering %s, digest %s: %s\n", idCell(string(a.id)), cell(p.Digest[:min(len(p.Digest), shortDigest)]), event.Excerpt(what, 200))
 		if offered := pending[i].Request.Options; !slices.Contains(offered, a.decision) {
 			return &failure{code: exitUsage, msg: fmt.Sprintf("approval %s doesn't offer %s", a.id, a.decision),
 				hints: []string{"it offers: " + joinOptions(offered)}}

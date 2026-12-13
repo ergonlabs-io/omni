@@ -116,20 +116,21 @@ func Withheld(w io.Writer, indent string, c event.Consequence) {
 	}
 }
 
-// Document shows what a document edit would change. The patch is the document's own
-// words, so every line of it is fenced off behind "| ", where none can pass for a line
-// of omni's. whole says whether all of the change was shown.
+// Document shows what a document edit would change. The path, its source and each
+// line of the patch are the document's own words, so each is quoted (Quote), whole,
+// behind omni's "| ", where none can pass for a line of omni's or hide a character.
+// whole says whether all of the change was shown.
 func Document(w io.Writer, indent string, d event.DocumentPreview) (whole bool) {
-	what := "edits " + strconv.Quote(event.Clean(d.Path))
+	what := "edits " + Quote(d.Path)
 	switch {
 	case d.New && d.Source != "":
-		what = "makes " + strconv.Quote(event.Clean(d.Path)) + " from " + strconv.Quote(event.Clean(d.Source))
+		what = "makes " + Quote(d.Path) + " from " + Quote(d.Source)
 	case d.Source != "":
-		what += " from " + strconv.Quote(event.Clean(d.Source))
+		what += " from " + Quote(d.Source)
 	}
 	fmt.Fprintf(w, "%sdocument: %s, %d %s\n", indent, what, d.Changes, map[bool]string{true: "change", false: "changes"}[d.Changes == 1])
-	for _, line := range strings.Split(strings.TrimRight(d.Patch, "\n"), "\n") {
-		fmt.Fprintf(w, "%s  | %s\n", indent, event.Clean(line))
+	for _, line := range strings.Split(strings.TrimSuffix(d.Patch, "\n"), "\n") {
+		fmt.Fprintf(w, "%s  | %s\n", indent, Quote(line))
 	}
 	switch {
 	case d.Omitted > 0:
@@ -141,10 +142,11 @@ func Document(w io.Writer, indent string, d event.DocumentPreview) (whole bool) 
 }
 
 // Visible shows every character of s that would draw as nothing, or change how what
-// is near it draws, as \u{...}, and leaves the rest, line breaks included. Nothing is
-// dropped, so what is shown is all of what is there.
+// is near it draws, as \u{...}, and each run of spaces within a line by its length, and
+// leaves the rest, line breaks included. Nothing is dropped, so what is shown is all of
+// what is there.
 func Visible(s string) string {
-	s = strings.ToValidUTF8(s, string(utf8.RuneError))
+	s = markSpaces(strings.ToValidUTF8(s, string(utf8.RuneError)))
 	if !strings.ContainsFunc(s, personprompt.Hidden) {
 		return s
 	}
@@ -160,8 +162,40 @@ func Visible(s string) string {
 }
 
 // Quote is a value of the model's or a page's, as a person is shown it: quoted, every
-// character that isn't printable ASCII escaped, so none acts, hides, or starts a line.
-func Quote(s string) string { return strconv.QuoteToASCII(s) }
+// character that isn't printable ASCII escaped, so none acts, hides, or starts a line,
+// and a run of spaces shown by its length (\u{20}*N), so one long enough to wrap
+// can't put what follows it at the start of a row of its own. A backslash in the value
+// is shown doubled, so nothing in a value reads as one of these escapes.
+func Quote(s string) string { return markSpaces(strconv.QuoteToASCII(s)) }
+
+// markSpaces shows each run of two or more spaces that isn't at the start of a line
+// as \u{20}*N.
+func markSpaces(s string) string {
+	if !strings.Contains(s, "  ") {
+		return s
+	}
+	var b strings.Builder
+	for i, line := range strings.Split(s, "\n") {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		lead := len(line) - len(strings.TrimLeft(line, " "))
+		b.WriteString(line[:lead])
+		rest := line[lead:]
+		for rest != "" {
+			j := strings.Index(rest, "  ")
+			if j < 0 {
+				b.WriteString(rest)
+				break
+			}
+			b.WriteString(rest[:j])
+			n := len(rest[j:]) - len(strings.TrimLeft(rest[j:], " "))
+			fmt.Fprintf(&b, "\\u{20}*%d", n)
+			rest = rest[j+n:]
+		}
+	}
+	return b.String()
+}
 
 // toolName is a tool's name as shown: bare if it is plainly a name, quoted otherwise.
 func toolName(tool string) string {
@@ -172,8 +206,8 @@ func toolName(tool string) string {
 }
 
 // ErrUnclearCall is a call whose arguments can't be shown as what the tool would get:
-// one named twice, of which a tool may take either.
-var ErrUnclearCall = errors.New("the call names an argument more than once, so which one the tool takes can't be shown")
+// one named twice, or two named alike but for case, of which a tool may take either.
+var ErrUnclearCall = errors.New("the call names an argument more than once, or two whose names differ only in case, so which one the tool takes can't be shown")
 
 // Call shows what a tool would be run with, all of it. A call's arguments as a JSON
 // object, as a session's are, get a line each, its command first, so a command reads as
@@ -233,10 +267,10 @@ func callArgs(command string) ([]callArg, error) {
 		if err := dec.Decode(&raw); err != nil {
 			return nil, nil
 		}
-		if seen[key] {
+		if seen[strings.ToLower(key)] {
 			return nil, ErrUnclearCall
 		}
-		seen[key] = true
+		seen[strings.ToLower(key)] = true
 		var b bytes.Buffer
 		if json.Compact(&b, raw) != nil {
 			return nil, nil

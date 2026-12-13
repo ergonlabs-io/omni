@@ -50,9 +50,9 @@ func TestAskTakesOnlyAnAllowThatCameInTime(t *testing.T) {
 		yes        bool
 		err        error
 	}{
-		{"allow", "echo allow 1500", true, nil},
-		{"allow, just in time", "echo allow 1000", true, nil},
-		{"allow, too soon", "echo allow 999", false, ErrTooFast},
+		{"allow", "echo allow 2500", true, nil},
+		{"allow, just in time", "echo allow 2000", true, nil},
+		{"allow, too soon", "echo allow 1999", false, ErrTooFast},
 		{"allow, untimed", "echo allow", false, errSaid},
 		{"allow, time not a number", "echo allow soon", false, errSaid},
 		{"allow, time negative", "echo allow -5000", false, errSaid},

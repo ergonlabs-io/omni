@@ -15,7 +15,7 @@ import (
 
 // TestSampleDialog shows a person the app's approval dialog at its largest, once, in
 // the system's own dialog, with fake text: the daemon's own words for a fake request
-// whose command is as long as a dialog takes. It is for a person to look at, so it
+// whose command is as long as a dialog takes, of the text that fits least on a row. It is for a person to look at, so it
 // runs only with OMNI_SAMPLE_DIALOG=1 (make sample-dialog), and only on a Mac. Nothing
 // is run whatever is chosen. OMNI_SAMPLE_DIALOG=dry prints the text and shows nothing.
 func TestSampleDialog(t *testing.T) {
@@ -32,7 +32,11 @@ func TestSampleDialog(t *testing.T) {
 		r := approval("apr_sample")
 		r.Title = "Sample only: this dialog shows fake text, so you can see how it looks at its largest"
 		r.Justification = "This is a sample. Nothing runs, whatever you choose."
-		words := strings.Repeat("sample text ", n/12+1)[:n]
+		// The worst case for fitting: words as wide as letters get, too long for two
+		// to share a row, one longer than a row, and emoji, which reach the dialog as
+		// escapes. If this fits on the screen, every dialog omni shows does.
+		worst := "WMWMWMWMWMWMWMWMWMWMWMWMWM MWMWMWMWMWMWMWMWMWMWMWMW " + strings.Repeat("W", 70) + " \U0001F600\u26a1\u2705 "
+		words := strings.Repeat(worst, n/len(worst)+1)[:n]
 		cmd, err := json.Marshal(map[string]any{"command": "echo " + words, "description": "a sample command", "timeout": 120000})
 		if err != nil {
 			t.Fatal(err)

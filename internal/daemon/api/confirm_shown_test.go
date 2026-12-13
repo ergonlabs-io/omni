@@ -118,7 +118,7 @@ func TestThePromptSaysWhatAllowDoes(t *testing.T) {
 	doc.Subject = event.Subject{Type: "tool", Tool: "document", Document: &event.DocumentPreview{Path: "b.md", Source: "a.md", New: true, Changes: 2, Patch: "+ new\u200b line\n- old line\n"}}
 	refused(t, app, "approval.confirm", confirmOf(taintedWaiting(t, h, app, "d", doc), "d"), CodeNotPermitted)
 	q = p.questions()[1]
-	for _, want := range []string{`document: makes "b.md" from "a.md", 2 changes`, "| + new\\u{200b} line", "| - old line", "Allow lets it do this once."} {
+	for _, want := range []string{`document: makes "b.md" from "a.md", 2 changes`, `| "+ new\u200b line"`, `| "- old line"`, "Allow lets it do this once."} {
 		if !strings.Contains(q, want) {
 			t.Errorf("the prompt doesn't show %q:\n%s", want, q)
 		}
@@ -385,5 +385,83 @@ func TestAChildOfATaintedSessionNeedsAPerson(t *testing.T) {
 	refused(t, app, "approval.confirm", confirmOf(listedOf(t, app, child.id, "apr_1"), "m"), CodeNotPermitted)
 	if len(p.questions()) != 1 {
 		t.Fatal("a child of a tainted session's request wasn't taken as one only a person may answer")
+	}
+}
+
+// A yes ends the quiet after many nos as well as a session's: after it, many nos
+// again are quiet for the first span, not a doubled one.
+func TestAYesEndsTheQuietAfterManyNos(t *testing.T) {
+	h, f, p := confirmHarness(t)
+	app := h.clientAs(f, theApp, "app")
+	var at time.Duration
+	ask := func(name string, yes bool, says string) {
+		t.Helper()
+		at += promptGap
+		f.advance(at)
+		p.says(yes)
+		w := taintedWaiting(t, h, app, name, curl("apr_1"))
+		if yes && says == "" {
+			rpc[SeqResult](t, app, "approval.confirm", confirmOf(w, name))
+			return
+		}
+		if e := refused(t, app, "approval.confirm", confirmOf(w, name), CodeNotPermitted); !strings.Contains(e.Message, says) {
+			t.Fatalf("%s: got %v", name, e)
+		}
+	}
+	for _, n := range []string{"a", "b", "c"} {
+		ask(n, false, "didn't allow")
+	}
+	at += manyNosQuiet
+	ask("yes", true, "")
+	for _, n := range []string{"d", "e", "f"} {
+		ask(n, false, "didn't allow")
+	}
+	// Quiet again, for the first span only: just past it, omni asks.
+	at += manyNosQuiet
+	ask("g", false, "didn't allow")
+}
+
+// A session's nos are forgotten once it has been quiet for a long while: its next no
+// keeps it quiet for the first span, not a doubled one.
+func TestASessionsOldNosAreForgotten(t *testing.T) {
+	h, f, _ := confirmHarness(t)
+	app := h.clientAs(f, theApp, "app")
+	w := h.wrap("s")
+	w.append(t, event.Taint{Reason: "read the web", Source: "test"})
+	no := func(id string, at time.Duration) {
+		t.Helper()
+		f.advance(at)
+		w.append(t, curl(id))
+		if e := refused(t, app, "approval.confirm", confirmOf(listedOf(t, app, w.id, event.ApprovalID(id)), id), CodeNotPermitted); !strings.Contains(e.Message, "didn't allow") {
+			t.Fatalf("%s: got %v", id, e)
+		}
+	}
+	no("apr_1", 0)
+	no("apr_2", confirmQuiet+promptGap)
+	// Its second no was quiet for twice the first span. Long after that ends, the
+	// session's nos are forgotten (another session's prompt is what prunes them).
+	later := confirmQuiet + promptGap + 2*confirmQuiet + maxConfirmQuiet + time.Minute
+	other := h.wrap("other")
+	other.append(t, event.Taint{Reason: "read the web", Source: "test"})
+	other.append(t, curl("apr_x"))
+	f.advance(later)
+	refused(t, app, "approval.confirm", confirmOf(listedOf(t, app, other.id, "apr_x"), "x"), CodeNotPermitted)
+	no("apr_3", later+promptGap)
+	// One no since: quiet for the first span only.
+	no("apr_4", later+2*promptGap+confirmQuiet)
+}
+
+// What omni says of a step in its own words, with the step's values in them, passes
+// through the same last check: a character that wouldn't draw is shown as \u{...}.
+func TestAStepsOwnWordsHideNothing(t *testing.T) {
+	h, f, p := confirmHarness(t)
+	app := h.clientAs(f, theApp, "app")
+	step := approval("apr_1")
+	step.Subject.Consequence = &event.Consequence{Summary: "send the form", Site: "bank.example", Browser: "omni's",
+		Values: []event.ConsequenceValue{{Label: event.ValueTypedBefore, Value: "acct\u3164 42"}}}
+	refused(t, app, "approval.confirm", confirmOf(taintedWaiting(t, h, app, "s", step), "m"), CodeNotPermitted)
+	q := p.questions()[0]
+	if !strings.Contains(q, `"acct\u{3164} 42"`) || strings.ContainsFunc(q, personprompt.Hidden) {
+		t.Fatalf("a hidden character in a step's value:\n%q", q)
 	}
 }

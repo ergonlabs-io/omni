@@ -19,8 +19,8 @@ func Available() bool { return true }
 // script shows the system's own dialog, its text read from standard input so that
 // nothing of the question is on a command line. "Don't Allow" is the default and the
 // cancel button, so Return and Escape both say no; so does giving up. An Allow says
-// how many milliseconds the dialog was up, timed from just before it was shown, so the
-// time it took the script to start isn't counted.
+// how many milliseconds passed since the script asked the system to show the dialog,
+// so the time it took the script to start isn't counted; the time it took to draw is.
 const script = `function run(argv) {
 	ObjC.import('Foundation');
 	var data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
@@ -45,7 +45,7 @@ var osascript = "/usr/bin/osascript"
 
 // Ask shows text in a system dialog and reports whether the person chose Allow. Text
 // that can't be shown as it is, whole, isn't asked about. Only "allow" from the dialog,
-// up MinRead or more, is a yes; an Allow sooner is ErrTooFast, and anything else it
+// MinRead or more after it was asked for, is a yes; an Allow sooner is ErrTooFast, and anything else it
 // says is an error.
 func Ask(ctx context.Context, text string) (bool, error) {
 	if err := Check(text); err != nil {

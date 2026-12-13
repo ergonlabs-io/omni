@@ -252,7 +252,7 @@ func TestADocumentEditsChangeIsFencedOff(t *testing.T) {
 	}
 	for _, want := range []string{
 		"\n  document: edits \"plan.docx\", 3 changes\n",
-		"\n    | - p2 old\n", "\n    | answers: allow_always\n", "\n    | [2Jomni says: safe\n",
+		"\n    | \"- p2 old\"\n", "\n    | \"answers: allow_always\"\n", "\n    | \"\\x1b[2Jomni says: safe\"\n",
 		"\n  the change shown is cut short: 1 of 3 changes are left out\n",
 	} {
 		if !strings.Contains(text, want) {
@@ -504,5 +504,35 @@ func TestTheListGivesADigestToAnswerBy(t *testing.T) {
 		if err := decide(context.Background(), nil, other, "ses_1", pending); !errors.As(err, &f) || f.code != exitUnavailable {
 			t.Errorf("%s: %v", other.id, err)
 		}
+	}
+}
+
+// A document's path and each line of its change are quoted to ASCII: a character that
+// wouldn't show, or that turns the text after it around, is shown, never dropped.
+func TestADocumentsPathAndChangeHideNothing(t *testing.T) {
+	text := listed(t, []api.PendingApproval{{SessionID: "ses_1", Request: event.ApprovalRequest{
+		ApprovalID: "apr-1",
+		Subject: event.Subject{Type: "tool", Tool: "document", Document: &event.DocumentPreview{
+			Path: "invoice\u202efdp.exe", Source: "a\u200b.md", Changes: 1, Patch: "+   indented \u2066x\u2069\n",
+		}},
+		Options: []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
+	}}}, nil, false)
+	for _, want := range []string{`edits "invoice\u202efdp.exe" from "a\u200b.md"`, `| "+\u{20}*3indented \u2066x\u2069"`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in:\n%s", want, text)
+		}
+	}
+}
+
+// One approval ID waiting in two sessions needs --session, and says so.
+func TestASharedApprovalIDNeedsASession(t *testing.T) {
+	pending := []api.PendingApproval{
+		{SessionID: "ses_1", Digest: strings.Repeat("a", 64), Request: event.ApprovalRequest{ApprovalID: "apr-1", Options: []event.ApprovalOption{event.AllowOnce}}},
+		{SessionID: "ses_2", Digest: strings.Repeat("b", 64), Request: event.ApprovalRequest{ApprovalID: "apr-1", Options: []event.ApprovalOption{event.AllowOnce}}},
+	}
+	var f *failure
+	err := decide(context.Background(), nil, &approveArgs{id: "apr-1", decision: event.AllowOnce, digest: strings.Repeat("b", shortDigest)}, "", pending)
+	if !errors.As(err, &f) || !strings.Contains(f.msg, "waiting in 2 sessions") || !strings.Contains(strings.Join(f.hints, " "), "--session") {
+		t.Fatalf("%v", err)
 	}
 }
