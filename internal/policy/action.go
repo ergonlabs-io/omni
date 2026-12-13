@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 )
@@ -359,8 +360,9 @@ func sendsTo(raw, origin string) string {
 	return o
 }
 
-// shownValues keeps the values whose labels omni knows, cleaned of what a terminal
-// would act on, on one line, and cut to fit.
+// shownValues keeps the values whose labels omni knows, cut to fit and saying how
+// much was cut. A value is kept as it is, not cleaned: whatever shows it quotes it,
+// so a character that wouldn't show is shown as a code, not dropped.
 func shownValues(vs []event.ConsequenceValue) []event.ConsequenceValue {
 	var out []event.ConsequenceValue
 	for _, v := range vs {
@@ -372,18 +374,19 @@ func shownValues(vs []event.ConsequenceValue) []event.ConsequenceValue {
 		if len(out) == maxValues {
 			break
 		}
-		out = append(out, event.ConsequenceValue{Label: v.Label, Value: cutValue(v.Value)})
+		value, cut := cutValue(v.Value)
+		out = append(out, event.ConsequenceValue{Label: v.Label, Value: value, Cut: cut})
 	}
 	return out
 }
 
-func cutValue(s string) string {
-	s = strings.ReplaceAll(event.Clean(s), "\n", " ")
-	s = strings.ReplaceAll(s, "\t", " ")
+// cutValue is s's first maxValueRune characters, and how many more there were.
+func cutValue(s string) (string, int) {
+	s = strings.ToValidUTF8(s, string(utf8.RuneError))
 	if r := []rune(s); len(r) > maxValueRune {
-		return string(r[:maxValueRune-1]) + "…"
+		return string(r[:maxValueRune]), len(r) - maxValueRune
 	}
-	return s
+	return s, 0
 }
 
 // doingWords say what a step is doing, for a pane that shows it as it happens.

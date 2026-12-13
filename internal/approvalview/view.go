@@ -163,13 +163,13 @@ func Visible(s string) string {
 
 // Quote is a value of the model's or a page's, as a person is shown it: quoted, every
 // character that isn't printable ASCII escaped, so none acts, hides, or starts a line,
-// and a run of spaces shown by its length (\u{20}*N), so one long enough to wrap
+// and a run of spaces shown by its length (\u{20*N}), so one long enough to wrap
 // can't put what follows it at the start of a row of its own. A backslash in the value
 // is shown doubled, so nothing in a value reads as one of these escapes.
 func Quote(s string) string { return markSpaces(strconv.QuoteToASCII(s)) }
 
 // markSpaces shows each run of two or more spaces that isn't at the start of a line
-// as \u{20}*N.
+// as \u{20*N}, its end marked so that a digit after it reads as text.
 func markSpaces(s string) string {
 	if !strings.Contains(s, "  ") {
 		return s
@@ -190,7 +190,7 @@ func markSpaces(s string) string {
 			}
 			b.WriteString(rest[:j])
 			n := len(rest[j:]) - len(strings.TrimLeft(rest[j:], " "))
-			fmt.Fprintf(&b, "\\u{20}*%d", n)
+			fmt.Fprintf(&b, "\\u{20*%d}", n)
 			rest = rest[j+n:]
 		}
 	}

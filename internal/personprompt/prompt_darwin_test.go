@@ -5,7 +5,6 @@ package personprompt
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,14 +15,21 @@ import (
 // The dialog's script compiles, and says yes only when Allow was chosen. It isn't
 // run: that would put a real dialog on the screen.
 func TestTheDialogScriptCompilesAndDefaultsToNo(t *testing.T) {
-	src := fmt.Sprintf(script, 100)
+	src := source()
 	for _, want := range []string{`defaultButton: "Don't Allow"`, `cancelButton: "Don't Allow"`, `r.buttonReturned === 'Allow'`, `!r.gaveUp`, `fileHandleWithStandardInput`, `return 'no'`, "var shown = Date.now();\n\t\tvar r = app.displayDialog(", `'allow ' + (Date.now() - shown)`} {
 		if !strings.Contains(src, want) {
 			t.Errorf("the script lacks %s", want)
 		}
 	}
-	if strings.Contains(src, "argv[") {
+	if strings.Count(src, "argv[") != 1 || !strings.Contains(src, "argv[0] === 'measure'") {
 		t.Errorf("the script reads its question from its command line")
+	}
+	if !strings.Contains(src, "room = screens.count > 0 ? 1e9 : 0;") {
+		t.Errorf("with no screen to measure, the script doesn't refuse")
+	}
+	measure, show := strings.Index(src, "return 'toolong'"), strings.Index(src, "app.displayDialog(")
+	if measure < 0 || show < measure || !strings.Contains(src, "if (!(need <= room)) {") {
+		t.Errorf("the script shows the dialog before it measures it")
 	}
 	out, err := exec.Command("/usr/bin/osacompile", "-l", "JavaScript", "-e", src, "-o", filepath.Join(t.TempDir(), "p.scpt")).CombinedOutput()
 	if err != nil {
@@ -118,5 +124,41 @@ func TestAskDoesntShowWhatItCant(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "ran")); err == nil {
 		t.Fatal("the dialog was shown")
+	}
+}
+
+// The dialog's script measures the text it would show, with the system's own text
+// layout, and shows nothing doing it. What Rows lets by and the screen can't hold is
+// refused there: a row of digits, or words that break after a hyphen.
+func TestTheDialogIsMeasuredBeforeItIsShown(t *testing.T) {
+	ctx := context.Background()
+	need, room, err := Measure(ctx, "approval needed: run it")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if need <= 0 || room <= 0 || need > room {
+		t.Fatalf("a short question: needs %d of %d points", need, room)
+	}
+	more, _, err := Measure(ctx, strings.Repeat("8", 2000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if more <= need {
+		t.Fatalf("2000 digits need %d points, a short question %d", more, need)
+	}
+	hyphens, _, err := Measure(ctx, strings.Repeat(strings.Repeat("a", 25)+"-", 57))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hyphens < need+50*13 {
+		t.Fatalf("57 lines broken at hyphens need only %d points", hyphens)
+	}
+}
+
+// A dialog's script that says it wouldn't fit is a refusal, not an answer.
+func TestADialogTooTallForTheScreenIsntAsked(t *testing.T) {
+	stubbed(t, "echo toolong")
+	if yes, err := Ask(context.Background(), "approval needed: run it"); yes || err != ErrTooLong {
+		t.Fatalf("Ask = %v, %v", yes, err)
 	}
 }

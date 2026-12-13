@@ -22,6 +22,9 @@ var asked atomic.Int64
 // Available reports whether Ask can show a prompt here.
 func Available() bool { return os.Getenv("OMNI_CONTRACT_PROMPT") != "" }
 
+// Measure has no dialog to measure in a contract build.
+func Measure(context.Context, string) (int, int, error) { return 0, 0, ErrUnavailable }
+
 // Ask records text and answers as the test said.
 func Ask(_ context.Context, text string) (bool, error) {
 	dir := os.Getenv("OMNI_CONTRACT_PROMPT")

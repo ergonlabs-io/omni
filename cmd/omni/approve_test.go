@@ -517,7 +517,7 @@ func TestADocumentsPathAndChangeHideNothing(t *testing.T) {
 		}},
 		Options: []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
 	}}}, nil, false)
-	for _, want := range []string{`edits "invoice\u202efdp.exe" from "a\u200b.md"`, `| "+\u{20}*3indented \u2066x\u2069"`} {
+	for _, want := range []string{`edits "invoice\u202efdp.exe" from "a\u200b.md"`, `| "+\u{20*3}indented \u2066x\u2069"`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in:\n%s", want, text)
 		}

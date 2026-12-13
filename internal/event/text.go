@@ -182,17 +182,24 @@ func (c Consequence) text(reason ApprovalReason) string {
 		if label == "" {
 			label = "value"
 		}
-		quoted := strconv.Quote(v.Value)
+		// Escaped down to printable ASCII, as a character that draws as nothing, or
+		// looks like another, could hide what a value holds. The mark for an
+		// address's query left out is omni's own, and stays as it reads.
+		quoted := strconv.QuoteToASCII(v.Value)
 		if v.Label == ValueAddress {
-			// Escaped down to printable ASCII, as a character that draws as nothing
-			// could hide what an address holds behind what looks like its end. The
-			// mark for a query left out is omni's own, and stays as it reads.
 			parts := strings.Split(v.Value, ScrubbedQuery)
 			for i, p := range parts {
 				q := strconv.QuoteToASCII(p)
 				parts[i] = q[1 : len(q)-1]
 			}
 			quoted = `"` + strings.Join(parts, ScrubbedQuery) + `"`
+		}
+		if v.Cut > 0 {
+			more := fmt.Sprintf("%d characters more aren't", v.Cut)
+			if v.Cut == 1 {
+				more = "1 character more isn't"
+			}
+			quoted += " (cut short: " + more + " shown)"
 		}
 		row += "\n" + label + ": " + quoted
 	}

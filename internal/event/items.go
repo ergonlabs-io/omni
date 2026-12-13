@@ -508,6 +508,9 @@ type DocumentPreview struct {
 type ConsequenceValue struct {
 	Label ValueLabel `json:"label"`
 	Value string     `json:"value"`
+	// Cut is how many characters of the value were left out at its end, to fit; a
+	// value cut short is never shown as if it were whole.
+	Cut int `json:"cut,omitempty"`
 }
 
 // Activity is a browser or computer-use step as it ended, for the activity log a

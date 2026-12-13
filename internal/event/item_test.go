@@ -58,7 +58,7 @@ func allBodies() []Body {
 					Summary: "Pay on https://shop.example", Site: "https://shop.example", SendsTo: "https://pay.example",
 					Browser: "in the signed-out browser", Data: "It uses words from your own request.",
 					Undo: UndoNo, UndoText: "This can't be undone.", PersonOnly: true,
-					Values: []ConsequenceValue{{Label: ValueTyped, Value: "48.20"}},
+					Values: []ConsequenceValue{{Label: ValueTyped, Value: "48.20", Cut: 1}},
 					Detail: &Capture{SHA256: "ab", Size: 9, Session: "ses_1"},
 				},
 				Document: &DocumentPreview{Path: "plan.docx", Source: "old.docx", New: true, Before: "sha256:a", After: "sha256:b",

@@ -15,9 +15,11 @@ import (
 
 // TestSampleDialog shows a person the app's approval dialog at its largest, once, in
 // the system's own dialog, with fake text: the daemon's own words for a fake request
-// whose command is as long as a dialog takes, of the text that fits least on a row. It is for a person to look at, so it
-// runs only with OMNI_SAMPLE_DIALOG=1 (make sample-dialog), and only on a Mac. Nothing
-// is run whatever is chosen. OMNI_SAMPLE_DIALOG=dry prints the text and shows nothing.
+// whose command is as long as a dialog takes, of the text that fits least on a row.
+// On a Mac, as long means both what omni's row count lets by and what the dialog's
+// own measure of the screen does. It is for a person to look at, so it runs only with
+// OMNI_SAMPLE_DIALOG=1 (make sample-dialog), and only on a Mac. Nothing is run
+// whatever is chosen. OMNI_SAMPLE_DIALOG=dry prints the text and shows nothing.
 func TestSampleDialog(t *testing.T) {
 	mode := os.Getenv("OMNI_SAMPLE_DIALOG")
 	if mode != "1" && mode != "dry" {
@@ -32,10 +34,10 @@ func TestSampleDialog(t *testing.T) {
 		r := approval("apr_sample")
 		r.Title = "Sample only: this dialog shows fake text, so you can see how it looks at its largest"
 		r.Justification = "This is a sample. Nothing runs, whatever you choose."
-		// The worst case for fitting: words as wide as letters get, too long for two
-		// to share a row, one longer than a row, and emoji, which reach the dialog as
-		// escapes. If this fits on the screen, every dialog omni shows does.
-		worst := "WMWMWMWMWMWMWMWMWMWMWMWMWM MWMWMWMWMWMWMWMWMWMWMWMW " + strings.Repeat("W", 70) + " \U0001F600\u26a1\u2705 "
+		// The worst case for fitting: digits, wider than most letters, in pieces a
+		// little over half a row long, joined by hyphens, after which a line may
+		// wrap, so no two pieces share a row and each row is left near half empty.
+		worst := strings.Repeat("8", 17) + "-"
 		words := strings.Repeat(worst, n/len(worst)+1)[:n]
 		cmd, err := json.Marshal(map[string]any{"command": "echo " + words, "description": "a sample command", "timeout": 120000})
 		if err != nil {
@@ -53,7 +55,14 @@ func TestSampleDialog(t *testing.T) {
 		before := len(p.questions())
 		w := taintedWaiting(t, h, app, fmt.Sprintf("sample-%d", try), request(mid))
 		refused(t, app, "approval.confirm", confirmOf(w, "m"), CodeNotPermitted)
-		if q := p.questions(); len(q) > before {
+		q := p.questions()
+		fits := len(q) > before
+		if fits {
+			if need, room, err := personprompt.Measure(context.Background(), q[len(q)-1]); err == nil {
+				fits = need <= room
+			}
+		}
+		if fits {
 			lo, text = mid, q[len(q)-1]
 		} else {
 			hi = mid - 1
@@ -62,7 +71,9 @@ func TestSampleDialog(t *testing.T) {
 	if text == "" {
 		t.Fatal("no sample fits")
 	}
-	t.Logf("the dialog at its largest, %d rows by omni's count:\n%s", personprompt.Rows(text), text)
+	need, room, err := personprompt.Measure(context.Background(), text)
+	t.Logf("the dialog at its largest, %d rows by omni's count, %d of %d points by the dialog's (%v):\n%s",
+		personprompt.Rows(text), need, room, err, text)
 	if mode == "dry" {
 		return
 	}

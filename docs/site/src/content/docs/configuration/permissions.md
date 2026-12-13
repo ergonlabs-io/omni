@@ -664,12 +664,13 @@ shows what the daemon has, as `omni approve` shows it, not what the app says. Fi
 the session's name, then what a yes allows: the whole call with every one of its
 arguments (for a Claude Code session, all of what the agent gave the tool, a file's
 content included), a step's site, where it sends and its whole address, a document's
-path and whole change, and any answer to a question that would go with the yes. Then
+path and whole change, every value a step would type or send, and any answer to a
+question that would go with the yes. Then
 what the agent says about the request, under omni's labels. Every value the agent or a
 page wrote is quoted, each line of a document's change on its own. In a quoted value,
 anything that isn't plain ASCII is shown as a code like `\u3164`, so a character that
 wouldn't show, such as a zero-width space or a blank letter, is never left out, and a
-run of spaces is shown by its length, as `\u{20}*12`.
+run of spaces is shown by its length, as `\u{20*12}`.
 
 The dialog can't tell which program asked for it, and says so: say yes only if you
 just chose Allow yourself.
@@ -680,7 +681,7 @@ dialog says so, and a yes to that step lets it type text you haven't seen.
 
 Nothing else is left out of a dialog. A request too long to show whole, one that says
 itself part of it isn't shown (a document change cut short, an address omni can't
-read), or one that doesn't say what it would do (a Codex file change) isn't asked about
+read, a value a step would type cut short), or one that doesn't say what it would do (a Codex file change) isn't asked about
 there: the app tells you to answer it with `omni approve` in a terminal.
 
 "Don't Allow" is the default, so Return and Escape both say no, and so does leaving it

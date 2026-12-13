@@ -42,9 +42,10 @@ var ErrTooFast = errors.New("Allow was chosen within two seconds of omni asking 
 // omni can't see; drawing takes a fraction of it.
 const MinRead = 2 * time.Second
 
-// How much a prompt shows: a question that would take more than MaxRows rows, at
-// about Columns characters a row, isn't asked (ErrTooLong). A wide character, as in
-// Chinese or an emoji, takes two columns.
+// How much a prompt shows: a question that would take more than MaxRows rows of
+// Columns columns, by Rows' count, isn't asked (ErrTooLong). That count is a cheap
+// check made high on purpose; on a Mac the dialog's script then lays the text out with
+// the system's own text layout and refuses what wouldn't fit the screen.
 const (
 	MaxRows = 30
 	Columns = 50
@@ -72,15 +73,15 @@ func Hidden(r rune) bool {
 		!unicode.In(r, unicode.L, unicode.M, unicode.N, unicode.P, unicode.S, unicode.Z, unicode.Cc, unicode.Cf, unicode.Co, unicode.Cs)
 }
 
-// width is how much of a row r takes, in half columns, counted high so that a
-// question that fits by this count fits on the screen: the dialog's font is
-// proportional, so a wide letter (W, M, @) takes more than an i, and anything past
-// ASCII, an emoji or a Chinese character among them, is counted as wide as the widest.
+// width is how much of a row r takes, in half columns, counted high: the dialog's
+// font is proportional, so a wide letter (W, M, @) takes more than an i, a digit or
+// a sign such as + more than a lowercase letter, and anything past ASCII, an emoji or a
+// Chinese character among them, is counted as wide as the widest.
 func width(r rune) int {
 	switch {
 	case strings.ContainsRune("WMmw@%&#QOGDHNU", r):
 		return 4
-	case r >= 'A' && r <= 'Z':
+	case r >= 'A' && r <= 'Z', r >= '0' && r <= '9', strings.ContainsRune("$+<=>^~", r):
 		return 3
 	case r > 0x7e:
 		return 4
@@ -88,26 +89,24 @@ func width(r rune) int {
 	return 2
 }
 
+// breaks are where a line may wrap besides a space: after each of them.
+const breaks = " -/?|}!"
+
 // Rows is how many rows text takes in a dialog, by laying it out as the dialog does:
-// a line wraps at the last space that fits, and a word longer than a row is broken.
-// Each row is Columns columns, by width's count.
+// a line wraps after the last space, or one of breaks, that fits, and a piece longer
+// than a row is broken. Each row is Columns columns, by width's count.
 func Rows(text string) int {
 	const room = 2 * Columns
 	rows := 0
 	for _, line := range strings.Split(text, "\n") {
 		rows++
 		used := 0
-		for i, word := range strings.Split(line, " ") {
+		for _, piece := range pieces(line) {
 			w := 0
-			for _, r := range word {
+			for _, r := range piece {
 				w += width(r)
 			}
-			if i > 0 {
-				if used+2+w <= room {
-					used += 2 + w
-					continue
-				}
-				// The space ends the row, and the word starts the next.
+			if used > 0 && used+w > room {
 				rows++
 				used = 0
 			}
@@ -119,6 +118,20 @@ func Rows(text string) int {
 		}
 	}
 	return rows
+}
+
+// pieces splits a line after each of breaks, the way it may wrap.
+func pieces(line string) []string {
+	var out []string
+	for line != "" {
+		i := strings.IndexAny(line, breaks)
+		if i < 0 {
+			return append(out, line)
+		}
+		out = append(out, line[:i+1])
+		line = line[i+1:]
+	}
+	return out
 }
 
 // Check says whether text can be shown as it is, whole: nil, ErrHidden or ErrTooLong.

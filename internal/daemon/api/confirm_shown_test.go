@@ -461,7 +461,37 @@ func TestAStepsOwnWordsHideNothing(t *testing.T) {
 		Values: []event.ConsequenceValue{{Label: event.ValueTypedBefore, Value: "acct\u3164 42"}}}
 	refused(t, app, "approval.confirm", confirmOf(taintedWaiting(t, h, app, "s", step), "m"), CodeNotPermitted)
 	q := p.questions()[0]
-	if !strings.Contains(q, `"acct\u{3164} 42"`) || strings.ContainsFunc(q, personprompt.Hidden) {
+	if !strings.Contains(q, `"acct\u3164 42"`) || strings.ContainsFunc(q, personprompt.Hidden) {
 		t.Fatalf("a hidden character in a step's value:\n%q", q)
+	}
+}
+
+// A step's values are quoted to ASCII in the dialog: a letter that looks like
+// another, an emoji, or a symbol that draws as nothing much shows as its code.
+func TestAStepsValuesShowAsCodes(t *testing.T) {
+	h, f, p := confirmHarness(t)
+	app := h.clientAs(f, theApp, "app")
+	step := approval("apr_1")
+	value := "p\u0430ypal \U0001F600\uFDFD\U0001242B\U0001D159"
+	step.Subject.Consequence = &event.Consequence{Summary: "send the form", Site: "bank.example", Browser: "omni's",
+		Values: []event.ConsequenceValue{{Label: event.ValueTyped, Value: value}}}
+	refused(t, app, "approval.confirm", confirmOf(taintedWaiting(t, h, app, "s", step), "m"), CodeNotPermitted)
+	q := p.questions()[0]
+	if !strings.Contains(q, `it types: "p\u0430ypal \U0001f600\ufdfd\U0001242b\U0001d159"`) {
+		t.Fatalf("a step's value isn't shown as codes:\n%s", q)
+	}
+}
+
+// A value cut short isn't asked about in a dialog: what a yes would type isn't all
+// shown.
+func TestAValueCutShortIsntAsked(t *testing.T) {
+	h, f, p := confirmHarness(t)
+	app := h.clientAs(f, theApp, "app")
+	step := approval("apr_1")
+	step.Subject.Consequence = &event.Consequence{Summary: "send the form", Site: "bank.example", Browser: "omni's",
+		Values: []event.ConsequenceValue{{Label: event.ValueTyped, Value: "48.20", Cut: 1}}}
+	e := refused(t, app, "approval.confirm", confirmOf(taintedWaiting(t, h, app, "s", step), "m"), CodeNotPermitted)
+	if !strings.Contains(e.Message, "can't show you all of this request") || len(p.questions()) != 0 {
+		t.Fatalf("got %v, asked %d", e, len(p.questions()))
 	}
 }

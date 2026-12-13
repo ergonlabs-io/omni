@@ -12,3 +12,6 @@ func Available() bool { return false }
 
 // Ask has no prompt to show here.
 func Ask(context.Context, string) (bool, error) { return false, ErrUnavailable }
+
+// Measure has no dialog to measure here.
+func Measure(context.Context, string) (int, int, error) { return 0, 0, ErrUnavailable }

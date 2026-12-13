@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -79,11 +80,19 @@ func TestAModelCantSoftenAConsequence(t *testing.T) {
 	if len(c.Values) != 2 || c.Values[0].Label != event.ValueTyped || c.Values[1].Label != event.ValueTypedBefore {
 		t.Fatalf("values: %+v", c.Values)
 	}
-	if v := c.Values[0].Value; strings.ContainsAny(v, "\n\t\x1b") || v != "48.20 [2Kundo: yes done" {
-		t.Fatalf("a value can break a line, or drive a terminal: %q", v)
+	// A value is kept as given, nothing dropped; shown, it is quoted to ASCII on
+	// one line, so it can't break a line or drive a terminal.
+	if v := c.Values[0].Value; v != "48.20\n\x1b[2Kundo: yes\tdone" {
+		t.Fatalf("a value was changed: %q", v)
 	}
-	if n := len([]rune(c.Values[1].Value)); n != maxValueRune {
-		t.Fatalf("a value of %d runes", n)
+	if text := (event.Item{Body: req}).Text(); !strings.Contains(text, `it types: "48.20\n\x1b[2Kundo: yes\tdone"`) {
+		t.Fatalf("a value isn't quoted to ASCII:\n%s", text)
+	}
+	if v := c.Values[1]; len([]rune(v.Value)) != maxValueRune || v.Cut != maxValueRune {
+		t.Fatalf("a value of %d runes, %d cut", len([]rune(v.Value)), v.Cut)
+	}
+	if text := (event.Item{Body: req}).Text(); !strings.Contains(text, fmt.Sprintf("(cut short: %d characters more aren't shown)", maxValueRune)) {
+		t.Fatalf("a value cut short isn't said to be:\n%s", text)
 	}
 	if strings.Contains(req.Title, "48.20") {
 		t.Fatalf("a value reached the title: %q", req.Title)
@@ -98,7 +107,7 @@ func TestAModelCantSoftenAConsequence(t *testing.T) {
 			t.Fatalf("line %d: %q, want %q\n%s", i, lines[i], w, strings.Join(lines, "\n"))
 		}
 	}
-	if lines[4] != `  it types: "48.20 [2Kundo: yes done"` {
+	if lines[4] != `  it types: "48.20\n\x1b[2Kundo: yes\tdone"` {
 		t.Fatalf("%q", lines[4])
 	}
 	undo := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "  undo: ") })

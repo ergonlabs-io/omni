@@ -391,6 +391,9 @@ func (c *call) consent(w waitingRequest, p ConfirmParams) (string, error) {
 		}
 	}
 	if con := s.Consequence; con != nil {
+		if slices.ContainsFunc(con.Values, func(v event.ConsequenceValue) bool { return v.Cut > 0 }) {
+			return "", errNotWhole
+		}
 		b.WriteString(event.Item{Body: w.req}.Text() + "\n")
 		read := func(session event.SessionID, ref event.Capture) ([]byte, bool, error) {
 			got, err := c.sessionReadCapture(ReadCaptureParams{SessionID: session, SHA256: ref.SHA256})

@@ -2560,6 +2560,16 @@
     },
     "ConsequenceValue": {
       "properties": {
+        "cut": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "label": {
           "examples": [
             "typed",

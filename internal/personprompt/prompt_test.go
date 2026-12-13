@@ -67,6 +67,11 @@ func TestRowsCountsAsTheDialogWraps(t *testing.T) {
 		{"wide letters", strings.Repeat("W", 1500), 60},
 		{"emoji", strings.Repeat("\u26a1\u2705\U0001F1E6\U0001F004", 375), 60},
 		{"lines", "a\n\nb", 3},
+		// A line also wraps after a hyphen, and digits are wider than letters.
+		{"hyphens", strings.Repeat(strings.Repeat("a", 25)+"-", 57), 57},
+		{"digits", strings.Repeat("8", 1000), 30},
+		{"signs", strings.Repeat("$+<=>^~", 143), 30},
+		{"capitals", strings.Repeat("ABC", 334), 30},
 	} {
 		if got := Rows(tt.text); got < tt.min {
 			t.Errorf("%s: Rows = %d, want at least %d", tt.name, got, tt.min)
