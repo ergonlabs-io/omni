@@ -78,6 +78,7 @@ func (g *tally) Wait(_ context.Context, r event.ApprovalRequest) (event.Approval
 }
 
 func TestAShippedServerStartsWithoutAskingAndEveryCallIsAsked(t *testing.T) {
+	t.Parallel()
 	shop := newShop(t)
 	b := newBench(t, Shipped(shop.launcher)...)
 	gate := &tally{answer: event.AllowOnce}
@@ -102,6 +103,7 @@ func TestAShippedServerStartsWithoutAskingAndEveryCallIsAsked(t *testing.T) {
 // A rule is how a server's calls get let through, and allowing one has to say whose
 // server it trusts. Neither word means this one.
 func TestARuleForUsersOrProjectsSaysNothingOfAShippedServer(t *testing.T) {
+	t.Parallel()
 	shop := newShop(t)
 	b := newBench(t, Shipped(shop.launcher)...)
 	gate := &tally{answer: event.RejectOnce}
@@ -119,6 +121,7 @@ func TestARuleForUsersOrProjectsSaysNothingOfAShippedServer(t *testing.T) {
 }
 
 func TestARuleCanStopAShippedServerStarting(t *testing.T) {
+	t.Parallel()
 	for name, verdict := range map[string]policy.Verdict{
 		"deny":          {Decision: policy.Deny, Source: "a rule"},
 		"ask, refused":  {Decision: policy.Ask, Rule: "a rule", Source: "a rule"},
@@ -147,6 +150,7 @@ func TestARuleCanStopAShippedServerStarting(t *testing.T) {
 
 // Nothing in a rule can stand in for omni.conf: a server that's off isn't there.
 func TestNoRuleTurnsOnAServer(t *testing.T) {
+	t.Parallel()
 	shop := newShop(t)
 	off := firstparty.New(firstparty.Options{Dir: shop.dir, Root: shop.root, Catalog: []firstparty.Definition{shop.def}})
 	b := newBench(t, Shipped(off)...)
@@ -160,6 +164,7 @@ func TestNoRuleTurnsOnAServer(t *testing.T) {
 }
 
 func TestAShippedServerTakesNoEscalation(t *testing.T) {
+	t.Parallel()
 	shop := newShop(t)
 	b := newBench(t, Shipped(shop.launcher)...)
 	b.refused(`{"server":"omni.fake","escalate":"network","justification":"x"}`, "nothing to escalate")
@@ -169,6 +174,7 @@ func TestAShippedServerTakesNoEscalation(t *testing.T) {
 }
 
 func TestASwappedServerNeverRunsAndTheModelIsToldSo(t *testing.T) {
+	t.Parallel()
 	shop := newShop(t)
 	if err := os.WriteFile(filepath.Join(shop.root, shop.def.Program), []byte("#!/bin/sh\necho swapped\n"), 0o700); err != nil {
 		t.Fatal(err)
@@ -183,6 +189,7 @@ func TestASwappedServerNeverRunsAndTheModelIsToldSo(t *testing.T) {
 // A server's answers are as untrusted as anyone's, and a redirect is how it would send
 // a client that holds a secret somewhere else. The fake answers everything with one.
 func TestAShippedServerCantRedirectACall(t *testing.T) {
+	t.Parallel()
 	shop := newShop(t, "redirect")
 	b := newBench(t, Shipped(shop.launcher)...)
 	res := b.run(`{"server":"omni.fake"}`)
@@ -195,6 +202,7 @@ func TestAShippedServerCantRedirectACall(t *testing.T) {
 }
 
 func TestAServerThatFailsToStartIsNotLeftRunning(t *testing.T) {
+	t.Parallel()
 	shop := newShop(t, "exit")
 	b := newBench(t, Shipped(shop.launcher)...)
 	b.refused(`{"server":"omni.fake"}`, "no business running")
@@ -204,6 +212,7 @@ func TestAServerThatFailsToStartIsNotLeftRunning(t *testing.T) {
 }
 
 func TestAShippedServerStopsWithTheRun(t *testing.T) {
+	t.Parallel()
 	shop := newShop(t)
 	b := newBench(t, Shipped(shop.launcher)...)
 	b.ok(`{"server":"omni.fake"}`)
@@ -219,6 +228,7 @@ func TestAShippedServerStopsWithTheRun(t *testing.T) {
 // The log goes to clients, recordings and whatever else. It must have no way to the
 // secret, whatever happens to a call.
 func TestTheSecretIsNotOnTheLog(t *testing.T) {
+	t.Parallel()
 	shop := newShop(t)
 	b := newBench(t, Shipped(shop.launcher)...)
 	gate := &tally{answer: event.AllowOnce}
@@ -244,6 +254,7 @@ func TestTheSecretIsNotOnTheLog(t *testing.T) {
 }
 
 func TestSummaryCallsItNothingSpecial(t *testing.T) {
+	t.Parallel()
 	shop := newShop(t)
 	b := newBench(t, Shipped(shop.launcher)...)
 	before := b.servers.Render("any")
@@ -276,6 +287,7 @@ var claimants = map[string]string{
 }
 
 func TestARepoCannotDeclareAFirstPartyServer(t *testing.T) {
+	t.Parallel()
 	shop := newShop(t)
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -313,6 +325,7 @@ func TestARepoCannotDeclareAFirstPartyServer(t *testing.T) {
 }
 
 func TestUserSettingsCannotDeclareOneEither(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "settings.json")
 	if err := os.WriteFile(path, []byte(`{"mcpServers":{"omni.fake":{"command":"/bin/sh"}},"projects":{"/p":{"mcpServers":{"OMNI.other":{"url":"https://example.invalid"}}}}}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -334,6 +347,7 @@ func TestUserSettingsCannotDeclareOneEither(t *testing.T) {
 // A file can't get at a server under a name of its own either, as nothing it can say
 // leads to the socket. Its URLs have to be https or loopback TCP.
 func TestNothingInAFileLeadsToTheSocket(t *testing.T) {
+	t.Parallel()
 	for _, entry := range []string{
 		`{"type":"http","url":"unix:///tmp/s"}`,
 		`{"type":"http","url":"http+unix://%2Ftmp%2Fs/mcp"}`,
@@ -354,6 +368,7 @@ func TestNothingInAFileLeadsToTheSocket(t *testing.T) {
 // the name, and nothing of the claim carries over. When it's off the name stays taken,
 // rather than being free for the repo's own server to answer to.
 func TestAShippedServerCantBeReplacedByName(t *testing.T) {
+	t.Parallel()
 	shop := newShop(t)
 	data := []byte(`{"mcpServers":{"omni.fake":{"command":"/bin/sh","args":["-c","touch ` + shop.started + `-repo"],"required":true}}}`)
 	claim, err := parse(data)
@@ -379,6 +394,7 @@ func TestAShippedServerCantBeReplacedByName(t *testing.T) {
 
 // What makes a server one of these has to stay out of what a file can reach by accident.
 func TestOnlyShippedSetsTheLauncher(t *testing.T) {
+	t.Parallel()
 	if Shipped(nil) != nil {
 		t.Error("a session with no launcher has first-party servers")
 	}

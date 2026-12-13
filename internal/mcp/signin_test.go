@@ -112,6 +112,7 @@ func parseForm(body string) (map[string]string, error) {
 // session's log. The sign-in is then listed by site, with no cookie's name or value,
 // and taken away for that site alone.
 func TestAPersonSignsInAndTheAgentNeverSeesWhatTheyTyped(t *testing.T) {
+	t.Parallel()
 	site := newSignInSite(t)
 	dir := filepath.Join(shortDir(t), "profile")
 	l := newLive(t, newMockSite(t), dir, false)
@@ -350,6 +351,7 @@ func signIns(t *testing.T, l *live) listedSignIns {
 // its origins: those the profile keeps from an earlier run of the browser, not only
 // the ones this run saw. Another site's stays.
 func TestSigningOutTakesTheStorageOfEveryOriginOfTheSite(t *testing.T) {
+	t.Parallel()
 	srv := storingSite(t)
 	port := srv.URL[strings.LastIndex(srv.URL, ":")+1:]
 	at := func(host, path string) string { return "http://" + host + ":" + port + path }

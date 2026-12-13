@@ -18,6 +18,7 @@ import (
 
 // A window the page opens doesn't take the agent's tab.
 func TestAPopupDoesNotBecomeTheAgentsPage(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/popup")})
@@ -46,6 +47,7 @@ func TestAPopupDoesNotBecomeTheAgentsPage(t *testing.T) {
 // When the agent's tab closes and the only other tab is one a page opened, the
 // agent doesn't get it. The pane's close runs the same choice as a tab closing itself.
 func TestAClosedTabDoesNotHandOverAPopup(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	v, err := l.launcher.View(browserName)
@@ -91,6 +93,7 @@ func TestAClosedTabDoesNotHandOverAPopup(t *testing.T) {
 // When the agent's tab closes and another of its own takes over, it is
 // told, and its refs from the closed tab are gone.
 func TestTheAgentIsToldWhenItsTabClosesAndAnotherTakesOver(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	v, err := l.launcher.View(browserName)
@@ -126,6 +129,7 @@ func TestTheAgentIsToldWhenItsTabClosesAndAnotherTakesOver(t *testing.T) {
 
 // Popup blocking is on, so a page can't open a window without a click.
 func TestAPopupWithoutAClickIsBlocked(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/popup-auto")})
@@ -158,6 +162,7 @@ func TestAPopupWithoutAClickIsBlocked(t *testing.T) {
 // site: omni names the tab by number, steps stay where they were until then, and a
 // tab omni didn't name can't be switched to.
 func TestTheAgentSwitchesToATabOnlyByItsOwnStep(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/popup")})
@@ -208,10 +213,12 @@ func TestTheAgentSwitchesToATabOnlyByItsOwnStep(t *testing.T) {
 // driver reads the browser's own command line. The same wrapper without the switch
 // starts, so the refusal is the switch's.
 func TestABrowserWithPopupBlockingOffIsRefused(t *testing.T) {
+	t.Parallel()
 	chrome, err := driver.FindChrome()
 	if err != nil {
 		livePrerequisiteMissing(t, err)
 	}
+	takeBrowserSlot(t)
 	for _, c := range []struct {
 		name, extra string
 		refused     bool
@@ -284,6 +291,7 @@ func waitTab(t *testing.T, l *live, out string) int {
 // A form that sends into a new tab carries what was typed there too: switching to
 // that tab doesn't get a screenshot of where it went.
 func TestATypedFormsNewTabGetsNoScreenshot(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/blank-submit")})
@@ -307,6 +315,7 @@ func TestATypedFormsNewTabGetsNoScreenshot(t *testing.T) {
 // A switch holds only while the tab is where the person was asked about: one that
 // moves on while they decide isn't switched to.
 func TestASwitchToATabThatMovedIsRefused(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/pop-mover")})
@@ -329,6 +338,7 @@ func TestASwitchToATabThatMovedIsRefused(t *testing.T) {
 // The agent can switch away from a tab that isn't a web page, which is how it leaves
 // one, as navigating is.
 func TestASwitchLeavesATabThatIsNotAWebPage(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/popup")})
@@ -350,6 +360,7 @@ func TestASwitchLeavesATabThatIsNotAWebPage(t *testing.T) {
 // The session that takes the browser over next was told of no tab, so it can't
 // switch to one another session was told of.
 func TestOnlyTheToldSessionSwitches(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/popup")})

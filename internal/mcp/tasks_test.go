@@ -190,6 +190,7 @@ func eachTaskTransport(t *testing.T, check func(t *testing.T, b *bench, server *
 }
 
 func TestTasksRunToTheirResult(t *testing.T) {
+	t.Parallel()
 	eachTaskTransport(t, func(t *testing.T, b *bench, server *taskServer) {
 		if got := text(t, b.ok(`{"server":"s","tool":"long","arguments":{}}`)); got != "finished by task" {
 			t.Fatalf("output: %q", got)
@@ -205,6 +206,7 @@ func TestTasksRunToTheirResult(t *testing.T) {
 
 // What a task asks goes where everything a server asks goes.
 func TestTasksAskThroughTheGate(t *testing.T) {
+	t.Parallel()
 	eachTaskTransport(t, func(t *testing.T, b *bench, _ *taskServer) {
 		b.env.Gate = gate{answer: event.AllowOnce, response: json.RawMessage(`{"name":"Ada"}`)}
 		got := text(t, b.ok(`{"server":"s","tool":"asking","arguments":{}}`))
@@ -223,6 +225,7 @@ func TestTasksAskThroughTheGate(t *testing.T) {
 }
 
 func TestAFailedTaskIsTheServersAnswer(t *testing.T) {
+	t.Parallel()
 	eachTaskTransport(t, func(t *testing.T, b *bench, _ *taskServer) {
 		res := b.run(`{"server":"s","tool":"failing","arguments":{}}`)
 		if res.Unknown || !res.IsError || !strings.Contains(string(res.Output), "it fell over") {
@@ -232,6 +235,7 @@ func TestAFailedTaskIsTheServersAnswer(t *testing.T) {
 }
 
 func TestStoppingACallCancelsItsTask(t *testing.T) {
+	t.Parallel()
 	server := &taskServer{}
 	web := httptest.NewServer(server.serveHTTP(false))
 	defer web.Close()
@@ -253,6 +257,7 @@ func TestStoppingACallCancelsItsTask(t *testing.T) {
 
 // A task's limit is its own, not a request's: outlasting one is what tasks are for.
 func TestATaskOutlastsARequestsLimit(t *testing.T) {
+	t.Parallel()
 	server := &taskServer{}
 	web := httptest.NewServer(server.serveHTTP(false))
 	defer web.Close()
@@ -265,6 +270,7 @@ func TestATaskOutlastsARequestsLimit(t *testing.T) {
 }
 
 func TestNothingElseLooksLikeATask(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{
 		`{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"\"task\""}]}}`,
 		`{"jsonrpc":"2.0","id":1,"result":{"resultType":"task"}}`,

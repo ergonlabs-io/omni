@@ -12,6 +12,7 @@ import (
 // (A file: tab can't be reached without a person at Chrome's address bar, and the
 // check is on the scheme, so this stands for it.)
 func TestAStepOnAPageThatIsNotWebIsRefused(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/blob")})

@@ -65,6 +65,7 @@ func fakeApp(t *testing.T, dir, name, id, program string) string {
 }
 
 func TestOSKeysOnMacOSTakeOnlyChromeForTesting(t *testing.T) {
+	t.Parallel()
 	node, server, _, _ := cftServer(t)
 	dir := shortDir(t)
 	cft := fakeApp(t, filepath.Join(dir, "a"), "Google Chrome for Testing", driver.CfTBundleID, "Google Chrome for Testing")
@@ -188,6 +189,7 @@ func keyedServer(t *testing.T, profile string) *live {
 }
 
 func TestAKeyedProfileOnMacOSStartsOnlyUnderOmnisOwnItem(t *testing.T) {
+	t.Parallel()
 	ours := map[string]string{"store": "keychain", "item": driver.KeychainItem, "browser": "cft", "version": "1"}
 	const fixed = "kept under Chromium's fixed key rather than your Keychain"
 	const unmarked = "doesn't say which key keeps its sign-ins"

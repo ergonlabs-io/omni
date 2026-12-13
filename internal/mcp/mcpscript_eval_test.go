@@ -38,6 +38,7 @@ import (
 //	OMNI_SCRIPT_EVAL_ARMS   tools,mcp by default; batch is the other
 //	OMNI_SCRIPT_EVAL_OUT    a directory for the transcripts and the table
 func TestEvalMCPScriptWithAModel(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("OMNI_SCRIPT_EVAL") != "1" {
 		t.Skip("set OMNI_SCRIPT_EVAL=1 and OPENROUTER_API_KEY to run")
 	}

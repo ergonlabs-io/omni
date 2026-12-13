@@ -211,6 +211,7 @@ func text(t *testing.T, raw string) string {
 }
 
 func TestToolDoesNotChangeWithItsServers(t *testing.T) {
+	t.Parallel()
 	before := New(Options{}).Render("any")
 	b := newBench(t, fake(t, "a"))
 	b.ok(`{"server":"a"}`)
@@ -226,6 +227,7 @@ func TestToolDoesNotChangeWithItsServers(t *testing.T) {
 // Opening a session in a cloned repository must not run what the repository says,
 // and that includes finding out what tools it has.
 func TestNothingStartsUntilItIsApproved(t *testing.T) {
+	t.Parallel()
 	started := filepath.Join(t.TempDir(), "started")
 	b := newBench(t, fake(t, "a", "--started="+started))
 
@@ -265,6 +267,7 @@ func TestNothingStartsUntilItIsApproved(t *testing.T) {
 }
 
 func TestApprovalShowsWhatWillRun(t *testing.T) {
+	t.Parallel()
 	s := fake(t, "a")
 	s.Args = append(s.Args, "innocent\nrm -rf ~")
 	s.Env = map[string]string{"MODE": "a b"}
@@ -291,6 +294,7 @@ func TestApprovalShowsWhatWillRun(t *testing.T) {
 // Only names reach the prompt. Descriptions and schemas wait to be asked for, and a
 // name that isn't one doesn't arrive at all.
 func TestToolsLoadOnDemand(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, fake(t, "a"))
 	before, err := b.servers.Summary()
 	if err != nil {
@@ -338,6 +342,7 @@ func TestToolsLoadOnDemand(t *testing.T) {
 
 // A hint is the server's word about its own tool, so it buys nothing.
 func TestEveryCallIsApproved(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, fake(t, "a"))
 	b.ok(`{"server":"a"}`)
 	starts := len(b.log.requests())
@@ -370,6 +375,7 @@ func TestEveryCallIsApproved(t *testing.T) {
 }
 
 func TestAlwaysAllowingCoversOneTool(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, fake(t, "a"))
 	b.ok(`{"server":"a"}`)
 	b.env.Gate = gate{answer: event.AllowAlways}
@@ -386,6 +392,7 @@ func TestAlwaysAllowingCoversOneTool(t *testing.T) {
 // An "always" is for what no rule asked about. A rule that starts asking later is
 // heard, the first answer or not.
 func TestARulesAskIsntAnsweredByAlways(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, fake(t, "a"))
 	tainted := false
 	engine := policy.New(policy.Layers{User: mustRules(t, "tool mcp:a/echo tainted ask\n")})
@@ -404,6 +411,7 @@ func TestARulesAskIsntAnsweredByAlways(t *testing.T) {
 // A rule that wants a person gets one each time: no standing yes answers for it,
 // one given before or one offered now, and the question says it's a person's.
 func TestAPersonRuleIsntAnsweredByAlways(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, fake(t, "a"))
 	person := false
 	engine := policy.New(policy.Layers{})
@@ -451,6 +459,7 @@ func taintsIn(b *bench) []event.Taint {
 // Everything a server writes is outside content, in words or in a picture, and the
 // mark has to be down before the result is.
 func TestAServersAnswerTaintsTheSession(t *testing.T) {
+	t.Parallel()
 	for name, input := range map[string]string{
 		"its tools":    `{"server":"s"}`,
 		"a definition": `{"server":"s","tool":"echo"}`,
@@ -489,6 +498,7 @@ func TestAServersAnswerTaintsTheSession(t *testing.T) {
 }
 
 func TestASessionIsMarkedOnceARunForAServer(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, fake(t, "a"), fake(t, "b"))
 	for range 3 {
 		b.ok(`{"server":"a"}`)
@@ -501,6 +511,7 @@ func TestASessionIsMarkedOnceARunForAServer(t *testing.T) {
 
 // What never reached a server, or never came back, has put nothing in the session.
 func TestARefusedCallTaintsNothing(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, fake(t, "a"))
 	b.ok(`{}`)
 	if got := taintsIn(b); len(got) != 0 {
@@ -525,6 +536,7 @@ func mustRules(t *testing.T, text string) []policy.Rule {
 
 // A rule can refuse what starting a server asks for, by any name it has.
 func TestARuleRefusesEscalationForAServer(t *testing.T) {
+	t.Parallel()
 	for _, rule := range []string{
 		"tool mcp escalate:network server:project deny",
 		"tool mcp:* escalate:network deny",
@@ -541,6 +553,7 @@ func TestARuleRefusesEscalationForAServer(t *testing.T) {
 
 // An "always" covers what a person was shown, which is one resource.
 func TestAlwaysCoversOneResource(t *testing.T) {
+	t.Parallel()
 	conform(t, func(t *testing.T, b *bench, _ string) {
 		b.env.Gate = gate{answer: event.AllowAlways}
 		b.ok(`{"server":"s","resource":"file:///a.txt"}`)
@@ -553,6 +566,7 @@ func TestAlwaysCoversOneResource(t *testing.T) {
 // A prompt's "always" goes by the prompt, under the key that loses it when the prompt
 // changes, whatever else a model puts in the call.
 func TestAPromptsAlwaysIgnoresAResource(t *testing.T) {
+	t.Parallel()
 	conform(t, func(t *testing.T, b *bench, _ string) {
 		b.env.Gate = gate{answer: event.AllowAlways}
 		b.ok(`{"server":"s","prompt":"review","arguments":{"topic":"x"},"resource":"file:///a.txt"}`)
@@ -563,6 +577,7 @@ func TestAPromptsAlwaysIgnoresAResource(t *testing.T) {
 
 // A new connection is another server, as far as anyone can tell.
 func TestAlwaysEndsWithTheConnection(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, fake(t, "a"))
 	b.ok(`{"server":"a"}`)
 	b.env.Gate = gate{answer: event.AllowAlways}
@@ -574,6 +589,7 @@ func TestAlwaysEndsWithTheConnection(t *testing.T) {
 }
 
 func TestResults(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, fake(t, "a"))
 	b.ok(`{"server":"a"}`)
 	got := text(t, b.ok(`{"server":"a","tool":"echo","arguments":{"text":"hi"}}`))
@@ -647,6 +663,7 @@ func (r *recorder) Confine(cmd tools.Command) (tools.Command, error) {
 }
 
 func TestConfinementDecidesHowAServerRuns(t *testing.T) {
+	t.Parallel()
 	s := fake(t, "a")
 	s.Env = map[string]string{"LD_PRELOAD": "/tmp/evil.so", "MODE": "x"}
 	b := newBench(t, s)
@@ -673,6 +690,7 @@ func TestConfinementDecidesHowAServerRuns(t *testing.T) {
 }
 
 func TestNetworkTakesAnApprovedEscalation(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, fake(t, "a"))
 	sb := &recorder{}
 	b.env.Sandbox = sb
@@ -788,6 +806,7 @@ func TestServerInTheSandbox(t *testing.T) {
 }
 
 func TestAServerThatDidntStartIsToldAboutTheNetwork(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, fake(t, "a", "exit-at-once"))
 	b.refused(`{"server":"a"}`, "needs escalate network")
 	if res := b.run(`{"server":"a","escalate":"network","justification":"to fetch it"}`); !res.IsError || strings.Contains(string(res.Output), "needs escalate") {
@@ -796,6 +815,7 @@ func TestAServerThatDidntStartIsToldAboutTheNetwork(t *testing.T) {
 }
 
 func TestHostileServers(t *testing.T) {
+	t.Parallel()
 	t.Run("one that exits says why", func(t *testing.T) {
 		b := newBench(t, fake(t, "a", "exit-at-once"))
 		b.refused(`{"server":"a"}`, "no business running")
@@ -852,6 +872,7 @@ func TestHostileServers(t *testing.T) {
 // A request that went may have done its work, whatever became of the answer. A
 // model that thought otherwise would run it twice.
 func TestCallsThatGetNoAnswerAreUnknown(t *testing.T) {
+	t.Parallel()
 	t.Run("server died", func(t *testing.T) {
 		b := newBench(t, fake(t, "a", "die-on-call"))
 		b.ok(`{"server":"a"}`)
@@ -892,6 +913,7 @@ func (gone) Wait(context.Context, event.ApprovalRequest) (event.ApprovalDecision
 }
 
 func TestAStoppedApprovalRunsNothing(t *testing.T) {
+	t.Parallel()
 	started := filepath.Join(t.TempDir(), "started")
 	b := newBench(t, fake(t, "a", "--started="+started))
 	b.env.Gate = gone{}
@@ -907,6 +929,7 @@ func TestAStoppedApprovalRunsNothing(t *testing.T) {
 }
 
 func TestCloseStopsServers(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, fake(t, "a"), fake(t, "b", "mute"))
 	b.ok(`{"server":"a"}`)
 	conn := b.servers.all["a"].conn
@@ -971,6 +994,7 @@ func TestStreamableHTTP(t *testing.T) {
 // What was approved is one URL. A redirect would carry the file's headers and the
 // model's arguments somewhere nobody looked at.
 func TestHTTPRedirectsAreNotFollowed(t *testing.T) {
+	t.Parallel()
 	var hit sync.Mutex
 	reached := false
 	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
@@ -991,6 +1015,7 @@ func TestHTTPRedirectsAreNotFollowed(t *testing.T) {
 }
 
 func TestHTTPFailuresSayWhy(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		status int
 		want   string
@@ -1014,6 +1039,7 @@ func TestHTTPFailuresSayWhy(t *testing.T) {
 }
 
 func TestServersThatCannotBeUsed(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, Server{Name: "a", Problem: "it has no command"})
 	b.refused(`{"server":"a"}`, "it has no command")
 	if len(b.log.requests()) != 0 {
@@ -1026,6 +1052,7 @@ func TestServersThatCannotBeUsed(t *testing.T) {
 }
 
 func TestSummaryStaysSmall(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	s := &server{Server: Server{Name: "wide"}, conn: &connection{client: &client{gone: make(chan struct{}), closer: func() {}}}}
 	for i := range maxTools {
@@ -1053,6 +1080,7 @@ func TestSummaryStaysSmall(t *testing.T) {
 }
 
 func TestSummaryIsEmptyWithoutServers(t *testing.T) {
+	t.Parallel()
 	summary, err := newBench(t).servers.Summary()
 	if summary != "" || err != nil {
 		t.Fatalf("summary: %q, %v", summary, err)
@@ -1068,6 +1096,7 @@ func TestSummaryIsEmptyWithoutServers(t *testing.T) {
 
 // The ledger's row for a server comes from what the tool logged.
 func TestSchemaCostReachesTheLedger(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, fake(t, "a"))
 	b.ok(`{"server":"a"}`)
 	b.ok(`{"server":"a","tool":"echo"}`)
@@ -1104,6 +1133,7 @@ func TestSchemaCostReachesTheLedger(t *testing.T) {
 const fakeSecret = "plain-fake-value-7c1e"
 
 func TestAServersAnswerIsRedacted(t *testing.T) {
+	t.Parallel()
 	known := tools.NewSecrets(nil)
 	known.Add(fakeSecret)
 	m := New(Options{Secrets: known, OutputDir: t.TempDir()})
@@ -1133,6 +1163,7 @@ func TestAServersAnswerIsRedacted(t *testing.T) {
 }
 
 func TestAnAnswerOfOmnisOwnIsRedactedHoweverShort(t *testing.T) {
+	t.Parallel()
 	known := tools.NewSecrets(nil)
 	known.Add(fakeSecret)
 	m := New(Options{Secrets: known})

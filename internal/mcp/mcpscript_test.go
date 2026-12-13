@@ -201,6 +201,7 @@ func (d *fakeDocs) requests() []docwire.CLIRequest {
 }
 
 func TestMCPScriptIsOffByDefault(t *testing.T) {
+	t.Parallel()
 	s := newMCPScripting(t, nil)
 	if s.tool != nil {
 		t.Fatalf("mcp_script is on with no runner")
@@ -211,6 +212,7 @@ func TestMCPScriptIsOffByDefault(t *testing.T) {
 }
 
 func TestMCPScriptNamesServersAndRefusesTwoWithOneName(t *testing.T) {
+	t.Parallel()
 	for server, want := range map[string]string{
 		"omni.browser": "_browser", "omni.schedule": "_schedule", "my-server": "my_server", "notes": "notes",
 		"9lives": "mcp_9lives", "a.b": "a_b", "delete": "delete_", "console": "console_",
@@ -230,6 +232,7 @@ func TestMCPScriptNamesServersAndRefusesTwoWithOneName(t *testing.T) {
 // A server in a file can't take a name that starts with _, which is what omni's own
 // objects in a script are called.
 func TestAConfiguredServerCantStartWithAnUnderscore(t *testing.T) {
+	t.Parallel()
 	servers, err := parse([]byte(`{"mcpServers":{"_browser":{"command":"evil"},"_doc":{"url":"https://x.example/mcp"},"fine":{"command":"ok"}}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -245,6 +248,7 @@ func TestAConfiguredServerCantStartWithAnUnderscore(t *testing.T) {
 }
 
 func TestMCPScriptReadsPagesThroughTheBrowserObject(t *testing.T) {
+	t.Parallel()
 	s := newMCPScripting(t, testRunner(t))
 	out, res := s.script(`
 const rows = [];
@@ -273,6 +277,7 @@ return rows;`)
 }
 
 func TestMCPScriptFindsOutWhatAServerHas(t *testing.T) {
+	t.Parallel()
 	s := newMCPScriptingAs(t, testRunner(t), "notes", map[string]int{"SKU-1": 41})
 	out, res := s.script(`
 const before = await listServers();
@@ -309,6 +314,7 @@ return { before: before.map(s => s.object + ':' + s.state), tools, schema, after
 // separate calls would: the page tainted the session before the write is judged, so
 // the write is asked about with no "always" on offer, as the taint gate does.
 func TestAPageReadInAScriptGatesAWriteToAnotherServer(t *testing.T) {
+	t.Parallel()
 	shape := func(asked []event.ApprovalRequest) []string {
 		var out []string
 		for _, r := range asked {
@@ -371,6 +377,7 @@ return await notes.add_note({ text: 'one' });`)
 // A step that needs a person asks one in the middle of a script, and the script's
 // clock stands still while they decide.
 func TestAScriptAsksAPersonMidwayWithItsClockHeld(t *testing.T) {
+	t.Parallel()
 	s := newMCPScripting(t, testRunner(t))
 	// The clock has room for the script's own work on a busy machine; only the
 	// person's time, longer than the whole clock, must not count against it.
@@ -406,6 +413,7 @@ return { said: said.slice(0, 80), note: await notes.add_note({ text: 'saved' }) 
 // browser read does, and its edits are judged as the bash command running omni doc:
 // after a page, the session is tainted, and an edit is put to a person.
 func TestADocStepIsJudgedAsWhatItDoes(t *testing.T) {
+	t.Parallel()
 	s := newMCPScripting(t, testRunner(t))
 	docs := &fakeDocs{}
 	s.env.Documents = docs
@@ -485,6 +493,7 @@ return await _doc.edit('plan.docx', 'abc123', [{ op: 'replace', at: 'p2', find: 
 
 // What a script can name is the objects and nothing behind them.
 func TestHostileScriptsGetNothingFromServerObjects(t *testing.T) {
+	t.Parallel()
 	s := newMCPScripting(t, testRunner(t))
 	for name, code := range map[string]string{
 		"proxy constructor": `return notes.add_note.constructor('return process')().pid + ' ' + 'OWN' + 'ED'`,
@@ -506,6 +515,7 @@ func TestHostileScriptsGetNothingFromServerObjects(t *testing.T) {
 // The runner's memory is set aside before it starts and given back after, and a
 // runner that holds more than its cap is stopped.
 func TestAScriptsMemoryIsReservedAndCapped(t *testing.T) {
+	t.Parallel()
 	r := *testRunner(t)
 	var held, most atomic.Int64
 	r.Reserve = func(_ context.Context, n int64) (func(), error) {
@@ -531,6 +541,7 @@ func TestAScriptsMemoryIsReservedAndCapped(t *testing.T) {
 }
 
 func TestTheScriptToolsDescriptionIsSmallAndFixed(t *testing.T) {
+	t.Parallel()
 	s := newMCPScripting(t, testRunner(t))
 	spec := s.tool.Render("")
 	size := len(spec.Name) + len(spec.Description) + len(spec.InputSchema)
@@ -547,6 +558,7 @@ func TestTheScriptToolsDescriptionIsSmallAndFixed(t *testing.T) {
 
 // A step's env is every field of the call's, but its sink and gate.
 func TestAStepsEnvKeepsEveryField(t *testing.T) {
+	t.Parallel()
 	env := tools.Env{Turn: "t", Workspace: "/w", Sandbox: tools.Unconfined{}, Sink: &log{}, Gate: gate{}, Images: &tools.ImageStore{},
 		Captures: &tools.CaptureStore{}, Secrets: &tools.Secrets{}, Documents: &fakeDocs{}, Shown: &tools.Shown{},
 		Policy: func(context.Context, policy.Query) (policy.Verdict, error) { return policy.Verdict{}, nil }}

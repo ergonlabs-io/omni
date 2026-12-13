@@ -28,6 +28,7 @@ func (s *mcpScripting) stepOn(server, op string, args map[string]any) scriptrun.
 // The shipped browser stays on the mcp tool and mcp_script paths: Step refuses it
 // before starting a server or asking about an action.
 func TestStepRefusesTheShippedBrowser(t *testing.T) {
+	t.Parallel()
 	shop := newShop(t, "site")
 	s := &mcpScripting{scripting: &scripting{bench: newBench(t, Shipped(shop.launcher)...), gate: &tally{answer: event.AllowOnce}}}
 	s.env.Gate = s.gate
@@ -45,6 +46,7 @@ func TestStepRefusesTheShippedBrowser(t *testing.T) {
 // The practice browser is a recorded skill's alone: the mcp tool and mcp_script are
 // refused it, with nothing started, and only Step reaches it.
 func TestPracticeBrowserIsTheInterpretersAlone(t *testing.T) {
+	t.Parallel()
 	shop := newShop(t, "site")
 	def := shop.def
 	def.Tier = event.TierPractice

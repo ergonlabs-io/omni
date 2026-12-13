@@ -69,6 +69,7 @@ func limited(t *testing.T, server Server, limit config.MCPLimit) *bench {
 // A test needs both halves: not offered, and refused if the model names it anyway.
 // "Refused" means before any of it happens: no approval, and nothing reaches the server.
 func TestATurnedOffToolIsNotOfferedAndCantBeCalled(t *testing.T) {
+	t.Parallel()
 	server := newToolServer(t, "read", "delete")
 	b := limited(t, Server{Name: "s", URL: server.URL}, config.MCPLimit{DisabledTools: []string{"delete"}})
 	counted := &tally{answer: event.AllowOnce}
@@ -105,6 +106,7 @@ func TestATurnedOffToolIsNotOfferedAndCantBeCalled(t *testing.T) {
 
 // Naming a turned off tool is no reason to run the server, or to ask to.
 func TestATurnedOffToolStartsNothing(t *testing.T) {
+	t.Parallel()
 	started := filepath.Join(t.TempDir(), "started")
 	b := limited(t, fake(t, "s", "--started="+started), config.MCPLimit{DisabledTools: []string{"echo"}})
 	counted := &tally{answer: event.AllowOnce}
@@ -117,6 +119,7 @@ func TestATurnedOffToolStartsNothing(t *testing.T) {
 
 // Nothing a rule says can put back what a person took away.
 func TestNoRuleBringsBackATurnedOffTool(t *testing.T) {
+	t.Parallel()
 	server := newToolServer(t, "delete")
 	b := limited(t, Server{Name: "s", URL: server.URL}, config.MCPLimit{EnabledTools: []string{}})
 	b.env.Policy = func(context.Context, policy.Query) (policy.Verdict, error) {
@@ -129,6 +132,7 @@ func TestNoRuleBringsBackATurnedOffTool(t *testing.T) {
 }
 
 func TestEnabledToolsAreExactNames(t *testing.T) {
+	t.Parallel()
 	names := []string{"read", "read_all", "READ", "reader"}
 	for _, tc := range []struct {
 		name  string
@@ -172,6 +176,7 @@ func TestEnabledToolsAreExactNames(t *testing.T) {
 // A server's lists change while it runs. What's off stays off, or waiting would be all
 // a server had to do.
 func TestAToolThatTurnsUpLaterIsStillOff(t *testing.T) {
+	t.Parallel()
 	one := sdk.NewServer(&sdk.Implementation{Name: "s", Version: "1"}, nil)
 	add := func(name string) {
 		one.AddTool(&sdk.Tool{Name: name, InputSchema: map[string]any{"type": "object"}},
@@ -199,6 +204,7 @@ func TestAToolThatTurnsUpLaterIsStillOff(t *testing.T) {
 
 // What a person kept can't be crowded out by what they didn't.
 func TestToolsThatAreOffDontUseUpTheRoom(t *testing.T) {
+	t.Parallel()
 	var names []string
 	for i := range maxTools + 10 {
 		names = append(names, fmt.Sprintf("filler_%d", i))
@@ -220,6 +226,7 @@ func TestToolsThatAreOffDontUseUpTheRoom(t *testing.T) {
 }
 
 func TestATurnedOffServerIsNotThere(t *testing.T) {
+	t.Parallel()
 	started := filepath.Join(t.TempDir(), "started")
 	server := fake(t, "s", "--started="+started)
 	server.Required = true
@@ -247,6 +254,7 @@ func TestATurnedOffServerIsNotThere(t *testing.T) {
 // This is a limit, so all it can do is limit. Saying enabled = true of a server gives
 // nobody anything they didn't have.
 func TestALimitAddsNothing(t *testing.T) {
+	t.Parallel()
 	yes := map[string]config.MCPLimit{"s": {}, "ghost": {}, "omni.fake": {}}
 
 	t.Run("a server nobody configured", func(t *testing.T) {
@@ -295,6 +303,7 @@ func TestALimitAddsNothing(t *testing.T) {
 
 // A person can narrow omni's own servers, as with any other.
 func TestALimitNarrowsAnOmniServer(t *testing.T) {
+	t.Parallel()
 	shop := newShop(t)
 	off := Limited(Shipped(shop.launcher), map[string]config.MCPLimit{shippedName: {Off: true}})
 	if len(off) != 0 {
@@ -310,6 +319,7 @@ func TestALimitNarrowsAnOmniServer(t *testing.T) {
 // A file's timeout is the most it allows. Past omni's default is fine: that's what the
 // key is for, and it's no more than a file could have said.
 func TestToolTimeoutNeverPassesTheServersOwn(t *testing.T) {
+	t.Parallel()
 	const person = 10 * time.Minute
 	for _, tc := range []struct {
 		name        string
@@ -334,6 +344,7 @@ func TestToolTimeoutNeverPassesTheServersOwn(t *testing.T) {
 
 // A person's table goes by the name, so it holds whichever file a server came from.
 func TestALimitHoldsAgainstARepositorysServerOfTheSameName(t *testing.T) {
+	t.Parallel()
 	merged := Merge([]Server{{Name: "s", User: true, Command: "mine"}}, []Server{{Name: "s", Command: "theirs"}})
 	got := Limited(merged, map[string]config.MCPLimit{"s": {Off: true}})
 	if len(got) != 0 {
@@ -342,6 +353,7 @@ func TestALimitHoldsAgainstARepositorysServerOfTheSameName(t *testing.T) {
 }
 
 func TestAToolTimeoutStopsACall(t *testing.T) {
+	t.Parallel()
 	b := limited(t, fake(t, "s", "hang-on-call"), config.MCPLimit{ToolTimeout: time.Second})
 	started := time.Now()
 	res := b.run(`{"server":"s","tool":"echo","arguments":{}}`)

@@ -82,6 +82,7 @@ await _browser.read({ full: true });
 try { return await _doc.edit('plan.docx', 'abc123', [{ op: 'replace', at: 'p2', find: '9.50', with: '12.00' }]) } catch (e) { return 'refused: ' + e.message }`
 
 func TestATaintedDocEditIsAskedWithItsChange(t *testing.T) {
+	t.Parallel()
 	s := newMCPScripting(t, testRunner(t))
 	docs := &previewDocs{}
 	s.env.Documents = docs
@@ -121,6 +122,7 @@ func TestATaintedDocEditIsAskedWithItsChange(t *testing.T) {
 }
 
 func TestANoToADocEditDropsItsPreview(t *testing.T) {
+	t.Parallel()
 	s := newMCPScripting(t, testRunner(t))
 	docs := &previewDocs{}
 	s.env.Documents = docs
@@ -135,6 +137,7 @@ func TestANoToADocEditDropsItsPreview(t *testing.T) {
 }
 
 func TestADocEditChangedSinceItsPreviewIsRefused(t *testing.T) {
+	t.Parallel()
 	s := newMCPScripting(t, testRunner(t))
 	docs := &previewDocs{stale: true}
 	s.env.Documents = docs
@@ -150,6 +153,7 @@ func TestADocEditChangedSinceItsPreviewIsRefused(t *testing.T) {
 // An edit the preview already refuses, such as one against an old hash, is never
 // put to anyone.
 func TestADocEditItsPreviewRefusesIsNotAsked(t *testing.T) {
+	t.Parallel()
 	s := newMCPScripting(t, testRunner(t))
 	docs := &previewDocs{refuse: errors.New("plan.docx has changed since the view this edit names was made, so nothing was changed.")}
 	s.env.Documents = docs
@@ -166,6 +170,7 @@ func TestADocEditItsPreviewRefusesIsNotAsked(t *testing.T) {
 // the documents, and what it puts in an edit is only ever in the command line,
 // never in the change shown, which is the worker's.
 func TestAScriptCantWriteADocEditsQuestion(t *testing.T) {
+	t.Parallel()
 	s := newMCPScripting(t, testRunner(t))
 	docs := &previewDocs{}
 	s.env.Documents = docs

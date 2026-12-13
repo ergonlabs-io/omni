@@ -19,6 +19,7 @@ import (
 // person who had it could sign in, and the agent would act with what they left. From
 // the level the browser keeps sign-ins at, it reaches the browser as before.
 func TestATakeoverIsRefusedWhileTheBrowserKeepsNoSignIns(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		signIns enablement.Level
 		refused bool
@@ -75,6 +76,7 @@ func TestATakeoverIsRefusedWhileTheBrowserKeepsNoSignIns(t *testing.T) {
 // browser keeps sign-ins at, it reaches the browser as before. A person's input isn't
 // refused here: recording a skill sends it without a takeover.
 func TestAPopOutIsRefusedWhileTheBrowserKeepsNoSignIns(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		signIns enablement.Level
 		refused bool

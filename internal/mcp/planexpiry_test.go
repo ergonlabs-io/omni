@@ -26,6 +26,7 @@ func (nopSink) EmitDelta(event.Delta) {}
 // A yes that only arrives once the clock is past the question's life, as one does
 // when the computer wakes from sleep, counts for nothing: the plan is no use by then.
 func TestAYesAfterThePlanExpiredCountsForNothing(t *testing.T) {
+	t.Parallel()
 	start := time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)
 	clock := start
 	m := New(Options{Now: func() time.Time { return clock }})

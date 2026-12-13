@@ -12,6 +12,7 @@ import (
 // could have put there are from somewhere else, so they go as cross-origin data,
 // which the floor asks about with the values shown.
 func TestAStepsWordsArePagesOnlyWhenPagesAloneTainted(t *testing.T) {
+	t.Parallel()
 	const origin = "http://127.0.0.1:8080"
 	typed := input{Arguments: json.RawMessage(`{"ref":"e1","text":"x"}`)}
 	for name, c := range map[string]struct {
@@ -46,6 +47,7 @@ func TestAStepsWordsArePagesOnlyWhenPagesAloneTainted(t *testing.T) {
 // address as a link. One the model wrote can carry a file it read in its query, even
 // to the same site, so it goes as cross-origin data, which is asked about.
 func TestATaintedNavigationIsThePagesOnlyWhenThePageOfferedIt(t *testing.T) {
+	t.Parallel()
 	const origin = "http://127.0.0.1:8080"
 	m := New(Options{Tainted: func() bool { return true }})
 	m.opts.TaintedBy = func() []event.TaintKind { return []event.TaintKind{event.TaintPage} }

@@ -91,6 +91,7 @@ func (b *bench) everything(results ...tools.Result) string {
 }
 
 func TestAStdioServerGetsItsSecretAndNeverGivesItBack(t *testing.T) {
+	t.Parallel()
 	b, _ := secretBench(t, fake(t, "a", "digest"))
 	var results []tools.Result
 	results = append(results, b.run(`{"server":"a"}`))
@@ -125,6 +126,7 @@ func TestAStdioServerGetsItsSecretAndNeverGivesItBack(t *testing.T) {
 }
 
 func TestASecretIsNeverOnACommandLine(t *testing.T) {
+	t.Parallel()
 	s := fake(t, "a", "digest")
 	b, _ := secretBench(t, s)
 	sb := &recorder{}
@@ -140,6 +142,7 @@ func TestASecretIsNeverOnACommandLine(t *testing.T) {
 }
 
 func TestAChangedCommandGetsNoSecret(t *testing.T) {
+	t.Parallel()
 	s := fake(t, "a", "digest")
 	b, store := secretBench(t, s)
 	store.bound.Argv = append(slices.Clone(s.Launch()), "--other")
@@ -260,6 +263,7 @@ func TestAServerTheSessionCouldRewriteGetsNoSecret(t *testing.T) {
 // TestScrubbingCatchesASecretSplitAcrossReads: a pipe hands over whatever it has, so a
 // secret can arrive in two pieces, and a line must still not wait on the next read.
 func TestScrubbingCatchesASecretSplitAcrossReads(t *testing.T) {
+	t.Parallel()
 	secrets := []auth.EnvSecret{{Name: plantedName, Value: auth.NewSecret(plantedValue)}}
 	text := `{"result":"` + plantedValue + `"}` + "\n" + `{"x":"pla` + "\n"
 	for cut := 1; cut < len(text); cut++ {
@@ -313,6 +317,7 @@ func (c *chunks) Read(b []byte) (int, error) {
 // sandbox, and then a command of the session's, in the same session's sandbox, that
 // looks for it in every process it can see.
 func TestASessionsCommandsCantReadAServersSecret(t *testing.T) {
+	t.Parallel()
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -394,6 +399,7 @@ func (p plantWhileAsked) Wait(context.Context, event.ApprovalRequest) (event.App
 }
 
 func TestWhatChangesWhileAPersonIsAskedIsCheckedAgain(t *testing.T) {
+	t.Parallel()
 	s := fake(t, "a", "digest")
 	s.Args = append(s.Args, "later.js")
 	b, _ := secretBench(t, s)

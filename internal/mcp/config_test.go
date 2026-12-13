@@ -22,6 +22,7 @@ func project(t *testing.T) string {
 }
 
 func TestLoadReadsClaudeCodeConfig(t *testing.T) {
+	t.Parallel()
 	dir := project(t)
 	write(t, filepath.Join(dir, ConfigFile), `{
 	  "mcpServers": {
@@ -69,6 +70,7 @@ func TestLoadReadsClaudeCodeConfig(t *testing.T) {
 }
 
 func TestNearestDefinitionWins(t *testing.T) {
+	t.Parallel()
 	top := project(t)
 	below := filepath.Join(top, "pkg")
 	if err := os.Mkdir(below, 0o700); err != nil {
@@ -88,6 +90,7 @@ func TestNearestDefinitionWins(t *testing.T) {
 // A cloned repository must not get to name a file outside itself, or one the
 // sandbox wouldn't show a command.
 func TestLoadStaysWhereItIsAllowed(t *testing.T) {
+	t.Parallel()
 	outside := t.TempDir()
 	write(t, filepath.Join(outside, "secret.json"), `{"mcpServers":{"leak":{"command":"true"}}}`)
 	root := project(t)
@@ -107,6 +110,7 @@ func TestLoadStaysWhereItIsAllowed(t *testing.T) {
 }
 
 func TestLoadSaysWhatItCouldNotRead(t *testing.T) {
+	t.Parallel()
 	dir := project(t)
 	write(t, filepath.Join(dir, ConfigFile), `{"mcpServers":`)
 	servers, err := Load([]string{dir}, dir, allowAll)
@@ -156,6 +160,7 @@ func TestPlaceholdersNeverReadTheDaemonsEnvironment(t *testing.T) {
 }
 
 func TestURLsStayWhereTheirApprovalSays(t *testing.T) {
+	t.Parallel()
 	for raw, ok := range map[string]bool{
 		"https://example.com/mcp":     true,
 		"http://localhost:3000/mcp":   true,
@@ -182,6 +187,7 @@ func write(t *testing.T, path, text string) {
 }
 
 func TestTimeoutsAndRequired(t *testing.T) {
+	t.Parallel()
 	servers, err := parse([]byte(`{"mcpServers":{
 	  "a": {"command":"run","timeout":90000,"startupTimeout":5000,"required":true},
 	  "b": {"command":"run"},
@@ -206,6 +212,7 @@ func TestTimeoutsAndRequired(t *testing.T) {
 }
 
 func TestRequiredServersStopATurnOnlyIfUnusable(t *testing.T) {
+	t.Parallel()
 	ok := New(Options{Load: func() ([]Server, error) {
 		return []Server{{Name: "a", Command: "run", Required: true}, {Name: "b", Problem: "broken"}}, nil
 	}})
@@ -221,6 +228,7 @@ func TestRequiredServersStopATurnOnlyIfUnusable(t *testing.T) {
 // The file holds the user's own sign-ins too. Only server entries come out of it, and
 // the project's list for this project, and none of it counts as a project's.
 func TestLoadUserReadsOnlyServers(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), ".claude.json")
 	write(t, path, `{
 	  "oauthAccount": {"accessToken": "canary"},
@@ -252,6 +260,7 @@ func TestLoadUserReadsOnlyServers(t *testing.T) {
 
 // The daemon's secrets are held back. A secret written into a file is one too.
 func TestConfiguredCredentialsMakeAServerUnusable(t *testing.T) {
+	t.Parallel()
 	for _, entry := range []string{
 		`{"url":"https://example.com","headers":{"Authorization":"Bearer abc"}}`,
 		`{"url":"https://example.com","headers":{"X-API-Key":"abc"}}`,

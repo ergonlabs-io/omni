@@ -61,6 +61,7 @@ func alive(pgid int) bool { return syscall.Kill(-pgid, 0) == nil }
 // sandbox by a daemon that died. The log says which process it was, so the next run
 // can stop it, and only it.
 func TestARunningServerIsOnTheLogAndANewRunStopsIt(t *testing.T) {
+	t.Parallel()
 	var log recorded
 	b := recordingBench(t, &log, fake(t, "a", "ignore-eof"))
 	b.ok(`{"server":"a"}`)
@@ -89,6 +90,7 @@ func TestARunningServerIsOnTheLogAndANewRunStopsIt(t *testing.T) {
 
 // A process that has taken the number of a server's group isn't the server.
 func TestANewRunLeavesAReusedGroupAlone(t *testing.T) {
+	t.Parallel()
 	var log recorded
 	b := recordingBench(t, &log, fake(t, "a", "ignore-eof"))
 	b.ok(`{"server":"a"}`)
@@ -100,6 +102,7 @@ func TestANewRunLeavesAReusedGroupAlone(t *testing.T) {
 }
 
 func TestACleanStopLeavesNothingForANewRunToFind(t *testing.T) {
+	t.Parallel()
 	var log recorded
 	b := recordingBench(t, &log, fake(t, "a", "ignore-eof"), fake(t, "b"))
 	b.ok(`{"server":"a"}`)
@@ -125,6 +128,7 @@ func TestACleanStopLeavesNothingForANewRunToFind(t *testing.T) {
 // What the log can't say is running isn't run: an unrecorded server would be one
 // nobody could find again.
 func TestAServerThatCannotBeLoggedDoesNotRun(t *testing.T) {
+	t.Parallel()
 	log := recorded{fail: errors.New("the log is closed")}
 	b := recordingBench(t, &log, fake(t, "a", "ignore-eof"))
 	b.refused(`{"server":"a"}`, "could not be logged")

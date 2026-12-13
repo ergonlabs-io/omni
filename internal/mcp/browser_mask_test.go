@@ -35,6 +35,7 @@ func noShot(t *testing.T, l *live, path string) string {
 // (another process), and whatever the page does to hide it or confuse omni's own
 // marks. The refusal says why and never what the field holds.
 func TestScreenshotsAreRefusedOnPagesWithSecretFields(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	for _, path := range []string{"/mask-open", "/mask-closed", "/mask-frames", "/cross-pw", "/mask-throw", "/mask-strip", "/mask-glass", "/mask-override", "/late"} {
@@ -44,6 +45,7 @@ func TestScreenshotsAreRefusedOnPagesWithSecretFields(t *testing.T) {
 
 // A plain page still gets its screenshot, as a JPEG.
 func TestAPlainPageStillGetsAScreenshot(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	root := t.TempDir()
@@ -67,6 +69,7 @@ func TestAPlainPageStillGetsAScreenshot(t *testing.T) {
 // Once text was typed on an origin, by the agent or by the person, that
 // origin's pages get no screenshot for the rest of the session, whatever they show.
 func TestScreenshotsAreRefusedOnceTextWasTypedOnTheOrigin(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/plain")})
@@ -97,6 +100,7 @@ func TestScreenshotsAreRefusedOnceTextWasTypedOnTheOrigin(t *testing.T) {
 // Text typed anywhere is refused where it shows up on another site, and a hold
 // with no field change and no key still counts for every page that was open.
 func TestScreenshotsAreRefusedWhereTypedTextShowsUp(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	// The person types a word through a hold on one site, and it shows up on another
 	// site, where nothing marks the site as typed on: the text itself is what refuses.
@@ -139,6 +143,7 @@ func TestScreenshotsAreRefusedWhereTypedTextShowsUp(t *testing.T) {
 // A page that changes its address without a new document doesn't make
 // reads fail, and one that loads a new document still does.
 func TestOnlyANewDocumentMakesAReadFail(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/push")})
@@ -159,6 +164,7 @@ func TestOnlyANewDocumentMakesAReadFail(t *testing.T) {
 // A page that loads a new document before a read of it can finish holds the read
 // up until it times out: that is said as the page changing, not as a timeout.
 func TestAReadThatAReloadingPageHoldsUpSaysThePageChanged(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/reload-fast")})
@@ -179,6 +185,7 @@ func TestAReadThatAReloadingPageHoldsUpSaysThePageChanged(t *testing.T) {
 // script's submit from a click on anything else, goes with the redirects after it, so
 // the site those lead to gets no screenshot either.
 func TestScreenshotsAreRefusedWhereATypedFormSends(t *testing.T) {
+	t.Parallel()
 	for _, how := range []string{"Enter", "a click", "a script's submit"} {
 		t.Run(how, func(t *testing.T) {
 			site := boundarySite(t)
@@ -212,6 +219,7 @@ func TestScreenshotsAreRefusedWhereATypedFormSends(t *testing.T) {
 // Enter (a code field that sends itself when full), carries what was typed: the site
 // it lands on gets no screenshot.
 func TestAPageThatSendsItselfAfterTypingGetsNoScreenshot(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/code-sends")})
@@ -230,6 +238,7 @@ func TestAPageThatSendsItselfAfterTypingGetsNoScreenshot(t *testing.T) {
 // document: one to the same page and a fragment leaves the typed form where it was,
 // and a click that sends it still arms the window.
 func TestANavigationThatKeepsTheTypedDocumentKeepsItTyped(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/type-then-send")})
@@ -250,6 +259,7 @@ func TestANavigationThatKeepsTheTypedDocumentKeepsItTyped(t *testing.T) {
 // page's own next document at that address, a form posting to itself, is the page's
 // move, and the site it then goes on to gets no screenshot.
 func TestANavigationThatMadeNoDocumentIsntTakenForTheNextOne(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/pself")})
@@ -270,6 +280,7 @@ func TestANavigationThatMadeNoDocumentIsntTakenForTheNextOne(t *testing.T) {
 // omni's own navigation that the server redirects is still omni's: leaving a typed
 // form that way carries nothing, and the site it lands on isn't marked typed.
 func TestARedirectedNavigationIsStillOmnis(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/type-then-send")})
@@ -286,6 +297,7 @@ func TestARedirectedNavigationIsStillOmnis(t *testing.T) {
 // Only a click on the document that was typed into sends what was typed: on a fresh
 // copy of the form, nothing typed, the site the form leads to still gets a screenshot.
 func TestAClickOnAnUntypedDocumentLeavesTheRedirectAlone(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/type-then-send")})

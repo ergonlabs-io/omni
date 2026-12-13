@@ -13,6 +13,7 @@ import (
 // person is asked about the step: the step is refused when it runs, as it would send
 // somewhere the person wasn't shown, and nothing reaches either site.
 func TestAStepWhoseTargetChangedAfterApprovalIsRefused(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, path, role, label string }{
 		{"a form's action", "/swap-form", "button", "Send"},
 		{"a link's address", "/swap-link", "link", "Next"},
@@ -51,6 +52,7 @@ func TestAStepWhoseTargetChangedAfterApprovalIsRefused(t *testing.T) {
 // points that button somewhere else while a person is asked, or points the form
 // somewhere else as the text goes in, has Enter refused, and nothing is sent.
 func TestATypeThatSubmitsIsRefusedWhenItsTargetChanges(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, path, want string
 		flip             bool
@@ -95,6 +97,7 @@ func TestATypeThatSubmitsIsRefusedWhenItsTargetChanges(t *testing.T) {
 // it: a person asked about the typing is shown the other site that button sends to,
 // and that is where it goes.
 func TestEnterIsShownWhereADefaultImageButtonSends(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/image-default")})
@@ -121,6 +124,7 @@ func TestEnterIsShownWhereADefaultImageButtonSends(t *testing.T) {
 // a long query is asked about with the whole address kept for the person, query and
 // all, as a navigation's is.
 func TestAClickIsAskedAboutWithItsWholeAddress(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, role, label string }{
 		{"a link", "link", "Onward"},
 		{"a form's action", "button", "Send"},
@@ -158,6 +162,7 @@ func TestAClickIsAskedAboutWithItsWholeAddress(t *testing.T) {
 // the page gave it. Each of these posts to another site, and is asked about as a
 // submit that sends there.
 func TestAClickIsJudgedOnTheControlItActivates(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, path, role, label string }{
 		{"a submit button inside a link", "/btn-in-link", "button", "Go"},
 		{"a button of an unknown type", "/bogus-type", "button", "Send"},
@@ -187,6 +192,7 @@ func TestAClickIsJudgedOnTheControlItActivates(t *testing.T) {
 // A role the page gave an element inside a button never lowers the button's class:
 // clicking it is the button's click, whatever the button's script does.
 func TestARoleInsideAButtonDoesNotLowerIt(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/inner-role-plain")})
@@ -200,6 +206,7 @@ func TestARoleInsideAButtonDoesNotLowerIt(t *testing.T) {
 // A link whose address omni can't read, or one with a user name in it, isn't
 // followed, and nobody is asked about it: no page text stands where an address goes.
 func TestALinkOmniCantShowAsItIsIsNotFollowed(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ path, want string }{
 		{"/bad-href", "can't read the address"},
 		{"/userinfo", "user name or password"},
@@ -223,6 +230,7 @@ func TestALinkOmniCantShowAsItIsIsNotFollowed(t *testing.T) {
 // Enter sends with the default button of the field's own form: not another form's
 // first button, and a button outside the form that is its own by the form attribute.
 func TestEnterSendsWithTheFieldsOwnFormsDefaultButton(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		path      string
 		elsewhere bool
@@ -252,6 +260,7 @@ func TestEnterSendsWithTheFieldsOwnFormsDefaultButton(t *testing.T) {
 // a link a shadow root wraps around slotted text, a link or submit in the middle of
 // what is clicked, an image map's area.
 func TestAClickThatFollowsALinkIsJudgedAsGoingThere(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ path, role string }{
 		{"/link-plain-button", "button"},
 		{"/link-formless-button", "button"},
@@ -289,6 +298,7 @@ func TestAClickThatFollowsALinkIsJudgedAsGoingThere(t *testing.T) {
 // or one omni can't read, from the form's action or a button's formaction, by a click
 // or by Enter. Nothing is asked and nothing reached.
 func TestAFormOmniCantShowAsItIsIsNotSent(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ path, want string }{
 		{"/action-userinfo", "user name or password"},
 		{"/action-bad", "can't read the address"},
@@ -324,6 +334,7 @@ func TestAFormOmniCantShowAsItIsIsNotSent(t *testing.T) {
 // is written, goes nowhere by itself: it is a click on the page's script, never a
 // navigation to an address.
 func TestOnlyAWebLinkIsFollowed(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/file-link")})
@@ -350,6 +361,7 @@ func TestOnlyAWebLinkIsFollowed(t *testing.T) {
 // something that holds a link is judged as one that may send, never by the role the
 // page gave the element.
 func TestAClickThatMayLandOnALinkInsideIsJudgedAsSending(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/covered-tab")})
@@ -363,6 +375,7 @@ func TestAClickThatMayLandOnALinkInsideIsJudgedAsSending(t *testing.T) {
 // A submit is found as the browser finds it: the control a label holds, and a type
 // read through the button's own getter, whatever the page set on the element.
 func TestASubmitIsFoundAsTheBrowserFindsIt(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ path, role string }{
 		{"/label-submit", "button"},
 		{"/own-type", "button"},
@@ -390,6 +403,7 @@ func TestASubmitIsFoundAsTheBrowserFindsIt(t *testing.T) {
 // blank to the browser, so the link is a path on this site, not the other site
 // its text names, and the person is shown where the browser goes.
 func TestAnAddressIsReadAsTheBrowserReadsIt(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/nbsp-link")})
@@ -406,6 +420,7 @@ func TestAnAddressIsReadAsTheBrowserReadsIt(t *testing.T) {
 // A sign-in form whose action is a script is still a sign-in: its address is the
 // script's, its class the form's.
 func TestAScriptSentSignInIsStillASignIn(t *testing.T) {
+	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/pwscript")})

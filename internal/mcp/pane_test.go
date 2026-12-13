@@ -50,6 +50,7 @@ func paneDo(t *testing.T, v *firstparty.Viewer, args map[string]any) (paneTabs, 
 // A person's pane on the agent's browser: frames, their own navigation, and
 // taking it over, against a mock site with no model.
 func TestThePaneWatchesNavigatesAndTakesOver(t *testing.T) {
+	t.Parallel()
 	site := newMockSite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	origin := strings.TrimSuffix(site.url("/"), "/")
@@ -237,6 +238,7 @@ func TestThePaneWatchesNavigatesAndTakesOver(t *testing.T) {
 // browser says so in a sentence, tells the pane before it asks, and stays headless with
 // its tabs.
 func TestPopOutIsRefusedWithoutAScreen(t *testing.T) {
+	t.Parallel()
 	site := newMockSite(t)
 	l := newLiveWith(t, site, filepath.Join(shortDir(t), "profile"), false, "--no-gui")
 	if out := l.text("browser_navigate", map[string]any{"url": site.url("/form")}); !strings.Contains(out, "Now at") {
@@ -264,6 +266,7 @@ func TestPopOutIsRefusedWithoutAScreen(t *testing.T) {
 // the same tabs in the same order and the same one active. It needs a window, so
 // it runs only when asked to: OMNI_TEST_HEADED=1. The profile is a temporary one.
 func TestPopOutKeepsTheTabsAndComesBack(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("OMNI_TEST_HEADED") == "" {
 		t.Skip("opens a window: set OMNI_TEST_HEADED=1")
 	}

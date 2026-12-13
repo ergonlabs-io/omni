@@ -17,6 +17,7 @@ import (
 // A backend's CA bundle is that backend's alone. An MCP server at the same address,
 // reached after the backend has connected, still has to be trusted by this machine.
 func TestABackendsCAIsntTrustedByAnMCPConnection(t *testing.T) {
+	t.Parallel()
 	ca := certtest.NewCA(t, "a backend's private ca")
 	srv := certtest.Serve(t, ca, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

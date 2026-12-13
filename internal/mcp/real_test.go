@@ -675,6 +675,7 @@ func record(t *testing.T, row ...string) {
 }
 
 func TestRealServers(t *testing.T) {
+	t.Parallel()
 	for _, rs := range realServers(t) {
 		t.Run(rs.name+"/"+rs.transport, func(t *testing.T) {
 			probe := newRealSession(t, rs.start(t))
@@ -732,6 +733,7 @@ func TestRealServers(t *testing.T) {
 // TestRealInstallers is how servers are usually set up: a package runner, which fetches
 // on first use. It runs in the sandbox like anything else, so it needs the network.
 func TestRealInstallers(t *testing.T) {
+	t.Parallel()
 	everything := []string{"-y", "@modelcontextprotocol/server-everything@2.1.0", "stdio"}
 	timeServer := []string{"mcp-server-time==2026.10.28"}
 	for _, c := range []struct {
@@ -915,6 +917,7 @@ var knownGaps = map[string]string{
 }
 
 func TestRealConformance(t *testing.T) {
+	t.Parallel()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

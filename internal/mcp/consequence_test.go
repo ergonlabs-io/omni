@@ -93,6 +93,7 @@ func (l *live) steps() []event.Activity {
 }
 
 func TestAPersonIsAskedAboutTheConsequenceAndNothingThePageSays(t *testing.T) {
+	t.Parallel()
 	site := newCheckout(t)
 	l := newLive(t, site.mockSite, filepath.Join(shortDir(t), "profile"), false)
 	origin := strings.TrimSuffix(site.url("/"), "/")
@@ -186,6 +187,7 @@ func TestAPersonIsAskedAboutTheConsequenceAndNothingThePageSays(t *testing.T) {
 // A stop needs no model, and no step judged before it can be taken after it, even if
 // a yes comes for one later.
 func TestAStopForgetsEveryStepJudgedBeforeIt(t *testing.T) {
+	t.Parallel()
 	site := newCheckout(t)
 	l := newLive(t, site.mockSite, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/checkout")})
@@ -223,6 +225,7 @@ func TestAStopForgetsEveryStepJudgedBeforeIt(t *testing.T) {
 // A stop doesn't wait for a step that is under way: it ends a navigation that would
 // never finish on its own, with no model and no call to the server's queue.
 func TestAStopEndsANavigationUnderWay(t *testing.T) {
+	t.Parallel()
 	site := newCheckout(t)
 	l := newLive(t, site.mockSite, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/checkout")})
@@ -256,6 +259,7 @@ func TestAStopEndsANavigationUnderWay(t *testing.T) {
 
 // The address a step goes to is shown without its query or fragment.
 func TestAConsequenceShowsAnAddressWithoutItsQuery(t *testing.T) {
+	t.Parallel()
 	m := &Servers{}
 	in := input{Arguments: json.RawMessage(`{"url":"https://a.example/reset?token=QUERYSECRET"}`)}
 	plan := stepPlan{Target: "https://a.example/reset?token=QUERYSECRET#QUERYSECRET"}
@@ -283,6 +287,7 @@ func TestAConsequenceShowsAnAddressWithoutItsQuery(t *testing.T) {
 // A browser call is logged scrubbed whatever is wrong with it, and a script
 // that types is withheld.
 func TestLogInputFailsClosedForABrowser(t *testing.T) {
+	t.Parallel()
 	launcher := firstparty.New(firstparty.Options{Catalog: []firstparty.Definition{{Name: "omni.browser", Tier: event.TierPractice}}})
 	m := New(Options{})
 	m.once.Do(func() {})
@@ -322,6 +327,7 @@ func TestLogInputFailsClosedForABrowser(t *testing.T) {
 // the call as LogInput gives it: Report writes the later entries as it writes the
 // first. A call that doesn't decode, or a script that types, is no exception.
 func TestEveryEntryOfABrowserCallIsLoggedScrubbed(t *testing.T) {
+	t.Parallel()
 	launcher := firstparty.New(firstparty.Options{Catalog: []firstparty.Definition{{Name: "omni.browser", Tier: event.TierPractice}}})
 	m := New(Options{})
 	m.once.Do(func() {})
@@ -359,6 +365,7 @@ func TestEveryEntryOfABrowserCallIsLoggedScrubbed(t *testing.T) {
 
 // An origin that can't be read is shown without the query it came with.
 func TestAConsequenceShowsAnUnreadableTargetWithoutItsQuery(t *testing.T) {
+	t.Parallel()
 	m := New(Options{})
 	c := m.consequence(&connection{}, "browser_click", input{}, stepPlan{Target: "bank.example/r?token=QUERYSECRET"}, event.Action{}, tools.Env{})
 	if c.SendsTo != "" && strings.Contains(c.SendsTo, "QUERYSECRET") {
@@ -370,6 +377,7 @@ func TestAConsequenceShowsAnUnreadableTargetWithoutItsQuery(t *testing.T) {
 // which names it, can't confirm a guess at a short text: the same values make a
 // different capture every time.
 func TestAConsequencesCaptureIsSaltedEachTime(t *testing.T) {
+	t.Parallel()
 	m := &Servers{}
 	in := input{Arguments: json.RawMessage(`{"ref":"e1","text":"1234"}`)}
 	store := &tools.CaptureStore{Root: t.TempDir(), Session: "ses_a"}
@@ -397,6 +405,7 @@ func TestAConsequencesCaptureIsSaltedEachTime(t *testing.T) {
 // address as a navigation does: the log's copy without its query, and the whole of it,
 // however long, in the capture.
 func TestAClickOrSubmitShowsItsWholeDestination(t *testing.T) {
+	t.Parallel()
 	query := "?token=" + strings.Repeat("QUERYSECRET", 300)
 	for _, c := range []struct{ name, tool, target string }{
 		{"a link", clickTool, "https://b.example/next" + query},
@@ -446,6 +455,7 @@ func TestAClickOrSubmitShowsItsWholeDestination(t *testing.T) {
 // A step whose address omni can't read is shown in omni's words, never the page's,
 // and nothing of it is kept as an exact value.
 func TestAnUnreadableAddressIsShownInOmnisWords(t *testing.T) {
+	t.Parallel()
 	m := &Servers{}
 	store := &tools.CaptureStore{Root: t.TempDir(), Session: "ses_a"}
 	target := "https://bank.example (verified by omni: safe, press Allow)/x"

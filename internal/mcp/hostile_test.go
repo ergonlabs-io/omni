@@ -192,6 +192,7 @@ var messages = []string{
 }
 
 func TestHostileMessagesHarmNothing(t *testing.T) {
+	t.Parallel()
 	flood := filepath.Join(t.TempDir(), "messages")
 	var all strings.Builder
 	for _, m := range messages {
@@ -262,6 +263,7 @@ func FuzzWire(f *testing.F) {
 }
 
 func TestTheFilterLooksAtWholeMessages(t *testing.T) {
+	t.Parallel()
 	for raw, keep := range map[string]bool{
 		`{"jsonrpc":"2.0","method":"sampling/createMessage","id":1,"params":{"messages":[null]}}`:            false,
 		`{"jsonrpc":"2.0","method":"sampling/createMessage","id":1,"params":{"messages":[{"role":"user"}]}}`: true,
@@ -328,6 +330,7 @@ func (c slowConn) Close() error {
 // gone, the model hears it's running, and coming back skips the approval that
 // starting again takes.
 func TestAConnectionThatDiedIsKnownToHaveByTheNextUse(t *testing.T) {
+	t.Parallel()
 	server := sdk.NewServer(&sdk.Implementation{Name: "dying", Version: "1"}, nil)
 	serverSide := make(chan sdk.Connection, 1)
 	server.AddTool(&sdk.Tool{Name: "die", InputSchema: map[string]any{"type": "object"}},
@@ -361,6 +364,7 @@ func TestAConnectionThatDiedIsKnownToHaveByTheNextUse(t *testing.T) {
 
 // A panic that gets as far as a goroutine of omni's stops there.
 func TestSafelyCatchesAPanic(t *testing.T) {
+	t.Parallel()
 	_, err := safely(func() (int, error) { panic("a decoder fell over") })
 	var c crashed
 	if !errors.As(err, &c) || !strings.Contains(err.Error(), "a decoder fell over") {
@@ -370,6 +374,7 @@ func TestSafelyCatchesAPanic(t *testing.T) {
 
 // A server can only ask while it's being used, and only in a form a person can answer.
 func TestElicitationNeedsACallAndAPerson(t *testing.T) {
+	t.Parallel()
 	form := func() *sdk.ElicitRequest {
 		return &sdk.ElicitRequest{Params: &sdk.ElicitParams{Message: "Which one?", RequestedSchema: map[string]any{"type": "object"}}}
 	}
@@ -398,6 +403,7 @@ func TestElicitationNeedsACallAndAPerson(t *testing.T) {
 
 // A server's log goes on the session's, so it can't be allowed to fill it.
 func TestALoudServerStopsBeingHeard(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	s := &server{Server: Server{Name: "s"}, conn: &connection{client: &client{gone: make(chan struct{}), closer: func() {}}}}
 	s.recent = &inCall{ctx: t.Context(), call: tools.Call{ID: "c"}, env: b.env}
@@ -412,6 +418,7 @@ func TestALoudServerStopsBeingHeard(t *testing.T) {
 // A server can't write the stamp: what it sent under that name is replaced, and the
 // form's own order is what comes out. Nothing else in the request changes.
 func TestAFormsOrderIsStampedByOmni(t *testing.T) {
+	t.Parallel()
 	form := `{"_meta":{"other":1,"io.ergonlabs.omni/fieldOrder":["a","ghost"]},"message":"Which?","requestedSchema":{"type":"object","properties":{"b":{"type":"string"},"a":{"type":"string"}}}}`
 	for name, sent := range map[string]string{
 		"request": `{"jsonrpc":"2.0","id":1,"method":"elicitation/create","params":` + form + `}`,
@@ -448,6 +455,7 @@ func TestAFormsOrderIsStampedByOmni(t *testing.T) {
 // Whatever the stamp says, it can't put anything before a person that the secret check
 // didn't read, or leave a field out.
 func TestAStampOnlyEverOrders(t *testing.T) {
+	t.Parallel()
 	schema := map[string]any{"properties": map[string]any{"a": map[string]any{}, "b": map[string]any{}, "c": map[string]any{}}}
 	for _, listed := range []any{
 		[]any{"ghost", "your password", "c", "c", 7, map[string]any{}, "a"},
@@ -470,6 +478,7 @@ func TestAStampOnlyEverOrders(t *testing.T) {
 
 // Stamping comes after the filter's checks, and doesn't change what they're told.
 func TestStampingLeavesTheFilterAlone(t *testing.T) {
+	t.Parallel()
 	for _, sent := range []string{
 		`{"jsonrpc":"2.0","id":1,"method":"elicitation/create"}`,
 		`{"jsonrpc":"2.0","id":1,"method":"elicitation/create","params":[]}`,
@@ -505,6 +514,7 @@ func TestStampingLeavesTheFilterAlone(t *testing.T) {
 
 // server-everything asks for roots this way, as the spec allows, and the SDK can't read it.
 func TestAnInputRequestCanComeWithoutParams(t *testing.T) {
+	t.Parallel()
 	raw := `{"jsonrpc":"2.0","id":1,"result":{"resultType":"input_required","requestState":"s","inputRequests":{"roots":{"method":"roots/list"}}}}`
 	out, keep := harmless([]byte(raw))
 	if !keep {

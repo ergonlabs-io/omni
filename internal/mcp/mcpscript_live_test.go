@@ -58,6 +58,7 @@ func (l *live) activities() []string {
 }
 
 func TestMCPScriptOnALiveBrowser(t *testing.T) {
+	t.Parallel()
 	l, site := liveScripting(t)
 	out, failed := l.script(`
 await _browser.navigate(` + jsString(site.url("/table")) + `);
@@ -173,6 +174,7 @@ return { written, headings, away };`)
 // TestMeasureMCPScriptLive is the measurement on Chrome and the mock site's real
 // pages, which are much bigger than the fixtures. Only with OMNI_SCRIPT_MEASURE=1.
 func TestMeasureMCPScriptLive(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("OMNI_SCRIPT_MEASURE") != "1" {
 		t.Skip("set OMNI_SCRIPT_MEASURE=1 to measure")
 	}

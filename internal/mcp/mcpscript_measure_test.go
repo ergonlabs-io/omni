@@ -24,6 +24,7 @@ import (
 // is the sum, over the calls, of the context the call's turn starts with, past the
 // fixed prefix, which caching would mostly save but a model still reads.
 func TestMeasureMCPScript(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("OMNI_SCRIPT_MEASURE") != "1" {
 		t.Skip("set OMNI_SCRIPT_MEASURE=1 to measure")
 	}

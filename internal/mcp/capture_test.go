@@ -79,6 +79,7 @@ func files(t *testing.T, dir string) map[string][]byte {
 }
 
 func TestAPageIsACaptureKeptApartFromTheLog(t *testing.T) {
+	t.Parallel()
 	c := newCapturing(t)
 	res := c.run(`{"server":"omni.fake","tool":"` + firstpartytest.BrowserRead + `","arguments":{}}`)
 	if res.IsError {
@@ -145,6 +146,7 @@ func TestAPageIsACaptureKeptApartFromTheLog(t *testing.T) {
 }
 
 func TestABrowsersErrorsAndAddressesAreScrubbedOnTheLog(t *testing.T) {
+	t.Parallel()
 	c := newCapturing(t)
 	res := c.run(`{"server":"omni.fake","tool":"` + firstpartytest.BrowserFail + `","arguments":{"url":"https://bank.example/x?otp=` + plantedPage + `"}}`)
 	if !res.IsError {
@@ -177,6 +179,7 @@ func TestABrowsersErrorsAndAddressesAreScrubbedOnTheLog(t *testing.T) {
 
 // Without a place for captures, a page's text is kept nowhere: the log says so.
 func TestAPageWithNowhereToGoIsNotLogged(t *testing.T) {
+	t.Parallel()
 	c := newCapturing(t)
 	c.env.Captures = nil
 	c.run(`{"server":"omni.fake","tool":"` + firstpartytest.BrowserRead + `","arguments":{}}`)

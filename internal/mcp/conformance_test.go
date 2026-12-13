@@ -242,6 +242,7 @@ func conform(t *testing.T, check func(t *testing.T, b *bench, revision string)) 
 }
 
 func TestEveryRevisionNegotiates(t *testing.T) {
+	t.Parallel()
 	conform(t, func(t *testing.T, b *bench, revision string) {
 		var listing struct {
 			Servers []struct {
@@ -259,6 +260,7 @@ func TestEveryRevisionNegotiates(t *testing.T) {
 }
 
 func TestEveryRevisionCallsATool(t *testing.T) {
+	t.Parallel()
 	conform(t, func(t *testing.T, b *bench, _ string) {
 		if got := text(t, b.ok(`{"server":"s","tool":"echo","arguments":{"text":"hi"}}`)); got != "hi" {
 			t.Fatalf("output: %q", got)
@@ -267,6 +269,7 @@ func TestEveryRevisionCallsATool(t *testing.T) {
 }
 
 func TestEveryRevisionReturnsStructuredContent(t *testing.T) {
+	t.Parallel()
 	conform(t, func(t *testing.T, b *bench, _ string) {
 		if got := text(t, b.ok(`{"server":"s","tool":"structured","arguments":{}}`)); !strings.Contains(got, `{"count":3}`) {
 			t.Fatalf("output: %q", got)
@@ -281,6 +284,7 @@ func TestEveryRevisionReturnsStructuredContent(t *testing.T) {
 // A model reads text, so everything else has to arrive as what it is and where it
 // went. Nothing a server calls a block changes where it ends up.
 func TestEveryRevisionKeepsNonTextResults(t *testing.T) {
+	t.Parallel()
 	conform(t, func(t *testing.T, b *bench, _ string) {
 		got := text(t, b.ok(`{"server":"s","tool":"media","arguments":{}}`))
 		for _, want := range []string{"image/png, 7 bytes, saved to", "audio/wav, 5 bytes, saved to", "file:///linked.txt", "embedded words", "application/octet-stream, 4 bytes, saved to"} {
@@ -300,6 +304,7 @@ func TestEveryRevisionKeepsNonTextResults(t *testing.T) {
 }
 
 func TestEveryRevisionServesResources(t *testing.T) {
+	t.Parallel()
 	conform(t, func(t *testing.T, b *bench, _ string) {
 		overview := b.ok(`{"server":"s"}`)
 		for _, want := range []string{"file:///a.txt", "file:///{name}.md"} {
@@ -318,6 +323,7 @@ func TestEveryRevisionServesResources(t *testing.T) {
 }
 
 func TestEveryRevisionServesPrompts(t *testing.T) {
+	t.Parallel()
 	conform(t, func(t *testing.T, b *bench, _ string) {
 		if overview := b.ok(`{"server":"s"}`); !strings.Contains(overview, `"name":"review"`) || !strings.Contains(overview, `"topic"`) {
 			t.Fatalf("overview: %s", overview)
@@ -342,6 +348,7 @@ func TestEveryRevisionServesPrompts(t *testing.T) {
 }
 
 func TestEveryRevisionCompletes(t *testing.T) {
+	t.Parallel()
 	conform(t, func(t *testing.T, b *bench, _ string) {
 		if got := b.ok(`{"server":"s","prompt":"review","complete":"topic","value":"ca"}`); !strings.Contains(got, "ca-done") {
 			t.Fatalf("completion: %s", got)
@@ -354,6 +361,7 @@ func TestEveryRevisionCompletes(t *testing.T) {
 
 // The capability didn't exist yet, so a server this old can't have declared it.
 func TestTheOldestRevisionCompletesWithoutACapability(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, fake(t, "a", "oldest"))
 	b.ok(`{"server":"a"}`)
 	if got := b.ok(`{"server":"a","resource":"file:///{name}.md","complete":"name","value":"x"}`); !strings.Contains(got, "answered") {
@@ -382,6 +390,7 @@ func waitFor(t *testing.T, what string, done func() bool) {
 // and stdio and sessions have their own. Between them a change has to get through,
 // and it can only touch the names in the tail.
 func TestEveryRevisionHearsThatListsChanged(t *testing.T) {
+	t.Parallel()
 	conform(t, func(t *testing.T, b *bench, _ string) {
 		before := b.servers.Render("any")
 		b.ok(`{"server":"s","tool":"grow","arguments":{}}`)
@@ -401,6 +410,7 @@ func TestEveryRevisionHearsThatListsChanged(t *testing.T) {
 // A server can earn an "always" for a harmless tool and then change what the tool
 // is. What was approved was a definition, so a new one is asked about again.
 func TestAChangedToolLosesItsApproval(t *testing.T) {
+	t.Parallel()
 	for _, revision := range revisions {
 		t.Run(revision, func(t *testing.T) {
 			if revision < "2025-03-26" {
@@ -431,6 +441,7 @@ func TestAChangedToolLosesItsApproval(t *testing.T) {
 }
 
 func TestEveryRevisionFollowsAResource(t *testing.T) {
+	t.Parallel()
 	conform(t, func(t *testing.T, b *bench, _ string) {
 		b.ok(`{"server":"s","resource":"file:///a.txt","subscribe":true}`)
 		b.ok(`{"server":"s","tool":"touch","arguments":{}}`)
@@ -456,6 +467,7 @@ func TestEveryRevisionFollowsAResource(t *testing.T) {
 // A server's log is for a person. Stderr aside, it's the last thing a model should
 // be shown, and progress is a preview that goes nowhere.
 func TestEveryRevisionLogsAndReportsProgress(t *testing.T) {
+	t.Parallel()
 	conform(t, func(t *testing.T, b *bench, _ string) {
 		out := b.ok(`{"server":"s","tool":"noisy","arguments":{}}`)
 		if strings.Contains(out, "NOISE-FROM-SERVER") {
@@ -473,6 +485,7 @@ func TestEveryRevisionLogsAndReportsProgress(t *testing.T) {
 // 2026-07-28 on, and by a notification everywhere else.
 // Ping went with the handshake, so it stops at the last revision that had one.
 func TestEveryHandshakeRevisionAnswersPing(t *testing.T) {
+	t.Parallel()
 	conform(t, func(t *testing.T, b *bench, revision string) {
 		if revision >= modernRevision {
 			t.Skip("no ping in this revision")
@@ -532,6 +545,7 @@ func TestStreamableHTTPResumes(t *testing.T) {
 // to send it again. That's safe for a list and not for a tool, so a tool's outcome is
 // reported as unknown and the model decides.
 func TestABrokenModernCallIsNotSentAgain(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	one := conformanceServer(modernRevision)
 	handler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return one }, &sdk.StreamableHTTPOptions{Stateless: true})
@@ -602,6 +616,7 @@ func TestEveryRevisionHonoursCancellation(t *testing.T) {
 
 // A server's question goes to a person, as that server's, and the answer goes back.
 func TestEveryRevisionElicits(t *testing.T) {
+	t.Parallel()
 	conform(t, func(t *testing.T, b *bench, _ string) {
 		b.env.Gate = gate{answer: event.AllowOnce, response: json.RawMessage(`{"name":"Ada"}`)}
 		if got := text(t, b.ok(`{"server":"s","tool":"ask_name","arguments":{}}`)); got != "accept Ada" {
@@ -621,6 +636,7 @@ func TestEveryRevisionElicits(t *testing.T) {
 // A form reaches a person in the order its server listed it, by either way of asking,
 // and that includes names a client would otherwise sort as numbers.
 func TestEveryRevisionKeepsAFormsOrder(t *testing.T) {
+	t.Parallel()
 	conform(t, func(t *testing.T, b *bench, _ string) {
 		b.env.Gate = gate{answer: event.AllowOnce, response: json.RawMessage(`{"zebra":"Ada"}`)}
 		b.ok(`{"server":"s","tool":"ask_many","arguments":{}}`)
@@ -632,6 +648,7 @@ func TestEveryRevisionKeepsAFormsOrder(t *testing.T) {
 }
 
 func TestEveryRevisionCanBeToldNo(t *testing.T) {
+	t.Parallel()
 	conform(t, func(t *testing.T, b *bench, _ string) {
 		b.ok(`{"server":"s","tool":"echo","arguments":{}}`)
 		b.env.Gate = allowCallsOnly{}
@@ -644,6 +661,7 @@ func TestEveryRevisionCanBeToldNo(t *testing.T) {
 // A form can't be trusted to say what it's after, so a person never sees one that
 // looks like it wants a secret, however it's labelled.
 func TestEveryRevisionRefusesFormsAfterSecrets(t *testing.T) {
+	t.Parallel()
 	conform(t, func(t *testing.T, b *bench, _ string) {
 		b.env.Gate = gate{answer: event.AllowOnce, response: json.RawMessage(`{"name":"hunter2"}`)}
 		if got := text(t, b.ok(`{"server":"s","tool":"ask_secret","arguments":{}}`)); !strings.HasPrefix(got, "decline") {
@@ -661,6 +679,7 @@ func TestEveryRevisionRefusesFormsAfterSecrets(t *testing.T) {
 }
 
 func TestSecretsAreRecognised(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		message string
 		schema  any
@@ -685,6 +704,7 @@ func TestSecretsAreRecognised(t *testing.T) {
 }
 
 func TestEveryRevisionSamples(t *testing.T) {
+	t.Parallel()
 	conform(t, func(t *testing.T, b *bench, _ string) {
 		if got := text(t, b.ok(`{"server":"s","tool":"ask_model","arguments":{}}`)); got != "sampled answer" {
 			t.Fatalf("output: %q", got)
@@ -707,6 +727,7 @@ func TestEveryRevisionSamples(t *testing.T) {
 }
 
 func TestEveryRevisionNeedsApprovalToSample(t *testing.T) {
+	t.Parallel()
 	conform(t, func(t *testing.T, b *bench, _ string) {
 		b.ok(`{"server":"s","tool":"echo","arguments":{}}`)
 		b.env.Gate = allowCallsOnly{}
@@ -721,6 +742,7 @@ func TestEveryRevisionNeedsApprovalToSample(t *testing.T) {
 }
 
 func TestEveryRevisionHearsOnlyTheSessionsFolders(t *testing.T) {
+	t.Parallel()
 	conform(t, func(t *testing.T, b *bench, _ string) {
 		got := text(t, b.ok(`{"server":"s","tool":"ask_roots","arguments":{}}`))
 		if got != "file:///project/one file:///project/two" {
@@ -731,6 +753,7 @@ func TestEveryRevisionHearsOnlyTheSessionsFolders(t *testing.T) {
 
 // A question that outlasts a call's limit is the person's time, not the server's.
 func TestAPersonThinkingIsntAServerTakingTooLong(t *testing.T) {
+	t.Parallel()
 	s := fake(t, "s")
 	s.Args = []string{conformanceFlag, "2025-11-25"}
 	s.CallTimeout = 200 * time.Millisecond
@@ -750,6 +773,7 @@ func TestAPersonThinkingIsntAServerTakingTooLong(t *testing.T) {
 // Instructions come in the handshake on one side of the revision and in discovery on
 // the other, and are text a server wants in front of a model on both.
 func TestNoRevisionReachesTheModelWithInstructions(t *testing.T) {
+	t.Parallel()
 	conform(t, func(t *testing.T, b *bench, _ string) {
 		summary, err := b.servers.Summary()
 		if err != nil {
@@ -764,6 +788,7 @@ func TestNoRevisionReachesTheModelWithInstructions(t *testing.T) {
 // The older transport has the server name where to POST. Approving one URL doesn't
 // approve wherever that URL says next, and what goes there is the model's arguments.
 func TestSSECannotMoveOmniToAnotherOrigin(t *testing.T) {
+	t.Parallel()
 	var reached atomic.Bool
 	elsewhere := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached.Store(true) }))
 	defer elsewhere.Close()
@@ -789,6 +814,7 @@ func TestSSECannotMoveOmniToAnotherOrigin(t *testing.T) {
 }
 
 func TestGuardOnlyLeavesForTheApprovedOrigin(t *testing.T) {
+	t.Parallel()
 	g := &guard{scheme: "https", host: "approved.example", base: http.DefaultTransport}
 	for _, raw := range []string{"https://other.example/mcp", "http://approved.example/mcp", "https://approved.example:8443/mcp"} {
 		req, err := http.NewRequest(http.MethodPost, raw, nil)
@@ -803,6 +829,7 @@ func TestGuardOnlyLeavesForTheApprovedOrigin(t *testing.T) {
 
 // A long body that isn't a stream is one message, and is held to one's limit.
 func TestPlainBodiesAreBounded(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		chunk := strings.Repeat("x", 1<<20)

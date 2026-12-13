@@ -22,6 +22,7 @@ func tinyPNG(t *testing.T) []byte {
 }
 
 func TestAnImageGoesToTheModelAsWhatItIs(t *testing.T) {
+	t.Parallel()
 	m := &Servers{}
 	store := &tools.ImageStore{Root: t.TempDir(), Session: "s"}
 	// The server's word for the type counts for nothing.
@@ -38,6 +39,7 @@ func TestAnImageGoesToTheModelAsWhatItIs(t *testing.T) {
 }
 
 func TestAnImageThatCantBeShownIsSaidToBeSo(t *testing.T) {
+	t.Parallel()
 	m := &Servers{}
 	store := &tools.ImageStore{Root: t.TempDir(), Session: "s"}
 	cases := map[string]*tools.ImageStore{"no store": nil, "not an image": store}
@@ -55,6 +57,7 @@ func TestAnImageThatCantBeShownIsSaidToBeSo(t *testing.T) {
 }
 
 func TestACallShowsSoManyImages(t *testing.T) {
+	t.Parallel()
 	m := &Servers{}
 	var blocks []sdk.Content
 	for range maxCallImages + 2 {

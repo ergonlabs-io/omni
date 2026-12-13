@@ -157,6 +157,7 @@ func (s *scripting) steps() []string {
 
 // The browser has no script tool of its own: mcp_script's _browser is the one way.
 func TestTheBrowserHasNoScriptToolOfItsOwn(t *testing.T) {
+	t.Parallel()
 	s := newMCPScripting(t, testRunner(t))
 	listed := s.ok(`{"server":"` + shippedName + `"}`)
 	if strings.Contains(listed, "browser_script") || !strings.Contains(listed, "browser_read") {
@@ -171,6 +172,7 @@ func TestTheBrowserHasNoScriptToolOfItsOwn(t *testing.T) {
 // the class the server planned, as a call of the tool would be. A no is a refusal the
 // script catches, and the step doesn't happen. One the policy denies is refused.
 func TestABrowserStepThatActsIsAskedAbout(t *testing.T) {
+	t.Parallel()
 	s := newMCPScripting(t, testRunner(t))
 	s.gate.answer = event.RejectOnce
 	out, res := s.script(`
@@ -246,6 +248,7 @@ var hostileScripts = map[string]string{
 }
 
 func TestHostileScriptsGetNothing(t *testing.T) {
+	t.Parallel()
 	s := newMCPScripting(t, testRunner(t))
 	if _, res := s.script(`await _browser.navigate('` + firstpartytest.SiteOrigin + `/'); return 1`); res.IsError {
 		t.Fatalf("navigating: %s", res.Output)
@@ -385,6 +388,7 @@ func jsString(s string) string { b, _ := json.Marshal(s); return string(b) }
 func jsInt(n int) string       { b, _ := json.Marshal(n); return string(b) }
 
 func TestATimeoutStopsTheScript(t *testing.T) {
+	t.Parallel()
 	// The script's clock starts before its runner does, so the budget has to cover a
 	// loaded machine starting Node and taking a first step. 700ms did not: the clock ran
 	// out before "started" was logged. What is proved is that the loop is stopped at
@@ -412,6 +416,7 @@ func TestATimeoutStopsTheScript(t *testing.T) {
 }
 
 func TestAScriptsOutputIsCappedAndLabelled(t *testing.T) {
+	t.Parallel()
 	s := newMCPScripting(t, testRunner(t))
 	out, res := s.script(`
 await _browser.navigate('` + firstpartytest.SiteOrigin + `/huge');
@@ -441,6 +446,7 @@ return page;`)
 // A script's steps and answer go on the log as any step does, and the same script on
 // the same pages logs the same bytes, so a session's log and its replay agree.
 func TestAScriptLogsTheSameBytesEachTime(t *testing.T) {
+	t.Parallel()
 	r := testRunner(t)
 	code := `
 await _browser.navigate('` + firstpartytest.SiteOrigin + `/news');
@@ -496,6 +502,7 @@ return art.split('\n').filter(l => l.includes('Paragraph')).length;`
 // A model often sends a function where a body goes, or forgets to return: the one is
 // called, and the other is said, so that an empty answer isn't taken for an empty page.
 func TestAScriptAsAFunctionRunsAndSilenceIsSaid(t *testing.T) {
+	t.Parallel()
 	s := newMCPScripting(t, testRunner(t))
 	for name, code := range map[string]string{
 		"arrow":      "async () => {\n  await _browser.navigate('" + firstpartytest.SiteOrigin + "/news');\n  return (await _browser.read()).includes('report');\n}",
@@ -521,6 +528,7 @@ func TestAScriptAsAFunctionRunsAndSilenceIsSaid(t *testing.T) {
 // script reads it and goes anywhere on it with nobody asked, which is what makes a
 // reading script finish in a real session. Another site is put to a person.
 func TestATaintedScriptStaysOnTheSiteWithoutAsking(t *testing.T) {
+	t.Parallel()
 	s := newMCPScripting(t, testRunner(t))
 	s.gate.answer = event.RejectOnce
 	out, res := s.script(`
