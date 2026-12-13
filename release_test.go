@@ -233,6 +233,43 @@ func TestInstallWaitsForASlowDaemon(t *testing.T) {
 	}
 }
 
+// The tag the release API names goes into a URL and a file name.
+func TestInstallRefusesATagThatIsNotAVersion(t *testing.T) {
+	for tag, ok := range map[string]bool{
+		"v1.2.3": true, "v1.2.3-rc.1": true,
+		"1.2.3": false, "v1.2": false, "v1.2.3/../../x": false, "../v1.2.3": false,
+		"v1.2.3 x": false, "v1.2.3?x=1": false, "v1.2.3-$(id)": false, "nightly": false,
+	} {
+		// A curl that answers the release API with the tag, and has nothing else.
+		fake := t.TempDir()
+		asked := filepath.Join(fake, "asked")
+		script := fmt.Sprintf(`#!/bin/sh
+echo "$2" >>'%s'
+case "$2" in
+	https://api.github.com/*) printf '{"tag_name": "%%s"}\n' "$FAKE_TAG" >"$4"; exit 0 ;;
+esac
+exit 22
+`, asked)
+		if err := os.WriteFile(filepath.Join(fake, "curl"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("sh", "install.sh")
+		cmd.Env = []string{"PATH=" + fake + string(os.PathListSeparator) + os.Getenv("PATH"), "HOME=" + t.TempDir(), "TMPDIR=" + t.TempDir(), "FAKE_TAG=" + tag}
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Fatalf("%q: installed from a curl that has no archive:\n%s", tag, out)
+		}
+		urls, readErr := os.ReadFile(asked)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		lines := strings.Count(string(urls), "\n")
+		if refused := strings.Contains(string(out), "isn't a version"); refused == ok || (ok && lines != 2) || (!ok && lines != 1) {
+			t.Errorf("%q: asked for %q and said:\n%s", tag, urls, out)
+		}
+	}
+}
+
 func TestInstallRefusesADamagedDownload(t *testing.T) {
 	needCurl(t)
 	release := fakeRelease(t)

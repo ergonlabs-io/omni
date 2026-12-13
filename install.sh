@@ -176,6 +176,10 @@ main() {
   or pin a release with --version <tag>"
 		VERSION=$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp/latest.json" | head -1)
 		[ -n "$VERSION" ] || die "no published release found for $REPO"
+		# The tag goes into a URL and a file name, so it is held to a release's shape.
+		printf '%s\n' "$VERSION" | grep -qxE 'v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?' \
+			|| die "the latest release of $REPO has a tag that isn't a version
+  pin a release with --version <tag>"
 	else
 		case "$VERSION" in v*) ;; *) VERSION="v$VERSION" ;; esac
 	fi
