@@ -9,23 +9,27 @@ import (
 	"github.com/ergonlabs-io/omni/internal/peer"
 )
 
-// A schedule may be made, resumed or extended with nobody asked, but only by a session
-// for itself: with that session's folders, carrying its taint, and with what a person
-// would be asked for asked of a person. Anything running as this user can open the
-// socket, so the socket's grants say nothing of who is asking. A session's commands
-// can run `omni schedule create`, and a wrapped agent can call the socket itself.
+// Making a schedule, giving one longer and turning one back on say it may run with
+// nobody there, which is a person's to say. Anything running as this user can open the
+// socket, so the socket's grants say nothing of who is asking: a session's commands can
+// run `omni schedule`, and a wrapped agent can call the socket itself.
 //
-// So the daemon places the client. A person's own client says what it likes, as it did
-// before. Anything else is taken to be the session whose process it is, as if it had
-// asked through that session's schedule tools; one that can't be placed in a session
-// is refused, rather than given a person's say.
+// So the daemon places the client. A person's own client says what it likes. Anything
+// else is taken to be the session whose process it is. That session may undo only its
+// own pause of a schedule it wrote, keeping what a person approved. It can't make or
+// extend one from the socket, which has no way to ask: its schedule tools ask. A client
+// that can't be placed in a session, and isn't a person's, is refused.
 //
 // A wrapped session's launch holds its lease, so its holder's pid names it. A native
 // session's commands are started by this daemon, and each call's process group is in
 // its log once the command starts (event.ToolCall.Process), so a process whose
-// ancestry reaches a live group leader of one is that session's. A process that has
-// left both its session's tree and its terminal still passes as a person, as it does
-// for approval tokens and the browser pane: see person.go.
+// ancestry reaches a live group leader of one is that session's.
+//
+// What this tells apart is a person's own client from a native session's commands
+// under omni's sandbox, which can't leave it ([sandbox] external commands can). It is
+// not a wall against a wrapped agent: one with access to the socket can start a
+// process that leaves its tree and its terminal (setsid, script), and that process
+// passes as a person's, as it does for approval tokens and the browser pane.
 
 // caller is who a call is from, for what needs a person or a session for itself.
 type caller struct {

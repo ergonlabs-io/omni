@@ -37,11 +37,10 @@ A schedule fires only while the daemon is running on an awake machine: nothing
 runs on a closed laptop. A daemon restart holds every schedule, and a held
 schedule runs nothing until a person resumes it. A person resuming one approves
 it again, and it then runs once if it missed a time.
-A session's commands can make a schedule only for their own session, with its
-folders (a --path must be in them), and resume only one that session wrote and
-paused itself. A session
-that holds outside content, or a run a schedule started, can't make, resume or
-extend one: ask the person instead.
+Creating and extending are a person's: a session's commands can't. A session
+asks for a schedule through its own tools, which ask the person. A session's
+commands can resume only a schedule that session wrote and paused itself, and
+not while it holds outside content or a schedule's run is going on.
 A schedule never runs with more folders than it could reach when last approved.
 
 A recurring schedule ends: after 7 days unless --expires says otherwise. It

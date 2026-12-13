@@ -57,6 +57,10 @@ const (
 	// MaxRuns is how many runs a schedule remembers.
 	MaxRuns = 20
 
+	// Short is how far off a one-shot can be for a session to set it on its own, while
+	// a person is there.
+	Short = time.Hour
+
 	// MaxFailures is how many firings can fail in a row before a schedule pauses.
 	MaxFailures = 3
 
@@ -225,7 +229,7 @@ type Schedule struct {
 	TimeZone   string `json:"timeZone,omitempty"`
 	OnMissed   string `json:"onMissed"`
 	Author     Author `json:"author"`
-	ApprovedBy string `json:"approvedBy,omitempty"` // empty when its session made it and nobody had to be asked
+	ApprovedBy string `json:"approvedBy,omitempty"` // empty only for a short one-shot with a person there
 
 	CreatedAtMs int64     `json:"createdAtMs"`
 	ExpiresAtMs int64     `json:"expiresAtMs,omitempty"` // a one-shot has none

@@ -9,17 +9,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
-	"github.com/ergonlabs-io/omni/internal/inbox"
 	"github.com/ergonlabs-io/omni/internal/peer"
 	"github.com/ergonlabs-io/omni/internal/schedule"
 )
 
-// A schedule can be made, resumed or extended with nobody asked, but only by a session
-// for itself. A process that opens the socket and isn't a person's is taken to be the
-// session whose process it is, with that session's folders and taint, or refused.
+// A process that opens the socket and isn't a person's is taken to be the session whose
+// process it is, or refused. A session can't make or extend a schedule from there, as
+// the socket can't ask a person, and may turn back on only one it wrote and paused.
 
 // The cast, beside the person's shell and client.
 const (
@@ -81,9 +79,19 @@ func asAgent(key string, p CreateScheduleParams) CreateScheduleParams {
 	return p
 }
 
+// made is a schedule the session asked for through its tools, and a person said yes to.
 func (h *callerCase) made(key string) schedule.Schedule {
 	h.t.Helper()
-	return rpc[ScheduleResult](h.t, h.agent, "schedule.create", asAgent(key, CreateScheduleParams{NewSession: true})).Schedule
+	return h.madeBy(h.s.ID, key)
+}
+
+func (h *callerCase) madeBy(id event.SessionID, key string) schedule.Schedule {
+	h.t.Helper()
+	sch, err := h.proposed(id, `{"prompt":"`+key+`","cron":"0 * * * *","timeZone":"UTC","newSession":true}`, "person")
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return sch
 }
 
 func (h *callerCase) act(c *Client, id, action string) (schedule.Schedule, error) {
@@ -102,38 +110,24 @@ func wantRefused(t *testing.T, err error, code string) {
 	}
 }
 
-func TestASessionsCommandMakesAScheduleForThatSession(t *testing.T) {
+func TestASessionsCommandCantMakeASchedule(t *testing.T) {
 	h := newCallerCase(t)
 	for name, p := range map[string]CreateScheduleParams{
-		"a folder it has no grant to": {Path: h.workDir(), NewSession: true},
-		"a project":                   {ProjectID: h.s.ProjectID, NewSession: true},
-		"another session":             {SessionID: h.session(h.c, "other").ID},
+		"for itself":      {NewSession: true},
+		"in a folder":     {Path: h.workDir(), NewSession: true},
+		"in a project":    {ProjectID: h.s.ProjectID, NewSession: true},
+		"another session": {SessionID: h.session(h.c, "other").ID},
 	} {
-		refused(t, h.agent, "schedule.create", asAgent(name, p), CodeNotPermitted)
+		e := refused(t, h.agent, "schedule.create", asAgent(name, p), CodeNotPermitted)
+		if !strings.Contains(e.Message, "session "+string(h.s.ID)+"'s process can't make a schedule") {
+			t.Fatal(e.Message)
+		}
 	}
-	// The folder its command runs in, which the command line sends, is its own.
-	inside := filepath.Join(h.home, "work", "s")
-	if got := rpc[ScheduleResult](t, h.agent, "schedule.create", asAgent("cwd", CreateScheduleParams{Path: inside, NewSession: true})).Schedule; got.SessionID != h.s.ID || got.Folder != "" {
+	if got := rpc[ListSchedulesResult](t, h.c, "schedule.list", ListSchedulesParams{}).Schedules; len(got) != 0 {
 		t.Fatalf("%+v", got)
 	}
-	sch := h.made("k")
-	if sch.SessionID != h.s.ID || sch.Author != (schedule.Author{Kind: schedule.AuthorAgent, Session: h.s.ID}) || sch.ApprovedBy != "" {
-		t.Fatalf("%+v", sch)
-	}
-	reach, err := h.srv.sched.reach(context.Background(), sch)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(sch.Folders) == 0 || !slices.Equal(sch.Folders, reach) {
-		t.Fatalf("folders %+v, the session's %+v", sch.Folders, reach)
-	}
-	// Its firing says a session wrote it, not a person.
-	h.clock.go2(scheduleStart.Add(time.Hour + time.Minute))
-	h.settled()
-	got := h.firings(firingSession(sch.ID, time.UnixMilli(sch.NextAtMs)))
-	if len(got) != 1 || got[0].Authority != inbox.AuthoritySchedule || got[0].SenderTainted || !got[0].Schedule.WrittenByAgent {
-		t.Fatalf("%+v", got)
-	}
+	// A person's own client still can.
+	rpc[ScheduleResult](t, h.c, "schedule.create", CreateScheduleParams{ClientMsgID: "p", Path: h.workDir(), Spec: schedule.Spec{Prompt: "p", Cron: hourly, TimeZone: "UTC"}})
 }
 
 func TestAProcessNoSessionCanBePlacedInIsRefused(t *testing.T) {
@@ -163,11 +157,8 @@ func TestATaintedSessionsCommandCantMakeResumeOrExtend(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 	taint(t, h.harness, h.s.ID)
-	refused(t, h.agent, "schedule.create", asAgent("k2", CreateScheduleParams{NewSession: true}), CodeNotPermitted)
-	for _, action := range []string{scheduleResume, scheduleExtend} {
-		_, err := h.act(h.agent, sch.ID, action)
-		wantRefused(t, err, CodeNotPermitted)
-	}
+	_, err := h.act(h.agent, sch.ID, scheduleResume)
+	wantRefused(t, err, CodeNotPermitted)
 	// A person can, as before.
 	if _, err := h.act(h.c, sch.ID, scheduleResume); err != nil {
 		t.Fatal(err)
@@ -201,7 +192,15 @@ func TestASessionResumesOnlyWhatItPausedItself(t *testing.T) {
 	if err != nil || got.State != schedule.Active || !slices.Equal(got.Folders, sch.Folders) {
 		t.Fatalf("%+v %v, approved %+v", got.Folders, err, sch.Folders)
 	}
-	if _, err := h.act(h.agent, sch.ID, scheduleExtend); err != nil {
+	// Nor can it run one longer than a person approved, paused by itself or not.
+	_, err = h.act(h.agent, sch.ID, scheduleExtend)
+	wantRefused(t, err, CodeNotPermitted)
+	if _, err := h.act(h.agent, sch.ID, schedulePause); err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.act(h.agent, sch.ID, scheduleExtend)
+	wantRefused(t, err, CodeNotPermitted)
+	if _, err := h.act(h.agent, sch.ID, scheduleResume); err != nil {
 		t.Fatal(err)
 	}
 	// A person's resume approves what it reaches now.
@@ -232,10 +231,9 @@ func TestASessionResumesOnlyWhatItPausedItself(t *testing.T) {
 	h.srv.sched.mu.Unlock()
 	_, err = h.act(h.agent, sch.ID, scheduleResume)
 	wantRefused(t, err, CodeNotPermitted)
-	refused(t, h.agent, "schedule.create", asAgent("k3", CreateScheduleParams{NewSession: true}), CodeNotPermitted)
 }
 
-// A wrapped agent's process is its session's, and a wrapped session runs no schedules.
+// A wrapped agent's process is its session's.
 func TestAWrappedAgentsProcessIsItsSession(t *testing.T) {
 	h := newCallerCase(t)
 	h.wrap("wrapped")
@@ -248,8 +246,10 @@ func TestAWrappedAgentsProcessIsItsSession(t *testing.T) {
 	for name, pid := range map[string]int{"a command it ran": agentsTool, "one that left its tree": leftTree, "one with no terminal": noTerminal} {
 		t.Run(name, func(t *testing.T) {
 			c := h.clientAs(h.procs, pid, "sh")
-			refused(t, c, "schedule.create", asAgent("k", CreateScheduleParams{NewSession: true}), CodeNotNative)
-			refused(t, c, "schedule.create", asAgent("k2", CreateScheduleParams{Path: h.workDir(), NewSession: true}), CodeNotPermitted)
+			e := refused(t, c, "schedule.create", asAgent("k", CreateScheduleParams{Path: h.workDir(), NewSession: true}), CodeNotPermitted)
+			if !strings.Contains(e.Message, "session wrapped's process") {
+				t.Fatal(e.Message)
+			}
 		})
 	}
 }
@@ -318,8 +318,9 @@ func TestASessionsPauseDoesntTakeOverAnotherPause(t *testing.T) {
 	}
 }
 
-// A child a schedule's run started has nobody there either.
-func TestAChildOfARunCantMakeASchedule(t *testing.T) {
+// A child a schedule's run started has nobody there either: it can't turn its own
+// schedule back on while that run goes on, and its tools ask for every new one.
+func TestAChildOfARunCantTurnOneBackOn(t *testing.T) {
 	const kid, kidsCommand, inKids = event.SessionID("ses_kid"), 600, 601
 	h := newCallerCase(t)
 	h.newChild(h.s.ID, kid, event.ToolCall{ToolCallID: "tc_k", Tool: "bash", ToolKind: event.ToolKindExecute, Status: event.ToolInProgress,
@@ -327,30 +328,23 @@ func TestAChildOfARunCantMakeASchedule(t *testing.T) {
 	h.procs.put(peer.Process{PID: kidsCommand, PPID: theDaemon, PGID: kidsCommand, TPGID: -1}, kidsCommand)
 	h.procs.put(peer.Process{PID: inKids, PPID: kidsCommand, PGID: kidsCommand, TPGID: -1}, kidsCommand)
 	c := h.clientAs(h.procs, inKids, "sh")
-	tools := &scheduleTools{e: h.srv.sched, id: kid, allowed: map[event.ToolCallID]allowedCall{}}
-	recurring := json.RawMessage(`{"prompt":"p","cron":"0 9 * * *","newSession":true}`)
-	asks := func() bool {
-		t.Helper()
-		p, err := tools.vet(context.Background(), "schedule_create", recurring)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return p != nil
-	}
-	if asks() {
-		t.Fatal("a clean child was asked")
+	sch := h.madeBy(kid, "kid's")
+	if _, err := h.act(c, sch.ID, schedulePause); err != nil {
+		t.Fatal(err)
 	}
 	h.srv.sched.mu.Lock()
 	h.srv.sched.firings[h.s.ID] = &firing{id: "sch_x", session: h.s.ID}
 	h.srv.sched.mu.Unlock()
-	if !asks() {
-		t.Fatal("a child under a run made a recurring schedule with nobody asked")
+	_, err := h.act(c, sch.ID, scheduleResume)
+	wantRefused(t, err, CodeNotPermitted)
+	tools := &scheduleTools{e: h.srv.sched, id: kid, allowed: map[event.ToolCallID]allowedCall{}}
+	if p, err := tools.vet(context.Background(), "schedule_create", json.RawMessage(`{"prompt":"p","cron":"0 9 * * *","newSession":true}`)); err != nil || p == nil {
+		t.Fatalf("%+v %v", p, err)
 	}
-	refused(t, c, "schedule.create", asAgent("k", CreateScheduleParams{NewSession: true}), CodeNotPermitted)
 	h.srv.sched.mu.Lock()
 	delete(h.srv.sched.firings, h.s.ID)
 	h.srv.sched.mu.Unlock()
-	if got := rpc[ScheduleResult](t, c, "schedule.create", asAgent("k2", CreateScheduleParams{NewSession: true})).Schedule; got.SessionID != kid {
-		t.Fatalf("%+v", got)
+	if got, err := h.act(c, sch.ID, scheduleResume); err != nil || got.State != schedule.Active {
+		t.Fatalf("%+v %v", got, err)
 	}
 }

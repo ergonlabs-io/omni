@@ -21,9 +21,9 @@ import (
 )
 
 // scheduleTools is the daemon's side of the schedule tools, for one session. An agent
-// proposes here, and when a person has to say yes (see vet), nothing a model sends can
-// say it has been: that arrives in Approved, for the call that was asked about, and
-// the session is who the connection belongs to.
+// proposes here, and what stands between that and a schedule is a person: nothing a
+// model sends can say it has been approved, because that arrives in Approved, for the
+// call that was asked about, and the session is who the connection belongs to.
 type scheduleTools struct {
 	e  *scheduler
 	id event.SessionID
@@ -96,33 +96,24 @@ func (t *scheduleTools) plan(ctx context.Context, args json.RawMessage) (schedul
 	return sch, p, t.e.room(meta.ProjectID)
 }
 
-// vet is what mcp asks before a call goes ahead. A session may make a schedule for
-// itself with nobody asked, as it could do the same work now. Two kinds of turn need a
-// person for it: one in a session that holds outside content, which may be what wrote
-// the request, and one a schedule started, as nobody is there and a chain of those
-// would be a schedule no person had ever looked at. That second ask waits for whoever
-// comes back. The rest of these tools can only see this session's or take away.
+// vet is what mcp asks before a call goes ahead. Only making a schedule needs a person:
+// the rest of these tools can only see this session's or take away.
 func (t *scheduleTools) vet(ctx context.Context, tool string, args json.RawMessage) (*mcp.Proposal, error) {
 	if tool != bridge.ToolScheduleCreate {
 		return nil, nil
 	}
-	sch, _, err := t.plan(ctx, args)
+	sch, p, err := t.plan(ctx, args)
 	if err != nil {
 		return nil, err
 	}
-	ask, err := t.asks(ctx)
-	if err != nil || !ask {
+	short, err := t.short(ctx, sch, p)
+	if err != nil {
 		return nil, err
 	}
-	return &mcp.Proposal{Title: sch.Terms(), Command: shown(sch)}, nil
-}
-
-// asks says making a schedule needs a person's yes in this session now.
-func (t *scheduleTools) asks(ctx context.Context) (bool, error) {
-	if firing, err := t.e.firingTree(ctx, t.id); err != nil || firing {
-		return firing, err
+	if short {
+		return nil, nil
 	}
-	return t.e.tainted(ctx, t.id)
+	return &mcp.Proposal{Title: sch.Terms(), Command: shown(sch)}, nil
 }
 
 // shown is the words a model wrote that a person is agreeing to, in full and exactly.
@@ -131,6 +122,25 @@ func shown(sch schedule.Schedule) string {
 		return strconv.Quote(sch.Prompt)
 	}
 	return "check " + strconv.Quote(sch.Check) + " then prompt " + strconv.Quote(sch.Prompt)
+}
+
+// short is the one schedule that needs nobody: "check back in ten minutes", in this
+// session, with a person here to see it. A session that holds outside content doesn't
+// get it, nor does one in a tree a schedule's run started, as a chain of these would be
+// a recurring schedule that no person had looked at.
+func (t *scheduleTools) short(ctx context.Context, sch schedule.Schedule, p proposal) (bool, error) {
+	e := t.e
+	if p.In == "" || p.NewSession || sch.Recurring() || sch.NextAtMs-e.s.now().UnixMilli() >= schedule.Short.Milliseconds() {
+		return false, nil
+	}
+	if !e.s.hub.attached(t.id) {
+		return false, nil
+	}
+	if firing, err := e.firingTree(ctx, t.id); err != nil || firing {
+		return false, err
+	}
+	tainted, err := e.tainted(ctx, t.id)
+	return !tainted, err
 }
 
 func (t *scheduleTools) approved(call event.ToolCallID, tool string, args json.RawMessage, by string) {
@@ -170,19 +180,20 @@ func (t *scheduleTools) Create(ctx context.Context, call event.ToolCallID, args 
 	if err != nil {
 		return "", err
 	}
-	sch, _, err := t.plan(ctx, args)
+	sch, p, err := t.plan(ctx, args)
 	if err != nil {
 		return "", err
 	}
 	// Taint is read again after any yes, so one taken in since is marked on it. One
-	// nobody was asked about stays without it, or the call is refused.
+	// nobody was asked about has to still be the short one nobody needs, or the call is
+	// refused: the session may have taken in outside content since it was checked.
 	tainted, err := t.e.tainted(ctx, t.id)
 	if err != nil {
 		return "", err
 	}
 	if by == "" {
-		if ask, err := t.asks(ctx); err != nil || ask {
-			return "", cmp.Or(err, errors.New("this session took in outside content, or a schedule's run began in it, since this call was checked, so it needs a person's yes: call it again to ask them"))
+		if short, err := t.short(ctx, sch, p); err != nil || !short {
+			return "", cmp.Or(err, errors.New("this call needs a person's yes now, as this session has changed since it was checked: call it again to ask them"))
 		}
 	}
 	sch.ID = scheduleID("session\x00" + string(t.id) + "\x00" + string(call))

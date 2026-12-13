@@ -271,7 +271,7 @@ func (p PeerMessage) text() string {
 		if f.WrittenByAgent {
 			who = "agent session " + f.WrittenBy
 		}
-		text := fmt.Sprintf("schedule %s fired, written by %s, approved by %s: %s", f.ID, who, cmp.Or(f.ApprovedBy, "nobody, as its session made it for itself"), body)
+		text := fmt.Sprintf("schedule %s fired, written by %s, approved by %s: %s", f.ID, who, cmp.Or(f.ApprovedBy, "nobody, as a short one-shot with a person there"), body)
 		if f.Check != nil {
 			text += fmt.Sprintf(" (its check exited %d)", f.Check.ExitCode)
 		}

@@ -285,6 +285,14 @@ func (h *hub) done(l *live) {
 	close(l.closed)
 }
 
+// attached reports whether a client is following a session.
+func (h *hub) attached(id event.SessionID) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	l := h.sessions[id]
+	return l != nil && len(l.subs) > 0
+}
+
 // held returns the session if it is open here, with a use the caller must end.
 func (h *hub) held(id event.SessionID) *live {
 	h.mu.Lock()

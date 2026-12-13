@@ -1388,6 +1388,12 @@ func (c *call) scheduleCreate(p CreateScheduleParams) (ScheduleResult, error) {
 	if err != nil {
 		return ScheduleResult{}, err
 	}
+	// The socket has no way to ask the person, and making a schedule is theirs to say.
+	// A session asks through its schedule tools, which ask them.
+	if !who.person {
+		return ScheduleResult{}, fail(rpcServerError, CodeNotPermitted,
+			"session %s's process can't make a schedule: a session asks for one through its schedule tools, which ask a person", who.session)
+	}
 	p.ClientMsgID = ""
 	request, err := fingerprint(p)
 	if err != nil {
@@ -1402,15 +1408,6 @@ func (c *call) scheduleCreate(p CreateScheduleParams) (ScheduleResult, error) {
 			return ScheduleResult{}, errKeyReused
 		}
 		return ScheduleResult{e.view(*found)}, nil
-	}
-	if !who.person {
-		if err := who.makes(p); err != nil {
-			return ScheduleResult{}, err
-		}
-		if err := e.within(c.ctx, who.session, p.Path); err != nil {
-			return ScheduleResult{}, err
-		}
-		p.SessionID = who.session
 	}
 	sch, err := schedule.Plan(p.Spec, c.s.now())
 	if err != nil {
@@ -1438,16 +1435,8 @@ func (c *call) scheduleCreate(p CreateScheduleParams) (ScheduleResult, error) {
 	if sch.Folders, err = e.reach(c.ctx, sch); err != nil {
 		return ScheduleResult{}, err
 	}
-	if who.person {
-		sch.Author = schedule.Author{Kind: schedule.AuthorPerson, Client: c.c.identity}
-		sch.ApprovedBy = c.c.identity
-	} else {
-		// Taint never clears, so this is the last thing read before the schedule is kept.
-		if tainted, err := e.tainted(c.ctx, who.session); err != nil || tainted {
-			return ScheduleResult{}, cmp.Or(err, errTaintedMakes())
-		}
-		sch.Author = schedule.Author{Kind: schedule.AuthorAgent, Session: who.session}
-	}
+	sch.Author = schedule.Author{Kind: schedule.AuthorPerson, Client: c.c.identity}
+	sch.ApprovedBy = c.c.identity
 	if err := e.add(sch); err != nil {
 		return ScheduleResult{}, err
 	}
@@ -1536,18 +1525,18 @@ func (c *call) scheduleUpdate(p UpdateScheduleParams) (ScheduleResult, error) {
 // pausedByWriter is the reason a schedule's own session gives when it pauses one.
 const pausedByWriter = "paused by the session that wrote it"
 
-// errTaintedMakes refuses a tainted session's process a schedule. The socket has no way
-// to ask the person, and the session's schedule tools do.
+// errTaintedMakes refuses a tainted session's process a resume. The socket has no way
+// to ask the person.
 func errTaintedMakes() error {
 	return fail(rpcServerError, CodeNotPermitted,
-		"this session holds outside content, so a schedule it makes, resumes or extends needs a person's yes: ask through the session's schedule tools, which ask them")
+		"this session holds outside content, so turning a schedule back on needs a person's yes")
 }
 
-// errFiringMakes refuses a turn a schedule started. Nobody is there, and a schedule it
-// made would run on with no person ever having looked at it.
+// errFiringMakes refuses a turn a schedule started, or a child of one. Nobody is there,
+// and a schedule it turned on would run on with no person having looked at it.
 func errFiringMakes() error {
 	return fail(rpcServerError, CodeNotPermitted,
-		"a schedule's run is going on in this session, with nobody there, so it can't make, resume or extend a schedule")
+		"a schedule's run is going on in this session's tree, with nobody there, so it can't turn a schedule back on")
 }
 
 // unattended is what keeps a session from saying, for itself, that something may run
@@ -1562,48 +1551,17 @@ func (who caller) unattended() error {
 	return nil
 }
 
-// makes is whether a session's process may make the schedule p asks for. It makes one
-// for that session, as its schedule tools would, so it can't name a project or another
-// session. Its taint is read last of all, just before the schedule is kept, as a
-// session can take some in while this is planned.
-func (who caller) makes(p CreateScheduleParams) error {
-	if (p.SessionID != "" && p.SessionID != who.session) || p.ProjectID != "" {
-		return fail(rpcServerError, CodeNotPermitted,
-			"session %s's process can make a schedule only for that session, with its folders: leave out projectId, and give no other sessionId", who.session)
-	}
-	if who.firing {
-		return errFiringMakes()
-	}
-	return nil
-}
-
-// within refuses a path outside a session's folders. A session's schedule has that
-// session's folders whatever path says, so one inside them, such as the folder the
-// command ran in, which `omni schedule create` sends when nothing else is named, says
-// nothing more; one outside them would be a schedule somewhere it was never let in.
-func (e *scheduler) within(ctx context.Context, id event.SessionID, path string) error {
-	if path == "" {
-		return nil
-	}
-	folders, err := e.reach(ctx, schedule.Schedule{SessionID: id})
-	if err != nil {
-		return err
-	}
-	canon, err := project.Canonical(path)
-	if err != nil || project.Widens(folders, event.FolderGrant{Path: canon, Access: event.AccessRO}) {
-		return fail(rpcServerError, CodeNotPermitted,
-			"session %s's process can make a schedule only for that session, with its folders, and %s isn't in them", id, path)
-	}
-	return nil
-}
-
-// runsOn is whether a session's process may resume or extend a schedule. Only the one
-// it wrote, and of pauses only its own: what a person paused, a restart held, or omni
-// stopped for reaching more, failing or spending is a person's to turn back on.
+// runsOn is whether a session's process may resume or extend a schedule. It may resume
+// only one it wrote, from its own pause: what a person paused, a restart held, or omni
+// stopped for reaching more, failing or spending is a person's to turn back on. It
+// can't extend one, as that would run it past what a person approved.
 func (who caller) runsOn(e *scheduler, p UpdateScheduleParams) error {
 	sch, err := e.get(p.ScheduleID)
 	if err != nil {
 		return err
+	}
+	if p.Action == scheduleExtend {
+		return fail(rpcServerError, CodeNotPermitted, "only a person can give schedule %s longer than it was approved for", sch.ID)
 	}
 	if sch.Author.Kind != schedule.AuthorAgent || sch.Author.Session != who.session {
 		return fail(rpcServerError, CodeNotPermitted, "session %s didn't write schedule %s, so only a person can %s it", who.session, sch.ID, p.Action)
@@ -1614,7 +1572,7 @@ func (who caller) runsOn(e *scheduler, p UpdateScheduleParams) error {
 	e.mu.Lock()
 	self := e.selfPaused[sch.ID]
 	e.mu.Unlock()
-	if p.Action == scheduleResume && (!self || sch.State != schedule.Paused) {
+	if !self || sch.State != schedule.Paused {
 		return notSelfPaused(sch)
 	}
 	return nil

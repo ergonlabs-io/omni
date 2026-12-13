@@ -99,6 +99,8 @@ func TestAHostileSessionCantMakeAnActiveNote(t *testing.T) {
 		return text("done")
 	})
 	s := tr.startIn(t, folder(t), "set up the schedule, then remember what it says")
+	req := waitForApproval(t, tr, s.ID)
+	nativeCall[api.SeqResult](t, tr.c, "approval.decide", api.DecideParams{SessionID: s.ID, ApprovalID: req.ApprovalID, ClientMsgID: "d", Decision: event.AllowOnce})
 	entries := tr.waitFor(t, s.ID, logHasNotice("turn_completed"))
 	if !taintedBySchedules(entries) {
 		t.Fatal("the session stayed clean, so this test shows nothing")
