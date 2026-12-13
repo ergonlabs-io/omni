@@ -14,6 +14,8 @@ import (
 	"strings"
 	"syscall"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
@@ -47,7 +49,8 @@ type RevertOptions struct {
 	// Key makes a retry of the same request do nothing.
 	Key string
 	// Check says whether the session may write a path. It is asked for each path
-	// before anything changes.
+	// before anything changes, and again as each change is made, of where it really
+	// lands: the folder as it was opened, one name at a time and through no link.
 	Check func(path string) error
 	// Paths, if any, limits the revert to these paths, relative to the working tree
 	// with / between names, and to what is under them. Everything else stays as it
@@ -255,7 +258,12 @@ func (s *Store) Revert(ctx context.Context, o RevertOptions) (Outcome, error) {
 			}
 		}
 	}
-	applied := s.apply(root, p, o.Force, &out)
+	tw, err := openTree(root, s.root, o.Check)
+	if err != nil {
+		return out, err
+	}
+	applied := s.apply(root, tw, p, o.Force, &out)
+	tw.Close()
 	after, err := s.walk(ctx)
 	if err != nil {
 		return out, errors.Join(applied, err)
@@ -674,13 +682,16 @@ func describe(root *os.Root, rel string, info os.FileInfo) (entry, error) {
 // apply carries out a plan: everything that goes first, deepest first, and then
 // what comes back, shallowest first. What goes wrong doesn't stop the rest, since a
 // tree half way back is worse than one with a named hole. A path that changed since
-// the plan is a conflict the plan couldn't see, and is left alone.
-func (s *Store) apply(root *os.Root, p *revertPlan, force bool, out *Outcome) error {
+// the plan is a conflict the plan couldn't see, and is left alone. Every change goes
+// through tw, so a folder made a link since the plan is never written through, and
+// the check is asked again of where each change really lands.
+func (s *Store) apply(root *os.Root, tw *treeWriter, p *revertPlan, force bool, out *Outcome) error {
 	var failed []error
 	drop := func(w write, why string) {
 		out.Conflicts = append(out.Conflicts, Conflict{Path: w.path, Why: why})
 		out.Restored = slices.DeleteFunc(out.Restored, func(r string) bool { return r == w.path })
 		out.Removed = slices.DeleteFunc(out.Removed, func(r string) bool { return r == w.path })
+		out.Trashed = slices.DeleteFunc(out.Trashed, func(r string) bool { return r == w.path })
 	}
 	// settled says there's nothing to do at a path, or nothing that may be done. An
 	// empty directory can have gone already, with the last thing in it.
@@ -705,28 +716,31 @@ func (s *Store) apply(root *os.Root, p *revertPlan, force bool, out *Outcome) er
 		if settled(w) {
 			continue
 		}
-		if s.trashes(w) {
-			if err := s.toTrash(root, w.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := s.take(tw, w); err != nil {
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+			case errors.Is(err, errNotAFolder), errors.Is(err, errRefused):
 				drop(w, err.Error())
-				out.Trashed = slices.DeleteFunc(out.Trashed, func(r string) bool { return r == w.path })
+				continue
+			case s.trashes(w):
+				drop(w, err.Error())
+				continue
+			case w.was.isDir() && !w.want.exists():
+				continue // something the store doesn't hold is in it, and it stays
+			default:
+				failed = append(failed, fmt.Errorf("%s: %w", w.path, err))
 				continue
 			}
-		} else if err := root.Remove(w.path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			if w.was.isDir() && !w.want.exists() {
-				continue // something the store doesn't hold is in it, and it stays
-			}
-			failed = append(failed, fmt.Errorf("%s: %w", w.path, err))
-			continue
 		}
 		if !w.want.exists() {
-			s.tidy(root, path.Dir(w.path), p.target)
+			s.tidy(tw, path.Dir(w.path), p.target)
 		}
 	}
 	for _, w := range p.writes {
 		if !w.want.exists() {
 			continue
 		}
-		if err := s.restore(root, w); err != nil {
+		if err := s.restore(tw, w); err != nil {
 			failed = append(failed, fmt.Errorf("%s: %w", w.path, err))
 		}
 	}
@@ -735,7 +749,7 @@ func (s *Store) apply(root *os.Root, p *revertPlan, force bool, out *Outcome) er
 	// again now, and put back if a removal took it with it.
 	for _, w := range p.held {
 		if cur, err := s.current(root, w.path); err == nil && !cur.exists() {
-			if err := s.restore(root, w); err != nil {
+			if err := s.restore(tw, w); err != nil {
 				failed = append(failed, fmt.Errorf("%s: %w", w.path, err))
 			}
 		}
@@ -743,84 +757,90 @@ func (s *Store) apply(root *os.Root, p *revertPlan, force bool, out *Outcome) er
 	return errors.Join(failed...)
 }
 
+// errRefused is a change the check said no to when it came to be made.
+var errRefused = errors.New("can't be changed")
+
+// take takes away what is at a path: to the Trash, for a file or a link, when the
+// store has one, and otherwise for good.
+func (s *Store) take(tw *treeWriter, w write) error {
+	dir, name, err := tw.parent(w.path, false)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err := dir.allowed(tw, name); err != nil {
+		return fmt.Errorf("%s %w: %w", w.path, errRefused, err)
+	}
+	if !s.trashes(w) {
+		return dir.remove(name)
+	}
+	f, err := dir.file()
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = s.opts.Trash.Move(f, name, filepath.Join(s.root, filepath.FromSlash(w.path)))
+	return err
+}
+
 // trashes says a write takes away a file or a link, which goes to the Trash.
 func (s *Store) trashes(w write) bool {
 	return s.opts.Trash != nil && w.was.exists() && !w.was.isDir()
 }
 
-// toTrash moves a file or a link in the working tree to the Trash. The folder it is
-// in is opened through the root, as Remove would go, so nothing outside is reached.
-func (s *Store) toTrash(root *os.Root, rel string) error {
-	dir, err := root.Open(path.Dir(rel))
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	_, err = s.opts.Trash.Move(dir, path.Base(rel), filepath.Join(s.root, filepath.FromSlash(rel)))
-	return err
-}
-
-// tidy removes the directories a path left empty, up to one the target has. Remove
-// doesn't take a directory with anything in it, so nothing else can go with them.
-func (s *Store) tidy(root *os.Root, dir string, target map[string]entry) {
+// tidy removes the directories a path left empty, up to one the target has. A
+// folder with anything in it doesn't go, so nothing else can go with them.
+func (s *Store) tidy(tw *treeWriter, dir string, target map[string]entry) {
 	for dir != "." && !target[dir].exists() {
-		if root.Remove(dir) != nil {
+		parent, name, err := tw.parent(dir, false)
+		if err != nil {
+			return
+		}
+		err = parent.allowed(tw, name)
+		if err == nil {
+			err = unix.Unlinkat(parent.fd, name, unix.AT_REMOVEDIR)
+		}
+		parent.Close()
+		if err != nil {
 			return
 		}
 		dir = path.Dir(dir)
 	}
 }
 
-// makeParents makes the directories a path needs. A link in their place stops it.
-func makeParents(root *os.Root, rel string) error {
-	walked := ""
-	for name := range strings.SplitSeq(path.Dir(rel), "/") {
-		if name == "." {
-			return nil
-		}
-		walked = path.Join(walked, name)
-		info, err := root.Lstat(walked)
-		switch {
-		case errors.Is(err, os.ErrNotExist):
-			if err := root.Mkdir(walked, 0o777); err != nil && !errors.Is(err, os.ErrExist) {
-				return err
-			}
-		case err != nil:
-			return err
-		case !info.IsDir():
-			return fmt.Errorf("%s isn't a folder", walked)
-		}
-	}
-	return nil
-}
-
 // restore puts one path back. A file arrives whole, under a name of its own first,
-// so that nothing sees half of it and a failure leaves what was there.
-func (s *Store) restore(root *os.Root, w write) error {
-	if err := makeParents(root, w.path); err != nil {
-		return err
-	}
-	if w.want.isDir() {
-		if err := root.Mkdir(w.path, 0o777); err != nil && !errors.Is(err, os.ErrExist) {
+// so that nothing sees half of it and a failure leaves what was there. The folders
+// it needs are made, and a link in place of one stops it.
+func (s *Store) restore(tw *treeWriter, w write) error {
+	var data []byte
+	if !w.want.isDir() {
+		var err error
+		if data, err = s.get(w.want.oid, typeBlob); err != nil {
 			return err
 		}
-		return nil
 	}
-	data, err := s.get(w.want.oid, typeBlob)
+	dir, name, err := tw.parent(w.path, true)
 	if err != nil {
 		return err
+	}
+	defer dir.Close()
+	if err := dir.allowed(tw, name); err != nil {
+		return fmt.Errorf("%w: %w", errRefused, err)
+	}
+	if w.want.isDir() {
+		return dir.mkdir(name)
 	}
 	var unique [8]byte
 	if _, err := rand.Read(unique[:]); err != nil {
 		return err
 	}
-	tmp := path.Join(path.Dir(w.path), ".omni-revert-"+hex.EncodeToString(unique[:]))
+	tmp := ".omni-revert-" + hex.EncodeToString(unique[:])
 	if w.want.isLink() {
-		if err := root.Symlink(string(data), tmp); err != nil {
+		if err := dir.symlink(string(data), tmp); err != nil {
 			return err
 		}
 	} else {
-		f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		f, err := dir.create(tmp, 0o600)
 		if err != nil {
 			return err
 		}
@@ -832,12 +852,12 @@ func (s *Store) restore(root *os.Root, w write) error {
 			err = cerr
 		}
 		if err != nil {
-			root.Remove(tmp)
+			unix.Unlinkat(dir.fd, tmp, 0)
 			return err
 		}
 	}
-	if err := root.Rename(tmp, w.path); err != nil {
-		root.Remove(tmp)
+	if err := dir.rename(tmp, name); err != nil {
+		unix.Unlinkat(dir.fd, tmp, 0)
 		return err
 	}
 	return nil

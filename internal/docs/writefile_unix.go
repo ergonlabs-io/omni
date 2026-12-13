@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/ergonlabs-io/omni/internal/fdpath"
 )
 
 // folder is a directory the daemon writes in for a session, opened once. Its path
@@ -32,7 +34,7 @@ func openFolder(path string) (*folder, error) {
 	if err != nil {
 		return nil, err
 	}
-	at, err := fdPath(fd)
+	at, err := fdpath.Of(fd)
 	if err != nil {
 		unix.Close(fd)
 		return nil, err
@@ -229,7 +231,7 @@ func makeFolder(path string, check func(string) error) error {
 		if err != nil {
 			return &os.PathError{Op: "open", Path: filepath.Join(d.path, name), Err: err}
 		}
-		at, err := fdPath(next)
+		at, err := fdpath.Of(next)
 		if err != nil {
 			unix.Close(next)
 			return err

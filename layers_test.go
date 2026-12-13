@@ -57,6 +57,7 @@ var layers = map[string]layer{
 	"internal/sessionlog":   layerCore,
 	"internal/suggest":      layerCore,
 	"internal/trash":        layerCore, // moves a deleted file to the Trash; imports nothing of omni's
+	"internal/fdpath":       layerCore, // where an open file is, as the system says; imports nothing of omni's
 
 	"internal/identity":  layerProtocol,
 	"internal/peer":      layerProtocol,

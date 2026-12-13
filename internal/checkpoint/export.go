@@ -58,13 +58,18 @@ func (s *Store) Export(ctx context.Context, t Target, turns []event.TurnID, dest
 		return Export{}, fmt.Errorf("checkpoint: %w", err)
 	}
 	defer root.Close()
+	tw, err := openTree(root, dest, nil)
+	if err != nil {
+		return Export{}, err
+	}
+	defer tw.Close()
 	// Parents sort before what they hold, so a directory is there before its files.
 	out := Export{State: target.ID}
 	for _, path := range sortedKeys(keySet(tree)) {
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
-		if err := s.restore(root, write{path: path, want: tree[path]}); err != nil {
+		if err := s.restore(tw, write{path: path, want: tree[path]}); err != nil {
 			return out, fmt.Errorf("checkpoint: writing %s: %w", path, err)
 		}
 		out.Files++
