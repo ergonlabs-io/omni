@@ -136,10 +136,12 @@ func TestAForkHopperCarryingTheMarkEnds(t *testing.T) {
 // A scan that says it is whole and found nothing carrying the mark is almost always
 // right, however fast what carries it hops, and never markQuiet times in a row,
 // which is what endMarked waits for. This one only looks: nothing is signalled, so
-// the hopper runs throughout.
+// the hopper runs throughout. Most scans aren't whole while it hops, as a scan doubts
+// each new hopper that is gone or unsure and whose parent is ending; one in forty is
+// enough to count the misses by.
 func TestWholeScansMissNoHopperMarkQuietTimesInARow(t *testing.T) {
 	const mark = "io.ergonlabs.omni.command.test-hopper-scan"
-	const scans = 500
+	const scans = 1000
 	pgid := startHopper(t, mark)
 	eventually(t, "the hopper to carry the mark", func() bool { return len(markedBy(mark)) > 0 })
 	var missed, inARow, most, whole int
@@ -160,7 +162,7 @@ func TestWholeScansMissNoHopperMarkQuietTimesInARow(t *testing.T) {
 		t.Fatal("the hopper stopped, so this proves nothing")
 	}
 	t.Logf("%d of %d scans whole, %d of them missing the hopper, at most %d in a row", whole, scans, missed, most)
-	if most >= markQuiet || missed > scans/100 || whole < scans/10 {
+	if most >= markQuiet || missed > scans/200 || whole < scans/40 {
 		t.Errorf("%d of %d scans whole, %d of them missing the hopper, %d in a row", whole, scans, missed, most)
 	}
 }

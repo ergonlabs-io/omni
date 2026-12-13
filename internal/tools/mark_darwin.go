@@ -65,6 +65,14 @@ func sandboxCheck(pid int, op string, filter uintptr, name string) int {
 	return int(int32(r))
 }
 
+// readProcs, readProc and checkSandbox are the process table, one process's line of
+// it, and sandboxCheck. Tests put a made-up system in their place.
+var (
+	readProcs    = func() ([]unix.KinfoProc, error) { return unix.SysctlKinfoProcSlice("kern.proc.all") }
+	readProc     = func(pid int) (*unix.KinfoProc, error) { return unix.SysctlKinfoProc("kern.proc.pid", pid) }
+	checkSandbox = sandboxCheck
+)
+
 // carries says whether pid is in a sandbox that allows mark, which only the
 // command given that mark is. A process with no sandbox allows any name, and so do
 // the sandboxes of some of the system's own agents, so it also has to refuse
@@ -74,23 +82,38 @@ func sandboxCheck(pid int, op string, filter uintptr, name string) int {
 // unsure says the answer could be wrong: a process that is exiting, or was forked a
 // moment ago, answers as one in a sandbox that refuses every name, as any sandbox
 // but the command's does. One with no sandbox, or one that allows any name, can't be
-// the command's whatever happens to it. One that has gone can't answer, and needs
-// none: what it started before it went is in the next reading of the table, where
-// scanMarked asks about everything new.
+// the command's whatever happens to it. One that has gone can't answer: that is
+// gone, which scanMarked doubts unless its parent vouches for it.
 func carries(pid int, mark, control string) (yes, unsure bool) {
+	yes, unsure, _ = answer(pid, mark, control)
+	return yes, unsure
+}
+
+// answer is carries, and says as well whether pid had gone by the time it was asked.
+func answer(pid int, mark, control string) (yes, unsure, gone bool) {
 	lookup := func(name string) int {
-		return sandboxCheck(pid, "mach-lookup", sandboxFilterGlobalName|sandboxCheckNoReport, name)
+		return checkSandbox(pid, "mach-lookup", sandboxFilterGlobalName|sandboxCheckNoReport, name)
 	}
-	if sandboxCheck(pid, "", sandboxFilterNone, "") != 1 {
-		return false, false
+	switch checkSandbox(pid, "", sandboxFilterNone, "") {
+	case 1:
+	case -1:
+		return false, false, true
+	default:
+		return false, false, false
 	}
 	switch lookup(mark) {
 	case 1:
-		return false, true
+		return false, true, false
 	case -1:
-		return false, false
+		return false, false, true
 	}
-	return lookup(control) == 1, false
+	switch lookup(control) {
+	case 1:
+		return true, false, false
+	case -1:
+		return false, false, true
+	}
+	return false, false, false
 }
 
 // controlFor is a name with mark's prefix, up to its last dot, and a random rest
@@ -142,10 +165,12 @@ func candidates(procs []unix.KinfoProc, uid uint32, self int) []int {
 //
 // The answer is whole once a round has nothing new left unsure: what that was may
 // start something no reading has shown yet. That takes markRounds at most, and past
-// that it isn't whole. None of that is asked of a process whose parent is still
-// there and surely not the command's, as most of those that come and go beside a
-// command are: it can't be the command's either. Nor of one gone by the time it is
-// asked, or asked again: what it started is new in the next reading.
+// that it isn't whole. A process gone by the time it is asked counts as unsure too:
+// what it started is new in the next reading, so a round can't end on it. None of that
+// is asked of a process whose parent is surely not the command's, as most of those
+// that come and go beside a command are: it can't be the command's either. A parent
+// that is ending can't say so: the sandbox of one that is exiting may no longer say
+// it has one (see ending).
 //
 // One whole answer can still miss a process that forks and exits as fast as it can,
 // about one time in a thousand: it was unsure in the first reading and its child is
@@ -156,32 +181,51 @@ func scanMarked(mark string, found func(pid int, control string)) (seen int, who
 	}
 	control := controlFor(mark)
 	uid, self := uint32(os.Getuid()), os.Getpid()
-	procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
+	procs, err := readProcs()
 	if err != nil {
 		return 0, false
 	}
-	known, parents := startTimes(procs), parentsOf(procs)
+	// parents, born and dying are what the readings said: each process's parent, when
+	// each started, and which were ending in any of them.
+	parents, born, dying := map[int]int{}, map[int]unix.Timeval{}, map[int]bool{}
+	read := func(procs []unix.KinfoProc) {
+		maps.Copy(parents, parentsOf(procs))
+		for _, p := range procs {
+			pid := int(p.Proc.P_pid)
+			born[pid] = p.Proc.P_starttime
+			if ending(p) {
+				dying[pid] = true
+			}
+		}
+	}
+	read(procs)
+	known := startTimes(procs)
 	// vouched says pid's parent is sure not to be the command's, so neither is pid,
 	// whatever pid answers: a sandbox is its parent's from the fork on. One whose
-	// parent has ended is launchd's, which vouches for nothing.
+	// parent has ended is launchd's, which vouches for nothing; and one that is ending
+	// can't vouch, in a reading or once it has answered. Exiting can't be undone, so a
+	// parent not ending after its answer wasn't ending while it gave it; and one that
+	// started at another time is another process with the same number.
 	vouched := func(pid int) bool {
 		parent, ok := parents[pid]
-		if !ok || parent <= 1 {
+		if !ok || parent <= 1 || dying[parent] {
 			return false
 		}
-		yes, unsure := carries(parent, mark, control)
-		return !yes && !unsure && sandboxCheck(parent, "", sandboxFilterNone, "") != -1
+		if yes, unsure, gone := answer(parent, mark, control); yes || unsure || gone {
+			return false
+		}
+		p, err := readProc(parent)
+		return err == nil && int(p.Proc.P_pid) == parent && !ending(*p) && p.Proc.P_starttime == born[parent]
 	}
-	// ask returns those whose answer was unsure.
+	// ask returns those whose answer was unsure, or who had gone.
 	ask := func(pids []int) (doubt []int) {
 		for _, pid := range pids {
-			yes, unsure := carries(pid, mark, control)
+			yes, unsure, gone := answer(pid, mark, control)
 			switch {
 			case yes:
 				seen++
 				found(pid, control)
-			case vouched(pid):
-			case unsure:
+			case (unsure || gone) && !vouched(pid):
 				doubt = append(doubt, pid)
 			}
 		}
@@ -189,12 +233,12 @@ func scanMarked(mark string, found func(pid int, control string)) (seen int, who
 	}
 	unsure := ask(candidates(procs, uid, self))
 	for round := 1; ; round++ {
-		after, err := unix.SysctlKinfoProcSlice("kern.proc.all")
+		after, err := readProcs()
 		if err != nil {
 			return seen, false
 		}
 		now := startTimes(after)
-		maps.Copy(parents, parentsOf(after))
+		read(after)
 		ask(slices.DeleteFunc(unsure, func(pid int) bool {
 			t, ok := now[pid]
 			return !ok || t != known[pid]
@@ -227,8 +271,6 @@ func ending(p unix.KinfoProc) bool {
 	return p.Proc.P_stat == szomb || p.Proc.P_flag&pWexit != 0
 }
 
-// startTimes says when each live process in procs started, which tells a process from
-// another given its number later.
 // parentsOf says what each process's parent was when the table was read.
 func parentsOf(procs []unix.KinfoProc) map[int]int {
 	parents := make(map[int]int, len(procs))
@@ -238,6 +280,8 @@ func parentsOf(procs []unix.KinfoProc) map[int]int {
 	return parents
 }
 
+// startTimes says when each live process in procs started, which tells a process from
+// another given its number later.
 func startTimes(procs []unix.KinfoProc) map[int]unix.Timeval {
 	times := make(map[int]unix.Timeval, len(procs))
 	for _, p := range procs {

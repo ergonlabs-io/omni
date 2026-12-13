@@ -33,8 +33,8 @@ export GOPROXY=off
 TEST_TIMEOUT=${TEST_TIMEOUT:-30m}
 
 # RACE_PKGS run under the race detector, twice, in place of a plain run: no test in
-# them builds differently under race (only internal/docs has race build tags, and
-# it isn't here), so a race run runs every test a plain run would. Everything
+# them builds differently under race (only internal/docs and internal/tools have race
+# build tags, and neither is here), so a race run runs every test a plain run would. Everything
 # else runs once without race.
 RACE_PKGS=${RACE_PKGS:-./internal/config/... ./internal/daemon/... ./internal/event/... ./internal/project/... ./internal/acp/... ./internal/projectlink/... ./internal/peerproto/... ./internal/policy/... ./internal/skillgen/... ./internal/skillrec/... ./internal/skillrun/... ./internal/skillstore/... ./internal/mocksites/... ./internal/benchharness/... ./internal/loop/... ./internal/profile/... ./internal/proxy/... ./internal/provider/... ./internal/relay/... ./internal/tools/sandbox/... ./cmd/omni/... ./cmd/omni-bench/... ./internal/testenv/... ./internal/practicesite/... ./internal/ledger/...}
 

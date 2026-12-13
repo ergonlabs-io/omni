@@ -657,7 +657,9 @@ ends with it. On macOS each command's sandbox carries a label of its own that th
 it starts can't remove, and macOS won't run a setuid program inside a sandbox, so none of
 them can get out of reach that way. A command left running in the background lasts until
 it ends, it's stopped, or its session stops. If something can't be stopped, the call's
-result says so, and so does a warning to you. This holds only for commands omni's own
+result says so, and so does a warning to you. On macOS, if for two seconds omni can't get a
+clear reading of which processes carry the label, and has found none that do, it takes them as
+gone and warns no one. This holds only for commands omni's own
 sandbox runs, not with `[sandbox] external`. On macOS it has been tested on Apple
 silicon only, not on Intel Macs.
 
