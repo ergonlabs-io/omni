@@ -38,7 +38,9 @@ starts and how:
 - `claude --resume <id>` and `codex resume <id>` (or `codex exec resume <id>`): the new
   session is tainted if any earlier session that held the conversation was.
 - `claude --resume <id> --fork-session` and `codex fork <id>`: the same. The copy
-  starts with what the conversation it came from had.
+  starts with what the conversation it came from had. omni takes the copy as new
+  only if the agent's first word after starting is the copy's own start; otherwise
+  it counts as resumed.
 - `claude --continue`, `claude --resume` with no ID or with words to search by,
   `claude --from-pr`, `claude --teleport`, and `codex resume --last` or with no ID:
   omni can't tell which conversation the agent will load, so the session starts
@@ -50,9 +52,11 @@ starts and how:
   conversation it picks up, or taints the session if omni hasn't seen that one, and so
   does `/fork`, as omni can't tell which conversation it copied. A helper agent Codex
   starts works in a conversation of its own, which counts as new.
-- A conversation the agent works in that no start announced counts as resumed. So does
-  every conversation when the agent doesn't run omni's start hook: an agent too old to
-  have one, or a Codex that won't trust it, which omni warns about as it starts.
+- A conversation the agent works in that no start announced counts as resumed, and a
+  tool call that doesn't say which conversation it comes from taints the session.
+  Every conversation counts as resumed when the agent doesn't run omni's start hook:
+  an agent too old to have one, or a Codex that won't trust it, which omni warns about
+  as it starts.
 - A conversation another session holds at the same time: if that session takes in
   untrusted content, this one is tainted at its next tool call.
 

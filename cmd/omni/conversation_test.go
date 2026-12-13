@@ -456,3 +456,109 @@ func TestASessionTaintedBeforeItsConversationsHoldsThemTainted(t *testing.T) {
 		t.Fatal("a conversation held by a tainted session reads as clean")
 	}
 }
+
+// A forking launch's credit is for its own start only: the first event of any kind
+// spends it, and a resume of another conversation never gets it. So a fork start that
+// never reached the gate can't pass the credit to a /resume, or to a later start.
+func TestAForkLaunchsCreditIsForItsOwnStartOnly(t *testing.T) {
+	for _, args := range [][]string{{"claude", "--resume", "clean", "--fork-session"}, {"codex", "fork", "clean"}} {
+		home := conversationsWith(t, args[0])
+		for _, run := range []struct {
+			what    string
+			first   [2]string // source and conversation; no source is a tool call
+			then    [2]string
+			tainted bool
+		}{
+			{"the fork's start", [2]string{"fork", "f"}, [2]string{}, false},
+			{"the fork told as a startup", [2]string{"startup", "f"}, [2]string{}, false},
+			{"the fork told as a resume of its source", [2]string{"resume", "clean"}, [2]string{}, false},
+			{"a resume of one omni hasn't seen", [2]string{"resume", "never"}, [2]string{}, true},
+			{"a compact of one not held", [2]string{"compact", "never"}, [2]string{}, true},
+			{"a second fork", [2]string{"fork", "f"}, [2]string{"fork", "g"}, true},
+			{"a call before any start, then the fork", [2]string{"", "clean"}, [2]string{"fork", "g"}, true},
+		} {
+			host, c := launchWith(t, home, args[0], args[1:]...)
+			for _, ev := range [][2]string{run.first, run.then} {
+				if ev[1] != "" && ev[1] != "clean" {
+					// Each run's own, as a tainted run's conversations are tainted.
+					ev[1] += "-" + run.what
+				}
+				switch {
+				case ev[1] == "":
+				case ev[0] == "":
+					if err := c.seen(context.Background(), ev[1]); err != nil {
+						t.Fatal(err)
+					}
+				default:
+					c.started(context.Background(), gate.Start{Conversation: ev[1], Source: ev[0]})
+				}
+			}
+			if host.Tainted() != run.tainted {
+				t.Errorf("%q, %s: tainted %t", args, run.what, host.Tainted())
+			}
+		}
+	}
+}
+
+// A call that names no conversation is one omni can't tell, so it taints and says so.
+func TestACallWithNoConversationTaints(t *testing.T) {
+	home := conversationHome(t)
+	host, c := launchWith(t, home, "claude")
+	begin(t, c, "startup", "a")
+	if err := c.seen(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	said := conversationNotices(t, host)
+	if !host.Tainted() || len(said) != 1 || !strings.Contains(said[0].Text, "without saying which conversation") {
+		t.Fatalf("tainted %t, %+v", host.Tainted(), said)
+	}
+	if past, _ := c.store.Look("claude", "a", "someone else"); !past.Tainted {
+		t.Fatal("the taint wasn't noted against the conversation held")
+	}
+}
+
+// Claude Code's children share their parent's conversation, so a SubagentStart from
+// Claude Code makes nothing new.
+func TestOnlyCodexChildrenHaveConversationsOfTheirOwn(t *testing.T) {
+	home := conversationHome(t)
+	for agent, tainted := range map[string]bool{"claude": true, "codex": false} {
+		host, c := launchWith(t, home, agent)
+		c.started(context.Background(), gate.Start{Conversation: "child-of-" + agent, Subagent: true})
+		if host.Tainted() != tainted {
+			t.Errorf("%s: a child's start tainted %t", agent, host.Tainted())
+		}
+	}
+}
+
+// A call that taints waits for the conversations to say so, and a taint the store
+// couldn't take while the agent ran gets one last try as the launch ends.
+func TestATaintIsNotedBeforeTheCallAndAtExit(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes anywhere")
+	}
+	home := conversationHome(t)
+	host, c := launchWith(t, home, "claude")
+	begin(t, c, "startup", "c1")
+	dir := filepath.Join(home, "run", "conversations", "claude")
+	entries, _ := os.ReadDir(dir)
+	shut := func(dirMode, fileMode os.FileMode) {
+		os.Chmod(dir, dirMode)
+		for _, e := range entries {
+			os.Chmod(filepath.Join(dir, e.Name()), fileMode)
+		}
+	}
+	shut(0o500, 0o400)
+	t.Cleanup(func() { shut(0o700, 0o600) })
+	taintIt(t, host)
+	if err := c.noteTaint(context.Background()); err == nil {
+		t.Fatal("the tainting call went on with the taint not noted")
+	}
+	shut(0o700, 0o600)
+	c.atExit()
+	if past, _ := c.store.Look("claude", "c1", "someone else"); !past.Tainted {
+		t.Fatal("the last try at exit didn't note the taint")
+	}
+	if err := c.noteTaint(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}

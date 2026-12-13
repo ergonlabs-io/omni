@@ -364,7 +364,7 @@ func (b *bridgeLaunch) guard(ctx context.Context, host *api.Host, binPath string
 		cfg.Browser = browserServer(b.ticket)
 	}
 	if convs != nil {
-		cfg.Conversation, cfg.Started = convs.seen, convs.started
+		cfg.Conversation, cfg.Started, cfg.Marked = convs.seen, convs.started, convs.noteTaint
 	}
 	srv, err := gate.Listen(cfg)
 	if err != nil {

@@ -173,8 +173,10 @@ type conversations struct {
 	marked map[string]bool
 	// children counts the children's conversations taken as new.
 	children int
-	// forked says the conversation a forking launch made has been heard of.
-	forked bool
+	// forkOpen says the next event may be a forking launch's own start, which is
+	// new. Any event closes it, so a start that never reached the gate can't pass
+	// its credit to a later one.
+	forkOpen bool
 	// tainted is set before a taint reaches the log, and read after a conversation is
 	// held, so a conversation and a taint at once can't miss each other.
 	tainted atomic.Bool
@@ -195,6 +197,7 @@ func planConversations(home, agent string, args []string, host *api.Host) *conve
 		resume:  resumeOf(agent, args),
 		marked:  map[string]bool{},
 	}
+	c.forkOpen = c.resume.fork
 	host.BeforeTaint(c.taint)
 	return c
 }
@@ -235,11 +238,12 @@ func (c *conversations) atLaunch(ctx context.Context) error {
 }
 
 // started is told a conversation the agent says is starting. startup and clear start
-// a new one, as does a child's start, up to maxChildren, and the first start of a
-// launch that forks, whose source's taint atLaunch carried in. compact goes on with
-// one already held. Anything else, resume and an in-run fork included, picks up an
-// earlier conversation. A start that can't be taken in leaves the conversation
-// unheld, so the next call from it tries again, and is refused if it can't.
+// a new one, as does a Codex child's start, up to maxChildren, and the first event
+// of a launch that forks, if it is that fork's start, whose source's taint atLaunch
+// carried in. compact goes on with one already held. Anything else, resume and an
+// in-run fork included, picks up an earlier conversation. If the store can't take it
+// in, the conversation is still held, and the next call from it is looked at again,
+// and refused if the session's taint can't be noted against it.
 func (c *conversations) started(ctx context.Context, s gate.Start) {
 	if c == nil || s.Conversation == "" {
 		return
@@ -250,14 +254,18 @@ func (c *conversations) started(ctx context.Context, s gate.Start) {
 		return
 	}
 	isNew := false
+	forkOpen := c.forkOpen
+	c.forkOpen = false
 	switch {
 	case s.Subagent:
-		if c.children < maxChildren {
+		// Only Codex says a child has a conversation of its own. Claude Code's
+		// children share their parent's.
+		if c.agent == "codex" && c.children < maxChildren {
 			c.children++
 			isNew = true
 		}
-	case c.resume.fork && !c.forked && (s.Source == "fork" || s.Source == "resume" || s.Source == "startup"):
-		c.forked, isNew = true, true
+	case forkOpen && (s.Source == "fork" || s.Source == "startup" || s.Source == "resume" && s.Conversation == c.resume.id):
+		isNew = true
 	case s.Source == "startup" || s.Source == "clear":
 		isNew = true
 	}
@@ -271,13 +279,19 @@ func (c *conversations) started(ctx context.Context, s gate.Start) {
 // comes in. While the session is tainted, every conversation it holds has to say so
 // before a call goes on.
 func (c *conversations) seen(ctx context.Context, id string) error {
-	if c == nil || id == "" {
+	if c == nil {
 		return nil
 	}
 	c.mu.Lock()
 	known := slices.Contains(c.held, id)
+	c.forkOpen = false
 	c.mu.Unlock()
-	if !known {
+	if id == "" {
+		if err := c.mark(ctx, false, "conversation_unnamed", taintResumeUnknown,
+			fmt.Sprintf("%s made a tool call without saying which conversation it came from, so omni can't tell what an earlier run took into it. So this session is tainted: risky actions need a person's yes", c.agent)); err != nil {
+			return err
+		}
+	} else if !known {
 		if err := c.admit(ctx, id, false); err != nil {
 			return err
 		}
@@ -319,7 +333,8 @@ func (c *conversations) carry(ctx context.Context, id string, isNew bool) error 
 	return nil
 }
 
-// hold ties the session to conversation id, and if it is tainted already, says so.
+// hold adds conversation id to those the session holds, then ties the session to
+// it in the store. If the session is tainted already, the store says so too.
 func (c *conversations) hold(id string) error {
 	c.mu.Lock()
 	if slices.Contains(c.held, id) {
@@ -345,6 +360,26 @@ func (c *conversations) taint() {
 	c.tainted.Store(true)
 	if err := c.markHeld(); err != nil {
 		errorf("warning: omni couldn't note this session's taint against its conversation, and refuses the agent's tools until it can: %v", err)
+	}
+}
+
+// noteTaint is the gate's word that a call has just tainted the session: the call
+// goes on only once every conversation the session holds says so.
+func (c *conversations) noteTaint(context.Context) error {
+	if c == nil {
+		return nil
+	}
+	return c.markHeld()
+}
+
+// atExit makes one last try at noting the session's taint against its
+// conversations, for a taint the store couldn't take while the agent ran.
+func (c *conversations) atExit() {
+	if c == nil || !c.tainted.Load() && !c.host.Tainted() {
+		return
+	}
+	if err := c.markHeld(); err != nil {
+		errorf("warning: omni couldn't note this session's taint against its conversation, so a later resume of it may not carry the taint: %v", err)
 	}
 }
 

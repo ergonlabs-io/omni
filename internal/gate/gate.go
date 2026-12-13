@@ -78,7 +78,13 @@ type Config struct {
 	Folders []string
 	// Conversation is told the agent's conversation each call comes from, before the
 	// call is decided, so a conversation an earlier session took untrusted content
-	// into taints this one first. An error refuses the call. Nil for nobody.
+	// into taints this one first. A call that names none is told with "", which
+	// Conversation takes as one it can't tell. An error refuses the call. Nil for
+	// nobody.
+	// Marked is told after a call has marked the session, before the call is
+	// allowed, so whatever else has to say the session is tainted does. An error
+	// refuses the call. Nil for nobody.
+	Marked       func(ctx context.Context) error
 	Conversation func(ctx context.Context, id string) error
 	// Started is told each SessionStart and SubagentStart the agent's hooks report:
 	// a conversation starting, and how. Nil for nobody.
@@ -109,6 +115,11 @@ type Start struct {
 	// SubagentStart).
 	Subagent bool
 }
+
+// startDeadline bounds the hook command for a start event, whatever deadline it is
+// given for a tool call. The agents give a start hook 30 seconds (profile's
+// startHookTimeout). A variable for tests.
+var startDeadline = 20 * time.Second
 
 // Start events are the hook events that announce a conversation. They are told to
 // Config.Started and answered with no objection: they ask nothing.
@@ -144,7 +155,7 @@ func (c *Config) Decide(ctx context.Context, call Call) Answer {
 		return deny("omni's gate only answers PreToolUse")
 	}
 	t := classify(c.Agent, call.Tool, c.Own, c.Browser)
-	if c.Conversation != nil && call.Conversation != "" {
+	if c.Conversation != nil {
 		if err := c.Conversation(ctx, call.Conversation); err != nil {
 			return deny("omni couldn't check what earlier sessions took into this conversation")
 		}
@@ -208,6 +219,11 @@ func (c *Config) Decide(ctx context.Context, call Call) Answer {
 		// nothing in.
 		if err := c.Session.Mark(ctx, reason, t.source); err != nil {
 			return deny("this call would bring in untrusted content, and omni couldn't mark the session")
+		}
+		if c.Marked != nil {
+			if err := c.Marked(ctx); err != nil {
+				return deny("this call would bring in untrusted content, and omni couldn't note it against the agent's conversation")
+			}
 		}
 	}
 	return Answer{Allow: true}

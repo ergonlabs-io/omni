@@ -230,6 +230,7 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	// Before the agent starts: a conversation it resumes may hold what an earlier
 	// session took in.
 	convs := planConversations(home, p.Name, inv.AgentArgs, taint.host.Load())
+	defer convs.atExit()
 	if err := convs.atLaunch(context.Background()); err != nil {
 		errorf("omni couldn't taint this session with what the conversation it resumes carries: %v", err)
 		return exitUnavailable

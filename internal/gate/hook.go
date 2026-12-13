@@ -33,6 +33,10 @@ func Hook(ctx context.Context, url string, stdin io.Reader, deadline time.Durati
 		Event string `json:"hook_event_name"`
 	}
 	if json.Unmarshal(call, &head) == nil && startEvent(head.Event) {
+		// Well inside the start hook's own timeout, which is far shorter than a
+		// tool call's: a start that outlives it is one the agent stopped waiting for.
+		ctx, cancel := context.WithTimeout(ctx, min(deadline, startDeadline))
+		defer cancel()
 		_ = postStart(ctx, url, call)
 		return nil
 	}

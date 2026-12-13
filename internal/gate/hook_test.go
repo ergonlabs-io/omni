@@ -147,3 +147,32 @@ func TestHookPassesAStartOnAndPrintsNothing(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// A start whose gate doesn't answer gives up by the start's own deadline, well short
+// of a tool call's, so the agent isn't kept waiting past its start hook's timeout.
+func TestAStartGivesUpByTheDeadline(t *testing.T) {
+	was := startDeadline
+	startDeadline = 100 * time.Millisecond
+	defer func() { startDeadline = was }()
+	release := make(chan struct{})
+	gate := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer gate.Close()
+	defer close(release)
+	done := make(chan []byte)
+	go func() {
+		done <- Hook(context.Background(), gate.URL, strings.NewReader(`{"session_id":"a","hook_event_name":"SessionStart","source":"startup"}`), CommandDeadline)
+	}()
+	select {
+	case out := <-done:
+		if len(out) != 0 {
+			t.Fatalf("%s", out)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a start waited past its deadline")
+	}
+}

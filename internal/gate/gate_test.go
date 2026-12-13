@@ -497,10 +497,38 @@ func TestTheConversationIsToldBeforeTheCallIsDecided(t *testing.T) {
 	if a := g.Decide(context.Background(), c); a.Allow || !strings.Contains(a.Reason, "couldn't check") {
 		t.Fatalf("%+v", a)
 	}
+	// A call that names no conversation is told too, as one omni can't tell.
 	c.Conversation = ""
 	g.Decide(context.Background(), c)
-	if strings.Join(told, ",") != "clean,tainted,unreadable" {
+	if strings.Join(told, ",") != "clean,tainted,unreadable," {
 		t.Fatalf("told %q", told)
+	}
+}
+
+// A call that taints the session goes on only once Marked has heard of it: one whose
+// taint can't be noted is refused, and one that doesn't taint isn't told.
+func TestACallThatTaintsWaitsForMarked(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		s := &fakeSession{}
+		g := gateFor(Claude, s, true)
+		var told int
+		g.Marked = func(context.Context) error {
+			told++
+			if len(s.marks) != 1 {
+				t.Errorf("told before the session was marked: %v", s.marks)
+			}
+			if fail {
+				return errors.New("no")
+			}
+			return nil
+		}
+		if a := g.Decide(context.Background(), call("Bash", `{"command":"ls"}`)); !a.Allow || told != 0 {
+			t.Fatalf("%+v %d", a, told)
+		}
+		a := g.Decide(context.Background(), call("WebFetch", `{"url":"https://example.com"}`))
+		if told != 1 || a.Allow == fail {
+			t.Fatalf("fail=%v: %+v %d", fail, a, told)
+		}
 	}
 }
 
