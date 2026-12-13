@@ -216,7 +216,7 @@ const (
 	tokenGuard  = "has its own check: a person's terminal token, or omni's own dialog"
 	drives      = "drives a session within what it may already do"
 	callerGuard = "places its caller in a session and gives it no more than that session's"
-	undecided   = "waits on the owner's decision whether it needs a person"
+	notYet      = "not decided in this change"
 )
 
 var readsOrTakesAway = map[string]string{
@@ -254,15 +254,13 @@ var readsOrTakesAway = map[string]string{
 	"session.revert": drives, "session.setModel": drives, "task.writeStdin": drives,
 	"artifact.begin": drives, "artifact.write": drives, "artifact.finish": drives, "artifact.discard": drives,
 
-	"session.create":        undecided + " (a path names the folders it gets)",
-	"session.grantFolder":   undecided + " (it has its own guard, with a token for widening)",
-	"session.grantNetwork":  undecided + " (it has its own guard)",
-	"session.grantGitWrite": undecided + " (it has its own guard)",
-	"session.submit":        undecided + " (a prompt into another session)",
-	"session.delete":        undecided + " (takes away a person's history)",
-	"project.remove":        undecided + " (takes away a person's project)",
-	"gateway.remove":        undecided + " (removing the gateway in use moves prompts to the next one)",
-	"document.password":     undecided + " (unlocks a file a session is reading)",
+	"session.create":        "needs a person when it has a path, which finds or makes a project; checked in the call",
+	"session.submit":        "a prompt is a session's input, which its own rules and questions then judge",
+	"gateway.remove":        "only takes away; removing the gateway in use leaves the next one the person saved",
+	"session.grantNetwork":  notYet + " (it has its own guard)",
+	"session.grantGitWrite": notYet + " (it has its own guard)",
+	"session.delete":        notYet + " (takes away a person's history)",
+	"document.password":     notYet + " (unlocks a file a session is reading)",
 }
 
 func TestEveryMethodThatDoesMoreThanObserveIsDecided(t *testing.T) {
@@ -283,6 +281,7 @@ func TestEveryMethodThatDoesMoreThanObserveIsDecided(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"project.config.set", "project.config.unset", "project.config.replace", "project.create", "project.update",
+		"project.remove", "session.grantFolder",
 		"gateway.save", "gateway.select", "gateway.setKey", "gateway.setCerts", "key.add", "key.scope", "client.register", "daemon.setModel"} {
 		if m := methodTable[name]; !m.person {
 			t.Errorf("%s needs no person", name)
@@ -317,5 +316,40 @@ func TestASessionsProcessCantChangeSetup(t *testing.T) {
 				t.Errorf("%s: a person was refused: %v", name, err)
 			}
 		}
+	}
+}
+
+// Starting a session with a path finds or makes its project, and folders, as
+// project.create does, so it is a person's. Into a project that is there already, a
+// session's process may start one. Giving a session a folder, and removing a project,
+// are a person's too.
+func TestASessionsProcessCantMakeAProjectOrGiveAFolder(t *testing.T) {
+	pc := newPaneCase(t)
+	agent := pc.clientAs(pc.procs, agentsTool, "sh")
+	person := pc.clientAs(pc.procs, desktopApp, "desktop")
+	dir := filepath.Join(pc.home, "work", "elsewhere")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, agent, "session.create", CreateSessionParams{ClientMsgID: "a", Path: dir}, CodeNotPermitted)
+	made := rpc[SessionResult](t, person, "session.create", CreateSessionParams{ClientMsgID: "p", Path: dir}).Session
+	if got := rpc[SessionResult](t, agent, "session.create", CreateSessionParams{ClientMsgID: "a2", ProjectID: made.ProjectID}).Session; got.ProjectID != made.ProjectID {
+		t.Fatalf("%+v", got)
+	}
+
+	extra := filepath.Join(pc.home, "work", "extra")
+	if err := os.MkdirAll(extra, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	grant := GrantFolderParams{SessionID: made.ID, ClientMsgID: "g", Path: extra, Access: event.AccessRO}
+	refused(t, agent, "session.grantFolder", grant, CodeNotPermitted)
+	rpc[SeqResult](t, person, "session.grantFolder", grant)
+
+	gone := ProjectRef{ProjectID: made.ProjectID}
+	refused(t, agent, "project.remove", gone, CodeNotPermitted)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	if err := person.Call(ctx, "project.remove", gone, nil); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -231,7 +231,7 @@ var methodTable = func() map[string]method {
 		sharedToControl(def("session.compact", grantPrompt, (*call).sessionCompact)),
 		scopeChecked(sharedToControl(def("session.stop", grantPrompt, (*call).sessionStop)), (*conn).treeMay),
 		scopeChecked(shared(def("session.cancel", grantManage, (*call).sessionCancel)), (*conn).treeMay),
-		def("session.grantFolder", grantManage, (*call).sessionGrantFolder),
+		needsPerson(personsProject, def("session.grantFolder", grantManage, (*call).sessionGrantFolder)),
 		def("session.grantNetwork", grantManage, (*call).sessionGrantNetwork),
 		def("session.grantGitWrite", grantManage, (*call).sessionGrantGitWrite),
 		shared(def("session.killWriter", grantManage, (*call).sessionKillWriter)),
@@ -257,7 +257,7 @@ var methodTable = func() map[string]method {
 		def("project.resolve", grantObserve, (*call).projectResolve),
 		needsPerson(personsProject, def("project.create", grantManage, (*call).projectCreate)),
 		needsPerson(personsProject, def("project.update", grantManage, (*call).projectUpdate)),
-		def("project.remove", grantManage, (*call).projectRemove),
+		needsPerson(personsProject, def("project.remove", grantManage, (*call).projectRemove)),
 		def("project.clearBrowser", grantManage, (*call).projectClearBrowser),
 		// Settings can loosen what every session in a project may do, so changing them
 		// takes the grant that changes the daemon's own.
@@ -875,6 +875,13 @@ func (c *call) sessionCreate(p CreateSessionParams) (SessionResult, error) {
 	}
 	if p.Path != "" && !filepath.IsAbs(p.Path) {
 		return SessionResult{}, invalidParams("path %q is not absolute", p.Path)
+	}
+	// A path finds or makes the project a session starts in, and its folders, as
+	// project.create does. Starting one in a project that is there already doesn't.
+	if p.Path != "" {
+		if err := c.c.personFor(c.ctx, "session.create with a path", personsProject); err != nil {
+			return SessionResult{}, err
+		}
 	}
 	if p.Input != nil {
 		if err := checkInput(*p.Input); err != nil {

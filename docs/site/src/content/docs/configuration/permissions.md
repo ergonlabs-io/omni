@@ -691,8 +691,15 @@ Changing omni's setup is yours in the same way, without a token: where prompts g
 devices and named clients, and a project's folders and settings. The daemon takes
 these only from a program it can't trace to a session, such as your own terminal or
 the omni app, and refuses one a session or the daemon started or one on a terminal a
-session is using. Taking something away, such as removing a key or a gateway, needs
-nothing.
+session is using. So are starting a session in a new folder, giving a session a
+folder, and removing a project. Taking something away, such as removing a key or a
+gateway, needs nothing.
+
+This check keeps out a native session's commands while they run in omni's sandbox,
+which they can't leave (not with `[sandbox] external`). It is not a wall against a
+wrapped agent such as Claude Code or Codex: one that can reach the daemon can start a program that leaves its tree and its
+terminal, and the daemon then takes that program for yours. The same holds for
+approval tokens and the browser pane.
 
 On a Mac you can also say yes in the omni app. The app doesn't give the yes itself: it
 asks the daemon, and the daemon asks you, in a system dialog of its own. The dialog

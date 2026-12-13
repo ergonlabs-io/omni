@@ -36,6 +36,8 @@ type personCheck struct {
 // and each is a standing say over every session to come. A session that could change
 // them would widen its own reach, or send every later prompt somewhere else, with
 // nobody asked. So the methods that change them need a person too, by the same test.
+// That test keeps a native session's commands out. A wrapped agent with access to the
+// socket can get around it, as above.
 
 // needsPerson marks a method only a person's client may call, for why: what it
 // touches, in words that end "...are theirs".
@@ -81,8 +83,15 @@ func (s *Server) notAPerson(ctx context.Context, who connPeer) string {
 
 // person refuses a method from a client that isn't a person's.
 func (c *conn) person(ctx context.Context, m method) error {
-	if why := c.notAPerson(ctx); why != "" {
-		return fail(rpcServerError, CodeNotPermitted, "Only a person's own client can use %s, as %s: %s.", m.name, m.personWhy, why)
+	return c.personFor(ctx, m.name, m.personWhy)
+}
+
+// personFor refuses what a call asks for, named as what, from a client that isn't a
+// person's, for why. A method that needs a person only for some of what it can be
+// asked calls it itself.
+func (c *conn) personFor(ctx context.Context, what, why string) error {
+	if not := c.notAPerson(ctx); not != "" {
+		return fail(rpcServerError, CodeNotPermitted, "Only a person's own client can use %s, as %s: %s.", what, why, not)
 	}
 	return nil
 }
