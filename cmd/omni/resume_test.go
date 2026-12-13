@@ -5,12 +5,14 @@ package main
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/config"
+	"github.com/ergonlabs-io/omni/internal/convo"
 	"github.com/ergonlabs-io/omni/internal/daemon"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -258,4 +260,49 @@ func TestACodexResumeKeepsTheConversationsTaint(t *testing.T) {
 	codexStart(t, home, args, "dirty-thread", "resume")
 	waitUntil(t, "a resume of a tainted thread to taint the session", func() bool { return sessionByID(t, home, s.ID).Tainted })
 	plain.stop()
+}
+
+// A call that would taint the session is refused while omni can't note the taint
+// against the conversation, and the launch notes it as it ends once it can.
+func TestATaintTheStoreCantTakeIsRefusedThenNotedAtExit(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes anywhere")
+	}
+	home := socketHome(t)
+	dir, userHome := agentHome(t, home)
+	cwd := t.TempDir()
+	turnOnForProject(t, home, cwd)
+	hookEnv := append(os.Environ(), config.HomeEnvVar+"="+home, leashEnv(t))
+
+	run := launchFake(t, os.Args[0], home, cwd, dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "claude")
+	hooks := newClaudeHooks(t, gateSettings(t, run.args()), hookEnv)
+	waitUntil(t, "the daemon", func() bool { return daemon.Ready(home) })
+	hooks.start("startup", "held-conv")
+	if d := hooks.callIn("held-conv", "Bash", `{"command":"ls"}`); d.Deny {
+		t.Fatal(d.Reason)
+	}
+
+	store := filepath.Join(daemon.PathsFor(home).Dir, "conversations", "claude")
+	entries, err := os.ReadDir(store)
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("the conversation wasn't tied: %v %v", entries, err)
+	}
+	shut := func(dirMode, fileMode os.FileMode) {
+		os.Chmod(store, dirMode)
+		for _, e := range entries {
+			os.Chmod(filepath.Join(store, e.Name()), fileMode)
+		}
+	}
+	shut(0o500, 0o400)
+	t.Cleanup(func() { shut(0o700, 0o600) })
+	if d := hooks.callIn("held-conv", "WebFetch", `{"url":"https://example.com"}`); !d.Deny {
+		t.Fatal("a fetch went on with its taint not noted against the conversation")
+	}
+
+	shut(0o700, 0o600)
+	run.stop()
+	past, err := convo.Open(filepath.Join(daemon.PathsFor(home).Dir, "conversations")).Look("claude", "held-conv", "someone else")
+	if err != nil || !past.Tainted {
+		t.Fatalf("the taint wasn't noted as the launch ended: %+v %v", past, err)
+	}
 }

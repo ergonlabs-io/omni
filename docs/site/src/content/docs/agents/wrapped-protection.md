@@ -40,7 +40,9 @@ starts and how:
 - `claude --resume <id> --fork-session` and `codex fork <id>`: the same. The copy
   starts with what the conversation it came from had. omni takes the copy as new
   only if the agent's first word after starting is the copy's own start; otherwise
-  it counts as resumed.
+  it counts as resumed. How Claude Code announces a fork's start hasn't been checked
+  yet, so a `claude --resume <id> --fork-session` may count as resumed and start
+  tainted, even when the conversation it came from is clean.
 - `claude --continue`, `claude --resume` with no ID or with words to search by,
   `claude --from-pr`, `claude --teleport`, and `codex resume --last` or with no ID:
   omni can't tell which conversation the agent will load, so the session starts

@@ -562,3 +562,31 @@ func TestATaintIsNotedBeforeTheCallAndAtExit(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A conversation the store couldn't tie the session to is tied by the next call from
+// it, which is refused until it can be.
+func TestATieTheStoreCouldntTakeIsTriedAgain(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes anywhere")
+	}
+	home := conversationHome(t)
+	host, c := launchWith(t, home, "claude")
+	begin(t, c, "startup", "first")
+	dir := filepath.Join(home, "run", "conversations", "claude")
+	os.Chmod(dir, 0o500)
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	c.started(context.Background(), gate.Start{Conversation: "second", Source: "startup"})
+	if err := c.seen(context.Background(), "second"); err == nil {
+		t.Fatal("a call went on with its conversation not tied")
+	}
+	os.Chmod(dir, 0o700)
+	if err := c.seen(context.Background(), "second"); err != nil {
+		t.Fatal(err)
+	}
+	if past, _ := c.store.Look("claude", "second", "someone else"); !past.Seen {
+		t.Fatal("the conversation wasn't tied once the store could take it")
+	}
+	if host.Tainted() {
+		t.Fatal("a new conversation the store was slow to take tainted the session")
+	}
+}

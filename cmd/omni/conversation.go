@@ -168,6 +168,9 @@ type conversations struct {
 
 	mu   sync.Mutex
 	held []string
+	// untied are the held conversations the store couldn't tie this session to
+	// yet. A call from one tries again, and is refused until it can.
+	untied map[string]bool
 	// marked are the held conversations whose store already says this session
 	// was tainted.
 	marked map[string]bool
@@ -196,6 +199,7 @@ func planConversations(home, agent string, args []string, host *api.Host) *conve
 		session: string(host.Session()),
 		resume:  resumeOf(agent, args),
 		marked:  map[string]bool{},
+		untied:  map[string]bool{},
 	}
 	c.forkOpen = c.resume.fork
 	host.BeforeTaint(c.taint)
@@ -243,7 +247,7 @@ func (c *conversations) atLaunch(ctx context.Context) error {
 // carried in. compact goes on with one already held. Anything else, resume and an
 // in-run fork included, picks up an earlier conversation. If the store can't take it
 // in, the conversation is still held, and the next call from it is looked at again,
-// and refused if the session's taint can't be noted against it.
+// and refused until the store ties the session to it and notes any taint.
 func (c *conversations) started(ctx context.Context, s gate.Start) {
 	if c == nil || s.Conversation == "" {
 		return
@@ -295,8 +299,13 @@ func (c *conversations) seen(ctx context.Context, id string) error {
 		if err := c.admit(ctx, id, false); err != nil {
 			return err
 		}
-	} else if !c.tainted.Load() && !c.host.Tainted() {
-		if err := c.carry(ctx, id, true); err != nil {
+	} else {
+		if !c.tainted.Load() && !c.host.Tainted() {
+			if err := c.carry(ctx, id, true); err != nil {
+				return err
+			}
+		}
+		if err := c.tie(id); err != nil {
 			return err
 		}
 	}
@@ -342,13 +351,28 @@ func (c *conversations) hold(id string) error {
 		return nil
 	}
 	c.held = append(c.held, id)
+	c.untied[id] = true
 	c.mu.Unlock()
-	if err := c.store.Tie(c.agent, id, c.session); err != nil {
+	if err := c.tie(id); err != nil {
 		return err
 	}
 	if c.tainted.Load() || c.host.Tainted() {
 		return c.markHeld()
 	}
+	return nil
+}
+
+// tie ties the session to held conversation id in the store, if it isn't yet.
+func (c *conversations) tie(id string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.untied[id] {
+		return nil
+	}
+	if err := c.store.Tie(c.agent, id, c.session); err != nil {
+		return err
+	}
+	delete(c.untied, id)
 	return nil
 }
 
