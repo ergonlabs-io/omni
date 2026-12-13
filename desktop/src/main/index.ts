@@ -1,0 +1,161 @@
+import { basename, join } from 'node:path'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeTheme, protocol, session, shell } from 'electron'
+import { PAGE_URL, PRIVILEGES, rendererRoot, SCHEME, serveAsset } from './appProtocol'
+import { CLOSE_NOTE, explain, markNoteSeen, noteSeen } from './closeNote'
+import { serveDaemon, sessionWorkspace } from './daemon'
+import { IMAGE_HOW } from './diskImage'
+import { fileDeps, MACRO_NOTE, openDocument } from './openDocument'
+import { launchedFrom } from './sidecar'
+import { startUpdates } from './updater'
+import { watchSessions } from './watch'
+import { clipboardPng, clipboardText, externalURL, permits, rendererURL, staysOnPage, windowOptions } from './window'
+
+const devURL = rendererURL(process.env.ELECTRON_RENDERER_URL, app.isPackaged)
+
+// Before ready, as Electron requires: the scheme the built page is served from.
+protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: PRIVILEGES }])
+
+let mainWindow: BrowserWindow | undefined
+let sessionsRunning: () => boolean = () => false
+let quitting = false
+app.on('before-quit', () => {
+  quitting = true
+})
+
+function createWindow(): BrowserWindow {
+  const win = new BrowserWindow(windowOptions(join(__dirname, '../preload/index.js'), nativeTheme.shouldUseDarkColors, app.isPackaged))
+  mainWindow = win
+  win.once('ready-to-show', () => win.show())
+  // The first close with sessions running explains itself once, then closes.
+  let explained = false
+  win.on('close', (e) => {
+    if (explained) return
+    const state = app.getPath('userData')
+    const deps = {
+      running: sessionsRunning,
+      seen: () => noteSeen(state),
+      markSeen: () => markNoteSeen(state),
+      quitting: () => quitting,
+      show: async () => {
+        await dialog.showMessageBox(win, { type: 'info', message: CLOSE_NOTE.message, detail: CLOSE_NOTE.detail, buttons: [CLOSE_NOTE.button] })
+      },
+    }
+    if (quitting || !deps.running() || deps.seen()) return
+    e.preventDefault()
+    explained = true
+    void explain(deps).then(() => {
+      if (!win.isDestroyed()) win.close()
+    })
+  })
+  win.on('closed', () => {
+    if (mainWindow === win) mainWindow = undefined
+  })
+
+  // The app is one page. Anything that tries to go elsewhere goes through openExternal.
+  win.webContents.on('will-navigate', (e, url) => {
+    if (!staysOnPage(win.webContents.getURL(), url)) e.preventDefault()
+  })
+  win.webContents.on('will-redirect', (e, url) => {
+    if (!staysOnPage(win.webContents.getURL(), url)) e.preventDefault()
+  })
+  win.webContents.on('will-attach-webview', (e) => e.preventDefault())
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+
+  void win.loadURL(devURL ?? PAGE_URL)
+  return win
+}
+
+void app.whenReady().then(() => {
+  // A packaged app takes its icon from the bundle. Run from source, the Dock would show
+  // Electron's, so point it at the same image.
+  if (!app.isPackaged && process.platform === 'darwin') {
+    app.dock?.setIcon(join(__dirname, '../../packaging/icon.png'))
+  }
+  // The page's files, each answered with the content policy (appProtocol.ts).
+  const root = rendererRoot(__dirname)
+  protocol.handle(SCHEME, (request) => serveAsset(root, request.url))
+
+  // Electron grants a page's permission requests unless told otherwise. This page needs
+  // none (window.ts), so all are refused, and no device is offered.
+  const ses = session.defaultSession
+  ses.setPermissionRequestHandler((_web, permission, grant, details) => grant(permits(permission, details.requestingUrl)))
+  ses.setPermissionCheckHandler((_web, permission, origin) => permits(permission, origin))
+  ses.setDevicePermissionHandler(() => false)
+
+  serveDaemon(() => mainWindow?.webContents)
+  sessionsRunning = watchSessions(() => mainWindow, createWindow).running
+
+  // Only the window's own page may open a link, and only an https one.
+  ipcMain.handle('open-external', (e, url: unknown) => {
+    if (e.sender !== mainWindow?.webContents) return
+    const href = externalURL(url)
+    if (href) void shell.openExternal(href)
+  })
+
+  // Copy, from the window's own page: text or a PNG, written and never read back.
+  ipcMain.handle('clipboard:write-text', async (e, text: unknown) => {
+    const ok = e.sender === mainWindow?.webContents ? clipboardText(text) : undefined
+    if (ok === undefined) return false
+    await clipboard.writeText(ok)
+    return true
+  })
+  ipcMain.handle('clipboard:write-image', async (e, png: unknown) => {
+    const ok = e.sender === mainWindow?.webContents ? clipboardPng(png) : undefined
+    if (!ok) return false
+    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([ok as BlobPart], { type: 'image/png' }) })])
+    return true
+  })
+
+  ipcMain.handle('disk-image:where', (e) => (e.sender === mainWindow?.webContents ? launchedFrom() : 'elsewhere'))
+  // Moving is the app's own: it copies itself to Applications, opens that copy, and
+  // ejects the image. It only goes ahead from a copy that is on one.
+  ipcMain.handle('disk-image:move', (e): string | undefined => {
+    if (e.sender !== mainWindow?.webContents) return 'refused'
+    if (launchedFrom() !== 'disk-image') return undefined
+    try {
+      // Never replaces a copy that's already there: that one may be newer, or running.
+      let exists = false
+      const moved = app.moveToApplicationsFolder({
+        conflictHandler: () => {
+          exists = true
+          return false
+        },
+      })
+      if (exists) return 'There’s already an omni in Applications, so nothing was replaced. Eject the disk image and open that one.'
+      return moved ? undefined : 'It wasn’t moved.'
+    } catch (error) {
+      return `${error instanceof Error ? error.message : 'It couldn’t be moved.'} ${IMAGE_HOW}`
+    }
+  })
+
+  ipcMain.handle('open-document', (e, sessionId: unknown, path: unknown) => {
+    if (e.sender !== mainWindow?.webContents) return 'refused'
+    const win = mainWindow
+    // A macro-enabled file an agent wrote has no download mark, so Office opens it without
+    // Protected View. It opens only once the person says so.
+    const confirmMacros = async (file: string) => {
+      if (!win || win.isDestroyed()) return false
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'warning',
+        message: MACRO_NOTE.message(basename(file)),
+        detail: MACRO_NOTE.detail,
+        buttons: [MACRO_NOTE.cancel, MACRO_NOTE.open],
+        defaultId: 0,
+        cancelId: 0,
+      })
+      return response === 1
+    }
+    return openDocument({ ...fileDeps, workspace: sessionWorkspace, open: (p) => shell.openPath(p), confirmMacros }, sessionId, path)
+  })
+
+  createWindow()
+  void startUpdates()
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+})
+
+// Sessions belong to the daemon, so quitting here stops nothing.
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
+})

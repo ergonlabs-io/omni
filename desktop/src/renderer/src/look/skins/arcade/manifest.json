@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "id": "arcade",
+  "version": 1,
+  "name": "Retro arcade",
+  "description": "A maze border, pellets, a pixel font and neon on black.",
+  "extends": "terminal",
+  "tokens": {
+    "solid": "#ff3df2",
+    "on-solid": "#16001a",
+    "focus": "#35f3ff"
+  },
+  "pattern": {
+    "asset": "pattern.svg",
+    "size": 64,
+    "opacity": 0.1
+  },
+  "font": {
+    "asset": "pixel.woff2",
+    "family": "Omni Pixel",
+    "use": "display"
+  },
+  "art": {
+    "sidebar": {
+      "asset": "gem-small.svg",
+      "size": 28,
+      "opacity": 1,
+      "animation": "twinkle"
+    },
+    "empty": {
+      "asset": "maze.svg",
+      "size": 150,
+      "opacity": 1
+    },
+    "composer": {
+      "asset": "gem-small.svg",
+      "size": 36,
+      "opacity": 1,
+      "animation": "flicker"
+    }
+  },
+  "assets": {
+    "gem-small.svg": {
+      "sha256": "4fa1b7fdb2f7608ceefd5581ace00e13c84ab392289f26fd5dcf2997d574be62"
+    },
+    "maze.svg": {
+      "sha256": "f2a6e39280b7f6e6e016be46c05c5e781124e33d60fe72924026c8f61a73da4d"
+    },
+    "pattern.svg": {
+      "sha256": "da7df591bf061df065ecd1ce01b9eaddd52806b4834e15831222ca143cb1c76e"
+    },
+    "pixel.woff2": {
+      "sha256": "720fca4d30431137b8eed424ec2dcbc8d5cd0e3092ec835ae288a286ba5c839c"
+    }
+  },
+  "credits": "Original art made for omni. Pixel font drawn by scripts/make-pixel-font.py."
+}

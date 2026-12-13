@@ -1,0 +1,566 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import type { Gateway, GatewayListResult, GatewayRefreshResult, GatewaySaveParams, GatewayTestResult } from '@ergonlabs/omni-client'
+import { Icon } from './Icon'
+import { message, typeset } from './McpSignIn'
+import { Bad, Segments } from './ui'
+
+// Everything here that decides anything is the daemon's: whether a URL will do, why a
+// test failed, where prompts go and what the hold means all come back as words, shown
+// as they are. A key is forwarded to gateway.setKey and dropped.
+export type GatewayApi = {
+  list: () => Promise<GatewayListResult>
+  save: (p: GatewaySaveParams) => Promise<Gateway>
+  setKey: (name: string, key: string) => Promise<void>
+  test: (name: string, model?: string) => Promise<GatewayTestResult>
+  // refresh lists a gateway's models with no model call, and the daemon keeps them.
+  refresh: (name: string) => Promise<GatewayRefreshResult>
+  remove: (name: string) => Promise<void>
+  select: (name: string, model?: string) => Promise<void>
+}
+
+const STYLES = [
+  { value: 'anthropic', label: 'Anthropic Messages' },
+  { value: 'openai', label: 'OpenAI Responses' },
+]
+
+const CREDENTIALS = [
+  { value: 'key', label: 'Key' },
+  { value: 'helper', label: 'Helper program' },
+  { value: 'none', label: 'No key' },
+]
+
+const AUTH = [
+  { value: 'x-api-key', label: 'x-api-key' },
+  { value: 'bearer', label: 'Authorization: Bearer' },
+]
+
+const STYLE_NAME: Record<string, string> = { anthropic: 'Anthropic Messages', openai: 'OpenAI Responses' }
+
+const STATE_NAME: Record<string, string> = {
+  ready: 'Ready',
+  held: 'Waiting for real keys',
+  no_credential: 'Needs a key',
+  unusable: 'Can’t be used',
+}
+
+// A test's or a refresh's answer stays with its card until its key or settings change.
+type Tested = { result?: GatewayTestResult; refreshed?: GatewayRefreshResult; problem?: string }
+
+// embedded is the gateways part of the API providers section, under its own heading.
+export function Gateways({ api, embedded }: { api: GatewayApi; embedded?: boolean }) {
+  const [list, setList] = useState<GatewayListResult>()
+  const [problem, setProblem] = useState<string>()
+  const [form, setForm] = useState<Gateway | 'new'>()
+  const [tests, setTests] = useState<Record<string, Tested>>({})
+  const [testing, setTesting] = useState<{ name: string; refreshing?: boolean }>()
+
+  const reload = useCallback(
+    () =>
+      api.list().then(
+        (next) => {
+          setList(next)
+          setProblem(undefined)
+        },
+        (e: unknown) => setProblem(message(e)),
+      ),
+    [api],
+  )
+  useEffect(() => void reload(), [reload])
+
+  const test = async (name: string, model?: string) => {
+    setTesting({ name })
+    try {
+      const result = await api.test(name, model)
+      setTests((t) => ({ ...t, [name]: { result } }))
+    } catch (e) {
+      setTests((t) => ({ ...t, [name]: { problem: message(e) } }))
+    }
+    setTesting(undefined)
+    await reload()
+  }
+
+  const refresh = async (name: string) => {
+    setTesting({ name, refreshing: true })
+    try {
+      const refreshed = await api.refresh(name)
+      setTests((t) => ({ ...t, [name]: { refreshed } }))
+    } catch (e) {
+      setTests((t) => ({ ...t, [name]: { problem: message(e) } }))
+    }
+    setTesting(undefined)
+    await reload()
+  }
+
+  if (!list) return <>{problem ? <Bad>{typeset(problem)}</Bad> : <p className="set-note">Checking…</p>}</>
+  const gateways = list.gateways ?? []
+
+  return (
+    <>
+      {embedded ? (
+        <p className="set-note gw-intro">Send omni’s own sessions to your company’s gateway or API, and use its models. A gateway’s key is kept in ~/.omni/credentials.</p>
+      ) : (
+        <header className="set-head">
+          <h3>Inference gateways</h3>
+          <p>Send omni’s own sessions to your company’s gateway or API, and use its models.</p>
+        </header>
+      )}
+      <WhereTo text={list.destination?.text} remote={list.destination?.kind === 'gateway' || list.destination?.kind === 'backend'} />
+      {list.hold && (
+        <p className="set-problem gw-hold">
+          {typeset(list.hold)}
+        </p>
+      )}
+      {problem && <Bad>{typeset(problem)}</Bad>}
+      {list.problem && <Bad>{typeset(list.problem)}</Bad>}
+
+      {gateways.length === 0 && !form && !list.problem && (
+        <div className="gw-empty">
+          <Icon name="globe" size={20} />
+          <p>No gateways yet. Sessions use each model’s own API.</p>
+          <button className="btn primary" onClick={() => setForm('new')}>
+            Add a gateway
+          </button>
+        </div>
+      )}
+
+      {gateways.length > 0 && (
+        <div className="agent-cards">
+          {gateways.map((g) =>
+            form !== 'new' && form?.name === g.name ? (
+              <GatewayForm
+                key={g.name}
+                api={api}
+                editing={g}
+                onCancel={() => setForm(undefined)}
+                onDone={async (name) => {
+                  setForm(undefined)
+                  await reload()
+                  await test(name)
+                }}
+              />
+            ) : (
+              <GatewayCard
+                key={g.name}
+                api={api}
+                gateway={g}
+                locked={list.locked ?? undefined}
+                tested={tests[g.name]}
+                testing={testing?.name === g.name ? (testing.refreshing ? 'refreshing' : 'testing') : undefined}
+                onTest={(model) => void test(g.name, model)}
+                onRefresh={() => void refresh(g.name)}
+                onEdit={() => setForm(g)}
+                onChange={reload}
+                onChanged={() => setTests((t) => ({ ...t, [g.name]: {} }))}
+              />
+            ),
+          )}
+        </div>
+      )}
+
+      {form === 'new' && (
+        <GatewayForm
+          api={api}
+          onCancel={() => setForm(undefined)}
+          onDone={async (name) => {
+            setForm(undefined)
+            await reload()
+            await test(name)
+          }}
+        />
+      )}
+      {gateways.length > 0 && !form && (
+        <button className="btn gw-add" onClick={() => setForm('new')}>
+          <Icon name="plus" size={14} /> Add a gateway
+        </button>
+      )}
+
+      <ul className="set-rules gw-notes">
+        {(list.notes ?? []).map((note) => (
+          <li key={note}>{typeset(note)}</li>
+        ))}
+      </ul>
+    </>
+  )
+}
+
+// WhereTo is the first thing on the page, because it's the thing that matters.
+function WhereTo({ text, remote }: { text?: string; remote: boolean }) {
+  return (
+    <section className={remote ? 'gw-where remote' : 'gw-where'} aria-label="Where prompts go">
+      <Icon name="globe" size={16} />
+      <div>
+        <strong>Where prompts go now</strong>
+        <p>{text ? typeset(text) : 'Nowhere yet: no model is set up.'}</p>
+      </div>
+    </section>
+  )
+}
+
+type CardProps = {
+  api: GatewayApi
+  gateway: Gateway
+  locked?: string
+  tested?: Tested
+  testing?: 'testing' | 'refreshing'
+  onTest: (model?: string) => void
+  onRefresh: () => void
+  onEdit: () => void
+  onChange: () => Promise<void>
+  onChanged: () => void // what a test said no longer holds
+}
+
+function GatewayCard({ api, gateway: g, locked, tested, testing, onTest, onRefresh, onEdit, onChange, onChanged }: CardProps) {
+  const models = [...new Set([...(g.model ? [g.model] : []), ...(g.models ?? []), ...(g.listed ?? [])])]
+  const [model, setModel] = useState<string>()
+  const [typed, setTyped] = useState('')
+  const [typing, setTyping] = useState(false)
+  const [key, setKey] = useState('')
+  const [keying, setKeying] = useState(false)
+  const [asking, setAsking] = useState(false)
+  const [removing, setRemoving] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string>()
+  const chosen = model ?? models[0]
+  const needsKey = g.credential === 'key' && !g.keySaved
+  // The daemon left this one out, so all there is to do is take it away.
+  const ignored = g.state === 'unusable' && !g.url
+
+  const act = async (work: () => Promise<unknown>) => {
+    setBusy(true)
+    setProblem(undefined)
+    try {
+      await work()
+    } catch (e) {
+      setProblem(message(e))
+    }
+    setBusy(false)
+    await onChange()
+  }
+
+  const saveKey = (e: FormEvent) => {
+    e.preventDefault()
+    const sent = key
+    setKey('')
+    void act(async () => {
+      await api.setKey(g.name, sent)
+      setKeying(false)
+      onChanged()
+    })
+  }
+
+  const addModel = (e: FormEvent) => {
+    e.preventDefault()
+    const name = typed.trim()
+    if (!name) return
+    void act(async () => {
+      await api.save({ ...saved(g), models: [...new Set([...(g.models ?? []), name])], replace: true })
+      setTyped('')
+      setTyping(false)
+      onChanged()
+      setModel(name)
+    })
+  }
+
+  const facts = [g.host, STYLE_NAME[g.apiStyle] ?? g.apiStyle, g.credential === 'helper' ? 'key helper' : g.credential === 'none' ? 'no key' : g.credential === 'env' ? 'key from omni.conf' : g.keySaved ? 'key saved' : undefined].filter(Boolean)
+
+  return (
+    <section className="agent-card gw-card" aria-label={g.name}>
+      <div className="agent-top">
+        <span className={g.state === 'ready' ? 'agent-dot on' : g.state === 'held' || needsKey ? 'agent-dot wait' : 'agent-dot'} />
+        <div className="agent-name">
+          <strong>
+            {g.name}
+            {g.selected && <span className="gw-tag">In use</span>}
+          </strong>
+          <span>{facts.join(' · ')}</span>
+        </div>
+        <span className="gw-state">{STATE_NAME[g.state] ?? g.state}</span>
+      </div>
+
+      {ignored && g.detail && <p className="set-problem gw-result">{typeset(g.detail)}</p>}
+
+      {!ignored && (needsKey || keying) && (
+        <form className="gw-line gw-typed" onSubmit={saveKey}>
+          <input type="password" aria-label={`Key for ${g.name}`} placeholder={`Key, only ever sent to ${g.host}`} value={key} autoComplete="off" spellCheck={false} autoFocus={keying} onChange={(e) => setKey(e.target.value)} />
+          <button className="btn small primary" type="submit" disabled={busy || !key}>
+            Save key
+          </button>
+        </form>
+      )}
+
+      {models.length > 0 && (
+        <div className="gw-line">
+          <label htmlFor={`gw-model-${g.name}`}>Model</label>
+          <span className="select gw-select">
+            <select id={`gw-model-${g.name}`} value={chosen} onChange={(e) => setModel(e.target.value)}>
+              {models.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+            <Icon name="chevronDown" size={12} />
+          </span>
+        </div>
+      )}
+      {g.editable && models.length > 0 && !typing && (
+        <button className="link gw-more" onClick={() => setTyping(true)}>
+          Add another model by name
+        </button>
+      )}
+      {g.editable && !ignored && (models.length === 0 || typing) && (
+        <form className="gw-line gw-typed" onSubmit={addModel}>
+          <input aria-label={`Add a model to ${g.name}`} placeholder="Add a model by name" value={typed} spellCheck={false} autoFocus={typing} onChange={(e) => setTyped(e.target.value)} />
+          <button className="btn small" type="submit" disabled={busy || !typed.trim()}>
+            Add
+          </button>
+        </form>
+      )}
+
+      {testing === 'testing' && <p className="agent-note">Testing, with one small call…</p>}
+      {testing === 'refreshing' && <p className="agent-note">Asking for its models, with no model call…</p>}
+      {!testing && <TestLine tested={tested} />}
+      {problem && <Bad>{typeset(problem)}</Bad>}
+
+      {asking ? (
+        <div className="gw-ask" role="group" aria-label={`Use ${g.name}`}>
+          <p>{typeset(g.destination?.text ?? '')}</p>
+          <div className="agent-foot">
+            <button
+              className="btn primary"
+              disabled={busy}
+              onClick={() =>
+                void act(async () => {
+                  await api.select(g.name, chosen)
+                  setAsking(false)
+                })
+              }
+            >
+              Send prompts here
+            </button>
+            <button className="btn ghost" onClick={() => setAsking(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : removing ? (
+        <div className="gw-ask" role="group" aria-label={`Remove ${g.name}`}>
+          <p>Remove {g.name} and its key? Open sessions on it send nothing more: their next message is refused.{g.selected ? ' New sessions go back to having no default model.' : ''}</p>
+          <div className="agent-foot">
+            <button className="btn danger" disabled={busy} onClick={() => void act(() => api.remove(g.name))}>
+              Remove
+            </button>
+            <button className="btn ghost" onClick={() => setRemoving(false)}>
+              Keep it
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="agent-foot">
+          {!ignored &&
+            (g.selected ? (
+              <button className="btn" disabled={busy || !!locked} onClick={() => void act(() => api.select(''))}>
+                Stop using
+              </button>
+            ) : (
+              <button className="btn primary" disabled={busy || !!locked || !chosen} title={!chosen ? 'Refresh its models, or add one by name' : undefined} onClick={() => setAsking(true)}>
+                Use for new sessions
+              </button>
+            ))}
+          {!ignored && (
+            <button className="btn" disabled={busy || !!testing} onClick={() => onTest(chosen)}>
+              Test
+            </button>
+          )}
+          {!ignored && (
+            <button className="btn" disabled={busy || !!testing} title="Ask it for its models, with no model call" onClick={onRefresh}>
+              Refresh models
+            </button>
+          )}
+          {g.editable && (
+            <span className="gw-right">
+              {g.credential === 'key' && g.keySaved && !keying && (
+                <button className="btn ghost" disabled={busy} onClick={() => setKeying(true)}>
+                  Replace key
+                </button>
+              )}
+              {!ignored && (
+                <button className="btn ghost" onClick={onEdit}>
+                  Edit
+                </button>
+              )}
+              <button className="btn ghost" onClick={() => setRemoving(true)}>
+                Remove
+              </button>
+            </span>
+          )}
+        </div>
+      )}
+      {!g.editable && <p className="agent-note">Declared in omni.conf, so it’s changed there.</p>}
+      {locked && !g.selected && <p className="agent-note">{typeset(locked)}</p>}
+    </section>
+  )
+}
+
+function TestLine({ tested }: { tested?: Tested }) {
+  if (!tested) return null
+  if (tested.problem) return <Bad>{typeset(tested.problem)}</Bad>
+  const f = tested.refreshed
+  if (f?.listed)
+    return (
+      <p className="gw-ok" role="status">
+        <Icon name="check" size={14} /> It lists {f.models?.length ?? 0} model{f.models?.length === 1 ? '' : 's'}.
+      </p>
+    )
+  // No list isn't a failure, and nothing sent under the hold isn't the gateway's.
+  if (f && (!f.ran || f.reasonCode === 'no_list')) return <p className="set-problem gw-result">{typeset(f.problem ?? '')}</p>
+  if (f) return <Bad>{typeset(f.problem ?? '')}</Bad>
+  const r = tested.result
+  if (!r) return null
+  if (r.ok) {
+    const listed = r.listed ? ` It lists ${r.models?.length ?? 0} model${r.models?.length === 1 ? '' : 's'}.` : ''
+    return (
+      <p className="gw-ok" role="status">
+        <Icon name="check" size={14} /> It works: {r.model} answered.{listed}
+      </p>
+    )
+  }
+  // Nothing was sent, so this isn't a failure of the gateway.
+  if (!r.ran) return <p className="set-problem gw-result">{typeset(r.problem ?? '')}</p>
+  return <Bad>{typeset(r.problem ?? '')}</Bad>
+}
+
+// saved is what a card already has, for a change that isn't about any of it.
+function saved(g: Gateway): GatewaySaveParams {
+  return { name: g.name, url: g.url, apiStyle: g.apiStyle, authScheme: g.authScheme, headers: g.headers, model: g.model, models: g.models }
+}
+
+const linesOf = (text: string) =>
+  text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+
+function GatewayForm({ api, editing, onCancel, onDone }: { api: GatewayApi; editing?: Gateway; onCancel: () => void; onDone: (name: string) => Promise<void> }) {
+  const [name, setName] = useState(editing?.name ?? '')
+  const [url, setUrl] = useState(editing?.url ?? '')
+  const [style, setStyle] = useState(editing?.apiStyle ?? 'anthropic')
+  const [credential, setCredential] = useState(editing?.credential ?? 'key')
+  const [auth, setAuth] = useState(editing?.authScheme || 'x-api-key')
+  const [helper, setHelper] = useState(editing?.helper ?? '')
+  const [helperArgs, setHelperArgs] = useState((editing?.helperArgs ?? []).join('\n'))
+  const [models, setModels] = useState((editing?.models ?? []).join('\n'))
+  const [headers, setHeaders] = useState((editing?.headers ?? []).join('\n'))
+  const [key, setKey] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string>()
+  // Saved, and then its key was refused: trying again changes what's there.
+  const [added, setAdded] = useState(false)
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setProblem(undefined)
+    try {
+      const params: GatewaySaveParams = {
+        name: name.trim(),
+        url,
+        apiStyle: style,
+        authScheme: style === 'anthropic' && credential !== 'none' ? auth : undefined,
+        credential,
+        helper: credential === 'helper' ? [helper.trim(), ...linesOf(helperArgs)] : undefined,
+        headers: linesOf(headers),
+        model: editing?.model,
+        models: linesOf(models),
+        replace: !!editing || added,
+      }
+      const got = await api.save(params)
+      setAdded(true)
+      if (credential === 'key' && key) await api.setKey(got.name, key)
+      setKey('')
+      await onDone(got.name)
+    } catch (err) {
+      setProblem(message(err))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form className="agent-card gw-form" onSubmit={(e) => void submit(e)} aria-label={editing ? `Change ${editing.name}` : 'Add a gateway'}>
+      <h4>{editing ? `Change ${editing.name}` : 'Add a gateway'}</h4>
+      <div className="sheet-row">
+        <label>
+          Name
+          <input value={name} disabled={!!editing || added} placeholder="acme" spellCheck={false} autoFocus={!editing} required onChange={(e) => setName(e.target.value)} />
+        </label>
+        <label>
+          URL
+          <input value={url} placeholder="https://gateway.example.com" spellCheck={false} required onChange={(e) => setUrl(e.target.value)} />
+          <span className="gw-hint">The address before /v1.</span>
+        </label>
+      </div>
+
+      <div className="gw-field">
+        <span>Default API style</span>
+        <Segments label="Default API style" value={style} options={STYLES} onChange={setStyle} />
+        {style === 'openai' && <span className="gw-hint">omni calls /v1/responses. A gateway with only /v1/chat/completions won’t work.</span>}
+      </div>
+
+      <div className="gw-field">
+        <span>How it gets a key</span>
+        <Segments label="How it gets a key" value={credential === 'env' ? 'key' : credential} options={CREDENTIALS} onChange={setCredential} />
+        {credential === 'key' && (
+          <>
+            <input type="password" aria-label="Key" value={key} autoComplete="off" spellCheck={false} placeholder={editing?.keySaved ? 'Saved. Leave empty to keep it' : undefined} onChange={(e) => setKey(e.target.value)} />
+            <span className="gw-hint">{editing?.keySaved ? 'It stays unless the address moves to another server.' : 'Kept in ~/.omni/credentials and can’t be shown again.'}</span>
+          </>
+        )}
+        {credential === 'none' && <span className="gw-hint">Only for a server on this machine.</span>}
+      </div>
+
+      {credential === 'helper' && (
+        <div className="sheet-row">
+          <label>
+            Program
+            <input value={helper} placeholder="/usr/local/bin/gateway-key" spellCheck={false} required onChange={(e) => setHelper(e.target.value)} />
+            <span className="gw-hint">It prints a short-lived key. It runs as you, outside the sandbox.</span>
+          </label>
+          <label>
+            Arguments, one per line
+            <textarea rows={2} value={helperArgs} spellCheck={false} onChange={(e) => setHelperArgs(e.target.value)} />
+          </label>
+        </div>
+      )}
+
+      {style === 'anthropic' && credential !== 'none' && (
+        <div className="gw-field">
+          <span>How the gateway wants the key</span>
+          <Segments label="How the gateway wants the key" value={auth} options={AUTH} onChange={setAuth} />
+        </div>
+      )}
+
+      <div className="sheet-row">
+        <label>
+          Models, one per line
+          <textarea rows={3} value={models} spellCheck={false} placeholder="claude-sonnet-5" onChange={(e) => setModels(e.target.value)} />
+          <span className="gw-hint">Only if the gateway can’t list its own.</span>
+        </label>
+        <label>
+          Routing headers, one per line
+          <textarea rows={3} value={headers} spellCheck={false} placeholder="X-Tenant: acme" onChange={(e) => setHeaders(e.target.value)} />
+          <span className="gw-hint">Never a credential: these are kept in config.</span>
+        </label>
+      </div>
+
+      {problem && <Bad>{typeset(problem)}</Bad>}
+      <div className="sheet-foot">
+        <button className="btn ghost" type="button" onClick={onCancel}>
+          Cancel
+        </button>
+        <button className="btn primary" type="submit" disabled={busy}>
+          Save and test
+        </button>
+      </div>
+    </form>
+  )
+}

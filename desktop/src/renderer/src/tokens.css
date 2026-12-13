@@ -1,0 +1,114 @@
+/* The design tokens. Everything in styles.css is built from these, so a theme is only
+   this file and themes.css. Colour is for state: green is running, amber is needs you, red is failed.
+   See §8 of docs/design.md. */
+/* [data-theme] on any element scopes a theme to it, which is how Settings previews one. */
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* surfaces, darkest to lightest */
+  --sidebar: #121315;
+  --inset: #111214;
+  --canvas: #17181a;
+  --surface: #1e1f22;
+  --bubble: #232428;
+  --overlay: #232529;
+
+  /* marks on a surface */
+  --hover: rgba(255, 255, 255, .05);
+  --press: rgba(255, 255, 255, .08);
+  --selected: rgba(255, 255, 255, .075);
+  --line: rgba(255, 255, 255, .075);
+  --line-strong: rgba(255, 255, 255, .14);
+  --scrim: rgba(0, 0, 0, .5);
+
+  /* text. All three pass AA on every surface above. */
+  --text: #eeeeef;
+  --text-2: #bcbec2;
+  --text-3: #93969b;
+
+  /* a solid control, the one loud neutral */
+  --solid: #eceded;
+  --on-solid: #17181a;
+
+  /* state */
+  --green: #4ade80;
+  --green-soft: rgba(74, 222, 128, .1);
+  --amber: #f5b83d;
+  --amber-soft: rgba(245, 184, 61, .08);
+  --amber-line: rgba(245, 184, 61, .3);
+  --red: #f87171;
+  --red-soft: rgba(248, 113, 113, .09);
+  --focus: rgba(74, 222, 128, .7);
+
+  /* type */
+  --sans: 'Inter', -apple-system, 'Segoe UI', sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, Menlo, monospace;
+  --type-xs: 400 11px/16px var(--sans);
+  --type-sm: 400 12px/18px var(--sans);
+  --type-ui: 400 13px/20px var(--sans);
+  --type-read: 400 14px/23px var(--sans);
+  --type-lead: 600 15px/22px var(--sans);
+  --type-title: 600 20px/28px var(--sans);
+  --type-code: 400 12px/19px var(--mono);
+
+  /* space, on a 4px grid */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s8: 32px; --s10: 40px;
+
+  /* shape */
+  --r-sm: 6px; --r-md: 8px; --r-lg: 12px; --r-xl: 16px;
+
+  /* elevation */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .24);
+  --shadow-2: 0 8px 24px rgba(0, 0, 0, .36), 0 0 0 1px var(--line);
+  --shadow-3: 0 24px 64px rgba(0, 0, 0, .5), 0 0 0 1px var(--line);
+
+  /* motion */
+  --fast: 110ms;
+  --medium: 170ms;
+  --ease: cubic-bezier(.2, 0, 0, 1);
+
+  /* measures */
+  --reading: 720px;
+  --sidebar-width: 252px;
+  --rail-width: 288px;
+  --bar: 44px;
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+
+  --sidebar: #f3f3f1;
+  --inset: #f3f3f1;
+  --canvas: #fbfbfa;
+  --surface: #ffffff;
+  --bubble: #efefec;
+  --overlay: #ffffff;
+
+  --hover: rgba(0, 0, 0, .04);
+  --press: rgba(0, 0, 0, .07);
+  --selected: rgba(0, 0, 0, .06);
+  --line: rgba(0, 0, 0, .08);
+  --line-strong: rgba(0, 0, 0, .15);
+  --scrim: rgba(20, 20, 18, .28);
+
+  --text: #1b1c1e;
+  --text-2: #484b50;
+  --text-3: #686b71;
+
+  --solid: #232427;
+  --on-solid: #fbfbfa;
+
+  --green: #12713a;
+  --green-soft: rgba(18, 113, 58, .08);
+  --amber: #8a5606;
+  --amber-soft: rgba(202, 138, 4, .09);
+  --amber-line: rgba(138, 86, 6, .35);
+  --red: #c92a2a;
+  --red-soft: rgba(201, 42, 42, .07);
+  --focus: rgba(18, 113, 58, .9);
+
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .06);
+  --shadow-2: 0 8px 24px rgba(0, 0, 0, .1), 0 0 0 1px var(--line);
+  --shadow-3: 0 24px 64px rgba(0, 0, 0, .16), 0 0 0 1px var(--line);
+}

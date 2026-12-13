@@ -1,0 +1,59 @@
+{
+  "name": "omni-desktop",
+  "productName": "omni",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Desktop app for omni",
+  "author": "Ergonlabs, Inc.",
+  "license": "MIT",
+  "homepage": "https://github.com/ergonlabs-io/omni-desktop#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ergonlabs-io/omni-desktop.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ergonlabs-io/omni-desktop/issues"
+  },
+  "main": "out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build && node scripts/third-party-notices.mjs",
+    "start": "electron-vite preview",
+    "web": "vite --config vite.web.config.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "check": "npm run typecheck && npm test && npm run build",
+    "contract": "node scripts/contract.mjs",
+    "contract:approvals": "node --no-warnings scripts/approvals-contract.mjs",
+    "pin-age": "node scripts/pin-age.mjs",
+    "notices:check": "node scripts/third-party-notices.mjs --check",
+    "ci": "npm run check && npm run pin-age && npm run contract",
+    "package": "node scripts/package.mjs",
+    "verify:install": "node scripts/verify-install.mjs",
+    "release:verify": "node scripts/release-verify.mjs",
+    "measure": "node scripts/measure.mjs",
+    "size-gate": "node scripts/size-gate.mjs",
+    "measure:long": "node scripts/measure-long.mjs"
+  },
+  "devDependencies": {
+    "@electron/fuses": "^1.8.0",
+    "@ergonlabs/omni-client": "file:../omni/clients/ts",
+    "@fontsource/inter": "^5.3.0",
+    "@fontsource/jetbrains-mono": "^5.3.0",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.2",
+    "electron": "^45.2.0",
+    "electron-builder": "26.18.0",
+    "electron-updater": "^6.8.11",
+    "electron-vite": "^6.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.5",
+    "vitest": "^3.2.7"
+  }
+}

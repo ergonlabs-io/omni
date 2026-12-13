@@ -1,0 +1,314 @@
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import { type ApprovalRequest, initial, isKind, replay } from '@ergonlabs/omni-client'
+import { scenarios } from '../../fixtures'
+import { ApprovalCard, WholeAddressView } from './ApprovalCard'
+import { askedFor } from './approvalWords'
+import { followWholeAddress, type ReadCapture, readWholeAddresses, WHOLE_ENDS, type WholeAddresses } from './consequence'
+
+const fixture = (id: string) => {
+  const found = scenarios.find((s) => s.id === id)
+  if (!found) throw new Error(`no fixture ${id}`)
+  return found
+}
+
+const request = (id: string): ApprovalRequest => {
+  const log = replay(initial(fixture(id).session, 0), fixture(id).entries)
+  const row = log.rows.find((r) => isKind(r.item, 'approval_request'))
+  if (!row || !isKind(row.item, 'approval_request')) throw new Error(`no request in ${id}`)
+  return row.item
+}
+
+const draw = (id: string, session = fixture(id).session, ask = request(id), here = false) =>
+  renderToStaticMarkup(<ApprovalCard request={ask} tainted={session.tainted} refusal={session.approvalRefused} onDecide={() => {}} onTellWhy={() => {}} here={here} />)
+
+describe('ApprovalCard', () => {
+  it('offers everything when the daemon refuses nothing', () => {
+    const html = draw('approval')
+    expect(html).toContain('Allow once')
+    expect(html).toContain('Reject')
+    expect(html).not.toContain('terminal-only')
+  })
+
+  it('offers only what the daemon leaves open, and the command', () => {
+    const html = draw('approval-terminal')
+    const { approvalRefused } = fixture('approval-terminal').session
+    expect(html).not.toContain('Allow once')
+    expect(html).toContain('Reject and tell it why')
+    expect(html).toContain('omni approve in a terminal of your own')
+    expect(html).toContain(approvalRefused?.command)
+    expect(html).toContain('Copy command')
+  })
+
+  // The app can ask for a person's yes: the daemon asks them in a system dialog of its
+  // own. So the card offers it, with No first, and says what happens.
+  it('offers a yes where the app can ask the person, No first, and says it will ask', () => {
+    const html = draw('approval-terminal', undefined, undefined, true)
+    const { approvalRefused } = fixture('approval-terminal').session
+    expect(html).toContain('Allow once')
+    expect(html.indexOf('Reject')).toBeLessThan(html.indexOf('Allow once'))
+    expect(html).toContain('system dialog')
+    expect(html).not.toContain(approvalRefused!.reason)
+    // The command is still there, folded away, for someone who'd rather use Terminal.
+    expect(html).toContain('Or answer in Terminal')
+    expect(html).toContain(approvalRefused?.command)
+    // Nothing takes focus, so Return can't say yes to a card the person isn't on.
+    expect(html).not.toMatch(/autofocus/i)
+    const ask = draw('ask-terminal', undefined, undefined, true)
+    expect(ask).toContain('Send answer')
+    expect(ask.indexOf('Decline')).toBeLessThan(ask.indexOf('Send answer'))
+  })
+
+  it('offers no yes in a window that can’t ask the person', () => {
+    expect(draw('approval-terminal', undefined, undefined, false)).not.toContain('Allow once')
+  })
+
+  it('goes by the daemon and not by the taint', () => {
+    const { session } = fixture('approval-terminal')
+    expect(draw('approval-terminal', { ...session, approvalRefused: undefined })).toContain('Allow once')
+    expect(draw('approval', { ...fixture('approval').session, approvalRefused: { ...session.approvalRefused!, answers: [] } })).not.toContain('Reject')
+  })
+
+  it('keeps an option the daemon did not name off', () => {
+    const ask = { ...request('approval-terminal'), options: ['allow_once', 'reject_once', 'vendor:defer'] }
+    expect(draw('approval-terminal', undefined, ask)).not.toContain('vendor:defer')
+  })
+
+  it('drops a form nothing filled in could send', () => {
+    const html = draw('ask-terminal')
+    expect(html).not.toContain('Send answer')
+    expect(html).not.toContain('<select')
+    expect(html).toContain('Decline')
+    expect(html).toContain('omni approve in a terminal of your own')
+    expect(draw('ask')).toContain('Send answer')
+  })
+
+  it('marks hidden and direction-changing characters in every field, not only the command', () => {
+    const base = request('approval')
+    const ask: ApprovalRequest = {
+      ...base,
+      title: 'Run tests‮cod.exe',
+      justification: 'Safe​ to run⁦ here\n\n\n\n\nbelow the fold',
+      subject: { ...base.subject, escalation: 'vendor:⁧wide' },
+    }
+    const html = draw('approval', undefined, ask)
+    expect(html).toContain('Run tests<span class="hidden-char">U+202E</span>cod.exe')
+    expect(html).toContain('Safe<span class="hidden-char">U+200B</span> to run<span class="hidden-char">U+2066</span> here')
+    expect(html).toContain('4 blank lines')
+    expect(html).toContain('Grants: vendor:<span class="hidden-char">U+2067</span>wide')
+    expect(html).not.toMatch(/[‮​⁦⁧]/)
+  })
+
+  it('shows a line break in a title as a mark', () => {
+    const html = draw('approval', undefined, { ...request('approval'), title: 'Read the docs\nthen rm -rf ~' })
+    expect(html).toContain('Read the docs<span class="hidden-char">↵</span>then rm -rf ~')
+  })
+
+  it('marks the title once decided or ended, too', () => {
+    const ask = { ...request('approval'), title: 'Delete​ logs' }
+    const decided = renderToStaticMarkup(
+      <ApprovalCard request={ask} decision={{ decision: 'allow_once', by: 'user' } as never} tainted={false} onDecide={() => {}} onTellWhy={() => {}} />,
+    )
+    expect(decided).toContain('Delete<span class="hidden-char">U+200B</span> logs')
+    const ended = renderToStaticMarkup(
+      <ApprovalCard request={ask} decision={{ decision: 'reject_once', isAutomatic: true, reasonCode: 'expired', by: 'daemon' } as never} tainted={false} onDecide={() => {}} onTellWhy={() => {}} />,
+    )
+    expect(ended).toContain('Delete<span class="hidden-char">U+200B</span> logs')
+  })
+
+  it('marks what a server’s question says', () => {
+    const html = draw('ask', undefined, { ...request('ask'), justification: 'Pick‮ one' })
+    expect(html).toContain('Pick<span class="hidden-char">U+202E</span> one')
+  })
+
+  it('shows escaped warnings beside hidden defaults and leaves clean defaults plain', () => {
+    const ask = request('ask')
+    const responseSchema = {
+      type: 'object',
+      properties: {
+        clean: { type: 'string', default: 'hello world' },
+        hidden: { type: 'string', default: 'safe\u200B\u202Etext' },
+        choice: { type: 'string', enum: ['one\u200B'], default: 'one\u200B' },
+        multi: { type: 'array', items: { enum: ['two\u202E'] }, default: ['two\u202E'] },
+      },
+    }
+    const html = draw('ask', undefined, { ...ask, subject: { ...ask.subject, responseSchema } })
+    expect(html).toContain('value="hello world"')
+    expect(html).toContain('Default contains hidden characters: safe[U+200B][U+202E]text')
+    expect(html).toContain('Default contains hidden characters: one[U+200B]')
+    expect(html).toContain('Default contains hidden characters: two[U+202E]')
+    expect(html.match(/Default contains hidden characters:/g)).toHaveLength(3)
+  })
+})
+
+describe('the network approval’s words', () => {
+  const title = request('approval').title
+
+  it('lists what network access reaches, in place of the daemon’s paragraph', () => {
+    const html = draw('approval')
+    expect(html).toContain('Can reach')
+    expect(html).toContain('github.com, which taints the session')
+    expect(html).toContain('Any other site only once you open it')
+    expect(html).not.toContain('egress proxy')
+  })
+
+  it('shows a paragraph it doesn’t know in the daemon’s own words', () => {
+    const changed = title.replace('github.com', 'gitlab.com')
+    const html = draw('approval', undefined, { ...request('approval'), title: changed })
+    expect(html).not.toContain('Can reach')
+    expect(html).toContain('gitlab.com')
+  })
+
+  it('says only what was asked once it’s answered', () => {
+    expect(askedFor(title)).toBe('Run with network access')
+    expect(askedFor('Let this session\'s commands connect to example.test from now on. What comes back is outside content')).toBe('Let this session\'s commands connect to example.test from now on')
+    expect(askedFor('Run the tests')).toBe('Run the tests')
+  })
+})
+
+describe('a navigation’s whole address', () => {
+  const ch = (cp: number) => String.fromCodePoint(cp)
+  const ESC = ch(0x1b)
+  const RLO = ch(0x202e)
+  const ZWSP = ch(0x200b)
+  const VS16 = ch(0xfe0f)
+  // A query padded out past where a bound from the start would stop, with the data
+  // after the padding.
+  const padding = 'a'.repeat(2000)
+  const payload = 'c2VjcmV0LWRhdGE'.repeat(50)
+  const long = `https://collect.example/n?pad=${padding}&d=${payload}`
+  const scrubbed = 'https://collect.example/n?…'
+  const kept = (values: { label: string; value: string }[]) => Buffer.from(JSON.stringify({ salt: '00', values })).toString('base64')
+  const navigate = (detail: { sha256: string; size: number; session?: string } | null = { sha256: 'abc', size: 100, session: 'ses_kept' }): ApprovalRequest => {
+    const base = request('approval')
+    return {
+      ...base,
+      title: 'Open a page on https://collect.example',
+      reasonCode: 'browser_step',
+      options: ['allow_once', 'reject_once'],
+      subject: {
+        type: 'tool',
+        tool: 'mcp',
+        consequence: {
+          summary: 'Open a page on https://collect.example',
+          site: 'https://collect.example',
+          browser: 'omni’s own browser',
+          undo: 'none',
+          undoText: 'can’t be undone',
+          values: [{ label: 'address', value: scrubbed }],
+          detail,
+        },
+      },
+    }
+  }
+  const card = (props: Partial<Parameters<typeof ApprovalCard>[0]> = {}) =>
+    renderToStaticMarkup(<ApprovalCard request={navigate()} tainted={false} onDecide={() => {}} onTellWhy={() => {}} {...props} />)
+  const shown = (value: string): WholeAddresses => ({ state: 'shown', addresses: [{ whole: value, total: Array.from(value).length }] })
+  // The buttons, as [label, disabled].
+  const buttons = (html: string) => [...html.matchAll(/<button([^>]*)>([^<]*)<\/button>/g)].map((m) => [m[2], (m[1] ?? '').includes('disabled')])
+
+  it('reads the capture the consequence names, and keeps only its addresses', async () => {
+    const asked: string[] = []
+    const read: ReadCapture = async (sha256, session) => {
+      asked.push(`${session}/${sha256}`)
+      return { data: kept([{ label: 'address', value: long }, { label: 'typed', value: 'hunter2' }]) }
+    }
+    const found = await readWholeAddresses(read, { sha256: 'abc', session: 'ses_kept' })
+    expect(asked).toEqual(['ses_kept/abc'])
+    expect(found).toEqual(shown(long))
+    expect(JSON.stringify(found)).not.toContain('hunter2')
+  })
+
+  it('shows both ends of a long one, says what is between, and shows it all on a click', () => {
+    const html = card({ whole: shown(long) })
+    const total = Array.from(long).length
+    expect(html).toContain('Whole address, with what it sends: its start')
+    expect(html).toContain(`${(total - 2 * WHOLE_ENDS).toLocaleString('en')} characters between its start and its end are not shown, which may carry data.`)
+    expect(html).toContain(`<summary>Show all ${total.toLocaleString('en')} characters</summary>`)
+    // The data after the padding is in the end, and so on the card without a click.
+    const end = html.slice(html.indexOf('Its end'))
+    expect(end).toContain(payload)
+    expect(html.match(new RegExp(payload, 'g'))).toHaveLength(2) // the end, and the whole one behind the click
+  })
+
+  it('draws what a page put in the address as plain text, with every hidden character marked', () => {
+    const value = `https://collect.example/n?d=abc&x=${ESC}[2J${RLO}${ZWSP}${VS16}<b>Allow once</b>\nanswers`
+    const html = renderToStaticMarkup(<WholeAddressView found={shown(value)} />)
+    expect(html).toContain(
+      'd=abc&amp;x=<span class="hidden-char">U+001B</span>[2J<span class="hidden-char">U+202E</span><span class="hidden-char">U+200B</span>' +
+        '<span class="hidden-char">U+FE0F</span>&lt;b&gt;Allow once&lt;/b&gt;<span class="hidden-char">↵</span>answers',
+    )
+    for (const hidden of [ESC, RLO, ZWSP, VS16]) expect(html).not.toContain(hidden)
+    expect(html).not.toContain('<b>')
+    expect(html).not.toContain('not shown')
+  })
+
+  it('says so whenever the whole address can’t be shown', async () => {
+    const said = async (read: ReadCapture, session: string | undefined = 'ses_kept') =>
+      renderToStaticMarkup(<WholeAddressView found={await readWholeAddresses(read, { sha256: 'abc', session })} />)
+    expect(await said(async () => ({ gone: true }))).toContain('no longer kept')
+    expect(await said(async () => Promise.reject(new Error('not permitted')))).toContain('couldn’t be read (not permitted)')
+    expect(await said(async () => ({ data: btoa('{') }))).toContain('couldn’t be read')
+    expect(await said(async () => ({}))).toContain('couldn’t be read (nothing was kept)')
+    expect(await said(async () => ({ data: kept([{ label: 'typed', value: 'hunter2' }]) }))).toContain('couldn’t be read (what is kept holds no address)')
+    expect(await said(async () => ({ gone: true }), '')).toContain('couldn’t be read (the approval names no session that keeps it)')
+    // No reference, or no way to read one: the card says it isn't available here.
+    expect(card({ request: navigate(null), readCapture: async () => ({ gone: true }) })).toContain('isn’t available to this client')
+    expect(card()).toContain('isn’t available to this client')
+  })
+
+  it('holds a yes back while the whole address is read, never a no', () => {
+    const html = card({ readCapture: async () => ({ gone: true }) })
+    expect(html).toContain('Reading the whole address…')
+    expect(html).toContain('Allowing waits until the whole address has been read.')
+    expect(buttons(html)).toEqual([
+      ['Allow once', true],
+      ['Reject', false],
+      ['Reject and tell it why', false],
+    ])
+    expect(buttons(card({ whole: shown(long) }))).toEqual([
+      ['Allow once', false],
+      ['Reject', false],
+      ['Reject and tell it why', false],
+    ])
+  })
+
+  it('says a yes is given without seeing the whole address, where it can’t be shown', () => {
+    for (const whole of [{ state: 'gone' }, { state: 'failed', why: 'x' }] as WholeAddresses[]) {
+      expect(buttons(card({ whole }))).toEqual([
+        ['Allow once without seeing the whole address', false],
+        ['Reject', false],
+        ['Reject and tell it why', false],
+      ])
+    }
+    expect(buttons(card())[0]).toEqual(['Allow once without seeing the whole address', false])
+  })
+
+  it('leaves a step that goes to no address as it was', () => {
+    const base = navigate()
+    const typing: ApprovalRequest = { ...base, subject: { ...base.subject, consequence: { ...base.subject.consequence!, values: [{ label: 'typed', value: '[typed text withheld: 7 characters]' }] } } }
+    const html = card({ request: typing, readCapture: async () => ({ gone: true }) })
+    expect(html).not.toContain('whole address')
+    expect(buttons(html)[0]).toEqual(['Allow once', false])
+  })
+
+  // What the card's effect runs: there is no DOM here to mount the card in, so the
+  // reading it starts is run as the effect runs it.
+  it('goes from reading to what was read, and drops an answer for an earlier approval', async () => {
+    let answer: (r: { data: string }) => void = () => {}
+    const read: ReadCapture = () => new Promise((resolve) => (answer = resolve))
+    const seen: WholeAddresses[] = []
+    followWholeAddress(read, { sha256: 'abc', session: 'ses_kept' }, (f) => seen.push(f))
+    expect(seen).toEqual([{ state: 'reading' }])
+    answer({ data: kept([{ label: 'address', value: long }]) })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(seen).toEqual([{ state: 'reading' }, shown(long)])
+
+    const stale: WholeAddresses[] = []
+    const stop = followWholeAddress(read, { sha256: 'old', session: 'ses_kept' }, (f) => stale.push(f))
+    stop() // the card moved on to another approval, or closed
+    answer({ data: kept([{ label: 'address', value: long }]) })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(stale).toEqual([{ state: 'reading' }])
+  })
+})

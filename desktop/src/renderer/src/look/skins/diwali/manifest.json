@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "id": "diwali",
+  "version": 1,
+  "name": "Diwali",
+  "description": "Diyas, rangoli patterns and warm gold.",
+  "extends": "dark",
+  "season": {
+    "from": "10-10",
+    "to": "11-20"
+  },
+  "tokens": {
+    "solid": "#ffc857",
+    "on-solid": "#2a1500",
+    "focus": "#ffd98a"
+  },
+  "pattern": {
+    "asset": "pattern.svg",
+    "size": 120,
+    "opacity": 0.1
+  },
+  "art": {
+    "sidebar": {
+      "asset": "diya-small.svg",
+      "size": 30,
+      "opacity": 1,
+      "animation": "flicker"
+    },
+    "empty": {
+      "asset": "diya.svg",
+      "size": 150,
+      "opacity": 1,
+      "animation": "flicker"
+    },
+    "composer": {
+      "asset": "diya-small.svg",
+      "size": 40,
+      "opacity": 1,
+      "animation": "flicker"
+    }
+  },
+  "assets": {
+    "diya-small.svg": {
+      "sha256": "e35ce5c7a47c46b4c93b993a0a6fe4e28c9032999d68011502aa242c035f4b2f"
+    },
+    "diya.svg": {
+      "sha256": "6663bc9d05205606ed22c7269e5062d73781746789c9e3dfbc36dd52d051b70d"
+    },
+    "pattern.svg": {
+      "sha256": "c557d591fd1f35b9c31a5b270051280b01f62d89f0580534be2692c162f586e0"
+    }
+  },
+  "credits": "Original art made for omni."
+}

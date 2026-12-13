@@ -1,0 +1,7 @@
+{
+  "_why": "Set from docs/measurements.jsonl (Nov 2026: 129 MB download, 286 MB installed, 411 MB idle, daemon 29 MB) with about 20% room for a different machine. A later change (Nov 2026) added the archives of the Node runtime, the document engine and the browser driver, which the app carries so a person never waits on a download: 85.9 MB on Apple silicon (38.2 + 44.5 + 3.2), already compressed. Measured on this Mac, the dmg went from 133.9 to 219.6 MB and the app from 297.8 to 386.0 MB, so dmgMB went from 150 to 265 and installMB from 350 to 465. Raise a limit in the same change that grows the app, and say why in the commit.",
+  "dmgMB": 265,
+  "installMB": 465,
+  "idleMB": 500,
+  "daemonIdleMB": 60
+}

@@ -1,0 +1,401 @@
+# Cuts a desktop release from a v* tag: builds the omni daemon at the version pinned in
+# packaging/omni.pin, packages the app around it, signs and notarizes it, checks it, and
+# publishes the dmg, the update files and their checksums to a GitHub Release.
+#
+# Two jobs, so the token that can write to the repository never sits beside code from
+# npm, Go modules or omni's Makefile. `build` runs all of that with a read-only token it
+# doesn't keep in the checkout; `publish` has the write token and runs only `gh` on the
+# files `build` made. Actions are pinned to commits, with the tag each came from beside it.
+#
+# Like omni's release.yml, a manual run builds and verifies and never publishes. With the
+# signing secrets set it signs and notarizes too, so it is also the dress rehearsal for a
+# tag, and then it has to be run on a commit that is on main. Without them (a fork, or before the secrets exist) it builds ad hoc, which the
+# checks accept.
+#
+# A tag without the secrets fails, unless the repository variable UNSIGNED_RELEASE names
+# that exact tag (Settings > Secrets and variables > Actions > Variables, e.g. v1.0.0).
+# Then it is published ad hoc signed, on purpose: the dmg, the zip and SHA256SUMS, with no
+# update feed, and release notes that say it is unsigned and how to open it. The variable
+# names one tag, so a later tag can't go out unsigned by accident; clear it after use.
+#
+# The package.json version is the version. The tag has to say the same, because the
+# daemon inside is stamped with it and the updater compares it.
+name: release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build, e.g. v0.1.0 (must match package.json). Verifies only; never publishes."
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # An Apple silicon runner builds both architectures: Electron and Go cross-build, and
+    # one electron-builder run writes one latest-mac.yml naming both zips. (Two runners
+    # would each write their own, and the second upload would replace the first.)
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      publish: ${{ steps.v.outputs.publish }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+      omni: ${{ steps.v.outputs.omni }}
+      signed: ${{ steps.signing.outputs.signed }}
+    defaults:
+      run:
+        working-directory: omni-desktop
+    steps:
+      # Side by side, because package.json depends on ../omni/clients/ts.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          path: omni-desktop
+          # All of history, so the tag's commit can be looked for on main.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # What the person typed and the pin file reach the shell as variables, never as
+      # part of the script, and both are held to their exact shape before they're used.
+      - name: Resolve version
+        id: v
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            tag=$GITHUB_REF_NAME
+            publish=true
+          else
+            tag=$INPUT_VERSION
+            publish=false
+          fi
+          if ! [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::the version is not vMAJOR.MINOR.PATCH[-suffix]"
+            exit 1
+          fi
+          bare=${tag#v}
+          have=$(node -p "require('./package.json').version")
+          if [ "$bare" != "$have" ]; then
+            echo "::error::$tag does not match package.json ($have). Bump it in a commit and tag that commit."
+            exit 1
+          fi
+          omni=$(tr -d '[:space:]' < packaging/omni.pin)
+          if ! [[ $omni =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::packaging/omni.pin is not a full commit id"
+            exit 1
+          fi
+          # A prerelease must not become the release the updater treats as latest.
+          case "$tag" in
+            *-*) prerelease=true ;;
+            *)   prerelease=false ;;
+          esac
+          {
+            echo "tag=$tag"
+            echo "bare=$bare"
+            echo "publish=$publish"
+            echo "prerelease=$prerelease"
+            echo "omni=$omni"
+          } >> "$GITHUB_OUTPUT"
+
+      # Which signing secrets exist. A tag with any missing is a failed release: an
+      # ad-hoc app can't be updated, and shipping one would strand everyone who installs it.
+      # The one exception is a tag the UNSIGNED_RELEASE variable names exactly: that one is
+      # meant to ship ad hoc, and says so in its notes.
+      - name: Check the signing secrets
+        id: signing
+        env:
+          UNSIGNED_RELEASE: ${{ vars.UNSIGNED_RELEASE }}
+          TAG: ${{ steps.v.outputs.tag }}
+          CERT: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          API_KEY: ${{ secrets.APPLE_API_KEY_P8 }}
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          PUBLISH: ${{ steps.v.outputs.publish }}
+        run: |
+          missing=""
+          [ -n "$CERT" ] || missing="$missing MACOS_CERTIFICATE_P12_BASE64"
+          [ -n "$CERT_PASSWORD" ] || missing="$missing MACOS_CERTIFICATE_PASSWORD"
+          [ -n "$API_KEY" ] || missing="$missing APPLE_API_KEY_P8"
+          [ -n "$API_KEY_ID" ] || missing="$missing APPLE_API_KEY_ID"
+          [ -n "$API_ISSUER" ] || missing="$missing APPLE_API_ISSUER"
+          if [ -z "$missing" ]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          elif [ "$PUBLISH" = true ] && [ "$UNSIGNED_RELEASE" = "$TAG" ]; then
+            echo "::warning::publishing $TAG ad hoc signed and not notarized, as UNSIGNED_RELEASE says (secrets not set:$missing). It has updates off; clear the variable after this release."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          elif [ "$PUBLISH" = true ]; then
+            echo "::error::a release has to be signed and notarized; these secrets are not set:$missing. To publish this tag ad hoc on purpose, set the repository variable UNSIGNED_RELEASE to $TAG."
+            exit 1
+          else
+            echo "::warning::not signing (secrets not set:$missing). This run builds ad hoc."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # A tag can be pushed on any commit, merged or not, and a manual run from any
+      # branch. So what is published or signed has to be on main. An unsigned manual run
+      # does neither, and is how a release is rehearsed before it reaches main.
+      - name: Check this commit is on main
+        if: github.event_name == 'push' || steps.signing.outputs.signed == 'true'
+        run: node scripts/on-main.mjs HEAD .
+
+      # The pinned omni, for the daemon and for the TypeScript client the app is built on.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: ergonlabs-io/omni
+          ref: ${{ steps.v.outputs.omni }}
+          path: omni
+          # Read-only access to omni, if it is private. The workflow's own token only
+          # reaches this repository.
+          token: ${{ secrets.OMNI_CHECKOUT_TOKEN || github.token }}
+          # All of history, for the check below.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Before anything from that checkout runs. A manual run too: with the signing
+      # secrets set it signs what it builds.
+      - name: Check the omni pin is on omni's main
+        env:
+          OMNI_COMMIT: ${{ steps.v.outputs.omni }}
+        run: node scripts/on-main.mjs "$OMNI_COMMIT" ../omni
+
+      # No dependency caches here: a release is built from what the lock files name,
+      # not from what an earlier run left behind.
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: omni/go.mod
+          cache: false
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+
+      - name: Gate - pin age
+        run: npm run pin-age
+
+      - name: Install
+        run: |
+          (cd ../omni/clients/ts && npm ci && npm run build)
+          npm ci
+
+      - name: Gate - typecheck, test, build
+        run: npm run check
+
+      # The App Store Connect key is a file on disk for the duration of the build, and is
+      # removed at the end whether or not the build worked.
+      - name: Write the notarization key
+        if: steps.signing.outputs.signed == 'true'
+        env:
+          API_KEY: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          umask 077
+          printf '%s\n' "$API_KEY" > "$RUNNER_TEMP/AuthKey.p8"
+          echo "APPLE_API_KEY=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+
+      # The secrets are in this step's environment and no other's.
+      - name: Package
+        env:
+          OMNI_SRC: ../omni
+          OMNI_ARCHS: all
+          OMNI_RELEASE: ${{ steps.signing.outputs.signed == 'true' && '1' || '' }}
+          CSC_LINK: ${{ steps.signing.outputs.signed == 'true' && secrets.MACOS_CERTIFICATE_P12_BASE64 || '' }}
+          CSC_KEY_PASSWORD: ${{ steps.signing.outputs.signed == 'true' && secrets.MACOS_CERTIFICATE_PASSWORD || '' }}
+          APPLE_API_KEY_ID: ${{ steps.signing.outputs.signed == 'true' && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER: ${{ steps.signing.outputs.signed == 'true' && secrets.APPLE_API_ISSUER || '' }}
+        run: npm run package
+
+      - name: Remove the notarization key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/AuthKey.p8"
+
+      # Files, version, daemon, feed, and the signature, Gatekeeper and the notarization
+      # ticket when it is signed.
+      - name: Verify the build
+        env:
+          OMNI_ARCHS: all
+          OMNI_RELEASE: ${{ steps.signing.outputs.signed == 'true' && '1' || '' }}
+        run: npm run release:verify -- --built
+
+      # Dmg and installed size for both architectures, then idle memory of the Apple
+      # silicon app and its daemon, against packaging/budget.json. Each says which limit
+      # is over and by how much. The Intel app's memory is not measured here: this runner
+      # is Apple silicon, and Rosetta numbers would not be an Intel Mac's.
+      - name: Gate - size, both architectures
+        run: npm run size-gate
+
+      - name: Gate - idle memory (Apple silicon)
+        run: npm run measure
+
+      # Published beside the files, so a download can be checked against them.
+      - name: Checksums
+        if: steps.signing.outputs.signed == 'true'
+        working-directory: omni-desktop/dist
+        run: shasum -a 256 omni-*.dmg omni-*.zip omni-*.blockmap latest-mac.yml > SHA256SUMS
+
+      # An ad-hoc release publishes no update feed (latest-mac.yml) and no blockmaps, which
+      # only the updater reads. Its own copies have updates off, so they would never read
+      # them, and a signed copy must never be offered an ad-hoc build: with no feed in the
+      # release there is nothing to offer.
+      - name: Checksums (ad hoc)
+        if: steps.signing.outputs.signed != 'true'
+        working-directory: omni-desktop/dist
+        run: shasum -a 256 omni-*.dmg omni-*.zip > SHA256SUMS
+
+      # Exactly what a release holds, and only from a build that passed everything above.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.signing.outputs.signed == 'true'
+        with:
+          name: release-files
+          path: |
+            omni-desktop/dist/omni-*.dmg
+            omni-desktop/dist/omni-*.zip
+            omni-desktop/dist/omni-*.blockmap
+            omni-desktop/dist/latest-mac.yml
+            omni-desktop/dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.signing.outputs.signed != 'true'
+        with:
+          name: release-files
+          path: |
+            omni-desktop/dist/omni-*.dmg
+            omni-desktop/dist/omni-*.zip
+            omni-desktop/dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
+      # What was built and measured, kept even when a gate failed, to look at.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: omni-desktop-${{ steps.v.outputs.bare }}
+          path: |
+            omni-desktop/dist/*.dmg
+            omni-desktop/dist/*.zip
+            omni-desktop/dist/*.blockmap
+            omni-desktop/dist/latest-mac.yml
+            omni-desktop/docs/measurements.jsonl
+          retention-days: 7
+
+  # The only job that can write to the repository. It checks out nothing and installs
+  # nothing.
+  publish:
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # create the release and upload its assets
+    steps:
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          name: release-files
+          path: dist
+
+      - name: Check the files against their checksums
+        working-directory: dist
+        run: sha256sum -c SHA256SUMS
+
+      # A draft first, so the updater never sees a release with some of its files.
+      - name: Publish release
+        if: needs.build.outputs.signed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+          OMNI_COMMIT: ${{ needs.build.outputs.omni }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
+        run: |
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          Download the dmg, open it, and drag omni to Applications. It is signed and
+          notarized, so it opens without a warning, and it keeps itself up to date: it asks
+          before it installs anything.
+
+          Two downloads: \`omni-*-arm64.dmg\` for Apple silicon Macs and \`omni-*-x64.dmg\`
+          for Intel Macs. The updater picks the right one itself. The daemon inside each is
+          omni built from \`$OMNI_COMMIT\` for that architecture.
+
+          To check a download, put \`SHA256SUMS\` beside it and run
+          \`shasum -a 256 -c SHA256SUMS --ignore-missing\`.
+          EOF
+          prerelease=""
+          if [ "$PRERELEASE" = true ]; then
+            prerelease=--prerelease
+          fi
+          gh release create "$TAG" \
+            dist/omni-*.dmg dist/omni-*.zip dist/omni-*.blockmap dist/latest-mac.yml dist/SHA256SUMS \
+            --title "omni desktop $TAG" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --generate-notes \
+            --verify-tag \
+            --draft \
+            $prerelease
+          gh release edit "$TAG" --draft=false $prerelease
+
+      # The same, for a tag UNSIGNED_RELEASE let through: no update feed, and notes that say
+      # it is unsigned and how to open it the first time.
+      - name: Publish release (ad hoc)
+        if: needs.build.outputs.signed != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+          OMNI_COMMIT: ${{ needs.build.outputs.omni }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
+        run: |
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          **This release is not signed with a Developer ID or notarized by Apple.** It is ad hoc
+          signed. A signed, notarized build that updates itself comes in a later release.
+
+          Download the dmg, open it, and drag omni to Applications. The first time you open
+          it, macOS says it can't check omni for malicious software and won't open it. To
+          allow it once:
+
+          1. Click **Done** (or **OK**) in that message.
+          2. Open **System Settings > Privacy & Security**, scroll to Security, and click
+             **Open Anyway** beside the line about omni. It is there for about an hour after
+             you tried to open it.
+          3. Confirm when macOS asks, with your password or Touch ID. omni opens.
+
+          After that it opens like any other app.
+
+          **Updates are off** in this build, and omni > Check for Updates… says so: an ad-hoc
+          signature can't tell a real update from a fake one. To update, quit omni, download
+          the new dmg, and drag omni to Applications again. Your sessions and settings are
+          kept.
+
+          Two downloads: \`omni-*-arm64.dmg\` for Apple silicon Macs and \`omni-*-x64.dmg\`
+          for Intel Macs. The daemon inside each is omni built from \`$OMNI_COMMIT\` for that
+          architecture.
+
+          To check a download, put \`SHA256SUMS\` beside it and run
+          \`shasum -a 256 -c SHA256SUMS --ignore-missing\`.
+          EOF
+          prerelease=""
+          if [ "$PRERELEASE" = true ]; then
+            prerelease=--prerelease
+          fi
+          gh release create "$TAG" \
+            dist/omni-*.dmg dist/omni-*.zip dist/SHA256SUMS \
+            --title "omni desktop $TAG (unsigned)" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --generate-notes \
+            --verify-tag \
+            --draft \
+            $prerelease
+          gh release edit "$TAG" --draft=false $prerelease

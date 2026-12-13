@@ -1,0 +1,31 @@
+/* Settings' theme picker and Toybox. Tokens only. The miniatures set their own theme's
+   tokens, so each one is that theme and not the page's. */
+.look-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: var(--s3); margin-top: var(--s2); }
+.look-card { display: grid; gap: var(--s1); align-content: start; text-align: left; padding: var(--s2); border-radius: var(--r-lg); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text); cursor: default; }
+.look-card:hover { background: var(--overlay); }
+.look-card[aria-checked='true'] { box-shadow: inset 0 0 0 2px var(--focus); }
+.look-card-name { font-weight: 600; color: var(--text); margin-top: var(--s1); }
+.look-card-note { font: var(--type-sm); color: var(--text-3); }
+.look-grid + .look-actions, .look-actions { display: flex; align-items: center; gap: var(--s3); margin-top: var(--s4); }
+.look-said { font: var(--type-sm); color: var(--text-3); min-height: 18px; }
+.look-suggest { border-radius: var(--r-lg); padding: var(--s3); background: var(--amber-soft); box-shadow: inset 0 0 0 1px var(--amber-line); color: var(--text); margin-bottom: var(--s3); display: grid; gap: var(--s1); }
+.look-fine { font: var(--type-sm); color: var(--text-2); }
+.look-refused { margin-top: var(--s3); color: var(--red); font: var(--type-sm); }
+.link-btn { color: var(--text); text-decoration: underline; padding: 0; font: inherit; }
+
+.mini { position: relative; display: flex; height: 86px; overflow: hidden; border-radius: var(--r-md); background: var(--canvas); color: var(--text); font-family: var(--sans); box-shadow: inset 0 0 0 1px var(--line); }
+.mini.split { display: grid; grid-template-columns: 1fr 1fr; background: none; }
+.mini.split > span { display: block; }
+.mini.split .mini { border-radius: 0; box-shadow: none; }
+.mini-side { flex: none; width: 26%; background: var(--sidebar); display: grid; align-content: center; gap: 6px; padding: 0 8px; }
+.mini-side i { display: block; height: 5px; border-radius: 3px; background: var(--text-3); opacity: .6; }
+.mini-side i:first-child { background: var(--green); opacity: 1; }
+.mini-main { position: relative; flex: 1; display: grid; align-content: center; justify-items: start; gap: 5px; padding: 0 10px; min-width: 0; }
+.mini-main b { font-weight: 500; font-size: 10px; line-height: 14px; white-space: nowrap; max-width: 100%; overflow: hidden; }
+.mini-bubble { padding: 0 7px; border-radius: var(--r-sm); background: var(--bubble); color: var(--text); }
+.mini-text { color: var(--text-2); }
+.mini-btn { padding: 0 8px; border-radius: var(--r-sm); background: var(--solid); color: var(--on-solid); }
+.mini-pattern { position: absolute; inset: 0; pointer-events: none; }
+.mini-art { position: absolute; right: 6px; bottom: 4px; width: 38px; height: 38px; background-size: contain; background-repeat: no-repeat; pointer-events: none; }
+.look-block { padding: var(--s3) 0 var(--s4); border-bottom: 1px solid var(--line); margin-bottom: var(--s2); }
+.look-block .set-label { margin-bottom: var(--s1); }

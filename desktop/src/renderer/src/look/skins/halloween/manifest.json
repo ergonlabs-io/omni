@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "id": "halloween",
+  "version": 1,
+  "name": "Halloween",
+  "description": "Pumpkins and bats, in orange on a dark night.",
+  "extends": "dark",
+  "season": {
+    "from": "10-15",
+    "to": "11-01"
+  },
+  "tokens": {
+    "solid": "#ff8a1f",
+    "on-solid": "#1a0b00",
+    "focus": "#ffa94d"
+  },
+  "pattern": {
+    "asset": "pattern.svg",
+    "size": 120,
+    "opacity": 0.1
+  },
+  "art": {
+    "sidebar": {
+      "asset": "bat.svg",
+      "size": 28,
+      "opacity": 0.9,
+      "animation": "sway"
+    },
+    "empty": {
+      "asset": "pumpkin.svg",
+      "size": 140,
+      "opacity": 1,
+      "animation": "float"
+    },
+    "composer": {
+      "asset": "pumpkin-small.svg",
+      "size": 40,
+      "opacity": 0.95
+    }
+  },
+  "assets": {
+    "bat.svg": {
+      "sha256": "1d700068c5559ea193fc1f1b04e535611cbbe10f3a41b489682820115dc5e8f1"
+    },
+    "pattern.svg": {
+      "sha256": "09b0307719685d2a03cdd5779411b3f66c77b803625e8d565e3ca19c4d2b4a3b"
+    },
+    "pumpkin-small.svg": {
+      "sha256": "cdd0ec9e8213440eca25b742099f0f9fe8e069695bbe31eb1d4671ba06f5eb79"
+    },
+    "pumpkin.svg": {
+      "sha256": "2455a92cc5dd19af9ae7ba7791aeef748a7b1b515e6530459be2a0751aa76f02"
+    }
+  },
+  "credits": "Original art made for omni."
+}

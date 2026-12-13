@@ -1,0 +1,266 @@
+import { EventEmitter } from 'node:events'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { RENOUNCE } from './approve'
+
+// The renderer's daemon connections, with a stand-in Electron and socket: each page has
+// one at a time, and it is closed when the page goes.
+
+type Handler = (e: { sender: unknown }, ...args: unknown[]) => unknown
+
+const world = vi.hoisted(() => ({
+  handles: new Map<string, Handler>(),
+  ons: new Map<string, Handler>(),
+  transports: [] as { closed: boolean; sent: string[]; close(): void; send(f: string): void; onClose?: () => void; onFrame?: (f: string) => void }[],
+  hold: undefined as undefined | Promise<void>,
+  shown: [] as string[],
+  log: '/nowhere/daemon.log',
+  installs: 0,
+  approved: 0,
+}))
+
+// The person's own answer, in the daemon's dialog, is approve.ts's to get: here it only
+// counts how many times it would have been asked.
+vi.mock('./approve', async (original) => ({
+  ...(await original<typeof import('./approve')>()),
+  approve: async () => {
+    world.approved++
+    return { ok: true }
+  },
+}))
+
+vi.mock('electron', () => ({
+  app: { getVersion: () => '0' },
+  dialog: {},
+  shell: { showItemInFolder: (path: string) => world.shown.push(path) },
+  ipcMain: {
+    handle: (name: string, fn: Handler) => world.handles.set(name, fn),
+    on: (name: string, fn: Handler) => world.ons.set(name, fn),
+  },
+}))
+vi.mock('@ergonlabs/omni-client/node', () => ({
+  connectSocket: async () => {
+    await world.hold
+    const t = {
+      closed: false,
+      sent: [] as string[],
+      onClose: undefined as undefined | (() => void),
+      close() {
+        if (t.closed) return
+        t.closed = true
+        t.onClose?.()
+      },
+      send(f: string) {
+        t.sent.push(f)
+      },
+    }
+    world.transports.push(t)
+    return t
+  },
+}))
+vi.mock('./sidecar', () => ({
+  checkDaemon: async () => ({ state: 'answering' }), daemonSocket: () => '/nowhere.sock', daemonLog: () => world.log, cliPath: () => undefined,
+  installChrome: async (onLine: (line: string) => void) => {
+    world.installs++
+    onLine('Downloading Chrome for Testing.')
+    return { ok: true, output: 'Installed.' }
+  },
+}))
+vi.mock('./keepCurrent', () => ({ settled: async () => {} }))
+
+class Page extends EventEmitter {
+  static next = 1
+  id = Page.next++
+  destroyed = false
+  received: unknown[][] = []
+  isDestroyed = () => this.destroyed
+  send = (...args: unknown[]) => this.received.push(args)
+  destroy() {
+    this.destroyed = true
+    this.emit('destroyed')
+  }
+}
+
+let page: Page
+const connect = (sender: unknown = page) => world.handles.get('daemon:connect')!({ sender }) as Promise<number>
+
+beforeEach(async () => {
+  vi.resetModules()
+  world.handles.clear()
+  world.ons.clear()
+  world.transports.length = 0
+  world.hold = undefined
+  world.shown.length = 0
+  world.log = '/nowhere/daemon.log'
+  world.installs = 0
+  page = new Page()
+  const { serveDaemon } = await import('./daemon')
+  serveDaemon(() => page as never)
+})
+
+describe('Chrome install IPC', () => {
+  it('only installs for the app’s own page and streams the command’s output there', async () => {
+    const install = world.handles.get('chrome:install')!
+    expect(world.installs).toBe(0)
+    expect(() => install({ sender: new Page() })).toThrow('refused')
+    expect(world.installs).toBe(0)
+    expect(await install({ sender: page }, 'ignored renderer command')).toEqual({ ok: true, output: 'Installed.' })
+    expect(world.installs).toBe(1)
+    expect(page.received).toEqual([['chrome:output', 'Downloading Chrome for Testing.']])
+  })
+
+  it('does not send output to a destroyed page', async () => {
+    page.destroy()
+    await world.handles.get('chrome:install')!({ sender: page })
+    expect(page.received).toEqual([])
+  })
+})
+
+describe('daemon connections', () => {
+  it('refuses a page that isn’t the window’s', async () => {
+    await expect(connect(new Page())).rejects.toThrow('refused')
+    expect(world.transports).toHaveLength(0)
+  })
+
+  it('closes a page’s connection when the page goes', async () => {
+    await connect()
+    expect(world.transports[0]!.closed).toBe(false)
+    page.destroy()
+    expect(world.transports[0]!.closed).toBe(true)
+  })
+
+  it('keeps one connection a page, closing the one before', async () => {
+    const first = await connect()
+    const second = await connect()
+    expect(second).not.toBe(first)
+    expect(world.transports.map((t) => t.closed)).toEqual([true, false])
+    page.destroy()
+    expect(world.transports.map((t) => t.closed)).toEqual([true, true])
+    expect(page.listenerCount('destroyed')).toBe(0)
+  })
+
+  it('watches a page once, however often it connects', async () => {
+    await connect()
+    await connect()
+    await connect()
+    expect(page.listenerCount('destroyed')).toBe(1)
+  })
+
+  it('closes a connection that opens after its page went', async () => {
+    let open: () => void = () => {}
+    world.hold = new Promise((r) => (open = r))
+    const pending = connect()
+    page.destroy()
+    open()
+    await expect(pending).rejects.toThrow()
+    expect(world.transports[0]!.closed).toBe(true)
+  })
+
+  it('leaves no connection behind when two connects cross', async () => {
+    let open: () => void = () => {}
+    world.hold = new Promise((r) => (open = r))
+    const a = connect()
+    const b = connect()
+    open()
+    await Promise.all([a, b])
+    expect(world.transports.filter((t) => !t.closed)).toHaveLength(1)
+  })
+
+  it('sends a frame only on the page’s current connection', async () => {
+    const id = await connect()
+    const send = world.ons.get('daemon:send')!
+    send({ sender: page }, id, '{"jsonrpc":"2.0","id":1,"method":"session.list"}')
+    send({ sender: page }, id + 1, '{"jsonrpc":"2.0","id":2,"method":"session.list"}')
+    send({ sender: new Page() }, id, '{"jsonrpc":"2.0","id":3,"method":"session.list"}')
+    expect(world.transports[0]!.sent).toEqual([RENOUNCE, '{"jsonrpc":"2.0","id":1,"method":"session.list"}'])
+  })
+
+  // The daemon won't ask the person for a connection that said this first, so a page
+  // can't put up omni's dialog however it spells its frames.
+  it('renounces a person’s yes on a page’s connection before anything of the page’s', async () => {
+    const id = await connect()
+    expect(world.transports[0]!.sent).toEqual([RENOUNCE])
+    world.ons.get('daemon:send')!({ sender: page }, id, '{"jsonrpc":"2.0","id":1,"method":"daemon.hello","params":{}}')
+    expect(world.transports[0]!.sent[0]).toBe(RENOUNCE)
+  })
+
+  it('passes on no frame of a page’s that asks for a person’s yes', async () => {
+    const id = await connect()
+    const send = world.ons.get('daemon:send')!
+    for (const frame of [
+      '{"jsonrpc":"2.0","id":1,"method":"approval.confirm"}',
+      '{"jsonrpc":"2.0","id":2,"method":"approval.authenticate"}',
+      '{"jsonrpc":"2.0","id":3,"method":"approval.c\\u006fnfirm"}',
+      '{"jsonrpc":"2.0","id":4,"METHOD":"approval.confirm"}',
+      '[{"jsonrpc":"2.0","id":5,"method":"approval.confirm"}]',
+    ])
+      send({ sender: page }, id, frame)
+    expect(world.transports[0]!.sent).toEqual([RENOUNCE])
+    expect(page.received.filter(([name]) => name === 'daemon:frame')).toHaveLength(4)
+  })
+})
+
+describe('approvals:decide', () => {
+  // Only the app's own page may ask, and only for itself: another page gets nothing, and
+  // no connection is opened or person asked for it.
+  const input = { sessionId: 'ses_1', approvalId: 'apr_1', decision: 'allow_once', clientMsgId: 'm1' }
+  it('is only for the app’s own page', async () => {
+    const decide = world.handles.get('approvals:decide')!
+    expect(await decide({ sender: new Page() }, input)).toEqual({ ok: false, problem: 'refused' })
+    expect(world.transports).toHaveLength(0)
+  })
+
+  // A page's script can make events of its own, but not the system's: without a press
+  // just now, it can't have omni's dialog put up.
+  it('asks only just after the person pressed something', async () => {
+    await connect()
+    world.transports.length = 0
+    const decide = world.handles.get('approvals:decide')!
+    expect(await decide({ sender: page }, input)).toEqual({ ok: false, problem: 'Press Allow to say yes.' })
+    page.emit('input-event', {}, { type: 'mouseMove' })
+    expect(await decide({ sender: page }, input)).toEqual({ ok: false, problem: 'Press Allow to say yes.' })
+    expect(world.transports).toHaveLength(0)
+    // A release, or the character a key makes, isn't a press.
+    for (const type of ['mouseUp', 'keyUp', 'char']) page.emit('input-event', {}, { type })
+    expect(await decide({ sender: page }, input)).toEqual({ ok: false, problem: 'Press Allow to say yes.' })
+    expect(world.approved).toBe(0)
+    // One click, down and up, asks once; a second ask needs another press.
+    page.emit('input-event', {}, { type: 'mouseDown' })
+    page.emit('input-event', {}, { type: 'mouseUp' })
+    expect(await decide({ sender: page }, input)).toEqual({ ok: true })
+    expect(await decide({ sender: page }, input)).toEqual({ ok: false, problem: 'Press Allow to say yes.' })
+    expect(world.approved).toBe(1)
+    page.emit('input-event', {}, { type: 'rawKeyDown' })
+    expect(await decide({ sender: page }, input)).toEqual({ ok: true })
+    expect(world.approved).toBe(2)
+    // A key held down repeats, but a repeat isn't another press.
+    page.emit('input-event', {}, { type: 'rawKeyDown', modifiers: ['isAutoRepeat'] })
+    page.emit('input-event', {}, { type: 'keyDown', modifiers: ['isautorepeat'] })
+    page.emit('input-event', {}, { type: 'keyDown', isAutoRepeat: true })
+    expect(await decide({ sender: page }, input)).toEqual({ ok: false, problem: 'Press Allow to say yes.' })
+    page.emit('input-event', {}, { type: 'keyDown', modifiers: [] })
+    expect(await decide({ sender: page }, input)).toEqual({ ok: true })
+    expect(world.approved).toBe(3)
+    const { recentlyTouched } = await import('./daemon')
+    page.emit('input-event', {}, { type: 'mouseDown' })
+    expect(recentlyTouched(page as never, Date.now() + 5000)).toBe(false)
+  })
+})
+
+describe('Show log', () => {
+  const show = (sender: unknown = page) => world.handles.get('daemon:show-log')!({ sender })
+
+  it('shows the daemon’s log in the Finder, and takes no path from the page', () => {
+    world.log = __filename
+    expect(world.handles.get('daemon:show-log')!({ sender: page }, '/etc/passwd')).toBeUndefined()
+    expect(world.shown).toEqual([__filename])
+  })
+
+  it('says where it would be when there is none', () => {
+    expect(show()).toContain('/nowhere/daemon.log')
+    expect(world.shown).toEqual([])
+  })
+
+  it('is only for the app’s own page', () => {
+    expect(() => show(new Page())).toThrow('refused')
+  })
+})

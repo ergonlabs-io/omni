@@ -1,0 +1,142 @@
+/* The built-in themes. A theme is a block of token values and nothing else: colours,
+   fonts, radii. tokens.css holds the default (dark) and light. Every colour pair here is
+   checked against WCAG AA by look/themes.test.ts, which reads this file, so a theme that
+   fails does not pass `npm run check`. Only Inter and JetBrains Mono ship with the app. */
+
+/* High contrast: black and white, strong edges, square corners. Text passes AAA. */
+[data-theme='contrast'] {
+  color-scheme: dark;
+  --sidebar: #000000;
+  --inset: #000000;
+  --canvas: #000000;
+  --surface: #0b0b0b;
+  --bubble: #161616;
+  --overlay: #0b0b0b;
+  --hover: rgba(255, 255, 255, .12);
+  --press: rgba(255, 255, 255, .2);
+  --selected: rgba(255, 255, 255, .18);
+  --line: rgba(255, 255, 255, .5);
+  --line-strong: rgba(255, 255, 255, .8);
+  --scrim: rgba(0, 0, 0, .75);
+  --text: #ffffff;
+  --text-2: #f2f2f2;
+  --text-3: #d8d8d8;
+  --solid: #ffffff;
+  --on-solid: #000000;
+  --green: #5dff8a;
+  --green-soft: rgba(93, 255, 138, .16);
+  --amber: #ffd24a;
+  --amber-soft: rgba(255, 210, 74, .14);
+  --amber-line: rgba(255, 210, 74, .8);
+  --red: #ff9a9a;
+  --red-soft: rgba(255, 154, 154, .16);
+  --focus: #ffd24a;
+  --r-sm: 3px; --r-md: 4px; --r-lg: 6px; --r-xl: 8px;
+  --shadow-1: none;
+  --shadow-2: 0 0 0 1px var(--line-strong);
+  --shadow-3: 0 0 0 2px var(--line-strong);
+}
+
+/* Terminal: phosphor green on black, one monospace face, almost no rounding. */
+[data-theme='terminal'] {
+  color-scheme: dark;
+  --sidebar: #030803;
+  --inset: #030803;
+  --canvas: #050c05;
+  --surface: #0a150a;
+  --bubble: #0f1c0f;
+  --overlay: #0c180c;
+  --hover: rgba(80, 255, 120, .07);
+  --press: rgba(80, 255, 120, .12);
+  --selected: rgba(80, 255, 120, .1);
+  --line: rgba(80, 255, 120, .16);
+  --line-strong: rgba(80, 255, 120, .34);
+  --scrim: rgba(0, 6, 0, .65);
+  --text: #c6ffc6;
+  --text-2: #8fe28f;
+  --text-3: #6cc16c;
+  --solid: #3dff70;
+  --on-solid: #021002;
+  --green: #3dff70;
+  --green-soft: rgba(61, 255, 112, .12);
+  --amber: #ffcc33;
+  --amber-soft: rgba(255, 204, 51, .1);
+  --amber-line: rgba(255, 204, 51, .4);
+  --red: #ff7070;
+  --red-soft: rgba(255, 112, 112, .12);
+  --focus: rgba(61, 255, 112, .85);
+  --sans: 'JetBrains Mono', ui-monospace, Menlo, monospace;
+  --r-sm: 2px; --r-md: 2px; --r-lg: 3px; --r-xl: 4px;
+  --shadow-1: none;
+  --shadow-2: 0 0 0 1px var(--line-strong);
+  --shadow-3: 0 0 0 1px var(--line-strong), 0 0 32px rgba(61, 255, 112, .08);
+}
+
+/* Mocha: a warm pastel dark with rounder corners and a peach accent. */
+[data-theme='mocha'] {
+  color-scheme: dark;
+  --sidebar: #1a1517;
+  --inset: #1a1517;
+  --canvas: #201a1c;
+  --surface: #2a2225;
+  --bubble: #322a2d;
+  --overlay: #342b2f;
+  --hover: rgba(255, 225, 215, .06);
+  --press: rgba(255, 225, 215, .1);
+  --selected: rgba(255, 225, 215, .09);
+  --line: rgba(255, 225, 215, .09);
+  --line-strong: rgba(255, 225, 215, .18);
+  --scrim: rgba(14, 8, 10, .6);
+  --text: #f0e6e8;
+  --text-2: #cdbfc3;
+  --text-3: #a89a9f;
+  --solid: #f5c2a8;
+  --on-solid: #2a1a14;
+  --green: #a6dba0;
+  --green-soft: rgba(166, 219, 160, .1);
+  --amber: #f0c987;
+  --amber-soft: rgba(240, 201, 135, .09);
+  --amber-line: rgba(240, 201, 135, .32);
+  --red: #f4929f;
+  --red-soft: rgba(244, 146, 159, .1);
+  --focus: rgba(245, 194, 168, .85);
+  --r-sm: 8px; --r-md: 10px; --r-lg: 14px; --r-xl: 20px;
+}
+
+/* Clear: colour-blind safe. Running, needs you and failed are blue, orange and pink, which
+   stay apart for red-green colour blindness, and the marks beside them carry the state too. */
+[data-theme='clear'] {
+  color-scheme: dark;
+  --sidebar: #101114;
+  --inset: #101114;
+  --canvas: #16171b;
+  --surface: #1e2025;
+  --bubble: #26282e;
+  --overlay: #272a30;
+  --hover: rgba(255, 255, 255, .06);
+  --press: rgba(255, 255, 255, .1);
+  --selected: rgba(255, 255, 255, .09);
+  --line: rgba(255, 255, 255, .09);
+  --line-strong: rgba(255, 255, 255, .18);
+  --scrim: rgba(0, 0, 0, .55);
+  --text: #f0f1f4;
+  --text-2: #c4c7cf;
+  --text-3: #9ea3ae;
+  --solid: #56b4e9;
+  --on-solid: #07141d;
+  --green: #56b4e9;
+  --green-soft: rgba(86, 180, 233, .12);
+  --amber: #e69f00;
+  --amber-soft: rgba(230, 159, 0, .1);
+  --amber-line: rgba(230, 159, 0, .4);
+  --red: #ff7ab6;
+  --red-soft: rgba(255, 122, 182, .12);
+  --focus: rgba(240, 228, 66, .95);
+}
+
+/* Reduce motion: the OS setting is in styles.css, and this is the same for the setting in
+   Settings, which sets data-motion on the root. */
+:root[data-motion='reduce'] *, :root[data-motion='reduce'] *::before, :root[data-motion='reduce'] *::after {
+  animation: none !important;
+  transition: none !important;
+}

@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "id": "christmas",
+  "version": 1,
+  "name": "Christmas",
+  "description": "Snow and lights.",
+  "extends": "dark",
+  "season": {
+    "from": "12-01",
+    "to": "01-06"
+  },
+  "tokens": {
+    "solid": "#ffd1d1",
+    "on-solid": "#3b0a0a",
+    "focus": "#9ad1ff"
+  },
+  "pattern": {
+    "asset": "pattern.svg",
+    "size": 140,
+    "opacity": 0.08,
+    "animation": "drift"
+  },
+  "art": {
+    "sidebar": {
+      "asset": "star-small.svg",
+      "size": 28,
+      "opacity": 1,
+      "animation": "twinkle"
+    },
+    "empty": {
+      "asset": "tree.svg",
+      "size": 140,
+      "opacity": 1
+    },
+    "composer": {
+      "asset": "lights.svg",
+      "size": 44,
+      "opacity": 1,
+      "animation": "twinkle"
+    }
+  },
+  "assets": {
+    "lights.svg": {
+      "sha256": "b37bee4085c1c61aa98deb7149f8badefda2cf027969a6da13c288c82840aff8"
+    },
+    "pattern.svg": {
+      "sha256": "f1bbe98ab09f57a3942078c5eb4877cd74e912d572dfd3316393f70dc3de3aee"
+    },
+    "star-small.svg": {
+      "sha256": "adefbd30edc4d94b66adbbd9a48f4a4b4be76acf9a162169c51f05a7a452315c"
+    },
+    "tree.svg": {
+      "sha256": "691482fde81c4a54b39dcefe6f3cb1a66d50db5a4a1d33f2ac9fbef6868e7c7c"
+    }
+  },
+  "credits": "Original art made for omni."
+}

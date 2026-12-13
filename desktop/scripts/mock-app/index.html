@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Fernway — Orders</title>
+<style>
+*{box-sizing:border-box} body{margin:0;font:14px/1.45 -apple-system,'Segoe UI',sans-serif;color:#1f2430;background:#f6f7f9}
+header{display:flex;align-items:center;gap:28px;padding:0 32px;height:60px;background:#fff;border-bottom:1px solid #e6e8ec}
+.logo{font-weight:700;font-size:17px;letter-spacing:-.2px;color:#2d4bd8} nav a{color:#5b6372;text-decoration:none;margin-right:20px} nav a.on{color:#1f2430;font-weight:600}
+main{padding:28px 32px;max-width:1180px} h1{font-size:22px;margin:0 0 4px} .sub{color:#6b7280;margin:0 0 22px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px;margin-bottom:22px}
+@media (max-width:720px){header{padding:0 20px;gap:20px}main{padding:22px 20px}th:nth-child(3),td:nth-child(3){display:none}nav a{margin-right:14px}}
+.card{background:#fff;border:1px solid #e6e8ec;border-radius:10px;padding:14px 16px} .card b{display:block;font-size:22px;margin-top:4px} .card span{color:#6b7280;font-size:12px}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e6e8ec;border-radius:10px;overflow:hidden}
+th,td{text-align:left;padding:11px 16px;border-bottom:1px solid #eef0f3} th{font-size:12px;color:#6b7280;font-weight:600;background:#fafbfc}
+.pill{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:600} .paid{background:#e8f6ee;color:#167a3e} .due{background:#fff4e0;color:#985b00} .ref{background:#fdecec;color:#b42318}
+.toolbar{display:flex;gap:10px;margin-bottom:14px} .toolbar input{flex:1;max-width:320px;padding:8px 12px;border:1px solid #d5d9e0;border-radius:8px;font:inherit}
+button,a.button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid #d5d9e0;background:#fff;cursor:pointer;text-decoration:none;color:inherit} button.primary,a.button.primary{background:#2d4bd8;color:#fff;border-color:#2d4bd8}
+form.signin{max-width:360px;margin:60px auto;background:#fff;border:1px solid #e6e8ec;border-radius:12px;padding:28px} form.signin label{display:block;margin:12px 0 4px;font-size:13px;color:#4b5563} form.signin input{width:100%;padding:9px 12px;border:1px solid #d5d9e0;border-radius:8px;font:inherit} form.signin button{width:100%;margin-top:18px}
+</style></head><body>
+<header><span class="logo">Fernway</span><nav><a href="/">Overview</a><a class="on" href="/">Orders</a><a href="/signin">Customers</a><a href="/signin">Settings</a></nav></header>
+<main id="m"></main>
+<script>
+const m=document.getElementById('m');
+if(location.pathname==='/anim'){document.title='Fernway — Live';m.innerHTML='<h1>Live orders</h1><p class="sub">Updates as they come in</p><div id="bar" style="height:10px;width:40%;background:#2d4bd8;border-radius:5px"></div>';const bar=document.getElementById('bar');const tick=(t)=>{bar.style.marginLeft=(Math.sin(t/400)+1)*25+'%';requestAnimationFrame(tick)};requestAnimationFrame(tick);}
+else if(location.pathname==='/orders/new'){document.title='Fernway — New order';m.innerHTML='<form class="signin" action="/orders" method="post"><h1>New order</h1><p class="sub">Saved to the local dev database.</p><label for="c">Customer</label><input id="c" name="customer" autocomplete="off"><label for="t">Total</label><input id="t" name="total" autocomplete="off"><button class="primary">Save order</button></form>';}
+else if(location.pathname==='/signin'){document.title='Fernway — Sign in';m.innerHTML='<form class="signin" action="/" method="post"><h1>Sign in</h1><p class="sub">Use your staging account.</p><label for="e">Email</label><input id="e" name="email" autocomplete="off"><label for="p">Password</label><input id="p" type="password" name="password" autocomplete="off" autofocus><button class="primary">Sign in</button></form>';}
+else{const rows=[['#4821','Ada Moreno','Mar 3','$148.00','paid'],['#4820','Theo Park','Mar 3','$62.50','due'],['#4819','Ines Duarte','Mar 2','$310.20','paid'],['#4818','Sam Okafor','Mar 2','$24.99','ref'],['#4817','Lena Fischer','Mar 1','$89.00','paid'],['#4816','Ravi Shah','Mar 1','$412.75','due'],['#4815','Mia Laurent','Feb 28','$57.40','paid']];
+const w={paid:'Paid',due:'Due',ref:'Refunded'};
+m.innerHTML='<h1>Orders</h1><p class="sub">Local dev build · seeded data</p><div class="cards"><div class="card"><span>Today</span><b>38</b></div><div class="card"><span>Revenue</span><b>$4,210</b></div><div class="card"><span>Refunds</span><b>2</b></div><div class="card"><span>Avg. order</span><b>$110.79</b></div></div><div class="toolbar"><input placeholder="Search orders" aria-label="Search orders"><button>Export</button><a class="button primary" id="new" href="/orders/new">New order</a></div><table><thead><tr><th>Order</th><th>Customer</th><th>Date</th><th>Total</th><th>Status</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+r[0]+'</td><td>'+r[1]+'</td><td>'+r[2]+'</td><td>'+r[3]+'</td><td><span class="pill '+r[4]+'">'+w[r[4]]+'</span></td></tr>').join('')+'</tbody></table>';}
+// Any press changes the page, so a script can time a click to the frame that shows it.
+document.addEventListener('mousedown',()=>{document.body.style.background=document.body.style.background?'':'#eef1ff'});
+</script></body></html>
