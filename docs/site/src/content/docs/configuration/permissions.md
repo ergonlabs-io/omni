@@ -661,13 +661,15 @@ only in the memory of the client that asked for it.
 On a Mac you can also say yes in the omni app. The app doesn't give the yes itself: it
 asks the daemon, and the daemon asks you, in a system dialog of its own. The dialog
 shows what the daemon has, as `omni approve` shows it, not what the app says. First
-what a yes allows: the whole call with every one of its arguments (for a Claude Code
-session, all of what the agent gave the tool, a file's content included), a step's
-site, where it sends and its whole address, a document's whole change, and any answer
-to a question that would go with the yes. Then the session's name and what the agent
-says about the request, quoted under omni's labels. Every value the agent or a page
-wrote is quoted, and a character in it that wouldn't show, such as a zero-width space
-or a blank letter, is shown as a code like `\u{3164}`, not left out.
+the session's name, then what a yes allows: the whole call with every one of its
+arguments (for a Claude Code session, all of what the agent gave the tool, a file's
+content included), a step's site, where it sends and its whole address, a document's
+path and whole change, and any answer to a question that would go with the yes. Then
+what the agent says about the request, under omni's labels. Every value the agent or a
+page wrote is quoted, each line of a document's change on its own. In a quoted value,
+anything that isn't plain ASCII is shown as a code like `\u3164`, so a character that
+wouldn't show, such as a zero-width space or a blank letter, is never left out, and a
+run of spaces is shown by its length, as `\u{20}*12`.
 
 The dialog can't tell which program asked for it, and says so: say yes only if you
 just chose Allow yourself.
@@ -682,8 +684,8 @@ read), or one that doesn't say what it would do (a Codex file change) isn't aske
 there: the app tells you to answer it with `omni approve` in a terminal.
 
 "Don't Allow" is the default, so Return and Escape both say no, and so does leaving it
-for two minutes. An Allow in the first second the dialog is up counts as no, as it was
-likely a click meant for something else. Only your answer in that dialog counts,
+for two minutes. An Allow within two seconds of omni asking for the dialog counts as
+no, as it was likely a click meant for something else. Only your answer in that dialog counts,
 and it goes to the daemon alone. The yes goes in only for the exact request the dialog
 showed: if a request with the same ID has come since, it is refused.
 
@@ -694,8 +696,8 @@ any two; after you say no, omni won't ask about that session's requests for half
 minute, then twice as long after each further no, up to a quarter of an hour, until you
 say yes; and after three nos in ten minutes it asks nothing for two minutes, and twice
 as long each time that happens again, up to half an hour. A dialog that couldn't be
-shown, or was closed, counts as a no, and so does an Allow in the dialog's first second,
-which the app tells you about. The phone, scripts on
+shown, or was closed, counts as a no, and so does an Allow within its first two
+seconds, which the app tells you about. The phone, scripts on
 other devices and named clients can't ask. Any of them can say no, which needs nothing.
 
 There is no such dialog on Linux yet, so there a yes that needs you comes from a
