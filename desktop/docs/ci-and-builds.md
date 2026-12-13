@@ -4,28 +4,24 @@
 
 | Workflow | When | What it does | Secrets |
 |---|---|---|---|
-| `ci.yml` / `check` | every pull request, every push to main | checks out omni at the commit in `packaging/omni.pin`, then `npm run ci`: typecheck, unit tests, build, and the **contract** against the real daemon | none (`OMNI_CHECKOUT_TOKEN` only if omni is private) |
-| `ci.yml` / `budget` | same | packages **both** architectures (ad hoc signed) and runs `npm run size-gate` | none |
-| `release.yml` | a `v*` tag; a manual run only verifies | the same build, signed and notarized, then verifies, gates size and memory; a second job, the only one that can write, publishes the files with their `SHA256SUMS` | the signing secrets (see the README) |
+The workflows are in the repository's `.github/workflows`.
 
-Nothing in `ci.yml` signs, notarizes or publishes.
+| Workflow | When | What it does | Secrets |
+|---|---|---|---|
+| `desktop.yml` / `check` | every pull request and push to main that touches `desktop/` or `clients/ts` | `npm run ci`: typecheck, unit tests, build, and the **contract** against a daemon built from the same commit | none |
+| `desktop.yml` / `budget` | same | packages **both** architectures (ad hoc signed), runs `npm run size-gate` and `npm run measure` | none |
+| `desktop-release.yml` | a `desktop-v*` tag; a manual run only verifies | the same build, signed and notarized, then verifies, gates size and memory; a second job, the only one that can write, publishes the files with their `SHA256SUMS` | the signing secrets, in the `desktop-release` environment (see the README) |
+
+Nothing in `desktop.yml` signs, notarizes or publishes. A protocol change always reaches `clients/ts`, whose generated types are committed with it, so the path filter catches it; a daemon change that keeps the protocol is checked by the contract in `make gate` and in every release, not by `desktop.yml`. Locally, `make desktop-check` at the repository root builds the client and runs `npm run ci`, and `make gate` runs it when `desktop/` or `clients/ts` changed.
 
 ## The contract
 
-`npm run contract` (`scripts/contract.mjs`) builds the daemon from the omni checkout (`OMNI_SRC`, default `../omni`; `OMNI_BIN` uses a binary you already have), starts it on a throwaway `OMNI_HOME` with a fake model on loopback, and runs:
+`npm run contract` (`scripts/contract.mjs`) builds the daemon from this checkout (`OMNI_BIN` uses a binary you already have), starts it on a throwaway `OMNI_HOME` with a fake model on loopback, and runs:
 
 1. the check that a fresh home says `no_model` and that a model set afterward is seen with no restart, and
 2. `runContract` from `@ergonlabs/omni-client/contract`, the client package's own round trip, over the same socket transport the app uses.
 
-It touches nothing of the real `~/.omni`, and no key is needed. In CI (`CI` is set) it fails if the checkout is not the pinned commit; on a laptop it warns, because being ahead of the pin on purpose is normal. `npm run ci` is `check`, then `pin-age`, then `contract`, which is what CI runs.
-
-## The pin's age
-
-`npm run pin-age` (`scripts/pin-age.mjs`) fails when the commit in `packaging/omni.pin` is more than 21 days old, by its commit date in the omni checkout (`OMNI_SRC`). A pin left behind means CI and releases build and test a daemon nobody runs any more. Where the checkout knows omni's `main`, it also says how many commits behind it the pin is; that is only said, because CI's checkout holds the pinned commit alone. `OMNI_PIN_MAX_DAYS` changes the limit, for a release branch that means to stay on an older daemon. To move the pin, set it to the omni commit, then run `npm run ci` against that checkout.
-
-```bash
-OMNI_SRC=/path/to/omni npm run ci
-```
+It touches nothing of the real `~/.omni`, and no key is needed. `npm run ci` is `check`, then `contract`, which is what CI runs.
 
 ## The budget
 
@@ -33,10 +29,10 @@ OMNI_SRC=/path/to/omni npm run ci
 
 | Limit | Gated in | How |
 |---|---|---|
-| `dmgMB`, `installMB` | `ci.yml`, `release.yml`, for **each** architecture | `npm run size-gate`: the dmg's size and `dist/mac*/omni.app` |
-| `idleMB`, `daemonIdleMB` | `release.yml` (Apple silicon build) and locally | `npm run measure`: installs the dmg, opens the app against a fake model, makes five sessions, samples RSS |
+| `dmgMB`, `installMB` | `desktop.yml`, `desktop-release.yml`, for **each** architecture | `npm run size-gate`: the dmg's size and `dist/mac*/omni.app` |
+| `idleMB`, `daemonIdleMB` | `desktop.yml`, `desktop-release.yml` (Apple silicon build) and locally | `npm run measure`: installs the dmg, opens the app against a fake model, makes five sessions, samples RSS |
 
-**Idle memory is gated in the `budget` job**, after the size gate, with `npm run measure` on the Apple silicon build: five warm sessions, 15 seconds of settling, the middle of five samples, against `packaging/budget.json`. It has not run on a hosted runner yet, because nothing here can trigger one; if its numbers prove too noisy on a shared runner, make that step `continue-on-error` and keep it as a local check. `release.yml` runs the same measurement on what it ships. The **Intel app's memory is not measured anywhere in CI**: the runner is Apple silicon, and Rosetta numbers are not an Intel Mac's. Run `OMNI_ARCHS=x64 npm run package && npm run measure` on an Intel Mac before a release that changes memory behavior.
+**Idle memory is gated in the `budget` job**, after the size gate, with `npm run measure` on the Apple silicon build: five warm sessions, 15 seconds of settling, the middle of five samples, against `packaging/budget.json`. It has not run on a hosted runner yet, because nothing here can trigger one; if its numbers prove too noisy on a shared runner, make that step `continue-on-error` and keep it as a local check. `desktop-release.yml` runs the same measurement on what it ships. The **Intel app's memory is not measured anywhere in CI**: the runner is Apple silicon, and Rosetta numbers are not an Intel Mac's. Run `OMNI_ARCHS=x64 npm run package && npm run measure` on an Intel Mac before a release that changes memory behavior.
 
 The limits apply to each architecture separately, with the same numbers, which is the stricter reading.
 
@@ -55,7 +51,7 @@ A universal app carries both Electron frameworks and both daemons in every downl
 
 ### What is not verified
 
-- The Intel build has not been built here: the x64 Electron zip is not in the offline cache and nothing here may use the network. It is untested until `ci.yml`'s `budget` job or `release.yml` runs it. The first run could find a sizing problem (the x64 app's size vs the budget) or a cross-build problem.
+- The Intel build has not been built here: the x64 Electron zip is not in the offline cache and nothing here may use the network. It is untested until `desktop.yml`'s `budget` job or `desktop-release.yml` runs it. The first run could find a sizing problem (the x64 app's size vs the budget) or a cross-build problem.
 - On a Mac without Rosetta, `package` builds the Intel daemon but cannot run it; it checks it is x86-64 and trusts the version flags (the same `make` line as arm64), and `release:verify` runs it under `arch -x86_64` when it can.
 - `electronDist` (this Mac's own Electron, no download) is used only for a host-only build; any build that includes the other architecture downloads Electron for it.
 - The workflows were not run, and `actionlint` is not installed on this machine, so they were checked only as YAML.

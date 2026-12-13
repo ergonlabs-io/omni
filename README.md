@@ -65,7 +65,8 @@ each task cost in dollars. The desktop app doesn't show spending yet.
 **On a Mac, use the desktop app.** It works on Apple silicon and Intel Macs.
 
 1. Download the `.dmg` from
-   [omni-desktop's releases](https://github.com/ergonlabs-io/omni-desktop/releases),
+   the newest **omni app** release on
+   [omni's releases page](https://github.com/ergonlabs-io/omni/releases),
    open it, and drag omni to **Applications**.
 2. Open omni from Applications. The app isn't signed by Apple yet, so the first
    time macOS won't open it. Click **Done**, then go to **System Settings >
@@ -185,9 +186,9 @@ runtime, each file checked against a hash compiled into omni. On Linux, native
 sessions run their commands under [bubblewrap](https://github.com/containers/bubblewrap)
 (`bwrap`), which your distribution packages.
 
-The desktop app for macOS lives in
-[omni-desktop](https://github.com/ergonlabs-io/omni-desktop), and carries its own
-daemon: you don't need this to use it. Linux gets the command line.
+The desktop app for macOS is in [desktop/](desktop/), released as `desktop-v*` tags
+beside the command line's `v*` tags, and carries its own daemon: you don't need this
+to use it. Linux gets the command line.
 
 <details>
 <summary>Installer options</summary>

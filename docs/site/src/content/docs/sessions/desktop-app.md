@@ -15,7 +15,8 @@ only**, on Apple silicon and Intel. On Linux, use the command line.
 ## Install
 
 1. Download the `.dmg` for your Mac from
-   [omni-desktop's releases](https://github.com/ergonlabs-io/omni-desktop/releases).
+   the newest **omni app** release on
+   [omni's releases page](https://github.com/ergonlabs-io/omni/releases).
 2. Open it and drag omni to **Applications**.
 3. Open omni from Applications, not from the disk image.
 
@@ -111,7 +112,8 @@ app too, and keep their own interface in your terminal.
 Updates are manual for now. The app doesn't check for updates, and makes no update
 request: **omni > Check for Updates…** says updates are off and why. To update, quit the
 app, download the new `.dmg` from
-[omni-desktop's releases](https://github.com/ergonlabs-io/omni-desktop/releases), and drag
+the newest **omni app** release on
+[omni's releases page](https://github.com/ergonlabs-io/omni/releases), and drag
 omni to **Applications** again, replacing the old one. Your sessions and settings stay in
 `~/.omni`. A signed build that updates itself is coming.
 

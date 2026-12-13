@@ -41,6 +41,7 @@ jobs:
       tag: ${{ steps.v.outputs.tag }}
       bare: ${{ steps.v.outputs.bare }}
       prerelease: ${{ steps.v.outputs.prerelease }}
+      previous: ${{ steps.v.outputs.previous }}
     steps:
       # All of history, so the tag's commit can be looked for on main.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -70,10 +71,14 @@ jobs:
             *-*) prerelease=true ;;
             *)   prerelease=false ;;
           esac
+          # The notes start from the previous command-line release. The app's
+          # desktop-v* releases share this repository and are left out.
+          previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null || true)
           {
             echo "tag=$TAG"
             echo "bare=${TAG#v}"
             echo "prerelease=$prerelease"
+            echo "previous=$previous"
           } >> "$GITHUB_OUTPUT"
 
   # Everything CI runs, on the commit being released, with what each runner needs.
@@ -150,6 +155,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.version.outputs.tag }}
       PRERELEASE: ${{ needs.version.outputs.prerelease }}
+      PREVIOUS: ${{ needs.version.outputs.previous }}
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -190,11 +196,13 @@ jobs:
           EOF
           prerelease=
           [ "$PRERELEASE" != true ] || prerelease=--prerelease
+          since=()
+          [ -z "$PREVIOUS" ] || since=(--notes-start-tag "$PREVIOUS")
           gh release create "$TAG" dist/*.tar.gz dist/checksums.txt \
             --draft \
             --title "omni $TAG" \
             --notes-file "$RUNNER_TEMP/notes.md" \
-            --generate-notes \
+            --generate-notes "${since[@]}" \
             --verify-tag \
             $prerelease
 

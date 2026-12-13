@@ -16,8 +16,8 @@ const RETRY_MS = 30_000 // src/main/keepCurrent.ts
 // take longer than a check's usual wait. omni and the app give it this long.
 const STOP_MS = 30_000 // src/main/refresh.ts
 
-// A daemon of an earlier version, built from the same omni checkout that package.mjs uses.
-const omniSrc = resolve(dirname(fileURLToPath(import.meta.url)), '..', process.env.OMNI_SRC ?? '../omni')
+// A daemon of an earlier version, built from this repository, as package.mjs builds one.
+const omniSrc = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const olderDaemon = (into) => {
   mkdirSync(into, { recursive: true })
   execFileSync('go', ['build', '-ldflags', '-X main.version=0.0.9', '-o', join(into, 'omni'), './cmd/omni'], {

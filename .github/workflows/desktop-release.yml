@@ -1,9 +1,14 @@
-# Cuts a desktop release from a v* tag: builds the omni daemon at the version pinned in
-# packaging/omni.pin, packages the app around it, signs and notarizes it, checks it, and
-# publishes the dmg, the update files and their checksums to a GitHub Release.
+# Cuts a desktop app release from a desktop-v* tag: builds the omni daemon from the tagged
+# commit, packages the app (desktop/) around it, signs and notarizes it, checks it, and
+# publishes the dmg, the update files and their checksums to a GitHub Release. The command
+# line is released from v* tags by release.yml; neither workflow reacts to the other's tags.
+#
+# The command line's release keeps the repository's "latest" release, which install.sh
+# resolves. An app release is published with --latest=false, and the app finds its updates
+# among the desktop-v* releases itself (desktop/src/main/updateFeed.ts).
 #
 # Two jobs, so the token that can write to the repository never sits beside code from
-# npm, Go modules or omni's Makefile. `build` runs all of that with a read-only token it
+# npm, Go modules or the Makefile. `build` runs all of that with a read-only token it
 # doesn't keep in the checkout; `publish` has the write token and runs only `gh` on the
 # files `build` made. Actions are pinned to commits, with the tag each came from beside it.
 #
@@ -13,24 +18,30 @@
 # checks accept.
 #
 # A tag without the secrets fails, unless the repository variable UNSIGNED_RELEASE names
-# that exact tag (Settings > Secrets and variables > Actions > Variables, e.g. v1.0.0).
+# that exact tag (Settings > Secrets and variables > Actions > Variables, e.g.
+# desktop-v1.0.0).
 # Then it is published ad hoc signed, on purpose: the dmg, the zip and SHA256SUMS, with no
 # update feed, and release notes that say it is unsigned and how to open it. The variable
 # names one tag, so a later tag can't go out unsigned by accident; clear it after use.
 #
-# The package.json version is the version. The tag has to say the same, because the
+# The signing secrets belong in the desktop-release environment (Settings > Environments),
+# limited to desktop-v* tags, so no other workflow in the repository can read them. The
+# build job names it; until the environment has protection rules it behaves as repository
+# secrets do.
+#
+# desktop/package.json's version is the version. The tag has to say the same, because the
 # daemon inside is stamped with it and the updater compares it.
-name: release
+name: desktop-release
 
 on:
   push:
     tags:
-      - "v[0-9]+.[0-9]+.[0-9]+"
-      - "v[0-9]+.[0-9]+.[0-9]+-*"
+      - "desktop-v[0-9]+.[0-9]+.[0-9]+"
+      - "desktop-v[0-9]+.[0-9]+.[0-9]+-*"
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to build, e.g. v0.1.0 (must match package.json). Verifies only; never publishes."
+        description: "Version to build, e.g. desktop-v1.0.0-rc.1 (must match desktop/package.json). Verifies only; never publishes."
         required: true
         type: string
 
@@ -38,7 +49,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: desktop-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -48,28 +59,30 @@ jobs:
     # would each write their own, and the second upload would replace the first.)
     runs-on: macos-15
     timeout-minutes: 60
+    environment: desktop-release
     permissions:
       contents: read
     outputs:
       tag: ${{ steps.v.outputs.tag }}
       publish: ${{ steps.v.outputs.publish }}
       prerelease: ${{ steps.v.outputs.prerelease }}
-      omni: ${{ steps.v.outputs.omni }}
+      commit: ${{ steps.v.outputs.commit }}
+      previous: ${{ steps.v.outputs.previous }}
       signed: ${{ steps.signing.outputs.signed }}
     defaults:
       run:
-        working-directory: omni-desktop
+        working-directory: desktop
     steps:
-      # Side by side, because package.json depends on ../omni/clients/ts.
+      # One checkout: the app, the TypeScript client and the daemon are all this commit.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          path: omni-desktop
-          # All of history, so the tag's commit can be looked for on main.
+          # All of history and the tags, so the tag's commit can be looked for on main and
+          # the previous app release found for the notes.
           fetch-depth: 0
           persist-credentials: false
 
-      # What the person typed and the pin file reach the shell as variables, never as
-      # part of the script, and both are held to their exact shape before they're used.
+      # What the person typed reaches the shell as a variable, never as part of the
+      # script, and is held to its exact shape before it is used.
       - name: Resolve version
         id: v
         env:
@@ -82,23 +95,26 @@ jobs:
             tag=$INPUT_VERSION
             publish=false
           fi
-          if ! [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::the version is not vMAJOR.MINOR.PATCH[-suffix]"
+          if ! [[ $tag =~ ^desktop-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::the version is not desktop-vMAJOR.MINOR.PATCH[-suffix]"
             exit 1
           fi
-          bare=${tag#v}
+          bare=${tag#desktop-v}
           have=$(node -p "require('./package.json').version")
           if [ "$bare" != "$have" ]; then
-            echo "::error::$tag does not match package.json ($have). Bump it in a commit and tag that commit."
+            echo "::error::$tag does not match desktop/package.json ($have). Bump it in a commit and tag that commit."
             exit 1
           fi
-          omni=$(tr -d '[:space:]' < packaging/omni.pin)
-          if ! [[ $omni =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::packaging/omni.pin is not a full commit id"
-            exit 1
+          commit=$(git rev-parse HEAD)
+          # The app release before this one, for the notes: otherwise they would start
+          # from whichever release came last, the command line's included.
+          previous=$(git describe --tags --abbrev=0 --match 'desktop-v[0-9]*' HEAD^ 2>/dev/null || true)
+          if [ -n "$previous" ] && ! [[ $previous =~ ^desktop-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            previous=
           fi
-          # A prerelease must not become the release the updater treats as latest.
-          case "$tag" in
+          # A prerelease is never offered by the updater. By the bare version, as the tag
+          # itself always has a hyphen.
+          case "$bare" in
             *-*) prerelease=true ;;
             *)   prerelease=false ;;
           esac
@@ -107,7 +123,8 @@ jobs:
             echo "bare=$bare"
             echo "publish=$publish"
             echo "prerelease=$prerelease"
-            echo "omni=$omni"
+            echo "commit=$commit"
+            echo "previous=$previous"
           } >> "$GITHUB_OUTPUT"
 
       # Which signing secrets exist. A tag with any missing is a failed release: an
@@ -147,48 +164,26 @@ jobs:
 
       # A tag can be pushed on any commit, merged or not, and a manual run from any
       # branch. So what is published or signed has to be on main. An unsigned manual run
-      # does neither, and is how a release is rehearsed before it reaches main.
+      # does neither, and is how a release is rehearsed before it reaches main. The daemon
+      # is built from this same commit, and release:verify checks it was.
       - name: Check this commit is on main
         if: github.event_name == 'push' || steps.signing.outputs.signed == 'true'
-        run: node scripts/on-main.mjs HEAD .
-
-      # The pinned omni, for the daemon and for the TypeScript client the app is built on.
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          repository: ergonlabs-io/omni
-          ref: ${{ steps.v.outputs.omni }}
-          path: omni
-          # Read-only access to omni, if it is private. The workflow's own token only
-          # reaches this repository.
-          token: ${{ secrets.OMNI_CHECKOUT_TOKEN || github.token }}
-          # All of history, for the check below.
-          fetch-depth: 0
-          persist-credentials: false
-
-      # Before anything from that checkout runs. A manual run too: with the signing
-      # secrets set it signs what it builds.
-      - name: Check the omni pin is on omni's main
-        env:
-          OMNI_COMMIT: ${{ steps.v.outputs.omni }}
-        run: node scripts/on-main.mjs "$OMNI_COMMIT" ../omni
+        run: node scripts/on-main.mjs HEAD ..
 
       # No dependency caches here: a release is built from what the lock files name,
       # not from what an earlier run left behind.
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
-          go-version-file: omni/go.mod
+          go-version-file: go.mod
           cache: false
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
 
-      - name: Gate - pin age
-        run: npm run pin-age
-
       - name: Install
         run: |
-          (cd ../omni/clients/ts && npm ci && npm run build)
+          (cd ../clients/ts && npm ci && npm run build)
           npm ci
 
       - name: Gate - typecheck, test, build
@@ -208,7 +203,6 @@ jobs:
       # The secrets are in this step's environment and no other's.
       - name: Package
         env:
-          OMNI_SRC: ../omni
           OMNI_ARCHS: all
           OMNI_RELEASE: ${{ steps.signing.outputs.signed == 'true' && '1' || '' }}
           CSC_LINK: ${{ steps.signing.outputs.signed == 'true' && secrets.MACOS_CERTIFICATE_P12_BASE64 || '' }}
@@ -242,7 +236,7 @@ jobs:
       # Published beside the files, so a download can be checked against them.
       - name: Checksums
         if: steps.signing.outputs.signed == 'true'
-        working-directory: omni-desktop/dist
+        working-directory: desktop/dist
         run: shasum -a 256 omni-*.dmg omni-*.zip omni-*.blockmap latest-mac.yml > SHA256SUMS
 
       # An ad-hoc release publishes no update feed (latest-mac.yml) and no blockmaps, which
@@ -251,7 +245,7 @@ jobs:
       # release there is nothing to offer.
       - name: Checksums (ad hoc)
         if: steps.signing.outputs.signed != 'true'
-        working-directory: omni-desktop/dist
+        working-directory: desktop/dist
         run: shasum -a 256 omni-*.dmg omni-*.zip > SHA256SUMS
 
       # Exactly what a release holds, and only from a build that passed everything above.
@@ -260,11 +254,11 @@ jobs:
         with:
           name: release-files
           path: |
-            omni-desktop/dist/omni-*.dmg
-            omni-desktop/dist/omni-*.zip
-            omni-desktop/dist/omni-*.blockmap
-            omni-desktop/dist/latest-mac.yml
-            omni-desktop/dist/SHA256SUMS
+            desktop/dist/omni-*.dmg
+            desktop/dist/omni-*.zip
+            desktop/dist/omni-*.blockmap
+            desktop/dist/latest-mac.yml
+            desktop/dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
 
@@ -273,9 +267,9 @@ jobs:
         with:
           name: release-files
           path: |
-            omni-desktop/dist/omni-*.dmg
-            omni-desktop/dist/omni-*.zip
-            omni-desktop/dist/SHA256SUMS
+            desktop/dist/omni-*.dmg
+            desktop/dist/omni-*.zip
+            desktop/dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
 
@@ -285,11 +279,11 @@ jobs:
         with:
           name: omni-desktop-${{ steps.v.outputs.bare }}
           path: |
-            omni-desktop/dist/*.dmg
-            omni-desktop/dist/*.zip
-            omni-desktop/dist/*.blockmap
-            omni-desktop/dist/latest-mac.yml
-            omni-desktop/docs/measurements.jsonl
+            desktop/dist/*.dmg
+            desktop/dist/*.zip
+            desktop/dist/*.blockmap
+            desktop/dist/latest-mac.yml
+            desktop/docs/measurements.jsonl
           retention-days: 7
 
   # The only job that can write to the repository. It checks out nothing and installs
@@ -318,7 +312,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.build.outputs.tag }}
-          OMNI_COMMIT: ${{ needs.build.outputs.omni }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+          PREVIOUS: ${{ needs.build.outputs.previous }}
           PRERELEASE: ${{ needs.build.outputs.prerelease }}
         run: |
           cat > "$RUNNER_TEMP/notes.md" <<EOF
@@ -327,8 +322,8 @@ jobs:
           before it installs anything.
 
           Two downloads: \`omni-*-arm64.dmg\` for Apple silicon Macs and \`omni-*-x64.dmg\`
-          for Intel Macs. The updater picks the right one itself. The daemon inside each is
-          omni built from \`$OMNI_COMMIT\` for that architecture.
+          for Intel Macs. The updater picks the right one itself. The app and the daemon inside
+          each are built from \`$COMMIT\`, the daemon for that architecture.
 
           To check a download, put \`SHA256SUMS\` beside it and run
           \`shasum -a 256 -c SHA256SUMS --ignore-missing\`.
@@ -337,15 +332,20 @@ jobs:
           if [ "$PRERELEASE" = true ]; then
             prerelease=--prerelease
           fi
+          since=()
+          if [ -n "$PREVIOUS" ]; then
+            since=(--notes-start-tag "$PREVIOUS")
+          fi
           gh release create "$TAG" \
             dist/omni-*.dmg dist/omni-*.zip dist/omni-*.blockmap dist/latest-mac.yml dist/SHA256SUMS \
-            --title "omni desktop $TAG" \
+            --title "omni app ${TAG#desktop-v}" \
             --notes-file "$RUNNER_TEMP/notes.md" \
-            --generate-notes \
+            --generate-notes "${since[@]}" \
             --verify-tag \
+            --latest=false \
             --draft \
             $prerelease
-          gh release edit "$TAG" --draft=false $prerelease
+          gh release edit "$TAG" --draft=false --latest=false $prerelease
 
       # The same, for a tag UNSIGNED_RELEASE let through: no update feed, and notes that say
       # it is unsigned and how to open it the first time.
@@ -355,7 +355,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.build.outputs.tag }}
-          OMNI_COMMIT: ${{ needs.build.outputs.omni }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+          PREVIOUS: ${{ needs.build.outputs.previous }}
           PRERELEASE: ${{ needs.build.outputs.prerelease }}
         run: |
           cat > "$RUNNER_TEMP/notes.md" <<EOF
@@ -380,8 +381,8 @@ jobs:
           kept.
 
           Two downloads: \`omni-*-arm64.dmg\` for Apple silicon Macs and \`omni-*-x64.dmg\`
-          for Intel Macs. The daemon inside each is omni built from \`$OMNI_COMMIT\` for that
-          architecture.
+          for Intel Macs. The app and the daemon inside each are built from \`$COMMIT\`, the
+          daemon for that architecture.
 
           To check a download, put \`SHA256SUMS\` beside it and run
           \`shasum -a 256 -c SHA256SUMS --ignore-missing\`.
@@ -390,12 +391,17 @@ jobs:
           if [ "$PRERELEASE" = true ]; then
             prerelease=--prerelease
           fi
+          since=()
+          if [ -n "$PREVIOUS" ]; then
+            since=(--notes-start-tag "$PREVIOUS")
+          fi
           gh release create "$TAG" \
             dist/omni-*.dmg dist/omni-*.zip dist/SHA256SUMS \
-            --title "omni desktop $TAG (unsigned)" \
+            --title "omni app ${TAG#desktop-v} (unsigned)" \
             --notes-file "$RUNNER_TEMP/notes.md" \
-            --generate-notes \
+            --generate-notes "${since[@]}" \
             --verify-tag \
+            --latest=false \
             --draft \
             $prerelease
-          gh release edit "$TAG" --draft=false $prerelease
+          gh release edit "$TAG" --draft=false --latest=false $prerelease

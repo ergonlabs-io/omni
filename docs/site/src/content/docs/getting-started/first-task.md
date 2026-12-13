@@ -26,7 +26,8 @@ line. It takes about ten minutes, most of it getting an API key.
 ## 1. Install the app
 
 1. Download the `.dmg` from
-   [omni-desktop's releases](https://github.com/ergonlabs-io/omni-desktop/releases).
+   the newest **omni app** release on
+   [omni's releases page](https://github.com/ergonlabs-io/omni/releases).
 2. Open it and drag omni to **Applications**. Then open omni from Applications.
 3. The app isn't signed by Apple yet, so the first time macOS won't open it. Click
    **Done**, open **System Settings > Privacy & Security**, scroll down, and click

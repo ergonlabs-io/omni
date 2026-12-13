@@ -1,9 +1,8 @@
 // The typed client's round-trip contract (@ergonlabs/omni-client/contract), run against the
-// omni daemon this app is pinned to, started on a scratch home with a fake model on
-// loopback. A change on either side of the protocol fails here, before it reaches a person.
+// omni daemon built from this same repository, started on a scratch home with a fake model
+// on loopback. A change on either side of the protocol fails here, before it reaches a person.
 //   npm run contract
-// OMNI_SRC points at the omni checkout (default ../omni; the pin is packaging/omni.pin, and
-// CI checks that commit out). OMNI_BIN uses a daemon that is already built instead.
+// OMNI_BIN uses a daemon that is already built instead.
 // Needs no keys and no network, and never touches ~/.omni: the home is a throwaway.
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -16,8 +15,8 @@ import { fakeModel, modelConf } from './lib/fake-model.mjs'
 import { connect, removeScratch, scratchRoot, serve, until } from './lib/scratch.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const omni = resolve(repo, process.env.OMNI_SRC ?? '../omni')
-const pin = readFileSync(join(repo, 'packaging/omni.pin'), 'utf8').trim()
+// The repository root: the daemon is built from the same commit as the app.
+const omni = resolve(repo, '..')
 const step = (text) => console.log(`\n== ${text}`)
 const assert = (ok, what) => {
   if (!ok) throw new Error(what)
@@ -309,14 +308,7 @@ let code = 0
 try {
   let bin = process.env.OMNI_BIN
   if (!bin) {
-    if (!existsSync(join(omni, 'cmd/omni'))) throw new Error(`no omni checkout at ${omni}. Set OMNI_SRC, or OMNI_BIN to a built daemon.`)
-    const head = execFileSync('git', ['-C', omni, 'rev-parse', 'HEAD']).toString().trim()
-    if (head !== pin) {
-      const msg = `the omni checkout is at ${head.slice(0, 9)}, and packaging/omni.pin says ${pin.slice(0, 9)}`
-      // CI must test the pin. A developer may be ahead of it on purpose, so there it warns.
-      if (process.env.CI) throw new Error(msg)
-      console.warn(`warning: ${msg}. This tests what is checked out.`)
-    }
+    if (!existsSync(join(omni, 'cmd/omni'))) throw new Error(`no omni daemon source at ${omni}. Set OMNI_BIN to a built daemon.`)
     step(`build the daemon from ${omni}`)
     bin = join(root, 'omni')
     execFileSync('go', ['build', '-o', bin, './cmd/omni'], { cwd: omni, stdio: 'inherit', env: { ...process.env, CGO_ENABLED: '0' } })

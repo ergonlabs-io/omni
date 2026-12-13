@@ -1,6 +1,6 @@
 # omni desktop
 
-The desktop app for [omni](https://github.com/ergonlabs-io/omni). The daemon owns sessions, tools, approvals and history, and this app shows them. See [docs/design.md](docs/design.md).
+The desktop app for omni, in `desktop/` of the [omni repository](https://github.com/ergonlabs-io/omni). The daemon owns sessions, tools, approvals and history, and this app shows them. See [docs/design.md](docs/design.md).
 
 **macOS only,** on Apple silicon and Intel. In Electron the app connects to the daemon on `~/.omni/run/daemon.sock`, or under `OMNI_HOME`. In a browser it shows fixture logs.
 
@@ -8,22 +8,14 @@ The packaged app carries its own daemon, and starts it when none is answering. O
 
 ## Building from source
 
-The app is built on omni's TypeScript client, `clients/ts`, which isn't published to npm. `package.json` reads it from `../omni/clients/ts`, so **you can't build the app without an `omni` checkout next to this one.** The commit it's built and tested against is in [packaging/omni.pin](packaging/omni.pin).
+The app is built on omni's TypeScript client, [clients/ts](../clients/ts), which isn't published to npm: `package.json` reads it from `../clients/ts`. The daemon the scripts build and package comes from the same checkout, so the app, the client and the daemon are always one commit.
 
 ```bash
 git clone https://github.com/ergonlabs-io/omni
 ```
 
 ```bash
-git clone https://github.com/ergonlabs-io/omni-desktop
-```
-
-```bash
-git -C omni checkout "$(cat omni-desktop/packaging/omni.pin)"
-```
-
-```bash
-cd omni-desktop && (cd ../omni/clients/ts && npm ci && npm run build) && npm ci
+cd omni/desktop && (cd ../clients/ts && npm ci && npm run build) && npm ci
 ```
 
 ```bash
@@ -36,7 +28,7 @@ npm run dev
 | `npm run web` | Run the UI alone in a browser, at http://127.0.0.1:5199 |
 | `npm run check` | Typecheck, test and build |
 | `npm run package` | Build `dist/omni-<version>-<arch>.dmg` and `.zip` for this Mac's architecture (`OMNI_ARCHS=all` for arm64 and Intel), with the daemon inside, stamped with the app's version |
-| `npm run contract` | The typed client's round-trip contract against the pinned daemon on a scratch home with a fake model. `npm run ci` is `check` plus this. See [docs/ci-and-builds.md](docs/ci-and-builds.md) |
+| `npm run contract` | The typed client's round-trip contract against a daemon built from this checkout, on a scratch home with a fake model. `npm run ci` is `check` plus this, and `make desktop-check` at the repository root runs it. See [docs/ci-and-builds.md](docs/ci-and-builds.md) |
 | `npm run size-gate` | The dmg and installed size, for each architecture in `dist`, against `packaging/budget.json` |
 | `npm run release:verify` | `package`, then check what would be published: the files, the update feed, the daemon's version, the signature. Needs no certificate |
 | `npm run verify:install` | Install that dmg on a scratch `OMNI_HOME` and run it against a fake model |
@@ -55,9 +47,9 @@ npm run dev
 
 ## Packaging
 
-`npm run package` builds the daemon from the `omni` checkout next to this one, or from `OMNI_SRC`, and copies it to `Contents/Resources/bin/omni`. Vite bundles everything else, so the app ships no `node_modules`, and every npm dependency is a dev dependency.
+`npm run package` builds the daemon from this checkout (`make build` at the repository root, which leaves it in `bin/omni` there too) and copies it to `Contents/Resources/bin/omni`. Vite bundles everything else, so the app ships no `node_modules`, and every npm dependency is a dev dependency.
 
-It also builds that checkout's Node runtime, document engine and browser driver for each architecture (`make document-engine` and `make browser-driver`; an archive already built and matching its pin is reused), checks each archive against the checkout's `pins.json`, and puts them in `Contents/Resources/omni-bundles`. When the daemon starts and finds one isn't installed, it installs it from there into `~/.omni/servers`, with no network: it checks the archive against the size and SHA-256 compiled into it before unpacking anything, then what it unpacks to against the pinned manifest. A changed archive is refused, and the daemon's log says why. The three add 86 MB to the app on Apple silicon, already compressed (the dmg went from 134 to 220 MB). They stay archives rather than unpacked files: the engine holds a native module that is only ad-hoc signed, which notarization would refuse loose in the app, and signing it ourselves would change the bytes its pin is checked against. The first build fetches Node and the pinned npm packages, about 200 MB from nodejs.org and registry.npmjs.org, all checked by hash, and omni's `dist/` keeps them. `OMNI_NO_BUNDLES=1` packages without the bundles for a quick local build, and a release refuses it.
+It also builds the checkout's Node runtime, document engine and browser driver for each architecture (`make document-engine` and `make browser-driver`; an archive already built and matching its pin is reused), checks each archive against the checkout's `pins.json`, and puts them in `Contents/Resources/omni-bundles`. When the daemon starts and finds one isn't installed, it installs it from there into `~/.omni/servers`, with no network: it checks the archive against the size and SHA-256 compiled into it before unpacking anything, then what it unpacks to against the pinned manifest. A changed archive is refused, and the daemon's log says why. The three add 86 MB to the app on Apple silicon, already compressed (the dmg went from 134 to 220 MB). They stay archives rather than unpacked files: the engine holds a native module that is only ad-hoc signed, which notarization would refuse loose in the app, and signing it ourselves would change the bytes its pin is checked against. The first build fetches Node and the pinned npm packages, about 200 MB from nodejs.org and registry.npmjs.org, all checked by hash, and the repository root's `dist/` keeps them. `OMNI_NO_BUNDLES=1` packages without the bundles for a quick local build, and a release refuses it.
 
 It needs Go and a built `clients/ts`, and it **refuses a daemon that spends money by itself**: it stops one in the middle of a turn, starts another, and fails if a model call follows.
 
@@ -77,30 +69,30 @@ Setting `CSC_LINK` or `CSC_NAME` also turns on the hardened runtime, with the en
 
 ## Releasing
 
-A release is a tag. The version in `package.json` is the version: the daemon inside is stamped with it, and the updater compares it. Bump it in a commit, tag that commit `v<version>`, and push the tag. The workflow ([.github/workflows/release.yml](.github/workflows/release.yml)) then:
+A release is a tag. The app and the command line are released from the same repository on their own schedules: `v<version>` tags are the command line's ([release.yml](../.github/workflows/release.yml)), and `desktop-v<version>` tags are the app's. The version in `desktop/package.json` is the version: the daemon inside is stamped with it, and the updater compares it. Bump it in a commit, tag that commit `desktop-v<version>`, and push the tag. The workflow ([desktop-release.yml](../.github/workflows/desktop-release.yml)) then:
 
-1. Checks the tagged commit is on `main`, and that the omni commit in the pin is on omni's `main` ([scripts/on-main.mjs](scripts/on-main.mjs)); a manual run checks the pin, and checks the commit too if it is going to sign. Then checks the tag matches `package.json`, and that the signing secrets are set. A tag without them fails, because an ad-hoc app can't be updated, unless it is an [ad-hoc release](#ad-hoc-releases).
-2. Builds the daemon from the omni commit pinned in [packaging/omni.pin](packaging/omni.pin), stamped with the app's version. To ship a newer daemon, change the pin in the release commit, and make sure `npm run check` passes against that omni's `clients/ts`, since the app is built on it too.
+1. Checks the tagged commit is on `main` ([scripts/on-main.mjs](scripts/on-main.mjs)); a manual run checks it too if it is going to sign. Then checks the tag matches `package.json`, and that the signing secrets are set. A tag without them fails, because an ad-hoc app can't be updated, unless it is an [ad-hoc release](#ad-hoc-releases).
+2. Builds the daemon and the client from that same commit, the daemon stamped with the app's version. There is no pin to move: a daemon change ships in the next app release cut after it.
 3. Runs `npm run check`, packages, signs and notarizes.
-4. Runs `npm run release:verify`: the dmg, the zip and blockmap, `latest-mac.yml` naming this version, a daemon that says it is this version and was built with `-trimpath`, the Electron fuses in the built binary against `electron-builder.config.cjs`, the update feed in the app, and then the Developer ID, hardened runtime, seal (daemon included), Gatekeeper and the stapled notarization ticket.
+4. Runs `npm run release:verify`: the dmg, the zip and blockmap, `latest-mac.yml` naming this version, a daemon that says it is this version, was built with `-trimpath`, and was built from the tagged commit with nothing changed (by the commit Go records in it), the Electron fuses in the built binary against `electron-builder.config.cjs`, the update feed in the app, and then the Developer ID, hardened runtime, seal (daemon included), Gatekeeper and the stapled notarization ticket.
 5. Runs `npm run measure` and fails if the installed size, the download or idle memory is over [packaging/budget.json](packaging/budget.json). Raise a limit in the same change that grows the app, and say why.
-6. Publishes the dmg, zip, blockmap, `latest-mac.yml` and their `SHA256SUMS` as a GitHub Release, as a draft first so the updater never sees half of one. A tag with a suffix (`v0.2.0-rc.1`) is a prerelease.
+6. Publishes the dmg, zip, blockmap, `latest-mac.yml` and their `SHA256SUMS` as a GitHub Release, as a draft first so the updater never sees half of one, and never as the repository's "latest" release, which stays the command line's for `install.sh`. Its notes start from the previous `desktop-v*` release. A tag with a suffix (`desktop-v0.2.0-rc.1`) is a prerelease.
 
 Steps 3, 4 and 6 are different for an ad-hoc release; see below.
 
-Steps 1 to 5 run in a job whose token can only read, so nothing from npm, Go modules or omni's Makefile can write to the repository. Step 6 is a second job that has the write token, checks out nothing, and only checks the sums and uploads. Actions are pinned to commits.
+Steps 1 to 5 run in a job whose token can only read, so nothing from npm, Go modules or the Makefile can write to the repository. Step 6 is a second job that has the write token, checks out nothing, and only checks the sums and uploads. Actions are pinned to commits.
 
-**The verify run.** Actions > release > Run workflow, with a version that matches `package.json`. It does everything above except step 6: it never creates a release or touches a tag. With the secrets set it signs and notarizes as a tag would, so use it, from a commit on `main`, to try the certificate before cutting one. Without them (a fork) it builds ad hoc and `release:verify` says so. The built files are kept as a workflow artifact for 7 days. Locally, `npm run release:verify` is the same checks with no certificate.
+**The verify run.** Actions > desktop-release > Run workflow, with a version such as `desktop-v1.0.0-rc.1` that matches `package.json`. It does everything above except step 6: it never creates a release or touches a tag. With the secrets set it signs and notarizes as a tag would, so use it, from a commit on `main`, to try the certificate before cutting one. Without them (a fork) it builds ad hoc and `release:verify` says so. The built files are kept as a workflow artifact for 7 days. Locally, `npm run release:verify` is the same checks with no certificate.
 
 ### Ad-hoc releases
 
-1.0.0 ships ad hoc signed and not notarized, because there is no Developer ID certificate yet. The signed, notarized build that updates itself comes in a later release. To publish a tag without the signing secrets, set the repository variable `UNSIGNED_RELEASE` (Settings > Secrets and variables > Actions > Variables) to that exact tag, such as `v1.0.0`, before pushing it. Any other tag without the secrets still fails, so clear the variable once the release is out. With the secrets set, the variable changes nothing: the tag is signed.
+1.0.0 ships ad hoc signed and not notarized, because there is no Developer ID certificate yet. The signed, notarized build that updates itself comes in a later release. To publish a tag without the signing secrets, set the repository variable `UNSIGNED_RELEASE` (Settings > Secrets and variables > Actions > Variables) to that exact tag, such as `desktop-v1.0.0`, before pushing it. Any other tag without the secrets still fails, so clear the variable once the release is out. With the secrets set, the variable changes nothing: the tag is signed.
 
 For that tag the workflow packages ad hoc, `release:verify` runs its ad-hoc checks (everything in step 4 up to the signature, which it reports as ad hoc), and the size and memory gates run as usual. It publishes the dmg, the zip and their `SHA256SUMS`, titled "(unsigned)", with notes that say it isn't signed, walk through **Open Anyway**, and say updates are manual. It publishes no `latest-mac.yml` and no blockmaps: those are only for the updater, an ad-hoc copy never checks for updates, and a signed copy must never be offered an ad-hoc build, which a release with no feed can't do.
 
 ### Secrets to set
 
-In the repository's Settings > Secrets and variables > Actions. The workflow only reads them; nothing writes them.
+In the `desktop-release` environment (Settings > Environments), which the build job runs in. Limit the environment to `desktop-v*` tags (and `main`, for a signed verify run), so no other workflow in the repository can read them; a required reviewer there makes every release wait for a yes. The workflow only reads them; nothing writes them.
 
 | Secret | Is |
 |---|---|
@@ -109,15 +101,14 @@ In the repository's Settings > Secrets and variables > Actions. The workflow onl
 | `APPLE_API_KEY_P8` | The text of the App Store Connect API key, `AuthKey_XXXX.p8` |
 | `APPLE_API_KEY_ID` | That key's ID |
 | `APPLE_API_ISSUER` | The issuer ID from the same App Store Connect page |
-| `OMNI_CHECKOUT_TOKEN` | Optional. A token that can read the omni repository, if it's private. Without it the workflow uses its own token, which can't |
 
 The key is written to the runner's temp folder for the build and deleted after, and the certificate is imported by electron-builder into a temporary keychain. They're only in the environment of the one step that packages.
 
 ## Updates
 
-**Ad hoc (1.0.0): updates are off.** The app makes no update request, and omni > Check for Updates… says updates are off and why. To update, quit omni, download the new dmg from this repository's Releases, and drag omni to Applications again; sessions and settings are kept, and the app restarts its older daemon as described below. A signed build that updates itself comes in a later release.
+**Ad hoc (1.0.0): updates are off.** The app makes no update request, and omni > Check for Updates… says updates are off and why. To update, quit omni, download the new dmg from the newest `desktop-v*` release on the repository's Releases page, and drag omni to Applications again; sessions and settings are kept, and the app restarts its older daemon as described below. A signed build that updates itself comes in a later release.
 
-**Signed.** A signed app checks the GitHub Releases for this repository 15 seconds after it opens and every six hours, and downloads what it finds. That check and that download are the only network calls the app makes of its own: model requests, tools and the browser are the daemon's, and a link you click opens in your browser. The first screen says this too. A check that fails in the background is only written to the app's log; one you ask for from the menu says so. Before offering it, it unpacks the update and checks that it's signed by the same Developer ID certificate and team as the running app, with the hardened runtime, that the daemon inside is too, that macOS would open it, and that it says it's the version announced. One that fails any of that is not offered, and the reason is in the log (and in the dialog if you asked from the menu). Nothing is installed without a yes: quitting is not one, and it doesn't ask while a session is working. Choosing **Later** asks again next time it opens. **omni > Check for Updates…** does it now.
+**Signed.** A signed app checks the repository's GitHub Releases 15 seconds after it opens and every six hours, and downloads what it finds. It looks only at published `desktop-v*` releases without a suffix, the newest by version, and reads that release's `latest-mac.yml` ([src/main/updateFeed.ts](src/main/updateFeed.ts)): the repository's "latest" release is the command line's. That check and that download are the only network calls the app makes of its own: model requests, tools and the browser are the daemon's, and a link you click opens in your browser. The first screen says this too. A check that fails in the background is only written to the app's log; one you ask for from the menu says so. Before offering it, it unpacks the update and checks that it's signed by the same Developer ID certificate and team as the running app, with the hardened runtime, that the daemon inside is too, that macOS would open it, and that it says it's the version announced. One that fails any of that is not offered, and the reason is in the log (and in the dialog if you asked from the menu). Nothing is installed without a yes: quitting is not one, and it doesn't ask while a session is working. Choosing **Later** asks again next time it opens. **omni > Check for Updates…** does it now.
 
 ### The daemon
 
@@ -147,4 +138,4 @@ The app icon is the omni logo, [packaging/omni_logo.png](packaging/omni_logo.png
 
 ## Licence
 
-[MIT](LICENSE), Copyright (c) 2026 Ergonlabs, Inc.
+[MIT](../LICENSE), like the rest of the repository. Copyright (c) 2026 Ergonlabs, Inc.

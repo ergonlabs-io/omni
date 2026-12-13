@@ -5,9 +5,10 @@ import { join, resolve } from 'node:path'
 import { app, BrowserWindow, dialog, Menu, MenuItem } from 'electron'
 import { autoUpdater, type UpdateDownloadedEvent } from 'electron-updater'
 import { refreshDeps } from './sidecar'
+import { AppReleasesProvider } from './updateFeed'
 import { parseSignature, type Run, updatesOff, verifyUpdate } from './signing'
 
-// Updates come from the GitHub Releases this app is published to. Nothing is applied
+// Updates come from the app's GitHub Releases (updateFeed.ts). Nothing is applied
 // without two things: the update is signed by the Developer ID that signed this copy
 // (signing.ts), and the person says yes. A copy signed ad hoc can't tell a real update
 // from a fake one, so for it updates are off, and the menu says why.
@@ -138,6 +139,8 @@ export async function startUpdates(): Promise<void> {
     console.warn(`updates are off: ${off}`)
     return
   }
+  // The app's own releases, not the repository's "latest", which is the command line's.
+  autoUpdater.setFeedURL({ provider: 'custom', updateProvider: AppReleasesProvider })
   autoUpdater.autoDownload = true
   autoUpdater.autoInstallOnAppQuit = false // quitting is not a yes
   autoUpdater.allowDowngrade = false

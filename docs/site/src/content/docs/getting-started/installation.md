@@ -16,7 +16,8 @@ related:
 Most people should start here. The [desktop app](../../sessions/desktop-app/) runs on
 Apple silicon and Intel Macs, carries everything it needs, and doesn't need the command
 line. Download the `.dmg` from
-[omni-desktop's releases](https://github.com/ergonlabs-io/omni-desktop/releases) and
+the newest **omni app** release on
+[omni's releases page](https://github.com/ergonlabs-io/omni/releases) and
 drag omni to **Applications**. The app isn't signed by Apple yet, so the first time you
 open it you allow it in **System Settings > Privacy & Security** with **Open Anyway**:
 [The desktop app](../../sessions/desktop-app/#install) has each step. Then try

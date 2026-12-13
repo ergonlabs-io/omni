@@ -1,8 +1,7 @@
-// Fails unless a commit is on origin/main of a checkout. The release workflow asks it
-// twice: of the tagged commit of this repository, and of the omni commit that
-// packaging/omni.pin names, which the daemon inside the app is built from. A forge can
-// serve a fork's commit by its id through the repository it was forked from, so a
-// commit that checks out is not for that reason one of ours.
+// Fails unless a commit is on origin/main of a checkout. The app's release workflow asks
+// it of the tagged commit, which the app and the daemon inside it are both built from. A
+// forge can serve a fork's commit by its id through the repository it was forked from, so
+// a commit that checks out is not for that reason one of ours.
 //   node scripts/on-main.mjs <commit> <checkout>
 // The checkout needs main's whole history (fetch-depth: 0). In a shallow one a commit
 // that is on main can't be shown to be, and is refused. Needs no network.

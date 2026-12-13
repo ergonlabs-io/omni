@@ -1,33 +1,45 @@
-# Runs on every pull request and every push to main. Needs no secrets of the app's own:
-# it builds the omni daemon at the commit in packaging/omni.pin (the same one the release
-# uses), and runs the app against a fake model on loopback in a throwaway OMNI_HOME. It
+# The desktop app's checks, on every pull request and push to main that touches the app or
+# the TypeScript client it is built on. Needs no secrets: it builds the daemon from this same
+# commit, and runs the app against a fake model on loopback in a throwaway OMNI_HOME. It
 # signs nothing and publishes nothing.
 #
 #   check   typecheck, unit tests, build, and the typed client's round-trip contract
-#           against the real daemon (npm run ci, which you can run locally too)
+#           against the real daemon (npm run ci in desktop/; make desktop-check runs the same)
 #   budget  packages both Mac architectures and fails if the dmg or the installed app is
-#           over packaging/budget.json, saying which and by how much; then runs the
+#           over desktop/packaging/budget.json, saying which and by how much; then runs the
 #           Apple silicon app against a fake model and fails if its idle memory, or its
 #           daemon's, is over the same file
+#
+# A protocol change reaches clients/ts (its generated types are committed with it), so the
+# path filter catches it. A daemon change that keeps the protocol but changes what the app
+# sees is not caught here; make gate runs the app's checks when desktop/ or clients/ts
+# changed, and desktop-release.yml runs them on every release.
 #
 # Idle memory is the middle of five samples after the app has settled, held to limits
 # with about 20% room over what a Mac measures. It has not run on a hosted runner yet: if
 # its numbers prove too noisy there, make that step continue-on-error and keep it as a
 # local check. The Intel app's memory is not measured: the runner is Apple silicon, and
-# Rosetta numbers would not be an Intel Mac's. The release workflow runs the same
-# measurement again on what it ships.
-name: ci
+# Rosetta numbers would not be an Intel Mac's.
+name: desktop
 
 on:
   pull_request:
+    paths:
+      - "desktop/**"
+      - "clients/ts/**"
+      - ".github/workflows/desktop.yml"
   push:
     branches: [main]
+    paths:
+      - "desktop/**"
+      - "clients/ts/**"
+      - ".github/workflows/desktop.yml"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: desktop-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -36,50 +48,30 @@ jobs:
     timeout-minutes: 30
     defaults:
       run:
-        working-directory: omni-desktop
+        working-directory: desktop
     steps:
-      # Side by side, because package.json depends on ../omni/clients/ts.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          path: omni-desktop
-          persist-credentials: false
-
-      - name: Read the omni pin
-        id: pin
-        run: echo "omni=$(tr -d '[:space:]' < packaging/omni.pin)" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          repository: ergonlabs-io/omni
-          ref: ${{ steps.pin.outputs.omni }}
-          path: omni
-          # Read-only access to omni, if it is private. The workflow's own token only
-          # reaches this repository. A pull request from a fork has no secrets, so it
-          # falls back to the workflow's token and can only check out a public omni.
-          token: ${{ secrets.OMNI_CHECKOUT_TOKEN || github.token }}
           persist-credentials: false
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
-          go-version-file: omni/go.mod
-          cache-dependency-path: omni/go.sum
+          go-version-file: go.mod
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: omni-desktop/package-lock.json
+          cache-dependency-path: |
+            desktop/package-lock.json
+            clients/ts/package-lock.json
 
       - name: Install
         run: |
-          (cd ../omni/clients/ts && npm ci && npm run build)
+          (cd ../clients/ts && npm ci && npm run build)
           npm ci
 
-      # CI=true (set by the runner) makes the contract script refuse a daemon that isn't
-      # the pinned commit.
       - name: Typecheck, test, build, and the contract against the real daemon
-        env:
-          OMNI_SRC: ../omni
         run: npm run ci
 
   budget:
@@ -87,46 +79,33 @@ jobs:
     timeout-minutes: 60
     defaults:
       run:
-        working-directory: omni-desktop
+        working-directory: desktop
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          path: omni-desktop
-          persist-credentials: false
-
-      - name: Read the omni pin
-        id: pin
-        run: echo "omni=$(tr -d '[:space:]' < packaging/omni.pin)" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          repository: ergonlabs-io/omni
-          ref: ${{ steps.pin.outputs.omni }}
-          path: omni
-          token: ${{ secrets.OMNI_CHECKOUT_TOKEN || github.token }}
           persist-credentials: false
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
-          go-version-file: omni/go.mod
-          cache-dependency-path: omni/go.sum
+          go-version-file: go.mod
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: omni-desktop/package-lock.json
+          cache-dependency-path: |
+            desktop/package-lock.json
+            clients/ts/package-lock.json
 
       - name: Install
         run: |
-          (cd ../omni/clients/ts && npm ci && npm run build)
+          (cd ../clients/ts && npm ci && npm run build)
           npm ci
 
       # Ad hoc signed, which is all a size needs. Both architectures, because the Intel
       # app is its own download and its own install.
       - name: Package both architectures
         env:
-          OMNI_SRC: ../omni
           OMNI_ARCHS: all
         run: npm run package
 
@@ -148,6 +127,6 @@ jobs:
         if: always()
         with:
           name: measurements
-          path: omni-desktop/docs/measurements.jsonl
+          path: desktop/docs/measurements.jsonl
           if-no-files-found: ignore
           retention-days: 7

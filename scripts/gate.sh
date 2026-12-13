@@ -12,7 +12,10 @@
 # GATE_SKIP names it. The client step runs on the node first on PATH, or NODE=path,
 # and fails unless its major version is the one pinned for the bundles. The bundles
 # step checks dist/'s built bundles against their pins, and is skipped, as the
-# summary says, in a checkout that has no dist/browser-driver.
+# summary says, in a checkout that has no dist/browser-driver. The desktop step runs
+# the app's checks (make desktop-check) when desktop/ or clients/ts differ from
+# origin/main, and is skipped, as the summary says, when neither does; GATE_DESKTOP=1
+# runs it anyway.
 set -u
 
 # A Mac that sleeps mid-gate stops every clock the tests and go test's -timeout go
@@ -154,6 +157,7 @@ steps=(
 	"fmt-vet|10|make fmt-check vet check-test-sleeps"
 	"vet-linux|10|GOOS=linux go vet ./..."
 	"client|10|make client-check NPM_CI_FLAGS='--offline --no-audit --no-fund'"
+	"desktop|20|make desktop-check NPM_CI_FLAGS='--offline --no-audit --no-fund'"
 	"bundles|5|make check-built-bundles"
 	"test|30|step_test"
 	"race-1|30|step_race"
@@ -161,6 +165,16 @@ steps=(
 	"docs-race|10|step_docs_race"
 	"linux|25|make -k test-linux-gate test-sandbox-linux LINUX_NAME=$GATE_CONTAINER"
 )
+
+# desktop_changed says whether desktop/ or clients/ts differ from where this branch
+# left origin/main: committed, staged, unstaged or untracked. It says yes when there
+# is no origin/main to tell.
+desktop_changed() {
+	local base
+	base=$(git merge-base HEAD refs/remotes/origin/main 2>/dev/null) || return 0
+	[ -n "$(git diff --name-only "$base" -- :/desktop :/clients/ts)" ] ||
+		[ -n "$(git ls-files --others --exclude-standard -- :/desktop :/clients/ts)" ]
+}
 
 # tree lists a process and all its descendants. The document tests' workers, for
 # one, start process groups of their own, so killing the step's group misses them.
@@ -237,6 +251,14 @@ for s in "${steps[@]}"; do
 	# says so, and so does the verdict, rather than passing a check that ran on nothing.
 	if [ "$name" = bundles ] && [ ! -d dist/browser-driver ]; then
 		printf '%s %-15s SKIPPED   (no dist/browser-driver; make browser-driver and make document-engine build it)\n' "$(date +%T)" "$name" | tee -a "$out/summary"
+		skipped="$skipped $name"
+		continue
+	fi
+	# The app's checks build and run Electron's side of the protocol, which only a change
+	# to the app or to the client it is built on can break: the client carries the
+	# protocol's generated types. Without an origin/main to compare with, it runs.
+	if [ "$name" = desktop ] && [ -z "${GATE_DESKTOP:-}" ] && ! desktop_changed; then
+		printf '%s %-15s SKIPPED   (desktop/ and clients/ts unchanged from origin/main; GATE_DESKTOP=1 runs it)\n' "$(date +%T)" "$name" | tee -a "$out/summary"
 		skipped="$skipped $name"
 		continue
 	fi

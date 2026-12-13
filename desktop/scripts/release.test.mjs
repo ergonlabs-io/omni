@@ -7,38 +7,58 @@ import { expect, it } from 'vitest'
 import { fileURLToPath } from 'node:url'
 import { offMain } from './lib/on-main.mjs'
 
-it('checks the daemon pin age before the release build', () => {
-  const workflow = load(readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8'))
-  const steps = workflow.jobs.build.steps
-  const pin = steps.findIndex((step) => step.run === 'npm run pin-age')
-  const build = steps.findIndex((step) => step.run === 'npm run check')
-  expect(pin).toBeGreaterThanOrEqual(0)
-  expect(build).toBeGreaterThan(pin)
-  expect(steps.findIndex((step) => step.run?.includes('npm run build'))).toBeGreaterThan(pin)
-  const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-  expect(manifest.scripts['pin-age']).toBe('node scripts/pin-age.mjs')
-})
+const workflow = (name) => load(readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), 'utf8'))
+const releaseSteps = () => workflow('desktop-release.yml').jobs.build.steps
 
-const releaseSteps = () => load(readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8')).jobs.build.steps
-
-it('refuses a tag or an omni pin that is not on main, before anything from it runs', () => {
+it('refuses a tag that is not on main, before anything from it runs', () => {
   const steps = releaseSteps()
   const at = (run) => steps.findIndex((step) => step.run === run)
-  const tag = at('node scripts/on-main.mjs HEAD .')
-  const pin = at('node scripts/on-main.mjs "$OMNI_COMMIT" ../omni')
+  const tag = at('node scripts/on-main.mjs HEAD ..')
   expect(tag).toBeGreaterThanOrEqual(0)
   // A tag, and a manual run that would sign. The signing step says which that is.
   expect(steps[tag].if).toBe("github.event_name == 'push' || steps.signing.outputs.signed == 'true'")
   expect(tag).toBeGreaterThan(steps.findIndex((step) => step.id === 'signing'))
+  // Before any npm or Go code from the commit runs.
+  expect(tag).toBeLessThan(steps.findIndex((step) => step.run?.includes('npm ci')))
   expect(tag).toBeLessThan(steps.findIndex((step) => step.run === 'npm run package'))
-  expect(pin).toBeGreaterThanOrEqual(0)
-  expect(steps[pin].if).toBeUndefined()
-  const omni = steps.findIndex((step) => step.with?.repository === 'ergonlabs-io/omni')
-  expect(pin).toBeGreaterThan(omni)
-  expect(steps.findIndex((step) => step.run?.includes('../omni/clients/ts'))).toBeGreaterThan(pin)
-  expect(steps.findIndex((step) => step.run === 'npm run package')).toBeGreaterThan(pin)
-  // Both checkouts carry main's history, which the check reads.
-  for (const step of steps.filter((s) => s.uses?.startsWith('actions/checkout@'))) expect(step.with['fetch-depth']).toBe(0)
+  // One checkout, of this commit, with main's history, which the check reads. The daemon
+  // and the client are built from it: no second repository, no pin.
+  const checkouts = steps.filter((s) => s.uses?.startsWith('actions/checkout@'))
+  expect(checkouts).toHaveLength(1)
+  expect(checkouts[0].with.repository).toBeUndefined()
+  expect(checkouts[0].with.ref).toBeUndefined()
+  expect(checkouts[0].with['fetch-depth']).toBe(0)
+  expect(JSON.stringify(steps)).not.toMatch(/OMNI_SRC|omni\.pin|pin-age|OMNI_CHECKOUT_TOKEN/)
+  // And release:verify, which checks the daemon inside was built from this commit, runs on
+  // what was packaged.
+  expect(steps.findIndex((s) => s.run === 'npm run release:verify -- --built')).toBeGreaterThan(steps.findIndex((s) => s.run === 'npm run package'))
+})
+
+it('releases the app from desktop-v* tags and the command line from v* tags, never both', () => {
+  const app = workflow('desktop-release.yml').on.push.tags
+  const cli = workflow('release.yml').on.push.tags
+  // GitHub matches a tag filter against the whole tag name.
+  const matches = (filters, tag) => filters.some((f) => new RegExp(`^${f.replaceAll('.', '\\.').replaceAll('*', '.*')}$`).test(tag))
+  for (const tag of ['desktop-v1.0.0', 'desktop-v1.0.1-rc.1']) {
+    expect(matches(app, tag)).toBe(true)
+    expect(matches(cli, tag)).toBe(false)
+  }
+  for (const tag of ['v1.0.0', 'v1.0.1-rc.1']) {
+    expect(matches(cli, tag)).toBe(true)
+    expect(matches(app, tag)).toBe(false)
+  }
+  // The command line keeps the repository's "latest" release, which install.sh resolves;
+  // an app release never takes it.
+  const publish = JSON.stringify(workflow('desktop-release.yml').jobs.publish.steps)
+  expect(publish.match(/gh release create/g)).toHaveLength(2)
+  expect(publish.match(/--latest=false/g)).toHaveLength(4)
+  expect(publish).not.toMatch(/--latest(?!=false)/)
+})
+
+it('lets exactly the tag UNSIGNED_RELEASE names out unsigned, and only a published one', () => {
+  const signing = releaseSteps().find((s) => s.id === 'signing')
+  expect(signing.env.UNSIGNED_RELEASE).toBe('${{ vars.UNSIGNED_RELEASE }}')
+  expect(signing.run).toContain('[ "$PUBLISH" = true ] && [ "$UNSIGNED_RELEASE" = "$TAG" ]')
 })
 
 it('tells a commit on main from one that is not', () => {

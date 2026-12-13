@@ -54,7 +54,9 @@ module.exports = {
     entitlementsInherit: 'packaging/entitlements.mac.plist',
   },
   dmg: { writeUpdateInfo: false },
-  // Where the updater looks. Nothing is uploaded from here: the release workflow
-  // publishes, and package.mjs always builds with --publish never.
-  publish: { provider: 'github', owner: 'ergonlabs-io', repo: 'omni-desktop', releaseType: 'release' },
+  // What latest-mac.yml and app-update.yml are written for. Nothing is uploaded from here:
+  // the release workflow publishes, and package.mjs always builds with --publish never. The
+  // app looks for its updates among this repository's desktop-v* releases, not at its
+  // "latest" one, which is the command line's (src/main/updateFeed.ts).
+  publish: { provider: 'github', owner: 'ergonlabs-io', repo: 'omni', releaseType: 'release' },
 }

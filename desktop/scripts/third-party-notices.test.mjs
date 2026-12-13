@@ -100,7 +100,7 @@ describe('third-party notices', () => {
 
   it('copies the daemon’s own license and notices beside its binary', () => {
     const out = temporary()
-    const source = join(repo, '../omni')
+    const source = join(repo, '..')
     stageDaemonNotices(source, out)
     for (const name of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) expect(readFileSync(join(out, name), 'utf8')).toBe(readFileSync(join(source, name), 'utf8'))
     expect(() => stageDaemonNotices(temporary(), out)).toThrow()

@@ -7,7 +7,7 @@
 // person asked; nor can a connection that renounced; a stale digest asks nothing; a no
 // answers nothing; one too long to show whole asks nothing; and a yes goes in once, for
 // the request shown.
-// OMNI_SRC points at the omni checkout (default ../omni), or OMNI_BIN at a daemon built
+// The daemon is built from this same repository, or OMNI_BIN names one built
 // with -tags omni_contract. Needs no keys and no network, and never touches ~/.omni.
 import { execFileSync, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -20,7 +20,7 @@ import { fakeModel, modelConf } from './lib/fake-model.mjs'
 import { cleanEnv, removeScratch, scratchRoot, until } from './lib/scratch.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const omni = resolve(repo, process.env.OMNI_SRC ?? '../omni')
+const omni = resolve(repo, '..')
 const assert = (ok, what) => {
   if (!ok) throw new Error(what)
   console.log(`ok   ${what}`)
@@ -33,7 +33,7 @@ let code = 0
 try {
   let bin = process.env.OMNI_BIN
   if (!bin) {
-    if (!existsSync(join(omni, 'cmd/omni'))) throw new Error(`no omni checkout at ${omni}. Set OMNI_SRC, or OMNI_BIN to a daemon built with -tags omni_contract.`)
+    if (!existsSync(join(omni, 'cmd/omni'))) throw new Error(`no omni daemon source at ${omni}. Set OMNI_BIN to a daemon built with -tags omni_contract.`)
     bin = join(root, 'omni')
     execFileSync('go', ['build', '-tags', 'omni_contract', '-o', bin, './cmd/omni'], { cwd: omni, stdio: 'inherit', env: { ...process.env, CGO_ENABLED: '0', GOPROXY: 'off' } })
   }

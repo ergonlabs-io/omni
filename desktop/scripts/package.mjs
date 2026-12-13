@@ -1,5 +1,5 @@
-// Builds dist/omni-<version>-<arch>.dmg and .zip: the app, with the daemon from the omni
-// checkout next to this one inside it. OMNI_SRC points at a different checkout.
+// Builds dist/omni-<version>-<arch>.dmg and .zip: the app, with the daemon built from this
+// same repository inside it, so the two always come from one commit.
 //
 // OMNI_ARCHS picks the architectures (see scripts/lib/archs.mjs): this Mac's by default,
 // "all" for arm64 and x64. Each gets its own app and its own daemon, built for it, and one
@@ -17,7 +17,7 @@ import { KINDS, TARGET, archiveName, builtArchive, mb, mismatch, pinned, platfor
 import { stageDaemonNotices } from './third-party-notices.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const omni = resolve(root, process.env.OMNI_SRC ?? '../omni')
+const omni = resolve(root, '..')
 const archs = archsFromEnv()
 const sidecarFor = (arch) => join(root, 'dist/sidecar', arch, 'omni')
 
@@ -37,7 +37,7 @@ if (process.platform !== 'darwin') {
   process.exit(1)
 }
 if (!existsSync(join(omni, 'cmd/omni'))) {
-  console.error(`package: no omni checkout at ${omni}. Set OMNI_SRC.`)
+  console.error(`package: no omni daemon source at ${omni}`)
   process.exit(1)
 }
 

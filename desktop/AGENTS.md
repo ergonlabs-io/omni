@@ -1,37 +1,36 @@
-# omni-desktop
+# desktop: the omni app
 
-The macOS app for [omni](https://github.com/ergonlabs-io/omni): Electron, React
-and TypeScript. The daemon owns sessions, tools, approvals, policy, cost and
+The macOS app for omni: Electron, React and TypeScript, in `desktop/` of the omni
+repository. The daemon owns sessions, tools, approvals, policy, cost and
 history; this app shows them and asks the person. It holds no product logic the
 daemon should own.
 
-This file is the agent-instruction file for the repository. Agents that look for
-`CLAUDE.md` should read this one.
+This file holds the rules for `desktop/`, on top of the repository's own
+`AGENTS.md`, which an agent reads first. Agents that look for `CLAUDE.md` should
+read both.
 
 ## Before editing
 
 - Read `docs/design.md` for the UI design, `docs/desktop-pieces.md` for the
-  smaller finished pieces, and `docs/ci-and-builds.md` for the contract, the pin
-  and the size budget. The README covers packaging, signing, releases, updates
+  smaller finished pieces, and `docs/ci-and-builds.md` for the contract and
+  the size budget. The README covers packaging, signing, releases, updates
   and the daemon's restart rules.
-- If the omni checkout beside this one has the maintainers' local notes, read
-  their state page: it says what is pushed in both repos and which omni commit
-  the app is pinned to.
+- If the checkout has the maintainers' local notes, read their state page.
 - Do not revert or overwrite unrelated changes.
 
-## The omni checkout beside this one
+## The daemon and the client in the same tree
 
-The app is built on omni's TypeScript client, read from `../omni/clients/ts`
-(`file:` dependency, not on npm). The omni commit it is built and tested against
-is `packaging/omni.pin`.
+The app is built on omni's TypeScript client, read from `../clients/ts`
+(`file:` dependency, not on npm). The contract, packaging and live scripts build
+the daemon from the repository root, so the app and its daemon always come from
+one commit.
 
-- Build the client before anything here: `(cd ../omni/clients/ts && npm run -s build)`.
-  Its `dist/` goes stale when omni moves, and the app then fails to typecheck
-  for reasons that are not in this repo.
-- A change that needs a daemon change lands in omni first (gated and pushed
-  there), then the pin moves here in its own commit. `npm run pin-age` fails a
-  pin older than 21 days.
-- `OMNI_SRC` points the contract and packaging scripts at another omni checkout.
+- Build the client before anything here: `(cd ../clients/ts && npm run -s build)`.
+  Its `dist/` goes stale when the protocol moves, and the app then fails to
+  typecheck for reasons that are not in `desktop/`.
+- A change to the daemon's protocol and the app change that uses it land in the
+  same commit. `make desktop-check` at the root builds the client and runs
+  `npm run ci` here; `make gate` runs it when `desktop/` or `clients/ts` changed.
 
 ## Layout
 
@@ -42,15 +41,15 @@ is `packaging/omni.pin`.
 | `src/renderer` | The React UI |
 | `src/fixtures` | Every session and connection state, for the gallery and tests |
 | `scripts/` | Contract, packaging, release checks, live drives of the built app |
-| `packaging/` | The omni pin, size and memory budget, entitlements, icons |
+| `packaging/` | Size and memory budget, entitlements, icons |
 
 ## Checking
 
 ```sh
 npm run check        # typecheck, unit tests (vitest), build
-npm run contract     # the typed client against the pinned daemon, fake model, scratch home
+npm run contract     # the typed client against this tree's daemon, fake model, scratch home
 npm run contract:approvals
-npm run ci           # check + pin-age + contract: what CI runs
+npm run ci           # check + contract: what CI runs
 npm run web          # the UI alone in a browser on fixtures, at http://127.0.0.1:5199
 ```
 
@@ -88,14 +87,14 @@ npm run web          # the UI alone in a browser on fixtures, at http://127.0.0.
 ## Notes
 
 Design notes and review write-ups that are not part of the shipped docs stay in
-the maintainers' local, untracked notes beside the omni checkout, never in a
-commit here.
+the maintainers' local, untracked notes, never in a commit.
 
 ## Commits and pushing
 
-- Commit only when asked. Work goes straight to `main`; push only when the owner
-  says so, and never force-push.
+- The repository's rules apply: commit only when asked, straight to `main`,
+  push only when the owner says so, and never force-push.
 - Subject: `desktop: <what is now true>` (or `contract:` for the contract
   scripts), lower case, in plain words, such as
-  `desktop: a click arms one yes, not two`. A pin move says what the new omni
-  brings. The body explains why.
+  `desktop: a click arms one yes, not two`. The body explains why.
+- The app is released from `desktop-v*` tags, the command line from `v*` tags.
+  The README's "Releasing" says how.

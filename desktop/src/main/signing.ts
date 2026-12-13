@@ -40,7 +40,7 @@ export function isDeveloperId(s: Signature): boolean {
 // Why updates are off for this copy, or undefined when they can be on.
 export function updatesOff(running: Signature): string | undefined {
   if (running.adhoc || running.team === undefined) {
-    return 'This copy of omni is signed ad hoc, which is how a build made on one Mac is signed, so it can’t tell a real update from a fake one. Updates are off. To update, quit omni, then download the new version from the omni-desktop releases page and drag it to Applications. A signed build that updates itself comes in a later release.'
+    return 'This copy of omni is signed ad hoc, which is how a build made on one Mac is signed, so it can’t tell a real update from a fake one. Updates are off. To update, quit omni, then download the new version from omni’s releases page and drag it to Applications. A signed build that updates itself comes in a later release.'
   }
   if (!isDeveloperId(running)) {
     return 'This copy of omni isn’t signed with a Developer ID certificate, so it can’t tell a real update from a fake one. Updates are off.'

@@ -63,7 +63,8 @@ Run it last: any later omni command that talks to the daemon starts one again.
 ## The desktop app
 
 Updates are manual for now: quit the app, download the new `.dmg` from
-[omni-desktop's releases](https://github.com/ergonlabs-io/omni-desktop/releases), and drag
+the newest **omni app** release on
+[omni's releases page](https://github.com/ergonlabs-io/omni/releases), and drag
 omni to **Applications**, replacing the old one. You only need to quit the app first: the
 daemon keeps your sessions, and the new app restarts its older daemon once nothing is
 working, asking first if the command line started it. A signed build that updates itself

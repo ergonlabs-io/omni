@@ -3,8 +3,8 @@
 An AI assistant that works on a person's own files and asks before anything
 risky. One Go binary: a local daemon (`omni serve`), a command line, a proxy for
 wrapped Claude Code and Codex sessions, and omni's own native agent loop. The
-macOS app lives in the sibling repo `omni-desktop`, which builds on
-`clients/ts` from this one.
+macOS app is in `desktop/` (Electron), built on `clients/ts` and on a daemon
+built from the same commit.
 
 This file is the agent-instruction file for the repository. Agents that look for
 `CLAUDE.md` should read this one.
@@ -14,6 +14,7 @@ This file is the agent-instruction file for the repository. Agents that look for
 - If your checkout has the maintainers' local notes (untracked, outside this
   repository's history), read their state page and task board first.
 - Public docs are in `docs/site/` (Astro; see `docs/site/AGENTS.md`).
+- Work in `desktop/` follows `desktop/AGENTS.md` as well as this file.
 - Start from the smallest relevant package, nearby test or call site.
 - Do not revert or overwrite unrelated changes. Other sessions may be working
   in worktrees beside this checkout.
@@ -27,6 +28,7 @@ This file is the agent-instruction file for the repository. Agents that look for
 | `cmd/omni-bench` | The benchmark harness |
 | `internal/` | Everything else, one concern per package |
 | `clients/ts` | The TypeScript client the desktop app uses |
+| `desktop` | The macOS app: Electron, React and TypeScript (`desktop/AGENTS.md`) |
 | `docs/site` | The user documentation site |
 | `scripts/` | The gate, notices, release checks |
 
@@ -40,6 +42,7 @@ A new package fails that test until it is given a layer there.
 make build        # bin/omni
 make check        # fmt-check, vet, test-sleep check, tests, search tests (+ sandbox tests on macOS)
 make test-changed # what the branch changed and all that depends on it, under race
+make desktop-check # the app's checks in desktop/: typecheck, tests, build, contract
 make test-race
 make smoke
 make gate         # the full gate a change passes before it merges (scripts/gate.sh)
@@ -67,8 +70,9 @@ make gate         # the full gate a change passes before it merges (scripts/gate
 
 - **The protocol and the TS client move together.** A change to a method or
   schema the daemon exposes needs `cd clients/ts && npm run gen`, committed with
-  it; `npm run check` there fails on a stale `generated.ts`. Then check
-  `omni-desktop` still builds against it.
+  it; `npm run check` there fails on a stale `generated.ts`. The app change that
+  goes with it lands in the same commit: `make desktop-check` runs the app's
+  checks, and `make gate` runs them when `desktop/` or `clients/ts` changed.
 - **No `time.Sleep` in a test** unless a `// sleep: reason` comment says why
   (`scripts/checksleeps`).
 - **stdout is for output only.** `omni` with no arguments writes nothing to
@@ -105,6 +109,9 @@ git history records provenance.
 
 ## Commits and pushing
 
+- Releases: `v*` tags release the command line (`.github/workflows/release.yml`),
+  `desktop-v*` tags the app (`.github/workflows/desktop-release.yml`). The
+  command line's release keeps GitHub's "latest", which `install.sh` reads.
 - Commit only when asked. Work goes straight to `main`, with no pull requests:
   rebase on `origin/main`, gate, then fast-forward. Push only when the owner
   says so, and never force-push.

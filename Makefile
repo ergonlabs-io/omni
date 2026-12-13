@@ -4,7 +4,9 @@ BIN     := omni
 PKG     := ./cmd/omni
 PREFIX  ?= /usr/local
 
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+# Only v* tags: the app's desktop-v* tags share this repository and are not
+# versions of this binary.
+VERSION ?= $(shell git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 DATE    ?= $(shell date -u +%Y-%m-%d)
 
@@ -18,7 +20,7 @@ LDFLAGS := -s -w \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(DATE)
 
-.PHONY: all bench-fixtures bench-scale bench-scale-linux browser-driver build check check-built-bundles check-bundles check-test-sleeps clean client-check dist dist-bundles docs-build docs-dev document-engine fmt fmt-check gate install node-check notices relay relay-chart-check relay-image release-smoke release-verify sample-dialog smoke test test-cover test-linux test-linux-gate test-linux-pkgs test-linux-quick test-live test-mcp-real test-race test-realagent test-changed test-sandbox test-sandbox-linux test-search vet
+.PHONY: all bench-fixtures bench-scale bench-scale-linux browser-driver build check check-built-bundles check-bundles check-test-sleeps clean client-check desktop-check dist dist-bundles docs-build docs-dev document-engine fmt fmt-check gate install node-check notices relay relay-chart-check relay-image release-smoke release-verify sample-dialog smoke test test-cover test-linux test-linux-gate test-linux-pkgs test-linux-quick test-live test-mcp-real test-race test-realagent test-changed test-sandbox test-sandbox-linux test-search vet
 
 # The default ten minutes per package isn't enough on a machine that's busy, and a
 # gate lost to it costs a full rerun. It's a flag rather than GOFLAGS because the
@@ -208,6 +210,16 @@ NPM_CI_FLAGS ?=
 client-check: node-check
 	cd clients/ts && PATH="$$(dirname "$(NODE)"):$$PATH" npm ci $(NPM_CI_FLAGS) && \
 		PATH="$$(dirname "$(NODE)"):$$PATH" npm run check
+
+# The desktop app's checks, desktop/'s npm run ci: typecheck, unit tests and build, then
+# the typed client's contract against a daemon built from this tree, on a scratch home
+# with a fake model on loopback. The app is built on clients/ts, so that is built first.
+# macOS only, like the app. The gate runs it when desktop/ or clients/ts changed.
+desktop-check: node-check
+	cd clients/ts && PATH="$$(dirname "$(NODE)"):$$PATH" npm ci $(NPM_CI_FLAGS) && \
+		PATH="$$(dirname "$(NODE)"):$$PATH" npm run -s build
+	cd desktop && PATH="$$(dirname "$(NODE)"):$$PATH" npm ci $(NPM_CI_FLAGS) && \
+		PATH="$$(dirname "$(NODE)"):$$PATH" npm run ci
 
 # The Node the client check runs on, and npm's scripts with it: its folder goes first
 # on PATH for them. It is whichever node is first on PATH unless NODE=path says

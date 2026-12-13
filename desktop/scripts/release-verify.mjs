@@ -2,8 +2,8 @@
 //   npm run release:verify               build, then check
 //   npm run release:verify -- --built    check what is in dist already
 // It checks that what would be published is whole and consistent: the dmg to install from,
-// the zip and latest-mac.yml the updater reads, a daemon that is the app's version, and a
-// signature that is what the build claims. It publishes nothing. OMNI_RELEASE=1 also
+// the zip and latest-mac.yml the updater reads, a daemon that is the app's version and was
+// built from this commit, and a signature that is what the build claims. It publishes nothing. OMNI_RELEASE=1 also
 // demands a real signature, which is what the workflow sets for a tag.
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
@@ -12,6 +12,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { archsFromEnv, hostArch } from './lib/archs.mjs'
 import { KINDS, RESOURCE_DIR, archiveName, mismatch, pinned } from './lib/bundles.mjs'
+import { notBuiltFrom } from './lib/built-from.mjs'
 import { wrongFuses } from './lib/fuses.mjs'
 import { why } from './lib/why.mjs'
 
@@ -19,7 +20,9 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const dist = join(root, 'dist')
 const release = process.env.OMNI_RELEASE === '1'
 const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version
-const omni = resolve(root, process.env.OMNI_SRC ?? '../omni')
+const omni = resolve(root, '..')
+// The commit everything here is built from, the daemon included.
+const head = execFileSync('git', ['-C', omni, 'rev-parse', 'HEAD']).toString().trim()
 const fuses = createRequire(import.meta.url)('../electron-builder.config.cjs').electronFuses
 
 let failures = 0
@@ -82,6 +85,11 @@ for (const arch of archs) {
   // Built without the paths of the machine that built it.
   const built = tool('go', ['version', '-m', sidecar])
   check('the daemon was built with -trimpath', /\sbuild\s+-trimpath=true$/m.test(built.out), built.ok ? 'no -trimpath in its build settings' : 'go version -m failed')
+  // The app and the daemon are one repository: the daemon inside is the commit being
+  // released. In CI, which builds from a clean checkout, it must be that commit exactly; on
+  // a laptop a tree with changes in it is allowed, and said.
+  const from = built.ok ? notBuiltFrom(built.out, head, { dirtyOk: !process.env.CI }) : 'go version -m failed'
+  check(`the daemon was built from this commit (${head.slice(0, 12)})`, !from, from)
   let wrong
   try {
     wrong = (await wrongFuses(app, fuses)).join('; ')
@@ -103,7 +111,7 @@ for (const arch of archs) {
   }
   const feed = join(app, 'Contents/Resources/app-update.yml')
   const feedText = existsSync(feed) ? readFileSync(feed, 'utf8') : ''
-  check('the app knows where to look for updates', /provider: github/.test(feedText) && /repo: omni-desktop/.test(feedText), feedText.trim())
+  check('the app knows where to look for updates', /provider: github/.test(feedText) && /^repo: omni$/m.test(feedText), feedText.trim())
   const plist = tool('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', join(app, 'Contents/Info.plist')])
   check('the app says it is that version', plist.out.trim() === version, plist.out.trim())
 
