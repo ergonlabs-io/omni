@@ -7,6 +7,7 @@ import (
 )
 
 func TestSwitchedInEndsAtAFork(t *testing.T) {
+	t.Parallel()
 	sw := func(to string) event.Entry {
 		return event.Entry{Item: event.Item{Body: event.Notice{Code: NoticeModelSwitched, Switch: &event.ModelSwitch{To: to}}}}
 	}

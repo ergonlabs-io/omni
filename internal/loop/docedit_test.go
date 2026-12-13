@@ -137,6 +137,7 @@ func (b *bench) plan() string {
 // A plain `omni doc edit` from bash is asked about with its change in front of the
 // person, and a yes puts in place what was shown: the command itself never runs.
 func TestABashDocEditIsAskedAboutWithItsChange(t *testing.T) {
+	t.Parallel()
 	b, docs, stop := docEditBench(t, "omni doc edit plan.txt --hash sha256:aaa --edit '"+priceEdit+"'", "tool bash * ask")
 	req := b.waitForRequest()
 	if req.Subject.Document == nil || !strings.Contains(req.Subject.Document.Patch, "+ price 12.00") || req.Subject.Document.Path != "plan.txt" {
@@ -165,6 +166,7 @@ func TestABashDocEditIsAskedAboutWithItsChange(t *testing.T) {
 
 // A no drops the preview and changes nothing.
 func TestARejectedBashDocEditChangesNothing(t *testing.T) {
+	t.Parallel()
 	b, docs, stop := docEditBench(t, "omni doc edit plan.txt --hash sha256:aaa --edit '"+priceEdit+"'", "tool bash * ask")
 	req := b.waitForRequest()
 	b.decide(req.ApprovalID, event.RejectOnce)
@@ -183,6 +185,7 @@ func TestARejectedBashDocEditChangesNothing(t *testing.T) {
 // A document that changes between the question and the yes isn't written over: the
 // yes was to a change from what it was.
 func TestABashDocEditOfADocumentChangedSinceThePreviewIsRefused(t *testing.T) {
+	t.Parallel()
 	b, docs, stop := docEditBench(t, "omni doc edit plan.txt --hash sha256:aaa --edit '"+priceEdit+"'", "tool bash * ask")
 	req := b.waitForRequest()
 	b.file("plan.txt", "price 9.75")
@@ -206,6 +209,7 @@ func TestABashDocEditOfADocumentChangedSinceThePreviewIsRefused(t *testing.T) {
 // --edits is read once, for the preview: a file of edits changed after the question
 // doesn't change what a yes writes.
 func TestABashDocEditPinsItsEditsFile(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "bash", bashInput(t, "omni doc edit plan.txt --hash sha256:aaa --edits edits.json"))), reply(text("done")))
 	b.gate = true
 	b.file("plan.txt", "price 9.50")
@@ -237,6 +241,7 @@ func TestABashDocEditPinsItsEditsFile(t *testing.T) {
 // A line the daemon can't read for certain is asked about as a command, with no
 // change, and a yes runs it as one.
 func TestABashDocEditItCantReadIsAskedAboutAsACommand(t *testing.T) {
+	t.Parallel()
 	b, docs, stop := docEditBench(t, "touch ran; omni doc edit plan.txt --hash sha256:aaa --edit '"+priceEdit+"'", "tool bash * ask")
 	req := b.waitForRequest()
 	if req.Subject.Document != nil {
@@ -257,6 +262,7 @@ func TestABashDocEditItCantReadIsAskedAboutAsACommand(t *testing.T) {
 
 // Only a question pays for a preview.
 func TestABashDocEditPolicyAllowsIsNotPreviewed(t *testing.T) {
+	t.Parallel()
 	b, docs, stop := docEditBench(t, "omni doc edit plan.txt --hash sha256:aaa --edit '"+priceEdit+"'", "tool bash * allow")
 	b.waitTurns(1)
 	if err := stop(); err != nil {

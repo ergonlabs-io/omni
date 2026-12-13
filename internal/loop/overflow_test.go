@@ -8,6 +8,7 @@ import (
 // An answer cut short by a full context window stands, and the session compacts so
 // that what comes next has room.
 func TestAFilledContextCompacts(t *testing.T) {
+	t.Parallel()
 	cut := bytes.Replace(anthropicStream(text("half an ans")), []byte(`"end_turn"`), []byte(`"model_context_window_exceeded"`), 1)
 	b := compactingBench(t,
 		serve(withUsage(anthropicStream(call("c1", "big", `{}`)), 100)),

@@ -39,6 +39,7 @@ func cutEditOpenAI() []byte {
 // only run out again. The call never runs, it is answered as failed with the limit,
 // and the turn goes on, so the model can send it in smaller pieces.
 func TestMaxTokensInToolCall(t *testing.T) {
+	t.Parallel()
 	for _, family := range []string{provider.FamilyAnthropic, provider.FamilyOpenAI} {
 		t.Run(family, func(t *testing.T) {
 			cut, answer := serve(cutEdit()), reply(text("I'll write it in parts."))
@@ -104,6 +105,7 @@ func TestMaxTokensInToolCall(t *testing.T) {
 // A model that keeps running out mid-call ends the turn, after a few tries, not after
 // MaxSteps of full-size responses.
 func TestMaxTokensInToolCallRepeated(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, serve(cutEdit()), serve(cutEdit()), serve(cutEdit()), serve(cutEdit()))
 	b.say("write a big file")
 	stop := b.start(b.session())
@@ -130,6 +132,7 @@ func TestMaxTokensInToolCallRepeated(t *testing.T) {
 // A stream that broke inside a call, with no max_tokens, is still sent again: the
 // same request can well work the second time.
 func TestBrokenToolCallStillRetried(t *testing.T) {
+	t.Parallel()
 	broken := anthropicStream(call("c1", "bash", `{"command":"echo`))
 	b := newBench(t, serve(broken), reply(text("done")))
 	b.say("go")

@@ -24,6 +24,7 @@ func onePixel(t *testing.T) string {
 // A file is a file, whatever is in it: reading one takes in nothing from outside that
 // reading its text wouldn't, and neither marks the session.
 func TestReadingAnImageLeavesTheSessionClean(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, serve(anthropicStream(call("c1", "read", `{"path":"a.png"}`))), serve(anthropicStream(text("A black dot."))))
 	b.family, b.model, b.imageRoot = provider.FamilyAnthropic, "claude-test", t.TempDir()
 	b.file("a.png", onePixel(t))
@@ -41,6 +42,7 @@ func TestReadingAnImageLeavesTheSessionClean(t *testing.T) {
 
 // The whole way: a read of a picture, its place on the log, and the next request.
 func TestAReadImageReachesTheNextRequest(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		family, model string
 		stream        func(...part) []byte
@@ -74,6 +76,7 @@ func TestAReadImageReachesTheNextRequest(t *testing.T) {
 }
 
 func TestAModelNotKnownToTakeImagesIsToldAsBefore(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, serve(anthropicStream(call("c1", "read", `{"path":"a.png"}`))), serve(anthropicStream(text("It can't be read."))))
 	b.family, b.model, b.imageRoot = provider.FamilyAnthropic, "some-local-model", t.TempDir()
 	b.file("a.png", onePixel(t))

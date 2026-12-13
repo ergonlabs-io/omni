@@ -90,6 +90,7 @@ func keepsPrefix(t *testing.T, prev, next []byte) {
 // Mail that lands while a turn is working is named at its next request, once, after
 // the tool results, in the daemon's words alone, and nothing before it changes.
 func TestWaitingMailIsNoticedOnce(t *testing.T) {
+	t.Parallel()
 	held := newHeldTool()
 	b := newBench(t, reply(call("c1", "held", `{}`)), reply(call("c2", "held", `{}`)), reply(text("done")), reply(text("read them")))
 	s := b.session()
@@ -140,6 +141,7 @@ func TestWaitingMailIsNoticedOnce(t *testing.T) {
 
 // A second arrival is a change, and gets a notice of its own with both in it.
 func TestEachArrivalIsNoticed(t *testing.T) {
+	t.Parallel()
 	held := newHeldTool()
 	b := newBench(t, reply(call("c1", "held", `{}`)), reply(call("c2", "held", `{}`)), reply(text("done")), reply(text("read them")))
 	s := b.session()
@@ -171,6 +173,7 @@ func TestEachArrivalIsNoticed(t *testing.T) {
 
 // A turn with no mail has nothing to be told.
 func TestNoMailNoNotice(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "held", `{}`)), reply(text("done")))
 	held := newHeldTool()
 	close(held.release)
@@ -185,6 +188,7 @@ func TestNoMailNoNotice(t *testing.T) {
 
 // An urgent message stops the turn and goes in at once, so it needs no notice.
 func TestUrgentMailIsNotNoticed(t *testing.T) {
+	t.Parallel()
 	held := newHeldTool()
 	b := newBench(t, reply(call("c1", "held", `{}`)), reply(text("heard")))
 	s := b.session()
@@ -206,6 +210,7 @@ func TestUrgentMailIsNotNoticed(t *testing.T) {
 }
 
 func TestWaitingNotice(t *testing.T) {
+	t.Parallel()
 	var entries []event.Entry
 	add := func(id event.ItemID, body event.Body) {
 		entries = append(entries, event.Entry{Seq: uint64(len(entries) + 1), Item: event.Item{ID: id, Body: body}})
@@ -247,6 +252,7 @@ func TestWaitingNotice(t *testing.T) {
 }
 
 func TestWaitingNoticeNamesAFew(t *testing.T) {
+	t.Parallel()
 	var waiting []inbox.Message
 	for range 10 {
 		waiting = append(waiting, inbox.Message{From: "ses_a", Type: "chat", Authority: inbox.AuthoritySession})

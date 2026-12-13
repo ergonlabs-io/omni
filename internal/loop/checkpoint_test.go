@@ -49,6 +49,7 @@ func diffs(entries []event.Entry) []event.Diff {
 }
 
 func TestACallThatMayChangeThingsIsCheckpointed(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		reply(bashCall("c1", "echo two > a.txt")),
 		reply(bashCall("c2", "cat a.txt")),
@@ -86,6 +87,7 @@ func TestACallThatMayChangeThingsIsCheckpointed(t *testing.T) {
 }
 
 func TestATurnsDiffHoldsNoKnownSecret(t *testing.T) {
+	t.Parallel()
 	const secret = "plain-fake-value-7c1e"
 	b := newBench(t, reply(bashCall("c1", "echo "+secret+" > a.txt")), reply(text("done")))
 	b.keepCheckpoints()
@@ -101,6 +103,7 @@ func TestATurnsDiffHoldsNoKnownSecret(t *testing.T) {
 }
 
 func TestAReadOnlyTurnLeavesNoCheckpointAndNoDiff(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(bashCall("c1", "cat a.txt")), reply(text("done")))
 	b.keepCheckpoints()
 	b.file("a.txt", "one\n")
@@ -115,6 +118,7 @@ func TestAReadOnlyTurnLeavesNoCheckpointAndNoDiff(t *testing.T) {
 }
 
 func TestACallThatNeverRanLeavesNoCheckpoint(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "no_such_tool", `{}`)), reply(text("done")))
 	b.keepCheckpoints()
 	b.say("go")
@@ -125,6 +129,7 @@ func TestACallThatNeverRanLeavesNoCheckpoint(t *testing.T) {
 }
 
 func TestEveryMutatingToolIsCovered(t *testing.T) {
+	t.Parallel()
 	for name, effect := range map[string]tools.Effect{"mutating": tools.Mutating, "external": tools.External} {
 		t.Run(name, func(t *testing.T) {
 			b := newBench(t, reply(call("c1", "fake", `{}`)), reply(text("done")))
@@ -153,6 +158,7 @@ func TestEveryMutatingToolIsCovered(t *testing.T) {
 
 // A store that can't be written stops nothing, and is said once.
 func TestAFailedCheckpointStopsNothing(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		reply(bashCall("c1", "echo two > a.txt")),
 		reply(bashCall("c2", "echo three > a.txt")),
@@ -173,6 +179,7 @@ func TestAFailedCheckpointStopsNothing(t *testing.T) {
 }
 
 func TestAFolderTooBigStopsTryingAndCarriesOn(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		reply(bashCall("c1", "echo two > a.txt")),
 		reply(bashCall("c2", "echo three > a.txt")),
@@ -192,6 +199,7 @@ func TestAFolderTooBigStopsTryingAndCarriesOn(t *testing.T) {
 }
 
 func TestTheModelHearsOfARevertOnce(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("one")), reply(text("two")), reply(text("three")))
 	b.say("first")
 	b.complete(1)

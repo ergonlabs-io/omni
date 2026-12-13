@@ -122,6 +122,7 @@ func randomTurnEntry(rng *rand.Rand, seq uint64, turn *int) event.Entry {
 // What a turn asks of the log as it starts and ends, and the todo tool of its tasks,
 // comes from the fold the same as from the whole log, at every entry of it.
 func TestTurnFoldSaysWhatTheWholeLogSays(t *testing.T) {
+	t.Parallel()
 	for seed := range 200 {
 		rng := rand.New(rand.NewPCG(uint64(seed), 51))
 		var entries []event.Entry
@@ -188,6 +189,7 @@ func (w *wholeReads) Read(ctx context.Context, from uint64, limit int) ([]event.
 // A turn's start and end, and the todo tool naming a task, read no whole log: they
 // ask the view, which reads only what is new since it last looked, a page at a time.
 func TestATurnReadsNoWholeLogToStartOrEnd(t *testing.T) {
+	t.Parallel()
 	input := `{"steps":[{"text":"build","status":"in_progress","task":"task_1"}]}`
 	b := newBench(t, reply(call("c1", "todo", input)), reply(text("ok")))
 	reads := &wholeReads{by: map[string]int{}}
@@ -218,6 +220,7 @@ func TestATurnReadsNoWholeLogToStartOrEnd(t *testing.T) {
 // A fork cut an entry at a time keeps what ForkPoint keeps, and closes the turn
 // CloseForkedTurn closes, on logs of turns, responses and calls.
 func TestForkCutSaysWhatTheWholeLogSays(t *testing.T) {
+	t.Parallel()
 	cutShort, open := 0, 0
 	defer func() {
 		if !t.Failed() && (cutShort < 100 || open < 100) {

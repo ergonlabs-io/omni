@@ -28,6 +28,7 @@ func todos(entries []event.Entry) []event.Todo {
 }
 
 func TestTodoReplacesTheList(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "todo", oneStep)), reply(call("c2", "todo", nextStep), call("c3", "todo", `{"steps":[]}`)), reply(text("ok")))
 	b.say("go")
 	b.complete(1)
@@ -45,6 +46,7 @@ func TestTodoReplacesTheList(t *testing.T) {
 }
 
 func TestTodoRefusesABadList(t *testing.T) {
+	t.Parallel()
 	many := strings.Repeat(`{"text":"x","status":"pending"},`, 65)
 	for name, c := range map[string]struct{ input, want string }{
 		"two in progress": {`{"steps":[{"text":"a","status":"in_progress"},{"text":"b","status":"in_progress"}]}`, "at most one"},
@@ -72,6 +74,7 @@ func TestTodoRefusesABadList(t *testing.T) {
 
 // What a step says goes to terminals and other clients, so it is one clean line.
 func TestTodoCleansStepText(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "todo", `{"steps":[{"text":"  two\nlines\u001b[31m ","status":"pending"}]}`)), reply(text("ok")))
 	b.say("go")
 	b.complete(1)
@@ -81,6 +84,7 @@ func TestTodoCleansStepText(t *testing.T) {
 }
 
 func TestTodoLinksAStepToATask(t *testing.T) {
+	t.Parallel()
 	input := `{"steps":[{"text":"build","status":"in_progress","task":"task_1"}]}`
 	b := newBench(t, reply(call("c1", "todo", input)), reply(text("ok")))
 	if _, err := b.log.Append(t.Context(), b.lease.Epoch(), event.Item{ID: "task", Version: event.Version,
@@ -95,6 +99,7 @@ func TestTodoLinksAStepToATask(t *testing.T) {
 }
 
 func TestTodoLeavesThePrefixAlone(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "todo", oneStep)), reply(call("c2", "todo", nextStep)), reply(text("ok")))
 	b.say("go")
 	b.complete(1)
@@ -119,6 +124,7 @@ func TestTodoLeavesThePrefixAlone(t *testing.T) {
 }
 
 func TestTodoTakesNoCheckpoint(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "todo", oneStep)), reply(text("ok")))
 	b.keepCheckpoints()
 	b.say("go")
@@ -132,6 +138,7 @@ func TestTodoTakesNoCheckpoint(t *testing.T) {
 
 // A compaction drops the todo calls, and the list stays.
 func TestCompactionCarriesTheListForward(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, append([]replaybackend.Exchange{reply(call("c0", "todo", oneStep))},
 		worked(reply(text(goodSummary)))...)...)
 	b.say("go")
@@ -158,6 +165,7 @@ func TestCompactionCarriesTheListForward(t *testing.T) {
 }
 
 func TestStaleListIsToldToClientsAndNotTheModel(t *testing.T) {
+	t.Parallel()
 	script := []replaybackend.Exchange{reply(call("c0", "todo", oneStep))}
 	for i := range staleAfter + 3 {
 		script = append(script, reply(call(fmt.Sprint("x", i), "imaginary", `{}`)))
@@ -182,6 +190,7 @@ func TestStaleListIsToldToClientsAndNotTheModel(t *testing.T) {
 }
 
 func TestTodoStale(t *testing.T) {
+	t.Parallel()
 	work := event.Todo{Steps: []event.TodoStep{{Text: "a", Status: event.StepCompleted}, {Text: "b", Status: event.StepPending}}}
 	finished := event.Todo{Steps: []event.TodoStep{{Text: "a", Status: event.StepCompleted}}}
 	used := func(n int) []event.Body {

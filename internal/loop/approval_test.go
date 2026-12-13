@@ -56,6 +56,7 @@ func (b *bench) ran() bool {
 }
 
 func TestEscalationWaitsForItsAnswer(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		answer event.ApprovalOption
 		runs   bool
@@ -98,6 +99,7 @@ func TestEscalationWaitsForItsAnswer(t *testing.T) {
 // A background child's request names its task, which is the child itself. A session
 // that is nobody's background child, or whose parent waits for it, names none.
 func TestRequestNamesTheTaskItCameFrom(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		parent bool
 		wake   string
@@ -126,6 +128,7 @@ func TestRequestNamesTheTaskItCameFrom(t *testing.T) {
 }
 
 func TestSessionWithNobodyToAskFailsClosed(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "bash", escalation)), reply(text("done")))
 	b.say("go")
 	b.complete(1)
@@ -151,6 +154,7 @@ func (n noReads) Read(context.Context, uint64, int) ([]event.Entry, error) {
 }
 
 func TestGateIsWokenByTheDecision(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	req := event.ApprovalRequest{ApprovalID: "a1"}
 	got := make(chan event.ApprovalDecision, 1)
@@ -175,6 +179,7 @@ func TestGateIsWokenByTheDecision(t *testing.T) {
 }
 
 func TestGateFindsAnAnswerThatGotThereFirst(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.decide("a1", event.AllowOnce)
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
@@ -186,6 +191,7 @@ func TestGateFindsAnAnswerThatGotThereFirst(t *testing.T) {
 }
 
 func TestGateEndsWithItsContext(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -208,6 +214,7 @@ func (b *bench) crashWaiting(s *Session) {
 }
 
 func TestRequestEndsWithTheProcessThatAskedIt(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("it didn't run")))
 	b.gate = true
 	b.crashWaiting(b.session())
@@ -234,6 +241,7 @@ func TestRequestEndsWithTheProcessThatAskedIt(t *testing.T) {
 }
 
 func TestACallThatWasAnsweredMayHaveRun(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("checking")))
 	b.gate = true
 	b.crashWaiting(b.session())
@@ -249,6 +257,7 @@ func TestACallThatWasAnsweredMayHaveRun(t *testing.T) {
 }
 
 func TestUnanswered(t *testing.T) {
+	t.Parallel()
 	item := func(body event.Body) event.Entry { return event.Entry{Item: event.Item{Body: body}} }
 	request := func(id event.ApprovalID) event.Entry { return item(event.ApprovalRequest{ApprovalID: id}) }
 	answer := func(id event.ApprovalID) event.Entry { return item(event.ApprovalDecision{ApprovalID: id}) }
@@ -309,6 +318,7 @@ func expectEnded(t *testing.T, entries []event.Entry, why event.ApprovalReason) 
 }
 
 func TestStoppingATurnEndsWhatItAsked(t *testing.T) {
+	t.Parallel()
 	for name, code := range map[string]string{"interrupted": NoticeInterrupt, "cancelled": NoticeCancelled} {
 		t.Run(name, func(t *testing.T) {
 			b := newBench(t, reply(call("c1", "bash", escalation)))
@@ -334,6 +344,7 @@ func TestStoppingATurnEndsWhatItAsked(t *testing.T) {
 }
 
 func TestStoppingARunEndsWhatItAsked(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "bash", escalation)))
 	b.gate = true
 	stop := b.start(b.session())
@@ -373,6 +384,7 @@ func askingTool() fakeTool {
 }
 
 func TestFailingATurnEndsWhatItAsked(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "asker", `{}`)), replaybackend.Exchange{Status: 400, Response: []byte(`{"error":{"message":"no"}}`)})
 	stop := b.startWith(b.session(), askingTool())
 	b.say("go")
@@ -384,6 +396,7 @@ func TestFailingATurnEndsWhatItAsked(t *testing.T) {
 }
 
 func TestFinishingATurnEndsWhatItAsked(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "asker", `{}`)), reply(text("done")))
 	stop := b.startWith(b.session(), askingTool())
 	b.say("go")
@@ -395,6 +408,7 @@ func TestFinishingATurnEndsWhatItAsked(t *testing.T) {
 }
 
 func TestCallTheTurnGaveUpOnCantAsk(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	s := b.session()
 	sink := &callSink{s: s}
@@ -411,6 +425,7 @@ func TestCallTheTurnGaveUpOnCantAsk(t *testing.T) {
 }
 
 func TestATurnsEndingsAreItsNoticeCodes(t *testing.T) {
+	t.Parallel()
 	for code, why := range map[string]event.ApprovalReason{
 		NoticeTurnCompleted:   event.ReasonTurnCompleted,
 		NoticeTurnInterrupted: event.ReasonTurnInterrupted,
@@ -423,6 +438,7 @@ func TestATurnsEndingsAreItsNoticeCodes(t *testing.T) {
 }
 
 func TestLogFromBeforeTurnsEndedTheirRequests(t *testing.T) {
+	t.Parallel()
 	inTurn := func(body event.Body) event.Entry { return event.Entry{TurnID: "t1", Item: event.Item{Body: body}} }
 	entries := []event.Entry{
 		inTurn(event.Notice{Code: NoticeTurnStarted}),

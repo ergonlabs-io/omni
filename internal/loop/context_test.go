@@ -32,6 +32,7 @@ func realDir(t *testing.T) string {
 }
 
 func TestInstructionsRunFromTheRepositoryDownToTheWorkspace(t *testing.T) {
+	t.Parallel()
 	root := realDir(t)
 	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
 		t.Fatal(err)
@@ -61,6 +62,7 @@ func TestInstructionsRunFromTheRepositoryDownToTheWorkspace(t *testing.T) {
 }
 
 func TestInstructionsOutsideARepositoryStopAtTheWorkspace(t *testing.T) {
+	t.Parallel()
 	parent := realDir(t)
 	write(t, filepath.Join(parent, "AGENTS.md"), "from above\n")
 	workspace := filepath.Join(parent, "w")
@@ -75,6 +77,7 @@ func TestInstructionsOutsideARepositoryStopAtTheWorkspace(t *testing.T) {
 }
 
 func TestInstructionsAreCutOnALineAndSaySo(t *testing.T) {
+	t.Parallel()
 	workspace := realDir(t)
 	write(t, filepath.Join(workspace, "AGENTS.md"), strings.Repeat("0123456789\n", maxInstructionBytes/5))
 	got, err := loadInstructions(workspace, tools.Unconfined{}.CheckRead)
@@ -95,6 +98,7 @@ func TestInstructionsAreCutOnALineAndSaySo(t *testing.T) {
 }
 
 func TestInstructionFileCantPointOutOfTheProject(t *testing.T) {
+	t.Parallel()
 	outside := filepath.Join(realDir(t), "secret")
 	write(t, outside, "private key\n")
 	workspace := realDir(t)
@@ -132,6 +136,7 @@ func systemMessages(entries []event.Entry) []string {
 }
 
 func TestInstructionsReachTheModelBeforeTheFirstMessage(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("ok")))
 	b.file("AGENTS.md", "always use tabs\n")
 	if err := b.session().Prepare(context.Background()); err != nil {
@@ -153,6 +158,7 @@ func TestInstructionsReachTheModelBeforeTheFirstMessage(t *testing.T) {
 }
 
 func TestChangedInstructionsAreSentAgainAndOnlyThen(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("one")), reply(text("two")), reply(text("three")))
 	b.file("AGENTS.md", "version one\n")
 	b.say("first")
@@ -179,6 +185,7 @@ func TestChangedInstructionsAreSentAgainAndOnlyThen(t *testing.T) {
 }
 
 func TestRemovedInstructionsAreWithdrawn(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("one")), reply(text("two")))
 	b.file("AGENTS.md", "rule\n")
 	b.say("first")
@@ -198,6 +205,7 @@ func TestRemovedInstructionsAreWithdrawn(t *testing.T) {
 }
 
 func TestInstructionsTheSandboxRefusesAreSkipped(t *testing.T) {
+	t.Parallel()
 	workspace := realDir(t)
 	write(t, filepath.Join(workspace, "AGENTS.md"), "rule\n")
 	got, err := loadInstructions(workspace, func(string) error { return errors.New("no") })
@@ -209,6 +217,7 @@ func TestInstructionsTheSandboxRefusesAreSkipped(t *testing.T) {
 // A session whose commands can reach omni doc is steered to it for Office files,
 // in the tail, where it costs the frozen prefix nothing.
 func TestEnvironmentSteersOfficeFilesToOmniDoc(t *testing.T) {
+	t.Parallel()
 	with, without := environment("/w", "2026-11-05", "", true, false), environment("/w", "2026-11-05", "", false, false)
 	for _, want := range []string{"omni doc", "python-docx", "openpyxl", "python-pptx", "worked out a second way"} {
 		if !strings.Contains(with, want) {
@@ -223,6 +232,7 @@ func TestEnvironmentSteersOfficeFilesToOmniDoc(t *testing.T) {
 // An eval that measures the second-check sentence drops it and keeps the rest of
 // the note word for word.
 func TestEnvironmentWithoutTheCheckNote(t *testing.T) {
+	t.Parallel()
 	with, without := environment("/w", "2026-11-05", "", true, false), environment("/w", "2026-11-05", "", true, true)
 	if strings.Contains(without, "second way") || !strings.Contains(without, documentsToolsNote) {
 		t.Errorf("no-check environment: %s", without)
@@ -237,6 +247,7 @@ func TestEnvironmentWithoutTheCheckNote(t *testing.T) {
 
 // A session is told where its scratch folder is, and one with none isn't told of one.
 func TestEnvironmentNamesTheScratchFolder(t *testing.T) {
+	t.Parallel()
 	with, without := environment("/w", "2026-11-05", "/s/tmp", false, false), environment("/w", "2026-11-05", "", false, false)
 	if !strings.Contains(with, "Scratch folder: /s/tmp (TMPDIR in bash)") || !strings.Contains(with, "not in the working directory or /tmp") {
 		t.Errorf("the environment doesn't name the scratch folder: %s", with)
@@ -247,6 +258,7 @@ func TestEnvironmentNamesTheScratchFolder(t *testing.T) {
 }
 
 func TestInstructionsPastTheLimitAreNamedNotDropped(t *testing.T) {
+	t.Parallel()
 	root := realDir(t)
 	write(t, filepath.Join(root, ".git", "HEAD"), "ref\n")
 	write(t, filepath.Join(root, "AGENTS.md"), strings.Repeat("0123456789\n", maxInstructionBytes/11)+"tail\n")

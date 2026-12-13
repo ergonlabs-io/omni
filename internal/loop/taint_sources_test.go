@@ -35,6 +35,7 @@ func marksOn(entries []event.Entry) []string {
 // A command with network taints its session before its output is logged, so the next
 // call that could act on that output waits for a person.
 func TestANetworkedCommandGatesWhatComesAfterIt(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		reply(call("c1", "bash", `{"command":"echo fetched"}`)),
 		reply(call("c2", "bash", touch)),
@@ -86,6 +87,7 @@ func outsideRead(t *testing.T) (input, path string) {
 
 // The log says each way in once, however often it is taken, across runs too.
 func TestAWayInIsMarkedOnce(t *testing.T) {
+	t.Parallel()
 	in, _ := outsideRead(t)
 	b := newBench(t,
 		reply(call("c1", "read", in), call("c2", "read", in)),
@@ -118,6 +120,7 @@ func (r refusesMarks) Append(ctx context.Context, epoch uint64, item event.Item)
 // A mark that can't be written means what would have tainted reaches neither the log
 // nor the model.
 func TestWhatCantBeMarkedReachesNobody(t *testing.T) {
+	t.Parallel()
 	in, _ := outsideRead(t)
 	b := newBench(t, reply(call("c1", "read", in)), reply(text("done")))
 	b.wrapLog = func(l Log) Log { return refusesMarks{l} }

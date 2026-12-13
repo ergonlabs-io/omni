@@ -72,6 +72,7 @@ func summaryRequests(bodies [][]byte) (asked, other [][]byte) {
 }
 
 func TestDue(t *testing.T) {
+	t.Parallel()
 	const window = 200000
 	base := pressure{window: window, hard: 0.9, reply: 16000, write: cacheWrite, warm: true, after: 20000, ahead: 3}
 	for _, c := range []struct {
@@ -100,6 +101,7 @@ func TestDue(t *testing.T) {
 }
 
 func TestCompactAtPercentIsWhereItCantWait(t *testing.T) {
+	t.Parallel()
 	const window = 100000
 	p := pressure{window: window, used: 60000, reply: 0, hard: 0.5, after: 59000, write: cacheWrite, warm: true, ahead: 1}
 	if !p.due() {
@@ -130,6 +132,7 @@ func compactingBench(t *testing.T, script ...replaybackend.Exchange) *bench {
 const fullContext = 19000
 
 func TestCompactionIsAnItemAndTheOriginalsStay(t *testing.T) {
+	t.Parallel()
 	b := compactingBench(t,
 		serve(withUsage(anthropicStream(call("c1", "big", `{}`)), 100)),
 		serve(withUsage(anthropicStream(text("that was big")), fullContext)),
@@ -233,6 +236,7 @@ func TestCompactionIsAnItemAndTheOriginalsStay(t *testing.T) {
 }
 
 func TestSmallSessionsAreLeftAlone(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("hello")))
 	b.say("hi")
 	b.complete(1)
@@ -242,6 +246,7 @@ func TestSmallSessionsAreLeftAlone(t *testing.T) {
 }
 
 func TestContextOverflowCompactsAndSendsAgain(t *testing.T) {
+	t.Parallel()
 	b := compactingBench(t,
 		serve(withUsage(anthropicStream(call("c1", "big", `{}`)), 100)),
 		tooLong(),
@@ -264,6 +269,7 @@ func TestContextOverflowCompactsAndSendsAgain(t *testing.T) {
 }
 
 func TestSummaryThatDoesNotFitTakesAShorterSpan(t *testing.T) {
+	t.Parallel()
 	b := compactingBench(t,
 		reply(call("c1", "big", `{}`)),
 		reply(call("c2", "big", `{}`)),
@@ -308,6 +314,7 @@ func finalCallSeq(entries []event.Entry, id event.ToolCallID) uint64 {
 }
 
 func TestBadSummariesAreNeverInstalled(t *testing.T) {
+	t.Parallel()
 	for name, bad := range map[string][]byte{
 		"empty":     anthropicStream(text("  ")),
 		"too short": anthropicStream(text("All done.")),
@@ -343,6 +350,7 @@ func TestBadSummariesAreNeverInstalled(t *testing.T) {
 }
 
 func TestTheLoopBreakerStopsAndReports(t *testing.T) {
+	t.Parallel()
 	// The model says the context is full however little it is sent.
 	var mu sync.Mutex
 	full := 0
@@ -385,6 +393,7 @@ func TestTheLoopBreakerStopsAndReports(t *testing.T) {
 }
 
 func TestProgressBetweenCompactionsIsNotAStall(t *testing.T) {
+	t.Parallel()
 	var c conversationLog
 	for range 6 {
 		c.add(event.Compaction{Summary: "x"})
@@ -409,6 +418,7 @@ func (c *conversationLog) add(body event.Body) {
 }
 
 func TestKeepersHoldWhatTheSummaryCantRestate(t *testing.T) {
+	t.Parallel()
 	var c conversationLog
 	message := func(id, s string, source event.MessageSource) {
 		c.add(event.UserMessage{Content: []event.Part{{Type: event.PartText, Text: s}}, Source: source})
@@ -470,6 +480,7 @@ func (f crashingLog) Append(ctx context.Context, epoch uint64, item event.Item) 
 // A session that dies anywhere in a compaction carries on from the log, with its
 // history whole and its requests good, whichever side of the install it died on.
 func TestCompactionSurvivesACrashAtAnyStep(t *testing.T) {
+	t.Parallel()
 	isSummaryCall := func(i event.Item) bool {
 		m, ok := i.Body.(event.ModelCall)
 		return ok && m.ThreadKind == event.ThreadSide
@@ -555,6 +566,7 @@ func TestCompactionSurvivesACrashAtAnyStep(t *testing.T) {
 // A session from before compaction moves up to a version that can do it, without
 // the cache noticing.
 func TestSessionsFrozenEarlierCanCompact(t *testing.T) {
+	t.Parallel()
 	b := compactingBench(t,
 		serve(withUsage(anthropicStream(text("first")), fullContext)),
 		serve(anthropicStream(text(goodSummary))),
@@ -602,6 +614,7 @@ func TestSessionsFrozenEarlierCanCompact(t *testing.T) {
 // A fork copies the log, compaction and all, so it has to send what its source
 // sends, and one cut before a compaction has to send what the source sent then.
 func TestForksOfACompactedLog(t *testing.T) {
+	t.Parallel()
 	b := compactingBench(t,
 		serve(withUsage(anthropicStream(text("first")), fullContext)),
 		serve(anthropicStream(text(goodSummary))),
@@ -677,6 +690,7 @@ func roundTripped(t *testing.T, entries []event.Entry) []event.Entry {
 // Input that lands while the summary is being written is news to the model, and has
 // to reach it after the summary, not vanish into a span that doesn't cover it.
 func TestInputDuringASummaryStaysLive(t *testing.T) {
+	t.Parallel()
 	var b *bench
 	var mu sync.Mutex
 	served := 0
@@ -714,6 +728,7 @@ func TestInputDuringASummaryStaysLive(t *testing.T) {
 
 // Compacting on the way back from a long pause is the cheap time to do it.
 func TestColdCacheCompactsSoonerAndWritesNoCache(t *testing.T) {
+	t.Parallel()
 	const used = 130000 // past the floor and well short of the limit
 	run := func(t *testing.T, pause time.Duration) *bench {
 		b := benchOn(t, replaybackend.Respond(func(body []byte) replaybackend.Exchange {
@@ -835,6 +850,7 @@ func (m *soakModel) respond(body []byte) replaybackend.Exchange {
 // enforces its window. The session has to get through it with nothing refused and
 // nothing lost, at a bounded size and with its frozen prefix intact.
 func TestThreeHourSession(t *testing.T) {
+	t.Parallel()
 	const window = 40000
 	var clock atomic.Int64
 	start := time.Date(2026, 10, 30, 13, 0, 0, 0, time.UTC)

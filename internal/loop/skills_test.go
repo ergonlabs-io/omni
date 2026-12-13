@@ -38,6 +38,7 @@ func noticesOf(entries []event.Entry, code string) []string {
 
 // Skills go in the tail, so a project's can't move the prefix, or the tool list.
 func TestSkillsLeaveThePrefixAlone(t *testing.T) {
+	t.Parallel()
 	without := newBench(t)
 	if err := without.session().Prepare(context.Background()); err != nil {
 		t.Fatal(err)
@@ -78,6 +79,7 @@ func TestSkillsLeaveThePrefixAlone(t *testing.T) {
 }
 
 func TestASkillThroughASession(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(".claude", "skills", "deploy", "SKILL.md")
 	b := newBench(t,
 		reply(call("c1", "read", `{"path":"`+path+`"}`)),
@@ -125,6 +127,7 @@ func TestASkillThroughASession(t *testing.T) {
 
 // A skill that changes is logged again, and one that goes is said to have gone.
 func TestSkillsChangeBetweenTurns(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.file(".claude/skills/a/SKILL.md", "---\ndescription: One\n---\n")
 	s := b.session()
@@ -170,6 +173,7 @@ func TestSkillsChangeBetweenTurns(t *testing.T) {
 
 // A person hears about a broken skill, once for as long as it stays the same.
 func TestABrokenSkillIsSaidOnce(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.file(".claude/skills/a/SKILL.md", "---\nnever ends\n")
 	s := b.session()
@@ -188,6 +192,7 @@ func TestABrokenSkillIsSaidOnce(t *testing.T) {
 }
 
 func TestSkillLimitsComeFromTheSession(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.limits.MaxSkills = 1
 	b.file(".claude/skills/a/SKILL.md", "---\ndescription: One\n---\n")
@@ -206,6 +211,7 @@ func TestSkillLimitsComeFromTheSession(t *testing.T) {
 
 // Nothing would log the block again, so compaction has to keep the latest.
 func TestCompactionKeepsTheLatestSkillBlock(t *testing.T) {
+	t.Parallel()
 	block := func(seq uint64, id string) event.Entry {
 		return event.Entry{Seq: seq, Item: event.Item{ID: event.ItemID(id), Body: event.UserMessage{
 			Content: []event.Part{{Type: event.PartText, Text: id}},

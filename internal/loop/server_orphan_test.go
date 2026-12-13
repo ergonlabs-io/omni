@@ -77,6 +77,7 @@ func groupRunning(pgid int) bool { return syscall.Kill(-pgid, 0) == nil }
 // gets, and its record is closed so that the one after has nothing to find. The
 // model is told nothing: a server belongs to no call.
 func TestANewRunStopsAServerADeadRunLeft(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ref := deafServer(t)
 	b.logServer("mcp-server:docs:1", event.ServerRunning, ref)
@@ -98,6 +99,7 @@ func TestANewRunStopsAServerADeadRunLeft(t *testing.T) {
 
 // Whatever now has a dead server's number isn't the server.
 func TestANewRunLeavesAProcessThatTookAServersNumberAlone(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ref := deafServer(t)
 	ref.Start += "x"
@@ -114,6 +116,7 @@ func TestANewRunLeavesAProcessThatTookAServersNumberAlone(t *testing.T) {
 
 // A server that was closed cleanly is done, and isn't looked for.
 func TestAClosedServerIsNotLookedFor(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ref := deafServer(t)
 	b.logServer("mcp-server:docs:1", event.ServerRunning, ref)
@@ -133,6 +136,7 @@ func TestAClosedServerIsNotLookedFor(t *testing.T) {
 // The transcript a compaction summarises, and the checks on what the session is
 // doing, don't see a server record as work.
 func TestAMCPServerRecordIsNotConversation(t *testing.T) {
+	t.Parallel()
 	record := func(seq uint64, state string) event.Entry {
 		return event.Entry{Seq: seq, Item: event.Item{ID: "mcp-server:docs:1", Version: event.Version,
 			Body: event.MCPServer{Server: "docs-server", State: state, Process: &event.ProcessRef{PGID: 4242, Start: "s"}}}}

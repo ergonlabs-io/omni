@@ -13,6 +13,7 @@ import (
 // A notify to #name is scoped to that channel and put to no single rule: the
 // daemon checks it per subscriber. Nothing else goes to a channel.
 func TestPrepareMessageToAChannel(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	mail := &fakeMail{}
 	prepare := func(in MessageInput) (inbox.Envelope, Peer, error) {

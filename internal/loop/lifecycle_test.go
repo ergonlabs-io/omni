@@ -62,6 +62,7 @@ func stalled() replaybackend.Exchange {
 }
 
 func TestInterruptBeforeTheTurnStartsStopsIt(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("the model answered anyway")))
 	b.say("go")
 	b.command(NoticeInterrupt, "")
@@ -75,6 +76,7 @@ func TestInterruptBeforeTheTurnStartsStopsIt(t *testing.T) {
 }
 
 func TestInputAfterAnInterruptStillRuns(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("answered")))
 	b.say("go")
 	b.command(NoticeInterrupt, "")
@@ -86,6 +88,7 @@ func TestInputAfterAnInterruptStillRuns(t *testing.T) {
 }
 
 func TestInterruptBeforeTheSlotDoesNotRunAnotherTurn(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("answered after the interrupt")))
 	atTurnStart(b, func() { b.command(NoticeInterrupt, "") })
 	b.say("go")
@@ -102,6 +105,7 @@ func TestInterruptBeforeTheSlotDoesNotRunAnotherTurn(t *testing.T) {
 }
 
 func TestAnOldTurnsIDCantStopANewTurn(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("fine")))
 	atTurnStart(b, func() { b.command(NoticeInterrupt, "turn_old") })
 	b.say("go")
@@ -118,6 +122,7 @@ func TestAnOldTurnsIDCantStopANewTurn(t *testing.T) {
 // A clean stop looks like a crash on the log: the turn stays open, and it is
 // finished by the next run under its own ID.
 func TestCleanStopLeavesTheTurnToResume(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, stalled(), reply(text("resumed")))
 	saw := make(chan struct{})
 	var once sync.Once
@@ -155,6 +160,7 @@ func TestCleanStopLeavesTheTurnToResume(t *testing.T) {
 
 // Stopping is not an answer to an interrupt that was already there.
 func TestInterruptBeforeACrashStopsTheResumedTurn(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("the model answered anyway")))
 	s := b.session()
 	b.crash(s, call("c1", "read", `{"path":"f"}`))
@@ -169,6 +175,7 @@ func TestInterruptBeforeACrashStopsTheResumedTurn(t *testing.T) {
 }
 
 func TestResumedTurnIsClosed(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("carrying on")))
 	s := b.session()
 	b.crash(s, call("c1", "bash", `{"command":"true"}`))
@@ -190,6 +197,7 @@ func TestResumedTurnIsClosed(t *testing.T) {
 }
 
 func TestAClosedDeadTurnNamesItself(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	s := b.session()
 	if err := s.Prepare(context.Background()); err != nil {
@@ -213,6 +221,7 @@ func TestAClosedDeadTurnNamesItself(t *testing.T) {
 }
 
 func TestCrashMakesBackgroundTasksLost(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("carrying on")))
 	s := b.session()
 	b.crash(s, call("c1", "bash", `{"command":"sleep 100000"}`))
@@ -237,6 +246,7 @@ func TestCrashMakesBackgroundTasksLost(t *testing.T) {
 // Settling is everything a run does about a crash except ask a model, and it can be
 // repeated. The turn is left for someone to carry on, which works as if it had run.
 func TestSettlingAsksNoModelAndLeavesTheTurn(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("carrying on")))
 	s := b.session()
 	b.crash(s, call("mut", "bash", `{"command":"touch ran"}`), call("rd", "read", `{"path":"a"}`))
@@ -288,6 +298,7 @@ func (d deafLog) Subscribe(ctx context.Context, from uint64) (sessionlog.Subscri
 }
 
 func TestSubscriptionErrorLeavesARunInterruptible(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, stalled())
 	saw := make(chan struct{})
 	var once sync.Once
@@ -312,6 +323,7 @@ func TestSubscriptionErrorLeavesARunInterruptible(t *testing.T) {
 // TestOrphanDaemon is the daemon in TestDaemonCrashStopsTheCommand: it runs a
 // session until it is killed.
 func TestOrphanDaemon(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("OMNI_TEST_ORPHAN_ROOT")
 	if root == "" {
 		t.Skip("run by TestDaemonCrashStopsTheCommand")
@@ -399,6 +411,7 @@ func crashWithCommand(t *testing.T, b *bench) int {
 }
 
 func TestDaemonCrashStopsTheCommand(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		reply(call("c1", "bash", `{"command":"echo $$ > pid; exec sleep 300"}`)),
 		reply(text("I'll check.")),
@@ -427,6 +440,7 @@ func TestDaemonCrashStopsTheCommand(t *testing.T) {
 
 // A fork has a copy of its source's log, including what is running there.
 func TestForkDoesNotStopItsSourcesCommand(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("carrying on")))
 	s := b.session()
 	b.crash(s, call("c1", "bash", `{"command":"sleep 300"}`))
@@ -478,11 +492,52 @@ func (d dyingLog) Append(ctx context.Context, epoch uint64, item event.Item) (ev
 	return d.Log.Append(ctx, epoch, item)
 }
 
+// ranToTheEnd waits for s, whose run ends on crashed, either to crash, which it
+// reports as false, or to finish a turn with nothing left to do and go once round
+// its idle loop with no crash, which it reports as true. A run that ends without an
+// error ran to the end too.
+func ranToTheEnd(t *testing.T, b *bench, s *Session, crashed chan error) bool {
+	t.Helper()
+	deadline := time.After(testTimeout)
+	idle := func() bool {
+		e := b.entries()
+		return len(ends(e)) > 0 && !HasWork(e) && !turnOpen(e)
+	}
+	for !idle() {
+		select {
+		case err := <-crashed:
+			return err == nil
+		case <-time.After(2 * time.Millisecond): // the interval of a deadline-bounded poll
+		case <-deadline:
+			t.Fatal("the run neither crashed nor finished its turn")
+		}
+	}
+	// Between turns. Three wakes taken mean the loop finished what the first set
+	// going (see cycled), so a write it had left to make has been made, and failed.
+	for range 3 {
+		select {
+		case s.wake <- struct{}{}:
+		case err := <-crashed:
+			return err == nil
+		case <-deadline:
+			t.Fatal("the session's loop isn't taking wakes")
+		}
+	}
+	select {
+	case err := <-crashed:
+		return err == nil
+	default:
+		return true
+	}
+}
+
 // A crash between every pair of writes of a two-step task, then a resume.
 func TestCrashAtEveryWrite(t *testing.T) {
+	t.Parallel()
 	for _, family := range []string{provider.FamilyAnthropic, provider.FamilyOpenAI} {
 		for n := int64(0); n < 40; n++ {
 			t.Run(fmt.Sprintf("%s/after-%d", family, n), func(t *testing.T) {
+				t.Parallel()
 				stream := anthropicStream
 				if family == provider.FamilyOpenAI {
 					stream = openaiStream
@@ -514,12 +569,10 @@ func TestCrashAtEveryWrite(t *testing.T) {
 				crashed := make(chan error, 1)
 				s := b.session()
 				go func() { crashed <- s.Run(ctx) }()
-				select {
-				case err := <-crashed:
-					if err == nil {
-						t.Skip("ran to the end")
-					}
-				case <-time.After(time.Second):
+				// It dies at its nth write or, given more writes than the task takes,
+				// finishes its turn and sits idle. Wait for whichever it does: a fixed
+				// wait would take a slow crash on a busy machine for a finished run.
+				if ranToTheEnd(t, b, s, crashed) {
 					cancel()
 					<-crashed
 					t.Skip("ran to the end")

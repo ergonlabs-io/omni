@@ -476,6 +476,7 @@ func (b *bench) content(name string) string {
 }
 
 func TestMultiToolTask(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		family, model string
 		stream        func(...part) []byte
@@ -560,6 +561,7 @@ func TestMultiToolTask(t *testing.T) {
 // Every model_call a request made has its request body, and every one on the
 // wire is on the log.
 func TestModelCallsPointAtTheirBodies(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "read", `{"path":"a"}`)), reply(text("ok")))
 	b.file("a", "x\n")
 	b.say("go")
@@ -601,6 +603,7 @@ func TestModelCallsPointAtTheirBodies(t *testing.T) {
 }
 
 func TestInterruptMidStream(t *testing.T) {
+	t.Parallel()
 	stalled := reply(text("partial answer"))
 	stalled.Response = anthropicStream(part{text: "partial answer", unfinished: true})
 	stalled.Stall = true
@@ -662,6 +665,7 @@ func TestInterruptMidStream(t *testing.T) {
 }
 
 func TestInterruptDuringTools(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		reply(
 			call("slow", "bash", `{"command":"echo started; sleep 30; touch after-sleep"}`),
@@ -711,6 +715,7 @@ func TestInterruptDuringTools(t *testing.T) {
 // A tool that ignores its context can't hold up an interrupt, and what it says
 // after being given up on changes nothing.
 func TestToolThatWontStopIsAbandoned(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("stuck", "stuck", `{}`)), reply(text("ok")))
 	b.limits.Grace = 10 * time.Millisecond
 	release := make(chan struct{})
@@ -751,6 +756,7 @@ func TestToolThatWontStopIsAbandoned(t *testing.T) {
 // What a tool given up on reports later is dropped, so none of it shows up in the
 // turn that comes next, but for what stays true whoever listens: a background task.
 func TestLateReportsOfAnAbandonedCallAreDropped(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("stuck", "stuck", `{}`)), reply(text("ok")), reply(text("second")))
 	b.limits.Grace = 10 * time.Millisecond
 	release := make(chan struct{})
@@ -844,6 +850,7 @@ func (b *bench) startWith(s *Session, extra ...tools.Tool) (stop func() error) {
 }
 
 func TestToolCallIsDurableBeforeItRuns(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "spy", `{}`)), reply(text("ok")))
 	var status event.ToolStatus
 	spy := fakeTool{name: "spy", effect: tools.Mutating, run: func(_ context.Context, call tools.Call, env tools.Env) (tools.Result, error) {
@@ -882,6 +889,7 @@ func (f failingLog) Append(ctx context.Context, epoch uint64, item event.Item) (
 }
 
 func TestToolDoesNotRunIfItsCallCantBeLogged(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "bash", `{"command":"touch ran"}`)))
 	b.wrapLog = func(l Log) Log {
 		return failingLog{l, func(item event.Item) bool {
@@ -921,6 +929,7 @@ func (s *syncSpy) Sync(ref event.BlobRef) error {
 }
 
 func TestRequestBodyIsDurableBeforeItsModelCall(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("ok")))
 	b.say("go")
 	s := b.session()
@@ -937,6 +946,7 @@ func TestRequestBodyIsDurableBeforeItsModelCall(t *testing.T) {
 }
 
 func TestLostLeaseStopsBeforeRunning(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "bash", `{"command":"touch ran"}`)))
 	b.say("go")
 	s := b.session()
@@ -956,6 +966,7 @@ type staleLease struct{ sessionlog.Lease }
 func (staleLease) Renew() error { return &sessionlog.StaleEpochError{Epoch: 1, Current: 2} }
 
 func TestRetriesNeverDuplicateAToolCall(t *testing.T) {
+	t.Parallel()
 	cut := anthropicStream(text("I'll append."), part{id: "c1", name: "bash", input: `{"command":"echo x >> count"}`, unfinished: true})
 	overloaded := replaybackend.Exchange{
 		Status:   529,
@@ -1003,6 +1014,7 @@ func TestRetriesNeverDuplicateAToolCall(t *testing.T) {
 }
 
 func TestErrorThatRetryingCantFixEndsTheTurnNotTheSession(t *testing.T) {
+	t.Parallel()
 	refused := replaybackend.Exchange{
 		Status:   400,
 		Header:   http.Header{"Content-Type": {"application/json"}},
@@ -1027,6 +1039,7 @@ func TestErrorThatRetryingCantFixEndsTheTurnNotTheSession(t *testing.T) {
 }
 
 func TestRetriesRunOut(t *testing.T) {
+	t.Parallel()
 	cut := serve(anthropicStream(part{text: "x", unfinished: true}))
 	b := newBench(t, cut, cut, cut)
 	b.limits.MaxAttempts = 3
@@ -1042,6 +1055,7 @@ func TestRetriesRunOut(t *testing.T) {
 }
 
 func TestEmptyResponseAfterToolsEndsTheTurn(t *testing.T) {
+	t.Parallel()
 	empty := serve(anthropicStream())
 	b := newBench(t, reply(call("c1", "read", `{"path":"a"}`)), empty, empty)
 	b.limits.MaxAttempts = 2
@@ -1065,6 +1079,7 @@ func TestEmptyResponseAfterToolsEndsTheTurn(t *testing.T) {
 // limits allow: the comment on the empty-answer notice says asking again changes
 // nothing, and each attempt is billed.
 func TestAnEmptyResponseIsRetriedOnce(t *testing.T) {
+	t.Parallel()
 	empty := serve(anthropicStream())
 	b := newBench(t, reply(call("c1", "read", `{"path":"a"}`)), empty, empty, empty, empty, empty)
 	b.limits.MaxAttempts = 5
@@ -1080,6 +1095,7 @@ func TestAnEmptyResponseIsRetriedOnce(t *testing.T) {
 }
 
 func TestStepLimit(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "read", `{"path":"a"}`)), reply(call("c2", "read", `{"path":"a"}`)))
 	b.limits.MaxSteps = 2
 	b.file("a", "x\n")
@@ -1091,6 +1107,7 @@ func TestStepLimit(t *testing.T) {
 }
 
 func TestDependenciesAreAlwaysEarlierInTheLog(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "read", `{"path":"a"}`), call("c2", "edit", `{"path":"a","old_str":"x","new_str":"y"}`)), reply(text("ok")))
 	b.file("a", "x\n")
 	b.say("go")
@@ -1172,6 +1189,7 @@ func (b *bench) crash(s *Session, calls ...part) {
 }
 
 func TestResumeMarksPendingCallsAndNeverRunsThem(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("I'll check what happened.")))
 	b.file("a", "x\n")
 	s := b.session()
@@ -1217,6 +1235,7 @@ func TestResumeMarksPendingCallsAndNeverRunsThem(t *testing.T) {
 }
 
 func TestResumeOfAClosedSessionDoesNothing(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	s := b.session()
 	b.crash(s, call("mut", "bash", `{"command":"touch ran"}`))
@@ -1237,6 +1256,7 @@ func TestResumeOfAClosedSessionDoesNothing(t *testing.T) {
 // A message that lands while a response is being written comes after that response
 // in what the model sees, and gets an answer of its own in the same turn.
 func TestMessageDuringAResponse(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("first answer")), reply(text("second answer")))
 	var once sync.Once
 	said := make(chan struct{})
@@ -1268,6 +1288,7 @@ func TestMessageDuringAResponse(t *testing.T) {
 }
 
 func TestMessageDuringToolsWaitsForTheResults(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "bash", `{"command":"true"}`)), reply(text("ok")))
 	b.wrapLog = func(l Log) Log {
 		return interceptLog{l, func(item event.Item) {
@@ -1300,6 +1321,7 @@ func (i interceptLog) Append(ctx context.Context, epoch uint64, item event.Item)
 }
 
 func TestInterruptForAnotherTurnIsIgnored(t *testing.T) {
+	t.Parallel()
 	stalled := reply(text("x"))
 	stalled.Stall = true
 	stalled.Response = anthropicStream(part{text: "x", unfinished: true})
@@ -1339,6 +1361,7 @@ func TestInterruptForAnotherTurnIsIgnored(t *testing.T) {
 }
 
 func TestCancelEndsTheSession(t *testing.T) {
+	t.Parallel()
 	stalled := reply(text("x"))
 	stalled.Stall = true
 	stalled.Response = anthropicStream(part{text: "x", unfinished: true})
@@ -1368,6 +1391,7 @@ func TestCancelEndsTheSession(t *testing.T) {
 }
 
 func TestDaemonStoppingLosesBackgroundCommands(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "bash", `{"command":"sleep 60","timeout_ms":20}`)), reply(text("moved")))
 	b.say("go")
 	stop := b.start(b.session())
@@ -1394,6 +1418,7 @@ func TestDaemonStoppingLosesBackgroundCommands(t *testing.T) {
 }
 
 func TestIdleSessionEndsUnlessACommandIsRunning(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "bash", `{"command":"sleep 0.3","timeout_ms":10}`)), reply(text("moved")))
 	b.limits.IdleTimeout = 30 * time.Millisecond
 	b.say("go")
@@ -1414,6 +1439,7 @@ func TestIdleSessionEndsUnlessACommandIsRunning(t *testing.T) {
 }
 
 func TestPatchSentToTheShellGoesThroughEdit(t *testing.T) {
+	t.Parallel()
 	cmd, err := json.Marshal(map[string]string{"command": "apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: new.txt\n+hello\n*** End Patch\nEOF"})
 	if err != nil {
 		t.Fatal(err)
@@ -1430,6 +1456,7 @@ func TestPatchSentToTheShellGoesThroughEdit(t *testing.T) {
 }
 
 func TestCallsTheModelCantUseFailForTheModelToRead(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "imaginary", `{}`)), reply(text("ok")))
 	b.say("go")
 	b.complete(1)
@@ -1445,6 +1472,7 @@ func TestCallsTheModelCantUseFailForTheModelToRead(t *testing.T) {
 }
 
 func TestCrashedToolIsAResultNotAnOutage(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "boom", `{}`)), reply(text("ok")))
 	boom := fakeTool{name: "boom", effect: tools.ReadOnly, run: func(context.Context, tools.Call, tools.Env) (tools.Result, error) {
 		panic("kaboom")
@@ -1461,6 +1489,7 @@ func TestCrashedToolIsAResultNotAnOutage(t *testing.T) {
 }
 
 func TestReadsRunTogetherAndEverythingElseInOrder(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(
 		call("r1", "probe", `{"read":true}`),
 		call("r2", "probe", `{"read":true}`),
@@ -1584,6 +1613,7 @@ func TestFrozenPrefixFitsTheBudget(t *testing.T) {
 }
 
 func TestPrepareOnlyFreezesOnce(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	for range 3 {
 		if err := b.session().Prepare(context.Background()); err != nil {
@@ -1608,6 +1638,7 @@ func TestPrepareOnlyFreezesOnce(t *testing.T) {
 // one: not a setting, not a route. The attempt is refused before anything is written
 // or sent, and the session is still there, on its model, for the next run.
 func TestTheMainThreadNeverSwitchesModel(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		serve(openaiStream(text("one"))),
 		serve(openaiStream(text("two"))),
@@ -1651,6 +1682,7 @@ func TestTheMainThreadNeverSwitchesModel(t *testing.T) {
 // A session whose model hasn't answered has nothing built on it, so a person who sets
 // another model mends it, as before.
 func TestAModelThatNeverAnsweredCanBeReplaced(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, serve(openaiStream(text("one"))))
 	b.family, b.model = provider.FamilyOpenAI, "gpt-test"
 	if err := b.session().Prepare(context.Background()); err != nil {
@@ -1669,6 +1701,7 @@ func TestAModelThatNeverAnsweredCanBeReplaced(t *testing.T) {
 
 // A fork may name its own model once; after that model answers, it is pinned too.
 func TestAForkIsPinnedToItsOwnModel(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		serve(openaiStream(text("one"))),
 		serve(openaiStream(text("two"))),
@@ -1689,6 +1722,7 @@ func TestAForkIsPinnedToItsOwnModel(t *testing.T) {
 // A fork copies its source's prefix. The session's own model is the one it was
 // told it would get, so the first run writes a prefix for it, tools included.
 func TestForkReplacesThePrefixModel(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		serve(openaiStream(text("one"))),
 		serve(openaiStream(text("two"))),
@@ -1751,6 +1785,7 @@ func TestForkReplacesThePrefixModel(t *testing.T) {
 }
 
 func TestHashAnchoredModelReadsAnchors(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		serve(openaiStream(call("c1", "read", `{"path":"a"}`))),
 		serve(openaiStream(text("ok"))),
@@ -1766,6 +1801,7 @@ func TestHashAnchoredModelReadsAnchors(t *testing.T) {
 }
 
 func TestEditNeedsTheFileToHaveBeenRead(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		reply(call("c1", "edit", `{"path":"a","old_str":"zz","new_str":"y"}`)),
 		reply(call("c2", "read", `{"path":"a"}`)),
@@ -1788,6 +1824,7 @@ func TestEditNeedsTheFileToHaveBeenRead(t *testing.T) {
 }
 
 func TestSpawnWithNowhereToGoTellsTheModel(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "spawn", `{"task":"x"}`)), reply(text("ok")))
 	stop := b.start(b.session())
 	defer stop()
@@ -1802,6 +1839,7 @@ func TestSpawnWithNowhereToGoTellsTheModel(t *testing.T) {
 // A session's history is in its API's own shape. A model of another API style, which
 // one backend can now serve, can't read it, and the session says so instead of sending it.
 func TestASessionRefusesAModelOfAnotherAPIStyle(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, serve(openaiStream(text("one"))))
 	b.family, b.model = provider.FamilyOpenAI, "gpt-test"
 	b.say("go")

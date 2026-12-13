@@ -29,6 +29,7 @@ func (endedLog) Subscribe(context.Context, uint64) (sessionlog.Subscription, err
 // A log that ends without saying why is still an approval that can't be answered, and
 // the error says so in words rather than wrapping nothing.
 func TestAGateWhoseLogEndsWithNoErrorSaysSo(t *testing.T) {
+	t.Parallel()
 	_, err := Gate{Log: endedLog{}}.Wait(context.Background(), event.ApprovalRequest{ApprovalID: "apr_1"})
 	if err == nil {
 		t.Fatal("Wait returned no error")

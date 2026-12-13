@@ -85,6 +85,7 @@ func asker(t *testing.T, then ...part) (*bench, *fakeMail, func() error) {
 // Only the answer to this question ends the wait. One to an earlier question comes
 // along like any message, and whatever else the parent says still steers.
 func TestAnAnswerToAnotherQuestionLeavesAChildWaiting(t *testing.T) {
+	t.Parallel()
 	b, mail, stop := asker(t, text("carrying on"))
 	defer stop()
 	b.say("go")
@@ -114,6 +115,7 @@ func TestAnAnswerToAnotherQuestionLeavesAChildWaiting(t *testing.T) {
 }
 
 func TestAChildsQuestionHoldsItsTurnUntilItsParentReplies(t *testing.T) {
+	t.Parallel()
 	b, mail, stop := asker(t, text("carrying on with 8080"))
 	defer stop()
 	b.say("go")
@@ -150,6 +152,7 @@ func TestAChildsQuestionHoldsItsTurnUntilItsParentReplies(t *testing.T) {
 // What was already in the inbox can't be the answer, and nothing a child of this
 // session sends is its parent's.
 func TestOnlyWhatItsParentSaysAfterTheQuestionEndsTheWait(t *testing.T) {
+	t.Parallel()
 	held := newHeldTool()
 	b := newBench(t,
 		reply(call("c1", "held", `{}`)),
@@ -262,6 +265,7 @@ func (n *admitNest) Abandon(_ context.Context, call event.ToolCallID) error {
 }
 
 func TestTheTreesLimitsEndAWaitNobodyEnds(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "message", askInput)), reply(text("not reached")))
 	b.parent = true
 	b.limits.AskCheck = time.Millisecond
@@ -279,6 +283,7 @@ func TestTheTreesLimitsEndAWaitNobodyEnds(t *testing.T) {
 }
 
 func TestAParentThatLeavesLetsItsChildGoOn(t *testing.T) {
+	t.Parallel()
 	b, mail, stop := asker(t, text("on my own, then"))
 	defer stop()
 	b.say("go")
@@ -297,6 +302,7 @@ func TestAParentThatLeavesLetsItsChildGoOn(t *testing.T) {
 }
 
 func TestSteeringAChildThatIsWaitingStopsTheWait(t *testing.T) {
+	t.Parallel()
 	b, mail, stop := asker(t, text("changing course"))
 	defer stop()
 	b.say("go")
@@ -314,6 +320,7 @@ func TestSteeringAChildThatIsWaitingStopsTheWait(t *testing.T) {
 }
 
 func TestARefusedQuestionWaitsForNothing(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "message", askInput)), reply(text("all right")))
 	b.parent = true
 	mail := &fakeMail{}
@@ -330,6 +337,7 @@ func TestARefusedQuestionWaitsForNothing(t *testing.T) {
 }
 
 func TestOnlyAChildsQuestionToItsParentWaits(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "message", `{"to":"ses_child","type":"ask","text":"how far along?"}`)), reply(text("asked")))
 	s := b.session()
 	s.cfg.Mail = &fakeMail{}
@@ -351,6 +359,7 @@ func (n *askingNest) Spawn(context.Context, Spawn) (event.Result, error) {
 }
 
 func TestAParentHearsAQuestionAndItsReplyGoesOnWaiting(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		reply(call("c1", "spawn", `{"task":"t"}`)),
 		reply(call("c2", "message", `{"to":"ses_child","type":"answer","reply_to":"q1","text":"8080"}`)),
@@ -383,6 +392,7 @@ func TestAParentHearsAQuestionAndItsReplyGoesOnWaiting(t *testing.T) {
 }
 
 func TestStoppingATurnReachesTheChildrenWaitingOnIt(t *testing.T) {
+	t.Parallel()
 	held := newHeldTool()
 	b := newBench(t, reply(call("c1", "held", `{}`)), reply(text("next")))
 	nest := &admitNest{err: nil}

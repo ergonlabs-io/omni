@@ -24,6 +24,7 @@ func parkedChild(t *testing.T, limitAfter int) (*bench, *admitNest) {
 // The tree's time ends a child's request nobody answered: an automatic no, a call that
 // fails in words the model can read, and the call never runs.
 func TestATreesLimitEndsAChildsUnansweredRequest(t *testing.T) {
+	t.Parallel()
 	b, nest := parkedChild(t, 1)
 	stop := b.start(b.session())
 	b.say("go")
@@ -65,6 +66,7 @@ func TestATreesLimitEndsAChildsUnansweredRequest(t *testing.T) {
 
 // Within the limits the request waits for its person, and a yes runs the call.
 func TestAChildsRequestWaitsWhileItsTreeHasRoom(t *testing.T) {
+	t.Parallel()
 	b, nest := parkedChild(t, 1<<30)
 	stop := b.start(b.session())
 	b.say("go")
@@ -85,6 +87,7 @@ func TestAChildsRequestWaitsWhileItsTreeHasRoom(t *testing.T) {
 
 // A top session has no tree limit on its person: its request goes on waiting.
 func TestATopSessionsRequestHasNoLimit(t *testing.T) {
+	t.Parallel()
 	b, nest := parkedChild(t, 1)
 	b.parent = false
 	s := b.session()

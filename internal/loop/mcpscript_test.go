@@ -11,6 +11,7 @@ import (
 // A session has mcp_script as a tool of its own only when native.mcp_script gave it a
 // runner, and nothing else in its tools changes either way.
 func TestMCPScriptIsAToolOnlyWhenTurnedOn(t *testing.T) {
+	t.Parallel()
 	tool := func(runner *mcp.ScriptRunner) map[string]tools.Tool {
 		s := &Session{cfg: Config{MCPScript: runner}, ledger: edit.NewLedger(), procs: &tools.Processes{}}
 		s.mcp = mcp.New(mcp.Options{Script: s.cfg.MCPScript})

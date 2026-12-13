@@ -20,6 +20,7 @@ const plantedPage = "PLANTED-page-90b3"
 // requests has already happened. The session notices the capture has gone and
 // removes them again.
 func TestARequestStoredAfterItsCaptureWentGoesToo(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	meta := event.SessionMeta{ID: "ses_page", Kind: "native"}
 	dir, err := sessionlog.Dir(root, meta.ID)

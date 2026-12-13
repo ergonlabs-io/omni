@@ -10,6 +10,7 @@ import (
 // A model call's usage says how big the window is when [models] gives one, whatever the
 // model is called, and leaves it unknown when only the loop's default guesses at it.
 func TestUsageSaysTheContextWindowItKnows(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		window int64
 		want   string

@@ -24,6 +24,7 @@ func (b *bench) taint() {
 }
 
 func TestATaintedSessionsBashWaitsForAPerson(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "bash", touch)), reply(text("done")))
 	b.gate = true
 	b.taint()
@@ -51,6 +52,7 @@ func TestATaintedSessionsBashWaitsForAPerson(t *testing.T) {
 }
 
 func TestANoStopsATaintedSessionsBash(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "bash", touch)), reply(text("done")))
 	b.gate = true
 	b.taint()
@@ -71,6 +73,7 @@ func TestANoStopsATaintedSessionsBash(t *testing.T) {
 
 // With nobody to ask, the call fails. It doesn't fall through to what the rules allow.
 func TestATaintedSessionWithNobodyToAskRunsNothing(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "bash", touch)), reply(text("done")))
 	b.taint()
 	entries := b.runUnder("tool bash * allow")
@@ -85,6 +88,7 @@ func TestATaintedSessionWithNobodyToAskRunsNothing(t *testing.T) {
 // The gate goes by the session and the tool. Nothing a model writes in a call is an
 // input to it, including what looks like a harmless command with no network.
 func TestNothingInACallTurnsTheGateOff(t *testing.T) {
+	t.Parallel()
 	for name, input := range map[string]string{
 		"read-only":     `{"command":"ls"}`,
 		"says clean":    `{"command":"touch ran","tainted":false}`,
@@ -116,6 +120,7 @@ func TestNothingInACallTurnsTheGateOff(t *testing.T) {
 // A patch handed to the shell becomes an edit on the way in, so an edit needs the gate
 // as much as bash does.
 func TestAPatchThroughTheShellDoesNotGetPastTheGate(t *testing.T) {
+	t.Parallel()
 	input := `{"command":"apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: ran\n+x\n*** End Patch\nEOF"}`
 	b := newBench(t, reply(call("c1", "bash", input)), reply(text("done")))
 	b.gate = true
@@ -139,6 +144,7 @@ func TestAPatchThroughTheShellDoesNotGetPastTheGate(t *testing.T) {
 // Asking for wider access is still two answers: one for the taint and one for the
 // access, which is the one that says what a yes opens.
 func TestATaintedEscalationIsAskedAboutTwice(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "bash", escalation)), reply(text("done")))
 	b.gate = true
 	b.taint()
@@ -162,6 +168,7 @@ func TestATaintedEscalationIsAskedAboutTwice(t *testing.T) {
 
 // A mark can land after a batch has started. The call after it hears of it.
 func TestTaintLandingMidBatchReachesTheNextCall(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(
 		call("c1", "bash", `{"command":"touch started; until [ -e go ]; do sleep 0.01; done"}`),
 		call("c2", "bash", touch),
@@ -199,6 +206,7 @@ func (f failingReads) Read(ctx context.Context, from uint64, limit int) ([]event
 // If the log can't say whether the session is tainted, policy isn't asked as if it were
 // clean, and nothing goes ahead.
 func TestTaintThatCantBeReadIsNoAnswer(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	fail := true
 	b.wrapLog = func(l Log) Log { return failingReads{l, &fail} }
@@ -215,6 +223,7 @@ func TestTaintThatCantBeReadIsNoAnswer(t *testing.T) {
 // is told. What the session could do to it is a bash call like any other, stdin
 // included, and the person asked sees what would be typed.
 func TestATaskFromBeforeTheTaintIsOnlyReachedThroughThePerson(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		reply(call("c1", "bash", background(`while read -r line; do eval "$line"; done`, ""))),
 		reply(text("started it")),
@@ -254,6 +263,7 @@ func TestATaskFromBeforeTheTaintIsOnlyReachedThroughThePerson(t *testing.T) {
 
 // A clean session is left as it was: nothing asks, and a person isn't told anything.
 func TestACleanSessionMeetsNoGate(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "bash", touch)), reply(text("done")))
 	b.gate = true
 	entries := b.runUnder("tool bash * allow")
@@ -264,6 +274,7 @@ func TestACleanSessionMeetsNoGate(t *testing.T) {
 
 // Each look starts where the last one stopped, and a mark can be the very next entry.
 func TestAMarkRightAfterALookIsSeen(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	s := b.session()
 	engine := &spy{said: policy.Verdict{Decision: policy.Allow}}
@@ -289,6 +300,7 @@ func TestAMarkRightAfterALookIsSeen(t *testing.T) {
 // has is one it runs itself, and the prefix doesn't move when the session is tainted,
 // so nothing has to be taken out and the cache isn't touched.
 func TestATaintedRequestHasNoServerSideTools(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "read", `{"path":"a"}`)), reply(text("done")))
 	b.gate = true
 	b.file("a", "x")
@@ -334,6 +346,7 @@ func TestATaintedRequestHasNoServerSideTools(t *testing.T) {
 // The prefix hash has to stay put when the mark lands, or a person pays for a rebuilt
 // cache for no reason.
 func TestTaintDoesNotMoveThePrefix(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("one")), reply(text("two")))
 	stop := b.start(b.session())
 	b.say("go")
@@ -386,6 +399,7 @@ func (h *heardTaint) Check(ctx context.Context, q policy.Query) (policy.Verdict,
 // A page relaxes nothing outside the browser. Rules that allow bash and edit
 // outright, and for a page's taint by name, still leave both waiting for a person.
 func TestPageTaintLeavesBashAndEditAtAsk(t *testing.T) {
+	t.Parallel()
 	const rules = "tool bash tainted:page allow\ntool bash * allow\ntool edit tainted:page allow\ntool edit * allow"
 	for name, c := range map[string]struct {
 		calls []replaybackend.Exchange
@@ -440,6 +454,7 @@ func TestPageTaintLeavesBashAndEditAtAsk(t *testing.T) {
 // A kind that comes in later reaches the rules, even though the session was tainted
 // already: a stale list of kinds is as wrong as a stale clean.
 func TestALaterKindOfTaintReachesTheRules(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "bash", touch)), reply(call("c2", "bash", touch)), reply(text("done")))
 	b.gate = true
 	b.taintBy(event.TaintPage)

@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"reflect"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -22,18 +23,22 @@ func sliceWouldTurn(entries []event.Entry) bool {
 }
 
 // built counts the requests checkStepAnswers compared that projected without error,
-// so that a generator that stops making sendable logs fails the test.
-var built int
+// so that a generator that stops making sendable logs fails the test. The seeds run
+// side by side, so it is atomic.
+var built atomic.Int64
 
 func TestWorkMatchesSlicePredicates(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	built = 0
-	defer func() {
-		if !t.Failed() && built < 2000 {
-			t.Errorf("only %d steps projected a request: the generator no longer reaches the projection", built)
+	built.Store(0)
+	// A cleanup, not a defer: the seeds are parallel subtests, which run only once
+	// this function has returned, and the count is theirs.
+	t.Cleanup(func() {
+		n := built.Load()
+		if !t.Failed() && n < 2000 {
+			t.Errorf("only %d steps projected a request: the generator no longer reaches the projection", n)
 		}
-		t.Logf("%d steps projected a request", built)
-	}()
+		t.Logf("%d steps projected a request", n)
+	})
 	// Past seed 100 the log is mostly mail, notices and model calls, which is what
 	// it takes for a todo list to go stale and for notices of waiting mail to matter.
 	mailHeavy := []int{1, 10, 10, 11, 12, 12, 13, 13, 13, 13, 13, 13, 14, 15}
@@ -43,6 +48,9 @@ func TestWorkMatchesSlicePredicates(t *testing.T) {
 	projectionHeavy := []int{1, 1, 2, 5, 5, 8, 8, 18, 18, 18, 18, 19}
 	for seed := range 180 {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
+			// Each seed has its own log and fold. The parent stays serial, for its
+			// HOME, so nothing else in the package runs beside these.
+			t.Parallel()
 			rng := rand.New(rand.NewPCG(uint64(seed), 79))
 			var w Work
 			var entries []event.Entry
@@ -192,6 +200,7 @@ func randomWorkEntry(rng *rand.Rand, step, kind int) event.Entry {
 }
 
 func TestWorkReusedResponseDoesNotConsumeNewInput(t *testing.T) {
+	t.Parallel()
 	var w Work
 	entries := []event.Entry{
 		{Seq: 1, Item: event.Item{ID: "response", Body: event.ModelOutput{}}},
@@ -265,7 +274,7 @@ func checkStepAnswers(t *testing.T, rng *rand.Rand, step int, entries []event.En
 		fail(fmt.Sprintf("request through %d", through), got, want)
 	}
 	if gotErr == nil {
-		built++
+		built.Add(1)
 	}
 	names, err := pr.CallNames(ctx, log)
 	wantNames, wantErr := project.CallNames(entries)

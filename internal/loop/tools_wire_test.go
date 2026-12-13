@@ -10,6 +10,7 @@ import (
 // wrong: no raw Go errors, and no "no matches" for text that is in a hidden file.
 // Run through the loop with a scripted backend.
 func TestFileToolsAnswerWhatAModelSendsWrong(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		reply(
 			call("c1", "search", `{"pattern":"needle"}`),
@@ -73,6 +74,7 @@ func TestFileToolsAnswerWhatAModelSendsWrong(t *testing.T) {
 }
 
 func TestTodoNamesTheStepsItCut(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("x", maxStepTextForTest+1)
 	b := newBench(t,
 		reply(call("c1", "todo", `{"steps":[{"text":"short","status":"pending"},{"text":"`+long+`","status":"pending"}]}`),

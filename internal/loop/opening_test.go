@@ -138,6 +138,7 @@ func wholeLogCalls(entries []event.Entry) (calls []openCall, procs map[event.Tas
 }
 
 func TestOpeningSaysWhatTheWholeLogSays(t *testing.T) {
+	t.Parallel()
 	for i := range 400 {
 		r := rand.New(rand.NewPCG(uint64(i), 9))
 		entries := randomLog(r, 1+r.IntN(600))

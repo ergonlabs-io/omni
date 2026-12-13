@@ -9,6 +9,7 @@ import (
 )
 
 func TestSpendCountsACachedReadAsATenth(t *testing.T) {
+	t.Parallel()
 	n := func(v int64) *int64 { return &v }
 	got := Spend(event.Usage{Scope: "model_call", Models: []event.ModelUsage{{
 		InputTokens: n(100), OutputTokens: n(10), CacheWriteTokens: n(1), CacheReadTokens: n(1000),
@@ -38,6 +39,7 @@ func forkedTurn() event.Entry {
 }
 
 func TestOutcomeReadsTheLog(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name    string
 		entries []event.Entry
@@ -92,6 +94,7 @@ func TestOutcomeReadsTheLog(t *testing.T) {
 }
 
 func TestForkPointStopsBeforeTheResponseThatCalled(t *testing.T) {
+	t.Parallel()
 	item := func(id string, body event.Body) event.Entry {
 		return event.Entry{Item: event.Item{ID: event.ItemID(id), Body: body}}
 	}
@@ -111,6 +114,7 @@ func TestForkPointStopsBeforeTheResponseThatCalled(t *testing.T) {
 }
 
 func TestSummaryIsCutForTheModelNotTheLog(t *testing.T) {
+	t.Parallel()
 	res, err := spawnOutput(event.Result{Status: event.ResultCompleted, Summary: strings.Repeat("é", maxResultBytes), SessionID: "ses_x"})
 	if err != nil {
 		t.Fatal(err)
@@ -122,6 +126,7 @@ func TestSummaryIsCutForTheModelNotTheLog(t *testing.T) {
 
 // A retry is another call, and the one it follows can have spent something.
 func TestARetryAsksAgain(t *testing.T) {
+	t.Parallel()
 	cut := serve(anthropicStream(part{text: "x", unfinished: true}))
 	b := newBench(t, cut, cut, cut)
 	b.limits.MaxAttempts = 3
@@ -140,6 +145,7 @@ func TestARetryAsksAgain(t *testing.T) {
 
 // What a call cost goes by the model's name, which a provider needn't give.
 func TestUsageNamesTheModelAProviderDidnt(t *testing.T) {
+	t.Parallel()
 	unnamed := strings.Replace(string(anthropicStream(text("hi"))), `"model":"claude-test",`, "", 1)
 	b := newBench(t, serve([]byte(unnamed)))
 	b.say("go")
@@ -157,6 +163,7 @@ func TestUsageNamesTheModelAProviderDidnt(t *testing.T) {
 
 // A child that didn't answer isn't reported to its parent's model as a success.
 func TestSpawnOutputOfAChildWithNoAnswer(t *testing.T) {
+	t.Parallel()
 	for _, status := range []event.ResultStatus{event.ResultCutOff, event.ResultRefused, event.ResultNoAnswer} {
 		out, err := spawnOutput(event.Result{Status: status, Summary: "part 1"})
 		if err != nil {

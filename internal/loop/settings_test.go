@@ -30,6 +30,7 @@ func requestAfter(t *testing.T, b *bench) map[string]json.RawMessage {
 }
 
 func TestReasoningEffortGoesInTheRequest(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, serve(anthropicStream(text("done"))))
 	b.effort = "xhigh"
 	top := requestAfter(t, b)
@@ -50,6 +51,7 @@ func TestReasoningEffortGoesInTheRequest(t *testing.T) {
 }
 
 func TestNoEffortSendsNoEffort(t *testing.T) {
+	t.Parallel()
 	top := requestAfter(t, newBench(t, serve(anthropicStream(text("done")))))
 	if _, ok := top["output_config"]; ok {
 		t.Error("output_config was sent")
@@ -60,6 +62,7 @@ func TestNoEffortSendsNoEffort(t *testing.T) {
 }
 
 func TestMaxOutputTokensReachesEachAPI(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, serve(anthropicStream(text("done"))))
 	b.limits.MaxTokens = 4000
 	if got := string(requestAfter(t, b)["max_tokens"]); got != "4000" {
@@ -83,6 +86,7 @@ func TestMaxOutputTokensReachesEachAPI(t *testing.T) {
 
 // An effort frozen into a session would be refused on every request after it.
 func TestAnEffortTheAPIDoesntTakeIsNotFrozen(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.effort = "minimal"
 	err := b.session().Prepare(context.Background())
@@ -120,6 +124,7 @@ func (*spawnNest) AdmitCommand(context.Context) (func(), error)    { return func
 func (*spawnNest) Parked(context.Context, event.ApprovalID) error  { return nil }
 
 func TestSubagentModelIsForAChildNothingNames(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, subagent, input, want string
 	}{
@@ -146,6 +151,7 @@ func TestSubagentModelIsForAChildNothingNames(t *testing.T) {
 // model. A fork, a browser child, and a model a person or the call chose stay as they
 // were, and the route isn't even asked about them.
 func TestARouteMovesOnlyAFreshChild(t *testing.T) {
+	t.Parallel()
 	receipt := routing.Receipt{ID: "rcpt"}
 	for _, tc := range []struct {
 		name, subagent, input, want string
@@ -192,6 +198,7 @@ func TestARouteMovesOnlyAFreshChild(t *testing.T) {
 // A route that is refused when it would be used leaves the child on the session's
 // model, and the session's log says why.
 func TestARefusedRouteIsSaid(t *testing.T) {
+	t.Parallel()
 	nest := &spawnNest{}
 	b := newBench(t, serve(anthropicStream(call("c1", "spawn", `{"task":"t"}`))), serve(anthropicStream(text("done"))))
 	b.model, b.nest = "claude-test", nest
@@ -216,6 +223,7 @@ func TestARefusedRouteIsSaid(t *testing.T) {
 // The schema is in every frozen prefix and doesn't change for a browser child: the
 // flag is read from a call without being advertised, and the schema's bytes stay put.
 func TestSpawnBrowserIsReadAndNotAdvertised(t *testing.T) {
+	t.Parallel()
 	for input, want := range map[string]bool{`{"task":"t"}`: false, `{"task":"t","browser":true}`: true} {
 		nest := &spawnNest{}
 		b := newBench(t, serve(anthropicStream(call("c1", "spawn", input))), serve(anthropicStream(text("done"))))
@@ -263,6 +271,7 @@ func projectedTop(t *testing.T, b *bench, edit func([]byte) []byte) (map[string]
 // Messages request goes by, unless config says not to. Older ones are sent none, and
 // no request carries a sampling parameter.
 func TestThinkingGoesInTheRequest(t *testing.T) {
+	t.Parallel()
 	off, on := false, true
 	const adaptive = `{"type":"adaptive"}`
 	for _, tc := range []struct {
@@ -316,6 +325,7 @@ func TestThinkingGoesInTheRequest(t *testing.T) {
 // A sampling parameter can't be frozen alongside thinking: the API version omni uses
 // refuses them, so omni refuses the prefix before any request goes.
 func TestSamplingParamsAreRefusedWithThinking(t *testing.T) {
+	t.Parallel()
 	for _, param := range []string{"temperature", "top_p", "top_k"} {
 		t.Run(param, func(t *testing.T) {
 			b := newBench(t)

@@ -90,6 +90,7 @@ func before(request []byte, a, b string) bool {
 // A message sent now cuts off the response being written, and the turn goes on with
 // a request that has the message in it and not the cut-off text.
 func TestNowCutsOffAResponse(t *testing.T) {
+	t.Parallel()
 	stalled := reply(text("partial answer"))
 	stalled.Response = anthropicStream(part{text: "partial answer", unfinished: true})
 	stalled.Stall = true
@@ -147,6 +148,7 @@ func TestNowCutsOffAResponse(t *testing.T) {
 // A read-only command is cut off, its process group with it, and the model is told;
 // a call that hadn't started isn't run.
 func TestNowCutsOffASafeTool(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		reply(
 			call("slow", "bash", `{"command":"echo started; tail -f /dev/null"}`),
@@ -193,6 +195,7 @@ func TestNowCutsOffASafeTool(t *testing.T) {
 // A call that writes finishes, with its context intact, and the message goes in
 // once it has.
 func TestNowWaitsForAWritingTool(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("w", "writer", `{}`)), reply(text("done, and noted")))
 	release := make(chan struct{})
 	cancelled := make(chan bool, 1)
@@ -246,6 +249,7 @@ func TestNowWaitsForAWritingTool(t *testing.T) {
 // Steer is what a message always did: during a read-only call it waits for the call,
 // which runs to the end.
 func TestSteerLetsASafeToolFinish(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("r", "reader", `{}`)), reply(text("ok")))
 	release := make(chan struct{})
 	cancelled := make(chan bool, 1)
@@ -288,6 +292,7 @@ func TestSteerLetsASafeToolFinish(t *testing.T) {
 // Only a person's message cuts in. Another session's, however it is marked, and a
 // message from the inbox, wait for the response, as they always have.
 func TestOnlyAPersonSendsNow(t *testing.T) {
+	t.Parallel()
 	for _, source := range []event.MessageSource{event.SourcePeer, event.SourceParent, event.SourceSystem} {
 		t.Run(string(source), func(t *testing.T) {
 			if (event.UserMessage{Source: source, Mode: event.ModeNow}).Now() {
@@ -328,6 +333,7 @@ func TestOnlyAPersonSendsNow(t *testing.T) {
 // or a call with no outcome, and the message after it. The run that picks the turn up
 // sends the message at its first request, in the same turn.
 func TestResumeAfterACrashDuringNow(t *testing.T) {
+	t.Parallel()
 	t.Run("response", func(t *testing.T) {
 		b := newBench(t, reply(text("doing it instead")))
 		s := b.session()
@@ -411,6 +417,7 @@ func (b *bench) append(id string, turn event.TurnID, body event.Body) {
 // cut it off: a yes after the message still puts in place what was shown, once, and
 // the message goes in after its result.
 func TestNowLetsAPreviewedDocEditFinish(t *testing.T) {
+	t.Parallel()
 	b, docs, stop := docEditBench(t, "omni doc edit plan.txt --hash sha256:aaa --edit '"+priceEdit+"'", "tool bash * ask")
 	req := b.waitForRequest()
 	b.sayNow("and after that, the summary")

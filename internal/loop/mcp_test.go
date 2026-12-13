@@ -95,6 +95,7 @@ func prefixOf(t *testing.T, entries []event.Entry) event.ContextPrefix {
 
 // The reason for the fixed tool: a project's servers change nothing a cache keys on.
 func TestServersLeaveThePrefixAlone(t *testing.T) {
+	t.Parallel()
 	without := newBench(t)
 	if err := without.session().Prepare(context.Background()); err != nil {
 		t.Fatal(err)
@@ -134,6 +135,7 @@ func TestServersLeaveThePrefixAlone(t *testing.T) {
 // The mark is on the log by the next dispatch, so a rule on taint holds for what the
 // model does after reading a server's answer.
 func TestAServersAnswerReachesPolicy(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		reply(call("c1", "mcp", `{"server":"docs","tool":"lookup","arguments":{}}`)),
 		reply(call("c2", "bash", touch)),
@@ -168,6 +170,7 @@ func TestAServersAnswerReachesPolicy(t *testing.T) {
 }
 
 func TestServerThroughASession(t *testing.T) {
+	t.Parallel()
 	server := newDocsServer(t)
 	b := newBench(t,
 		reply(call("c1", "mcp", `{"server":"docs"}`)),
@@ -236,6 +239,7 @@ func TestServerThroughASession(t *testing.T) {
 
 // Nothing about a server is touched for a session that doesn't use it.
 func TestAServerIsNotReachedUntilItIsUsed(t *testing.T) {
+	t.Parallel()
 	server := newDocsServer(t)
 	b := newBench(t, reply(text("nothing to do with it")))
 	b.configure(server)
@@ -247,6 +251,7 @@ func TestAServerIsNotReachedUntilItIsUsed(t *testing.T) {
 }
 
 func TestSessionWithNobodyToAskStartsNoServer(t *testing.T) {
+	t.Parallel()
 	server := newDocsServer(t)
 	b := newBench(t, reply(call("c1", "mcp", `{"server":"docs"}`)), reply(text("done")))
 	b.configure(server)
@@ -259,6 +264,7 @@ func TestSessionWithNobodyToAskStartsNoServer(t *testing.T) {
 }
 
 func TestBrokenConfigCostsTheServersNotTheSession(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "mcp", `{}`)), reply(text("done")))
 	b.file(mcp.ConfigFile, `{"mcpServers":`)
 	b.say("go")
@@ -273,6 +279,7 @@ func TestBrokenConfigCostsTheServersNotTheSession(t *testing.T) {
 }
 
 func TestServersThatGoAwayAreSaidToHaveGone(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.configure(newDocsServer(t))
 	if err := b.session().Prepare(context.Background()); err != nil {
@@ -296,6 +303,7 @@ func TestServersThatGoAwayAreSaidToHaveGone(t *testing.T) {
 // A call that was running when a daemon died could have done anything, so nothing
 // is allowed to read it as having done nothing.
 func TestMCPCallsAreNeverReadOnlyOnRecovery(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	s := b.session()
 	if err := s.Prepare(context.Background()); err != nil {
@@ -309,6 +317,7 @@ func TestMCPCallsAreNeverReadOnlyOnRecovery(t *testing.T) {
 }
 
 func TestConfigIsFoundFromAWorkspaceInARepository(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.file(".git/HEAD", "ref: refs/heads/main\n")
 	b.file(mcp.ConfigFile, `{"mcpServers":{"top":{"command":"true"}}}`)
@@ -329,6 +338,7 @@ func TestConfigIsFoundFromAWorkspaceInARepository(t *testing.T) {
 // An unchanged block isn't logged again, so one a compaction dropped would be gone
 // for good, and the model would lose track of what it can reach.
 func TestCompactionKeepsTheServers(t *testing.T) {
+	t.Parallel()
 	var c conversationLog
 	block := func(id, s string) {
 		c.add(event.UserMessage{Content: []event.Part{{Type: event.PartText, Text: s}}, Source: event.SourceSystem})
@@ -368,6 +378,7 @@ func askingServer(t *testing.T) *httptest.Server {
 // text it chose. So it has to go through what any model call goes through, and leave
 // the conversation exactly as it found it.
 func TestSamplingNeverTouchesTheConversation(t *testing.T) {
+	t.Parallel()
 	server := askingServer(t)
 	b := newBench(t,
 		reply(call("c1", "mcp", `{"server":"docs"}`)),
@@ -458,6 +469,7 @@ func TestSamplingNeverTouchesTheConversation(t *testing.T) {
 }
 
 func TestRequiredServerStopsATurn(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("never")))
 	b.file(mcp.ConfigFile, `{"mcpServers":{"must":{"type":"websocket","url":"wss://example.com","required":true}}}`)
 	stop := b.start(b.session())
@@ -474,6 +486,7 @@ func TestRequiredServerStopsATurn(t *testing.T) {
 }
 
 func TestUserServersComeFromTheirSettings(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	path := filepath.Join(t.TempDir(), ".claude.json")
 	if err := os.WriteFile(path, []byte(`{"mcpServers":{"mine":{"command":"true"}}}`), 0o600); err != nil {
@@ -492,6 +505,7 @@ func TestUserServersComeFromTheirSettings(t *testing.T) {
 // Omni's own servers reach a session the way anyone's do, in the tail, and a file that
 // claims one's name gets nowhere with it.
 func TestShippedServersComeFromTheDaemon(t *testing.T) {
+	t.Parallel()
 	const name = "omni.fake"
 	claim := fmt.Sprintf(`{"mcpServers":{%q:{"command":"true"}}}`, name)
 	launcher := firstparty.New(firstparty.Options{
@@ -532,6 +546,7 @@ func TestShippedServersComeFromTheDaemon(t *testing.T) {
 // The whole path of a turned off tool in a session: what the model hears, and what
 // happens when it names the tool anyway. It reaches no approval and no server.
 func TestATurnedOffToolNeverReachesTheServer(t *testing.T) {
+	t.Parallel()
 	server := newDocsServer(t)
 	b := newBench(t,
 		reply(call("c1", "mcp", `{"server":"docs"}`)),
@@ -580,6 +595,7 @@ func TestATurnedOffToolNeverReachesTheServer(t *testing.T) {
 }
 
 func TestATurnedOffServerIsNotInASession(t *testing.T) {
+	t.Parallel()
 	server := newDocsServer(t)
 	b := newBench(t, reply(call("c1", "mcp", `{"server":"docs"}`)), reply(text("done")))
 	b.configure(server)
@@ -603,6 +619,7 @@ func TestATurnedOffServerIsNotInASession(t *testing.T) {
 // Not knowing what a person turned off isn't the same as nothing being off. The run
 // goes on without servers, and says why.
 func TestLimitsThatCantBeReadCostTheServers(t *testing.T) {
+	t.Parallel()
 	server := newDocsServer(t)
 	b := newBench(t, reply(call("c1", "mcp", `{"server":"docs"}`)), reply(text("done")))
 	b.configure(server)
@@ -628,6 +645,7 @@ func TestLimitsThatCantBeReadCostTheServers(t *testing.T) {
 }
 
 func TestAServersAnswerIsRedactedOfKnownSecrets(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "mcp", `{"server":"docs","tool":"lookup","arguments":{}}`)), reply(text("done")))
 	b.configure(newDocsServer(t))
 	b.gate = true
@@ -653,6 +671,7 @@ func TestAServersAnswerIsRedactedOfKnownSecrets(t *testing.T) {
 // neither the system prompt nor the tools, byte for byte, so it costs a session's
 // cache nothing, and the model hears of it in the tail.
 func TestTheBrowserLeavesThePrefixAlone(t *testing.T) {
+	t.Parallel()
 	launcher := firstparty.New(firstparty.Options{
 		Catalog: firstparty.Catalog(),
 		Enabled: func() []string { return []string{"omni.browser"} },

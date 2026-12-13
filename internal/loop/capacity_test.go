@@ -73,6 +73,7 @@ func modelCalls(entries []event.Entry) []event.ModelCall {
 }
 
 func TestASlotGoesBackHoweverARequestEnds(t *testing.T) {
+	t.Parallel()
 	t.Run("success", func(t *testing.T) {
 		b := newBench(t, reply(text("done")))
 		b.say("go")
@@ -142,6 +143,7 @@ func TestASlotGoesBackHoweverARequestEnds(t *testing.T) {
 
 // Tools run after the response, with its slot already back.
 func TestToolsRunWithoutASlot(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "probe", `{}`)), reply(text("done")))
 	running := -1
 	probe := fakeTool{name: "probe", effect: tools.ReadOnly, run: func(context.Context, tools.Call, tools.Env) (tools.Result, error) {
@@ -162,6 +164,7 @@ func TestToolsRunWithoutASlot(t *testing.T) {
 // A parent waiting on its child holds no slot, so a chain of sessions each running
 // the next finishes on a single slot. If a parent held one, this would hang.
 func TestADeepTreeFinishesOnOneSlot(t *testing.T) {
+	t.Parallel()
 	const depth = 5
 	account := capacity.New(capacity.Options{}).Account("test", 1)
 	var run func(level int) (stop func() error, b *bench)
@@ -196,6 +199,7 @@ func TestADeepTreeFinishesOnOneSlot(t *testing.T) {
 }
 
 func TestAQueuedSessionSaysSoAndItsCallRecordsTheWait(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("done")))
 	free := b.hold(b.limit)
 	b.say("go")
@@ -226,6 +230,7 @@ func TestAQueuedSessionSaysSoAndItsCallRecordsTheWait(t *testing.T) {
 }
 
 func TestARequestWithNoWaitSaysNothing(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("done")))
 	b.say("go")
 	b.complete(1)
@@ -236,6 +241,7 @@ func TestARequestWithNoWaitSaysNothing(t *testing.T) {
 }
 
 func TestInterruptingAQueuedRequestNeverSendsIt(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("the model answered anyway")))
 	free := b.hold(b.limit)
 	defer free()
@@ -263,6 +269,7 @@ func TestInterruptingAQueuedRequestNeverSendsIt(t *testing.T) {
 }
 
 func TestStoppingTheDaemonEndsAWait(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	free := b.hold(b.limit)
 	defer free()
@@ -280,6 +287,7 @@ func TestStoppingTheDaemonEndsAWait(t *testing.T) {
 // One session's 429 holds back another on the account, which hasn't been limited
 // itself, for as long as Retry-After says.
 func TestA429PausesEverySessionOnTheAccount(t *testing.T) {
+	t.Parallel()
 	limitedOne := newBench(t, limited("2"), reply(text("first")))
 	other := newBench(t, reply(text("second")))
 	other.account = limitedOne.account
@@ -311,6 +319,7 @@ func TestA429PausesEverySessionOnTheAccount(t *testing.T) {
 }
 
 func TestA429WithNoRetryAfterStillPauses(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, limited(""), reply(text("done")))
 	b.limits.Backoff, b.limits.MaxBackoff = time.Hour, time.Hour // nothing should wait this long
 	b.limits.RetryBudget = time.Nanosecond                       // so it gives up, but the pause stands
@@ -332,6 +341,7 @@ func waitBriefly(a *capacity.Account) (*capacity.Slot, error) {
 }
 
 func TestOnlyA429Pauses(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, failing(http.StatusBadRequest, "invalid_request_error"))
 	b.say("go")
 	b.complete(1)
@@ -344,6 +354,7 @@ func TestOnlyA429Pauses(t *testing.T) {
 
 // The retry budget is for retries. A long queue doesn't use it up.
 func TestQueueTimeDoesNotCountAgainstTheRetryBudget(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, failing(http.StatusInternalServerError, "api_error"), reply(text("done")))
 	b.limits.RetryBudget = 300 * time.Millisecond
 	free := b.hold(b.limit)
@@ -363,6 +374,7 @@ func TestQueueTimeDoesNotCountAgainstTheRetryBudget(t *testing.T) {
 }
 
 func TestPriorityOfATurn(t *testing.T) {
+	t.Parallel()
 	msg := func(source event.MessageSource) event.Entry {
 		return event.Entry{Item: event.Item{Body: event.UserMessage{Source: source}}}
 	}
@@ -400,6 +412,7 @@ func TestPriorityOfATurn(t *testing.T) {
 }
 
 func TestASessionWithNoCapacityIsRefused(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	if _, err := New(Config{Meta: b.meta(), Provider: b.provider(), Sandbox: tools.Unconfined{}}); err == nil {
 		t.Fatal("no error")
@@ -430,6 +443,7 @@ func isSkillGenerator(path string, fn *ast.FuncDecl) bool {
 }
 
 func TestNothingButSendCallsAProvider(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join("..", "..")
 	var found []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {

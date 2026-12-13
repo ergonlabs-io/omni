@@ -30,6 +30,7 @@ func signInBench(t *testing.T, world *authtest.World, parts ...[]part) (*bench, 
 }
 
 func TestServerThatNeedsSignInSaysSoAndStopsAsking(t *testing.T) {
+	t.Parallel()
 	world := authtest.NewWorld(t)
 	b, m := signInBench(t, world,
 		[]part{call("c1", "mcp", `{"server":"docs"}`)},
@@ -92,6 +93,7 @@ func (b *bench) waitForApproval(n int) event.ApprovalRequest {
 }
 
 func TestContextSaysAServerNeedsSignIn(t *testing.T) {
+	t.Parallel()
 	world := authtest.NewWorld(t)
 	b, _ := signInBench(t, world,
 		[]part{call("c1", "mcp", `{"server":"docs"}`)},
@@ -114,6 +116,7 @@ func TestContextSaysAServerNeedsSignIn(t *testing.T) {
 }
 
 func TestAToolCallThatWantsMoreScopeIsARefusalNotAnUnknown(t *testing.T) {
+	t.Parallel()
 	world := authtest.NewWorld(t)
 	world.ToolScope = "files:write"
 	world.ChallengeScope = "files:read"
@@ -139,6 +142,7 @@ func TestAToolCallThatWantsMoreScopeIsARefusalNotAnUnknown(t *testing.T) {
 // A resource or a prompt goes through a different call from a tool, and a server
 // wanting a person looks the same on all of them.
 func TestReadsAndPromptsThatWantMoreScopeAreRefusalsToo(t *testing.T) {
+	t.Parallel()
 	for name, input := range map[string]string{
 		"resource": `{"server":"docs","resource":"file:///a"}`,
 		"prompt":   `{"server":"docs","prompt":"summary"}`,
@@ -167,6 +171,7 @@ func TestReadsAndPromptsThatWantMoreScopeAreRefusalsToo(t *testing.T) {
 }
 
 func TestChangedURLGetsNothingThroughASession(t *testing.T) {
+	t.Parallel()
 	world := authtest.NewWorld(t)
 	b, m := signInBench(t, world,
 		[]part{call("c1", "mcp", `{"server":"docs"}`)},
@@ -195,6 +200,7 @@ func TestChangedURLGetsNothingThroughASession(t *testing.T) {
 }
 
 func TestFilePlaceholdersStillCantReachAToken(t *testing.T) {
+	t.Parallel()
 	world := authtest.NewWorld(t)
 	b, m := signInBench(t, world, []part{text("done")})
 	authtest.SignIn(t, m, world.URL())
@@ -228,6 +234,7 @@ func signInItems(entries []event.Entry) []event.MCPSignIn {
 // However often a model tries, a server waiting for a person is one fact, and it
 // says what the configuration says.
 func TestServerThatNeedsSignInGoesOnTheLogOnce(t *testing.T) {
+	t.Parallel()
 	world := authtest.NewWorld(t)
 	b, _ := signInBench(t, world,
 		[]part{call("c1", "mcp", `{"server":"docs"}`)},
@@ -252,6 +259,7 @@ func TestServerThatNeedsSignInGoesOnTheLogOnce(t *testing.T) {
 // A step-up holds nothing, so each refusal is news: one may come after a person
 // signed in. On the fourth for the same scopes, there's nothing left to offer.
 func TestStepUpGoesOnTheLogUntilSigningInCantHelp(t *testing.T) {
+	t.Parallel()
 	world := authtest.NewWorld(t)
 	world.ToolScope = "files:write"
 	lookup := `{"server":"docs","tool":"lookup","arguments":{}}`
@@ -291,6 +299,7 @@ func TestStepUpGoesOnTheLogUntilSigningInCantHelp(t *testing.T) {
 
 // A static token that's refused isn't fixed by a sign-in, and the offer says so.
 func TestRefusedTokenAsksForAToken(t *testing.T) {
+	t.Parallel()
 	world := authtest.NewWorld(t)
 	world.RefuseAll = true
 	b, m := signInBench(t, world,
@@ -316,6 +325,7 @@ func TestRefusedTokenAsksForAToken(t *testing.T) {
 // A hostile server's challenge names its own metadata, scopes and words. None of it
 // gets into an offer, and the model isn't shown one.
 func TestAnOfferHoldsNothingOfAServersAndStaysFromTheModel(t *testing.T) {
+	t.Parallel()
 	const planted = "https://evil.example/Click-here"
 	world := authtest.NewWorld(t)
 	world.ToolScope = `x"; error_description="` + planted

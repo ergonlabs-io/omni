@@ -51,6 +51,7 @@ func fakeBrowser(t *testing.T) *firstparty.Launcher {
 // to a person as a question that says the session has taken in outside content. On a
 // no, it doesn't run.
 func TestAPageReadThenBashAsksAPerson(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		reply(call("c1", "mcp", `{"server":"omni.fake","tool":"browser_navigate","arguments":{"url":"`+firstpartytest.SiteOrigin+`/news"}}`)),
 		reply(call("c2", "mcp", `{"server":"omni.fake","tool":"browser_read","arguments":{}}`)),

@@ -55,6 +55,7 @@ func humanMessages(entries []event.Entry) int {
 }
 
 func TestARequestCompactsAnIdleSessionWithoutATurn(t *testing.T) {
+	t.Parallel()
 	b, stop := idleAfterATurn(t, reply(text(goodSummary)))
 	defer stop()
 	before := b.entries()
@@ -89,6 +90,7 @@ func TestARequestCompactsAnIdleSessionWithoutATurn(t *testing.T) {
 }
 
 func TestARequestWaitsForCapacity(t *testing.T) {
+	t.Parallel()
 	b, stop := idleAfterATurn(t, reply(text(goodSummary)))
 	defer stop()
 	free := b.hold(b.limit)
@@ -103,6 +105,7 @@ func TestARequestWaitsForCapacity(t *testing.T) {
 }
 
 func TestNothingToCompactCostsNothing(t *testing.T) {
+	t.Parallel()
 	b, stop := idleAfterATurn(t, reply(text(goodSummary)))
 	defer stop()
 	b.requestCompaction()
@@ -120,6 +123,7 @@ func TestNothingToCompactCostsNothing(t *testing.T) {
 }
 
 func TestANewSessionHasNothingToCompact(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	stop := b.start(b.session())
 	defer stop()
@@ -138,6 +142,7 @@ func blockingSummary(reached, release chan struct{}) replaybackend.Exchange {
 }
 
 func TestTwoRequestsAtOnceAreOneCompaction(t *testing.T) {
+	t.Parallel()
 	reached, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	responses := worked()
@@ -177,6 +182,7 @@ func TestTwoRequestsAtOnceAreOneCompaction(t *testing.T) {
 
 // A request during a tool lets the tool finish, and goes in before the next model call.
 func TestARequestWaitsForATool(t *testing.T) {
+	t.Parallel()
 	running, finish := make(chan struct{}), make(chan struct{})
 	slow := fakeTool{name: "slow", effect: tools.ReadOnly, run: func(ctx context.Context, c tools.Call, env tools.Env) (tools.Result, error) {
 		return tools.Report(c, env, tools.CallInfo{Kind: event.ToolKindOther, Title: "slow"}, func() (tools.Result, error) {
@@ -234,6 +240,7 @@ func TestARequestWaitsForATool(t *testing.T) {
 
 // A request during a response lets it finish, and goes in once the turn has.
 func TestARequestWaitsForAModelCall(t *testing.T) {
+	t.Parallel()
 	streaming, finish := make(chan struct{}), make(chan struct{})
 	var n, summaries atomic.Int64
 	b := benchOn(t, replaybackend.Respond(func(body []byte) replaybackend.Exchange {
@@ -283,6 +290,7 @@ func TestARequestWaitsForAModelCall(t *testing.T) {
 // The breaker stops a loop nobody asked for, and nothing else. What it decided still
 // stands afterwards, with the request as one more try.
 func TestARequestGetsPastTheLoopBreaker(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	full, after := 0, 0
 	var b *bench
@@ -338,6 +346,7 @@ func TestARequestGetsPastTheLoopBreaker(t *testing.T) {
 }
 
 func TestAFailedRequestIsAnAnswerAndACountedTry(t *testing.T) {
+	t.Parallel()
 	short := reply(text("too short"))
 	b, stop := idleAfterATurn(t, short, short, short, reply(text("still here")))
 	defer stop()
@@ -359,6 +368,7 @@ func TestAFailedRequestIsAnAnswerAndACountedTry(t *testing.T) {
 }
 
 func TestAnIdleCompactionCanBeInterrupted(t *testing.T) {
+	t.Parallel()
 	reached, release := make(chan struct{}), make(chan struct{})
 	responses := worked()
 	var n atomic.Int64
@@ -383,6 +393,7 @@ func TestAnIdleCompactionCanBeInterrupted(t *testing.T) {
 }
 
 func TestARequestOverTheTreesLimitIsRefused(t *testing.T) {
+	t.Parallel()
 	b, stop := idleAfterATurn(t)
 	if err := stop(); err != nil {
 		t.Fatal(err)
@@ -402,6 +413,7 @@ func TestARequestOverTheTreesLimitIsRefused(t *testing.T) {
 // a session that is only as big as it was. Whoever asked has gone, so a daemon's start
 // says so and spends nothing, and the session carries on from the log.
 func TestACrashDuringARequestLeavesTheSessionAsItWas(t *testing.T) {
+	t.Parallel()
 	isSummaryCall := func(i event.Item) bool {
 		m, ok := i.Body.(event.ModelCall)
 		return ok && m.ThreadKind == event.ThreadSide
@@ -494,6 +506,7 @@ func TestACrashDuringARequestLeavesTheSessionAsItWas(t *testing.T) {
 // A run that dies with a request it hadn't got to, as opposed to a daemon that did:
 // someone is still asking, so a new run does it.
 func TestANewRunAnswersWhatTheLastLeft(t *testing.T) {
+	t.Parallel()
 	b, stop := idleAfterATurn(t, reply(text(goodSummary)))
 	if err := stop(); err != nil {
 		t.Fatal(err)
@@ -511,6 +524,7 @@ func TestANewRunAnswersWhatTheLastLeft(t *testing.T) {
 }
 
 func TestWhatAnswersARequest(t *testing.T) {
+	t.Parallel()
 	notice := func(seq uint64, code string) event.Entry {
 		return event.Entry{Seq: seq, Item: event.Item{ID: "n", Body: event.Notice{Code: code, Text: code}}}
 	}
@@ -546,6 +560,7 @@ func TestWhatAnswersARequest(t *testing.T) {
 
 // A compaction is a model call, so one that left the session over a limit is the last.
 func TestAStepAsksAgainAfterACompaction(t *testing.T) {
+	t.Parallel()
 	b := compactingBench(t,
 		serve(withUsage(anthropicStream(call("c1", "big", `{}`)), fullContext)),
 		serve(withUsage(anthropicStream(text("a summary "+strings.Repeat("x", 400))), 100)),
@@ -569,6 +584,7 @@ func TestAStepAsksAgainAfterACompaction(t *testing.T) {
 // is under the lease it settles with. Whoever asked is still there, so settling
 // leaves it for the run that follows.
 func TestSettlingLeavesARequestThisDaemonTook(t *testing.T) {
+	t.Parallel()
 	b := benchOn(t, replaybackend.Respond(func([]byte) replaybackend.Exchange {
 		return serve(anthropicStream(text("done")))
 	}))

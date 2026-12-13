@@ -81,6 +81,7 @@ func (b *bench) waitFile(name string) {
 
 // The model's idle by the time the command ends, so the event starts a turn.
 func TestATaskEndingWhileIdleStartsATurn(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		reply(call("c1", "bash", background("sleep 0.3; exit 3", ""))),
 		reply(text("started it")),
@@ -107,6 +108,7 @@ func TestATaskEndingWhileIdleStartsATurn(t *testing.T) {
 
 // However much happens during a turn, the model hears once, after it.
 func TestEventsDuringATurnWaitForItAndComeInAsOne(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		reply(call("c1", "bash", background(`for i in 1 2 3; do echo "FAIL $i"; done; echo ok > printed; sleep 300`, "FAIL"))),
 		reply(call("c2", "bash", `{"command":"while [ ! -f printed ]; do sleep 0.02; done; sleep 0.2"}`)),
@@ -144,6 +146,7 @@ func TestEventsDuringATurnWaitForItAndComeInAsOne(t *testing.T) {
 }
 
 func TestAModelCanTalkToATask(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		reply(call("c1", "bash", background(`read line; echo "got $line"; sleep 300`, ""))),
 		reply(call("c2", "bash", `{"task":"bash-c1","stdin":"hello\n"}`)),
@@ -171,6 +174,7 @@ func TestAModelCanTalkToATask(t *testing.T) {
 // The acceptance test for orphans: a session that's cancelled leaves nothing behind,
 // children of the command included.
 func TestCancellingASessionLeavesNoOrphans(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		reply(call("c1", "bash", background(`sleep 300 & echo $! > child; echo $$ > leader; wait`, ""))),
 		reply(text("started")),
@@ -206,6 +210,7 @@ func TestCancellingASessionLeavesNoOrphans(t *testing.T) {
 }
 
 func TestADaemonStoppingLosesItsTasksAndTheModelHears(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		reply(call("c1", "bash", background(`echo $$ > leader; sleep 300`, ""))),
 		reply(text("started")),
@@ -242,6 +247,7 @@ func TestADaemonStoppingLosesItsTasksAndTheModelHears(t *testing.T) {
 }
 
 func TestACrashTellsTheModelItsTaskIsLost(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	s := b.session()
 	if err := s.Prepare(context.Background()); err != nil {
@@ -266,6 +272,7 @@ func TestACrashTellsTheModelItsTaskIsLost(t *testing.T) {
 // A fork copied its source's history, and the task with it. The task is still running
 // over there, and was never the fork's to lose.
 func TestAForkHearsNothingOfATaskItCopied(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	s := b.session()
 	if err := s.Prepare(context.Background()); err != nil {
@@ -291,6 +298,7 @@ func TestAForkHearsNothingOfATaskItCopied(t *testing.T) {
 // it for someone else's work, and a revert leaves it alone. That's the design's
 // answer, and this holds it to that.
 func TestWhatATaskWritesLaterGoesDownAsOutside(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		reply(call("c1", "bash", background(`while [ ! -f go ]; do sleep 0.02; done; echo late > written-later; sleep 300`, ""))),
 		reply(text("started")),
@@ -322,6 +330,7 @@ func TestWhatATaskWritesLaterGoesDownAsOutside(t *testing.T) {
 // stays for it, as a top session's does, so delegated work isn't killed with the turn
 // that started it. It ends with the run, as a stopped child's does.
 func TestAChildsTasksOutliveItsTurnAndEndWithItsRun(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		reply(call("c1", "bash", background(`echo $$ > leader; sleep 300`, ""))),
 		reply(text("finished")),
@@ -349,6 +358,7 @@ func TestAChildsTasksOutliveItsTurnAndEndWithItsRun(t *testing.T) {
 // its turn is over it waits ChildCommandWait, then ends what is still running and
 // reports, and its result says what it ended unfinished.
 func TestAChildEndsACommandThatNeverEndsAndSaysSo(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		reply(call("c1", "bash", background(`echo $$ > leader; sleep 300`, ""))),
 		reply(text("finished")),

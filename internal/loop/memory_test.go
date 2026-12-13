@@ -48,6 +48,7 @@ func putNote(t *testing.T, st *memory.Files, project, id, title string) {
 // Notes go in the tail, so a project's can't move the prefix, or the tool list. The
 // block names them and never carries a body.
 func TestMemoryLeavesThePrefixAlone(t *testing.T) {
+	t.Parallel()
 	without := newBench(t)
 	if err := without.session().Prepare(context.Background()); err != nil {
 		t.Fatal(err)
@@ -87,6 +88,7 @@ func TestMemoryLeavesThePrefixAlone(t *testing.T) {
 // A note written during a turn is on disk at once and in no request until the next
 // refresh, so the turn's own requests stay as they were. The next turn is told, once.
 func TestAMidTurnWriteChangesNoRequestUntilTheNextRefresh(t *testing.T) {
+	t.Parallel()
 	st := memory.NewFiles(t.TempDir())
 	putNote(t, st, "prj_1", "old", "Old note")
 	b := newBench(t,
@@ -144,6 +146,7 @@ func TestAMidTurnWriteChangesNoRequestUntilTheNextRefresh(t *testing.T) {
 // A block is logged when it differs, and one that goes is said to have gone. What it
 // costs is reported like skills.
 func TestMemoryChangesBetweenTurns(t *testing.T) {
+	t.Parallel()
 	st := memory.NewFiles(t.TempDir())
 	putNote(t, st, "prj_1", "a", "Note A")
 	b := newBench(t)
@@ -194,6 +197,7 @@ func TestMemoryChangesBetweenTurns(t *testing.T) {
 }
 
 func TestMemoryUsageIsReported(t *testing.T) {
+	t.Parallel()
 	st := memory.NewFiles(t.TempDir())
 	putNote(t, st, "prj_1", "a", "Note A")
 	b := newBench(t)
@@ -212,6 +216,7 @@ func TestMemoryUsageIsReported(t *testing.T) {
 // Pending notes, and files that aren't notes, never reach the model; a person hears
 // about the files, once.
 func TestMemoryTellsOnlyActiveNotesAndWarnsOnce(t *testing.T) {
+	t.Parallel()
 	st := memory.NewFiles(t.TempDir())
 	putNote(t, st, "prj_1", "good", "Good note")
 	_, err := st.Put(context.Background(), memory.Entry{
@@ -244,6 +249,7 @@ func TestMemoryTellsOnlyActiveNotesAndWarnsOnce(t *testing.T) {
 }
 
 func TestMemoryTheLimitComesFromTheSession(t *testing.T) {
+	t.Parallel()
 	st := memory.NewFiles(t.TempDir())
 	for _, id := range []string{"a", "b", "c", "d", "e", "f"} {
 		putNote(t, st, "prj_1", id, "Note "+id+" with a long enough title to take space")
@@ -261,6 +267,7 @@ func TestMemoryTheLimitComesFromTheSession(t *testing.T) {
 }
 
 func TestAMemoryThatCantBeReadIsSaidAndStopsNothing(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.memory = func(context.Context, int) (memory.Block, error) { return memory.Block{}, errors.New("disk on fire") }
 	if err := b.session().Prepare(context.Background()); err != nil {
@@ -273,6 +280,7 @@ func TestAMemoryThatCantBeReadIsSaidAndStopsNothing(t *testing.T) {
 
 // Nothing would log the block again, so compaction has to keep the latest, and only it.
 func TestCompactionKeepsOnlyTheLatestMemoryBlock(t *testing.T) {
+	t.Parallel()
 	block := func(seq uint64, id string) event.Entry {
 		return event.Entry{Seq: seq, Item: event.Item{ID: event.ItemID(id), Body: event.UserMessage{
 			Content: []event.Part{{Type: event.PartText, Text: id}},

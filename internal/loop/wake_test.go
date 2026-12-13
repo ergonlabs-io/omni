@@ -49,6 +49,7 @@ func (b *bench) noRequests() {
 }
 
 func TestAQuietMessageWaitsForATurnToGoInWith(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("hello")))
 	stop := b.start(b.session())
 	defer stop()
@@ -69,6 +70,7 @@ func TestAQuietMessageWaitsForATurnToGoInWith(t *testing.T) {
 // Nothing a person sent gets turned away, and nothing else gets turned away twice for
 // the same message, or the daemon would go round and round asking.
 func TestATurnTheTreeRefusesIsHeldOnTheLog(t *testing.T) {
+	t.Parallel()
 	nest := &eventNest{refuse: errors.New("this session tree has spent its budget")}
 	b := newBench(t, reply(text("one")), reply(text("two")))
 	b.nest = nest
@@ -110,6 +112,7 @@ func notes(entries []event.Entry, code string) int {
 }
 
 func TestABurstOfProgressIsOneTurn(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("noted")))
 	b.limits.EventSettle = 150 * time.Millisecond
 	stop := b.start(b.session())
@@ -133,6 +136,7 @@ func TestABurstOfProgressIsOneTurn(t *testing.T) {
 
 // A question has someone waiting on it, so it doesn't wait for anything else to come.
 func TestAQuestionDoesntSettle(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(text("noted")))
 	b.limits.EventSettle = time.Hour
 	stop := b.start(b.session())
@@ -143,6 +147,7 @@ func TestAQuestionDoesntSettle(t *testing.T) {
 }
 
 func TestWakeIsForABackgroundChild(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		in   spawnInput
 		want string
@@ -170,6 +175,7 @@ func (n *backgroundNest) Spawn(_ context.Context, req Spawn) (event.Result, erro
 }
 
 func TestABackgroundSpawnSaysWhatComesNext(t *testing.T) {
+	t.Parallel()
 	for _, parent := range []bool{false, true} {
 		nest := &backgroundNest{}
 		b := newBench(t, serve(anthropicStream(call("c1", "spawn", `{"task":"t","background":true}`))), serve(anthropicStream(text("done"))))
@@ -203,6 +209,7 @@ func TestABackgroundSpawnSaysWhatComesNext(t *testing.T) {
 }
 
 func TestABackgroundChildComesBeforeASubagent(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	s := b.session()
 	s.cfg.Meta.Parent = &event.ParentRef{Session: "ses_parent", Wake: event.WakeOnResult}
@@ -216,6 +223,7 @@ func TestABackgroundChildComesBeforeASubagent(t *testing.T) {
 }
 
 func TestACallARestartCutOffSaysWhereItsAnswerWillCome(t *testing.T) {
+	t.Parallel()
 	s := newBench(t).session()
 	for tool, want := range map[string]string{"spawn": "carries on from its log", "message": "comes as a message"} {
 		if got := s.orphan(event.ToolCall{Tool: tool}); !strings.Contains(got, want) {

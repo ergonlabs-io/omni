@@ -26,6 +26,7 @@ func (n *chargingNest) Charged(_ context.Context, u event.Usage) {
 // A budget's trip ends the turn before the next model call, and keeps everything the
 // session did before it. The notice names the cap, as the daemon's refusal did.
 func TestABreakerTripEndsTheTurnAndKeepsTheWork(t *testing.T) {
+	t.Parallel()
 	value := 1200.0
 	trip := &event.Breaker{Cap: "session_max_tokens", Unit: "tokens", Limit: 1000, Value: &value}
 	b := newBench(t, serve(anthropicStream(text("first answer"))))

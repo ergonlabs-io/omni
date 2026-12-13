@@ -55,6 +55,7 @@ func documentChecks(entries []event.Entry) []event.DocumentCheck {
 }
 
 func TestTheGuardChecksATurnsOfficeFilesBesideItsEnd(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		reply(bashCall("c1", "echo edited > book.xlsx; echo more >> notes.txt")),
 		reply(text("done")),
@@ -127,6 +128,7 @@ func (quietGuard) Check(ctx context.Context, files []checkpoint.TurnFile) []even
 // A turn that changes an Office file and leaves new files behind is told of them,
 // though the guard found nothing wrong in the file, so it can remove its scratch.
 func TestTheGuardNamesTheNewFilesATurnLeft(t *testing.T) {
+	t.Parallel()
 	b := newBench(t,
 		reply(bashCall("c1", "echo edited > book.xlsx; mkdir -p _v && for i in 1 2 3; do echo x > _v/p$i.csv; done; echo {} > answer.json")),
 		reply(text("done")),
@@ -158,6 +160,7 @@ func TestTheGuardNamesTheNewFilesATurnLeft(t *testing.T) {
 }
 
 func TestAddedSummaryFoldsFoldersAndCounts(t *testing.T) {
+	t.Parallel()
 	got := addedSummary([]string{"a/1", "a/2", "a/3", "b/1", "b/2", "c.txt"})
 	if want := `a/ (3 files),b/1,b/2,c.txt`; strings.Join(got, ",") != want {
 		t.Errorf("summary: %v", got)
@@ -172,6 +175,7 @@ func TestAddedSummaryFoldsFoldersAndCounts(t *testing.T) {
 }
 
 func TestAStoppingRunDoesntWaitOnAChecksResult(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(bashCall("c1", "echo edited > deck.pptx")), reply(text("done")))
 	b.keepCheckpoints()
 	guard := &fakeGuard{release: make(chan struct{})} // never released

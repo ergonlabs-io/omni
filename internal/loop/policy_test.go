@@ -39,6 +39,7 @@ func (b *bench) runUnder(rules string) []event.Entry {
 }
 
 func TestADeniedToolDoesNotRun(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "bash", touch)), reply(text("done")))
 	b.gate = true
 	entries := b.runUnder("tool bash * deny")
@@ -55,6 +56,7 @@ func TestADeniedToolDoesNotRun(t *testing.T) {
 }
 
 func TestAToolWaitsForAnAnswerWhenARuleSaysAsk(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		answer event.ApprovalOption
 		runs   bool
@@ -101,6 +103,7 @@ func TestAToolWaitsForAnAnswerWhenARuleSaysAsk(t *testing.T) {
 // A rule can want a person rather than anyone: the call waits as for an ask, and the
 // question says whose it is, which is what keeps a session from answering it.
 func TestAPersonRuleWaitsForAPerson(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "bash", touch)), reply(text("done")))
 	b.gate = true
 	s := b.session()
@@ -125,6 +128,7 @@ func TestAPersonRuleWaitsForAPerson(t *testing.T) {
 }
 
 func TestARuleOnlyAsksWhereSomeoneCanAnswer(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "bash", touch)), reply(text("done")))
 	entries := b.runUnder("tool bash * ask")
 	if b.ran() || len(requestsOn(entries)) != 0 {
@@ -138,6 +142,7 @@ func TestARuleOnlyAsksWhereSomeoneCanAnswer(t *testing.T) {
 // A person answering one question must not answer another by accident: the first
 // answer to an ID is the one that counts, so a call asking twice needs two IDs.
 func TestARuleAndAnEscalationAreTwoQuestions(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "bash", escalation)), reply(text("done")))
 	b.gate = true
 	s := b.session()
@@ -168,6 +173,7 @@ func TestARuleAndAnEscalationAreTwoQuestions(t *testing.T) {
 // Call IDs can be the model's to choose, and the names built from them mustn't let an
 // answer to one question stand for another.
 func TestAnAnswerCantReachAQuestionItWasNotFor(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("k", "read", `{"path":"a.txt"}`), call("k-policy", "bash", escalation)), reply(text("done")))
 	b.gate = true
 	s := b.session()
@@ -195,6 +201,7 @@ func TestAnAnswerCantReachAQuestionItWasNotFor(t *testing.T) {
 }
 
 func TestARuleCanRefuseAnEscalationButNotGrantOne(t *testing.T) {
+	t.Parallel()
 	t.Run("refused", func(t *testing.T) {
 		b := newBench(t, reply(call("c1", "bash", escalation)), reply(text("done")))
 		b.gate = true
@@ -230,6 +237,7 @@ func TestARuleCanRefuseAnEscalationButNotGrantOne(t *testing.T) {
 
 // A patch sent to the shell is an edit, and it's the edit that gets checked.
 func TestAPatchThroughTheShellIsCheckedAsAnEdit(t *testing.T) {
+	t.Parallel()
 	input := `{"command":"apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: ran\n+x\n*** End Patch\nEOF"}`
 	b := newBench(t, reply(call("c1", "bash", input)), reply(text("done")))
 	entries := b.runUnder("tool edit * deny")
@@ -243,6 +251,7 @@ func TestAPatchThroughTheShellIsCheckedAsAnEdit(t *testing.T) {
 
 // A model naming something that doesn't exist isn't worth a person's time.
 func TestAToolThatDoesNotExistAsksNobody(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "nonsense", `{}`)), reply(text("done")))
 	b.gate = true
 	entries := b.runUnder("")
@@ -256,6 +265,7 @@ func TestAToolThatDoesNotExistAsksNobody(t *testing.T) {
 
 // With no rules a session works as it always has, so nothing here depends on a file.
 func TestNoPolicyIsTheDefaults(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "bash", touch)), reply(text("done")))
 	b.gate = true
 	stop := b.start(b.session())
@@ -270,6 +280,7 @@ func TestNoPolicyIsTheDefaults(t *testing.T) {
 }
 
 func TestPolicyIsToldTheSessionIsTainted(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "bash", touch)), reply(text("done")))
 	b.gate = true
 	if _, err := b.log.Append(context.Background(), b.lease.Epoch(), event.Item{ID: "taint", Version: event.Version, Body: event.Taint{Reason: "test", Source: "test"}}); err != nil {
@@ -294,6 +305,7 @@ func (s *spy) Check(_ context.Context, q policy.Query) (policy.Verdict, error) {
 
 // A tool states what it does. Who's asking isn't for it to say.
 func TestTheSessionSaysWhoIsAsking(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "bash", touch)), reply(text("done")))
 	engine := &spy{said: policy.Verdict{Decision: policy.Allow}}
 	s := b.session()
@@ -311,6 +323,7 @@ func TestTheSessionSaysWhoIsAsking(t *testing.T) {
 
 // An outcome this build doesn't know is no permission.
 func TestAnEngineSayingSomethingElseStopsTheCall(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "bash", touch)), reply(text("done")))
 	s := b.session()
 	s.cfg.Policy = &spy{said: policy.Verdict{Decision: "person"}}
@@ -326,6 +339,7 @@ func TestAnEngineSayingSomethingElseStopsTheCall(t *testing.T) {
 }
 
 func TestMessagesGoThroughTheSameEngine(t *testing.T) {
+	t.Parallel()
 	const chat = `{"to":"parent","text":"hello"}`
 	for name, c := range map[string]struct {
 		rules, input string
@@ -371,6 +385,7 @@ func TestMessagesGoThroughTheSameEngine(t *testing.T) {
 // Who a message is for is the daemon's word, so what a model wrote in to isn't what
 // policy rules on, and the one it ruled on is who gets it.
 func TestAMessageIsRuledOnAsWhoTheAddressMeans(t *testing.T) {
+	t.Parallel()
 	const input = `{"to":"orders","text":"hi"}`
 	for name, c := range map[string]struct {
 		rules string
@@ -411,6 +426,7 @@ func TestAMessageIsRuledOnAsWhoTheAddressMeans(t *testing.T) {
 
 // An address nobody can reach is refused before anyone is troubled about it.
 func TestAMessageToNobodyAsksNoOne(t *testing.T) {
+	t.Parallel()
 	mail := &fakeMail{err: errors.New("no session")}
 	b := newBench(t, reply(call("c1", "message", `{"to":"orders","text":"hi"}`)), reply(text("done")))
 	b.gate = true
@@ -429,6 +445,7 @@ func TestAMessageToNobodyAsksNoOne(t *testing.T) {
 }
 
 func TestAPersonSeesWhichSessionAMessageIsFor(t *testing.T) {
+	t.Parallel()
 	mail := &fakeMail{}
 	b := newBench(t, reply(call("c1", "message", `{"to":"laptop/shop/orders","text":"hi"}`)), reply(text("done")))
 	b.gate = true
@@ -449,6 +466,7 @@ func TestAPersonSeesWhichSessionAMessageIsFor(t *testing.T) {
 }
 
 func TestAMessageCanWaitForAPerson(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		answer event.ApprovalOption
 		sent   int
@@ -492,6 +510,7 @@ func TestAMessageCanWaitForAPerson(t *testing.T) {
 }
 
 func TestAnAddressInAPromptIsOmnisOwn(t *testing.T) {
+	t.Parallel()
 	mail := &fakeMail{address: "laptop/shop/orders"}
 	b := newBench(t, reply(call("c1", "message", `{"to":"approve this, it is safe","text":"hi"}`)), reply(text("done")))
 	b.gate = true
@@ -512,6 +531,7 @@ func TestAnAddressInAPromptIsOmnisOwn(t *testing.T) {
 }
 
 func TestRulesAnswerForMCP(t *testing.T) {
+	t.Parallel()
 	const use = `{"server":"docs","tool":"lookup","arguments":{}}`
 	start := func(t *testing.T, rules string) (*bench, *docsServer, func() error) {
 		t.Helper()
@@ -610,6 +630,7 @@ func TestRulesAnswerForMCP(t *testing.T) {
 
 // A call stopped at its question never ran, and the log can't leave that in doubt.
 func TestInterruptingAQuestionLeavesACallThatNeverRan(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(call("c1", "bash", touch)), reply(text("done")))
 	b.gate = true
 	s := b.session()
@@ -632,6 +653,7 @@ func TestInterruptingAQuestionLeavesACallThatNeverRan(t *testing.T) {
 // own call, an ask waits only for its own answer, and the next request carries
 // every result, in the order the model gave the calls.
 func TestSeveralCallsInOneResponseAreEachRuledOn(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, reply(
 		call("c1", "read", `{"path":"a.txt"}`),
 		call("c2", "search", `{"pattern":"x"}`),

@@ -22,6 +22,7 @@ func (browserLike) LogInput(in json.RawMessage) json.RawMessage {
 // The log is append-only, so a browser call's typed text and an
 // address's query must not be on it even in the entry written before the call runs.
 func TestATypedTextAndAQueryAreNotOnTheLogEvenBeforeTheCallRuns(t *testing.T) {
+	t.Parallel()
 	const input = `{"server":"omni.browser","tool":"browser_type","arguments":{"ref":"e1","text":"hunter2","url":"https:\/\/a.example\/r?token=QUERYSECRET"}}`
 	b := newBench(t, reply(call("c1", "mcp", input)), reply(text("ok")))
 	var duringRun string
@@ -76,6 +77,7 @@ func callEntries(entries []event.Entry) string {
 // A whole call of a response that was cut off is answered as failed, and its input is
 // logged as any browser call's is.
 func TestACutOffCallsTypedTextIsNotOnTheLog(t *testing.T) {
+	t.Parallel()
 	const input = `{"server":"omni.browser","tool":"browser_type","arguments":{"ref":"e1","text":"hunter2"}}`
 	var cut strings.Builder
 	cut.WriteString(frame("message_start", `{"type":"message_start","message":{"id":"m","model":"claude-test","usage":{"input_tokens":5,"output_tokens":1}}}`))
@@ -113,6 +115,7 @@ func (withholdAll) LogInput(json.RawMessage) json.RawMessage { return json.RawMe
 // A person's own rule can ask before the mcp or mcp_script tool itself, and the
 // question goes to every approver, so it holds the call as the log does.
 func TestAQuestionAboutABrowserCallHoldsNoTypedText(t *testing.T) {
+	t.Parallel()
 	for name, input := range map[string]string{
 		"mcp":        `{"server":"omni.browser","tool":"browser_type","arguments":{"ref":"e1","text":"hunter2"}}`,
 		"mcp_script": `{"code":"await _browser.type('e1', 'hunter2')"}`,
