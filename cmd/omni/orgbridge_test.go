@@ -18,6 +18,7 @@ import (
 // With the organization keeping the bridge off, --bridge refuses the launch, and
 // a project that turned it on has no say. planBridge is what a launch asks.
 func TestOrgKeepsTheBridgeOffAtLaunch(t *testing.T) {
+	t.Parallel()
 	agent := profile.Lookup("claude")
 	withFlag := &Invocation{Agent: "claude", Flags: []Flag{{Name: "--bridge"}}}
 	plan := daemon.WrappedPlan{Bridge: true, BridgeOff: true}
@@ -32,6 +33,7 @@ func TestOrgKeepsTheBridgeOffAtLaunch(t *testing.T) {
 // With the organization keeping the bridge on, --no-bridge refuses the launch rather
 // than start a session without the gate the org asked for.
 func TestOrgKeepsTheBridgeOnAtLaunch(t *testing.T) {
+	t.Parallel()
 	agent := profile.Lookup("claude")
 	off := &Invocation{Agent: "claude", Flags: []Flag{{Name: "--no-bridge"}}}
 	plan := daemon.WrappedPlan{Bridge: true, BridgeOrg: true}

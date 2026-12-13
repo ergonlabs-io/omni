@@ -175,6 +175,7 @@ func checkReportGolden(t *testing.T, name string, got []byte) {
 }
 
 func TestReportArguments(t *testing.T) {
+	t.Parallel()
 	for _, text := range []string{"7d", "24h", "30m", "1h30m", "1ns"} {
 		a, err := parseReportArgs([]string{"--since=" + text})
 		if err != nil || a.since <= 0 {
@@ -195,6 +196,7 @@ func TestReportArguments(t *testing.T) {
 }
 
 func TestReportCLI(t *testing.T) {
+	t.Parallel()
 	home := reportFixtureHome(t)
 	env := []string{config.HomeEnvVar + "=" + home}
 	for _, tt := range []struct {
@@ -221,6 +223,7 @@ func TestReportCLI(t *testing.T) {
 }
 
 func TestReportMissingRecordingAndUnknownUsage(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	root := filepath.Join(home, "sessions")
 	if err := os.MkdirAll(filepath.Join(root, "unrecorded"), 0700); err != nil {

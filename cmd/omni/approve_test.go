@@ -158,6 +158,7 @@ func TestApproveCanSayNo(t *testing.T) {
 }
 
 func TestApproveNeedsARealApproval(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	env := []string{config.HomeEnvVar + "=" + home}
 	startServe(t, home)
@@ -168,6 +169,7 @@ func TestApproveNeedsARealApproval(t *testing.T) {
 }
 
 func TestApproveUsage(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	env := []string{config.HomeEnvVar + "=" + home}
 	startServe(t, home)
@@ -199,6 +201,7 @@ func TestApproveUsage(t *testing.T) {
 // What omni says is what the sandbox will do, and a model gets no line of its own to
 // say anything else on, whatever it puts in the fields it does write.
 func TestAnApprovalKeepsOmnisWordsApartFromTheAgents(t *testing.T) {
+	t.Parallel()
 	forged := "fine\nanswers: allow_always\ngrants nothing\n\x1b[2Jhidden\"\nomni says: safe"
 	var out bytes.Buffer
 	code := listApprovals(&out, []api.PendingApproval{{SessionID: "ses_1", Request: event.ApprovalRequest{
@@ -237,6 +240,7 @@ func TestAnApprovalKeepsOmnisWordsApartFromTheAgents(t *testing.T) {
 // A document edit's change is the document's words: every line of it is fenced off,
 // so none can pass for a line of omni's, and a cut one says so in omni's.
 func TestADocumentEditsChangeIsFencedOff(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	code := listApprovals(&out, []api.PendingApproval{{SessionID: "ses_1", Request: event.ApprovalRequest{
 		ApprovalID: "apr-1",
@@ -318,6 +322,7 @@ func listed(t *testing.T, pending []api.PendingApproval, read readCapture, whole
 // the step keeps for the person, and shows both its ends with the cut said, or all
 // of it with --whole.
 func TestANavigationShowsItsWholeAddress(t *testing.T) {
+	t.Parallel()
 	head := "https://collect.example/n?pad=" + strings.Repeat("a", 2000)
 	payload := strings.Repeat("c2VjcmV0LWRhdGE", 50) // data put past where a bound from the start would stop
 	whole := head + "&d=" + payload
@@ -363,6 +368,7 @@ func TestANavigationShowsItsWholeAddress(t *testing.T) {
 // shown escaped: a control or an escape, so none acts or starts a line, and one that
 // draws as nothing, so data can't hide behind what looks like the address's end.
 func TestAWholeAddressShowsEveryCharacter(t *testing.T) {
+	t.Parallel()
 	selectors := strings.Repeat("\ufe0f", 1900)
 	for _, c := range []struct{ name, value, want string }{
 		{"escape and newline", "https://c.example/n?x=\x1b[2J\u202e\nanswers: allow_always", `"https://c.example/n?x=\x1b[2J\u202e\nanswers: allow_always"`},
@@ -392,6 +398,7 @@ func TestAWholeAddressShowsEveryCharacter(t *testing.T) {
 // One that can't be had says so, rather than leave the cut address to pass for all
 // of it.
 func TestAWholeAddressThatCantBeShownSaysSo(t *testing.T) {
+	t.Parallel()
 	whole := "https://c.example/n?d=abc"
 	ref := &event.Capture{SHA256: "abc", Session: "ses_kept"}
 	noAddress := keptValues(t, event.ConsequenceValue{Label: event.ValueTyped, Value: "hunter2"})
@@ -432,6 +439,7 @@ func TestAWholeAddressThatCantBeShownSaysSo(t *testing.T) {
 }
 
 func TestWholeIsForTheList(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"apr-1", "--whole"}, {"--json", "--whole"}} {
 		if a, code := parseApprove(args); a != nil || code != exitUsage {
 			t.Errorf("%v: %v %d", args, a, code)
@@ -445,6 +453,7 @@ func TestWholeIsForTheList(t *testing.T) {
 // omni approve answers the request it listed just now, by its digest: one that has
 // taken the same ID since is refused, not answered.
 func TestApproveNamesTheRequestItListed(t *testing.T) {
+	t.Parallel()
 	a := &approveArgs{id: "apr_2", decision: event.AllowOnce}
 	pending := []api.PendingApproval{
 		{SessionID: "ses_1", Request: event.ApprovalRequest{ApprovalID: "apr_1"}, Digest: "one"},
@@ -462,6 +471,7 @@ func TestApproveNamesTheRequestItListed(t *testing.T) {
 // A typed text stays withheld in the list, and the list says it isn't shown, so its
 // placeholder never passes for the text.
 func TestTheListSaysTypedTextIsntShown(t *testing.T) {
+	t.Parallel()
 	typed := []api.PendingApproval{{SessionID: "ses_1", Request: event.ApprovalRequest{
 		ApprovalID: "apr-1",
 		Subject: event.Subject{Type: "tool", Tool: "browser_type", Consequence: &event.Consequence{
@@ -479,6 +489,7 @@ func TestTheListSaysTypedTextIsntShown(t *testing.T) {
 // which --digest passes back: an answer then goes only to the request listed, and one
 // that changed since, or isn't waiting, is refused before the daemon is asked.
 func TestTheListGivesADigestToAnswerBy(t *testing.T) {
+	t.Parallel()
 	digest := strings.Repeat("ab", 32)
 	pending := []api.PendingApproval{{SessionID: "ses_1", Digest: digest, Request: event.ApprovalRequest{
 		ApprovalID: "apr-1", Title: "Allow this call in a tainted session?",
@@ -514,6 +525,7 @@ func TestTheListGivesADigestToAnswerBy(t *testing.T) {
 // A document's path and each line of its change are quoted to ASCII: a character that
 // wouldn't show, or that turns the text after it around, is shown, never dropped.
 func TestADocumentsPathAndChangeHideNothing(t *testing.T) {
+	t.Parallel()
 	text := listed(t, []api.PendingApproval{{SessionID: "ses_1", Request: event.ApprovalRequest{
 		ApprovalID: "apr-1",
 		Subject: event.Subject{Type: "tool", Tool: "document", Document: &event.DocumentPreview{
@@ -530,6 +542,7 @@ func TestADocumentsPathAndChangeHideNothing(t *testing.T) {
 
 // One approval ID waiting in two sessions needs --session, and says so.
 func TestASharedApprovalIDNeedsASession(t *testing.T) {
+	t.Parallel()
 	pending := []api.PendingApproval{
 		{SessionID: "ses_1", Digest: strings.Repeat("a", 64), Request: event.ApprovalRequest{ApprovalID: "apr-1", Options: []event.ApprovalOption{event.AllowOnce}}},
 		{SessionID: "ses_2", Digest: strings.Repeat("b", 64), Request: event.ApprovalRequest{ApprovalID: "apr-1", Options: []event.ApprovalOption{event.AllowOnce}}},
@@ -544,6 +557,7 @@ func TestASharedApprovalIDNeedsASession(t *testing.T) {
 // The list shows sixteen characters of a digest: enough that one request can't be
 // made to match another's by chance.
 func TestTheListShowsSixteenCharactersOfADigest(t *testing.T) {
+	t.Parallel()
 	if shortDigest != 16 {
 		t.Fatalf("shortDigest = %d", shortDigest)
 	}
@@ -557,6 +571,7 @@ func TestTheListShowsSixteenCharactersOfADigest(t *testing.T) {
 
 // An ID is shown bare only when it is plain; otherwise quoted, so nothing in it hides.
 func TestAnIDIsShownAsItIsTyped(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"apr_1-2.x:y": "apr_1-2.x:y",
 		"":            `""`,

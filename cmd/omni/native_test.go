@@ -325,6 +325,7 @@ func TestConfigFixesASessionThatCouldNotRun(t *testing.T) {
 }
 
 func TestChatNewUsage(t *testing.T) {
+	t.Parallel()
 	env := []string{config.HomeEnvVar + "=" + t.TempDir()}
 	for args, want := range map[string]string{
 		"chat --new orders":     "--new starts a session",
@@ -569,6 +570,7 @@ func TestRevertUndoesASession(t *testing.T) {
 }
 
 func TestRevertUsage(t *testing.T) {
+	t.Parallel()
 	cases := [][]string{{"revert"}, {"revert", "a", "b"}, {"revert", "a", "--to"}, {"revert", "a", "--nope"}, {"revert", "a", "--list", "--force"}}
 	for _, args := range cases {
 		if _, stderr, err := omni(t, nil, args...); err == nil || stderr == "" {
@@ -655,6 +657,7 @@ func TestTodoWithNoList(t *testing.T) {
 }
 
 func TestTodoUsage(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"todo"}, {"todo", "a", "b"}, {"todo", "a", "--nope"}} {
 		if _, stderr, err := omni(t, nil, args...); exitCode(t, err) != exitUsage || stderr == "" {
 			t.Errorf("%v: %v, stderr %q", args, err, stderr)

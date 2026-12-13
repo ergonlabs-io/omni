@@ -65,6 +65,7 @@ func keyCmd(term *keyTermFake, d *keyDaemon, flags keyFlags) (keyCommand, *bytes
 }
 
 func TestKeyAddNeedsATerminal(t *testing.T) {
+	t.Parallel()
 	d := &keyDaemon{}
 	k, _, errOut := keyCmd(&keyTermFake{terminal: false, secret: cliKey}, d, keyFlags{})
 	if code := k.add(context.Background(), "anthropic"); code != exitUsage {
@@ -76,6 +77,7 @@ func TestKeyAddNeedsATerminal(t *testing.T) {
 }
 
 func TestKeyAddDefaultsToThisProjectAndOffersACap(t *testing.T) {
+	t.Parallel()
 	d := &keyDaemon{answers: map[string]any{
 		"key.add": api.KeyAddResult{
 			Key:    api.ProviderKey{Provider: "anthropic", Added: true, Projects: []api.KeyProject{{ID: "prj_1", Name: "repo"}}},
@@ -110,6 +112,7 @@ func TestKeyAddDefaultsToThisProjectAndOffersACap(t *testing.T) {
 }
 
 func TestKeyAddForEveryProjectAsksNothingAboutProjects(t *testing.T) {
+	t.Parallel()
 	d := &keyDaemon{answers: map[string]any{"key.add": api.KeyAddResult{Key: api.ProviderKey{Provider: "openai", Added: true, AllProjects: true}}}}
 	term := &keyTermFake{terminal: true, secret: "sk-proj-FAKE-0001"}
 	k, _, _ := keyCmd(term, d, keyFlags{all: true})
@@ -122,6 +125,7 @@ func TestKeyAddForEveryProjectAsksNothingAboutProjects(t *testing.T) {
 }
 
 func TestKeyEnableAndDisableKeepTheOtherProjects(t *testing.T) {
+	t.Parallel()
 	listed := api.KeyListResult{Keys: []api.ProviderKey{{Provider: "anthropic", Added: true, Projects: []api.KeyProject{{ID: "prj_a"}, {ID: "prj_here"}}}}}
 	d := &keyDaemon{answers: map[string]any{
 		"key.list":        listed,
@@ -149,6 +153,7 @@ func TestKeyEnableAndDisableKeepTheOtherProjects(t *testing.T) {
 // A key typed where a provider or a command goes isn't echoed back, and nothing is
 // read from a pipe: the process never reaches the daemon.
 func TestTheKeyCommandNeverEchoesAKeyFromItsArguments(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	env := []string{config.HomeEnvVar + "=" + home}
 	for _, args := range [][]string{

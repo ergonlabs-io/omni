@@ -19,6 +19,7 @@ import (
 // file that isn't the one pinned is refused. Nothing real is downloaded: the
 // server is a fake, whose files can't match TeleOCR's pins.
 func TestOCRFetchAsksAndChecks(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
@@ -57,6 +58,7 @@ func TestOCRFetchAsksAndChecks(t *testing.T) {
 }
 
 func TestOCRStatusSaysWhatIsMissing(t *testing.T) {
+	t.Parallel()
 	probe := docs.OCRProbe{OmniHome: t.TempDir(), Home: t.TempDir(), LookPath: func(string) (string, error) { return "", os.ErrNotExist }}
 	var out bytes.Buffer
 	if code := ocrStatus(context.Background(), &out, probe, false); code != exitOK {
@@ -78,6 +80,7 @@ func TestOCRStatusSaysWhatIsMissing(t *testing.T) {
 }
 
 func TestOCRIsASubcommand(t *testing.T) {
+	t.Parallel()
 	inv, err := ParseArgs([]string{"ocr", "fetch", "--yes"})
 	if err != nil || inv.Subcommand != "ocr" || inv.Agent != "" || len(inv.SubcommandArgs) != 2 {
 		t.Fatalf("%+v %v", inv, err)

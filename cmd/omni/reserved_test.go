@@ -15,6 +15,7 @@ import (
 // for an agent, so `omni <name>` would look for an agent of that name and the
 // subcommand could never run from the command line.
 func TestEverySubcommandIsReserved(t *testing.T) {
+	t.Parallel()
 	f, err := parser.ParseFile(token.NewFileSet(), "dispatch.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -54,6 +55,7 @@ func TestEverySubcommandIsReserved(t *testing.T) {
 
 // TestBreakerAndBrowserParseAsSubcommands checks the two that were missed.
 func TestBreakerAndBrowserParseAsSubcommands(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"breaker", "browser", "report"} {
 		inv, err := ParseArgs([]string{name, "--help"})
 		if err != nil {

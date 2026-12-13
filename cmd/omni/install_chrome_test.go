@@ -46,6 +46,7 @@ func fakeChrome(t *testing.T) ([]byte, bundles.Item) {
 }
 
 func TestSetupChromeNamesSizeAndSourceFirst(t *testing.T) {
+	t.Parallel()
 	z, it := fakeChrome(t)
 	srv, fetched := serve(t, map[string][]byte{it.Chrome.ArchiveName(): z})
 	o := setupOptions{base: srv.URL, client: srv.Client()}
@@ -74,6 +75,7 @@ func TestSetupChromeNamesSizeAndSourceFirst(t *testing.T) {
 }
 
 func TestSetupChromeRefusesADifferentDownload(t *testing.T) {
+	t.Parallel()
 	z, it := fakeChrome(t)
 	srv, _ := serve(t, map[string][]byte{it.Chrome.ArchiveName(): append(bytes.Clone(z), 'x')})
 	code, _, errOut := setupRun(t, it, setupOptions{base: srv.URL, client: srv.Client(), yes: true})
@@ -83,6 +85,7 @@ func TestSetupChromeRefusesADifferentDownload(t *testing.T) {
 }
 
 func TestSetupChromeFromAnArchive(t *testing.T) {
+	t.Parallel()
 	z, it := fakeChrome(t)
 	file := filepath.Join(t.TempDir(), "chrome-mac-arm64.zip")
 	os.WriteFile(file, z, 0o600)
@@ -98,6 +101,7 @@ func TestSetupChromeFromAnArchive(t *testing.T) {
 }
 
 func TestSetupStatusForChrome(t *testing.T) {
+	t.Parallel()
 	z, it := fakeChrome(t)
 	var out bytes.Buffer
 	chromeStatus(&out, *it.Chrome, time.Now())

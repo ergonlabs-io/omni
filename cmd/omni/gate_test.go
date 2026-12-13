@@ -100,6 +100,7 @@ func denied(answer string) bool { return strings.Contains(answer, `"permissionDe
 // network proxy refuses loopback and Claude Code 2.1.318 sends http hooks through it.
 // The sandbox itself isn't opened to loopback for it.
 func TestClaudeGateWorksWithTheSandboxOn(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	dir, userHome := agentHome(t, home)
 	cwd := t.TempDir()
@@ -134,6 +135,7 @@ func TestClaudeGateWorksWithTheSandboxOn(t *testing.T) {
 // hook for every tool, a clean session is unaffected, a fetch taints it, then a
 // command waits for a person, and with the daemon gone nothing runs.
 func TestClaudeWithTheBridgeIsGated(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	dir, userHome := agentHome(t, home)
 	// A person's own disableAllHooks doesn't switch the gate off: the launch overrides it.
@@ -315,6 +317,7 @@ func refusedLaunch(t *testing.T, agent string, args []string, env ...string) str
 // A launch's model proxy and taint gate are omni's own ports while it runs, which a
 // command with full access can't reach, and stop being so when it ends.
 func TestALaunchNotesItsPortsAsOmnis(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	dir, userHome := agentHome(t, home)
 	cwd := t.TempDir()

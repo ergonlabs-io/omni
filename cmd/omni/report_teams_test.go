@@ -120,6 +120,7 @@ func groupByID(t *testing.T, doc reportDocument, id string) reportGroup {
 }
 
 func TestReportByTeamSpendAndBudgets(t *testing.T) {
+	t.Parallel()
 	doc := teamsReport(t, "team")
 	if doc.By != "team" || doc.Month != "2026-11" || doc.Groups == nil {
 		t.Fatalf("doc: %+v", doc)
@@ -164,6 +165,7 @@ func TestReportByTeamSpendAndBudgets(t *testing.T) {
 }
 
 func TestReportByTeamBudgetIgnoresTheWindow(t *testing.T) {
+	t.Parallel()
 	// One hour of window: nearly none of the month's calls are in it.
 	doc := teamsReport(t, "team", "--since", "1h")
 	if b := groupByID(t, doc, "platform").Budget; b == nil || b.SpentUSD != 90 || b.Status != ledger.BudgetNear {
@@ -183,6 +185,7 @@ func TestReportByTeamBudgetIgnoresTheWindow(t *testing.T) {
 }
 
 func TestReportByTeamMonthTurnsAtMidnightUTC(t *testing.T) {
+	t.Parallel()
 	root := teamsRoot(t)
 	a, _ := parseReportArgs([]string{"--by", "team"})
 	a.teams = teamsChargeback()
@@ -208,6 +211,7 @@ func TestReportByTeamMonthTurnsAtMidnightUTC(t *testing.T) {
 }
 
 func TestReportByTeamOutput(t *testing.T) {
+	t.Parallel()
 	doc := teamsReport(t, "team")
 	var out, diag bytes.Buffer
 	if err := printReport(&out, &diag, doc, false); err != nil {
@@ -246,6 +250,7 @@ research (team)
 }
 
 func TestReportByTeamFloorWhenSomethingIsUnpriced(t *testing.T) {
+	t.Parallel()
 	root := teamsRoot(t)
 	// A model with no price, in platform's project, this month.
 	dir, _ := sessionlog.Dir(root, "plat")
@@ -277,6 +282,7 @@ func TestReportByTeamFloorWhenSomethingIsUnpriced(t *testing.T) {
 }
 
 func TestReportByProject(t *testing.T) {
+	t.Parallel()
 	a, _ := parseReportArgs([]string{"--by", "project"})
 	doc, err := buildReport(context.Background(), teamsRoot(t), a, teamsNow, ledger.DefaultPrices())
 	if err != nil {
@@ -300,6 +306,7 @@ func TestReportByProject(t *testing.T) {
 }
 
 func TestReportByPeerStillWorksAndTeamNeedsAPolicy(t *testing.T) {
+	t.Parallel()
 	a, err := parseReportArgs([]string{"--by", "team"})
 	if err != nil {
 		t.Fatal(err)
@@ -324,6 +331,7 @@ func TestReportByPeerStillWorksAndTeamNeedsAPolicy(t *testing.T) {
 }
 
 func TestReportHelpSaysBudgetsAreOnlyReported(t *testing.T) {
+	t.Parallel()
 	for _, want := range []string{"--by peer|tree|project|team", "unassigned", "near (80% or more)", "Budgets are reported only"} {
 		if !strings.Contains(reportHelp, want) {
 			t.Errorf("help doesn't say %q", want)
@@ -332,6 +340,7 @@ func TestReportHelpSaysBudgetsAreOnlyReported(t *testing.T) {
 }
 
 func TestOnlyLivePinsGiveTheirNames(t *testing.T) {
+	t.Parallel()
 	key := func(b byte) ed25519.PublicKey {
 		return ed25519.NewKeyFromSeed(bytes.Repeat([]byte{b}, 32)).Public().(ed25519.PublicKey)
 	}
@@ -350,6 +359,7 @@ func TestOnlyLivePinsGiveTheirNames(t *testing.T) {
 }
 
 func TestTeamFolderPatternsAreSpelledLikeSessionFolders(t *testing.T) {
+	t.Parallel()
 	real := t.TempDir()
 	link := filepath.Join(t.TempDir(), "link")
 	if err := os.Symlink(real, link); err != nil {
@@ -379,6 +389,7 @@ func TestTeamFolderPatternsAreSpelledLikeSessionFolders(t *testing.T) {
 // time at all: neither can leave a budget looking complete. Another month's unpriced
 // call doesn't make this month's incomplete.
 func TestBudgetCompletenessIsThisMonths(t *testing.T) {
+	t.Parallel()
 	zero, out := int64(0), int64(1000)
 	unpriced := func(at time.Time) ledger.Row {
 		return ledger.Row{Seq: 9, Agent: "claude", Provider: ledger.ProviderAnthropic, Model: "model-nobody-priced", Status: 200, Time: at,

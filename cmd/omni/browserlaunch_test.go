@@ -82,6 +82,7 @@ func browserOf(servers map[string][]string) (string, []string) {
 }
 
 func TestBrowserForOneLaunchOfClaude(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	dir, userHome := browserHome(t, home)
 	r := launchFake(t, os.Args[0], home, t.TempDir(), dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "--no-bridge", "--browser", "claude", "hi")
@@ -127,6 +128,7 @@ func TestBrowserForOneLaunchOfClaude(t *testing.T) {
 // TestNothingTheAgentSendsOrRunsApprovesAStep in internal/daemon/api). Its calls are
 // let wait as long as a person can take.
 func TestBrowserWithCodexInFullAuto(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	dir, userHome := browserHome(t, home)
 	r := launchFake(t, os.Args[0], home, t.TempDir(), dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "--browser", "--bridge", "codex", "--full-auto", "exec", "hi")
@@ -153,6 +155,7 @@ func TestBrowserWithCodexInFullAuto(t *testing.T) {
 // omni's own --allowedTools is: the launch goes ahead, and the person's flag stays
 // theirs.
 func TestBrowserWithAToolPreApprovedByName(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	dir, userHome := browserHome(t, home)
 	r := launchFake(t, os.Args[0], home, t.TempDir(), dir, userHome, []string{leashEnv(t), openGateEnv + "=1"},
@@ -167,6 +170,7 @@ func TestBrowserWithAToolPreApprovedByName(t *testing.T) {
 // The same setups the bridge refuses, refused for the browser, with the reason, before
 // anything starts. So are a browser omni.conf hasn't turned on and a recorded launch.
 func TestBrowserRefusesWhatTheBridgeRefuses(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, want string
 		off        bool // omni.conf doesn't turn the browser on
@@ -208,6 +212,7 @@ func TestBrowserRefusesWhatTheBridgeRefuses(t *testing.T) {
 // Nothing but the person's --browser turns it on: not the project's bridge record, an
 // environment variable or a repository's files.
 func TestNothingButAPersonsFlagTurnsTheBrowserOn(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	dir, userHome := browserHome(t, home)
 	cwd := t.TempDir()
@@ -237,6 +242,7 @@ func TestNothingButAPersonsFlagTurnsTheBrowserOn(t *testing.T) {
 }
 
 func TestDryRunSaysWhetherTheBrowserIsOn(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	dir, userHome := browserHome(t, home)
 	cwd := t.TempDir()
@@ -260,6 +266,7 @@ func TestDryRunSaysWhetherTheBrowserIsOn(t *testing.T) {
 // browser. This build's test home has no browser driver, so the daemon says the
 // browser couldn't start, which is still the daemon answering this launch.
 func TestTheBrowserRelayReachesTheDaemon(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	dir, userHome := browserHome(t, home)
 	r := launchFake(t, os.Args[0], home, t.TempDir(), dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "--browser", "claude")
@@ -283,6 +290,7 @@ func TestTheBrowserRelayReachesTheDaemon(t *testing.T) {
 // bridge, the browser or the gate, and it is refused rather than started without
 // them.
 func TestALaunchTheDaemonCantReachIsRefusedNotDowngraded(t *testing.T) {
+	t.Parallel()
 	base, err := os.MkdirTemp("/tmp", "omni")
 	if err != nil {
 		t.Fatal(err)
@@ -305,6 +313,7 @@ func TestALaunchTheDaemonCantReachIsRefusedNotDowngraded(t *testing.T) {
 // A dry run says what a launch would do and does none of it: the project a launch in
 // a new folder would make isn't made.
 func TestADryRunMakesNoProject(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	dir, userHome := agentHome(t, home)
 	out, err := runOmni(t, home, t.TempDir(), dir, userHome, "--dry-run", "claude")

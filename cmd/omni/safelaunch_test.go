@@ -28,6 +28,7 @@ func runOmni(t *testing.T, home, cwd, dir, userHome string, args ...string) (str
 // full access, is refused with a reason before the agent starts: no ticket is made,
 // and nothing goes without the bridge in its place.
 func TestTheBridgeRefusesPermissionBypassAndFullAccess(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		args []string
@@ -68,6 +69,7 @@ func TestTheBridgeRefusesPermissionBypassAndFullAccess(t *testing.T) {
 // A session with the bridge off, for itself or for its project, can still be launched
 // with the flags the bridge refuses, and with --bridge for one session it can't.
 func TestTheBridgeRefusalIsOnlyForTheBridge(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	dir, userHome := agentHome(t, home)
 	cwd := t.TempDir()
@@ -91,6 +93,7 @@ func TestTheBridgeRefusalIsOnlyForTheBridge(t *testing.T) {
 // A person can turn the bridge on for one session. It goes in the log, and the agent
 // starts with web search denied, in the same flags as the gate.
 func TestTheBridgeForOneSessionIsLoggedAndRestricted(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	dir, userHome := agentHome(t, home)
 	r := launchFake(t, os.Args[0], home, t.TempDir(), dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "--bridge", "claude", "hi")
@@ -109,6 +112,7 @@ func TestTheBridgeForOneSessionIsLoggedAndRestricted(t *testing.T) {
 // A bridge-on Codex starts with interactive shells and web search off, the same way
 // from the project's record.
 func TestCodexWithTheBridgeStartsWithShellsAndSearchOff(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	dir, userHome := agentHome(t, home)
 	cwd := t.TempDir()
@@ -125,6 +129,7 @@ func TestCodexWithTheBridgeStartsWithShellsAndSearchOff(t *testing.T) {
 }
 
 func TestDryRunSaysWhetherTheBridgeIsOn(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	dir, userHome := agentHome(t, home)
 	cwd := t.TempDir()
@@ -149,6 +154,7 @@ func TestDryRunSaysWhetherTheBridgeIsOn(t *testing.T) {
 // A dry run shows the permission profile a launch would give Codex, and says when the
 // run directory can't be kept from its commands, without starting anything.
 func TestDryRunShowsTheSandboxCodexWouldGet(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	dir, userHome := agentHome(t, home)
 	cwd := t.TempDir()

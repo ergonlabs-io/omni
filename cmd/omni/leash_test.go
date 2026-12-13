@@ -183,6 +183,7 @@ const holderEnv = "OMNI_TEST_HOLDER"
 // what the worst of these tests start, a detached daemon and a command attached
 // to it, says who they are, and waits to be told to fail.
 func TestDaemonHolder(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(holderEnv) == "" {
 		t.Skip("only runs as a child of TestDaemonsStopWithTheirTest")
 	}
@@ -200,6 +201,7 @@ func TestDaemonHolder(t *testing.T) {
 }
 
 func TestDaemonsStopWithTheirTest(t *testing.T) {
+	t.Parallel()
 	ends := map[string]func(holder *exec.Cmd, stdin *os.File) error{
 		"the test fails": func(_ *exec.Cmd, stdin *os.File) error {
 			return stdin.Close()
@@ -274,6 +276,7 @@ func TestDaemonsStopWithTheirTest(t *testing.T) {
 // The daemon that lost the race with its test's cleanup: by the time it looks for
 // its leash, the test is over.
 func TestOmniStartedAfterItsTestEndedStops(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	gone := newLeash()
 	gone.release()

@@ -10,6 +10,7 @@ import (
 
 // The first run says what omni deletes on its own, and only the first.
 func TestFirstRunSaysOnceWhatIsDeletedAndWhen(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	var out bytes.Buffer
 	tellRetention(home, &out)
@@ -24,6 +25,7 @@ func TestFirstRunSaysOnceWhatIsDeletedAndWhen(t *testing.T) {
 }
 
 func TestFirstRunSaysWhenNothingIsDeleted(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	if err := os.WriteFile(filepath.Join(home, "omni.conf"), []byte("[sessions]\nretention_days = 0\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -38,6 +40,7 @@ func TestFirstRunSaysWhenNothingIsDeleted(t *testing.T) {
 // A setting that can't be read can't be stated, so nobody is told yet, and a later
 // run still says it.
 func TestAnUnreadableSettingWaitsToBeTold(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	conf := filepath.Join(home, "omni.conf")
 	if err := os.WriteFile(conf, []byte("[sessions\n"), 0o600); err != nil {

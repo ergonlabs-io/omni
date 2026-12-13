@@ -37,6 +37,7 @@ func (d *storeDaemon) call(_ context.Context, method string, p, out any) error {
 	return nil
 }
 func TestSkillStoreCLIShowsHashAndRequiresExplicitConfirmation(t *testing.T) {
+	t.Parallel()
 	for _, answer := range []string{"", "n\n", "y\n"} {
 		t.Run(answer, func(t *testing.T) {
 			d := &storeDaemon{}
@@ -57,6 +58,7 @@ func TestSkillStoreCLIShowsHashAndRequiresExplicitConfirmation(t *testing.T) {
 	}
 }
 func TestSkillTrialCLICollectsMissingParamsAndConfirmsCaptureHash(t *testing.T) {
+	t.Parallel()
 	d := &storeDaemon{}
 	var out bytes.Buffer
 	err := skillStoreCLI(context.Background(), d, skillStoreCmd{op: "try", name: "portfolio", params: map[string]string{}}, strings.NewReader("2026-11-16\ny\ny\n"), &out)
@@ -73,6 +75,7 @@ func TestSkillTrialCLICollectsMissingParamsAndConfirmsCaptureHash(t *testing.T) 
 	}
 }
 func TestSkillStoreArgs(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"edit", "portfolio"}, {"rollback", "portfolio"}, {"list", "portfolio"}, {"purge", "portfolio", "--yes"}, {"show", "portfolio", "--param", "x=y"}, {"try", "portfolio", "--version", "v1"}} {
 		if _, err := parseSkillStoreArgs(args); err == nil {
 			t.Fatalf("accepted %v", args)
@@ -126,6 +129,7 @@ func (d *planDaemon) call(ctx context.Context, method string, p, out any) error 
 // The person sees the whole plan the hash covers, every step with its class, and
 // every output whole, with nothing that can steer the terminal.
 func TestSkillCLIShowsTheWholePlanAndOutputs(t *testing.T) {
+	t.Parallel()
 	d := &planDaemon{busy: 2}
 	var out bytes.Buffer
 	if err := skillStoreCLI(context.Background(), d, skillStoreCmd{op: "try", name: "portfolio", params: map[string]string{}}, strings.NewReader("2026-11-16\ny\ny\n"), &out); err != nil {
@@ -148,6 +152,7 @@ func TestSkillCLIShowsTheWholePlanAndOutputs(t *testing.T) {
 // A stranded skill is shown, refuses everything but purge, and is purged by the
 // inventory shown.
 func TestSkillCLIPurgesAStrandedSkillByInventory(t *testing.T) {
+	t.Parallel()
 	d := &planDaemon{stranded: true}
 	var out bytes.Buffer
 	if err := skillStoreCLI(context.Background(), d, skillStoreCmd{op: "accept", name: "portfolio"}, strings.NewReader("y\n"), &out); err == nil {

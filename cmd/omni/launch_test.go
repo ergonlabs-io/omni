@@ -37,6 +37,7 @@ func resolveEnv(env []string, key string) (string, bool) {
 // straight to the upstream while omni still reported a live session and
 // wrote an empty recording.
 func TestSteeringEnvBeatsUserEnv(t *testing.T) {
+	t.Parallel()
 	p := &profile.Profile{
 		Name:       "claude",
 		BaseURLEnv: "ANTHROPIC_BASE_URL",
@@ -70,6 +71,7 @@ func TestSteeringEnvBeatsUserEnv(t *testing.T) {
 // guarantee. Exercised here even though --all-traffic is not wired in yet, so
 // the invariant is already covered when it lands.
 func TestSteeringEnvBeatsUserEnvForTrustVars(t *testing.T) {
+	t.Parallel()
 	p := &profile.Profile{
 		Name:       "claude",
 		BaseURLEnv: "ANTHROPIC_BASE_URL",
@@ -92,6 +94,7 @@ func TestSteeringEnvBeatsUserEnvForTrustVars(t *testing.T) {
 // os.Environ(), and a later append that reused its backing array would
 // corrupt the caller's view of the environment.
 func TestChildEnvDoesNotAliasBase(t *testing.T) {
+	t.Parallel()
 	base := make([]string, 2, 8) // spare capacity: append would write in place
 	base[0], base[1] = "PATH=/usr/bin", "HOME=/home/me"
 
@@ -106,6 +109,7 @@ func TestChildEnvDoesNotAliasBase(t *testing.T) {
 }
 
 func TestRecordedSessionIsServedOnASocketForItsLife(t *testing.T) {
+	t.Parallel()
 	// Not the system's temp directory, which on macOS leaves no room for a socket.
 	home, err := os.MkdirTemp("/tmp", "omni")
 	if err != nil {
@@ -135,6 +139,7 @@ func TestRecordedSessionIsServedOnASocketForItsLife(t *testing.T) {
 // The proxy's view of taint is the session's writer, so a mark on the log counts at
 // once, and what the proxy took out goes on the log the once.
 func TestTheProxySeesTheSessionsTaint(t *testing.T) {
+	t.Parallel()
 	if (&taintWatch{}).tainted() {
 		t.Fatal("a session with no writer can't have been tainted")
 	}
@@ -184,6 +189,7 @@ func TestTheProxySeesTheSessionsTaint(t *testing.T) {
 // A wrapped session's requests count against the same account a native session's
 // do, with the limit config gives that account, through files a daemon reads too.
 func TestWrappedTrafficCountsAgainstTheNativeAccount(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	if err := os.MkdirAll(filepath.Dir(config.GlobalConfigPath(home)), 0o700); err != nil {
 		t.Fatal(err)
@@ -219,6 +225,7 @@ func TestWrappedTrafficCountsAgainstTheNativeAccount(t *testing.T) {
 }
 
 func TestNoCapacityWhereThereIsNothingToKeep(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	eff, err := config.LoadFrom(home, "claude", config.AgentDefaults{})
 	if err != nil {

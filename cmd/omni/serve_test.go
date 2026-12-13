@@ -162,6 +162,7 @@ func startServe(t *testing.T, home string, flags ...string) *exec.Cmd {
 }
 
 func TestServeLifecycle(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	env := []string{config.HomeEnvVar + "=" + home}
 	first := startServe(t, home)
@@ -201,6 +202,7 @@ func TestServeLifecycle(t *testing.T) {
 }
 
 func TestCommandsAutostartTheDaemon(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"init"}, {"sessions"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			home := serveHome(t)
@@ -251,6 +253,7 @@ func TestCommandsAutostartTheDaemon(t *testing.T) {
 }
 
 func TestConcurrentAutostartsLeaveOneDaemon(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	env := []string{config.HomeEnvVar + "=" + home}
 	if err := os.WriteFile(filepath.Join(home, "omni.conf"), nil, 0o600); err != nil {
@@ -291,6 +294,7 @@ func TestConcurrentAutostartsLeaveOneDaemon(t *testing.T) {
 }
 
 func TestAutostartedDaemonIsDetached(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	if _, _, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "init"); err != nil {
 		t.Fatal(err)
@@ -309,6 +313,7 @@ func TestAutostartedDaemonIsDetached(t *testing.T) {
 }
 
 func TestAutostartKeepsStdoutClean(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	env := []string{config.HomeEnvVar + "=" + home}
 	if _, _, err := omni(t, env, "init"); err != nil {
@@ -324,6 +329,7 @@ func TestAutostartKeepsStdoutClean(t *testing.T) {
 }
 
 func TestCommandsWithoutADaemonStayThatWay(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	env := []string{config.HomeEnvVar + "=" + home}
 	for _, args := range [][]string{{"--version"}, {"--help"}, {"version"}, {"help"}, {"serve", "--help"}, {}} {
@@ -335,6 +341,7 @@ func TestCommandsWithoutADaemonStayThatWay(t *testing.T) {
 }
 
 func TestConfigPathDoesNotCreateAHome(t *testing.T) {
+	t.Parallel()
 	home := filepath.Join(serveHome(t), "absent")
 	if _, _, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "config", "path"); err != nil {
 		t.Fatal(err)
@@ -360,6 +367,7 @@ func fakeAgent(t *testing.T, status int) string {
 }
 
 func TestAgentsDontNeedTheDaemon(t *testing.T) {
+	t.Parallel()
 	t.Run("the agent's status", func(t *testing.T) {
 		home := serveHome(t)
 		env := []string{config.HomeEnvVar + "=" + home, "PATH=" + fakeAgent(t, 7)}
@@ -389,6 +397,7 @@ func TestAgentsDontNeedTheDaemon(t *testing.T) {
 }
 
 func TestBrokenDaemonDoesNotFailACommand(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	env := []string{config.HomeEnvVar + "=" + home}
 	if _, _, err := omni(t, env, "init"); err != nil {
@@ -416,6 +425,7 @@ func TestBrokenDaemonDoesNotFailACommand(t *testing.T) {
 }
 
 func TestServeUsage(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	env := []string{config.HomeEnvVar + "=" + home}
 
@@ -434,6 +444,7 @@ func TestServeUsage(t *testing.T) {
 }
 
 func TestServeInstall(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("no service manager support")
 	}

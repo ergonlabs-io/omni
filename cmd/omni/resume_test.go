@@ -154,6 +154,7 @@ func sessionByID(t *testing.T, home string, id event.SessionID) api.Session {
 // Claude Code from end to end: a run that takes untrusted content into a
 // conversation, and one that doesn't, then resumes of each and of one omni can't tell.
 func TestAClaudeResumeKeepsTheConversationsTaint(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	dir, userHome := agentHome(t, home)
 	cwd := t.TempDir()
@@ -210,6 +211,7 @@ func TestAClaudeResumeKeepsTheConversationsTaint(t *testing.T) {
 
 // Codex from end to end, as for Claude Code: `codex resume` with an ID or --last.
 func TestACodexResumeKeepsTheConversationsTaint(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	dir, userHome := agentHome(t, home)
 	cwd := t.TempDir()
@@ -265,6 +267,7 @@ func TestACodexResumeKeepsTheConversationsTaint(t *testing.T) {
 // A call that would taint the session is refused while omni can't note the taint
 // against the conversation, and the launch notes it as it ends once it can.
 func TestATaintTheStoreCantTakeIsRefusedThenNotedAtExit(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root writes anywhere")
 	}

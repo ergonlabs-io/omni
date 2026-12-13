@@ -13,6 +13,7 @@ import (
 
 // The passthrough rule is the one thing that must never change.
 func TestPassthroughRule(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		argv      []string
@@ -114,6 +115,7 @@ func TestPassthroughRule(t *testing.T) {
 }
 
 func TestOmniLevelHelpAndVersion(t *testing.T) {
+	t.Parallel()
 	inv, err := ParseArgs([]string{"--help"})
 	if err != nil || !inv.WantHelp {
 		t.Errorf("--help should set WantHelp; got %+v err=%v", inv, err)
@@ -133,6 +135,7 @@ func TestOmniLevelHelpAndVersion(t *testing.T) {
 }
 
 func TestRepeatableFlag(t *testing.T) {
+	t.Parallel()
 	inv, err := ParseArgs([]string{
 		"--model-map", "a=b", "--model-map", "c=d", "claude",
 	})
@@ -147,6 +150,7 @@ func TestRepeatableFlag(t *testing.T) {
 }
 
 func TestErrors(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		argv []string
@@ -166,6 +170,7 @@ func TestErrors(t *testing.T) {
 }
 
 func TestEmptyInvocation(t *testing.T) {
+	t.Parallel()
 	inv, err := ParseArgs(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -176,6 +181,7 @@ func TestEmptyInvocation(t *testing.T) {
 }
 
 func TestConfigFlagTakesAValue(t *testing.T) {
+	t.Parallel()
 	inv, err := ParseArgs([]string{"-c", "mode=off", "-c=record.enabled=true", "claude", "-c", "theirs"})
 	if err != nil {
 		t.Fatal(err)
@@ -192,6 +198,7 @@ func TestConfigFlagTakesAValue(t *testing.T) {
 // A launch flag before a subcommand was ignored, so --dry-run init made the home
 // and started a daemon.
 func TestALaunchFlagBeforeASubcommandIsRefused(t *testing.T) {
+	t.Parallel()
 	home := filepath.Join(t.TempDir(), "home")
 	env := []string{config.HomeEnvVar + "=" + home}
 	for _, args := range [][]string{

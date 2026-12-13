@@ -52,6 +52,7 @@ func notices(entries []event.Entry) map[string][]event.Notice {
 }
 
 func TestATrippedWrappedAgentIsStoppedAndItsWorkKept(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	work := t.TempDir()
 	// The fake agent's calls are 2 tokens each, so a third can't start under 3.
@@ -110,6 +111,7 @@ func TestATrippedWrappedAgentIsStoppedAndItsWorkKept(t *testing.T) {
 }
 
 func TestAPersonClearsAWrappedTrip(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	r := startWrappedWith(t, home, t.TempDir(), "session_max_tokens = 3", []string{shortBreakerEnv + "=1h"})
 	s := onlySession(t, home)
@@ -153,6 +155,7 @@ func TestAPersonClearsAWrappedTrip(t *testing.T) {
 }
 
 func TestABrokenBudgetStopsAWrappedLaunch(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	r := startWrappedWith(t, home, t.TempDir(), "session_max_minutes = 0", nil)
 	select {
@@ -180,6 +183,7 @@ func TestClearingNeedsATerminalAndOneAmount(t *testing.T) {
 }
 
 func TestClearingASessionWithNoTrip(t *testing.T) {
+	t.Parallel()
 	store := breaker.OpenStore(t.TempDir())
 	c, _, _ := parseClear([]string{"ses_x", "--limit", "5"})
 	if err := clearTrip(store, c, &bytes.Buffer{}); err == nil {

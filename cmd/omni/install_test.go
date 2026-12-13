@@ -85,6 +85,7 @@ func serve(t *testing.T, archives map[string][]byte) (*httptest.Server, *int) {
 // TestSetupNamesSizeAndSourceFirst is the acceptance: nothing is fetched until the
 // person has seen each file's size and where it comes from, and said yes.
 func TestSetupNamesSizeAndSourceFirst(t *testing.T) {
+	t.Parallel()
 	archives, it := fakeEngine(t)
 	srv, fetched := serve(t, archives)
 	o := setupOptions{base: srv.URL, client: srv.Client()}
@@ -115,6 +116,7 @@ func TestSetupNamesSizeAndSourceFirst(t *testing.T) {
 
 // The runtime is installed once: a second bundle on it fetches only itself.
 func TestSetupFetchesTheRuntimeOnce(t *testing.T) {
+	t.Parallel()
 	archives, it := fakeEngine(t)
 	driverArchive, driver := fakePart(t, it.Bundle.Root, nodebundle.BrowserDriver, map[string]string{"node_modules/d/index.js": "1\n"})
 	driver.Node = it.Bundle.Node
@@ -131,6 +133,7 @@ func TestSetupFetchesTheRuntimeOnce(t *testing.T) {
 }
 
 func TestSetupOfflineSaysWhatToDo(t *testing.T) {
+	t.Parallel()
 	_, it := fakeEngine(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -145,6 +148,7 @@ func TestSetupOfflineSaysWhatToDo(t *testing.T) {
 }
 
 func TestSetupFromArchives(t *testing.T) {
+	t.Parallel()
 	archives, it := fakeEngine(t)
 	dir := t.TempDir()
 	for name, body := range archives {
@@ -172,6 +176,7 @@ func TestSetupFromArchives(t *testing.T) {
 }
 
 func TestSetupNoReleaseForADevBuild(t *testing.T) {
+	t.Parallel()
 	_, it := fakeEngine(t)
 	code, _, errOut := setupRun(t, it, setupOptions{version: "0.4.1-3-gabc1234-dirty", yes: true})
 	if code != exitUnavailable || !strings.Contains(errOut, "make document-engine") || !strings.Contains(errOut, "--archive dist/document-engine/document-engine-test-platform.tar.gz --archive dist/document-engine/node-runtime-test-platform.tar.gz") {
@@ -180,6 +185,7 @@ func TestSetupNoReleaseForADevBuild(t *testing.T) {
 }
 
 func TestSetupStatus(t *testing.T) {
+	t.Parallel()
 	archives, it := fakeEngine(t)
 	var out bytes.Buffer
 	setupStatus(&out, []bundles.Item{it})

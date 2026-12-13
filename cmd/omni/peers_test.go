@@ -53,6 +53,7 @@ var safetyLine = regexp.MustCompile(`safety number: ([0-9 ]+)\n`)
 // Two homes, as two machines: omni peers pair on one shows a code, omni peers pair
 // CODE on the other takes it, and both pin each other with the same safety number.
 func TestPeersPairOnTwoMachines(t *testing.T) {
+	t.Parallel()
 	origin := loopbackRelay(t)
 	homeA, homeB := t.TempDir(), t.TempDir()
 	envA := []string{config.HomeEnvVar + "=" + homeA}
@@ -147,6 +148,7 @@ func TestPeersPairOnTwoMachines(t *testing.T) {
 }
 
 func TestPeersUsage(t *testing.T) {
+	t.Parallel()
 	env := []string{config.HomeEnvVar + "=" + t.TempDir()}
 	out, _, err := omni(t, env, "peers", "--help")
 	if err != nil || !strings.Contains(out, "omni peers pair") {
@@ -253,6 +255,7 @@ func pin(t *testing.T, s *peerproto.PinnedPeers, name, device string, k *identit
 }
 
 func TestPeersPauseAndResume(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	env := []string{config.HomeEnvVar + "=" + home}
 	daemonView := openPeers(t, home) // opened before, as a running daemon holds it
@@ -311,6 +314,7 @@ func isPaused(t *testing.T, s *peerproto.PinnedPeers) bool {
 }
 
 func TestPeersShowAfterPairing(t *testing.T) {
+	t.Parallel()
 	homeA, homeB, envA, envB, safety := pairedHomes(t)
 	keyA, _ := identity.LoadDeviceKey(homeA)
 	keyB, _ := identity.LoadDeviceKey(homeB)
@@ -394,6 +398,7 @@ func TestPeersShowAfterPairing(t *testing.T) {
 }
 
 func TestPeersShowWithoutThisDevicesKey(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	env := []string{config.HomeEnvVar + "=" + home}
 	pin(t, openPeers(t, home), "sam", "sam-laptop", newKey(t), "", nil)
@@ -407,6 +412,7 @@ func TestPeersShowWithoutThisDevicesKey(t *testing.T) {
 }
 
 func TestPeersShowHistory(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	env := []string{config.HomeEnvVar + "=" + home}
 	s := openPeers(t, home)
@@ -442,6 +448,7 @@ func TestPeersShowHistory(t *testing.T) {
 }
 
 func TestPeersRevokeVoucher(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	env := []string{config.HomeEnvVar + "=" + home}
 	s := openPeers(t, home)
@@ -481,6 +488,7 @@ func TestPeersRevokeVoucher(t *testing.T) {
 // With no --name and no terminal there is no one to name the device, so pair and
 // accept refuse before they touch the network or the store.
 func TestPeersNeedAName(t *testing.T) {
+	t.Parallel()
 	env := []string{config.HomeEnvVar + "=" + t.TempDir()}
 	for _, args := range [][]string{{"peers", "pair", "--relay", "ws://127.0.0.1:1"}, {"peers", "accept", "abc"}} {
 		_, stderr, err := omni(t, env, args...)

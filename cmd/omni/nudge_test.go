@@ -15,6 +15,7 @@ import (
 )
 
 func TestNudgeIsAskedOnlyByAPersonsOwnWords(t *testing.T) {
+	t.Parallel()
 	inv, err := ParseArgs([]string{"claude"})
 	if err != nil {
 		t.Fatal(err)
@@ -43,6 +44,7 @@ func TestNudgeIsAskedOnlyByAPersonsOwnWords(t *testing.T) {
 }
 
 func TestPlanIdleHasNothingToDoWithoutAWriter(t *testing.T) {
+	t.Parallel()
 	if d := planIdle(t.TempDir(), nil, profile.Lookup("claude"), nil, nil, nudgeFromSession); d != nil {
 		t.Fatal("idle delivery without a session to tell")
 	}
@@ -54,6 +56,7 @@ func TestPlanIdleHasNothingToDoWithoutAWriter(t *testing.T) {
 }
 
 func TestPlanIdleAddsNoHooksUnlessAskedAndNotifiesAnyway(t *testing.T) {
+	t.Parallel()
 	d := planIdle(t.TempDir(), &api.Host{}, profile.Lookup("claude"), nil, nil, "")
 	if d == nil || d.enabled || d.hooks != nil || len(d.flags()) != 0 || d.middleware() != nil || d.input() != nil {
 		t.Fatalf("%+v", d)
@@ -61,6 +64,7 @@ func TestPlanIdleAddsNoHooksUnlessAskedAndNotifiesAnyway(t *testing.T) {
 }
 
 func TestPlanIdleCarriesTheHooksForClaudeOnly(t *testing.T) {
+	t.Parallel()
 	// A config directory of the test's own, so the person's settings aren't read.
 	env := []string{"CLAUDE_CONFIG_DIR=" + t.TempDir()}
 	d := planIdle(t.TempDir(), &api.Host{}, profile.Lookup("claude"), nil, env, nudgeFromSession)
@@ -83,6 +87,7 @@ func TestPlanIdleCarriesTheHooksForClaudeOnly(t *testing.T) {
 }
 
 func TestPlanIdleRefusedHooksLeaveOnlyTheNotice(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ args, env []string }{
 		{[]string{"--bare"}, nil},
 		{[]string{"--safe-mode"}, nil},
@@ -115,6 +120,7 @@ func withStdin(t *testing.T, text string, fn func()) {
 }
 
 func TestIdleHookPassesTheEventOnAndSaysNothing(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1) }))
 	defer other.Close()

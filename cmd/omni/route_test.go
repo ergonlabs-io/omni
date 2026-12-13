@@ -41,6 +41,7 @@ func routeReport(t *testing.T, dir string, worse bool) string {
 }
 
 func TestRouteAddListRemove(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	routes := routing.Path(dir)
 	now := time.Date(2026, 11, 13, 0, 0, 0, 0, time.UTC)

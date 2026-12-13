@@ -15,6 +15,7 @@ import (
 )
 
 func TestWhatALaunchAsksOfAnEarlierConversation(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		agent string
 		args  string
@@ -136,6 +137,7 @@ func taintIt(t *testing.T, host *api.Host) {
 // with, for both agents. Where omni can't tell which conversation is resumed, or has
 // never seen it, the session starts tainted and says so.
 func TestAResumedConversationCarriesItsTaint(t *testing.T) {
+	t.Parallel()
 	for _, agent := range []struct {
 		name                 string
 		resume, cont, forkOf func(id string) []string
@@ -226,6 +228,7 @@ func conversationsWith(t *testing.T, agent string) string {
 // conversation no start announced are earlier ones: their taint comes in, and one omni
 // hasn't seen taints.
 func TestAStartSaysWhichConversationsAreNew(t *testing.T) {
+	t.Parallel()
 	for _, agent := range []string{"claude", "codex"} {
 		home := conversationsWith(t, agent)
 		for _, run := range []struct {
@@ -272,6 +275,7 @@ func TestAStartSaysWhichConversationsAreNew(t *testing.T) {
 // The first conversation a launch hears of isn't trusted as new: a plain launch that
 // picks up a tainted or unseen conversation with /resume is tainted.
 func TestAResumeInAPlainLaunchCarriesItsTaint(t *testing.T) {
+	t.Parallel()
 	home := conversationsWith(t, "claude")
 	for _, id := range []string{"dirty", "never"} {
 		host, c := launchWith(t, home, "claude")
@@ -294,6 +298,7 @@ func TestAResumeInAPlainLaunchCarriesItsTaint(t *testing.T) {
 // up to maxChildren: spawn calls are no credit, and an unseen conversation is never
 // written down as clean on their account.
 func TestOnlyASubagentStartMakesAChildsConversationNew(t *testing.T) {
+	t.Parallel()
 	home := conversationHome(t)
 	host, c := launchWith(t, home, "codex")
 	begin(t, c, "startup", "parent")
@@ -333,6 +338,7 @@ func TestOnlyASubagentStartMakesAChildsConversationNew(t *testing.T) {
 // A conversation held is looked at again on each call, so a taint another session
 // has since noted against it comes in.
 func TestAHeldConversationIsLookedAtAgain(t *testing.T) {
+	t.Parallel()
 	home := conversationHome(t)
 	host, c := launchWith(t, home, "claude")
 	begin(t, c, "startup", "shared")
@@ -353,6 +359,7 @@ func TestAHeldConversationIsLookedAtAgain(t *testing.T) {
 // While the store can't take the session's taint, calls are refused, and go on once
 // it can.
 func TestCallsWaitForTheTaintToBeNoted(t *testing.T) {
+	t.Parallel()
 	home := conversationHome(t)
 	host, c := launchWith(t, home, "claude")
 	begin(t, c, "startup", "c1")
@@ -388,6 +395,7 @@ func TestCallsWaitForTheTaintToBeNoted(t *testing.T) {
 // A conversation is noted as tainted before the taint is in the session's log, and
 // one the session takes up after it was tainted is noted as such too.
 func TestATaintIsNotedAgainstEveryConversationHeld(t *testing.T) {
+	t.Parallel()
 	home := conversationHome(t)
 	host, c := launchWith(t, home, "codex")
 	begin(t, c, "startup", "before")
@@ -413,6 +421,7 @@ func TestATaintIsNotedAgainstEveryConversationHeld(t *testing.T) {
 
 // With no session to tie there is nothing to do, and nothing breaks.
 func TestNoConversationsWithoutASession(t *testing.T) {
+	t.Parallel()
 	if c := planConversations("", "claude", []string{"--continue"}, nil); c != nil {
 		t.Fatal(c)
 	}
@@ -428,6 +437,7 @@ func TestNoConversationsWithoutASession(t *testing.T) {
 // A fork goes on under an ID of its own, so what it takes in isn't written against
 // the conversation it came from.
 func TestAForkDoesntHoldItsSource(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"claude", "--resume", "clean", "--fork-session"}, {"codex", "fork", "clean"}} {
 		home := conversationsWith(t, args[0])
 		host, c := launchWith(t, home, args[0], args[1:]...)
@@ -447,6 +457,7 @@ func TestAForkDoesntHoldItsSource(t *testing.T) {
 
 // A session tainted before the launch took it up holds every conversation as tainted.
 func TestASessionTaintedBeforeItsConversationsHoldsThemTainted(t *testing.T) {
+	t.Parallel()
 	home := conversationHome(t)
 	host := launchHost(t, home)
 	taintIt(t, host)
@@ -461,6 +472,7 @@ func TestASessionTaintedBeforeItsConversationsHoldsThemTainted(t *testing.T) {
 // spends it, and a resume of another conversation never gets it. So a fork start that
 // never reached the gate can't pass the credit to a /resume, or to a later start.
 func TestAForkLaunchsCreditIsForItsOwnStartOnly(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"claude", "--resume", "clean", "--fork-session"}, {"codex", "fork", "clean"}} {
 		home := conversationsWith(t, args[0])
 		for _, run := range []struct {
@@ -502,6 +514,7 @@ func TestAForkLaunchsCreditIsForItsOwnStartOnly(t *testing.T) {
 
 // A call that names no conversation is one omni can't tell, so it taints and says so.
 func TestACallWithNoConversationTaints(t *testing.T) {
+	t.Parallel()
 	home := conversationHome(t)
 	host, c := launchWith(t, home, "claude")
 	begin(t, c, "startup", "a")
@@ -520,6 +533,7 @@ func TestACallWithNoConversationTaints(t *testing.T) {
 // Claude Code's children share their parent's conversation, so a SubagentStart from
 // Claude Code makes nothing new.
 func TestOnlyCodexChildrenHaveConversationsOfTheirOwn(t *testing.T) {
+	t.Parallel()
 	home := conversationHome(t)
 	for agent, tainted := range map[string]bool{"claude": true, "codex": false} {
 		host, c := launchWith(t, home, agent)
@@ -533,6 +547,7 @@ func TestOnlyCodexChildrenHaveConversationsOfTheirOwn(t *testing.T) {
 // A call that taints waits for the conversations to say so, and a taint the store
 // couldn't take while the agent ran gets one last try as the launch ends.
 func TestATaintIsNotedBeforeTheCallAndAtExit(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root writes anywhere")
 	}
@@ -566,6 +581,7 @@ func TestATaintIsNotedBeforeTheCallAndAtExit(t *testing.T) {
 // A conversation the store couldn't tie the session to is tied by the next call from
 // it, which is refused until it can be.
 func TestATieTheStoreCouldntTakeIsTriedAgain(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root writes anywhere")
 	}

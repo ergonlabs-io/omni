@@ -56,6 +56,7 @@ func (d *lockedDaemon) call(_ context.Context, method string, params, out any) e
 }
 
 func TestUnlockAsksAgainAfterAWrongPassword(t *testing.T) {
+	t.Parallel()
 	d := &lockedDaemon{}
 	term := &typedTerm{typed: []string{unlockWrong, unlockRight}}
 	var out, errOut bytes.Buffer
@@ -74,6 +75,7 @@ func TestUnlockAsksAgainAfterAWrongPassword(t *testing.T) {
 }
 
 func TestUnlockSkipsOnAnEmptyLine(t *testing.T) {
+	t.Parallel()
 	d := &lockedDaemon{}
 	var out bytes.Buffer
 	if code := (unlockCommand{d: d, t: &typedTerm{}, out: &out, errOut: &out}).run(context.Background(), "ses_1"); code != exitOK || len(d.given) != 0 || !strings.Contains(out.String(), "Skipped") {
@@ -82,6 +84,7 @@ func TestUnlockSkipsOnAnEmptyLine(t *testing.T) {
 }
 
 func TestUnlockNeverTakesAPasswordAsAnArgument(t *testing.T) {
+	t.Parallel()
 	// The refusal's words are fixed, so nothing typed is quoted back.
 	for _, args := range [][]string{{"ses_1", unlockRight}, {"--password=" + unlockRight, "ses_1"}} {
 		if code := runUnlock(&Invocation{SubcommandArgs: args}); code != exitUsage {

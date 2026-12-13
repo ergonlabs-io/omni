@@ -253,6 +253,7 @@ func TestSecretShowsTheCommandAndReadsTheValueFromInput(t *testing.T) {
 }
 
 func TestMCPCommandArguments(t *testing.T) {
+	t.Parallel()
 	if code, stdout, _ := mcpCommand(t, "--help"); code != exitOK || !strings.Contains(stdout, "omni mcp login") {
 		t.Fatalf("%d %s", code, stdout)
 	}

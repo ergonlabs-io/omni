@@ -57,6 +57,7 @@ var shopProject = browserTargeted{ref: api.BrowserRef{ProjectID: "prj_x"}, name:
 
 // The person signs in at the window, and only their Enter hands the browser back.
 func TestSignInHandsBackOnlyWhenThePersonSaysSo(t *testing.T) {
+	t.Parallel()
 	d := &fakeBrowserDaemon{}
 	var out bytes.Buffer
 	if err := browserSignIn(context.Background(), d, shopProject, "http://localhost:3000/login", strings.NewReader("\n"), &out); err != nil {
@@ -101,6 +102,7 @@ func TestSignInHandsBackOnlyWhenThePersonSaysSo(t *testing.T) {
 
 // A window that can't be shown hands back what the command took, and only that.
 func TestSignInUndoesOnlyItsOwnTakeover(t *testing.T) {
+	t.Parallel()
 	noScreen := errors.New("There is no screen here to show the browser on.")
 	d := &fakeBrowserDaemon{fail: map[string]error{"browser.popOut": noScreen}}
 	err := browserSignIn(context.Background(), d, shopProject, "", strings.NewReader("\n"), io.Discard)
@@ -115,6 +117,7 @@ func TestSignInUndoesOnlyItsOwnTakeover(t *testing.T) {
 }
 
 func TestBrowserArguments(t *testing.T) {
+	t.Parallel()
 	for _, bad := range [][]string{
 		{"signout"}, {"signout", "a.com", "b.com"}, {"done", "x"}, {"signins", "--frob"}, {"signin", "a", "b"},
 		{"signin", "--session"}, {"frob"}, {"done", "--json"},
@@ -134,6 +137,7 @@ func TestBrowserArguments(t *testing.T) {
 }
 
 func TestSignInsAreSitesNeverCookies(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	printSignIns(&out, api.BrowserSignIns{
 		Sites: []api.BrowserSite{
@@ -175,6 +179,7 @@ func (a signOutAnswer) call(_ context.Context, method string, _, out any) error 
 }
 
 func TestSignOutSaysWhatWentWithTheSite(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		got  signOutAnswer
 		want string

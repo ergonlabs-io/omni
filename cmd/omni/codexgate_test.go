@@ -18,6 +18,7 @@ import (
 // own config doesn't switch it off. The hook command is omni, and it carries the
 // gate's answers.
 func TestCodexWithTheBridgeIsGated(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	dir, userHome := agentHome(t, home)
 	codexConfig := filepath.Join(userHome, ".codex", "config.toml")
@@ -94,6 +95,7 @@ func TestCodexWithTheBridgeIsGated(t *testing.T) {
 }
 
 func TestACodexLaunchThatCantBeGatedDoesntStart(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{
 		{"-c", "features.hooks=false", "exec", "hi"},
 		{"--dangerously-bypass-hook-trust", "exec", "hi"},

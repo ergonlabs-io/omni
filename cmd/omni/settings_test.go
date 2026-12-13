@@ -20,6 +20,7 @@ func settingsEnv(t *testing.T, conf string) []string {
 }
 
 func TestConfigShowReportsDashC(t *testing.T) {
+	t.Parallel()
 	env := settingsEnv(t, "[native]\nmax_steps = 5\n")
 	stdout, stderr, err := omni(t, env, "-c", "native.max_steps=6", "-c", "models.gpt-5*.context_window=1000", "config", "show")
 	if err != nil {
@@ -38,6 +39,7 @@ func TestConfigShowReportsDashC(t *testing.T) {
 }
 
 func TestConfigCheckNamesAModelWithNoWindow(t *testing.T) {
+	t.Parallel()
 	env := settingsEnv(t, "[native]\nmodel = \"claude-x\"\n")
 	_, stderr, err := omni(t, env, "config", "check")
 	if err != nil {
@@ -100,6 +102,7 @@ func TestConfigCheckReadsPolicy(t *testing.T) {
 }
 
 func TestDashCRefusals(t *testing.T) {
+	t.Parallel()
 	key := "sk-ant-" + strings.Repeat("a", 24)
 	for _, tc := range []struct {
 		name string
@@ -159,6 +162,7 @@ func stubClaude(t *testing.T) []string {
 }
 
 func TestAnAgentRefusesWhatOnlyASessionReads(t *testing.T) {
+	t.Parallel()
 	env := append(settingsEnv(t, ""), stubClaude(t)...)
 	_, stderr, err := omni(t, env, "-c", "native.max_steps=1", "--dry-run", "claude")
 	if code := exitCode(t, err); code != exitUsage || !strings.Contains(stderr, "native sessions") {
@@ -167,6 +171,7 @@ func TestAnAgentRefusesWhatOnlyASessionReads(t *testing.T) {
 }
 
 func TestDashCBeatsAFlagOnALaunch(t *testing.T) {
+	t.Parallel()
 	env := append(settingsEnv(t, ""), stubClaude(t)...)
 	stdout, stderr, err := omni(t, env, "--mode", "record", "-c", "mode=off", "-c", "binary=/probe/claude", "--dry-run", "claude")
 	if err != nil {
@@ -193,6 +198,7 @@ func TestDashCReachesNativeSessions(t *testing.T) {
 }
 
 func TestDashCSetsABackendsRetryKeys(t *testing.T) {
+	t.Parallel()
 	env := settingsEnv(t, "[backends.b]\nbase_url = \"http://127.0.0.1:1\"\nmax_attempts = 5\n")
 	stdout, stderr, err := omni(t, env, "-c", "backends.b.max_attempts=2", "config", "show")
 	if err != nil {

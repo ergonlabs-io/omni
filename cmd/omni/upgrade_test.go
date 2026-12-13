@@ -59,6 +59,7 @@ func oldDaemon(t *testing.T, home string) (pid int) {
 }
 
 func TestANewerOmniRestartsAnIdleOlderDaemon(t *testing.T) {
+	t.Parallel()
 	// init is how install.sh ends, and sessions is any command that talks to it.
 	for _, command := range []string{"init", "sessions"} {
 		t.Run(command, func(t *testing.T) {
@@ -83,6 +84,7 @@ func TestANewerOmniRestartsAnIdleOlderDaemon(t *testing.T) {
 }
 
 func TestAnOlderOmniLeavesANewerDaemon(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	pid := oldDaemon(t, home)
 	_, stderr, err := omni(t, upgradeEnv(t, home, "0.9.0"), "session")
@@ -155,6 +157,7 @@ func TestAnOlderDaemonInTheMiddleOfATurnIsLeft(t *testing.T) {
 }
 
 func TestDaemonStopAndStatus(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	env := upgradeEnv(t, home, oldVersion)
 	say := func(args ...string) string {
@@ -196,6 +199,7 @@ func TestDaemonStopAndStatus(t *testing.T) {
 }
 
 func TestDaemonUninstallRemovesTheServiceAndSaysWhatIsLeft(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("no service manager")
 	}
@@ -253,6 +257,7 @@ func TestDaemonUninstallRemovesTheServiceAndSaysWhatIsLeft(t *testing.T) {
 }
 
 func TestReadOnlyConfigCommandsStartNoDaemon(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	env := []string{config.HomeEnvVar + "=" + home}
 	writeConf(t, home, "")
@@ -268,6 +273,7 @@ func TestReadOnlyConfigCommandsStartNoDaemon(t *testing.T) {
 }
 
 func TestAnUpgradeKeepsARunningWrappedSession(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	userHome := "HOME=" + t.TempDir()
 	r := startWrapped(t, home, t.TempDir(), []string{userHome, versionEnv + "=" + oldVersion}, "--record")
@@ -306,6 +312,7 @@ func TestAnUpgradeKeepsARunningWrappedSession(t *testing.T) {
 // On macOS uninstall names the Keychain item omni's Chrome for Testing kept cookies
 // under, and how to delete it, warning that other Chromium browsers share it.
 func TestUninstallNamesTheBrowsersKeychainItemOnMacOS(t *testing.T) {
+	t.Parallel()
 	mac := leftBehind("/h", "/bin/omni", "darwin")
 	for _, want := range []string{`"Chromium Safe Storage"`, "Other Chromium-based", "security delete-generic-password -s 'Chromium Safe Storage'"} {
 		if !strings.Contains(mac, want) {

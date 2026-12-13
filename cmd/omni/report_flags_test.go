@@ -115,6 +115,7 @@ func TestReportShowsFlagsOnlyWhenAsked(t *testing.T) {
 }
 
 func TestRewardHacksFlagParses(t *testing.T) {
+	t.Parallel()
 	a, err := parseReportArgs([]string{"--reward-hacks", "--json"})
 	if err != nil || !a.flags || !a.json {
 		t.Fatalf("%+v, %v", a, err)

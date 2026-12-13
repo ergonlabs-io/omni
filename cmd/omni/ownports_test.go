@@ -27,6 +27,7 @@ func heldPort(t *testing.T, home string, port int) bool {
 // The model proxy's port is noted, or the launch is refused wherever a daemon could
 // be running; only with no run directory to hold a daemon does it go ahead without.
 func TestHoldProxyPort(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	release, err := holdProxyPort(home, "127.0.0.1:4242")
 	if err != nil || !heldPort(t, home, 4242) {
@@ -85,6 +86,7 @@ func TestHoldProxyPort(t *testing.T) {
 
 // The idle hooks are omni's own port while they listen.
 func TestIdleHooksAreOmnisOwnPort(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	d := planIdle(home, &api.Host{}, profile.Lookup("claude"), nil, []string{"CLAUDE_CONFIG_DIR=" + t.TempDir()}, nudgeFromSession)
 	if d.hooks == nil {

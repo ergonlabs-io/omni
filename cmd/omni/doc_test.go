@@ -12,6 +12,7 @@ import (
 )
 
 func TestDocHelpFollowsTheCLIShape(t *testing.T) {
+	t.Parallel()
 	for _, section := range []string{"USAGE\n", "EXAMPLES\n", "EDITS\n", "FLAGS\n", "EXIT STATUS\n"} {
 		if !strings.Contains(docHelp, section) {
 			t.Errorf("omni doc --help has no %s", section)
@@ -34,6 +35,7 @@ func TestDocHelpFollowsTheCLIShape(t *testing.T) {
 }
 
 func TestDocArgs(t *testing.T) {
+	t.Parallel()
 	a, err := parseDocArgs([]string{"edit", "r.docx", "--hash", "sha256:ab", "--edit", `{"op":"replace","at":"p1","find":"a","with":"b"}`, "--edit={\"op\":\"insert\",\"after\":\"p1\",\"text\":\"x\"}", "--out", "o.docx", "--json"})
 	if err != nil {
 		t.Fatal(err)
@@ -95,6 +97,7 @@ func TestDocArgs(t *testing.T) {
 }
 
 func TestDocDiffTurnArgs(t *testing.T) {
+	t.Parallel()
 	for _, turn := range []string{"current", "turn_synthetic"} {
 		a, err := parseDocArgs([]string{"diff", "--turn", turn, "--json"})
 		if err != nil || a.Req.Turn != turn || !a.Req.JSON || len(a.Req.Files) != 0 {
@@ -112,6 +115,7 @@ func TestDocDiffTurnArgs(t *testing.T) {
 // checks an edit against, its help, and the reference. The table is the contract,
 // and the other two name everything in it.
 func TestEveryEditAndKeyIsInTheHelpAndTheReference(t *testing.T) {
+	t.Parallel()
 	_, edits, ok := strings.Cut(docHelp, "\nEDITS\n")
 	if !ok {
 		t.Fatal("omni doc --help has no EDITS")
@@ -156,6 +160,7 @@ func TestEveryEditAndKeyIsInTheHelpAndTheReference(t *testing.T) {
 // A call that fails before a session sees it says why in --json's envelope too,
 // and exits as it does without --json.
 func TestDocFailsInJSONBeforeASession(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		args []string
 		exit int

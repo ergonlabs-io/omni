@@ -82,6 +82,7 @@ func TestInboxShowsAMessageNothingHasRead(t *testing.T) {
 }
 
 func TestInboxUsage(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	env := []string{config.HomeEnvVar + "=" + home}
 	startServe(t, home)
@@ -102,6 +103,7 @@ func TestInboxUsage(t *testing.T) {
 }
 
 func TestAMessageSaysWhoSentItAndHowTheyStand(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	listMessages(&out, []api.PendingMessage{
 		{SessionID: "ses_1", From: "ses_2", Type: "ask", Authority: inbox.AuthorityParent, Urgent: true, Text: `a "quote"`},

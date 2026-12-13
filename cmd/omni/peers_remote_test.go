@@ -10,6 +10,7 @@ import (
 )
 
 func TestParseRemoteWords(t *testing.T) {
+	t.Parallel()
 	got, err := parseRemoteWords([]string{"chat", "session.observe", "chat"})
 	if err != nil || !slices.Equal(got, []string{"session.observe", "session.prompt"}) {
 		t.Fatalf("got %v, %v", got, err)
@@ -30,6 +31,7 @@ func TestParseRemoteWords(t *testing.T) {
 }
 
 func TestPeersAllowAndDeny(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	env := []string{config.HomeEnvVar + "=" + home}
 	pin(t, openPeers(t, home), "laptop", "laptop-dev", newKey(t), "", nil)
@@ -84,6 +86,7 @@ func TestPeersAllowAndDeny(t *testing.T) {
 }
 
 func TestRewriteAddress(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ in, want string }{
 		{"laptop/proj/fix", "Priya-Mac/proj/fix"},
 		{"laptop/fix", "Priya-Mac/fix"},
@@ -110,6 +113,7 @@ func TestRewriteAddress(t *testing.T) {
 }
 
 func TestPeersMine(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	env := []string{config.HomeEnvVar + "=" + home}
 	pin(t, openPeers(t, home), "laptop", "laptop-dev", newKey(t), "", nil)

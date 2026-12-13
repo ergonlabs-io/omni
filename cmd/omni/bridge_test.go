@@ -293,6 +293,7 @@ func allowEveryone(t *testing.T, home string) {
 // bridge added, the relay the agent would start reaches a real daemon, and two
 // launches talk through it. Nothing of the user's is touched.
 func TestTwoAgentsTalkThroughTheBridge(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	dirA, userHome := agentHome(t, home)
 	dirB := t.TempDir()
@@ -391,6 +392,7 @@ func TestTwoAgentsTalkThroughTheBridge(t *testing.T) {
 }
 
 func TestCodexGetsTheBridgeFromTheCommandLine(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	dir, userHome := agentHome(t, home)
 	cwd := t.TempDir()
@@ -440,6 +442,7 @@ func TestCodexGetsTheBridgeFromTheCommandLine(t *testing.T) {
 // A wrapped session has the bridge, and the gate, unless a person turns it off: with
 // --no-bridge for one session, or for the project.
 func TestTheBridgeIsOnUnlessAPersonTurnsItOff(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	dir, userHome := agentHome(t, home)
 	r := launchFake(t, os.Args[0], home, t.TempDir(), dir, userHome, []string{leashEnv(t), openGateEnv + "=1"}, "claude", "hi")
@@ -472,6 +475,7 @@ func TestTheBridgeIsOnUnlessAPersonTurnsItOff(t *testing.T) {
 
 // A repository has its own server called omni, and has guessed at everything it can.
 func TestARepositoryCantBeTheBridgeOrReachIt(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	dir, userHome := agentHome(t, home)
 	cwd := t.TempDir()
@@ -547,6 +551,7 @@ func buildOmni(t *testing.T) string {
 // environment or a config file that could take the gate away would be the way round
 // it.
 func TestNothingButAPersonTurnsTheBridgeOff(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(openGateEnv) != "" {
 		t.Fatal("this test proves nothing with the gate open")
 	}

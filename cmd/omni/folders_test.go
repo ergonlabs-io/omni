@@ -27,6 +27,7 @@ while [ ! -e "$ARGS_FILE.stop" ]; do sleep 0.02; done
 // A session in a project of several folders starts the agent with all of them, and
 // says at the start which read-only one the agent can't keep read-only.
 func TestWrappedSessionsStartWithTheProjectsFolders(t *testing.T) {
+	t.Parallel()
 	for _, agent := range []string{"claude", "codex"} {
 		t.Run(agent, func(t *testing.T) {
 			home := socketHome(t)

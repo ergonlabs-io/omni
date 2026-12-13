@@ -13,6 +13,7 @@ import (
 // With native.recorded_skills off, which is the default, omni skill refuses in a
 // sentence that says how to turn it on.
 func TestSkillRefusesWhenOff(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	if code := skill(&out, false); code != exitConfig || !strings.Contains(out.String(), "recorded_skills = true under [native] in omni.conf") {
 		t.Fatalf("%d %q", code, out.String())
@@ -48,6 +49,7 @@ func (f *fakeRecordDaemon) call(_ context.Context, method string, params, out an
 // The goal comes first, then the keys, each a control, and Enter stops and says what
 // the recording holds, the write step first among it.
 func TestSkillRecordConversation(t *testing.T) {
+	t.Parallel()
 	d := &fakeRecordDaemon{}
 	in := strings.NewReader("Read my portfolio total\nn the total is at the top\no portfolio_total\nm\np\np\nx\n\n")
 	var out bytes.Buffer
@@ -88,6 +90,7 @@ func TestSkillRecordConversation(t *testing.T) {
 }
 
 func TestSkillRecordArgs(t *testing.T) {
+	t.Parallel()
 	for _, bad := range [][]string{{"x"}, {"x", "u", "extra"}, {"x", "u", "--from", "carrier-pigeon"}, {"x", "u", "--nope"}, {"x", "u", "--site"}} {
 		if _, err := parseRecordArgs(bad); err == nil {
 			t.Errorf("%v parsed", bad)
@@ -123,6 +126,7 @@ func (f *fakeGenerateDaemon) call(_ context.Context, method string, params, out 
 // Each proposal is asked as a yes or no, page text quoted and marked as the page's,
 // and only what the person said yes to goes to the daemon.
 func TestSkillGenerateConversation(t *testing.T) {
+	t.Parallel()
 	d := &fakeGenerateDaemon{prep: api.SkillGeneratePrep{RecordingID: "rec_0123456789abcdef", Skill: "read-portfolio", Start: "/promo/holdings", Model: "claude-fixture",
 		Identity:    &api.SkillGenIdentity{ShownAs: "Brokerage ••{n}", Source: "path"},
 		Proposed:    []api.SkillGenStep{{Seq: 5, Reason: "undone_by_back", Field: "Activity"}, {Seq: 6, Reason: "back", Field: "/accounts/{account}/holdings"}},
@@ -174,6 +178,7 @@ func TestSkillGenerateConversation(t *testing.T) {
 }
 
 func TestSkillGenerateArgs(t *testing.T) {
+	t.Parallel()
 	for _, bad := range [][]string{{}, {"a", "b"}, {"a", "--nope"}, {"a", "--project"}} {
 		if _, err := parseGenerateArgs(bad); err == nil {
 			t.Errorf("%v parsed", bad)

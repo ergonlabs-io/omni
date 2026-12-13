@@ -233,6 +233,7 @@ mv %[1]q/code.tmp %[1]q/code
 }
 
 func TestLimitRunKeepsTheRunDirectory(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	var plan daemon.WrappedPlan
 	got := limitRun(profileNamed(t, "claude"), home, &plan, nil, []string{"--model", "x"})
@@ -303,6 +304,7 @@ func TestLimitRunHoldsTheSettingsToRead(t *testing.T) {
 // A link in the home's path: the agent resolves what it opens, and a rule on the
 // spelling alone wouldn't match.
 func TestLimitRunNamesBothSpellings(t *testing.T) {
+	t.Parallel()
 	real := t.TempDir()
 	if err := os.Mkdir(filepath.Join(real, "run"), 0o700); err != nil {
 		t.Fatal(err)

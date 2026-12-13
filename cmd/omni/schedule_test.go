@@ -11,6 +11,7 @@ import (
 )
 
 func TestScheduleUsage(t *testing.T) {
+	t.Parallel()
 	env := []string{config.HomeEnvVar + "=" + t.TempDir()}
 	for _, args := range [][]string{
 		{"schedule"},
@@ -92,6 +93,7 @@ func TestOmniSchedule(t *testing.T) {
 }
 
 func TestARowShowsACheckAndWhoWroteIt(t *testing.T) {
+	t.Parallel()
 	row := scheduleRow(schedule.Schedule{ID: "sch_a", Check: "make\x1b[2J test", Wake: schedule.WakeFailure, Prompt: "p", Author: schedule.Author{Kind: schedule.AuthorAgent, Session: "ses_a"}})
 	author, check := strings.Index(row, "written by session ses_a"), strings.Index(row, "check ")
 	if author < 0 || check < author || !strings.Contains(row, "waking on failure") || strings.ContainsRune(row, '\x1b') {
@@ -100,6 +102,7 @@ func TestARowShowsACheckAndWhoWroteIt(t *testing.T) {
 }
 
 func TestARowSaysAnAgentWroteIt(t *testing.T) {
+	t.Parallel()
 	row := scheduleRow(schedule.Schedule{ID: "sch_a", State: schedule.Held, Prompt: "p\x1b[2Jq", Reason: "held", Author: schedule.Author{Kind: schedule.AuthorAgent, Session: "ses_a"}})
 	if !strings.Contains(row, "written by session ses_a") || strings.ContainsRune(row, '\x1b') {
 		t.Fatalf("%q", row)

@@ -60,6 +60,7 @@ func TestEscalationsCLIListsAndDismisses(t *testing.T) {
 	}
 }
 func TestEscalationCLIQuotesSenderText(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	listEscalations(&out, []api.Escalation{{ID: "item", From: "session", Text: "choose\nforged heading\x1b[2J", Urgent: true}})
 	if strings.ContainsRune(out.String(), 0x1b) || !strings.Contains(out.String(), `they say: "choose\nforged heading`) {
@@ -68,6 +69,7 @@ func TestEscalationCLIQuotesSenderText(t *testing.T) {
 }
 
 func TestEscalationCLIMarksTaintedSender(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	listEscalations(&out, []api.Escalation{{ID: "clean", From: "a", Text: "x"}, {ID: "dirty", From: "b", Text: "y", Tainted: true}})
 	lines := strings.Split(out.String(), "\n")

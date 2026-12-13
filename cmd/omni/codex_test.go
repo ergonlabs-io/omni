@@ -243,6 +243,7 @@ backend = "openai"
 }
 
 func TestEmptyRecordingHints(t *testing.T) {
+	t.Parallel()
 	codex := profile.Lookup("codex")
 
 	t.Run("chatgpt login names the cause and the way out", func(t *testing.T) {

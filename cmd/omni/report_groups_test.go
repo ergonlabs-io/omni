@@ -19,6 +19,7 @@ import (
 )
 
 func TestReportPeerAndTreeRollups(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	store := sessionlog.NewStore(root)
 	ctx := context.Background()
@@ -134,6 +135,7 @@ func TestReportPeerAndTreeRollups(t *testing.T) {
 }
 
 func TestReportGroupsRetainUnknownCostsAndNonSessionSources(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	store := sessionlog.NewStore(root)
 	for _, meta := range []event.SessionMeta{
@@ -179,6 +181,7 @@ func TestReportGroupsRetainUnknownCostsAndNonSessionSources(t *testing.T) {
 }
 
 func TestReportTreeHandlesMissingAncestorsAndCycles(t *testing.T) {
+	t.Parallel()
 	g := reportGrouping{meta: map[event.SessionID]event.SessionMeta{
 		"a": {Parent: &event.ParentRef{Session: "b"}},
 		"b": {ForkOf: "a"},

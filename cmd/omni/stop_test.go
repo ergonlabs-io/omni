@@ -11,6 +11,7 @@ import (
 )
 
 func TestTheActivityLogIsPlainWords(t *testing.T) {
+	t.Parallel()
 	step := func(seq uint64, session event.SessionID, at int64, text string) event.Entry {
 		return event.Entry{Seq: seq, SessionID: session, EmittedAtMs: at, Item: event.Item{ID: "i", Body: event.Activity{
 			ToolCallID: "c", Tool: "browser_click", Outcome: event.StepRejected, Text: text,
@@ -41,6 +42,7 @@ func TestTheActivityLogIsPlainWords(t *testing.T) {
 }
 
 func TestAStopSaysWhatItReached(t *testing.T) {
+	t.Parallel()
 	got := stopReport(api.StopResult{Interrupted: []event.SessionID{"ses_a", "ses_b", "ses_c"}, Browser: api.StopBrowserStopped})
 	if !strings.Contains(got, "stopped ses_a, and 2 sessions it started") || !strings.Contains(got, "browser stopped loading") {
 		t.Fatal(got)

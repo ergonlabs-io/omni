@@ -61,6 +61,7 @@ func memoryFlagsFor(t *testing.T, args ...string) memoryFlags {
 }
 
 func TestMemoryListShowsPendingWithItsTaintAndSession(t *testing.T) {
+	t.Parallel()
 	d := &memoryDaemon{answers: map[string]any{"memory.list": api.ListMemoryResult{
 		Notes:    []api.MemoryNote{pendingNote},
 		Problems: []string{"\"broken.md\": no frontmatter"},
@@ -97,6 +98,7 @@ func TestMemoryListShowsPendingWithItsTaintAndSession(t *testing.T) {
 }
 
 func TestMemoryShowCleansWhatASessionWrote(t *testing.T) {
+	t.Parallel()
 	d := &memoryDaemon{answers: map[string]any{"memory.get": api.MemoryResult{Note: pendingNote}}}
 	m, out, _ := newMemoryCmd(d, &keyTermFake{}, memoryFlagsFor(t, "show", "held"), nil)
 	if code := m.run(context.Background()); code != exitOK {
@@ -113,6 +115,7 @@ func TestMemoryShowCleansWhatASessionWrote(t *testing.T) {
 }
 
 func TestAcceptAsksForATokenAndSendsIt(t *testing.T) {
+	t.Parallel()
 	d := &memoryDaemon{answers: map[string]any{
 		"approval.authenticate": api.AuthenticateResult{Token: "tok.en"},
 		"memory.decide":         api.MemoryResult{Note: api.MemoryNote{ID: "held", State: "active"}},
@@ -142,6 +145,7 @@ func TestAcceptAsksForATokenAndSendsIt(t *testing.T) {
 
 // Where there is no token to be had, nothing is sent and the person is told why.
 func TestAcceptWithNoTokenSendsNothing(t *testing.T) {
+	t.Parallel()
 	refusal := &api.Error{Message: "this client was started by a session", Data: api.ErrorData{Code: api.CodeNotPermitted}}
 	d := &memoryDaemon{refuseToken: refusal}
 	m, _, _ := newMemoryCmd(d, &keyTermFake{}, memoryFlagsFor(t, "accept", "held"), nil)
@@ -159,6 +163,7 @@ func (m memoryCommand) personOnly(ctx context.Context) error {
 }
 
 func TestNoTokenSaysWhy(t *testing.T) {
+	t.Parallel()
 	refusal := &api.Error{Message: "this client was started by a session", Data: api.ErrorData{Code: api.CodeNotPermitted}}
 	m, _, _ := newMemoryCmd(&memoryDaemon{refuseToken: refusal}, &keyTermFake{}, memoryFlagsFor(t, "list"), nil)
 	err := m.personOnly(context.Background())
@@ -169,6 +174,7 @@ func TestNoTokenSaysWhy(t *testing.T) {
 }
 
 func TestPurgeConfirmsByTheNotesId(t *testing.T) {
+	t.Parallel()
 	answers := map[string]any{
 		"approval.authenticate": api.AuthenticateResult{Token: "t.k"},
 		"memory.decide":         api.MemoryResult{Note: api.MemoryNote{ID: "held"}},
@@ -207,6 +213,7 @@ func TestPurgeConfirmsByTheNotesId(t *testing.T) {
 }
 
 func TestEditSendsWhatTheEditorLeftWithTheVersionRead(t *testing.T) {
+	t.Parallel()
 	d := &memoryDaemon{answers: map[string]any{
 		"memory.get":            api.MemoryResult{Note: pendingNote},
 		"approval.authenticate": api.AuthenticateResult{Token: "t.k"},
@@ -252,6 +259,7 @@ func TestEditSendsWhatTheEditorLeftWithTheVersionRead(t *testing.T) {
 }
 
 func TestEditNewWritesANote(t *testing.T) {
+	t.Parallel()
 	d := &memoryDaemon{answers: map[string]any{
 		"approval.authenticate": api.AuthenticateResult{Token: "t.k"},
 		"memory.update":         api.MemoryResult{Note: api.MemoryNote{ID: "fresh", State: "active"}},
@@ -269,6 +277,7 @@ func TestEditNewWritesANote(t *testing.T) {
 }
 
 func TestForgetSendsWhy(t *testing.T) {
+	t.Parallel()
 	d := &memoryDaemon{answers: map[string]any{
 		"approval.authenticate": api.AuthenticateResult{Token: "t.k"},
 		"memory.forget":         api.MemoryResult{Note: api.MemoryNote{ID: "kept", State: "archived"}},
@@ -284,6 +293,7 @@ func TestForgetSendsWhy(t *testing.T) {
 }
 
 func TestMemoryProjectByName(t *testing.T) {
+	t.Parallel()
 	d := &memoryDaemon{answers: map[string]any{
 		"project.list": api.ListProjectsResult{Projects: nil},
 	}}
@@ -294,6 +304,7 @@ func TestMemoryProjectByName(t *testing.T) {
 }
 
 func TestParseMemoryFlags(t *testing.T) {
+	t.Parallel()
 	f, err := parseMemoryFlags([]string{"purge", "x", "--project", "shop", "--yes"})
 	if err != nil || f.project != "shop" || !f.yes || strings.Join(f.words, " ") != "purge x" {
 		t.Fatalf("%+v %v", f, err)

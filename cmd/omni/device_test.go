@@ -8,6 +8,7 @@ import (
 )
 
 func TestDeviceIsNamedOnce(t *testing.T) {
+	t.Parallel()
 	env := []string{config.HomeEnvVar + "=" + t.TempDir()}
 	out, stderr, err := omni(t, env, "device")
 	if err != nil || strings.TrimSpace(out) == "" {

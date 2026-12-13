@@ -159,6 +159,7 @@ func (r *running) wait() int {
 }
 
 func TestSessionsLists(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	env := []string{config.HomeEnvVar + "=" + home}
 	stdout, stderr, err := omni(t, env, "session")
@@ -209,6 +210,7 @@ func TestSessionsLists(t *testing.T) {
 }
 
 func TestSessionsNeedsAHome(t *testing.T) {
+	t.Parallel()
 	home := filepath.Join(serveHome(t), "missing")
 	_, stderr, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "session")
 	if code := exitCode(t, err); code != exitConfig || !strings.Contains(stderr, "omni init") {
@@ -220,6 +222,7 @@ func TestSessionsNeedsAHome(t *testing.T) {
 }
 
 func TestTwoAttachedTerminalsSeeTheSameEntries(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	startServe(t, home)
 	c := dialDaemon(t, home)
@@ -257,6 +260,7 @@ func TestTwoAttachedTerminalsSeeTheSameEntries(t *testing.T) {
 }
 
 func TestAttachStartsWhereItIsTold(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	startServe(t, home)
 	c := dialDaemon(t, home)
@@ -296,6 +300,7 @@ func TestAttachStartsWhereItIsTold(t *testing.T) {
 }
 
 func TestAttachLeavesWhenTheSessionEnds(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	startServe(t, home)
 	c := dialDaemon(t, home)
@@ -326,6 +331,7 @@ func TestAttachLeavesWhenTheSessionEnds(t *testing.T) {
 }
 
 func TestAttachSurvivesADaemonRestart(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	serve := startServe(t, home)
 	c := dialDaemon(t, home)
@@ -348,6 +354,7 @@ func TestAttachSurvivesADaemonRestart(t *testing.T) {
 }
 
 func TestSessionNames(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	startServe(t, home)
 	c := dialDaemon(t, home)
@@ -376,6 +383,7 @@ func TestSessionNames(t *testing.T) {
 }
 
 func TestRenameAndDelete(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	startServe(t, home)
 	c := dialDaemon(t, home)
@@ -411,6 +419,7 @@ func TestRenameAndDelete(t *testing.T) {
 }
 
 func TestChatSendsLinesAndShowsTheSession(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	startServe(t, home)
 	c := dialDaemon(t, home)
@@ -444,6 +453,7 @@ func TestChatSendsLinesAndShowsTheSession(t *testing.T) {
 }
 
 func TestChatPipedLeavesAfterItsLinesAreIn(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	startServe(t, home)
 	createSession(t, dialDaemon(t, home), "piped")
@@ -465,6 +475,7 @@ func TestChatPipedLeavesAfterItsLinesAreIn(t *testing.T) {
 }
 
 func TestChatWithNoInputLeavesAfterTheHistory(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	startServe(t, home)
 	c := dialDaemon(t, home)
@@ -477,6 +488,7 @@ func TestChatWithNoInputLeavesAfterTheHistory(t *testing.T) {
 }
 
 func TestChatOnAnEndedSessionFails(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	startServe(t, home)
 	c := dialDaemon(t, home)
@@ -494,6 +506,7 @@ func TestChatOnAnEndedSessionFails(t *testing.T) {
 }
 
 func TestAttachExplainsASessionAnotherProcessHolds(t *testing.T) {
+	t.Parallel()
 	// Only a daemon's refusal is at issue, so a fake one can make it.
 	home := serveHome(t)
 	fakeDaemon(t, home, func(c *fakeCall) bool {
@@ -512,6 +525,7 @@ func TestAttachExplainsASessionAnotherProcessHolds(t *testing.T) {
 }
 
 func TestProtocolMismatchIsSaidPlainly(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	fakeDaemon(t, home, nil, "this daemon speaks protocol 7, and the client speaks 0; update whichever is older")
 	_, stderr, err := omni(t, []string{config.HomeEnvVar + "=" + home}, "session")
@@ -521,6 +535,7 @@ func TestProtocolMismatchIsSaidPlainly(t *testing.T) {
 }
 
 func TestAttachPicksUpAfterAGap(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	var mu sync.Mutex
 	var froms []uint64
@@ -557,6 +572,7 @@ func TestAttachPicksUpAfterAGap(t *testing.T) {
 }
 
 func TestAttachShowsWhatItDoesNotKnow(t *testing.T) {
+	t.Parallel()
 	unknown := `{"id":"itm_1","kind":"acme:thing","shiny":true}`
 	daemonWith := func(t *testing.T, item string) string {
 		home := serveHome(t)
@@ -598,6 +614,7 @@ func TestAttachShowsWhatItDoesNotKnow(t *testing.T) {
 }
 
 func TestChatRetriesASubmitWithTheSameKey(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	var mu sync.Mutex
 	var keys []string
@@ -642,6 +659,7 @@ func TestChatRetriesASubmitWithTheSameKey(t *testing.T) {
 }
 
 func TestReservedWords(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"sessions", "attach", "chat", "approve", "ask", "inbox"} {
 		inv, err := ParseArgs([]string{name, "x", "--json"})
 		if err != nil || inv.Subcommand != name || len(inv.SubcommandArgs) != 2 {
@@ -651,6 +669,7 @@ func TestReservedWords(t *testing.T) {
 }
 
 func TestFollowUsage(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	env := []string{config.HomeEnvVar + "=" + home}
 	for _, args := range [][]string{
@@ -769,6 +788,7 @@ func fakeDaemon(t *testing.T, home string, handle func(*fakeCall) bool, refuseHe
 // omni session shows who follows a session through sharing: here a named client,
 // enrolled and given the project, following it over the sharing socket.
 func TestSessionsShowWhoIsWatching(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	env := []string{config.HomeEnvVar + "=" + home}
 	if _, _, err := omni(t, env, "session"); err != nil {

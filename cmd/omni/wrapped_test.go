@@ -220,6 +220,7 @@ func nextEntry(t *testing.T, c *api.Client, kind event.Kind) event.Entry {
 }
 
 func TestWrappedSessionUnderTheDaemon(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	work := t.TempDir()
 	r := startWrapped(t, home, work, nil, "--record")
@@ -279,6 +280,7 @@ func TestWrappedSessionUnderTheDaemon(t *testing.T) {
 // A client is given a command and then watches for what it starts. This runs that
 // line as a person's shell would, and looks for the session the way a client does.
 func TestAgentCommandLeadsToItsSession(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	dir, _ := wrappedHome(t, home)
 	settings := daemon.NewSettings(home, nil)
@@ -340,6 +342,7 @@ func TestAgentCommandLeadsToItsSession(t *testing.T) {
 }
 
 func TestWrappedSessionWithRecordingOff(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	r := startWrapped(t, home, t.TempDir(), nil)
 	s := onlySession(t, home)
@@ -381,6 +384,7 @@ func TestWrappedSessionWithRecordingOff(t *testing.T) {
 
 // Something the daemon put in the session is the user's, so it stays.
 func TestWrappedSessionKeepsWhatItWasGiven(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	folder := t.TempDir()
 	r := startWrapped(t, home, t.TempDir(), nil)
@@ -400,12 +404,14 @@ func TestWrappedSessionKeepsWhatItWasGiven(t *testing.T) {
 
 // A configured binary is enough: the agent's usual name needn't be on PATH too.
 func TestWrappedSessionWithItsBinaryOnlyInTheConfig(t *testing.T) {
+	t.Parallel()
 	r := startWrapped(t, socketHome(t), t.TempDir(), []string{"PATH=/usr/bin:/bin"})
 	onlySession(t, r.home)
 	r.finish()
 }
 
 func TestWrappedSessionWithNoDaemonWarnsOnce(t *testing.T) {
+	t.Parallel()
 	// Too deep for a socket, so no daemon can run here and no writer can listen.
 	home := filepath.Join(serveHome(t), strings.Repeat("deep", 30))
 	r := startWrapped(t, home, t.TempDir(), nil)
@@ -426,6 +432,7 @@ func TestWrappedSessionWithNoDaemonWarnsOnce(t *testing.T) {
 // The home directory is too broad to be a project. The agent runs anyway, and the
 // session is listed, with the reason it has none at the terminal and in its log.
 func TestWrappedSessionInTheHomeDirectory(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	user := t.TempDir()
 	user, err := filepath.EvalSymlinks(user)

@@ -111,6 +111,7 @@ func TestHelpNamesACommandAndRunsNothing(t *testing.T) {
 
 // One scheme: a command line omni won't take exits 64, whatever the command.
 func TestABadCommandLineExitsUsage(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	env := []string{config.HomeEnvVar + "=" + home, "HOME=" + t.TempDir()}
 	for _, args := range [][]string{
@@ -131,6 +132,7 @@ func TestABadCommandLineExitsUsage(t *testing.T) {
 }
 
 func TestConfigShowTakesItsFlagsEitherWay(t *testing.T) {
+	t.Parallel()
 	env := []string{config.HomeEnvVar + "=" + serveHome(t), "HOME=" + t.TempDir()}
 	for _, args := range [][]string{
 		{"config", "show", "--agent=claude", "--json", "-c", "mode=off"},
@@ -150,6 +152,7 @@ func TestConfigShowTakesItsFlagsEitherWay(t *testing.T) {
 }
 
 func TestOldNounsStillRunAndSaySo(t *testing.T) {
+	t.Parallel()
 	env := []string{config.HomeEnvVar + "=" + serveHome(t)}
 	for old, now := range deprecatedCommands {
 		_, stderr, err := omni(t, env, old, "--help")
@@ -165,6 +168,7 @@ func TestOldNounsStillRunAndSaySo(t *testing.T) {
 // A machine with no omni home is set up by its first agent, daemon and all, and
 // stdout stays the agent's.
 func TestAFirstLaunchSetsUpTheHomeAndStartsTheDaemon(t *testing.T) {
+	t.Parallel()
 	home := filepath.Join(serveHome(t), "o")
 	agent := filepath.Join(t.TempDir(), "claude")
 	if err := os.WriteFile(agent, []byte("#!/bin/sh\necho from-the-agent\n"), 0o755); err != nil {

@@ -6,6 +6,7 @@ import (
 )
 
 func TestACPSubcommand(t *testing.T) {
+	t.Parallel()
 	inv, err := ParseArgs([]string{"acp", "--help"})
 	if err != nil || inv.Subcommand != "acp" || inv.Agent != "" {
 		t.Fatalf("%+v: %v", inv, err)

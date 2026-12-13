@@ -30,6 +30,7 @@ func projectCmd(term *keyTermFake, d keyCaller, f projectFlags) (projectConfig, 
 }
 
 func TestProjectConfigAsksBeforeLoosening(t *testing.T) {
+	t.Parallel()
 	set := api.ProjectConfigSetParams{ProjectConfigRef: api.ProjectConfigRef{Path: "/work"}, Key: "bridge", Value: "true"}
 
 	// No terminal and no --yes: nothing changes.
@@ -68,6 +69,7 @@ func TestProjectConfigAsksBeforeLoosening(t *testing.T) {
 }
 
 func TestParseProjectFlags(t *testing.T) {
+	t.Parallel()
 	f, err := parseProjectFlags([]string{"config", "set", "--project", "shop", "native.model", "m", "--yes"})
 	if err != nil || f.project != "shop" || !f.yes || strings.Join(f.words, " ") != "config set native.model m" {
 		t.Fatalf("%+v %v", f, err)

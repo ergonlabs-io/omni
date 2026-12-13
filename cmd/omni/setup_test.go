@@ -53,6 +53,7 @@ model = "local-model"
 `
 
 func TestAgentsCommand(t *testing.T) {
+	t.Parallel()
 	env := setupHome(t, "")
 	stdout, stderr, err := omni(t, env, "agents")
 	if err != nil {
@@ -98,6 +99,7 @@ func TestAgentsCommand(t *testing.T) {
 }
 
 func TestModelsCommand(t *testing.T) {
+	t.Parallel()
 	env := setupHome(t, setupBackend)
 	stdout, _, err := omni(t, env, "models")
 	if err != nil || !strings.Contains(stdout, "local-model") {
@@ -130,6 +132,7 @@ func TestModelsCommand(t *testing.T) {
 }
 
 func TestStatusCommand(t *testing.T) {
+	t.Parallel()
 	env := setupHome(t, "")
 	stdout, stderr, err := omni(t, env, "status")
 	if err != nil {
@@ -159,6 +162,7 @@ func TestStatusCommand(t *testing.T) {
 }
 
 func TestSetupCommandsRefuseWhatTheyDontKnow(t *testing.T) {
+	t.Parallel()
 	env := setupHome(t, "")
 	for _, args := range [][]string{
 		{"status", "extra"}, {"status", "--nope"},
@@ -180,6 +184,7 @@ func TestSetupCommandsRefuseWhatTheyDontKnow(t *testing.T) {
 
 // A launch and agent.status have to agree on which program an agent is.
 func TestALaunchUsesTheConfiguredBinary(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	bin := filepath.Join(fakeAgentDir(t), "claude")
 	conf := fmt.Sprintf("[agents.claude]\nbinary = %q\n", bin)
@@ -194,6 +199,7 @@ func TestALaunchUsesTheConfiguredBinary(t *testing.T) {
 }
 
 func TestALaunchWithNoBinarySaysSo(t *testing.T) {
+	t.Parallel()
 	env := []string{config.HomeEnvVar + "=" + serveHome(t), "PATH=" + t.TempDir()}
 	_, stderr, err := omni(t, env, "--dry-run", "claude")
 	if code := exitCode(t, err); code != exitUnavailable || !strings.Contains(stderr, "set `binary`") {
@@ -202,6 +208,7 @@ func TestALaunchWithNoBinarySaysSo(t *testing.T) {
 }
 
 func TestStatusCountsSessions(t *testing.T) {
+	t.Parallel()
 	env := setupHome(t, "")
 	if _, _, err := omni(t, env, "session"); err != nil { // this starts the daemon
 		t.Fatal(err)
@@ -231,6 +238,7 @@ func runWithInput(t *testing.T, env []string, input string, args ...string) (str
 }
 
 func TestGatewayCommand(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+gatewayTestKey {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -297,6 +305,7 @@ func TestGatewayCommand(t *testing.T) {
 }
 
 func TestGatewayTestUnderTheHoldSaysSoAndFails(t *testing.T) {
+	t.Parallel()
 	env := setupHome(t, "")
 	if _, stderr, err := runWithInput(t, env, gatewayTestKey, "gateway", "add", "acme", "--url", "https://gw.example.com"); err != nil {
 		t.Fatalf("%v %q", err, stderr)
@@ -308,6 +317,7 @@ func TestGatewayTestUnderTheHoldSaysSoAndFails(t *testing.T) {
 }
 
 func TestGatewayKeyIsNeverAnArgument(t *testing.T) {
+	t.Parallel()
 	env := setupHome(t, "")
 	for _, arg := range []string{"--key=" + gatewayTestKey, "--key"} {
 		_, stderr, err := omni(t, env, "gateway", "add", "acme", "--url", "https://gw.example.com", arg)
@@ -319,6 +329,7 @@ func TestGatewayKeyIsNeverAnArgument(t *testing.T) {
 
 // A gateway's words stop at the daemon, so what it lists can't reach the terminal.
 func TestAGatewaysWordsDontReachTheTerminal(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/models" {
 			fmt.Fprint(w, `{"data":[{"id":"\u001b]0;pwned\u0007 any words"}]}`)
@@ -338,6 +349,7 @@ func TestAGatewaysWordsDontReachTheTerminal(t *testing.T) {
 }
 
 func TestGatewayChangeNeedsAGateway(t *testing.T) {
+	t.Parallel()
 	env := setupHome(t, "")
 	_, stderr, err := omni(t, env, "gateway", "change", "nobody", "--url", "http://127.0.0.1:1", "--no-key")
 	if err == nil || !strings.Contains(stderr, "no gateway called nobody") {

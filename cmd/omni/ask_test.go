@@ -30,6 +30,7 @@ var (
 )
 
 func TestAskWaitsForTheTurnThatReadTheQuestion(t *testing.T) {
+	t.Parallel()
 	const new, old = "the answer", "from before the question"
 	for name, tc := range map[string]struct {
 		log []event.Entry
@@ -87,6 +88,7 @@ func TestAskWaitsForTheTurnThatReadTheQuestion(t *testing.T) {
 }
 
 func TestAskSaysWhatItsWaitingOn(t *testing.T) {
+	t.Parallel()
 	var warn bytes.Buffer
 	w := &awaited{warn: &warn}
 	request := item(event.ApprovalRequest{ApprovalID: "apr-1"})
@@ -102,6 +104,7 @@ func TestAskSaysWhatItsWaitingOn(t *testing.T) {
 }
 
 func TestAnAnswerGoesOutWithNothingForATerminalToActOn(t *testing.T) {
+	t.Parallel()
 	got := said([]event.Part{{Type: event.PartText, Text: "one\n  two\x1b[2J\n"}, {Type: event.PartText, Text: "three"}})
 	if got != "one\n  two[2J\n\nthree" {
 		t.Fatalf("%q", got)
@@ -196,6 +199,7 @@ func pendingSeq(t *testing.T, home string, pending api.PendingApproval) uint64 {
 }
 
 func TestAskRefusesASessionThatCantRead(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	env := []string{config.HomeEnvVar + "=" + home}
 	run := startWrapped(t, home, t.TempDir(), nil, "--record")
@@ -208,6 +212,7 @@ func TestAskRefusesASessionThatCantRead(t *testing.T) {
 }
 
 func TestAskUsage(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	env := []string{config.HomeEnvVar + "=" + home}
 	startServe(t, home)
@@ -234,6 +239,7 @@ func TestAskUsage(t *testing.T) {
 }
 
 func TestAskNowFlag(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		args []string
 		now  bool

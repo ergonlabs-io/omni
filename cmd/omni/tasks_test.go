@@ -87,6 +87,7 @@ func TestTasksListsABackgroundCommandAndAttachTalksToIt(t *testing.T) {
 }
 
 func TestTasksUsage(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	env := []string{config.HomeEnvVar + "=" + home}
 	for args, want := range map[string]string{

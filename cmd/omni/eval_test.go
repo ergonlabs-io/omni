@@ -27,6 +27,7 @@ import (
 
 // The strings internal/eval reads a log by have to be the loop's, and eval sits below it.
 func TestEvalNoticeCodesAreTheLoops(t *testing.T) {
+	t.Parallel()
 	for ours, theirs := range map[string]string{
 		eval.NoticeTurnStarted: loop.NoticeTurnStarted, eval.NoticeTurnCompleted: loop.NoticeTurnCompleted,
 		eval.NoticeTurnInterrupted: loop.NoticeTurnInterrupted, eval.NoticeTurnFailed: loop.NoticeTurnFailed,

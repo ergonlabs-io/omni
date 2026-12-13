@@ -40,6 +40,7 @@ func recordedHome(t *testing.T) (home string) {
 }
 
 func TestSessionsRequestPrintsDeltaAndFileRecordingsByteForByte(t *testing.T) {
+	t.Parallel()
 	home := recordedHome(t)
 	env := []string{config.HomeEnvVar + "=" + home}
 	bodies := recordedBodies()
@@ -95,6 +96,7 @@ func TestSessionsRequestPrintsDeltaAndFileRecordingsByteForByte(t *testing.T) {
 }
 
 func TestSessionsRequestErrors(t *testing.T) {
+	t.Parallel()
 	home := recordedHome(t)
 	env := []string{config.HomeEnvVar + "=" + home}
 	dir := filepath.Join(home, "sessions", "2026-08-31T09-14-02-claude")
@@ -132,6 +134,7 @@ func TestSessionsRequestErrors(t *testing.T) {
 }
 
 func TestSessionsRequestRefusesANewerRecording(t *testing.T) {
+	t.Parallel()
 	home := recordedHome(t)
 	dir := filepath.Join(home, "sessions", "2026-08-31T09-14-02-claude")
 	if err := os.MkdirAll(dir, 0o700); err != nil {

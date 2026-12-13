@@ -9,6 +9,7 @@ import (
 )
 
 func TestSessionSearch(t *testing.T) {
+	t.Parallel()
 	home := serveHome(t)
 	env := []string{config.HomeEnvVar + "=" + home}
 	if stdout, stderr, err := omni(t, env, "session", "search", "invoice"); err != nil || stdout != "" || !strings.Contains(stderr, "nothing found") {

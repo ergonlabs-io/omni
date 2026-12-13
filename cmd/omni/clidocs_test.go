@@ -49,6 +49,7 @@ func TestCLIReferenceHasEveryHelpCommand(t *testing.T) {
 // The docs site is served under a base path, which Astro doesn't add to links written
 // in a page, so a link from the site's root 404s. Pages link relatively instead.
 func TestDocsSiteLinksAreRelative(t *testing.T) {
+	t.Parallel()
 	const root = "../../docs/site/src/content/docs"
 	link := regexp.MustCompile(`(\]\(|\]:\s*|href=["']|src=["'])/[^/]`)
 	pages := 0

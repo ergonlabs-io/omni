@@ -14,6 +14,7 @@ import (
 )
 
 func TestWhoamiBeforeAndAfterTheDeviceIsNamed(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	env := []string{config.HomeEnvVar + "=" + home}
 	out, stderr, err := omni(t, env, "whoami")
@@ -53,6 +54,7 @@ func TestWhoamiBeforeAndAfterTheDeviceIsNamed(t *testing.T) {
 }
 
 func TestRotateKeyAsksAndKeepsTheOldOne(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	env := []string{config.HomeEnvVar + "=" + home}
 	if _, stderr, err := omni(t, env, "device", "rotate-key", "--yes"); err == nil || !strings.Contains(stderr, "omni whoami makes one") {
@@ -108,6 +110,7 @@ func TestRotateKeyAsksAndKeepsTheOldOne(t *testing.T) {
 }
 
 func TestTwoFirstRunsAtOnceMakeOneKey(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	env := []string{config.HomeEnvVar + "=" + home}
 	outs := make([]string, 4)
@@ -130,6 +133,7 @@ func TestTwoFirstRunsAtOnceMakeOneKey(t *testing.T) {
 }
 
 func TestAWhoamiOfALooseKeySaysHowToFixIt(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	env := []string{config.HomeEnvVar + "=" + home}
 	if _, _, err := omni(t, env, "whoami"); err != nil {
@@ -154,6 +158,7 @@ func TestAWhoamiOfALooseKeySaysHowToFixIt(t *testing.T) {
 // A wrapped agent's tools are kept out of the key's directory as they are out of the
 // run directory.
 func TestWrappedAgentsAreKeptFromTheKey(t *testing.T) {
+	t.Parallel()
 	home := socketHome(t)
 	dir, userHome := agentHome(t, home)
 	keys := identity.KeyDir(home)
