@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { newestAppTag } from './appReleases'
+import { RELEASES_OWNER, RELEASES_REPO, newestAppTag as pick } from './appReleases'
 
-const rel = (tag_name: string, more: { draft?: boolean; prerelease?: boolean } = {}) => ({ tag_name, draft: false, prerelease: false, ...more })
+const FEED = 'latest-mac.yml'
+const newestAppTag = (listed: unknown) => pick(listed, FEED)
+
+const rel = (tag_name: string, more: { draft?: boolean; prerelease?: boolean; assets?: unknown } = {}) => ({
+  tag_name,
+  draft: false,
+  prerelease: false,
+  assets: [{ name: 'omni.dmg' }, { name: FEED }],
+  ...more,
+})
 
 describe('newestAppTag', () => {
   it('takes the app’s newest release and never the command line’s', () => {
@@ -34,5 +43,14 @@ describe('newestAppTag', () => {
     expect(newestAppTag({ message: 'API rate limit exceeded' })).toBeUndefined()
     expect(newestAppTag(null)).toBeUndefined()
     expect(newestAppTag([null, 3, 'desktop-v1.0.0'])).toBeUndefined()
+  })
+
+  it('passes over a release with no update feed, such as an unsigned one', () => {
+    expect(newestAppTag([rel('desktop-v1.1.0', { assets: [{ name: 'omni.dmg' }] }), rel('desktop-v1.0.0')])).toBe('desktop-v1.0.0')
+    expect(newestAppTag([rel('desktop-v1.1.0', { assets: undefined })])).toBeUndefined()
+  })
+
+  it('looks only at omni’s own releases', () => {
+    expect(`${RELEASES_OWNER}/${RELEASES_REPO}`).toBe('ergonlabs-io/omni')
   })
 })

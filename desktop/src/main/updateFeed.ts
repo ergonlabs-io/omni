@@ -33,10 +33,10 @@ export class AppReleasesProvider extends Provider<FeedInfo> {
     } catch {
       throw new Error(`the release list from ${list.href} isn't JSON`)
     }
-    const tag = newestAppTag(listed)
-    if (!tag) throw new Error(`no published app release in ${list.href}`)
     // The channel file is latest-mac.yml: the updater is not set to any channel of its own.
     const channelFile = `${this.getDefaultChannelName()}.yml`
+    const tag = newestAppTag(listed, channelFile)
+    if (!tag) throw new Error(`no published app release with ${channelFile} in ${list.href}`)
     const channelUrl = new URL(channelFile, this.download(tag))
     const info = parseUpdateInfo(await this.httpRequest(channelUrl), channelFile, channelUrl)
     return { ...info, tag }

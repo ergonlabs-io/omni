@@ -74,6 +74,9 @@ jobs:
           # The notes start from the previous command-line release. The app's
           # desktop-v* releases share this repository and are left out.
           previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null || true)
+          if [ -n "$previous" ] && ! [[ $previous =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            previous=
+          fi
           {
             echo "tag=$TAG"
             echo "bare=${TAG#v}"

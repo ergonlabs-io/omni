@@ -13,22 +13,29 @@ export interface ListedRelease {
   tag_name?: unknown
   draft?: unknown
   prerelease?: unknown
+  assets?: unknown
 }
 
-// The highest-versioned published app release in a page of GitHub's release list, or
-// undefined if there is none. By version rather than by list order, which is by date, so
-// a fix to an older line published later is never taken for the newest.
-export function newestAppTag(listed: unknown): string | undefined {
+// The highest-versioned published app release in a page of GitHub's release list that
+// carries the update feed, or undefined if there is none. By version rather than by list
+// order, which is by date, so a fix to an older line published later is never taken for
+// the newest. A release with no feed (an unsigned one, say) is passed over, so it can't
+// stop the updater from finding the signed release below it.
+export function newestAppTag(listed: unknown, feedFile: string): string | undefined {
   if (!Array.isArray(listed)) return undefined
   let best: { tag: string; v: number[] } | undefined
   for (const r of listed as ListedRelease[]) {
     if (!r || typeof r !== 'object' || r.draft !== false || r.prerelease !== false || typeof r.tag_name !== 'string') continue
     const m = APP_TAG.exec(r.tag_name)
-    if (!m) continue
+    if (!m || !hasAsset(r.assets, feedFile)) continue
     const v = [Number(m[1]), Number(m[2]), Number(m[3])]
     if (!best || newer(v, best.v)) best = { tag: r.tag_name, v }
   }
   return best?.tag
+}
+
+function hasAsset(assets: unknown, name: string): boolean {
+  return Array.isArray(assets) && assets.some((a) => !!a && typeof a === 'object' && (a as { name?: unknown }).name === name)
 }
 
 function newer(a: number[], b: number[]): boolean {
