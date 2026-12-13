@@ -500,10 +500,15 @@ func TestATaintedSessionsWriteToAnInstructionFileWaitsForAPerson(t *testing.T) {
 					s.cfg.Policy = policyOf(t, rules)
 					stop := b.start(s)
 					b.say("go")
-					req := b.waitForRequest()
+					// Waits for the turn's end too, so a call that isn't asked about fails
+					// at once rather than waiting out a question that never comes.
+					b.waitFor("a request or the turn's end", func(entries []event.Entry) bool {
+						return len(requestsOn(entries)) > 0 || len(ends(entries)) > 0
+					})
 					if got := b.content(name); got != "x\n" {
 						t.Fatalf("written before anyone answered: %q", got)
 					}
+					req := b.waitForRequest()
 					if req.Subject.Tool != by || !strings.Contains(req.Title, "outside content") || slices.Contains(req.Options, event.AllowAlways) {
 						t.Fatalf("%+v", req)
 					}

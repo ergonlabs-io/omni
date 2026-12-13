@@ -290,7 +290,8 @@ func TestEscalationReachOnEachPlatform(t *testing.T) {
 		{"linux", EscalateFull, false, false, []string{"network", "services running on it", "omni's model proxy", "local network", "cloud metadata", "whole machine", "every Unix socket", "docker.sock", "root", "session bus", "stays closed", "Protected paths", "only in this session's folders", "other projects"}, []string{"Unix sockets stay closed", "MCP sign-ins"}},
 		{"linux", EscalateFull, true, false, []string{"network", "services running on it", "omni's model proxy", "local network", "cloud metadata", "whole machine", "every Unix socket", "docker.sock", "session bus", "keychain and MCP sign-ins", "Protected paths", "only in this session's folders", "other projects"}, []string{"stays closed"}},
 		{"darwin", EscalateFull, false, true, []string{"network", "services running on it", "not omni's own services that are running when it starts", "model proxy", "local network", "cloud metadata", "whole machine", "Unix sockets stay closed", "Protected paths", "only in this session's folders", "other projects"}, []string{"docker", "such as omni's model proxy"}},
-		// sandbox.external: omni shuts nothing, so the approval doesn't say it does.
+		// A sandbox other than Seatbelt on macOS shuts no ports, so the approval
+		// doesn't say omni's own are shut.
 		{"darwin", EscalateFull, false, false, []string{"network", "omni's model proxy", "whole machine"}, []string{"not omni's own services"}},
 	} {
 		got := escalationReach(c.goos, c.esc, c.busOpen, c.shut)

@@ -588,7 +588,7 @@ func compileWatch(pattern string) (*regexp.Regexp, error) {
 // EscalationReach says what a level opens on this machine, for a command in sb.
 func EscalationReach(esc Escalation, sb Sandbox) string {
 	// With no sandbox of omni's, nothing below holds, whichever level was asked for.
-	if x, ok := sb.(interface{ External() bool }); ok && x.External() && (esc == EscalateNetwork || esc == EscalateFull) {
+	if SandboxOff(sb) && (esc == EscalateNetwork || esc == EscalateFull) {
 		return externalReach
 	}
 	busOpen := runtime.GOOS == "linux" && sessionbus.Find(os.Getenv, os.Getuid()).Unhidden
@@ -599,6 +599,13 @@ func EscalationReach(esc Escalation, sb Sandbox) string {
 		shut = x.ShutsOwnPorts()
 	}
 	return escalationReach(runtime.GOOS, esc, busOpen, shut)
+}
+
+// SandboxOff says commands in sb run with no sandbox of omni's, so that nothing a
+// person is told may say one holds them.
+func SandboxOff(sb Sandbox) bool {
+	x, ok := sb.(interface{ External() bool })
+	return ok && x.External()
 }
 
 // externalReach is what a command reaches under sandbox.external.

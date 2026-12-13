@@ -444,16 +444,24 @@ below. A warning on the session names them, and only a person can stop them.
 ### Instruction files and other agents' config
 
 A session may change a project's `AGENTS.md` and `CLAUDE.md` like any other file in
-its folders. They aren't protected paths, and every later session in the project reads
-them as its instructions. In a tainted session, changing one is an edit or a `bash`
-call, so it waits for your yes like any other. No rule lifts that. In a session that
-isn't tainted it goes ahead under your rules, as a change to source code does.
+its folders. They aren't protected, and every later session in the project reads them
+as its instructions. In a tainted session, changing one is an edit or a `bash` call,
+so it waits for your yes like any other. No rule lifts that. In a session that isn't
+tainted it goes ahead under your rules, as a change to source code does.
 
-Other agents' files that name programs they run are protected: `.gemini/settings.json`,
-`opencode.json` and `.zed`, at the top of each folder a native session can write to, as
-`.vscode` and `.claude` are. No session changes them there, tainted or not, and no
-approval opens them: edit them yourself. The rest of `.gemini` stays writable, except
-that on macOS a command can't create the `.gemini` folder where there is none.
+In a native session, these are protected at the top of each folder the session can
+write to, because another program, or omni itself, obeys them:
+
+- `.agents`, `.claude` (all but `.claude/worktrees`), `.codex`, `.cursor`,
+  `.cursorrules`
+- `.gemini/settings.json`, `opencode.json`, `.zed`, `.idea`, `.vscode`
+- `.mcp.json`, `.omni.conf`, `.aws`
+
+No native session changes these there, tainted or not, and no approval opens them:
+edit them yourself. The rest of `.gemini` stays writable, except that on macOS a command can't
+create the `.gemini` folder where there is none. Git's hooks and config, and hook
+managers' files such as `.husky`, are protected too; a
+[git-write grant](#git-settings-under-a-git-write-grant) opens the config.
 
 ### What taints a session
 

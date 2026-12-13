@@ -890,6 +890,11 @@ func approveStart(ctx context.Context, call tools.Call, s Server, in input, env 
 		if in.Escalate != tools.EscalateNone {
 			title = fmt.Sprintf("Start MCP server %s from %s, a command in the sandbox with %s", s.Name, s.origin(), tools.EscalationReach(in.Escalate, env.Sandbox))
 		}
+		// Under sandbox.external there is no sandbox to name, whatever was asked for.
+		if tools.SandboxOff(env.Sandbox) {
+			title = fmt.Sprintf("Start MCP server %s from %s, a command that runs with no sandbox of omni's (sandbox.external is on), "+
+				"so it can reach and change whatever this machine lets it.", s.Name, s.origin())
+		}
 		title += secretNote
 	}
 	// Nothing a rule says can start one, but it can refuse what one is asking for, or

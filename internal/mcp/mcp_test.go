@@ -727,6 +727,29 @@ func TestNetworkTakesAnApprovedEscalation(t *testing.T) {
 	wrong.refused(`{"server":"a"}`, "did not start")
 }
 
+type noSandbox struct{ recorder }
+
+func (*noSandbox) External() bool { return true }
+
+// Under sandbox.external the person approving a start isn't told of a sandbox, at
+// either level.
+func TestAStartWithNoSandboxSaysSo(t *testing.T) {
+	b := newBench(t, fake(t, "a"))
+	b.env.Sandbox = &noSandbox{}
+	b.env.Gate = gate{answer: event.RejectOnce}
+	b.refused(`{"server":"a"}`, "not approved")
+	b.refused(`{"server":"a","escalate":"network","justification":"it fetches"}`, "not approved")
+	asked := b.log.requests()
+	if len(asked) != 2 {
+		t.Fatalf("asked %d times", len(asked))
+	}
+	for _, r := range asked {
+		if !strings.Contains(r.Title, "no sandbox of omni's") || strings.Contains(r.Title, "in the sandbox") || strings.Contains(r.Title, "no network") {
+			t.Errorf("title %q", r.Title)
+		}
+	}
+}
+
 func TestServerInTheSandbox(t *testing.T) {
 	for k, v := range credentials {
 		t.Setenv(k, v)
