@@ -211,8 +211,10 @@ func (l *live) decided() (refused map[string]egress.Reason, allowed map[string]b
 
 // browserSlots is how many tests drive a real browser at once. The tests here run in
 // parallel, and the gate runs other packages beside this one: eight Chromes and
-// their drivers at once is more than a laptop running omni would see.
-var browserSlots = make(chan struct{}, 4)
+// their drivers at once is more than a laptop running omni would see. A person's
+// step gets 20 s (firstparty's paneTimeout), and a sign-out ran past that once with
+// four browsers and five other race packages on the machine, so it is three.
+var browserSlots = make(chan struct{}, 3)
 
 var (
 	browsersMu sync.Mutex
