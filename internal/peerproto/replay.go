@@ -82,6 +82,8 @@ type Arrival struct {
 // ErrDuplicate, ErrClonedIdentity or the failure to record.
 type ReplayState interface {
 	Accept(p Pair, a Arrival, now time.Time) error
+	// Check is what Accept would return for a now, and records nothing.
+	Check(p Pair, a Arrival, now time.Time) error
 	// Quarantined reports whether the identity key with IdentityHash fp was caught
 	// cloned.
 	Quarantined(fp [32]byte) (bool, error)
@@ -249,6 +251,21 @@ func (m *MemoryReplay) Accept(p Pair, a Arrival, now time.Time) error {
 	return err
 }
 
+// Check implements ReplayState.
+func (m *MemoryReplay) Check(p Pair, a Arrival, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.cloned[p.From] {
+		return ErrClonedIdentity
+	}
+	s := m.pairs[p]
+	if s == nil {
+		return nil
+	}
+	_, err := s.verdict(a, now)
+	return err
+}
+
 // Quarantined implements ReplayState.
 func (m *MemoryReplay) Quarantined(fp [32]byte) (bool, error) {
 	m.mu.Lock()
@@ -403,16 +420,8 @@ func (fr *FileReplay) read(name string, j *journal, now time.Time) (int64, error
 func (fr *FileReplay) Accept(p Pair, a Arrival, now time.Time) error {
 	fr.mu.Lock()
 	defer fr.mu.Unlock()
-	q, err := fr.quarantined(p.From)
-	switch {
-	case err != nil:
+	if err := fr.quarantineRefuses(p, a); err != nil {
 		return err
-	case q.cloned:
-		return ErrClonedIdentity
-	case !q.since.IsZero() && a.SentAt.Before(q.since.Add(-skew)):
-		// The stream started afresh when the key was paired again, and this is from
-		// the one before: refused, as the journal it was in would have refused it.
-		return fmt.Errorf("%w: sent before the device was paired again", ErrReplay)
 	}
 	j, err := fr.load(p, now)
 	if err != nil {
@@ -440,6 +449,37 @@ func (fr *FileReplay) Accept(p Pair, a Arrival, now time.Time) error {
 		_ = fr.compact(p, j, now)
 	}
 	return verdict
+}
+
+// Check implements ReplayState.
+func (fr *FileReplay) Check(p Pair, a Arrival, now time.Time) error {
+	fr.mu.Lock()
+	defer fr.mu.Unlock()
+	if err := fr.quarantineRefuses(p, a); err != nil {
+		return err
+	}
+	j, err := fr.load(p, now)
+	if err != nil {
+		return err
+	}
+	_, verdict := j.state.verdict(a, now)
+	return verdict
+}
+
+// quarantineRefuses is what a clone, or a pairing since, refuses a with. mu is held.
+func (fr *FileReplay) quarantineRefuses(p Pair, a Arrival) error {
+	q, err := fr.quarantined(p.From)
+	switch {
+	case err != nil:
+		return err
+	case q.cloned:
+		return ErrClonedIdentity
+	case !q.since.IsZero() && a.SentAt.Before(q.since.Add(-skew)):
+		// The stream started afresh when the key was paired again, and this is from
+		// the one before: refused, as the journal it was in would have refused it.
+		return fmt.Errorf("%w: sent before the device was paired again", ErrReplay)
+	}
+	return nil
 }
 
 // append writes a's record and syncs it. If either fails, as a full disk makes them,

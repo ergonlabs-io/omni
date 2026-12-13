@@ -153,6 +153,10 @@ type Delivered struct {
 	Type         string
 	Body         []byte
 	RelayID      RelayID
+	// Refused is set, for keep, on a message the replay state is about to refuse:
+	// a replay, a duplicate, or one from a cloned identity. keep stores nothing
+	// new for it, and only looks for what an earlier try kept.
+	Refused bool
 }
 
 const retention, skew = identity.Retention, identity.ClockSkew
@@ -183,7 +187,8 @@ func (r *Receiver) Open(env []byte) (*Delivered, error) { return r.OpenKeep(env,
 // again, the replay state either hasn't recorded it and takes it, or has and calls
 // it a replay or a duplicate, and the caller finds what keep stored. An error from
 // keep refuses the envelope with nothing recorded. keep runs under the Receiver's
-// lock, so two Opens never interleave keep and the record.
+// lock, so two Opens never interleave keep and the record. One the replay state is
+// about to refuse reaches keep too, marked Delivered.Refused.
 func (r *Receiver) OpenKeep(env []byte, keep func(*Delivered) error) (*Delivered, error) {
 	d, err := r.open(env, keep)
 	if err != nil {
@@ -304,12 +309,19 @@ func (r *Receiver) open(env []byte, keep func(*Delivered) error) (*Delivered, er
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	arrival := Arrival{Epoch: in.epoch, Seq: in.seq, MsgID: in.msgID, SentAt: sentAt}
 	if keep != nil {
+		switch err := r.State.Check(pair, arrival, now); {
+		case errors.Is(err, ErrReplay), errors.Is(err, ErrDuplicate), errors.Is(err, ErrClonedIdentity):
+			d.Refused = true
+		case err != nil:
+			return nil, err
+		}
 		if err := keep(d); err != nil {
 			return nil, fmt.Errorf("keep the message: %w", err)
 		}
 	}
-	if err := r.State.Accept(pair, Arrival{Epoch: in.epoch, Seq: in.seq, MsgID: in.msgID, SentAt: sentAt}, now); err != nil {
+	if err := r.State.Accept(pair, arrival, now); err != nil {
 		return nil, err
 	}
 	return d, nil

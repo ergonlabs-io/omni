@@ -712,7 +712,9 @@ func (p *PeerLink) take(logs *dropLog, env []byte) (ack bool, why string, err er
 	}
 	if staged && st.created {
 		if uerr := p.inbox.unstage(st.key); uerr != nil {
-			logs.log(p.opts.Log, "peer inbox: drop a refused message", "unstage", rid, len(env), cleanReason(uerr.Error()))
+			// What is left staged would be committed if the envelope came again and
+			// was recorded, so it isn't acknowledged as refused.
+			return false, heldNotStored, fmt.Errorf("drop a refused message: %w", uerr)
 		}
 	}
 	switch {

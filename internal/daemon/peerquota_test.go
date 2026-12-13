@@ -717,3 +717,141 @@ func TestOpeningAppliesTheByteBounds(t *testing.T) {
 		t.Errorf("%d messages, %+v: want the oversize one gone", n, in.recovered)
 	}
 }
+
+// replayed is a link that took one message from a device, had it delivered and
+// removed, and keeps one tombstone a device.
+func replayed(t *testing.T) (*PeerLink, *testDevice, *testDevice, []byte, string) {
+	t.Helper()
+	lower(t, &maxPeerGone, 1)
+	me, peer := newTestDevice(t, "me-mac"), newTestDevice(t, "peer-mac")
+	me.pin(t, peer)
+	link := startLink(t, me, []string{deadRelay(t)}, nil)
+	sealed, err := peer.sender(t).Seal(me.recipient(), peerproto.Message{Type: "test.note", Body: []byte("once")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	receive(t, link, sealed.Envelope, true)
+	key := inboxKey(peer.key.Public(), hex.EncodeToString(sealed.MsgID[:]))
+	if err := link.Inbox().Remove(key); err != nil {
+		t.Fatal(err)
+	}
+	return link, me, peer, sealed.Envelope, key
+}
+
+func receive(t *testing.T, link *PeerLink, env []byte, ack bool) {
+	t.Helper()
+	if got, why := link.receive(link.links[0], env); got != ack {
+		t.Fatalf("acknowledged %v (%s), want %v", got, why, ack)
+	}
+}
+
+// evict removes one more message from peer, so the first one's tombstone goes.
+func evict(t *testing.T, link *PeerLink, peer *testDevice, key string) {
+	t.Helper()
+	in := link.Inbox()
+	if err := in.Remove(keep(t, in, delivered(peer, "test.note", 10))); err != nil {
+		t.Fatal(err)
+	}
+	if in.exists(gonePrefix + key) {
+		t.Fatal("the tombstone is still there")
+	}
+}
+
+func TestAReplayAfterItsTombstoneIsGoneStoresNothing(t *testing.T) {
+	link, _, peer, env, key := replayed(t)
+	evict(t, link, peer, key)
+	for range 2 {
+		receive(t, link, env, true)
+	}
+	in := link.Inbox()
+	if n := mailFiles(t, in); n != 0 || len(in.due()) != 0 {
+		t.Errorf("%d files, %d due: a replay was stored", n, len(in.due()))
+	}
+	if _, st := link.Status(); st.Stored != 1 || st.Dropped["replay"] != 2 {
+		t.Errorf("stored %d, dropped %v", st.Stored, st.Dropped)
+	}
+}
+
+// A staged file a crash left beside a tombstone goes with it: left alone, the next
+// replay would commit it.
+func TestAStagedTwinGoesWithItsTombstone(t *testing.T) {
+	link, _, peer, env, key := replayed(t)
+	in := link.Inbox()
+	if err := in.dir.CreateFile(stagedPrefix+key, []byte(`{"type":"test.note","body":"b25jZQ=="}`)); err != nil {
+		t.Fatal(err)
+	}
+	evict(t, link, peer, key)
+	receive(t, link, env, true)
+	if n := mailFiles(t, in); n != 0 {
+		t.Errorf("%d files: the twin was committed", n)
+	}
+	if _, st := link.Status(); st.Stored != 1 {
+		t.Errorf("stored %d", st.Stored)
+	}
+}
+
+func TestNothingIsStagedForWhatTheReplayStateWillRefuse(t *testing.T) {
+	lower(t, &maxPeerMessages, 1)
+	in, err := openPeerInbox(t.TempDir(), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := newTestDevice(t, "peer-mac")
+	d := delivered(peer, "test.note", 10)
+	d.Refused = true
+	if st, err := in.stage(d); err != nil || st.created || mailFiles(t, in) != 0 {
+		t.Fatalf("%+v, %v, %d files", st, err, mailFiles(t, in))
+	}
+	keep(t, in, delivered(peer, "test.note", 10))
+	// Its quota is full now, and a replay is still the replay state's to refuse.
+	if _, err := in.stage(d); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// failingState takes nothing: fail runs, and its error is the answer.
+type failingState struct {
+	peerproto.ReplayState
+	fail func() error
+}
+
+func (s failingState) Accept(peerproto.Pair, peerproto.Arrival, time.Time) error { return s.fail() }
+
+func TestAStagedMessageThatCantBeDroppedIsNotAcknowledged(t *testing.T) {
+	me, peer := newTestDevice(t, "me-mac"), newTestDevice(t, "peer-mac")
+	me.pin(t, peer)
+	link := startLink(t, me, []string{deadRelay(t)}, nil)
+	dir := link.Inbox().dir.Path()
+	// Refused for good, once the message is staged in a directory that lets nothing go.
+	link.recv.State = failingState{link.recv.State, func() error {
+		if err := os.Chmod(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		return peerproto.ErrReplay
+	}}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	sealed, err := peer.sender(t).Seal(me.recipient(), peerproto.Message{Type: "test.note", Body: []byte("stuck")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	receive(t, link, sealed.Envelope, false)
+}
+
+func TestPairingASecondDeviceFreesTheRelayOfTheFirstsOverflow(t *testing.T) {
+	lower(t, &maxPeerHeld, 2)
+	me, peer, late := newTestDevice(t, "me-mac"), newTestDevice(t, "peer-mac"), newTestDevice(t, "late-mac")
+	me.pin(t, peer)
+	r := runRelay(t, "", "")
+	s := peer.sender(t)
+	s.SetClock(func() time.Time { return time.Now().Add(time.Hour) })
+	peer.sendTo(t, s, peer.dial(t, r.origin), me, "ahead", 5)
+	link := startLink(t, me, []string{r.origin}, func(o *PeerLinkOptions) { o.recheck = 50 * time.Millisecond })
+	waitUntil(t, "three left at the relay", 10*time.Second, func() bool {
+		_, in := link.Status()
+		return in.Waiting == 2 && len(waiting(r, me)) == 3 && in.Held[heldClock] > 2
+	})
+	me.pin(t, late)
+	waitUntil(t, "them dropped", 10*time.Second, func() bool {
+		return len(waiting(r, me)) == 0 && droppedFor(link, dropOverQuota) == 3
+	})
+}

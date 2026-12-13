@@ -32,11 +32,13 @@ import (
 // Each message is a file of its own, named by its sender's identity key and message
 // id, so storing one twice is storing it once. A message is first staged, before the
 // replay state records it, then committed after; see peerproto.Receiver.OpenKeep.
-// Only committed messages are read. A message that has been read and removed leaves
-// a tombstone while its envelope could still come again, so a replay of it, or a
-// staged twin a crash left, is never stored a second time. Each device keeps only its
-// newest maxPeerGone of them: a replayed envelope is refused without one, by the
-// replay state.
+// Nothing is staged for one the replay state already has, so a staged file left after
+// the record is always one that was never committed, and the next time its envelope
+// comes it is. Only committed messages are read. A message that has been read and
+// removed leaves a tombstone while its envelope could still come again. Each device
+// keeps only its newest maxPeerGone of them: without one, a replay is still refused
+// by the replay state, and stages nothing. A tombstone is never dropped while a
+// staged twin of its message is there.
 //
 // Only what something here takes out again is stored (storedTypes), each paired
 // device has a quota of its own, and what is never delivered expires, so one device
@@ -293,12 +295,21 @@ func (in *PeerInbox) setGone(all []tombstone) {
 	}
 }
 
-// trimGone drops peer's oldest tombstones past maxPeerGone. One that can't be
+// trimGone drops peer's oldest tombstones past maxPeerGone, and first any message
+// file a tombstone still has: without it, that would be read. One that can't be
 // removed is found again by the next sweep. mu is held.
 func (in *PeerInbox) trimGone(peer string) {
 	keys := in.gone[peer]
 	for len(keys) > maxPeerGone {
-		_ = os.Remove(filepath.Join(in.dir.Path(), gonePrefix+keys[0]))
+		var err error
+		for _, prefix := range []string{stagedPrefix, keptPrefix, gonePrefix} {
+			if err = os.Remove(filepath.Join(in.dir.Path(), prefix+keys[0])); errors.Is(err, fs.ErrNotExist) {
+				err = nil
+			}
+			if err != nil {
+				break // the tombstone stays
+			}
+		}
 		keys = keys[1:]
 	}
 	in.gone[peer] = keys
@@ -395,6 +406,11 @@ func (in *PeerInbox) stage(d *peerproto.Delivered) (stageResult, error) {
 		r.staged = true
 		return r, nil
 	}
+	if d.Refused {
+		// Staging it would leave, after a crash, what looks like a message recorded
+		// and never committed, and the next replay would commit it.
+		return r, nil
+	}
 	data, err := json.Marshal(m)
 	if err != nil {
 		return r, err
@@ -407,6 +423,8 @@ func (in *PeerInbox) stage(d *peerproto.Delivered) (stageResult, error) {
 			size += e.size
 		}
 	}
+	// The reserve goes by the type the sender gave, which nothing has checked yet. A
+	// device can fill it with anything it calls a statement, and gets no more than it.
 	limit, limitBytes := maxPeerMessages, maxPeerBytes
 	if m.Type == projectlink.MessageType {
 		limit, limitBytes = limit+peerLinkReserve, limitBytes+peerLinkReserveBytes

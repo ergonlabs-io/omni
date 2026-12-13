@@ -2,7 +2,11 @@ package peerproto
 
 import (
 	"errors"
+	"slices"
 	"testing"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/identity"
 )
 
 func TestOpenKeepKeepsBeforeTheRecordAndNotAfterARefusal(t *testing.T) {
@@ -37,5 +41,94 @@ func TestOpenKeepKeepsBeforeTheRecordAndNotAfterARefusal(t *testing.T) {
 	ran = false
 	if _, err := b.recv.OpenKeep(stray.Envelope, func(*Delivered) error { ran = true; return nil }); !errors.Is(err, ErrUnknownSender) || ran {
 		t.Fatalf("err %v, keep ran %v", err, ran)
+	}
+}
+
+// keep is told when what it is given is about to be refused, and nothing else is.
+func TestOpenKeepMarksWhatTheReplayStateWillRefuse(t *testing.T) {
+	a, b, _ := pair2(t)
+	m := Message{Body: []byte("kept"), MsgID: NewMsgID(b.clock.now())}
+	first := seal(t, a.sender, a.to(t, b), m)
+	again := seal(t, a.sender, a.to(t, b), m) // a duplicate, under a new seq
+	var marked []bool
+	keep := func(d *Delivered) error { marked = append(marked, d.Refused); return nil }
+	for _, c := range []struct {
+		env  Envelope
+		want error
+	}{{first.Envelope, nil}, {first.Envelope, ErrReplay}, {again.Envelope, ErrDuplicate}} {
+		if _, err := b.recv.OpenKeep(c.env, keep); !errors.Is(err, c.want) {
+			t.Fatalf("err %v, want %v", err, c.want)
+		}
+	}
+	if !slices.Equal(marked, []bool{false, true, true}) {
+		t.Errorf("marked %v", marked)
+	}
+}
+
+// Check says what Accept would, and records nothing.
+func TestCheckRecordsNothing(t *testing.T) {
+	file, err := OpenFileReplay(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for name, st := range map[string]ReplayState{"memory": NewMemoryReplay(), "file": file} {
+		p, run := Pair{From: [32]byte{1}, To: [32]byte{2}}, NewEpoch()
+		a := Arrival{Epoch: run, Seq: 7, MsgID: NewMsgID(now), SentAt: now}
+		for range 2 {
+			if err := st.Check(p, a, now); err != nil {
+				t.Fatal(name, err)
+			}
+		}
+		if err := st.Accept(p, a, now); err != nil {
+			t.Fatal(name, err)
+		}
+		if err := st.Check(p, a, now); !errors.Is(err, ErrReplay) {
+			t.Fatal(name, err)
+		}
+		// A clone Check sees isn't quarantined by it.
+		clone := Arrival{Epoch: NewEpoch(), Seq: 7, MsgID: NewMsgID(now), SentAt: now}
+		if err := st.Check(p, clone, now); !errors.Is(err, ErrClonedIdentity) {
+			t.Fatal(name, err)
+		}
+		if q, err := st.Quarantined(p.From); q || err != nil {
+			t.Fatal(name, q, err)
+		}
+	}
+}
+
+func TestLiveBesidesCountsEveryLivePin(t *testing.T) {
+	pins, err := OpenPinnedPeers(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b, _ := pair2(t)
+	me, other := a, b
+	mine, theirs := identity.IdentityHash(me.key.Public()), identity.IdentityHash(other.key.Public())
+	besides := func(fp [32]byte) bool {
+		t.Helper()
+		found, err := pins.LiveBesides(fp, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	if err := pins.Pin("me", me.key.Public()); err != nil {
+		t.Fatal(err)
+	}
+	if besides(mine) {
+		t.Fatal("alone")
+	}
+	if err := pins.Pin("other", other.key.Public()); err != nil { // no local name
+		t.Fatal(err)
+	}
+	if !besides(mine) || !besides(theirs) {
+		t.Fatal("a second pin isn't counted")
+	}
+	if err := pins.Revoke(theirs); err != nil {
+		t.Fatal(err)
+	}
+	if besides(mine) {
+		t.Fatal("a revoked pin is counted")
 	}
 }
