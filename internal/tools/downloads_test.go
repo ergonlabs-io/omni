@@ -392,6 +392,12 @@ func TestCodeInACommandIsNoGlob(t *testing.T) {
 		"cd sub && echo $((2 * 3))",
 		"cat hidden/*",
 		"cd hidden && cat *.csv",
+		// A script given inline over several lines, as a model writes one to make a
+		// workbook: taken as one word, its / ? and [ were a glob past the depth bound.
+		"python3 -c \"\nimport zipfile\nz = zipfile.ZipFile('out.xlsx', 'w')\n" +
+			"z.writestr('[Content_Types].xml', '<?xml version=\\\"1.0\\\"?><Types xmlns=\\\"http://schemas.openxmlformats.org/package/2006/content-types\\\"/>')\n" +
+			"z.writestr('xl/worksheets/sheet1.xml', '<?xml version=\\\"1.0\\\"?><worksheet/>')\n" +
+			"z.writestr('xl/styles.xml', '<?xml version=\\\"1.0\\\"?><styleSheet/>')\nz.close()\n\"",
 	} {
 		if NamesDownload(env.Workspace, command, nil) {
 			t.Errorf("%q: counted", command)
@@ -402,6 +408,9 @@ func TestCodeInACommandIsNoGlob(t *testing.T) {
 		"cat hidden/.*",
 		"cat > x <<EOF\nhi\nEOF\ncd sub && cat *.csv",
 		"cat > x <<-EOF\n\thi\n\tEOF\ncd sub && cat *.csv",
+		// Inside such a script, a name and a glob are still seen.
+		"python3 -c \"\nprint(open('sub/statement.csv').read())\n# <?xml?> [x]\n\"",
+		"python3 -c \"\nimport glob\nfor f in glob.glob('sub/*.csv'):\n    print(open(f).read())\n\"",
 	} {
 		if !NamesDownload(env.Workspace, command, nil) {
 			t.Errorf("%q: not seen", command)

@@ -80,7 +80,15 @@ func NamesDownload(dir, command string, own func(path string) bool) bool {
 	outerCommands, _ := lexShell(outer)
 	var words []string
 	for _, c := range outerCommands {
-		words = append(words, c.words...)
+		for _, w := range c.words {
+			// A word over several lines is a script given inline, as in python3 -c
+			// "...", not a file's name. Taken whole, its slashes, ? and [ made it
+			// a glob past the depth bound, which counts as a download, so any such
+			// script tainted. Its pieces are still tried, below, as splitLoose's.
+			if !strings.Contains(w, "\n") {
+				words = append(words, w)
+			}
+		}
 	}
 	words = append(words, splitLoose(outer)...)
 	for _, w := range splitLoose(bodies) {
