@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { BudgetCaps, KeyAddResult, KeyListResult, KeyScopeParams, ModelListResult, Project } from '@ergonlabs/omni-client'
-import { Gateways, type GatewayApi } from './Gateways'
+import { Gateways, QuickConnect, type GatewayApi } from './Gateways'
 import { Icon } from './Icon'
 import { message, typeset } from './McpSignIn'
 import { type AddForm, covers, disableIn, dollars, enableIn, everyProject, type KeysApi, onlyIn, type ProviderRow, providerRows, scopeWords, submitKey } from './keys'
@@ -22,6 +22,7 @@ type Props = {
 }
 
 export function Providers({ keys, gateways, models, project: here, focus }: Props) {
+  const [connected, setConnected] = useState(0) // the gateway list below is read again after a connect
   const [list, setList] = useState<KeyListResult>()
   const [catalog, setCatalog] = useState<ModelListResult>()
   const [listed, setProjects] = useState<Project[]>() // undefined until the daemon says
@@ -59,6 +60,7 @@ export function Providers({ keys, gateways, models, project: here, focus }: Prop
         <h3>API providers</h3>
         <p>What omni’s own sessions can call, and with whose key. Claude Code and Codex use their own accounts, in Models &amp; accounts.</p>
       </header>
+      <QuickConnect api={gateways} onChanged={() => setConnected((n) => n + 1)} />
       {problem && <Bad>{typeset(problem)}</Bad>}
       {list?.problem && <Bad>{typeset(list.problem)}</Bad>}
       {!list && !problem && <p className="set-note">Checking…</p>}
@@ -92,7 +94,7 @@ export function Providers({ keys, gateways, models, project: here, focus }: Prop
       {list && !offer && (list.keys ?? []).some((k) => k.added) && <DayCap api={keys} budget={list.budget} onSaved={() => void reload()} />}
 
       <h4 className="set-sub">Gateways</h4>
-      <Gateways api={gateways} embedded />
+      <Gateways key={connected} api={gateways} embedded />
     </>
   )
 }

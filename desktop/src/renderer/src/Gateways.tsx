@@ -113,10 +113,6 @@ export function Gateways({ api, embedded }: { api: GatewayApi; embedded?: boolea
       {problem && <Bad>{typeset(problem)}</Bad>}
       {list.problem && <Bad>{typeset(list.problem)}</Bad>}
 
-      {!form && !list.problem && !gateways.some((g) => g.host === OPENROUTER.host && g.keySaved && g.selected) && (
-        <ConnectOpenRouter api={api} existing={gateways.find((g) => g.name === OPENROUTER.name)} locked={list.locked ?? undefined} onChanged={reload} />
-      )}
-
       {gateways.length === 0 && !form && !list.problem && (
         <div className="gw-empty">
           <Icon name="globe" size={20} />
@@ -184,6 +180,29 @@ export function Gateways({ api, embedded }: { api: GatewayApi; embedded?: boolea
         ))}
       </ul>
     </>
+  )
+}
+
+// QuickConnect offers OpenRouter until it's the one in use. It asks for the list itself,
+// so that it can sit at the top of the page, where a first run is looking.
+export function QuickConnect({ api, onChanged }: { api: GatewayApi; onChanged: () => void }) {
+  const [list, setList] = useState<GatewayListResult>()
+  const reload = useCallback(() => api.list().then(setList, () => setList(undefined)), [api])
+  useEffect(() => void reload(), [reload])
+
+  if (!list || list.problem) return null
+  const gateways = list.gateways ?? []
+  if (gateways.some((g) => g.host === OPENROUTER.host && g.keySaved && g.selected)) return null
+  return (
+    <ConnectOpenRouter
+      api={api}
+      existing={gateways.find((g) => g.name === OPENROUTER.name)}
+      locked={list.locked ?? undefined}
+      onChanged={async () => {
+        await reload()
+        onChanged()
+      }}
+    />
   )
 }
 
