@@ -10,9 +10,10 @@ import (
 	"github.com/ergonlabs-io/omni/internal/docs/docwire"
 )
 
-const docHelp = `omni doc — read documents and edit Office files from a session's commands
+const docHelp = `omni doc — make, read and edit Office files from a session's commands
 
 USAGE
+    omni doc new <file.xlsx|file.docx> [--json]
     omni doc read <file> [--offset <n>] [--json]
     omni doc read <file.pdf> [--pages <list>] [--offset <n>] [--json]
     omni doc edit <file> --hash <hash> --edit '<json>'... [--out <file> [--replace]] [--json]
@@ -25,6 +26,7 @@ USAGE
     omni doc check <file.pdf> [--pages <list>] [--json]
 
 EXAMPLES
+    omni doc new bills.xlsx                      an empty workbook, to fill with edit
     omni doc read report.docx                    a page of its view, with anchors and its hash
     omni doc read model.xlsx --offset 100        the page that starts at item 100
     omni doc read paper.pdf --pages 40-60        a PDF's pages 40 to 60, a view at a time
@@ -43,6 +45,11 @@ reach, and it opens every document in omni's sandboxed document worker. Use it f
 python-pptx, which drop comments, tables and protections and leave every formula's
 value empty. Read a PDF with it instead of pdftotext or pypdf: it says what the file
 holds besides text, and which pages' text can't be trusted.
+
+new makes an empty workbook (one sheet, Sheet1) or Word document (one empty
+paragraph, p1), says its hash, and never replaces a file that is there. Fill it
+with edit, which saves over it: don't build a blank file by hand, and don't keep
+numbered copies of each step.
 
 read shows a document as text: Word as paragraphs (p1, p2...), a workbook as rows
 of cells, a deck as slides (s1) and their shapes (s1.sp4). What a person can't see,

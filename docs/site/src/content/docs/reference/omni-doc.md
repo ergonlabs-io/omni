@@ -1,7 +1,7 @@
 ---
 title: omni doc
 summary: The verbs, edit operations, JSON answer and exit codes of omni doc, as version 1 fixes them.
-last_updated: 2026-12-08
+last_updated: 2026-12-14
 related:
   - ../cli/
   - ../protocol/
@@ -9,7 +9,7 @@ related:
 
 # omni doc
 
-`omni doc` reads, edits, draws and checks Word, Excel, PowerPoint and PDF files from
+`omni doc` makes, reads, edits, draws and checks Word, Excel, PowerPoint and PDF files from
 inside a native session. It runs only in a command an omni session runs, and opens
 every document in omni's sandboxed document worker. `omni doc --help` has the full
 text; this page is the part scripts and models depend on.
@@ -18,6 +18,7 @@ text; this page is the part scripts and models depend on.
 
 | Verb | What it does |
 | --- | --- |
+| `new <file.xlsx\|file.docx>` | Makes an empty workbook (one sheet, `Sheet1`) or Word document (one empty paragraph, `p1`) and gives its hash. It never replaces a file |
 | `read <file>` | A page of the document's view as text, with anchors and the view's hash |
 | `edit <file> --hash <hash>` | Applies edits made from that view, all or none |
 | `render <file>` | Draws pages or slides as PNG files |
@@ -76,6 +77,7 @@ nothing to say may be left out.
 
 | Verb | Fields of `result` |
 | --- | --- |
+| `new` | `saved`, `hash` |
 | `read` | `hash`, `offset`, `next`, `total`, `labelled`, `items`, `text`; for a PDF also `pageCount`, `firstPage`, `lastPage`, `nextPages`, `pageFacts` |
 | `edit` | `saved`, `hash`, `applied`: one `op` and `changes` for each edit, with `op` as the edit named it |
 | `render` | `hash`, `pageCount`, `dir`, `pages` |

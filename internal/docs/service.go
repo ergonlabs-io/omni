@@ -88,6 +88,8 @@ func (s *Service) Handle(ctx context.Context, req docwire.CLIRequest, env tools.
 		err error
 	)
 	switch req.Verb {
+	case "new":
+		out, err = s.create(ctx, req, env)
 	case "read":
 		out, err = s.read(ctx, req, env)
 	case "edit":

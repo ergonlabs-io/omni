@@ -238,7 +238,7 @@ func TestTheEnvironmentHasTheLocalDate(t *testing.T) {
 func TestEnvironmentSteersOfficeFilesToOmniDoc(t *testing.T) {
 	t.Parallel()
 	with, without := environment("/w", "2026-11-05", "", true, false), environment("/w", "2026-11-05", "", false, false)
-	for _, want := range []string{"omni doc", "python-docx", "openpyxl", "python-pptx", "worked out a second way"} {
+	for _, want := range []string{"omni doc", "omni doc new", "python-docx", "openpyxl", "python-pptx", "worked out a second way"} {
 		if !strings.Contains(with, want) {
 			t.Errorf("the environment doesn't say %q: %s", want, with)
 		}
@@ -268,8 +268,10 @@ func TestEnvironmentWithoutTheCheckNote(t *testing.T) {
 func TestEnvironmentNamesTheScratchFolder(t *testing.T) {
 	t.Parallel()
 	with, without := environment("/w", "2026-11-05", "/s/tmp", false, false), environment("/w", "2026-11-05", "", false, false)
-	if !strings.Contains(with, "Scratch folder: /s/tmp (TMPDIR in bash)") || !strings.Contains(with, "not in the working directory or /tmp") {
-		t.Errorf("the environment doesn't name the scratch folder: %s", with)
+	for _, want := range []string{"Scratch folder: /s/tmp (TMPDIR in bash)", "intermediate versions", "not in the working directory or /tmp", "only finished files they asked for go in it"} {
+		if !strings.Contains(with, want) {
+			t.Errorf("the environment doesn't say %q: %s", want, with)
+		}
 	}
 	if strings.Contains(without, "Scratch") {
 		t.Errorf("a session with no scratch folder is told of one: %s", without)

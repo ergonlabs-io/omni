@@ -29,19 +29,20 @@ const MaxEdits = 4 << 20
 func ParseArgs(args []string) (*Args, error) {
 	a := &Args{}
 	if len(args) == 0 {
-		return nil, fmt.Errorf("omni doc needs a verb: read, edit, render, look, diff or check")
+		return nil, fmt.Errorf("omni doc needs a verb: new, read, edit, render, look, diff or check")
 	}
 	verb := args[0]
 	switch verb {
 	case "--help", "-h", "help":
 		a.Help = true
 		return a, nil
-	case "read", "edit", "render", "look", "diff", "check":
+	case "new", "read", "edit", "render", "look", "diff", "check":
 	default:
-		return nil, fmt.Errorf("there is no omni doc %q: it reads, edits, renders, looks, diffs and checks", verb)
+		return nil, fmt.Errorf("there is no omni doc %q: it makes, reads, edits, renders, looks, diffs and checks", verb)
 	}
 	a.Req.Verb = verb
 	takes := map[string][]string{
+		"new":    {"--json"},
 		"read":   {"--offset", "--pages", "--json"},
 		"edit":   {"--hash", "--edit", "--edits", "--out", "--replace", "--json"},
 		"render": {"--pages", "--out", "--json"},

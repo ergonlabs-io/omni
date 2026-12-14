@@ -45,7 +45,8 @@ func environment(workspace, date, scratch string, documents, noCheck bool) strin
 // they unpacked, rendered or copied in the person's folder, and asking to leave the
 // sandbox to write to /tmp, which it refuses: running outside it taints the session,
 // and a tainted session's next request for access stops it.
-const scratchNote = "Scratch folder: %s (TMPDIR in bash). Put temporary files there, such as unpacked or rendered documents and working copies, not in the working directory or /tmp."
+const scratchNote = "Scratch folder: %s (TMPDIR in bash). Put temporary files there, such as scripts, unpacked or rendered documents, working copies and intermediate versions, " +
+	"not in the working directory or /tmp. The working directory is the person's: only finished files they asked for go in it."
 
 // documentsNote steers the model to `omni doc` for Office files. It sits in the
 // tail with the environment, so it costs the frozen prefix nothing, and it is
@@ -58,6 +59,7 @@ const documentsNote = documentsToolsNote + " " + documentsCheckNote
 
 const (
 	documentsToolsNote = "Office files (.docx, .xlsx, .pptx): read, edit, render, diff and check them with `omni doc` in bash (see `omni doc --help`). " +
+		"Start a new workbook or Word file with `omni doc new <file>`, never by building one by hand. " +
 		"Don't save them with python-docx, openpyxl or python-pptx: they drop comments, tables and protections and leave formula values empty."
 	documentsCheckNote = "Before saying a workbook or report is done, check the figures you produced against the source data, worked out a second way, " +
 		"such as a total against the sum of what it summarizes, and say what you checked."

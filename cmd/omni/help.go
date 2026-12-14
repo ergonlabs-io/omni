@@ -85,7 +85,7 @@ SUBCOMMANDS
 
   Tools
     browser      sign in to a site in a project's browser, and see its sign-ins
-    doc          read documents and edit Office files from a session's commands
+    doc          make, read and edit Office files from a session's commands
     acp          serve editors over ACP v1 on stdin and stdout
 
     help <command> says more about one of them; version says which omni this is

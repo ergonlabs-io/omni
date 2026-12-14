@@ -53,6 +53,10 @@ func TestDocArgs(t *testing.T) {
 	if err := loadEdits(a, strings.NewReader(`[{"op":"delete-slide","at":"s2"},{"op":"add-slide","after":"start"}]`)); err != nil || len(a.Req.Edits) != 2 {
 		t.Fatalf("%v %d", err, len(a.Req.Edits))
 	}
+	a, err = parseDocArgs([]string{"new", "bills.xlsx", "--json"})
+	if err != nil || a.Req.Verb != "new" || len(a.Req.Files) != 1 || !a.Req.JSON {
+		t.Fatalf("new: %v %+v", err, a)
+	}
 	a, err = parseDocArgs([]string{"read", "paper.pdf", "--pages", "40-60", "--offset", "2"})
 	if err != nil || len(a.Req.Pages) != 21 || a.Req.Pages[0] != 40 || a.Req.Offset != 2 {
 		t.Fatalf("%v %+v", err, a.Req)
