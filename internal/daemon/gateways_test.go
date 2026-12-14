@@ -155,6 +155,21 @@ func TestASavedGatewayKeyNeedsNoHoldLifted(t *testing.T) {
 	}
 }
 
+// The listing names the model the gateway in use runs, so its card can't show another
+// than new sessions get.
+func TestTheGatewayInUseListsTheChosenModel(t *testing.T) {
+	s := settingsIn(t, "")
+	srv, _ := mockGateway(t, "")
+	saveKeyed(t, s, "acme", srv.URL)
+	if _, err := s.SelectGateway(api.GatewaySelectParams{Name: "acme", Model: "picked"}); err != nil {
+		t.Fatal(err)
+	}
+	list := s.Gateways()
+	if len(list.Gateways) != 1 || list.Gateways[0].Model != "picked" {
+		t.Fatalf("%+v", list.Gateways)
+	}
+}
+
 // The organization's no to real credentials holds a saved gateway key too: nothing is
 // sent by a test or a listing, and no session runs on it.
 func TestTheOrganizationHoldsASavedGatewayKey(t *testing.T) {

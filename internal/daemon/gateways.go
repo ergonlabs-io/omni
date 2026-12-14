@@ -74,6 +74,10 @@ func (s *Settings) Gateways() api.GatewayListResult {
 		default:
 			g.Credential = api.CredentialNone
 		}
+		// The one in use runs the default model, which may not be the one saved with it.
+		if g.Selected && model != "" {
+			g.Model = model
+		}
 		g.CA, g.ClientCert = b.CAFile.V != "", b.HasClientCert()
 		g.Destination = backendDestination(b)
 		if st, ok := stored[name]; ok && b.Gateway {

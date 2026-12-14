@@ -191,9 +191,14 @@ const heldList = (g: Gateway[], over: Partial<GatewayListResult> = {}) => lifted
 const listedModels = ['claude-sonnet-5', 'claude-opus-5', 'claude-haiku-5']
 const usable = (over: Partial<Gateway> = {}) => acme({ state: 'ready', listed: listedModels, ...over })
 
+// OpenRouter with a key saved and its list fetched, before the person has chosen a model.
+const openRouterListed = ['anthropic/claude-sonnet-5', 'deepseek/deepseek-v4.1-flash', 'google/gemini-3.5-pro', 'openai/gpt-6.1', 'qwen/qwen4-35b-a3b']
+const openRouter = () => usable({ name: 'openrouter', url: 'https://openrouter.ai/api', host: 'openrouter.ai', listed: openRouterListed, destination: remoteTo('openrouter', 'openrouter.ai') })
+
 // Everything gateway.list can say, one state a page can be in.
 export const gatewayFixtures: Record<string, GatewayListResult> = {
   none: heldList([]),
+  'openrouter-choose': lifted([openRouter()]),
   held: heldList([acme()]),
   'needs-key': lifted([acme({ keySaved: false, state: 'no_credential' })]),
   ready: lifted([usable(), local]),
@@ -215,6 +220,7 @@ export const gatewayTests: Record<string, GatewayTestResult> = {
   url: failed('unreachable', 'omni couldn’t reach gateway.acme.example. Check the URL, and that this machine is on the right network or VPN.'),
   key: failed('bad_key', 'gateway.acme.example refused the key. Check it, and check how the gateway wants it sent: as x-api-key, or as Authorization: Bearer.', 401),
   style: failed('wrong_style', 'gateway.acme.example answered, but not as the Anthropic Messages API. Try the other API style.', 404),
+  'openrouter-refused': failed('bad_key', 'openrouter.ai refused the key. Check it and try again.', 401),
   models: failed('no_models', 'gateway.acme.example can’t list its models, so omni has nothing to test with. Add a model by hand and test again.'),
   cert: failed('untrusted_cert', 'This machine doesn’t trust gateway.acme.example’s certificate, so omni sent nothing more. If your company runs its own certificate authority, add it to this machine’s trusted certificates. omni has no setting of its own for one.'),
   mtls: failed('client_cert', 'gateway.acme.example asks for a client certificate, and omni can’t present one yet.'),
@@ -239,8 +245,9 @@ function fixtureGateways(state: string, testState: string): SetupApi['gateways']
     refresh: async (name): Promise<GatewayRefreshResult> => {
       if (!list.realCredentials) return { ran: false, listed: false, models: [], reasonCode: 'held', problem: heldWords(name) }
       const listedAt = new Date().toISOString()
-      change((list.gateways ?? []).map((g) => (g.name === name ? { ...g, listed: listedModels, listedAt } : g)))
-      return { ran: true, listed: true, models: listedModels, listedAt }
+      const models = name === 'openrouter' ? openRouterListed : listedModels
+      change((list.gateways ?? []).map((g) => (g.name === name ? { ...g, listed: models, listedAt } : g)))
+      return { ran: true, listed: true, models, listedAt }
     },
     remove: async (name) => change((list.gateways ?? []).filter((g) => g.name !== name)),
     select: async (name, model) => {

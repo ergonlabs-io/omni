@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/clientcert"
@@ -119,6 +120,12 @@ func (c *client) probeList(ctx context.Context, got *ProbeResult) (stop bool) {
 	req.Header = c.headers.Clone()
 	req.Header.Set("Accept", "application/json")
 	req.Header.Del("Content-Type")
+	// OpenRouter answers Anthropic's version header with a page of other names for a few
+	// of its models, and its whole list without it.
+	openRouter := strings.EqualFold(req.URL.Hostname(), "openrouter.ai")
+	if openRouter {
+		req.Header.Del("anthropic-version")
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		got.Outcome = transportOutcome(ctx, err)
@@ -134,14 +141,15 @@ func (c *client) probeList(ctx context.Context, got *ProbeResult) (stop bool) {
 	case s == http.StatusOK:
 		var list struct {
 			Data []struct {
-				ID string `json:"id"`
+				ID         string          `json:"id"`
+				Parameters json.RawMessage `json:"supported_parameters"`
 			} `json:"data"`
 		}
 		if json.NewDecoder(io.LimitReader(resp.Body, maxProbeList)).Decode(&list) == nil && list.Data != nil {
 			got.Listed = true
 			seen := make(map[string]bool, len(list.Data))
 			for _, m := range list.Data {
-				if !seen[m.ID] && config.ValidModelName(m.ID) && !holdsKey(m.ID, c.secret) {
+				if !seen[m.ID] && config.ValidModelName(m.ID) && !holdsKey(m.ID, c.secret) && !(openRouter && cantUseTools(m.Parameters)) {
 					got.Models = append(got.Models, m.ID)
 				}
 				seen[m.ID] = true
@@ -168,6 +176,13 @@ func (c *client) probeList(ctx context.Context, got *ProbeResult) (stop bool) {
 		return false
 	}
 	return true
+}
+
+// cantUseTools reports a model that says what it takes and doesn't list tools, which
+// omni's sessions can't work without. One that doesn't say is left in.
+func cantUseTools(parameters json.RawMessage) bool {
+	var takes []string
+	return json.Unmarshal(parameters, &takes) == nil && takes != nil && !slices.Contains(takes, "tools")
 }
 
 // holdsKey reports whether a name a server sent shares any run of minKeyPart characters

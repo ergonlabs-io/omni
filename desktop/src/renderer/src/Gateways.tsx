@@ -195,15 +195,24 @@ export function QuickConnect({ api, list, onChanged }: { api: GatewayApi; list?:
 }
 
 // OPENROUTER is the one gateway set up from a key alone: a person with no company
-// gateway and no provider account needs nothing else to start.
-const OPENROUTER = { name: 'openrouter', host: 'openrouter.ai', url: 'https://openrouter.ai/api', model: 'deepseek/deepseek-v4.1-flash' }
+// gateway and no provider account needs nothing else to start. It names no model:
+// which one to use is the person's to pick from OpenRouter's own list.
+const OPENROUTER = { name: 'openrouter', host: 'openrouter.ai', url: 'https://openrouter.ai/api' }
 
-// connectOpenRouter saves the gateway and its key, tries one call, and only then sends
-// prompts there. It returns what to tell the person if it stopped short.
-export async function connectOpenRouter(api: GatewayApi, key: string, model: string, existing?: Gateway): Promise<string | undefined> {
+// saveOpenRouterKey saves the gateway and its key and asks for the list of models, which
+// calls none of them. It returns what to tell the person if there's no list to choose from.
+export async function saveOpenRouterKey(api: GatewayApi, key: string, existing?: Gateway): Promise<string | undefined> {
   const base = existing ? saved(existing) : { name: OPENROUTER.name, url: OPENROUTER.url, apiStyle: 'anthropic', authScheme: 'bearer' }
-  await api.save({ ...base, credential: 'key', model, replace: !!existing })
+  await api.save({ ...base, credential: 'key', replace: !!existing })
   await api.setKey(OPENROUTER.name, key)
+  const result = await api.refresh(OPENROUTER.name)
+  if (result.listed && result.models?.length) return undefined
+  return result.problem ?? 'OpenRouter listed no models. Try again in a moment.'
+}
+
+// chooseOpenRouterModel tries one call to the model the person picked, and only then makes it
+// what new sessions use.
+export async function chooseOpenRouterModel(api: GatewayApi, model: string): Promise<string | undefined> {
   const result = await api.test(OPENROUTER.name, model)
   if (!result.ok) return result.problem ?? 'The test call didn’t work.'
   await api.select(OPENROUTER.name, model)
@@ -213,43 +222,82 @@ export async function connectOpenRouter(api: GatewayApi, key: string, model: str
 // The sentence above the button is what the person agrees to by pressing it.
 function ConnectOpenRouter({ api, existing, locked, onChanged }: { api: GatewayApi; existing?: Gateway; locked?: string; onChanged: () => void }) {
   const [key, setKey] = useState('')
-  const [model, setModel] = useState(existing?.model || OPENROUTER.model)
-  const [busy, setBusy] = useState(false)
+  const [rekey, setRekey] = useState(false)
+  const [search, setSearch] = useState('')
+  const [model, setModel] = useState('')
+  const [busy, setBusy] = useState<string>()
   const [problem, setProblem] = useState<string>()
 
   // A gateway of this name that goes somewhere else is the person's own, and is left be.
   if (existing && (existing.host !== OPENROUTER.host || !existing.editable)) return null
 
-  const connect = async (e: FormEvent) => {
-    e.preventDefault()
-    const sent = key.trim()
-    setKey('')
-    setBusy(true)
+  const listed = existing?.keySaved ? (existing.listed ?? []) : []
+  const choosing = listed.length > 0 && !rekey
+  const found = listed.filter((m) => m.toLowerCase().includes(search.trim().toLowerCase())).sort()
+  // What a search has hidden can't be what the button uses.
+  const chosen = found.includes(model) ? model : ''
+
+  const run = async (label: string, work: () => Promise<string | undefined>) => {
+    setBusy(label)
     setProblem(undefined)
     try {
-      setProblem(await connectOpenRouter(api, sent, model.trim(), existing))
+      const stopped = await work()
+      setProblem(stopped)
+      if (!stopped) setRekey(false)
     } catch (e) {
       setProblem(message(e))
     }
-    setBusy(false)
+    setBusy(undefined)
     onChanged()
   }
 
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (choosing) return void run('Testing…', () => chooseOpenRouterModel(api, chosen))
+    const sent = key.trim()
+    setKey('')
+    void run('Getting models…', () => saveOpenRouterKey(api, sent, existing))
+  }
+
   return (
-    <form className="agent-card gw-card gw-quick" aria-label="Connect OpenRouter" onSubmit={connect}>
+    <form className="agent-card gw-card gw-quick" aria-label="Connect OpenRouter" onSubmit={submit}>
       <strong>Connect OpenRouter</strong>
       <p className="agent-note">
         One key for many AI models, paid as you go. Get a key at openrouter.ai/keys. Your prompts, and what omni reads for them, are sent to openrouter.ai and on to the model’s maker.
       </p>
-      <div className="gw-line gw-typed">
-        <input type="password" aria-label="OpenRouter key" placeholder="Paste your OpenRouter key" value={key} autoComplete="off" spellCheck={false} onChange={(e) => setKey(e.target.value)} />
-      </div>
-      <div className="gw-line gw-typed">
-        <input aria-label="Model" value={model} spellCheck={false} onChange={(e) => setModel(e.target.value)} />
-        <button className="btn primary" type="submit" disabled={busy || !key.trim() || !model.trim() || !!locked}>
-          {busy ? 'Connecting…' : 'Connect'}
-        </button>
-      </div>
+      {choosing ? (
+        <>
+          <p className="agent-note">Your key is saved. Choose the model new sessions use. You can change it later under Default model in Models &amp; accounts.</p>
+          <div className="gw-line gw-typed">
+            <input type="search" aria-label="Search models" placeholder={`Search ${listed.length} models`} value={search} spellCheck={false} onChange={(e) => setSearch(e.target.value)} />
+          </div>
+          <select className="gw-pick" aria-label="Model" size={8} value={chosen} onChange={(e) => setModel(e.target.value)}>
+            {/* React highlights the first row when no option has the value, and clicking
+                a highlighted row changes nothing: this one is there to hold "none". */}
+            <option value="" disabled hidden />
+            {found.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+          <div className="gw-line">
+            <button className="btn primary" type="submit" disabled={!!busy || !chosen || !!locked}>
+              {busy ?? 'Use this model'}
+            </button>
+            <button className="link" type="button" disabled={!!busy} onClick={() => setRekey(true)}>
+              Use a different key
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className="gw-line gw-typed">
+          <input type="password" aria-label="OpenRouter key" placeholder="Paste your OpenRouter key" value={key} autoComplete="off" spellCheck={false} onChange={(e) => setKey(e.target.value)} />
+          <button className="btn primary" type="submit" disabled={!!busy || !key.trim() || !!locked}>
+            {busy ?? 'Continue'}
+          </button>
+        </div>
+      )}
       {locked && <p className="agent-note">{typeset(locked)}</p>}
       {problem && <Bad>{typeset(problem)}</Bad>}
     </form>

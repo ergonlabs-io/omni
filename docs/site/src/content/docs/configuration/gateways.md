@@ -27,7 +27,10 @@ send prompts where they always did.
 ## Add one
 
 In the app, open Settings, then API providers. For OpenRouter, paste your key under
-**Connect OpenRouter**: omni saves it, makes one test call, and uses it for new sessions.
+**Connect OpenRouter**. omni saves it and lists OpenRouter's models that can use tools.
+Pick one: omni makes one test call to it and uses it for new sessions until you choose
+another under **Default model** in **Models & accounts**. A default you set for one
+project still applies in that project.
 For any other gateway choose **Add a gateway**, or use the command line:
 
 ```sh
