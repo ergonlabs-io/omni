@@ -70,8 +70,11 @@ type stepPlan struct {
 	Takeover bool   `json:"takeover"`
 	// Offered says a navigation's address is exactly one a link in the last read of
 	// the page pointed to, so the page wrote it and not the model.
-	Offered bool   `json:"offered,omitempty"`
-	Refusal string `json:"refusal"`
+	Offered bool `json:"offered,omitempty"`
+	// Scripted says where the step sends is the page's script's to decide: a
+	// javascript: link or form action, which has no address to show.
+	Scripted bool   `json:"scripted,omitempty"`
+	Refusal  string `json:"refusal"`
 	// Point is where on the viewport the element is, for a pane to show. It is a
 	// place, never words, and the model doesn't get it.
 	Point *firstparty.Point `json:"point,omitempty"`
@@ -396,6 +399,11 @@ func typedText(in input) string {
 // unreadableAddress stands for an address a step goes to that omni couldn't read.
 const unreadableAddress = "an address omni couldn't read"
 
+// scriptedAddress stands for where a step sends when the page's script decides it.
+// Nothing marks such a step's flow as going to another site: a page's script can
+// send anywhere at any time, which no one step's question can cover.
+const scriptedAddress = "wherever the page's script sends it"
+
 // consequence is what a person asked about a step is shown of its exact values, and
 // of another origin it sends to: the address it goes to, the text it types, and what
 // was typed on the site before, which a submit may send. The address of a link or a
@@ -430,6 +438,9 @@ func (m *Servers) consequence(conn *connection, tool string, in input, plan step
 			exact = append(exact, event.ConsequenceValue{Label: event.ValueAddress, Value: plan.Target})
 			c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueAddress, Value: event.ScrubAddress(plan.Target)})
 		}
+	}
+	if plan.Target == "" && plan.Scripted {
+		c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueAddress, Value: scriptedAddress})
 	}
 	switch tool {
 	case typeTool:

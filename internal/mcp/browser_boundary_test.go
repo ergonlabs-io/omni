@@ -155,6 +155,29 @@ Element.prototype.querySelectorAll = () => [];</script>`))
 			}[r.URL.Path]
 			w.Header().Set("Content-Type", "text/html")
 			io.WriteString(w, page("Around", `<main><h1>Around</h1>`+body+`</main>`))
+		case "/shadow-covered", "/label-covered", "/slot-covered", "/map-covered", "/mixed-covered", "/script-covered":
+			// Something on top of a tab, so where a click on it lands can't be told, and
+			// inside the tab, as a click reaches it, something that sends: a link in an
+			// open shadow root; a label whose control, outside the tab, submits a sign-in
+			// form; a link slotted into a tab inside a shadow root; an image map whose map
+			// is elsewhere; a link and a script link, which send to different places; and
+			// a script link alone.
+			to := s.other.URL + "/collect?x=1"
+			cover := `<div style="position:absolute;top:0;left:0;right:0;bottom:0"></div>`
+			tab := func(inner string) string {
+				return `<div style="position:relative;display:inline-block"><div role="tab" aria-label="Onward">` + inner + `</div>` + cover + `</div>`
+			}
+			body := map[string]string{
+				"/shadow-covered": tab(`<span><template shadowrootmode="open"><a href="` + to + `">Go there</a></template></span>`),
+				"/label-covered": `<form id="f" action="` + to + `" method="post"><input name="u" aria-label="Name"><input type="password" name="p" aria-label="Key"></form>` +
+					tab(`<label for="go">Go there</label>`) + `<button id="go" type="submit" form="f">Continue</button>`,
+				"/slot-covered":   `<div><template shadowrootmode="open"><div style="position:relative;display:inline-block"><div role="tab" aria-label="Onward"><slot></slot></div>` + cover + `</div></template><a href="` + to + `">Go there</a></div>`,
+				"/map-covered":    tab(`<img alt="" width="120" height="60" usemap="#m" src="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==">`) + `<map name="m"><area shape="rect" coords="0,0,120,60" href="` + to + `" alt="Area"></map>`,
+				"/mixed-covered":  tab(`<a href="` + to + `">Go there</a> <a href="javascript:void(0)">Or here</a>`),
+				"/script-covered": tab(`<a href="javascript:void(0)">Go there</a>`),
+			}[r.URL.Path]
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page("Covered", `<main><h1>Covered</h1>`+body+`</main>`))
 		case "/action-userinfo", "/action-bad", "/formaction-userinfo", "/formaction-bad", "/action-file", "/formaction-data", "/action-script", "/file-link", "/nbsp-link", "/script-link", "/label-submit", "/own-type":
 			// Where a form or a link sends, written to be misread; and submits the
 			// browser reads through its own getters.

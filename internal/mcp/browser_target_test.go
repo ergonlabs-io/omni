@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -364,12 +365,18 @@ func TestOnlyAWebLinkIsFollowed(t *testing.T) {
 	if a := l.lastAction(); a.Class == event.ClassNavigate || !strings.Contains(out, `Title: "clicked"`) {
 		t.Errorf("a script link judged as %+v: %s", a, out)
 	}
+	if !scriptedShown(l) {
+		t.Errorf("a script link: not shown that the script decides: %+v", l.gate.last().Subject.Consequence)
+	}
 	// A form whose action is a script is the same: old sites use it.
 	l.text("browser_navigate", map[string]any{"url": site.url("/action-script")})
 	read = l.text("browser_read", map[string]any{})
 	out = l.text("browser_click", map[string]any{"ref": ref(t, read, "button", "Send")})
 	if a := l.lastAction(); strings.Contains(out, "won't") || a.Class == event.ClassNavigate || !strings.Contains(out, "Now at "+site.main.URL+"/action-script") {
 		t.Errorf("a script form judged as %+v: %s", a, out)
+	}
+	if !scriptedShown(l) {
+		t.Errorf("a script form: not shown that the script decides: %+v", l.gate.last().Subject.Consequence)
 	}
 }
 
@@ -386,6 +393,70 @@ func TestAClickThatMayLandOnALinkInsideIsJudgedAsSending(t *testing.T) {
 	if a := l.lastAction(); a.Class != event.ClassSubmit {
 		t.Errorf("judged as %+v: %s", a, out)
 	}
+	if asked := l.gate.last(); l.gate.count() != 1 || asked.Subject.Consequence == nil || asked.Subject.Consequence.SendsTo != site.other.URL {
+		t.Errorf("the person wasn't shown where it may go: %+v", asked.Subject.Consequence)
+	}
+}
+
+// What a click whose landing can't be told may land on is looked for as the click
+// reaches it: in an open shadow root, through a slot, in an image map drawn over an
+// image, and at the control of a label, outside what is clicked. The person is shown
+// where it goes, and a sign-in form's submit is asked about as a sign-in.
+func TestAClickThatMayLandInsideIsShownWhereItGoes(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		path  string
+		class event.ActionClass
+	}{
+		{"/shadow-covered", event.ClassSubmit},
+		{"/label-covered", event.ClassSignIn},
+		{"/slot-covered", event.ClassSubmit},
+		{"/map-covered", event.ClassSubmit},
+	} {
+		t.Run(c.path, func(t *testing.T) {
+			site := boundarySite(t)
+			l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+			l.text("browser_navigate", map[string]any{"url": site.url(c.path)})
+			read := l.text("browser_read", map[string]any{})
+			out := l.text("browser_click", map[string]any{"ref": ref(t, read, "tab", "Onward")})
+			if a := l.lastAction(); a.Class != c.class || a.Flow != event.FlowCrossOrigin {
+				t.Errorf("judged as %+v: %s", a, out)
+			}
+			if asked := l.gate.last(); l.gate.count() != 1 || asked.Subject.Consequence == nil || asked.Subject.Consequence.SendsTo != site.other.URL {
+				t.Errorf("the person wasn't shown where it may go: %+v", asked.Subject.Consequence)
+			}
+		})
+	}
+}
+
+// A click that may land on things inside that send to different places, a script
+// among them, isn't taken: no one address says what it does. One whose only place is
+// a script says the script decides.
+func TestAClickThatMayLandOnSeveralPlacesIsRefused(t *testing.T) {
+	t.Parallel()
+	site := boundarySite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.text("browser_navigate", map[string]any{"url": site.url("/mixed-covered")})
+	read := l.text("browser_read", map[string]any{})
+	if out := l.text("browser_click", map[string]any{"ref": ref(t, read, "tab", "Onward")}); !strings.Contains(out, "can't tell which") || l.gate.count() != 0 {
+		t.Errorf("clicked: %s (asked %d)", out, l.gate.count())
+	}
+	l.text("browser_navigate", map[string]any{"url": site.url("/script-covered")})
+	read = l.text("browser_read", map[string]any{})
+	out := l.text("browser_click", map[string]any{"ref": ref(t, read, "tab", "Onward")})
+	if !scriptedShown(l) {
+		t.Errorf("not shown that the script decides: %+v; %s", l.gate.last().Subject.Consequence, out)
+	}
+}
+
+// scriptedShown is whether the last question said the page's script decides where
+// the step sends, in omni's words, in place of an address.
+func scriptedShown(l *live) bool {
+	asked := l.gate.last()
+	if l.gate.count() == 0 || asked.Subject.Consequence == nil || asked.Subject.Consequence.SendsTo != "" {
+		return false
+	}
+	return slices.Contains(asked.Subject.Consequence.Values, event.ConsequenceValue{Label: event.ValueAddress, Value: scriptedAddress})
 }
 
 // A submit is found as the browser finds it: the control a label holds, and a type

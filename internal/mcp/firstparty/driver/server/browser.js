@@ -2203,6 +2203,7 @@ function inPage(el, req) {
       // from there; outside the element (something on top), from the element itself.
       let start = el;
       let unsure = false;
+      let unsureAt = false;
       {
         // As Playwright picks it: the first of the element's boxes that, cut to the
         // viewport, has any area, and its middle.
@@ -2233,13 +2234,7 @@ function inPage(el, req) {
         // An image map's area is in its map, not in the image it is drawn over.
         if (hit && hit.tagName === 'AREA' && (el.tagName === 'IMG' || E.querySelector.call(el, 'img[usemap]'))) inside = true;
         if (inside) start = hit;
-        if (!inside || clipped) {
-          // Where the click lands can't be told, or is told from a box the viewport
-          // cuts: something inside that would send makes the step one that may.
-          const inner = E.querySelectorAll.call(el, 'a,area,button,input');
-          unsure = [...inner].some((e) => linkHref(e) !== null || (e.tagName === 'BUTTON' && typeOf(e) === 'submit') ||
-            (e.tagName === 'INPUT' && ['submit', 'image'].includes(typeOf(e))));
-        }
+        if (!inside || clipped) unsureAt = true;
       }
       let act = null;
       let near = null;
@@ -2308,6 +2303,87 @@ function inPage(el, req) {
       let linkTo = link ? address(linkHref(link), true) : '';
       const script = /^javascript:/i.test(linkTo);
       if (script) linkTo = '';
+      const formScript = !!form && formAction === '' && !unreadable;
+      // Where the click lands can't be told (something is on top of the element), or is
+      // told from a box the viewport cuts: whatever inside the element would send, the
+      // click may set off. Inside is the flat tree, as a click reaches it: open shadow
+      // roots, what is slotted into a slot, an image map's areas, and the control of a
+      // label. (A closed shadow root is out of reach: see parentOf.) Each place one may
+      // send to is gathered, a script's or a frame's as a place of its own, since what it
+      // does can't be told. One place is the step's target, shown to the person; more
+      // than one, and the click is refused, as no one address would say what it does.
+      // Something on top is safe to judge through only because the click waits for the
+      // element to receive it (no force, no click at a point).
+      let mayGo = '';
+      let mayScript = false;
+      let several = false;
+      let innerPassword = false;
+      let innerWords = '';
+      if (unsureAt) {
+        const places = new Set();
+        // What a click on el's own part does, where no sender inside is hit.
+        if (linkTo) places.add(linkTo);
+        else if (script) places.add('script');
+        if (submitter(act) && form) places.add(formAction || (unreadable ? 'unreadable' : 'script'));
+        const sendsTo = (e) => {
+          const f = ownerOf(e);
+          if (!f) return; // a submit button with no form sends nothing
+          const own = attr(e, 'formaction');
+          const to = address(own !== null && own !== undefined ? own : attr(f, 'action'));
+          places.add(/^javascript:/i.test(to) ? 'script' : to || 'unreadable');
+          if (E.querySelector.call(f, 'input[type=password i]')) innerPassword = true;
+          innerWords += ' ' + [...E.querySelectorAll.call(f, 'button,input[type=submit i],input[type=image i]')].map(say).join(' ');
+        };
+        const stack = [...el.children];
+        if (el.shadowRoot) stack.push(...el.shadowRoot.children);
+        const met = new Set();
+        let n = 0;
+        while (stack.length && n++ < 5000) {
+          const e = stack.pop();
+          if (met.has(e)) continue;
+          met.add(e);
+          const t = e.tagName;
+          const h = linkHref(e);
+          if (h !== null) {
+            unsure = true;
+            const to = address(h, true);
+            places.add(/^javascript:/i.test(to) ? 'script' : to || 'unreadable');
+          } else if (submitter(e)) {
+            unsure = true;
+            sendsTo(e);
+          } else if (t === 'LABEL') {
+            const c = P(win.HTMLLabelElement.prototype, 'control', e);
+            if (c && submitter(c)) {
+              unsure = true;
+              sendsTo(c);
+            }
+          } else if (t === 'IFRAME' || t === 'FRAME' || t === 'OBJECT' || t === 'EMBED') {
+            // A click in a frame is its document's, which this doesn't read.
+            unsure = true;
+            places.add('frame');
+          }
+          if (t === 'SLOT' && typeof e.assignedElements === 'function') stack.push(...e.assignedElements({ flatten: true }));
+          if (t === 'IMG' && attr(e, 'usemap')) {
+            const name = String(attr(e, 'usemap')).replace(/^#/, '');
+            const root = win.Node.prototype.getRootNode.call(e);
+            const maps = (root.nodeType === 9 ? win.Document.prototype : win.DocumentFragment.prototype).querySelectorAll.call(root, 'map');
+            const m = [...maps].find((x) => attr(x, 'name') === name || x.id === name);
+            if (m) stack.push(...m.children);
+          }
+          stack.push(...e.children);
+          if (e.shadowRoot) stack.push(...e.shadowRoot.children);
+        }
+        if (unsure) {
+          if (places.has('unreadable')) unreadable = true;
+          places.delete('unreadable');
+          several = places.size > 1;
+          if (places.size === 1) {
+            const only = [...places][0];
+            if (only === 'script' || only === 'frame') mayScript = true;
+            else mayGo = only;
+          }
+        }
+      }
       return {
         tag, type, role, editable, hidden,
         secret: secret(el),
@@ -2320,7 +2396,9 @@ function inPage(el, req) {
         // A click on something inside a control is that control's: its own role,
         // which the page chose, says nothing of what the click does.
         inControl: act !== el,
-        unsure,
+        unsure, mayGo, mayScript, several, innerPassword, innerWords: innerWords.slice(0, 300),
+        // A link or a form that sends by the page's script: where it goes is the script's.
+        linkScript: script, formScript,
         href: linkTo,
         words: say(act !== el ? act : el).slice(0, 300),
         form: !!form, formAction, formPassword, formWords, unreadable, linked: !!link && !script,
@@ -2744,6 +2822,7 @@ function leaving(p, url) {
     // omni's own navigation has replaced the document: what was typed there goes
     // nowhere with it. One that never replaced it (a fragment, a 204, a download, a
     // failure) leaves the typed document typed.
+    own.cleared = typedDocs.get(p) === navCount(p) || Date.now() - (typedPages.get(p) || 0) < TYPED_WINDOW;
     typedDocs.delete(p);
     typedPages.delete(p);
     return;
@@ -2766,13 +2845,22 @@ function leaving(p, url) {
 const ownGotos = new WeakMap();
 
 function ownGoto(p, url, go) {
-  const mark = { doc: navCount(p), urls: new Set([noFragment(url)]) };
+  const mark = { doc: navCount(p), url: noFragment(url), urls: new Set([noFragment(url)]), reqs: new Set(), first: null, cleared: false };
   ownGotos.set(p, mark);
   const drop = () => {
     if (ownGotos.get(p) === mark && navCount(p) === mark.doc) ownGotos.delete(p);
   };
   return go().then((res) => {
     if (!res) drop();
+    else if (mark.first) {
+      // The request taken for the goto's own was the first to its address after it
+      // began; a page's own move to the same address can come first. If the goto's
+      // own chain doesn't start there, what was taken as omni's was the page's: the
+      // typed window it closed opens again, as for any move of the page's.
+      let root = res.request();
+      while (root && root.redirectedFrom()) root = root.redirectedFrom();
+      if (root !== mark.first && mark.cleared) typedPages.set(p, Date.now());
+    }
     return res;
   }, (e) => {
     drop();
@@ -2780,14 +2868,28 @@ function ownGoto(p, url, go) {
   });
 }
 
-// ownRedirect adds a redirect of omni's own navigation to its chain.
+// ownRedirect follows omni's own navigation's request down its redirect chain: the
+// first top-level GET to its address once it began, with nothing in its body, and then
+// each request a request of the chain is redirected to. An address is on the chain
+// only by that, not by matching one already on it, so a page's own request to an
+// address of the chain isn't taken for omni's.
 function ownRedirect(page, r) {
   const own = ownGotos.get(page);
   if (!own) return;
   try {
+    if (!r.isNavigationRequest() || r.frame() !== page.mainFrame()) return;
     const from = r.redirectedFrom();
-    if (!from || !r.isNavigationRequest() || r.frame() !== page.mainFrame()) return;
-    if (own.urls.has(noFragment(from.url()))) own.urls.add(noFragment(r.url()));
+    if (!from) {
+      if (!own.first && r.method() === 'GET' && !r.postData() && noFragment(r.url()) === own.url) {
+        own.first = r;
+        own.reqs.add(r);
+      }
+      return;
+    }
+    if (own.reqs.has(from)) {
+      own.reqs.add(r);
+      own.urls.add(noFragment(r.url()));
+    }
   } catch {
     // A request with no frame isn't a navigation of the page.
   }
@@ -3118,6 +3220,7 @@ async function plan(tool, args) {
     if (box) out.point = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
     out.class = classify(tool, f, args);
     out.target = targetOf(tool, f, args, out.class);
+    out.scripted = !out.target && scriptedOf(tool, f, args);
   }
   if (tool === 'browser_request_takeover') {
     // Only the person can show the browser in a window, and not every browser may have
@@ -3152,7 +3255,20 @@ function offered(target, base) {
 function targetOf(tool, f, args, cls) {
   if (cls === 'navigate' || (tool === 'browser_click' && f.href)) return String(f.href || '');
   if ((tool === 'browser_type' ? args.submit : f.submits) && f.formAction) return String(f.formAction);
+  // A click that may land on what is inside, all of which sends to one place.
+  if (tool === 'browser_click' && f.unsure && f.mayGo) return String(f.mayGo);
   return '';
+}
+
+// scriptedOf is whether where a step sends is the page's script's to decide: a
+// javascript: link or form action, or, for a click that may land on what is inside,
+// a script or a frame as the one place it may send. A person is told so, in omni's
+// words, where an address would be.
+function scriptedOf(tool, f, args) {
+  if (tool === 'browser_type') return !!(args.submit && f.formScript);
+  if (tool !== 'browser_click' || f.href) return false;
+  if (f.submits) return !!f.formScript;
+  return !!(f.linkScript || (f.unsure && f.mayScript));
 }
 
 // usable refuses an element no step should touch, whatever it would bring about: one
@@ -3160,11 +3276,16 @@ function targetOf(tool, f, args, cls) {
 // address omni can't show a person as it is.
 function usable(tool, f, args) {
   const ref = args.ref;
-  const sends = (tool === 'browser_click' && (f.linked || f.submits)) || (tool === 'browser_type' && args.submit === true);
+  const sends = (tool === 'browser_click' && (f.linked || f.submits || f.unsure)) || (tool === 'browser_type' && args.submit === true);
   if (sends) {
     // A page's text that isn't an address would otherwise stand where one is shown.
     if (f.unreadable) refuse(`omni can't read the address ${ref} sends to, so it won't act on it.`);
-    const to = tool === 'browser_click' && f.linked ? f.href : f.formAction;
+    // No one address says what a click does that may land on any of several things
+    // inside that send to different places.
+    if (tool === 'browser_click' && f.several && !f.linked && !f.submits) {
+      refuse(`omni can't tell which of the links or buttons inside ${ref} a click would land on, and they send to different places, so it won't click it. Click the one you mean.`);
+    }
+    const to = tool === 'browser_click' && f.linked ? f.href : tool === 'browser_click' && !f.submits && f.unsure ? f.mayGo : f.formAction;
     let u = null;
     try {
       u = to ? new URL(to) : null;
@@ -3193,7 +3314,7 @@ function classify(tool, f, args) {
   // A submit is a submit whatever role the page gave it or what is inside it.
   if (f.submits) return submitClass(f);
   // A click whose landing can't be told, on something holding a link or a submit.
-  if (f.unsure) return highest('submit', ...consequences(f.words));
+  if (f.unsure) return highest('submit', f.innerPassword ? 'signin' : 'submit', ...consequences(`${f.words} ${f.innerWords}`));
   // Inside a control, the control decides: a role the page gave the element clicked
   // never lowers it.
   if (f.inControl) return highest(f.actEditable || f.actCheckable ? 'type' : 'submit', ...consequences(f.words));
@@ -3237,7 +3358,8 @@ async function approved(id, tool, args) {
     const cls = classify(tool, f, args);
     if (!same || cls !== p.class) refuse('The element changed after this step was approved, so it wasn\'t taken. Read the page again.');
     // A page can point a link or a form somewhere else while a person is asked.
-    if (targetOf(tool, f, args, cls) !== p.target) refuse('Where this step sends to changed after this step was approved, so it wasn\'t taken. Read the page again.');
+    const target = targetOf(tool, f, args, cls);
+    if (target !== p.target || (!target && scriptedOf(tool, f, args)) !== !!p.scripted) refuse('Where this step sends to changed after this step was approved, so it wasn\'t taken. Read the page again.');
   }
   return p;
 }
@@ -4501,6 +4623,7 @@ async function call(params, lease) {
         // person's question and the log, so they go without it.
         const out = { plan: id, url: hideTyped(p.url, 'typed-by-the-person'), target: hideTyped(p.target, 'typed-by-the-person'), class: p.class, element: hideTyped(p.element), takeover: p.takeover };
         if (p.offered) out.offered = true;
+        if (p.scripted) out.scripted = true;
         if (p.point) out.point = p.point;
         return json(out);
       } catch (e) {
