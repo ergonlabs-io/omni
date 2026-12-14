@@ -146,6 +146,9 @@ var (
 	ErrFull = errors.New("memory: the project has as many notes as it can keep")
 	// ErrTainted refuses to make active what outside content wrote.
 	ErrTainted = errors.New("memory: an entry written by a session that held outside content needs a person to accept it")
+	// ErrBusy is a write that waited its turn too long behind other writers to the
+	// same folder, such as the daemon's and the command line's. Nothing was written.
+	ErrBusy = errors.New("memory: another writer holds the store")
 )
 
 var (

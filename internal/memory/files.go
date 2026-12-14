@@ -642,7 +642,7 @@ func lock(path string) (func(), error) {
 		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(deadline) {
 			syscall.Close(fd)
 			if errors.Is(err, syscall.EWOULDBLOCK) {
-				return nil, errors.New("memory: another writer holds the store")
+				return nil, ErrBusy
 			}
 			return nil, err
 		}

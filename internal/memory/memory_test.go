@@ -140,7 +140,10 @@ func TestConcurrentWritersLoseNothing(t *testing.T) {
 					var n int
 					fmt.Sscan(cur.Body, &n)
 					cur.Body = fmt.Sprint(n + 1)
-					if _, err := st.Put(ctx, cur); errors.Is(err, ErrConflict) {
+					// A writer kept waiting behind the others past lockWait, which a
+					// loaded machine's slow fsyncs can do, wrote nothing and tries
+					// again, as one that lost the race does.
+					if _, err := st.Put(ctx, cur); errors.Is(err, ErrConflict) || errors.Is(err, ErrBusy) {
 						continue
 					} else if err != nil {
 						t.Error(err)
