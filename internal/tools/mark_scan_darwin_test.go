@@ -121,3 +121,71 @@ func TestOnlyALiveParentSureNotTheCommandsVouches(t *testing.T) {
 		})
 	}
 }
+
+// A process found carrying the mark is stopped, and so is what it has started, down
+// the tree, before any of them is killed: one that forks as fast as it can has always
+// forked again by the time it is stopped, and its child stays its child only while it
+// is stopped. A child that answers unsure is the command's newborn; one in no sandbox,
+// one that allows any name and one that has gone are left alone, as is everything
+// when what was found no longer carries the mark.
+func TestEndFoundStopsWhatTheFoundStartedBeforeKillingAny(t *testing.T) {
+	type signal struct {
+		pid int
+		sig syscall.Signal
+	}
+	stop := func(pid int) signal { return signal{pid, syscall.SIGSTOP} }
+	kill := func(pid int) signal { return signal{pid, syscall.SIGKILL} }
+	for _, c := range []struct {
+		name      string
+		sandboxes map[int]string
+		// children says each process's children; late are a process's children only
+		// from the second time it is asked, as a fork it was inside finishes.
+		children, late map[int][]int
+		want           []signal
+	}{
+		{"gone before it is stopped", map[int]string{10: "refuses"}, map[int][]int{10: {11}}, nil, nil},
+		{"a chain", map[int]string{10: "marked", 11: "refuses", 12: "marked"},
+			map[int][]int{10: {11}, 11: {12}}, nil,
+			[]signal{stop(10), stop(11), stop(12), kill(10), kill(11), kill(12)}},
+		{"children not the command's", map[int]string{10: "marked", 11: "none", 12: "any", 13: "gone", 14: "marked"},
+			map[int][]int{10: {11, 12, 13, 14}}, nil,
+			[]signal{stop(10), stop(14), kill(10), kill(14)}},
+		{"a fork that finishes after a pass", map[int]string{10: "marked", 11: "marked", 12: "refuses"},
+			map[int][]int{10: {11}}, map[int][]int{11: {12}},
+			[]signal{stop(10), stop(11), stop(12), kill(10), kill(11), kill(12)}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			oldCheck, oldList := checkSandbox, listChildren
+			t.Cleanup(func() { checkSandbox, listChildren = oldCheck, oldList })
+			checkSandbox = func(pid int, op string, _ uintptr, name string) int {
+				kind := c.sandboxes[pid]
+				switch {
+				case kind == "gone":
+					return -1
+				case kind == "none":
+					return 0
+				case op == "":
+					return 1 // sandboxed
+				case kind == "refuses":
+					return 1
+				case kind == "marked" && name != testMark:
+					return 1 // refuses the control name
+				}
+				return 0
+			}
+			asked := map[int]int{}
+			listChildren = func(pid int) []int {
+				asked[pid]++
+				if asked[pid] > 1 {
+					return append(slices.Clone(c.children[pid]), c.late[pid]...)
+				}
+				return c.children[pid]
+			}
+			var got []signal
+			endFound(10, testMark, testMark+"-control", func(pid int, sig syscall.Signal) { got = append(got, signal{pid, sig}) })
+			if !slices.Equal(got, c.want) {
+				t.Errorf("sent %v, want %v", got, c.want)
+			}
+		})
+	}
+}

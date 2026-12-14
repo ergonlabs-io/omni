@@ -1,9 +1,7 @@
 package tools
 
 import (
-	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -150,29 +148,6 @@ func TestEndMarkedGivesUp(t *testing.T) {
 		found, gone := endMarked(testMark)
 		if found != test.found || gone != test.gone {
 			t.Errorf("%+v: found %v, gone %v", test.answer, found, gone)
-		}
-	}
-}
-
-// A process found is stopped before it is killed, so it can fork no more in between,
-// and each signal waits on its still being the one found.
-func TestEndOnSightStopsThenKillsWhileItIsStillTheOne(t *testing.T) {
-	for _, test := range []struct {
-		still []bool
-		want  []syscall.Signal
-	}{
-		{[]bool{true, true}, []syscall.Signal{syscall.SIGSTOP, syscall.SIGKILL}},
-		{[]bool{true, false}, []syscall.Signal{syscall.SIGSTOP}},
-		{[]bool{false}, nil},
-	} {
-		asked := 0
-		var sent []syscall.Signal
-		endOnSight(func() bool {
-			asked++
-			return test.still[asked-1]
-		}, func(sig syscall.Signal) { sent = append(sent, sig) })
-		if !slices.Equal(sent, test.want) || asked != len(test.still) {
-			t.Errorf("still %v: sent %v after %d checks, want %v", test.still, sent, asked, test.want)
 		}
 	}
 }

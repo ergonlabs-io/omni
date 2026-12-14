@@ -28,6 +28,7 @@ import (
 // that name finds the command's, wherever they went.
 
 //go:cgo_import_dynamic libc_sandbox_check sandbox_check "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic libc_proc_listpids proc_listpids "/usr/lib/libSystem.B.dylib"
 
 // syscall_syscall6 calls a libc function. For a variadic one on arm64 it puts the
 // fourth argument on the stack as well, which is where sandbox_check reads the name.
@@ -35,7 +36,10 @@ import (
 //go:linkname syscall_syscall6 syscall.syscall6
 func syscall_syscall6(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2 uintptr, err syscall.Errno)
 
-var libc_sandbox_check_trampoline_addr uintptr
+var (
+	libc_sandbox_check_trampoline_addr uintptr
+	libc_proc_listpids_trampoline_addr uintptr
+)
 
 const (
 	sandboxFilterNone       = 0
@@ -65,12 +69,34 @@ func sandboxCheck(pid int, op string, filter uintptr, name string) int {
 	return int(int32(r))
 }
 
-// readProcs, readProc and checkSandbox are the process table, one process's line of
-// it, and sandboxCheck. Tests put a made-up system in their place.
+// procPPIDOnly is proc_listpids's "the children of".
+const procPPIDOnly = 6
+
+// childrenOf lists pid's children, a few at most: the kernel answers from its own
+// list without reading the whole table, which is what makes it quick enough to
+// chase a process that forks and exits as fast as it can.
+func childrenOf(pid int) []int {
+	var buf [64]int32
+	r, _, _ := syscall_syscall6(libc_proc_listpids_trampoline_addr, procPPIDOnly, uintptr(pid),
+		uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)*4), 0, 0)
+	n := min(int(int32(r))/4, len(buf))
+	var kids []int
+	for _, kid := range buf[:max(n, 0)] {
+		if kid > 0 {
+			kids = append(kids, int(kid))
+		}
+	}
+	return kids
+}
+
+// readProcs, readProc, checkSandbox and listChildren are the process table, one
+// process's line of it, sandboxCheck and childrenOf. Tests put a made-up system in
+// their place.
 var (
 	readProcs    = func() ([]unix.KinfoProc, error) { return unix.SysctlKinfoProcSlice("kern.proc.all") }
 	readProc     = func(pid int) (*unix.KinfoProc, error) { return unix.SysctlKinfoProc("kern.proc.pid", pid) }
 	checkSandbox = sandboxCheck
+	listChildren = childrenOf
 )
 
 // carries says whether pid is in a sandbox that allows mark, which only the
@@ -293,14 +319,77 @@ func startTimes(procs []unix.KinfoProc) map[int]unix.Timeval {
 }
 
 // sweepMarked reads the table once and ends each process carrying mark as soon as it
-// is found: SIGSTOP, so it can fork no more, then SIGKILL. Each signal goes only if
-// the process still carries the mark just before, so a number the system has given to
-// something else since is left alone.
+// is found, with what it has started since: see endFound.
 func sweepMarked(mark string) (seen int, whole bool) {
 	return scanMarked(mark, func(pid int, control string) {
-		endOnSight(func() bool {
-			yes, _ := carries(pid, mark, control)
-			return yes
-		}, func(sig syscall.Signal) { _ = syscall.Kill(pid, sig) })
+		endFound(pid, mark, control, func(pid int, sig syscall.Signal) { _ = syscall.Kill(pid, sig) })
 	})
 }
+
+// endFound ends pid, found carrying mark, and what it has started: SIGSTOP to each, so
+// it can fork no more, then SIGKILL.
+//
+// Stopping pid alone loses to a process that forks and exits as fast as it can: it
+// is nearly always inside fork when the signal comes, so its child is already running
+// and hops on, and the next sweep, milliseconds later, is hundreds of forks behind.
+// But a stopped process doesn't exit, so its child stays its child, and asking the
+// kernel for a process's children takes microseconds, far less than a fork. So each
+// child of what is stopped is stopped too, down the tree, until a pass finds nothing
+// new; then they are all killed.
+//
+// Each signal waits on the process still being the command's. pid must carry the
+// mark. A child may also answer unsure: one forked a moment ago refuses the mark (see
+// carries). It was a child of one of the command's, which it can't be once its parent
+// has reaped it, and a stopped parent reaps nothing: so a number listed as a child is
+// that child, or something that took the number since, within microseconds, which
+// pids handed out in turn make all but impossible. One in no sandbox, or one that
+// allows any name, is never the command's, so it is left alone.
+func endFound(pid int, mark, control string, signal func(int, syscall.Signal)) {
+	root := func() bool {
+		yes, _ := carries(pid, mark, control)
+		return yes
+	}
+	below := func(kid int) bool {
+		yes, unsure := carries(kid, mark, control)
+		return yes || unsure
+	}
+	if !root() {
+		return
+	}
+	signal(pid, syscall.SIGSTOP)
+	stopped, held := []int{pid}, map[int]bool{pid: true}
+	for pass := 0; pass < markChasePasses; pass++ {
+		grew := false
+		// stopped grows as it is walked, so one pass follows a chain all the way down.
+		for i := 0; i < len(stopped) && len(stopped) < markChaseMost; i++ {
+			for _, kid := range listChildren(stopped[i]) {
+				if held[kid] || !below(kid) {
+					continue
+				}
+				signal(kid, syscall.SIGSTOP)
+				held[kid] = true
+				stopped = append(stopped, kid)
+				grew = true
+			}
+		}
+		if !grew {
+			break
+		}
+	}
+	if root() {
+		signal(pid, syscall.SIGKILL)
+	}
+	for _, kid := range stopped[1:] {
+		if below(kid) {
+			signal(kid, syscall.SIGKILL)
+		}
+	}
+}
+
+// markChasePasses bounds how many times endFound looks again under what it has
+// stopped, and markChaseMost how many it stops: a signal stops a process a moment
+// after it is sent, so a fork it was inside can still finish after a pass.
+const (
+	markChasePasses = 8
+	markChaseMost   = 4096
+)

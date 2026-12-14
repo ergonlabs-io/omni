@@ -231,8 +231,14 @@ func markedBy(mark string) []int {
 
 // Processes that come and go beside a command, as a build's do, or another
 // command's in a sandbox of its own, don't hold its end up and aren't mistaken for
-// the command's: each scan is whole, and a sweep with nothing to find is done well
+// the command's: scans are whole, and a sweep with nothing to find is done well
 // before it would give up, and has nothing to tell.
+//
+// Not every scan, though: the machine's other sandboxed processes come and go too,
+// and a new one whose parent is in a sandbox, or has exited, can't be vouched for,
+// so enough of those in a row leave a scan not whole (see scanMarked). Other tests
+// running sandboxed commands beside this one make just that, so it allows one scan
+// in five. Were this test's own churn not vouched for, about half would not be.
 func TestASweepIsQuickAmidChurn(t *testing.T) {
 	const mark = "io.ergonlabs.omni.command.test-churn"
 	other := `(version 1)(deny default)(allow process-exec process-fork file-read* file-map-executable sysctl-read)`
@@ -274,7 +280,7 @@ func TestASweepIsQuickAmidChurn(t *testing.T) {
 		}
 	}
 	t.Logf("%d of 200 scans not whole, sweeps took %v at worst", partial, worst)
-	if partial > 0 || worst > markGiveUp/2 {
+	if partial > 200/5 || worst > markGiveUp/2 {
 		t.Errorf("%d of 200 scans not whole, sweeps took %v at worst", partial, worst)
 	}
 }

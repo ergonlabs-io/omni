@@ -426,18 +426,6 @@ func endMarked(mark string) (found, gone bool) {
 	}
 }
 
-// endOnSight ends a process the moment a sweep finds it: SIGSTOP, so it can fork no
-// more, then SIGKILL. still says, just before each, that it is the same process
-// carrying the mark: its number may have gone to something else since.
-func endOnSight(still func() bool, signal func(syscall.Signal)) {
-	for _, sig := range []syscall.Signal{syscall.SIGSTOP, syscall.SIGKILL} {
-		if !still() {
-			return
-		}
-		signal(sig)
-	}
-}
-
 // proc is a line of the system's process table.
 type proc struct {
 	pid, parent, group int
