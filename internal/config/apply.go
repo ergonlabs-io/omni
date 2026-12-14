@@ -132,6 +132,11 @@ func applyNative(e *Effective, r rawNative, loc locator, issues *[]Issue) {
 			e.NativeMaxSteps = Value[int]{*r.MaxSteps, loc("native.max_steps")}
 		}
 	}
+	if r.ImageLongEdge != nil {
+		if between(*r.ImageLongEdge, 200, 8000, "native.image_long_edge", loc, issues) {
+			e.NativeImageLongEdge = Value[int]{*r.ImageLongEdge, loc("native.image_long_edge")}
+		}
+	}
 	if r.CompactAtPercent != nil {
 		if percentOK(*r.CompactAtPercent, "native.compact_at_percent", loc, issues) {
 			e.NativeCompactAtPercent = Value[int]{*r.CompactAtPercent, loc("native.compact_at_percent")}
@@ -184,6 +189,19 @@ func applySessions(e *Effective, r rawSessions, loc locator, issues *[]Issue) {
 	if r.CaptureRetentionDays != nil && atLeast(*r.CaptureRetentionDays, 0, "sessions.capture_retention_days", loc, issues) {
 		e.SessionsCaptureRetentionDays = Value[int]{*r.CaptureRetentionDays, loc("sessions.capture_retention_days")}
 	}
+}
+
+func between(n, low, high int, path string, loc locator, issues *[]Issue) bool {
+	if n >= low && n <= high {
+		return true
+	}
+	*issues = append(*issues, Issue{
+		Path:    path,
+		Message: fmt.Sprintf("%d is out of range (want %d to %d)", n, low, high),
+		Source:  loc(path),
+		Level:   LevelError,
+	})
+	return false
 }
 
 func atLeast[N int | int64](n, low N, path string, loc locator, issues *[]Issue) bool {

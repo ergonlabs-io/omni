@@ -366,7 +366,7 @@ func (s *Session) runBatch(ctx, cut context.Context, batch []*pending) {
 func (s *Session) run(turn, ctx context.Context, p *pending) {
 	env := tools.Env{Turn: p.sink.turn, Workspace: s.workspace, Sandbox: s.cfg.Sandbox, Sink: p.sink, Gate: s.gate(p.sink.turn), Policy: s.check, Secrets: s.cfg.Secrets, Documents: s.cfg.Documents}
 	if s.showImages {
-		env.Images = &tools.ImageStore{Root: s.cfg.ImageRoot, Session: s.cfg.Meta.ID}
+		env.Images = &tools.ImageStore{Root: s.cfg.ImageRoot, Session: s.cfg.Meta.ID, LongEdge: s.cfg.ImageLongEdge}
 	}
 	if s.cfg.ImageRoot != "" {
 		env.Captures = &tools.CaptureStore{Root: s.cfg.ImageRoot, Session: s.cfg.Meta.ID}

@@ -307,6 +307,9 @@ type Config struct {
 	// Images says whether the session's model takes images, if config says. Nil leaves
 	// it to the model's name. It is frozen with the session's prefix too.
 	Images *bool
+	// ImageLongEdge is what a picture is scaled down to before the model is shown
+	// it. Zero is the default.
+	ImageLongEdge int
 	// SubagentModel is what a new child runs on if the call that starts it names no
 	// model. Empty means the session's own.
 	SubagentModel string

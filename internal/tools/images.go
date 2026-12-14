@@ -1,20 +1,12 @@
 package tools
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
-	"image"
-	"image/gif"
-	_ "image/jpeg" // for image.Decode
-	_ "image/png"  // for image.Decode
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -24,9 +16,8 @@ import (
 // stays in the conversation, so these are the strictest limits either publishes. An
 // image comes out of the daemon as base64: this size is 5 MB of that.
 const (
-	MaxImageBytes  = 3_750_000
-	maxImageSide   = 8000
-	maxImagePixels = 32 << 20 // what one decode may cost, at 4 bytes each
+	MaxImageBytes = 3_750_000
+	maxImageSide  = 8000
 )
 
 const imagesDir = "images"
@@ -36,13 +27,17 @@ var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // ImageStore keeps the images a session's tools show its model. Root is the
 // sessions directory. They live beside the log and not in it, so a client following
 // a session isn't sent them, and an image is named by its content, so a request made
-// from the log is the same whenever it's made.
+// from the log is the same whenever it's made. What is stored is what is sent: each
+// is scaled and stripped once, as it comes in, so the sizes in the log are the
+// request's and no later build or setting changes a request already cached.
 type ImageStore struct {
 	Root    string
 	Session event.SessionID
 	// Capture keeps pictures as captures: with the session's captures, for the
 	// capture retention, and marked so, so only this session's model sees them.
 	Capture bool
+	// LongEdge is native.image_long_edge. Zero is DefaultImageLongEdge.
+	LongEdge int
 }
 
 // Captures is the store for pictures of pages, which are captures. Nil stays nil.
@@ -55,57 +50,23 @@ func (s *ImageStore) Captures() *ImageStore {
 	return &c
 }
 
-// imageType is the type of what data is, whatever anyone called it. WebP isn't here:
-// nothing in the standard library can check one.
-func imageType(data []byte) (string, bool) {
-	kind := http.DetectContentType(data)
-	return kind, slices.Contains([]string{"image/png", "image/jpeg", "image/gif"}, kind)
+// CheckImage says why a picture can't be shown to a model, or nil if it can.
+// Scratch is where one Go can't decode is converted to find out: see fitImage.
+func CheckImage(data []byte, scratch string) error {
+	_, _, err := fitImage(data, 0, scratch)
+	return err
 }
 
-// checkImage reads the whole image, because a provider refuses a broken one.
-func checkImage(data []byte, kind string) error {
-	if len(data) > MaxImageBytes {
-		return fmt.Errorf("it is over %d bytes", MaxImageBytes)
-	}
-	conf, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return errors.New("it can't be read as an image")
-	}
-	if conf.Width > maxImageSide || conf.Height > maxImageSide || conf.Width*conf.Height > maxImagePixels {
-		return fmt.Errorf("it is too large, at %dx%d", conf.Width, conf.Height)
-	}
-	if kind == "image/gif" {
-		all, err := gif.DecodeAll(bytes.NewReader(data))
-		if err != nil {
-			return errors.New("it can't be read as an image")
-		}
-		if len(all.Image) != 1 {
-			return errors.New("it is animated")
-		}
-		return nil
-	}
-	if _, _, err := image.Decode(bytes.NewReader(data)); err != nil {
-		return errors.New("it can't be read as an image")
-	}
-	return nil
-}
-
-// CheckImage says what type an image is, or why it can't be shown to a model.
-func CheckImage(data []byte) (string, error) {
-	kind, ok := imageType(data)
-	if !ok {
-		return "", errors.New("it isn't a PNG, JPEG or GIF")
-	}
-	return kind, checkImage(data, kind)
-}
-
-// Keep checks an image and stores it. An error says why it can't be shown.
+// Keep scales an image for the model and stores that. An error says why it can't
+// be shown.
 func (s *ImageStore) Keep(data []byte) (event.Image, error) {
-	kind, err := CheckImage(data)
+	session, err := sessionlog.Dir(s.Root, s.Session)
 	if err != nil {
 		return event.Image{}, err
 	}
-	session, err := sessionlog.Dir(s.Root, s.Session)
+	// A picture Go can't decode is converted here, under the omni home, where no
+	// command can swap what is written.
+	data, kind, err := fitImage(data, s.LongEdge, session)
 	if err != nil {
 		return event.Image{}, err
 	}

@@ -54,7 +54,7 @@ func artifactRefused(err error) error {
 // before anything a client says about a model.
 func (c *call) artifactTarget(session event.SessionID, model string) (artifacts.Target, error) {
 	if session == "" {
-		return artifacts.Target{Model: model, Images: c.takesImages("", model)}, nil
+		return artifacts.Target{Model: model, Images: c.takesImages("", model), ImageLongEdge: c.imageLongEdge("")}, nil
 	}
 	meta, err := c.s.cfg.Sessions.Get(c.ctx, session)
 	if err != nil {
@@ -68,11 +68,18 @@ func (c *call) artifactTarget(session event.SessionID, model string) (artifacts.
 	if to := loop.SwitchedIn(entries); to != "" {
 		model = to // what its next turn runs on
 	}
-	target := artifacts.Target{Kind: meta.Kind, Model: model}
+	target := artifacts.Target{Kind: meta.Kind, Model: model, ImageLongEdge: c.imageLongEdge(meta.ProjectID)}
 	// A session that hasn't started has no prefix yet, and will be frozen at this
 	// build's version.
 	target.Images = project.ShowsImages(entries) || (!project.Frozen(entries) && c.takesImages(meta.ProjectID, model))
 	return target, nil
+}
+
+func (c *call) imageLongEdge(project event.ProjectID) int {
+	if c.s.cfg.ImageLongEdge == nil {
+		return 0
+	}
+	return c.s.cfg.ImageLongEdge(project)
 }
 
 // takesImages says whether a session that isn't frozen yet could show a model

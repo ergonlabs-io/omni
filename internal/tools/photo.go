@@ -24,6 +24,8 @@ type photo struct {
 	Camera   string
 	Lat, Lon float64
 	Placed   bool
+	// Orientation is EXIF's: how the pixels are turned from the way up, 0 if unsaid.
+	Orientation int
 }
 
 const (
@@ -33,7 +35,7 @@ const (
 )
 
 // pictureFormat names the picture format data starts like, or "" if it isn't one.
-func pictureFormat(data []byte) string {
+func PictureFormat(data []byte) string {
 	switch {
 	case bytes.HasPrefix(data, []byte("\xff\xd8\xff")):
 		return "JPEG"
@@ -453,6 +455,7 @@ func (p *photo) exif(r io.ReaderAt) {
 	if p.Width == 0 {
 		p.Width, p.Height = int(t.number(first[0x0100])), int(t.number(first[0x0101]))
 	}
+	p.Orientation = int(t.number(first[0x0112]))
 	maker, model := t.text(first[0x010f]), t.text(first[0x0110])
 	switch {
 	case model == "":

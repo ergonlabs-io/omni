@@ -51,7 +51,7 @@ func TestKeepThenLoad(t *testing.T) {
 		t.Errorf("image = %+v", img)
 	}
 	got, ok := LoadImage(root, img)
-	if !ok || !bytes.Equal(got, data) {
+	if !ok || int64(len(got)) != img.Size {
 		t.Fatal("what went in didn't come back")
 	}
 
@@ -67,8 +67,8 @@ func TestKeepRefuses(t *testing.T) {
 		"not an image": []byte("hello"),
 		"cut short":    whole[:len(whole)-8],
 		"animated":     gifBytes(t, 2),
-		"too tall":     pngBytes(t, 1, maxImageSide+1),
-		"too heavy":    append(bytes.Clone(whole), make([]byte, MaxImageBytes)...),
+		"too large":    bomb(100_000, 100_000),
+		"too heavy":    append(bytes.Clone(whole), make([]byte, MaxSourceImageBytes)...),
 	}
 	for name, data := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -81,7 +81,7 @@ func TestKeepRefuses(t *testing.T) {
 
 func TestKeepTakesAStillGIF(t *testing.T) {
 	img, err := (&ImageStore{Root: t.TempDir(), Session: "s"}).Keep(gifBytes(t, 1))
-	if err != nil || img.MediaType != "image/gif" {
+	if err != nil || img.MediaType != "image/png" {
 		t.Fatalf("%+v, %v", img, err)
 	}
 }

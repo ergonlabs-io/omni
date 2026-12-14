@@ -87,7 +87,7 @@ func pngOf(t *testing.T) []byte {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "site", "public", "favicon.png"))
 	if err == nil {
-		if _, err := tools.CheckImage(data); err == nil {
+		if err := tools.CheckImage(data, t.TempDir()); err == nil {
 			return data
 		}
 	}

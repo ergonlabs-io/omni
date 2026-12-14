@@ -143,6 +143,9 @@ func (e *Effective) Rows() []Row {
 	add("native.tree_max_tokens", fmt.Sprintf("%d", e.NativeTreeMaxTokens.V), e.NativeTreeMaxTokens.Source)
 	add("native.tree_max_minutes", fmt.Sprintf("%d", e.NativeTreeMaxMinutes.V), e.NativeTreeMaxMinutes.Source)
 	add("native.tree_max_tasks", fmt.Sprintf("%d", e.NativeTreeMaxTasks.V), e.NativeTreeMaxTasks.Source)
+	if e.NativeImageLongEdge.V != 0 {
+		add("native.image_long_edge", fmt.Sprintf("%d", e.NativeImageLongEdge.V), e.NativeImageLongEdge.Source)
+	}
 	add("native.max_steps", fmt.Sprintf("%d", e.NativeMaxSteps.V), e.NativeMaxSteps.Source)
 	add("native.compact_at_percent", fmt.Sprintf("%d", e.NativeCompactAtPercent.V), e.NativeCompactAtPercent.Source)
 	add("native.max_skills", fmt.Sprintf("%d", e.NativeMaxSkills.V), e.NativeMaxSkills.Source)

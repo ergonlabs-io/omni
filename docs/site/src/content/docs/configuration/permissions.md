@@ -983,7 +983,8 @@ its own page: [Wrapped sessions: what protects them](../../agents/wrapped-protec
 ### File attachments
 
 Native sessions accept text and code files and Office Open XML documents (`.docx`,
-`.xlsx`, `.pptx`). Office documents are checked by their ZIP contents and kept as
+`.xlsx`, `.pptx`). A session whose model can see pictures accepts those too, and is
+shown a [scaled copy](../../sessions/native-sessions/#pictures). Office documents are checked by their ZIP contents and kept as
 read-only files beside the session. The agent receives the file path and uses its
 tools to read it; document contents are never inlined into the prompt.
 

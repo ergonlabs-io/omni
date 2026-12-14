@@ -101,7 +101,7 @@ func TestReadPhoto(t *testing.T) {
 		"PNG":  {png, 4, 4},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := pictureFormat(c.data); got != name {
+			if got := PictureFormat(c.data); got != name {
 				t.Fatalf("format = %q", got)
 			}
 			p := readPhoto(bytes.NewReader(c.data), int64(len(c.data)), name)
@@ -119,7 +119,7 @@ func TestReadPhoto(t *testing.T) {
 // and says no more than the file does.
 func TestReadPhotoTakesDamage(t *testing.T) {
 	for _, data := range [][]byte{jpegBytes(), heicBytes()} {
-		format := pictureFormat(data)
+		format := PictureFormat(data)
 		for i := range data {
 			readPhoto(bytes.NewReader(data[:i]), int64(i), format)
 			bad := bytes.Clone(data)

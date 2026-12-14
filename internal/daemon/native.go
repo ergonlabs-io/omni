@@ -189,6 +189,7 @@ type SessionSettings struct {
 	ReasoningEffort string
 	Thinking        *bool
 	Images          *bool
+	ImageLongEdge   int
 	SubagentModel   string
 }
 
@@ -570,6 +571,7 @@ func (n *Native) configWith(rc runConfig, s api.NativeSession, p provider.Provid
 		ReasoningEffort: tuned.ReasoningEffort,
 		Thinking:        tuned.Thinking,
 		Images:          tuned.Images,
+		ImageLongEdge:   tuned.ImageLongEdge,
 		SubagentModel:   tuned.SubagentModel,
 		Route:           n.route,
 		MCPAuth:         n.MCPAuth,

@@ -164,10 +164,6 @@ func (s *Store) Check(name string, size int64, mediaType string, t Target) Verdi
 	case ".doc", ".xls", ".ppt", ".pages", ".numbers", ".key":
 		v.Problem = "This document format isn't supported. Attach .docx, .xlsx, or .pptx documents instead."
 	}
-	if v.Usable && v.Kind == KindImage && size > tools.MaxImageBytes {
-		v.Usable, v.ReasonCode = false, ReasonTooLarge
-		v.Problem = fmt.Sprintf("This image is %s, and the limit is %s.", sizeText(size), sizeText(tools.MaxImageBytes))
-	}
 	if v.Usable && size > s.limits.MaxFileBytes {
 		v.Usable, v.ReasonCode = false, ReasonTooLarge
 		v.Problem = fmt.Sprintf("This file is %s, and the limit is %s.", sizeText(size), sizeText(s.limits.MaxFileBytes))
@@ -369,7 +365,7 @@ func checkStaged(path string) error {
 	if err != nil {
 		return fmt.Errorf("artifacts: %w", err)
 	}
-	if _, err := tools.CheckImage(data); err != nil {
+	if err := tools.CheckImage(data, filepath.Dir(path)); err != nil {
 		return refused(ReasonImage, "This image can't be sent, as %v.", err)
 	}
 	return nil
@@ -544,7 +540,7 @@ func (s *Store) Claim(owner string, session event.SessionID, ids []event.Artifac
 			if err != nil {
 				return nil, fmt.Errorf("artifacts: %w", err)
 			}
-			img, err := (&tools.ImageStore{Root: s.root, Session: session}).Keep(data)
+			img, err := (&tools.ImageStore{Root: s.root, Session: session, LongEdge: t.ImageLongEdge}).Keep(data)
 			if err != nil {
 				return nil, fmt.Errorf("artifacts: %w", err)
 			}

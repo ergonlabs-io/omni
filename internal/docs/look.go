@@ -1,14 +1,9 @@
 package docs
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"image"
-	"image/draw"
-	"image/jpeg"
-	"image/png"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -322,11 +317,7 @@ func (s *Service) send(ctx context.Context, env tools.Env, file, hash string, wa
 			missed = append(missed, p)
 			continue
 		}
-		data, err := fitImage(pic)
-		var img event.Image
-		if err == nil {
-			img, err = env.Images.Keep(data)
-		}
+		img, err := env.Images.Keep(pic)
 		if err != nil {
 			missed = append(missed, p)
 			continue
@@ -385,58 +376,6 @@ func (s *Service) draw(ctx context.Context, file, hash string, pages []int) (map
 		out[p.Page] = data
 	}
 	return out, nil
-}
-
-// fitImage is a page's picture as a model takes it: the PNG the worker drew if
-// it fits, or else a JPEG of it, halved until it does.
-func fitImage(data []byte) ([]byte, error) {
-	if _, err := tools.CheckImage(data); err == nil {
-		return data, nil
-	}
-	img, err := png.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	for range 4 {
-		var b bytes.Buffer
-		if err := jpeg.Encode(&b, img, &jpeg.Options{Quality: 85}); err != nil {
-			return nil, err
-		}
-		if _, err := tools.CheckImage(b.Bytes()); err == nil {
-			return b.Bytes(), nil
-		}
-		img = halve(img)
-	}
-	return nil, fmt.Errorf("the page is too large to show")
-}
-
-// halve is an image at half its width and height, each pixel the average of
-// the four it replaces.
-func halve(src image.Image) image.Image {
-	r := src.Bounds()
-	rgba := image.NewRGBA(r)
-	draw.Draw(rgba, r, src, r.Min, draw.Src)
-	w, h := max(1, r.Dx()/2), max(1, r.Dy()/2)
-	dst := image.NewRGBA(image.Rect(0, 0, w, h))
-	for y := range h {
-		for x := range w {
-			var sum [4]int
-			for dy := range 2 {
-				for dx := range 2 {
-					sx, sy := min(2*x+dx, r.Dx()-1), min(2*y+dy, r.Dy()-1)
-					i := rgba.PixOffset(r.Min.X+sx, r.Min.Y+sy)
-					for c := range 4 {
-						sum[c] += int(rgba.Pix[i+c])
-					}
-				}
-			}
-			j := dst.PixOffset(x, y)
-			for c := range 4 {
-				dst.Pix[j+c] = uint8(sum[c] / 4)
-			}
-		}
-	}
-	return dst
 }
 
 // pageWords is pages in words: "page 3", "pages 3 and 5", "pages 2, 3 and 7".

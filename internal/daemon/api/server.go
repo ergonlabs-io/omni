@@ -266,6 +266,9 @@ type Config struct {
 	// TakesImages says whether a session in a project on a model would be shown
 	// pictures, as config and a gateway's list have it. Nil goes by the model's name.
 	TakesImages func(event.ProjectID, string) bool
+	// ImageLongEdge says what an attached picture is scaled down to in a project.
+	// Nil, or 0 from it, is the default.
+	ImageLongEdge func(event.ProjectID) int
 	// Settings answers for this machine's setup. Without it those methods fail.
 	Settings Settings
 	// Peers sends what has to go to paired devices through the relays. Nil is a

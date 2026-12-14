@@ -57,6 +57,20 @@ or `--attach <file>` to give it a file. Ctrl-C leaves, and the session carries o
 
 If something is missing, `omni status` says whether a session would run, and why not.
 
+## Pictures
+
+A model that can see pictures is shown a copy of each one: a picture you attach, one it
+reads from your folder, a page omni draws and a screenshot from omni's browser. Your file
+is never changed.
+
+- The copy is scaled down so that its longer side is at most 1568 pixels, and never made
+  larger. A model is charged by the pixel, and providers scale large pictures down anyway.
+  `native.image_long_edge` in [omni.conf](../../reference/config-schema/) changes it.
+- The copy carries none of the file's metadata. When it reads a picture from your folder,
+  the model is also told the date taken, camera and place the file records, as text.
+- omni reads JPEG, PNG, GIF and WebP, and on a Mac HEIC, AVIF and TIFF, which macOS
+  converts on your computer. Animated pictures aren't shown.
+
 ## Change a session's model
 
 The model menu in the desktop app's composer, or the model option in an

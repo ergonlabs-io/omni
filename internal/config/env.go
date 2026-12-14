@@ -180,6 +180,7 @@ func setRawNativeField(n *rawNative, path, v string) (known bool, err error) {
 		"compact_at_percent": &n.CompactAtPercent,
 		"max_skills":         &n.MaxSkills,
 		"max_skill_bytes":    &n.MaxSkillBytes,
+		"image_long_edge":    &n.ImageLongEdge,
 	}
 	if p, ok := ints[path]; ok {
 		i, e := strconv.Atoi(v)

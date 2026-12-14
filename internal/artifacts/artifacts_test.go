@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
-	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 const (
@@ -595,15 +594,5 @@ func TestSizeText(t *testing.T) {
 		if got := sizeText(n); got != want {
 			t.Errorf("sizeText(%d) = %q, want %q", n, got, want)
 		}
-	}
-}
-
-func TestAnImageHasItsOwnSizeLimit(t *testing.T) {
-	s, _ := open(t, DefaultLimits())
-	if v := s.Check("a.png", tools.MaxImageBytes, "", Target{Images: true}); !v.Usable {
-		t.Errorf("at the limit: %+v", v)
-	}
-	if v := s.Check("a.png", tools.MaxImageBytes+1, "", Target{Images: true}); v.Usable || v.ReasonCode != ReasonTooLarge {
-		t.Errorf("over it: %+v", v)
 	}
 }

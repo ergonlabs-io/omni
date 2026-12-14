@@ -173,7 +173,7 @@ func (r Read) run(ctx context.Context, in readInput, env Env) (Result, error) {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return failure("read %s: %v", in.Path, err)
 	}
-	if format := pictureFormat(sniff); format != "" {
+	if format := PictureFormat(sniff); format != "" {
 		return readPicture(br, f, info, at, in.Path, format, env)
 	}
 	if bytes.IndexByte(sniff, 0) >= 0 {
@@ -289,22 +289,24 @@ func FileHash(data []byte) string {
 const cantSee = "This model can't look at pictures. These are facts from the file, not what is in the picture: " +
 	"don't guess what it shows or look for another way to see it, and if the task needs that, say you can't."
 
-// readPicture shows the model a picture, which has no lines to number. A model that
-// can't be shown it, and a picture that can't be, get what the file says instead.
+// readPicture shows the model a picture, which has no lines to number, along with
+// what the file says of itself, which the picture as sent no longer does. A model
+// that can't be shown it, and a picture that can't be, get the facts alone.
 func readPicture(src io.Reader, f *os.File, info os.FileInfo, at, path, format string, env Env) (Result, error) {
 	why := cantSee
+	var shown []event.Image
 	if env.Images != nil {
-		data, err := io.ReadAll(io.LimitReader(src, MaxImageBytes+1))
+		data, err := io.ReadAll(io.LimitReader(src, MaxSourceImageBytes+1))
 		if err != nil {
 			return failure("read %s: %v", path, err)
 		}
 		img, err := env.Images.Keep(data)
 		if err == nil {
-			res, err := success(readOutput{Path: path, Note: fmt.Sprintf("an image, %s, shown below", plural(img.Size, "byte"))})
-			res.Images = []event.Image{img}
-			return res, err
+			shown = []event.Image{img}
+			why = fmt.Sprintf("an image, shown below: a copy of %s, scaled down if the picture is large. The facts are from the file.", plural(img.Size, "byte"))
+		} else {
+			why = fmt.Sprintf("This picture can't be shown to you: %v. These are facts from the file, not what is in it.", err)
 		}
-		why = fmt.Sprintf("This picture can't be shown to you: %v. These are facts from the file, not what is in it.", err)
 	}
 
 	p := readPhoto(f, info.Size(), format)
@@ -324,7 +326,9 @@ func readPicture(src io.Reader, f *os.File, info os.FileInfo, at, path, format s
 		lines = append(lines, fmt.Sprintf("place (latitude, longitude): %.5f, %.5f", p.Lat, p.Lon))
 	}
 	total := len(lines)
-	return success(readOutput{Path: path, Content: strings.Join(lines, "\n") + "\n", StartLine: 1, EndLine: total, TotalLines: &total, Note: why})
+	res, err := success(readOutput{Path: path, Content: strings.Join(lines, "\n") + "\n", StartLine: 1, EndLine: total, TotalLines: &total, Note: why})
+	res.Images = shown
+	return res, err
 }
 
 func writeLine(w *strings.Builder, prefix string, line []byte, cut int64) {

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 // Kind is what a file is, as far as a model is concerned. The set is open.
@@ -50,6 +51,8 @@ type Target struct {
 	// Images says this session's model can be shown a picture. The daemon works it
 	// out, as an old session can't, whatever its model.
 	Images bool
+	// ImageLongEdge is what a picture is scaled down to. Zero is the default.
+	ImageLongEdge int
 }
 
 // Verdict is the daemon's word on what a file can do for a target. A client shows it
@@ -120,6 +123,9 @@ func guess(name, mediaType string) Kind {
 	return KindText
 }
 
+// cameraTypes are the pictures the standard sniffer doesn't know.
+var cameraTypes = map[string]string{"HEIC": "image/heic", "AVIF": "image/avif", "TIFF": "image/tiff"}
+
 // sniff is what a file is from its first bytes, and whether it holds a NUL anywhere,
 // which is the read tool's own test. It returns the media type it settled on. A file
 // of odd control characters with no NUL is still text, as the read tool sees it.
@@ -128,6 +134,8 @@ func sniff(head []byte, nul bool) (Kind, string) {
 	switch {
 	case strings.HasPrefix(detected, "image/"):
 		return KindImage, detected
+	case cameraTypes[tools.PictureFormat(head)] != "":
+		return KindImage, cameraTypes[tools.PictureFormat(head)]
 	case detected == "application/pdf":
 		return KindPDF, detected
 	case nul || bytes.IndexByte(head, 0) >= 0:

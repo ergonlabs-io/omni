@@ -609,6 +609,7 @@ func (m Models) SettingsIn(id event.ProjectID, model string) SessionSettings {
 		ReasoningEffort: set.ReasoningEffort,
 		Thinking:        set.Thinking,
 		Images:          eff.TakesImages(eff.NativeBackend.V, model),
+		ImageLongEdge:   eff.NativeImageLongEdge.V,
 		SubagentModel:   eff.NativeSubagentModel.V,
 	}
 }
@@ -620,6 +621,16 @@ func (m Models) TakesImages(id event.ProjectID, model string) bool {
 		return provider.TakesImages(model)
 	}
 	return takesImages(eff, eff.NativeBackend.V, model)
+}
+
+// ImageLongEdge is native.image_long_edge for a session in project, and 0, the
+// default, if config doesn't say or can't be read.
+func (m Models) ImageLongEdge(id event.ProjectID) int {
+	eff, err := m.loadIn(id)
+	if err != nil {
+		return 0
+	}
+	return eff.NativeImageLongEdge.V
 }
 
 // SandboxEnv is [sandbox.env]. A config that can't be read says nothing, which leaves

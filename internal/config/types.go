@@ -216,7 +216,10 @@ type Effective struct {
 	// is how full of a model's context window a session can get before it has to
 	// compact, and NativeSubagentModel what a new child runs on if the call that
 	// starts it names no model. Global config only.
-	NativeMaxSteps         Value[int]
+	NativeMaxSteps Value[int]
+	// NativeImageLongEdge is what a picture's longer side is scaled down to before a
+	// model is shown it. Zero is the default.
+	NativeImageLongEdge    Value[int]
 	NativeCompactAtPercent Value[int]
 	NativeSubagentModel    Value[string]
 	// NativeMaxSkills and NativeMaxSkillBytes bound the skills a session is told

@@ -48,6 +48,7 @@ var nativeProbes = map[string]string{
 	"tree_max_minutes":   "6",
 	"tree_max_tasks":     "6",
 	"max_steps":          "7",
+	"image_long_edge":    "1000",
 	"compact_at_percent": "8",
 	"max_skills":         "9",
 	"max_skill_bytes":    "10",

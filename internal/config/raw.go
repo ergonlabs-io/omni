@@ -122,6 +122,9 @@ type rawNative struct {
 	LocalOCR *bool `toml:"local_ocr"`
 	// LocalOCRGPU lets that model use the GPU. See Effective.NativeLocalOCRGPU.
 	LocalOCRGPU *bool `toml:"local_ocr_gpu"`
+	// ImageLongEdge is what a picture's longer side is scaled down to before a
+	// model is shown it.
+	ImageLongEdge *int `toml:"image_long_edge"`
 	// MCPScript gives sessions mcp_script. See Effective.NativeMCPScript.
 	MCPScript *bool `toml:"mcp_script"`
 	// RecordedSkills turns on recorded skills. See Effective.NativeRecordedSkills.
