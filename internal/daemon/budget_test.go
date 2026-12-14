@@ -90,8 +90,9 @@ func TestADaysBudgetStopsTheNextSession(t *testing.T) {
 	}
 }
 
-// No call reaches a model a dollar budget can't measure.
-func TestADollarBudgetKeepsAnUnpricedModelFromRunning(t *testing.T) {
+// A dollar budget doesn't stop a model omni has no price for: the session runs and
+// no budget notice is shown.
+func TestADollarBudgetLetsAnUnpricedModelRun(t *testing.T) {
 	var calls atomic.Int64
 	tr, budget := budgeted(t, func(string) replaybackend.Exchange {
 		calls.Add(1)
@@ -99,12 +100,12 @@ func TestADollarBudgetKeepsAnUnpricedModelFromRunning(t *testing.T) {
 	})
 	budget.Store(&api.Budget{DayDollars: 100})
 	id := tr.start(t, folder(t), "go")
-	entries := tr.waitFor(t, id, logHasNotice(loop.NoticeBudget))
-	if got := calls.Load(); got != 0 {
+	entries := tr.waitFor(t, id, logHasNotice(loop.NoticeTurnCompleted))
+	if got := calls.Load(); got != 1 {
 		t.Fatalf("%d model calls: %s", got, describe(entries))
 	}
-	if n := findNotice(entries, loop.NoticeBudget); !strings.Contains(n.Text, "claude-test") {
-		t.Fatalf("%+v", n)
+	if n := findNotice(entries, loop.NoticeBudget); n != nil {
+		t.Fatalf("a budget notice: %+v", n)
 	}
 }
 

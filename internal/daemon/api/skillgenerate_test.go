@@ -104,10 +104,10 @@ func TestAGenerationIsHeldToTheBudget(t *testing.T) {
 	if err := spend.Admit("claude-fixture"); err == nil || !strings.Contains(err.Error(), "day_max_tokens") {
 		t.Fatalf("an exhausted day let a generation through: %v", err)
 	}
-	// A dollar limit can't be kept to on a model omni has no price for.
+	// A model omni has no price for isn't refused for a dollar limit.
 	limit = Budget{DayDollars: 5}
-	if err := spend.Admit("model-with-no-price"); err == nil {
-		t.Fatal("an unpriced model passed a dollar budget")
+	if err := spend.Admit("model-with-no-price"); err != nil {
+		t.Fatalf("an unpriced model was refused for a dollar budget: %v", err)
 	}
 	limit = Budget{Broken: "budget.day_max_tokens"}
 	if err := spend.Admit("claude-fixture"); err == nil {

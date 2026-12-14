@@ -424,21 +424,20 @@ func (b *Breaker) checkLocked(now time.Time, model, fp string) *Trip {
 	if t := over(CapSessionTokens, l.SessionTokens, b.spent, "this session has", "this run of the agent"); t != nil {
 		return t
 	}
-	if l.SessionDollars > 0 || l.DayDollars > 0 {
-		if model != "" && !b.cfg.Prices.Priced(model, now) {
-			cap, limit := CapSessionDollars, l.SessionDollars
-			if limit == 0 {
-				cap, limit = CapDayDollars, l.DayDollars
-			}
-			return &Trip{Cap: cap, Unit: UnitDollars, Limit: limit,
-				Text: fmt.Sprintf("omni has no price for %s, so budget.%s can't be kept to: take it out of omni.conf or use a limit in tokens", model, cap)}
-		}
-	}
 	if t := overDollars(CapSessionDollars, l.SessionDollars, b.spent, "this session has"); t != nil {
 		return t
 	}
 	if l.DayTokens > 0 || l.DayDollars > 0 {
-		today := b.todayLocked(now)
+		today, ok := b.todayLocked(now)
+		if !ok {
+			// What was spent can't be read, so it can't be shown to have room.
+			cap, limit, unit := CapDayDollars, l.DayDollars, UnitDollars
+			if l.DayTokens > 0 {
+				cap, limit, unit = CapDayTokens, float64(l.DayTokens), UnitTokens
+			}
+			return &Trip{Cap: cap, Unit: unit, Limit: limit,
+				Text: fmt.Sprintf("what sessions have spent today can't be read, so budget.%s can't be kept to", cap)}
+		}
 		if t := over(CapDayTokens, l.DayTokens, today, "sessions have", "today"); t != nil {
 			return t
 		}
@@ -488,15 +487,12 @@ func over(cap string, limit int64, used ledger.Spend, who, what string) *Trip {
 		Text: fmt.Sprintf("%s spent %d tokens %s, over the %d of budget.%s", who, used.Tokens, what, limit, cap)}
 }
 
-// overDollars is a dollar cap. A call to a model with no price can't be measured, so
-// a dollar cap can't be kept to once there is one: its value is unknown.
+// overDollars is a dollar cap. A call to a model omni has no price for adds nothing
+// to it: the cap covers what omni can price, and a model it can't price is not
+// refused for that, since a person can't act on the refusal.
 func overDollars(cap string, limit float64, used ledger.Spend, who string) *Trip {
 	if limit <= 0 {
 		return nil
-	}
-	if used.Unpriced > 0 {
-		return &Trip{Cap: cap, Unit: UnitDollars, Limit: limit,
-			Text: fmt.Sprintf("%s made %d model calls omni has no price for, so budget.%s can't be kept to", who, used.Unpriced, cap)}
 	}
 	if used.Dollars < limit {
 		return nil
@@ -507,19 +503,19 @@ func overDollars(cap string, limit float64, used ledger.Spend, who string) *Trip
 }
 
 // todayLocked is what every session has spent today, by the person's clock.
-func (b *Breaker) todayLocked(now time.Time) ledger.Spend {
+// False means it can't be read.
+func (b *Breaker) todayLocked(now time.Time) (ledger.Spend, bool) {
 	if b.cfg.Day != nil {
 		s, err := b.cfg.Day.Today(now, "")
 		if err != nil {
-			// What was spent can't be read, so it can't be shown to have room.
-			return ledger.Spend{Uncounted: 1, Unpriced: 1}
+			return ledger.Spend{}, false
 		}
-		return s
+		return s, true
 	}
 	if b.todayOn != DayOf(now) {
-		return ledger.Spend{}
+		return ledger.Spend{}, true
 	}
-	return b.today
+	return b.today, true
 }
 
 // Done says how an admitted call ended: its status, and what its response said it

@@ -146,15 +146,12 @@ func (s *Server) admit(ctx context.Context, meta event.SessionMeta, asked admiss
 	if err != nil {
 		return err
 	}
-	// A switch is refused only for a model a dollar cap can't price; with no such cap,
-	// or a priced model, there is nothing more to look at.
-	if asked == admitSwitch && (budget.SessionDollars == 0 && budget.DayDollars == 0 || ledger.DefaultPrices().Priced(meta.Model, s.now())) {
+	// A switch of model is never refused for the budget: a model omni has no price
+	// for adds nothing to a dollar cap, and the next call is checked as any is.
+	if asked == admitSwitch {
 		return nil
 	}
 	if asked == admitGenerate {
-		if budget.DayDollars > 0 && !ledger.DefaultPrices().Priced(meta.Model, s.now()) {
-			return unpricedModel(meta.Model, breaker.CapDayDollars, budget.DayDollars)
-		}
 		if budget.DayTokens > 0 || budget.DayDollars > 0 {
 			today, err := s.dayUse(ctx)
 			if err != nil {
@@ -212,15 +209,6 @@ func (s *Server) admit(ctx context.Context, meta event.SessionMeta, asked admiss
 		}
 		l := breaker.Limits{SessionTokens: budget.SessionTokens, SessionDollars: budget.SessionDollars, DayTokens: budget.DayTokens, DayDollars: budget.DayDollars}.With(clears)
 		budget.SessionTokens, budget.SessionDollars, budget.DayTokens, budget.DayDollars = l.SessionTokens, l.SessionDollars, l.DayTokens, l.DayDollars
-	}
-	if (budget.SessionDollars > 0 || budget.DayDollars > 0) && !ledger.DefaultPrices().Priced(meta.Model, s.now()) {
-		if budget.SessionDollars > 0 {
-			return unpricedModel(meta.Model, breaker.CapSessionDollars, budget.SessionDollars)
-		}
-		return unpricedModel(meta.Model, breaker.CapDayDollars, budget.DayDollars)
-	}
-	if asked == admitSwitch {
-		return nil
 	}
 	if err := overBudget(scopeSession, use.whole, budget.SessionTokens, budget.SessionDollars); err != nil {
 		return err

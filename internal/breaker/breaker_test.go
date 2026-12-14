@@ -3,6 +3,7 @@ package breaker
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -142,14 +143,17 @@ func TestWallClockTripsWithoutACall(t *testing.T) {
 	}
 }
 
-func TestUnpricedModelTripsADollarCapAndStillCountsTokens(t *testing.T) {
-	h := newHarness(t, Limits{SessionDollars: 5, SessionTokens: 1_000_000})
-	_, trip := h.b.Admit(Request{Model: "local-llama", Body: []byte(body(1))})
-	if trip == nil || trip.Cap != CapSessionDollars || trip.Value != nil {
-		t.Fatalf("got %+v", trip)
+func TestUnpricedModelRunsUnderADollarCapAndStillCountsTokens(t *testing.T) {
+	h := newHarness(t, Limits{SessionDollars: 5, DayDollars: 5})
+	for i := range 3 {
+		ticket, trip := h.b.Admit(Request{Model: "local-llama", Body: []byte(body(i))})
+		if trip != nil {
+			t.Fatalf("call %d: %+v", i, trip)
+		}
+		ticket.Done(200, answer("local-llama", 500, 5), ledger.ProviderOpenAI)
 	}
 
-	// With only a token cap, it runs and its tokens count.
+	// With a token cap, it runs and its tokens count.
 	h = newHarness(t, Limits{SessionTokens: 1_000_000})
 	ticket, trip := h.b.Admit(Request{Model: "local-llama", Body: []byte(body(1))})
 	if trip != nil {
@@ -395,5 +399,21 @@ func TestDayLedgerSkipsAHalfWrittenLine(t *testing.T) {
 	appendRaw(t, filepath.Join(dir, DayOf(start)+".jsonl"), append(line[10:], '\n'))
 	if got, _ := d.Today(start, ""); got.Tokens != 12 {
 		t.Fatalf("after the rest: %+v", got)
+	}
+}
+
+// A day's spending that can't be read can't show there's room under a day cap, in
+// dollars as in tokens.
+func TestADayThatCantBeReadTripsTheDayCap(t *testing.T) {
+	notDir := filepath.Join(t.TempDir(), "spend")
+	if err := os.WriteFile(notDir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range []Limits{{DayDollars: 5}, {DayTokens: 1000}} {
+		h := newHarness(t, l, func(c *Config) { c.Day = OpenDay(notDir) })
+		_, trip := h.b.Admit(Request{Model: priced, Body: []byte(body(1))})
+		if trip == nil || !strings.Contains(trip.Text, "can't be read") {
+			t.Fatalf("%+v: got %+v", l, trip)
+		}
 	}
 }

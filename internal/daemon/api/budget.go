@@ -139,12 +139,6 @@ const (
 	scopeDay     = "day"
 )
 
-// unpricedModel is a dollar budget meeting a model it can't measure.
-func unpricedModel(model, cap string, limit float64) error {
-	text := fmt.Sprintf("omni has no price for %s, so a budget in dollars can't be kept to: take it out of omni.conf or use a budget in tokens", model)
-	return &loop.LimitError{Limit: loop.LimitBudget, Text: text, Breaker: &event.Breaker{Cap: cap, Unit: breaker.UnitDollars, Limit: limit}}
-}
-
 // overBudget says if some spending has used up a budget, or can't show that it hasn't.
 // A limit of zero is one nobody set.
 func overBudget(scope string, used spending, tokens int64, dollars float64) error {
@@ -165,9 +159,6 @@ func overBudget(scope string, used spending, tokens int64, dollars float64) erro
 		tokenCap.Value = ptr(float64(used.Tokens))
 		cap = tokenCap
 		text = fmt.Sprintf("%s spent the %d tokens of %stokens: %s", who, tokens, key, after)
-	case dollars > 0 && used.Unpriced > 0:
-		cap = dollarCap
-		text = fmt.Sprintf("%s made %d model calls omni has no price for, so %sdollars can't be kept to: take it out of omni.conf or use a budget in tokens", who, used.Unpriced, key)
 	case dollars > 0 && used.Dollars >= dollars:
 		dollarCap.Value = ptr(used.Dollars)
 		cap = dollarCap

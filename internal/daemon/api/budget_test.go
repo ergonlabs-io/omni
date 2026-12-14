@@ -126,15 +126,17 @@ func TestADaysBudgetCoversEveryNativeSessionForADay(t *testing.T) {
 	budgetRefusal(t, h.srv.admit(ctx, meta, admitCall), "budget.session_max_tokens")
 }
 
-// A dollar budget can't measure a model with no price, and that is never free. So a
-// session on one doesn't get a first call.
-func TestADollarBudgetRefusesAModelWithNoPrice(t *testing.T) {
+// A dollar budget covers what omni can price. A model with no price isn't refused
+// for it: a person can't act on that refusal.
+func TestADollarBudgetLetsAModelWithNoPriceRun(t *testing.T) {
 	h, meta, set := budgetSessions(t)
 	ctx := context.Background()
 	meta.Model = "qwen-local"
 	for _, b := range []Budget{{SessionDollars: 100}, {DayDollars: 100}} {
 		set(b)
-		budgetRefusal(t, h.srv.admit(ctx, meta, admitCall), "no price for qwen-local")
+		if err := h.srv.admit(ctx, meta, admitCall); err != nil {
+			t.Fatalf("%+v: %v", b, err)
+		}
 	}
 	set(Budget{SessionTokens: 100, DayTokens: 100})
 	if err := h.srv.admit(ctx, meta, admitCall); err != nil {
@@ -142,8 +144,8 @@ func TestADollarBudgetRefusesAModelWithNoPrice(t *testing.T) {
 	}
 }
 
-// A provider can answer with a model it wasn't asked for. Once a figure is only a
-// floor it can't show there's room left, however far below the limit it is.
+// Calls to a model with no price add nothing to a dollar budget and don't stop it.
+// Calls that reported no tokens still stop a token budget.
 func TestSpendingThatCantBeMeasuredStopsTheBudgetThatNeedsIt(t *testing.T) {
 	h, meta, set := budgetSessions(t)
 	ctx := context.Background()
@@ -151,7 +153,9 @@ func TestSpendingThatCantBeMeasuredStopsTheBudgetThatNeedsIt(t *testing.T) {
 
 	for _, b := range []Budget{{SessionDollars: 100}, {DayDollars: 100}} {
 		set(b)
-		budgetRefusal(t, h.srv.admit(ctx, meta, admitCall), "no price for")
+		if err := h.srv.admit(ctx, meta, admitCall); err != nil {
+			t.Fatalf("%+v: %v", b, err)
+		}
 	}
 	set(Budget{SessionTokens: 100, DayTokens: 100})
 	if err := h.srv.admit(ctx, meta, admitCall); err != nil {

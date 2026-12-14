@@ -538,15 +538,17 @@ native one's whole tree) and is gone when it ends; `omni.conf` is unchanged. The
 gets a `breaker_cleared` notice saying who cleared it and how. Raising the limit in
 `omni.conf` lifts a native session's trip too, and a day's trip clears at midnight.
 
-If a limit can't be measured, it trips rather than letting the session spend:
+A dollar limit counts only what omni can price. A call to a model omni has no price
+for, such as a local model under a name of its own or many models through a gateway,
+adds nothing to the dollar limits and isn't refused for them. Its tokens still count
+towards the token limits, so use a token limit to cap such a model, or give it a price
+(see [Model prices](#model-prices)).
 
-- With a dollar limit set, a call to a model omni has no price for is refused. That
-  includes a local model under a name of its own, so use a token limit there, or give
-  it a price (see [Model prices](#model-prices)). Its tokens still count towards the
-  token limits.
-- A call that came back from a model with no price trips the dollar limits that cover
-  it, and an answer that reported no tokens trips the token limits. A failed call that
+Otherwise, if a limit can't be measured, it trips rather than letting the session spend:
+
+- An answer that reported no tokens trips the token limits. A failed call that
   reported nothing costs nothing.
+- If what sessions spent today can't be read, the day limits trip.
 - If `omni.conf` can't be read, or a limit is 0 or less, every native session stops and
   no wrapped agent starts until that's fixed. `omni config check` reports the bad value.
 
