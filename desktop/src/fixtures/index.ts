@@ -310,6 +310,18 @@ const failedEdit = tool('te1', 'edit', 'Edit api/orders.go', 'failed', {
   },
 })
 
+const photoFacts = (name: string, taken: string) =>
+  tool(`ph-${name}`, 'read', `Read ${name}`, 'completed', {
+    rawInput: { path: name },
+    rawOutput: {
+      path: name,
+      content: `format: HEIC\nfile size: 2104332 bytes\npixels: 4032 x 3024\ndate taken: ${taken}\nfile last changed: ${taken}\ncamera: Apple iPhone 17\n`,
+      note: 'This model can’t look at pictures. These are facts from the file, not what is in the picture.',
+    },
+  })
+const probe = (id: string, command: string) =>
+  tool(id, 'execute', command, 'failed', { rawInput: { command }, rawOutput: { output: 'command not found\n', exitCode: 127, wallMs: 90, outputBytes: 18 } })
+
 const planSteps = [
   { status: 'completed', text: 'Read the handler and its tests' },
   { status: 'completed', text: 'Add a typed validation error' },
@@ -329,6 +341,23 @@ export const scenarios: Scenario[] = [
       you('u1', 'Summarise /Users/v/src/shop-api/contracts/supplier.pdf.'),
       { ...note('n1', 'document_password', 'supplier.pdf needs a password, and you were asked for it.', 'warn'), documentAsk: { path: '/Users/v/src/shop-api/contracts/supplier.pdf', hash: `sha256:${'ab'.repeat(32)}` } },
       say('m1', 'The PDF is protected, so I asked you for its password. Tell me when it’s open and I’ll read it again.'),
+    ]),
+  },
+  {
+    id: 'photos-unseen',
+    title: 'Photos, for a model that can’t see them',
+    note: 'Each read gives the date a photo was taken. A run of steps that failed is one quiet line, closed until asked.',
+    project: 'holiday',
+    session: session({ id: 'photos-unseen', name: 'sort-photos', model: 'deepseek/deepseek-v4.1-flash', lastSeq: 9 }),
+    entries: log([
+      you('u1', 'Put these photos in folders by month, and tell me which ones have the dog in them.'),
+      note('n1', 'turn_started'),
+      photoFacts('IMG_2041.HEIC', '2026-03-15 14:02:11'),
+      photoFacts('IMG_2077.HEIC', '2026-04-02 09:30:45'),
+      probe('pr1', 'python3 -c "import PIL"'),
+      probe('pr2', 'tesseract IMG_2041.HEIC -'),
+      say('m1', 'I can sort them by the date each was taken. I can’t look at pictures with this model, so I can’t tell which have the dog. A model that sees pictures can.'),
+      note('n2', 'turn_completed'),
     ]),
   },
   {

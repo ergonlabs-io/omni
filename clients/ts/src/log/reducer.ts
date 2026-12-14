@@ -212,9 +212,15 @@ export type Display =
 
 const GROUPABLE = new Set(['read', 'search', 'think'])
 const MIN_GROUP = 3
+const MIN_FAILED = 2
 
 function finishedQuietTool(row: Row): boolean {
   return isKind(row.item, 'tool_call') && row.item.status === 'completed' && GROUPABLE.has(row.item.toolKind)
+}
+
+// A send that failed says why on its own row, so it is never folded.
+function failedTool(row: Row): boolean {
+  return isKind(row.item, 'tool_call') && row.item.status === 'failed' && row.item.tool !== 'message'
 }
 
 function label(rows: Row[]): string {
@@ -235,21 +241,27 @@ function label(rows: Row[]): string {
   return parts.join(', ')
 }
 
-// display is the transcript in order. Runs of finished quiet tools collapse, and
-// nothing that changed anything can end up inside a group.
+// display is the transcript in order. Runs of finished quiet tools collapse, and so
+// do runs of steps that failed, into one line that opens. A step that finished and
+// changed something is never inside a group.
 export function display(s: LogState, view: TranscriptView = 'normal'): Display[] {
   const shown = s.rows.filter((r) => visible(r, view))
   if (view === 'verbose') return shown.map((row) => ({ type: 'row', row }))
   const rows = footers(s, shown)
   const out: Display[] = []
   let run: Row[] = []
+  let failing = false // what the run is of
   const flush = () => {
-    if (run.length >= MIN_GROUP) out.push({ type: 'activity', rows: run, label: label(run) })
-    else out.push(...run.map((row): Display => ({ type: 'row', row })))
+    if (run.length >= (failing ? MIN_FAILED : MIN_GROUP)) {
+      out.push({ type: 'activity', rows: run, label: failing ? `${run.length} steps didn’t work` : label(run) })
+    } else out.push(...run.map((row): Display => ({ type: 'row', row })))
     run = []
   }
   for (const row of rows) {
-    if (finishedQuietTool(row)) {
+    const failed = failedTool(row)
+    if (failed || finishedQuietTool(row)) {
+      if (failed !== failing) flush()
+      failing = failed
       run.push(row)
     } else {
       flush()

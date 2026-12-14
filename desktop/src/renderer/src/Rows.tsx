@@ -70,6 +70,9 @@ function Caret({ open }: { open: boolean }) {
 
 function ActivityGroup({ rows, label, log, view, found }: { rows: Row[]; label: string; log: LogState; view: TranscriptView; found?: string | undefined }) {
   const [open, setOpen] = useState(() => rows.some((r) => r.item.id === found))
+  // Failed steps folded away stay closed once the line is opened: it lists what was
+  // tried, and each says why when asked.
+  const folded = rows.every((r) => isKind(r.item, 'tool_call') && r.item.status === 'failed')
   return (
     <div className="tool-block">
       <button className="tool-row" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -79,7 +82,7 @@ function ActivityGroup({ rows, label, log, view, found }: { rows: Row[]; label: 
       {open && (
         <div className="tool-nest">
           {rows.map((r) => (
-            <ToolRow key={r.item.id} row={r} log={log} view={view} found={r.item.id === found} />
+            <ToolRow key={r.item.id} row={r} log={log} view={view} found={r.item.id === found} folded={folded} />
           ))}
         </div>
       )}
@@ -117,7 +120,7 @@ function statusWord(status: string, notFinished: boolean): string | undefined {
   }
 }
 
-function ToolRow({ row, log, view, found }: { row: Row; log: LogState; view: TranscriptView; found?: boolean }) {
+function ToolRow({ row, log, view, found, folded }: { row: Row; log: LogState; view: TranscriptView; found?: boolean; folded?: boolean }) {
   const { item } = row
   const [chosen, setChosen] = useState<boolean | undefined>(found || undefined)
   const detail = useMemo(
@@ -133,7 +136,7 @@ function ToolRow({ row, log, view, found }: { row: Row; log: LogState; view: Tra
   const diff = log.rows.find((r) => isKind(r.item, 'diff') && r.item.toolCallId === item.toolCallId)
   const change = diff && isKind(diff.item, 'diff') ? diff.item.changes?.[0] : undefined
   const hasDetail = !!detail
-  const open = hasDetail && (chosen ?? (failed || view === 'verbose'))
+  const open = hasDetail && (chosen ?? ((failed && !folded) || view === 'verbose'))
   return (
     <div className="tool-block" data-item={item.id}>
       <button className={failed ? 'tool-row bad' : 'tool-row'} aria-expanded={hasDetail ? open : undefined} onClick={() => setChosen(!open)}>

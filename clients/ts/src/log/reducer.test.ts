@@ -152,7 +152,20 @@ describe('display', () => {
     expect(display(s).map((d) => d.type)).toEqual(['row', 'row'])
   })
 
-  it('never hides an edit, a failure or a call still pending', () => {
+  it('folds a run of failed steps into one line, apart from the quiet ones', () => {
+    const s = replay(initial(idle), [
+      entry(1, tool('a', 'completed')),
+      entry(2, tool('b', 'completed')),
+      entry(3, tool('c', 'completed')),
+      entry(4, tool('f', 'failed', 'execute')),
+      entry(5, tool('g', 'failed', 'execute')),
+      entry(6, tool('e', 'completed', 'edit')),
+      entry(7, tool('h', 'failed', 'execute')),
+    ])
+    expect(display(s).map((d) => (d.type === 'activity' ? d.label : d.row.item.id))).toEqual(['Read 3 files', '2 steps didn’t work', 'e', 'h'])
+  })
+
+  it('never hides an edit, a lone failure or a call still pending', () => {
     const s = replay(initial(running), [
       entry(1, tool('a', 'completed')),
       entry(2, tool('b', 'completed')),
