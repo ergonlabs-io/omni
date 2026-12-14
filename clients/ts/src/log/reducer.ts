@@ -171,6 +171,7 @@ const QUIET_NOTICES = new Set([
   'session_resumed',
   'compaction_requested',
   'model_retry', // the live strip shows it
+  'real_credentials_allowed', // the person set it in omni.conf; the log keeps the record
 ])
 
 const HIDDEN_KINDS = new Set(['model_call', 'context_prefix', 'model_output', 'todo', 'approval_decision'])

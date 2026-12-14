@@ -226,6 +226,12 @@ describe('what a person reads', () => {
     expect(ids(s, 'verbose')).toContain('u1')
   })
 
+  it('leaves the credentials override to the log', () => {
+    const s = replay(initial({ state: 'idle' }), [entry(1, note('r', 'real_credentials_allowed')), entry(2, say('m'))])
+    expect(ids(s)).toEqual(['m'])
+    expect(ids(s, 'verbose')).toEqual(['r', 'm'])
+  })
+
   it('keeps a usage row ahead of the next message', () => {
     const you = { id: 'y', kind: 'user_message', source: 'human', content: [] } as Item
     const items = [note('a', 'turn_started'), usage('u1'), say('m1'), note('b', 'turn_completed'), you, note('c', 'turn_started')]
