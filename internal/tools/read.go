@@ -3,6 +3,7 @@ package tools
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 )
@@ -75,7 +77,7 @@ func (Read) Name() string { return "read" }
 func (Read) Render(string) ToolSpec {
 	return ToolSpec{
 		Name:        "read",
-		Description: "Read a text file as numbered lines. Images show if supported.",
+		Description: "Read text as numbered lines. A picture is shown or described.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"path":{"type":"string"},` +
 			`"offset":{"type":"integer","description":"First line, from 1"},` +
@@ -171,8 +173,8 @@ func (r Read) run(ctx context.Context, in readInput, env Env) (Result, error) {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return failure("read %s: %v", in.Path, err)
 	}
-	if _, ok := imageType(sniff); ok && env.Images != nil {
-		return readImage(br, in.Path, env.Images)
+	if format := pictureFormat(sniff); format != "" {
+		return readPicture(br, f, info, at, in.Path, format, env)
 	}
 	if bytes.IndexByte(sniff, 0) >= 0 {
 		return failure("%s is a binary file (%s)", in.Path, plural(size, "byte"))
@@ -283,19 +285,46 @@ func FileHash(data []byte) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// readImage shows the model a picture, which has no lines to number.
-func readImage(src io.Reader, path string, store *ImageStore) (Result, error) {
-	data, err := io.ReadAll(io.LimitReader(src, MaxImageBytes+1))
-	if err != nil {
-		return failure("read %s: %v", path, err)
+// cantSee is what a model that can't be shown pictures is told with one's facts.
+const cantSee = "This model can't look at pictures. These are facts from the file, not what is in the picture: " +
+	"don't guess what it shows or look for another way to see it, and if the task needs that, say you can't."
+
+// readPicture shows the model a picture, which has no lines to number. A model that
+// can't be shown it, and a picture that can't be, get what the file says instead.
+func readPicture(src io.Reader, f *os.File, info os.FileInfo, at, path, format string, env Env) (Result, error) {
+	why := cantSee
+	if env.Images != nil {
+		data, err := io.ReadAll(io.LimitReader(src, MaxImageBytes+1))
+		if err != nil {
+			return failure("read %s: %v", path, err)
+		}
+		img, err := env.Images.Keep(data)
+		if err == nil {
+			res, err := success(readOutput{Path: path, Note: fmt.Sprintf("an image, %s, shown below", plural(img.Size, "byte"))})
+			res.Images = []event.Image{img}
+			return res, err
+		}
+		why = fmt.Sprintf("This picture can't be shown to you: %v. These are facts from the file, not what is in it.", err)
 	}
-	img, err := store.Keep(data)
-	if err != nil {
-		return failure("%s is an image that can't be shown: %v", path, err)
+
+	p := readPhoto(f, info.Size(), format)
+	// What a file says of itself is text anyone could have put there, so it is hidden
+	// from as its lines would be.
+	hide := env.Secrets.current().FileLines(path, at)
+	lines := []string{"format: " + format, "file size: " + plural(info.Size(), "byte")}
+	if p.Width > 0 && p.Height > 0 {
+		lines = append(lines, fmt.Sprintf("pixels: %d x %d", p.Width, p.Height))
 	}
-	res, err := success(readOutput{Path: path, Note: fmt.Sprintf("an image, %s, shown below", plural(img.Size, "byte"))})
-	res.Images = []event.Image{img}
-	return res, err
+	taken := cmp.Or(p.Taken, "not recorded in the file")
+	lines = append(lines, "date taken: "+taken, "file last changed: "+info.ModTime().Format(time.DateTime))
+	if p.Camera != "" {
+		lines = append(lines, "camera: "+hide(p.Camera))
+	}
+	if p.Placed {
+		lines = append(lines, fmt.Sprintf("place (latitude, longitude): %.5f, %.5f", p.Lat, p.Lon))
+	}
+	total := len(lines)
+	return success(readOutput{Path: path, Content: strings.Join(lines, "\n") + "\n", StartLine: 1, EndLine: total, TotalLines: &total, Note: why})
 }
 
 func writeLine(w *strings.Builder, prefix string, line []byte, cut int64) {

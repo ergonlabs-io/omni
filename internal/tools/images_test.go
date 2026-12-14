@@ -146,14 +146,7 @@ func TestReadSaysWhyAnImageCantBeShown(t *testing.T) {
 	store := &ImageStore{Root: t.TempDir(), Session: "s"}
 	data := pngBytes(t, 4, 4)
 	res := readFor(t, "a.png", data[:len(data)-8], store)
-	if !res.IsError || !strings.Contains(string(res.Output), "can't be shown") || len(res.Images) != 0 {
-		t.Errorf("%s", res.Output)
-	}
-}
-
-func TestReadWithoutAStoreIsAsItWas(t *testing.T) {
-	res := readFor(t, "a.png", pngBytes(t, 2, 2), nil)
-	if !res.IsError || !strings.Contains(string(res.Output), "binary file") {
+	if res.IsError || !strings.Contains(string(res.Output), "can't be shown") || !strings.Contains(string(res.Output), "pixels: 4 x 4") || len(res.Images) != 0 {
 		t.Errorf("%s", res.Output)
 	}
 }

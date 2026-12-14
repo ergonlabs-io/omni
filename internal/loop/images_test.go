@@ -75,7 +75,7 @@ func TestAReadImageReachesTheNextRequest(t *testing.T) {
 	}
 }
 
-func TestAModelNotKnownToTakeImagesIsToldAsBefore(t *testing.T) {
+func TestAModelNotKnownToTakeImagesIsToldWhatTheFileSays(t *testing.T) {
 	t.Parallel()
 	b := newBench(t, serve(anthropicStream(call("c1", "read", `{"path":"a.png"}`))), serve(anthropicStream(text("It can't be read."))))
 	b.family, b.model, b.imageRoot = provider.FamilyAnthropic, "some-local-model", t.TempDir()
@@ -83,7 +83,8 @@ func TestAModelNotKnownToTakeImagesIsToldAsBefore(t *testing.T) {
 	b.say("what is this?")
 	b.complete(1)
 	done := finalCall(t, b.entries(), "c1")
-	if done.Status != event.ToolFailed || !bytes.Contains(done.RawOutput, []byte("binary file")) || len(done.Images) != 0 {
+	if done.Status != event.ToolCompleted || !bytes.Contains(done.RawOutput, []byte("can't look at pictures")) ||
+		!bytes.Contains(done.RawOutput, []byte("pixels: 1 x 1")) || len(done.Images) != 0 {
 		t.Fatalf("%s: %s", done.Status, done.RawOutput)
 	}
 }
