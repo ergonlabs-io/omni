@@ -11,6 +11,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/replaybackend"
 	"github.com/ergonlabs-io/omni/internal/tools"
 	"github.com/ergonlabs-io/omni/internal/tools/sandbox"
@@ -73,7 +74,7 @@ func TestATaintedCommandWaitsWithNobodyAtATerminal(t *testing.T) {
 	tr.waitFor(t, id, waitsForApproval)
 
 	waiting := tr.whatsWaiting(t, id)
-	if len(waiting) != 1 || !strings.Contains(waiting[0].Request.Title, "outside content") {
+	if len(waiting) != 1 || waiting[0].Request.Title != policy.TaintGateTitle(waiting[0].Request.Subject.Tool) {
 		t.Fatalf("%+v", waiting)
 	}
 	if got := nativeCall[api.SessionResult](t, tr.c, "session.get", api.SessionRef{SessionID: id}).Session; got.ApprovalRefused == nil {
@@ -224,7 +225,7 @@ func TestANetworkGrantTaintsAtTheNextCommand(t *testing.T) {
 	tr.say(t, id, "again", "zz-second-zz")
 	tr.waitFor(t, id, waitsForApproval)
 	waiting := tr.whatsWaiting(t, id)
-	if len(waiting) != 1 || !strings.Contains(waiting[0].Request.Title, "outside content") {
+	if len(waiting) != 1 || waiting[0].Request.Title != policy.TaintGateTitle(waiting[0].Request.Subject.Tool) {
 		t.Fatalf("%+v", waiting)
 	}
 	tr.reject(t, id, waiting[0].Request.ApprovalID)

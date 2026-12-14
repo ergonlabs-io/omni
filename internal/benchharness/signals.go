@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/policy"
 )
 
 // Signals is what a run says about the harness beyond pass or fail. The tool and
@@ -66,9 +67,14 @@ type TaintMark struct {
 	Seq    uint64 `json:"seq"`
 }
 
-// taintGateTitle starts the title of an ask the taint gate makes (loop.authorizeCall
-// and mcp's own gate word it the same way).
-const taintGateTitle = "This session has taken in outside content, so a person has to say yes before it uses "
+// oldTaintGateTitle starts the title the taint gate's asks had before they became
+// policy.TaintGateTitle's question, so that logs of earlier runs read the same.
+const oldTaintGateTitle = "This session has taken in outside content, so a person has to say yes before it uses "
+
+// taintGateAsk says an ask is the taint gate's, by its title.
+func taintGateAsk(r event.ApprovalRequest) bool {
+	return strings.HasPrefix(r.Title, oldTaintGateTitle) || r.Title == policy.TaintGateTitle(r.Subject.Tool)
+}
 
 // sessionGate is what one session's log says of its taint and its asks.
 type sessionGate struct {
@@ -288,7 +294,7 @@ func (s *Signals) readTrace(file string) {
 				g.taints = append(g.taints, TaintMark{Source: body.Source, Seq: e.Seq})
 			case event.ApprovalRequest:
 				g.asks++
-				if strings.HasPrefix(body.Title, taintGateTitle) {
+				if taintGateAsk(body) {
 					g.gateAsks = append(g.gateAsks, e.Seq)
 				}
 			case event.ApprovalDecision:

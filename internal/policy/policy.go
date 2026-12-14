@@ -518,6 +518,23 @@ tool *     tainted class:navigate flow:page allow
 tool mcp:* tainted    ask
 `)
 
+// TaintGateTitle is the title of the ask the floor makes of a tainted session before
+// it uses tool. It asks the person reading it, as a question, rather than telling them
+// about "a person": they are that person. Why they are asked is the app's to show, next
+// to it, and what exactly would run is quoted below it. Every front that asks for the
+// floor words it with this, so a log can tell those asks by their title.
+func TaintGateTitle(tool string) string {
+	switch tool {
+	case "bash":
+		return "Allow omni to run this command?"
+	case "edit":
+		return "Allow omni to change this file?"
+	case "mcp", "mcp_script":
+		return "Allow omni to use this connected app?"
+	}
+	return "Allow omni to use " + tool + "?"
+}
+
 // TaintGate reports whether this verdict is the floor holding a tainted session back,
 // and not a rule someone wrote.
 func (v Verdict) TaintGate() bool {

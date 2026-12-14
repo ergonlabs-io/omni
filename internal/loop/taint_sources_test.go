@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
@@ -45,7 +46,7 @@ func TestANetworkedCommandGatesWhatComesAfterIt(t *testing.T) {
 	stop := b.start(b.session())
 	b.say("go")
 	req := b.waitForRequest()
-	if !strings.Contains(req.Title, "outside content") || req.ToolCallID != "c2" {
+	if req.Title != policy.TaintGateTitle(req.Subject.Tool) || req.ToolCallID != "c2" {
 		t.Fatalf("%+v", req)
 	}
 	b.decide(req.ApprovalID, event.RejectOnce)

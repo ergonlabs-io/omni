@@ -565,7 +565,7 @@ func authorizeCall(ctx context.Context, call tools.Call, tool tools.Tool, env to
 	}
 	title := fmt.Sprintf("Local policy asks before this session uses %s (%s).", call.Name, verdict.Source)
 	if verdict.TaintGate() {
-		title = fmt.Sprintf("This session has taken in outside content, so a person has to say yes before it uses %s.", call.Name)
+		title = policy.TaintGateTitle(call.Name)
 	}
 	req := event.ApprovalRequest{
 		ApprovalID: event.ApprovalID("apr-" + call.ID + "-policy"),

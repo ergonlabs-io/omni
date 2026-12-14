@@ -3,12 +3,12 @@ package loop
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/firstpartytest"
+	"github.com/ergonlabs-io/omni/internal/policy"
 )
 
 // TestMain lets the test binary be the fake first-party server, as omni's browser on
@@ -48,7 +48,7 @@ func fakeBrowser(t *testing.T) *firstparty.Launcher {
 
 // End to end, with no rule of anyone's in the way: a session reads a page in omni's
 // browser, which taints it by page, and the bash call the model makes next comes back
-// to a person as a question that says the session has taken in outside content. On a
+// to a person as the taint gate's question. On a
 // no, it doesn't run.
 func TestAPageReadThenBashAsksAPerson(t *testing.T) {
 	t.Parallel()
@@ -81,8 +81,8 @@ func TestAPageReadThenBashAsksAPerson(t *testing.T) {
 	if b.ran() {
 		t.Fatal("bash ran before anyone answered")
 	}
-	if !strings.Contains(asked.Title, "outside content") {
-		t.Fatalf("the question doesn't name outside content: %+v", asked)
+	if asked.Title != policy.TaintGateTitle(asked.Subject.Tool) {
+		t.Fatalf("not the taint gate's question: %+v", asked)
 	}
 	b.decide(asked.ApprovalID, event.RejectOnce)
 	b.waitTurns(1)

@@ -34,7 +34,7 @@ func TestATaintedSessionsBashWaitsForAPerson(t *testing.T) {
 	if b.ran() {
 		t.Fatal("it ran before anyone answered")
 	}
-	if !strings.Contains(req.Title, "outside content") || req.Subject.Command != touch {
+	if req.Title != policy.TaintGateTitle(req.Subject.Tool) || req.Subject.Command != touch {
 		t.Fatalf("%+v", req)
 	}
 	// Nothing remembers an answer, so the next call asks again.
@@ -431,7 +431,7 @@ func TestPageTaintLeavesBashAndEditAtAsk(t *testing.T) {
 			if c.ran(b) {
 				t.Fatal("it ran before anyone answered")
 			}
-			if req.Subject.Tool != c.tool || !strings.Contains(req.Title, "outside content") {
+			if req.Subject.Tool != c.tool || req.Title != policy.TaintGateTitle(c.tool) {
 				t.Fatalf("%+v", req)
 			}
 			b.decide(req.ApprovalID, event.RejectOnce)
@@ -509,7 +509,7 @@ func TestATaintedSessionsWriteToAnInstructionFileWaitsForAPerson(t *testing.T) {
 						t.Fatalf("written before anyone answered: %q", got)
 					}
 					req := b.waitForRequest()
-					if req.Subject.Tool != by || !strings.Contains(req.Title, "outside content") || slices.Contains(req.Options, event.AllowAlways) {
+					if req.Subject.Tool != by || req.Title != policy.TaintGateTitle(by) || slices.Contains(req.Options, event.AllowAlways) {
 						t.Fatalf("%+v", req)
 					}
 					b.decide(req.ApprovalID, answer)

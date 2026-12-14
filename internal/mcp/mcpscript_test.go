@@ -457,7 +457,7 @@ return await _doc.edit('plan.docx', 'abc123', [{ op: 'replace', at: 'p2', find: 
 	}
 	asked := s.asked()
 	if len(asked) != 1 || asked[0].ReasonCode != event.ReasonPolicy || asked[0].Subject.Tool != "bash" ||
-		!strings.Contains(asked[0].Subject.Command, `omni doc edit --hash abc123 --edit`) || !strings.Contains(asked[0].Title, "taken in outside content") {
+		!strings.Contains(asked[0].Subject.Command, `omni doc edit --hash abc123 --edit`) || asked[0].Title != policy.TaintGateTitle("bash") {
 		t.Fatalf("the edit after a page was asked as: %+v", asked)
 	}
 	reqs := docs.requests()
