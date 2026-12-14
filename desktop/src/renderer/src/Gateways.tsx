@@ -47,7 +47,7 @@ const STATE_NAME: Record<string, string> = {
 type Tested = { result?: GatewayTestResult; refreshed?: GatewayRefreshResult; problem?: string }
 
 // embedded is the gateways part of the API providers section, under its own heading.
-export function Gateways({ api, embedded }: { api: GatewayApi; embedded?: boolean }) {
+export function Gateways({ api, embedded, onList }: { api: GatewayApi; embedded?: boolean; onList?: (list: GatewayListResult) => void }) {
   const [list, setList] = useState<GatewayListResult>()
   const [problem, setProblem] = useState<string>()
   const [form, setForm] = useState<Gateway | 'new'>()
@@ -60,10 +60,11 @@ export function Gateways({ api, embedded }: { api: GatewayApi; embedded?: boolea
         (next) => {
           setList(next)
           setProblem(undefined)
+          onList?.(next)
         },
         (e: unknown) => setProblem(message(e)),
       ),
-    [api],
+    [api, onList],
   )
   useEffect(() => void reload(), [reload])
 
@@ -183,27 +184,14 @@ export function Gateways({ api, embedded }: { api: GatewayApi; embedded?: boolea
   )
 }
 
-// QuickConnect offers OpenRouter until it's the one in use. It asks for the list itself,
-// so that it can sit at the top of the page, where a first run is looking.
-export function QuickConnect({ api, onChanged }: { api: GatewayApi; onChanged: () => void }) {
-  const [list, setList] = useState<GatewayListResult>()
-  const reload = useCallback(() => api.list().then(setList, () => setList(undefined)), [api])
-  useEffect(() => void reload(), [reload])
-
+// QuickConnect offers OpenRouter until it's the one in use. It sits at the top of the page,
+// where a first run is looking, and reads the list Gateways below it read, so that what a
+// person does down there is seen up here.
+export function QuickConnect({ api, list, onChanged }: { api: GatewayApi; list?: GatewayListResult; onChanged: () => void }) {
   if (!list || list.problem) return null
   const gateways = list.gateways ?? []
   if (gateways.some((g) => g.host === OPENROUTER.host && g.keySaved && g.selected)) return null
-  return (
-    <ConnectOpenRouter
-      api={api}
-      existing={gateways.find((g) => g.name === OPENROUTER.name)}
-      locked={list.locked ?? undefined}
-      onChanged={async () => {
-        await reload()
-        onChanged()
-      }}
-    />
-  )
+  return <ConnectOpenRouter api={api} existing={gateways.find((g) => g.name === OPENROUTER.name)} locked={list.locked ?? undefined} onChanged={onChanged} />
 }
 
 // OPENROUTER is the one gateway set up from a key alone: a person with no company
@@ -223,7 +211,7 @@ export async function connectOpenRouter(api: GatewayApi, key: string, model: str
 }
 
 // The sentence above the button is what the person agrees to by pressing it.
-function ConnectOpenRouter({ api, existing, locked, onChanged }: { api: GatewayApi; existing?: Gateway; locked?: string; onChanged: () => Promise<void> }) {
+function ConnectOpenRouter({ api, existing, locked, onChanged }: { api: GatewayApi; existing?: Gateway; locked?: string; onChanged: () => void }) {
   const [key, setKey] = useState('')
   const [model, setModel] = useState(existing?.model || OPENROUTER.model)
   const [busy, setBusy] = useState(false)
@@ -244,7 +232,7 @@ function ConnectOpenRouter({ api, existing, locked, onChanged }: { api: GatewayA
       setProblem(message(e))
     }
     setBusy(false)
-    await onChanged()
+    onChanged()
   }
 
   return (
