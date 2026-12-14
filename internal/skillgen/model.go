@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -19,7 +20,7 @@ import (
 type Request struct {
 	System string
 	User   []byte
-	Images [][]byte // PNG
+	Images [][]byte // PNG or JPEG
 }
 
 // Model is the generator's model: one call, no tools, text back.
@@ -59,14 +60,14 @@ func (m ProviderModel) Body(req Request) ([]byte, error) {
 	case provider.FamilyAnthropic:
 		content := []map[string]any{{"type": "text", "text": string(req.User)}}
 		for _, img := range req.Images {
-			content = append(content, map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": base64.StdEncoding.EncodeToString(img)}})
+			content = append(content, map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": http.DetectContentType(img), "data": base64.StdEncoding.EncodeToString(img)}})
 		}
 		return json.Marshal(map[string]any{"model": m.Model, "max_tokens": maxTokens, "stream": true, "system": req.System,
 			"messages": []map[string]any{{"role": "user", "content": content}}})
 	case provider.FamilyOpenAI:
 		content := []map[string]any{{"type": "input_text", "text": string(req.User)}}
 		for _, img := range req.Images {
-			content = append(content, map[string]any{"type": "input_image", "image_url": "data:image/png;base64," + base64.StdEncoding.EncodeToString(img)})
+			content = append(content, map[string]any{"type": "input_image", "image_url": "data:" + http.DetectContentType(img) + ";base64," + base64.StdEncoding.EncodeToString(img)})
 		}
 		return json.Marshal(map[string]any{"model": m.Model, "max_output_tokens": maxTokens, "stream": true, "store": false, "instructions": req.System,
 			"input": []map[string]any{{"role": "user", "content": content}}})

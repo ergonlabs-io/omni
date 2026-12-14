@@ -186,7 +186,11 @@ func (r *Recordings) Generate(ctx context.Context, project event.ProjectID, p ap
 	if _, err := r.Store.SetReview(project, p.RecordingID, rv); err != nil {
 		return api.SkillGenerateResult{}, err
 	}
-	res, err := skillgen.Generate(ctx, skillgen.Options{Home: r.Home, Store: r.Store, Project: project, Recording: p.RecordingID, Model: m,
+	edge := 0
+	if r.ImageLongEdge != nil {
+		edge = r.ImageLongEdge(project)
+	}
+	res, err := skillgen.Generate(ctx, skillgen.Options{ImageLongEdge: edge, Home: r.Home, Store: r.Store, Project: project, Recording: p.RecordingID, Model: m,
 		Review: rv, Frames: p.Frames, Replace: p.Replace, ReplaceHash: p.ReplaceHash, Admit: spend.Admit, Charge: spend.Charge, Now: time.Now})
 	if err != nil {
 		return api.SkillGenerateResult{}, err

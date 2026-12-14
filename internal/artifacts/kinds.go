@@ -92,7 +92,7 @@ func verdict(kind Kind, t Target) Verdict {
 // what counts is the bytes.
 var byName = func() map[string]Kind {
 	kinds := map[string]Kind{".pdf": KindPDF}
-	for _, ext := range strings.Fields(".png .jpg .jpeg .gif .webp .heic .heif .avif .bmp .tif .tiff .ico") {
+	for _, ext := range strings.Fields(".png .jpg .jpeg .gif .webp .heic .heif .avif .bmp .tif .tiff .ico .psd .jp2 .jxl") {
 		kinds[ext] = KindImage
 	}
 	for _, ext := range strings.Fields(`.zip .gz .tgz .bz2 .xz .zst .tar .7z .rar .dmg .iso .exe .dll .so .dylib .bin
@@ -124,7 +124,10 @@ func guess(name, mediaType string) Kind {
 }
 
 // cameraTypes are the pictures the standard sniffer doesn't know.
-var cameraTypes = map[string]string{"HEIC": "image/heic", "AVIF": "image/avif", "TIFF": "image/tiff"}
+var cameraTypes = map[string]string{
+	"HEIC": "image/heic", "AVIF": "image/avif", "TIFF": "image/tiff",
+	"PSD": "image/vnd.adobe.photoshop", "JPEG 2000": "image/jp2", "JPEG XL": "image/jxl",
+}
 
 // sniff is what a file is from its first bytes, and whether it holds a NUL anywhere,
 // which is the read tool's own test. It returns the media type it settled on. A file

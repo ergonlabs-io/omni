@@ -17,6 +17,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/skillrec"
 	"github.com/ergonlabs-io/omni/internal/skillrun"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 // Options are one generation.
@@ -35,6 +36,9 @@ type Options struct {
 	// Frames are the hashes of the masked pictures the person looked at and agreed to
 	// send with this generation, exactly as listed. None is sent otherwise.
 	Frames []string
+	// ImageLongEdge is what a picture is scaled down to before it is sent. Zero is
+	// the default.
+	ImageLongEdge int
 	// Replace says the person agreed to replace a pending version already there,
 	// which becomes superseded.
 	Replace     bool
@@ -162,6 +166,10 @@ func frames(o Options) ([][]byte, []int, error) {
 		sum := sha256.Sum256(data)
 		if f.SHA256 != o.Frames[i] || hex.EncodeToString(sum[:]) != o.Frames[i] {
 			return nil, nil, ErrFramesChanged
+		}
+		// What was looked at is scaled like any picture a model is shown.
+		if data, _, err = tools.FitImage(data, o.ImageLongEdge, ""); err != nil {
+			return nil, nil, fmt.Errorf("%w: a picture can't be sent: %v", ErrRefused, err)
 		}
 		if total += len(data); total > MaxFrameBytes {
 			return nil, nil, fmt.Errorf("%w: the pictures are over %d bytes together", ErrRefused, MaxFrameBytes)

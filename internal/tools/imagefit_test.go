@@ -6,6 +6,7 @@ import (
 	"hash/crc32"
 	"image"
 	"image/color"
+	"image/gif"
 	"image/jpeg"
 	"image/png"
 	"os"
@@ -14,6 +15,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"golang.org/x/image/bmp"
 )
 
 // photoOf is a generated picture: a gradient, with its left half marked.
@@ -220,7 +223,7 @@ func TestABombIsRefusedByItsHeader(t *testing.T) {
 	for _, data := range [][]byte{bomb(100_000, 100_000), bomb(1<<31-1, 1<<31-1), bomb(9000, 8000)} {
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
-		_, _, err := fitImage(data, 0, t.TempDir())
+		_, _, err := FitImage(data, 0, t.TempDir())
 		runtime.ReadMemStats(&after)
 		if err == nil || !strings.Contains(err.Error(), "too large") && !strings.Contains(err.Error(), "can't be read") {
 			t.Errorf("%v", err)
@@ -306,5 +309,127 @@ func TestReadShowsAPhotoAndItsFactsAndLeavesItAlone(t *testing.T) {
 	after, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(after, data) {
 		t.Fatal("the person's file changed")
+	}
+}
+
+// vp8lOf is a lossless WebP of one colour. Every code has a single symbol, so
+// each pixel takes no bits and the header is the whole file.
+func vp8lOf(w, h int) []byte {
+	var bits []byte
+	n := 0
+	put := func(v, count int) {
+		for i := range count {
+			if n%8 == 0 {
+				bits = append(bits, 0)
+			}
+			bits[n/8] |= byte(v>>i&1) << (n % 8)
+			n++
+		}
+	}
+	put(w-1, 14)
+	put(h-1, 14)
+	put(0, 1+3)                                         // no alpha, version 0
+	put(0, 3)                                           // no transform, no colour cache, one group of codes
+	for _, symbol := range []int{90, 200, 40, 255, 0} { // green, red, blue, alpha, distance
+		put(1, 1) // a simple code
+		put(0, 1) // of one symbol
+		put(1, 1) // eight bits long
+		put(symbol, 8)
+	}
+	chunk := append([]byte{0x2f}, bits...)
+	size := len(chunk)
+	if size%2 == 1 {
+		chunk = append(chunk, 0)
+	}
+	le := binary.LittleEndian
+	out := le.AppendUint32([]byte("RIFF"), uint32(12+len(chunk)))
+	out = le.AppendUint32(append(out, "WEBPVP8L"...), uint32(size))
+	return append(out, chunk...)
+}
+
+// sipsMade is a picture the system wrote in another format, which only macOS can.
+func sipsMade(t *testing.T, format string, from []byte) []byte {
+	t.Helper()
+	if runtime.GOOS != "darwin" {
+		t.Skip("only macOS writes and converts " + format)
+	}
+	dir := t.TempDir()
+	in, out := filepath.Join(dir, "in.jpg"), filepath.Join(dir, "out."+format)
+	if err := os.WriteFile(in, from, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	said, err := exec.Command(sipsPath, "-s", "format", format, in, "--out", out).CombinedOutput()
+	if err != nil {
+		t.Skipf("this Mac can't write %s: %v: %s", format, err, said)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Skipf("this Mac can't write %s: %s", format, said)
+	}
+	return data
+}
+
+// Whatever a picture arrives as, what is sent is a new JPEG or PNG of the right
+// size, never the file's own bytes.
+func TestEveryFormatIsScaled(t *testing.T) {
+	photo := cameraJPEG(t, 4032, 3024, 1)
+	pic := photoOf(4032, 3024)
+	encode := func(f func(*bytes.Buffer) error) func(*testing.T) []byte {
+		return func(t *testing.T) []byte {
+			var b bytes.Buffer
+			if err := f(&b); err != nil {
+				t.Fatal(err)
+			}
+			return b.Bytes()
+		}
+	}
+	sips := func(format string) func(*testing.T) []byte {
+		return func(t *testing.T) []byte { return sipsMade(t, format, photo) }
+	}
+	for _, c := range []struct {
+		format string
+		make   func(*testing.T) []byte
+	}{
+		{"JPEG", func(*testing.T) []byte { return photo }},
+		{"PNG", encode(func(b *bytes.Buffer) error { return png.Encode(b, pic) })},
+		{"GIF", encode(func(b *bytes.Buffer) error { return gif.Encode(b, pic, nil) })},
+		{"BMP", encode(func(b *bytes.Buffer) error { return bmp.Encode(b, pic) })},
+		{"WebP", func(*testing.T) []byte { return vp8lOf(4032, 3024) }},
+		{"HEIC", sips("heic")},
+		{"TIFF", sips("tiff")},
+		{"PSD", sips("psd")},
+		{"JPEG 2000", sips("jp2")},
+	} {
+		t.Run(c.format, func(t *testing.T) {
+			data := c.make(t)
+			if got := PictureFormat(data); got != c.format {
+				t.Fatalf("made %q", got)
+			}
+			kind, got := kept(t, &ImageStore{Root: t.TempDir(), Session: "s"}, data)
+			if w, h := sizeOf(t, got); w != 1568 || h != 1176 {
+				t.Errorf("%dx%d", w, h)
+			}
+			if kind != "image/jpeg" && kind != "image/png" || len(got) > MaxImageBytes || bytes.Equal(got, data) {
+				t.Errorf("sent as %s, %d bytes", kind, len(got))
+			}
+			stripped(t, got)
+		})
+	}
+	// An icon is never large, so it is only rewritten.
+	t.Run("ICO", func(t *testing.T) {
+		data := sipsMade(t, "ico", cameraJPEG(t, 64, 64, 1))
+		kind, got := kept(t, &ImageStore{Root: t.TempDir(), Session: "s"}, data)
+		if w, h := sizeOf(t, got); PictureFormat(data) != "ICO" || w != 64 || h != 64 || kind == "image/x-icon" {
+			t.Errorf("%s %dx%d", kind, w, h)
+		}
+	})
+}
+
+// Text that starts as a picture's header does is still text.
+func TestTextIsNotAPicture(t *testing.T) {
+	for _, text := range []string{"BM sales, first quarter, by region and month\n", "BMW\n", "8BPS is a file type\n"} {
+		if got := PictureFormat([]byte(text)); got != "" {
+			t.Errorf("%q is %s", text, got)
+		}
 	}
 }

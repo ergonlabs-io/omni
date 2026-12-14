@@ -51,9 +51,9 @@ func (s *ImageStore) Captures() *ImageStore {
 }
 
 // CheckImage says why a picture can't be shown to a model, or nil if it can.
-// Scratch is where one Go can't decode is converted to find out: see fitImage.
+// Scratch is where one Go can't decode is converted to find out: see FitImage.
 func CheckImage(data []byte, scratch string) error {
-	_, _, err := fitImage(data, 0, scratch)
+	_, _, err := FitImage(data, 0, scratch)
 	return err
 }
 
@@ -66,7 +66,7 @@ func (s *ImageStore) Keep(data []byte) (event.Image, error) {
 	}
 	// A picture Go can't decode is converted here, under the omni home, where no
 	// command can swap what is written.
-	data, kind, err := fitImage(data, s.LongEdge, session)
+	data, kind, err := FitImage(data, s.LongEdge, session)
 	if err != nil {
 		return event.Image{}, err
 	}

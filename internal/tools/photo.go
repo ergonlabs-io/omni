@@ -49,13 +49,35 @@ func PictureFormat(data []byte) string {
 		return "TIFF"
 	case len(data) >= 12 && string(data[4:8]) == "ftyp":
 		switch string(data[8:12]) {
-		case "heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1":
+		case "heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs", "heif", "mif1", "msf1":
 			return "HEIC"
 		case "avif", "avis":
 			return "AVIF"
 		}
+	case isBMP(data):
+		return "BMP"
+	case len(data) >= 10 && string(data[:4]) == "\x00\x00\x01\x00" && data[4] != 0 && data[5] == 0 && data[9] == 0:
+		return "ICO"
+	case bytes.HasPrefix(data, []byte("8BPS\x00\x01")):
+		return "PSD"
+	case bytes.HasPrefix(data, []byte("\x00\x00\x00\x0cjP  \r\n\x87\n")), bytes.HasPrefix(data, []byte("\xff\x4f\xff\x51")):
+		return "JPEG 2000"
+	case bytes.HasPrefix(data, []byte("\x00\x00\x00\x0cJXL \r\n\x87\n")), bytes.HasPrefix(data, []byte("\xff\x0a")):
+		return "JPEG XL"
 	}
 	return ""
+}
+
+// isBMP asks more of a file than its two letters, which text can start with too.
+func isBMP(data []byte) bool {
+	if len(data) < 18 || string(data[:2]) != "BM" || string(data[6:10]) != "\x00\x00\x00\x00" {
+		return false
+	}
+	switch binary.LittleEndian.Uint32(data[14:]) { // the size of the header that follows
+	case 12, 40, 52, 56, 64, 108, 124:
+		return true
+	}
+	return false
 }
 
 // readPhoto reads what a picture of the format pictureFormat named says.
@@ -72,6 +94,12 @@ func readPhoto(r io.ReaderAt, size int64, format string) photo {
 		}
 	case "WebP":
 		p.webp(r, size)
+	case "BMP":
+		// A height below zero says the rows run from the top.
+		if h := readAt(r, 18, 8); h != nil {
+			w, tall := int32(binary.LittleEndian.Uint32(h)), int32(binary.LittleEndian.Uint32(h[4:]))
+			p.Width, p.Height = int(w), int(max(tall, -tall))
+		}
 	case "TIFF":
 		p.exif(io.NewSectionReader(r, 0, size))
 	case "HEIC", "AVIF":

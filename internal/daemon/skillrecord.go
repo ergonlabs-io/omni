@@ -39,8 +39,11 @@ type Recordings struct {
 	Home   string
 	Skills *skillstore.Store
 	// ModelFor is the skill generator's model for a project. Nil has none.
-	ModelFor    func(event.ProjectID) (skillgen.Model, error)
-	SkillPolicy func(context.Context, event.SessionID, event.ProjectID) (policy.Engine, error)
+	ModelFor func(event.ProjectID) (skillgen.Model, error)
+	// ImageLongEdge is what a recording's pictures are scaled down to before the
+	// generator's model sees them. Nil is the default.
+	ImageLongEdge func(event.ProjectID) int
+	SkillPolicy   func(context.Context, event.SessionID, event.ProjectID) (policy.Engine, error)
 	// Site is the handler of a shipped practice site by name. Nil is the site as
 	// practicesite ships it; a test serves a variant of it.
 	Site func(name string) (http.Handler, error)
@@ -77,7 +80,7 @@ func newRecordings(home, runDir string, models Models, drv driver.Bundle, rules 
 		logf("a folder for recordings' browsers: %v", err)
 	}
 	host := skillrun.NewHost(skillrun.HostOptions{Enabled: models.RecordedSkills, Dir: filepath.Join(runDir, "skills"), Temp: PathsFor(home).Temp, Logf: logf, Root: filepath.Join(home, shippedServers), Driver: drv, Fixtures: fixtures, Rules: rules})
-	r := &Recordings{On: models.RecordedSkills, Store: store, Fixtures: fixtures, Keys: skillKeys(), Home: home, ModelFor: generatorModel(models),
+	r := &Recordings{On: models.RecordedSkills, Store: store, Fixtures: fixtures, Keys: skillKeys(), Home: home, ModelFor: generatorModel(models), ImageLongEdge: models.ImageLongEdge,
 		Service: &skillrec.Service{Store: store, Host: host, Headed: true, Now: time.Now, Zone: time.Local}}
 	r.Service.Practice = r.startPractice
 	r.Skills = skillstore.New(home, r.Keys, store)

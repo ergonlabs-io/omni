@@ -66,7 +66,6 @@ func TestKeepRefuses(t *testing.T) {
 	cases := map[string][]byte{
 		"not an image": []byte("hello"),
 		"cut short":    whole[:len(whole)-8],
-		"animated":     gifBytes(t, 2),
 		"too large":    bomb(100_000, 100_000),
 		"too heavy":    append(bytes.Clone(whole), make([]byte, MaxSourceImageBytes)...),
 	}
@@ -76,6 +75,14 @@ func TestKeepRefuses(t *testing.T) {
 				t.Error("it was kept")
 			}
 		})
+	}
+}
+
+// An animation is shown as its first frame.
+func TestKeepTakesAStillOfAnAnimation(t *testing.T) {
+	img, err := (&ImageStore{Root: t.TempDir(), Session: "s"}).Keep(gifBytes(t, 3))
+	if err != nil || img.MediaType != "image/png" {
+		t.Fatalf("%+v, %v", img, err)
 	}
 }
 

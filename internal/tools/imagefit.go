@@ -16,6 +16,7 @@ import (
 	"image/gif"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/image/bmp"
 	"golang.org/x/image/webp"
 )
 
@@ -37,8 +39,6 @@ const (
 
 	// What one decode may cost. A 48 megapixel phone photo is under it.
 	maxImagePixels = 64 << 20
-	// An animation is told from a still only by decoding every frame.
-	maxGIFBytes = 8 << 20
 
 	photoQuality   = 80
 	drawingQuality = 90 // for what was lossless, where edges and text matter
@@ -48,11 +48,14 @@ const (
 // by side.
 var decoding = make(chan struct{}, 2)
 
-// fitImage is the picture to send for what data holds: its bytes and their type.
+// errUnreadable is a picture whose bytes didn't decode.
+var errUnreadable = errors.New("it can't be read as an image")
+
+// FitImage is the picture to send for what data holds: its bytes and their type.
 // Scratch is a directory no session's command can write, where a picture Go can't
 // decode is converted; empty leaves it to the system's temporary one. An error
 // says why the picture can't be shown.
-func fitImage(data []byte, longEdge int, scratch string) ([]byte, string, error) {
+func FitImage(data []byte, longEdge int, scratch string) ([]byte, string, error) {
 	if longEdge <= 0 {
 		longEdge = DefaultImageLongEdge
 	}
@@ -64,16 +67,23 @@ func fitImage(data []byte, longEdge int, scratch string) ([]byte, string, error)
 	switch format {
 	case "":
 		return nil, "", errors.New("it isn't a picture omni knows")
-	case "HEIC", "AVIF", "TIFF":
-		decoding <- struct{}{}
-		converted, err := convertImage(data, format, longEdge, scratch)
-		<-decoding
-		if err != nil {
-			return nil, "", err
+	case "JPEG", "PNG", "GIF", "WebP", "BMP":
+		out, kind, err := fitDecodable(data, format, longEdge, format != "JPEG")
+		// Each of these has variants Go doesn't read, such as an animated WebP, that
+		// macOS may. A PNG that doesn't decode is broken.
+		if !errors.Is(err, errUnreadable) || format == "PNG" || format == "GIF" || runtime.GOOS != "darwin" {
+			return out, kind, err
 		}
-		return fitDecodable(converted, "PNG", longEdge, false)
 	}
-	return fitDecodable(data, format, longEdge, format != "JPEG")
+	decoding <- struct{}{}
+	converted, err := convertImage(data, format, longEdge, scratch)
+	<-decoding
+	if err != nil {
+		return nil, "", err
+	}
+	// A format made for drawings and screens may be better kept as a PNG.
+	lossless := format == "BMP" || format == "ICO" || format == "PSD"
+	return fitDecodable(converted, "PNG", longEdge, lossless)
 }
 
 // fitDecodable is fitImage for what Go can decode. Lossless says the picture may
@@ -104,53 +114,34 @@ func fitDecodable(data []byte, format string, longEdge int, lossless bool) ([]by
 // decodeImage reads the whole picture, having refused by its header one that would
 // cost too much to read.
 func decodeImage(data []byte, format string) (image.Image, error) {
-	unreadable := errors.New("it can't be read as an image")
-	var conf image.Config
-	var decode func() (image.Image, error)
-	var err error
-	r := bytes.NewReader(data)
+	var config func(io.Reader) (image.Config, error)
+	var decode func(io.Reader) (image.Image, error)
 	switch format {
 	case "JPEG":
-		conf, err = jpeg.DecodeConfig(r)
-		decode = func() (image.Image, error) { return jpeg.Decode(bytes.NewReader(data)) }
+		config, decode = jpeg.DecodeConfig, jpeg.Decode
 	case "PNG":
-		conf, err = png.DecodeConfig(r)
-		decode = func() (image.Image, error) { return png.Decode(bytes.NewReader(data)) }
-	case "GIF":
-		if len(data) > maxGIFBytes {
-			return nil, fmt.Errorf("it is over %d bytes", maxGIFBytes)
-		}
-		conf, err = gif.DecodeConfig(r)
-		decode = func() (image.Image, error) {
-			all, err := gif.DecodeAll(bytes.NewReader(data))
-			if err != nil {
-				return nil, unreadable
-			}
-			if len(all.Image) != 1 {
-				return nil, errors.New("it is animated")
-			}
-			return all.Image[0], nil
-		}
+		config, decode = png.DecodeConfig, png.Decode
+	case "GIF": // of an animation, the first frame
+		config, decode = gif.DecodeConfig, gif.Decode
 	case "WebP":
-		conf, err = webp.DecodeConfig(r)
-		decode = func() (image.Image, error) { return webp.Decode(bytes.NewReader(data)) }
+		config, decode = webp.DecodeConfig, webp.Decode
+	case "BMP":
+		config, decode = bmp.DecodeConfig, bmp.Decode
 	default:
 		return nil, errors.New("it isn't a picture omni knows")
 	}
+	conf, err := config(bytes.NewReader(data))
 	if err != nil {
-		return nil, unreadable
+		return nil, errUnreadable
 	}
 	if tooLarge(conf.Width, conf.Height, conf.ColorModel) {
 		return nil, fmt.Errorf("it is too large, at %dx%d", conf.Width, conf.Height)
 	}
 	decoding <- struct{}{}
 	defer func() { <-decoding }()
-	img, err := decode()
+	img, err := decode(bytes.NewReader(data))
 	if err != nil {
-		if format == "GIF" {
-			return nil, err
-		}
-		return nil, unreadable
+		return nil, errUnreadable
 	}
 	return img, nil
 }
@@ -317,7 +308,7 @@ func convertImage(data []byte, format string, longEdge int, scratch string) ([]b
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	in := filepath.Join(dir, "in."+strings.ToLower(format))
+	in := filepath.Join(dir, "in."+sipsExtension(format))
 	if err := os.WriteFile(in, data, 0o600); err != nil {
 		return nil, err
 	}
@@ -329,11 +320,10 @@ func convertImage(data []byte, format string, longEdge int, scratch string) ([]b
 		cmd.Env = []string{"TMPDIR=" + dir}
 		return cmd.Output()
 	}
-	unreadable := errors.New("it can't be read as an image")
 	// Asked of the header first, so that a picture too large to decode isn't.
 	said, err := sips("-g", "pixelWidth", "-g", "pixelHeight", in)
 	if err != nil {
-		return nil, unreadable
+		return nil, errUnreadable
 	}
 	var w, h int
 	for _, line := range strings.Split(string(said), "\n") {
@@ -348,7 +338,7 @@ func convertImage(data []byte, format string, longEdge int, scratch string) ([]b
 		}
 	}
 	if w <= 0 || h <= 0 {
-		return nil, unreadable
+		return nil, errUnreadable
 	}
 	if tooLarge(w, h, color.RGBAModel) {
 		return nil, fmt.Errorf("it is too large, at %dx%d", w, h)
@@ -359,11 +349,22 @@ func convertImage(data []byte, format string, longEdge int, scratch string) ([]b
 		args = append(args, "-Z", strconv.Itoa(longEdge))
 	}
 	if _, err := sips(append(args, in, "--out", out)...); err != nil {
-		return nil, unreadable
+		return nil, errUnreadable
 	}
 	converted, err := os.ReadFile(out)
 	if err != nil {
-		return nil, unreadable
+		return nil, errUnreadable
 	}
 	return converted, nil
+}
+
+// sipsExtension is the file name ending macOS knows a format by.
+func sipsExtension(format string) string {
+	switch format {
+	case "JPEG 2000":
+		return "jp2"
+	case "JPEG XL":
+		return "jxl"
+	}
+	return strings.ToLower(format)
 }

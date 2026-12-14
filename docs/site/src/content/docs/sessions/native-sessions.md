@@ -68,8 +68,11 @@ is never changed.
   `native.image_long_edge` in [omni.conf](../../reference/config-schema/) changes it.
 - The copy carries none of the file's metadata. When it reads a picture from your folder,
   the model is also told the date taken, camera and place the file records, as text.
-- omni reads JPEG, PNG, GIF and WebP, and on a Mac HEIC, AVIF and TIFF, which macOS
-  converts on your computer. Animated pictures aren't shown.
+- omni reads JPEG, PNG, GIF, WebP and BMP, and on a Mac also HEIC, AVIF, TIFF, ICO, PSD,
+  JPEG 2000 and JPEG XL, which macOS converts on your computer. Of an animated GIF the
+  model sees the first frame.
+- A picture that can't be read is never sent as it is. The model is told what the file
+  says of itself instead.
 
 ## Change a session's model
 
