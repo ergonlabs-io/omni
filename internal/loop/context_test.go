@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/tools"
@@ -211,6 +212,24 @@ func TestInstructionsTheSandboxRefusesAreSkipped(t *testing.T) {
 	got, err := loadInstructions(workspace, func(string) error { return errors.New("no") })
 	if err != nil || got.text != "" {
 		t.Fatalf("%q, %v", got.text, err)
+	}
+}
+
+// The model is told the date where the person is, not the date in UTC.
+func TestTheEnvironmentHasTheLocalDate(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, reply(text("ok")))
+	s := b.session()
+	evening := time.Date(2026, 10, 30, 22, 0, 0, 0, time.FixedZone("", -7*60*60))
+	s.cfg.Now = func() time.Time { return evening }
+	b.say("go")
+	stop := b.start(s)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(b.backend.Requests()[0]); !strings.Contains(got, "Date: 2026-10-30") {
+		t.Fatalf("not the local date: %s", got)
 	}
 }
 

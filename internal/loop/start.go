@@ -223,7 +223,8 @@ func (s *Session) refresh(ctx context.Context, turn event.TurnID) error {
 func (s *Session) refreshFrom(ctx context.Context, turn event.TurnID, o *opening) error {
 	// A turn can't name these: one that is resumed refreshes twice.
 	suffix := strconv.FormatUint(o.last, 10)
-	date := s.cfg.Now().UTC().Format(time.DateOnly)
+	// The date where the person is: in UTC an evening west of Greenwich is tomorrow.
+	date := s.cfg.Now().Format(time.DateOnly)
 	if err := s.block(turn, o.blocks[environmentItem], environmentItem, suffix, environment(s.workspace, date, s.cfg.Scratch, s.cfg.Documents != nil, s.cfg.NoCheckNote)); err != nil {
 		return err
 	}
