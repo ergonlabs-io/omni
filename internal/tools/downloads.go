@@ -78,14 +78,17 @@ func NamesDownload(dir, command string, own func(path string) bool) bool {
 	// code is full of / and *.
 	outer, bodies := heredocs(text)
 	outerCommands, _ := lexShell(outer)
-	var words []string
+	var words, scripts []string
 	for _, c := range outerCommands {
 		for _, w := range c.words {
-			// A word over several lines is a script given inline, as in python3 -c
-			// "...", not a file's name. Taken whole, its slashes, ? and [ made it
-			// a glob past the depth bound, which counts as a download, so any such
-			// script tainted. Its pieces are still tried, below, as splitLoose's.
-			if !strings.Contains(w, "\n") {
+			// A word over several lines is most often a script given inline, as in
+			// python3 -c "...". Taken as any other word, its slashes, ? and [ made
+			// it a glob past the depth bound, which counts as a download, so any
+			// such script tainted. It is tried below without that bound's answer,
+			// and its pieces as splitLoose's.
+			if strings.Contains(w, "\n") {
+				scripts = append(scripts, w)
+			} else {
 				words = append(words, w)
 			}
 		}
@@ -129,6 +132,25 @@ func NamesDownload(dir, command string, own func(path string) bool) bool {
 	for _, g := range globs {
 		if n.glob(g) {
 			return true
+		}
+	}
+	// A path can still hide a newline in an expansion that gives nothing, as in
+	// "sub/state${x+<newline>}ment.csv", or have one in a name. Such a word is
+	// tried as it is and as a glob of what it can't fill in, as any word is, but a
+	// glob deeper than the bound is a script's text, not a path, so it is left out
+	// rather than counted.
+	for _, w := range scripts {
+		for _, v := range variants(dir, w) {
+			if n.tried[v] {
+				continue
+			}
+			n.tried[v] = true
+			if n.literal(v) {
+				return true
+			}
+			if strings.ContainsAny(v, "*?[") && wildDepth(v) <= maxGlobDepth && n.glob(v) {
+				return true
+			}
 		}
 	}
 	if n.joined(relative) {
@@ -242,12 +264,7 @@ func (n *namer) glob(pattern string) bool {
 	if !n.inside(globRoot(pattern)) {
 		return false
 	}
-	depth := 0
-	for _, part := range strings.Split(pattern, string(filepath.Separator)) {
-		if strings.ContainsAny(part, "*?[") {
-			depth++
-		}
-	}
+	depth := wildDepth(pattern)
 	if depth > maxGlobDepth {
 		return true
 	}
@@ -369,6 +386,17 @@ func mentions(text, name string) bool {
 
 func nameByte(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_' || c >= 0x80
+}
+
+// wildDepth is how many path elements of a glob hold a wildcard.
+func wildDepth(pattern string) int {
+	depth := 0
+	for _, part := range strings.Split(pattern, string(filepath.Separator)) {
+		if strings.ContainsAny(part, "*?[") {
+			depth++
+		}
+	}
+	return depth
 }
 
 // globRoot is the folder a glob starts in: everything before the path element that

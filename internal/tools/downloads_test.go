@@ -411,6 +411,8 @@ func TestCodeInACommandIsNoGlob(t *testing.T) {
 		// Inside such a script, a name and a glob are still seen.
 		"python3 -c \"\nprint(open('sub/statement.csv').read())\n# <?xml?> [x]\n\"",
 		"python3 -c \"\nimport glob\nfor f in glob.glob('sub/*.csv'):\n    print(open(f).read())\n\"",
+		// A newline hidden in an expansion that gives nothing doesn't hide the path.
+		"cat \"sub/state${x+\n}ment.csv\"",
 	} {
 		if !NamesDownload(env.Workspace, command, nil) {
 			t.Errorf("%q: not seen", command)
