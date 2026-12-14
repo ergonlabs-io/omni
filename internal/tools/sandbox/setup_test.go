@@ -254,6 +254,8 @@ func TestConfineGivesPlacesBackWhenItStops(t *testing.T) {
 	// Nothing can be made under a file, and the masks come after the locks.
 	write(t, filepath.Join(home, ".config"), "a file\n")
 	s := linuxBox(t, home)
+	// Its own places: the shared ones hold what tests beside this one are using.
+	s.placeholders = map[string]int{}
 	_, err := s.Confine(tools.Command{Argv: []string{"/bin/true"}, Dir: home})
 	if err == nil || !strings.Contains(err.Error(), ".config") {
 		t.Fatalf("got %v", err)
