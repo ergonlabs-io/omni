@@ -182,6 +182,7 @@ func (m Models) read(id event.ProjectID) (*config.Effective, error) {
 	}
 	// What a model costs is omni.conf's to say, the same for every project: a
 	// project's settings can't set a price.
+	ledger.UseListedPrices(eff.ListedPrices)
 	ledger.UseConfigPrices(eff.ModelPrices())
 	return eff, nil
 }

@@ -96,6 +96,10 @@ type summaries struct {
 	sorted   []*summary                   // oldest first, and never changed in place
 	stale    bool                         // sorted is out of date
 	dirty    bool                         // there is something to save
+	// prices is the price table's Stamp when the summaries were loaded, which is what
+	// is saved with them. One that changes later leaves what was counted before it, so
+	// the next start reads the logs again.
+	prices string
 
 	cancel  context.CancelFunc // set by start
 	done    chan struct{}
@@ -439,6 +443,7 @@ func (s savedSummary) summary() *summary {
 // load reads the saved summaries, if there are any that can be read. A file that
 // is missing, cut short or from another version only means a rebuild.
 func (t *summaries) load() {
+	t.prices = ledger.DefaultPrices().Stamp()
 	if t.path == "" {
 		return
 	}
@@ -451,7 +456,7 @@ func (t *summaries) load() {
 	}
 	var saved savedSummaries
 	if err := json.Unmarshal(data, &saved); err != nil || saved.Format != summaryFormat ||
-		saved.Folds != checkpointVersion || saved.Items != event.Version || saved.Prices != ledger.DefaultPrices().Version {
+		saved.Folds != checkpointVersion || saved.Items != event.Version || saved.Prices != t.prices {
 		t.logf("api: rebuilding session summaries: %s is unusable", filepath.Base(t.path))
 		return
 	}
@@ -485,7 +490,7 @@ func (t *summaries) save() {
 	if !dirty {
 		return
 	}
-	saved := savedSummaries{Format: summaryFormat, Folds: checkpointVersion, Items: event.Version, Prices: ledger.DefaultPrices().Version, Sessions: make([]savedSummary, len(all))}
+	saved := savedSummaries{Format: summaryFormat, Folds: checkpointVersion, Items: event.Version, Prices: t.prices, Sessions: make([]savedSummary, len(all))}
 	for i, s := range all {
 		saved.Sessions[i] = s.saved()
 	}
@@ -534,7 +539,7 @@ func savedSummaryOf(path string, id event.SessionID) *summary {
 		case "sessions":
 			// What the sessions mean depends on all of the above, which come first.
 			if head.Format != summaryFormat || head.Folds != checkpointVersion || head.Items != event.Version ||
-				head.Prices != ledger.DefaultPrices().Version {
+				head.Prices != ledger.DefaultPrices().Stamp() {
 				return nil
 			}
 			return findSaved(dec, id)

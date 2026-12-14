@@ -434,6 +434,10 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		Tesseract: func() []string { return docs.FindTesseract(nil) },
 		snapshot:  func() runConfig { return models.Snapshot().runConfig() },
 	}
+	// The price table takes in omni.conf's prices and the gateways' listed ones before
+	// the summaries are read, which were counted with them. Config that can't be read
+	// leaves omni's own.
+	_, _ = models.load()
 	srv = api.New(api.Config{
 		SharingClients: api.NewSharingClients(filepath.Join(home, "clients.json")),
 		SharingPeer: func(name string) (api.SharingPeer, error) {

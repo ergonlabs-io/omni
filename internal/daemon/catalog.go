@@ -305,7 +305,7 @@ func (s *Settings) list(ctx context.Context, name, origin string, prov provider.
 	models = models[:min(len(models), maxListedModels)]
 	l := s.catalog.note(name, listing{origin: origin, models: models, prices: r.Prices, at: time.Now()})
 	if b.Gateway {
-		s.noteListed(name, b.BaseURL, models)
+		s.noteListed(name, b.BaseURL, models, r.Prices)
 	}
 	return l
 }

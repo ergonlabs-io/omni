@@ -1,12 +1,14 @@
 package ledger
 
 import (
+	"cmp"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"sync"
@@ -51,12 +53,19 @@ var builtinPrices = sync.OnceValue(func() *PriceTable {
 	return t
 })
 
-// configured is the built-in table with the prices omni.conf sets over it, or nil if
-// it sets none.
+// configured is the built-in table with omni.conf's prices and gateways' listed ones
+// over it, or nil if there are neither.
 var configured atomic.Pointer[PriceTable]
 
+// over is what configured was made from.
+var over struct {
+	sync.Mutex
+	custom []config.ModelPrice
+	listed map[string]config.ListedPrice
+}
+
 // DefaultPrices returns the price table: the one built into omni, with the prices the
-// latest UseConfigPrices was given over it.
+// latest UseListedPrices and UseConfigPrices were given over it.
 func DefaultPrices() *PriceTable {
 	if t := configured.Load(); t != nil {
 		return t
@@ -70,15 +79,67 @@ func DefaultPrices() *PriceTable {
 // The table's Version changes with the prices, so what was worked out by the old ones
 // is worked out again.
 func UseConfigPrices(prices []config.ModelPrice) {
-	if len(prices) == 0 {
+	over.Lock()
+	defer over.Unlock()
+	over.custom = prices
+	usePrices()
+}
+
+// UseListedPrices puts what gateways' lists said their models cost over the built-in
+// table, under omni.conf's, in place of any it was given before. A listed name is
+// matched whole and priced the same on every date. They change the table's Stamp and
+// not its Version: a list changes with the provider's, and a route's receipt made with
+// the built-in and omni.conf prices still stands.
+func UseListedPrices(prices map[string]config.ListedPrice) {
+	over.Lock()
+	defer over.Unlock()
+	over.listed = prices
+	usePrices()
+}
+
+// usePrices makes configured from over, which the caller has locked.
+func usePrices() {
+	if len(over.custom) == 0 && len(over.listed) == 0 {
 		configured.Store(nil)
 		return
 	}
-	t := WithConfigPrices(builtinPrices(), prices)
-	if old := configured.Load(); old == nil || old.Version != t.Version {
+	t := builtinPrices()
+	if len(over.custom) > 0 {
+		t = WithConfigPrices(t, over.custom)
+	}
+	if len(over.listed) > 0 {
+		t = WithListedPrices(t, over.listed)
+	}
+	if old := configured.Load(); old == nil || old.Stamp() != t.Stamp() {
 		configured.Store(t)
 	}
 }
+
+// WithListedPrices is t with prices over its own, by whole model name. A cache price
+// the list didn't give is taken to be the input price.
+func WithListedPrices(t *PriceTable, prices map[string]config.ListedPrice) *PriceTable {
+	out := *t
+	out.listed = make(map[string]*Price, len(prices))
+	h := sha256.New()
+	for _, name := range slices.Sorted(maps.Keys(prices)) {
+		p := prices[name]
+		input := p.Input
+		rates := &Rates{Input: p.Input, Output: p.Output, CacheRead: cmp.Or(p.CacheRead, &input),
+			CacheWrite5m: cmp.Or(p.CacheWrite, &input), CacheWrite1h: cmp.Or(p.CacheWrite, &input),
+			CacheWrite30m: cmp.Or(p.CacheWrite, &input), CacheWrite12h: cmp.Or(p.CacheWrite, &input)}
+		out.listed[name] = &Price{Model: name, Effective: listedEffective, Source: listedEffective, Standard: rates}
+		fmt.Fprintf(h, "%q %v %v %s %s\n", name, p.Input, p.Output, rateText(p.CacheRead), rateText(p.CacheWrite))
+	}
+	out.stamp = "+listed." + hex.EncodeToString(h.Sum(nil))[:12]
+	return &out
+}
+
+// listedEffective is what a price from a gateway's list has for its date.
+const listedEffective = "model list"
+
+// Stamp names every price the table holds, listed ones included: what was worked out
+// under another Stamp is worked out again.
+func (t *PriceTable) Stamp() string { return t.Version + t.stamp }
 
 // WithConfigPrices is t with prices over it, in their order: the first whose glob
 // matches a model's name, as written, is its price on every date.
@@ -179,6 +240,8 @@ type PriceTable struct {
 
 	byModel map[string][]*Price // newest first
 	custom  []customPrice       // omni.conf's, which come first
+	listed  map[string]*Price   // gateways' lists', which come next
+	stamp   string              // names the listed prices
 }
 
 // LoadPrices parses a price table, rejecting one that could misprice a row.
@@ -237,8 +300,8 @@ func (p *Price) load() error {
 	return nil
 }
 
-// lookup finds the price of a model on a date. A price omni.conf sets comes first.
-// Then the name as given wins, then the
+// lookup finds the price of a model on a date. A price omni.conf sets comes first,
+// then one a gateway's list gave the name as written. Then the name as given wins, then the
 // model's own name, by modelname.Parse: a gateway's anthropic/claude-opus-4.6, Vertex's
 // claude-haiku-4-5@20251001 and Bedrock's us.anthropic.claude-opus-5-5-v1:0 are priced
 // as their makers price them, dated name first. Only whole names match, since model
@@ -250,6 +313,9 @@ func (t *PriceTable) lookup(model string, at time.Time) *Price {
 		if glob.Match(c.glob, model) {
 			return c.price
 		}
+	}
+	if p := t.listed[model]; p != nil {
+		return p
 	}
 	names := []string{model}
 	if id := modelname.Parse(model); id.Variant == "" || id.Route == modelname.RouteBedrock {

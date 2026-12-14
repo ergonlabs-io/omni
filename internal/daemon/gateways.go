@@ -14,6 +14,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/clientcert"
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/ledger"
 	"github.com/ergonlabs-io/omni/internal/profile"
 	"github.com/ergonlabs-io/omni/internal/provider"
 )
@@ -347,7 +348,7 @@ func (s *Settings) checkGateway(p api.GatewaySaveParams, eff *config.Effective, 
 	}
 	sameServer := had && config.SameOrigin(old.BaseURL, clean)
 	if sameServer && old.APIStyle == p.APIStyle {
-		g.Listed, g.ListedAt = old.Listed, old.ListedAt
+		g.Listed, g.ListedAt, g.Prices = old.Listed, old.ListedAt, old.Prices
 	}
 	credential := p.Credential
 	if credential == "" {
@@ -448,14 +449,15 @@ func (s *Settings) TestGateway(ctx context.Context, p api.GatewayTestParams) (ap
 		got.ReasonCode, got.Problem = string(found.Outcome), probeWords(b, prov.Family(), found)
 	}
 	if found.Listed && b.Gateway {
-		s.noteListed(b.Name, b.BaseURL, got.Models)
+		s.noteListed(b.Name, b.BaseURL, got.Models, found.Prices)
 	}
 	return got, nil
 }
 
-// noteListed keeps what a gateway listed, unless the gateway has changed meanwhile.
+// noteListed keeps what a gateway listed, and what it said its models cost, unless the
+// gateway has changed meanwhile. Calls are priced by the new list from here on.
 // The call may have taken a while, and nothing is locked during it.
-func (s *Settings) noteListed(name, base string, models []string) {
+func (s *Settings) noteListed(name, base string, models []string, prices map[string]provider.ModelPrice) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	stored, err := config.LoadGateways(s.Home)
@@ -467,10 +469,23 @@ func (s *Settings) noteListed(name, base string, models []string) {
 		return
 	}
 	g.Listed, g.ListedAt = models[:min(len(models), maxListedModels)], time.Now().UTC().Truncate(time.Second)
-	stored[name] = g
-	if err := config.SaveGateways(s.Home, stored); err != nil && s.Logf != nil {
-		s.Logf("gateway %s: keeping its models: %v", name, err)
+	g.Prices = nil
+	for _, m := range g.Listed {
+		if p, ok := prices[m]; ok {
+			if g.Prices == nil {
+				g.Prices = map[string]config.ListedPrice{}
+			}
+			g.Prices[m] = config.ListedPrice{Input: p.Input, Output: p.Output, CacheRead: p.CacheRead, CacheWrite: p.CacheWrite, Alias: p.Alias}
+		}
 	}
+	stored[name] = g
+	if err := config.SaveGateways(s.Home, stored); err != nil {
+		if s.Logf != nil {
+			s.Logf("gateway %s: keeping its models: %v", name, err)
+		}
+		return
+	}
+	ledger.UseListedPrices(config.ListedPrices(stored))
 }
 
 // maxListedModels is how many of a gateway's models are kept for the picker.

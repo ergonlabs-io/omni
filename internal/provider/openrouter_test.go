@@ -72,3 +72,27 @@ func TestOpenRouterPricesAreKeptPerMillionTokens(t *testing.T) {
 		}
 	}
 }
+
+// A cache price the list gives is kept, and so is the dated name a reply may use. A
+// name nobody could type isn't.
+func TestOpenRouterCachePricesAndDatedNamesAreKept(t *testing.T) {
+	t.Parallel()
+	const list = `{"data":[
+		{"id":"a/cached","canonical_slug":"a/cached-20260101","pricing":{"prompt":"0.000003","completion":"0.000015","input_cache_read":"0.0000003","input_cache_write":"0.00000375"}},
+		{"id":"a/plain","canonical_slug":"bad name!","pricing":{"prompt":"0.000001","completion":"0.000002"}}]}`
+	client := &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(list))}, nil
+	})}
+	p, err := NewAnthropic(Options{BaseURL: "https://openrouter.ai/api", APIKey: probeKey, HTTPClient: client})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := List(context.Background(), p).Prices
+	cached := got["a/cached"]
+	if cached.CacheRead == nil || math.Abs(*cached.CacheRead-0.3) > 1e-9 || cached.CacheWrite == nil || math.Abs(*cached.CacheWrite-3.75) > 1e-9 || cached.Alias != "a/cached-20260101" {
+		t.Errorf("a/cached: %+v", cached)
+	}
+	if plain := got["a/plain"]; plain.CacheRead != nil || plain.CacheWrite != nil || plain.Alias != "" {
+		t.Errorf("a/plain: %+v", plain)
+	}
+}

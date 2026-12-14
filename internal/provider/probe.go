@@ -73,9 +73,13 @@ type ProbeResult struct {
 	Detail string
 }
 
-// ModelPrice is a model's list price in US dollars per million tokens.
+// ModelPrice is a model's list price in US dollars per million tokens. A nil cache
+// price is one the list didn't give.
 type ModelPrice struct {
-	Input, Output float64
+	Input, Output         float64
+	CacheRead, CacheWrite *float64
+	// Alias is the dated name a reply may give the model by, if the list has one.
+	Alias string
 }
 
 // Probe asks an API what models it has, then makes one small call: GET /v1/models,
@@ -153,6 +157,7 @@ func (c *client) probeList(ctx context.Context, got *ProbeResult) (stop bool) {
 				ID         string          `json:"id"`
 				Parameters json.RawMessage `json:"supported_parameters"`
 				Pricing    json.RawMessage `json:"pricing"`
+				Canonical  string          `json:"canonical_slug"`
 			} `json:"data"`
 		}
 		if json.NewDecoder(io.LimitReader(resp.Body, maxProbeList)).Decode(&list) == nil && list.Data != nil {
@@ -162,6 +167,9 @@ func (c *client) probeList(ctx context.Context, got *ProbeResult) (stop bool) {
 				if !seen[m.ID] && config.ValidModelName(m.ID) && !holdsKey(m.ID, c.secret) && !(openRouter && cantUseTools(m.Parameters)) {
 					got.Models = append(got.Models, m.ID)
 					if price, ok := openRouterPrice(m.Pricing); ok && openRouter {
+						if m.Canonical != m.ID && config.ValidModelName(m.Canonical) && !holdsKey(m.Canonical, c.secret) {
+							price.Alias = m.Canonical
+						}
 						if got.Prices == nil {
 							got.Prices = map[string]ModelPrice{}
 						}
@@ -200,6 +208,8 @@ func openRouterPrice(pricing json.RawMessage) (ModelPrice, bool) {
 	var said struct {
 		Prompt     string `json:"prompt"`
 		Completion string `json:"completion"`
+		CacheRead  string `json:"input_cache_read"`
+		CacheWrite string `json:"input_cache_write"`
 	}
 	if json.Unmarshal(pricing, &said) != nil {
 		return ModelPrice{}, false
@@ -211,7 +221,14 @@ func openRouterPrice(pricing json.RawMessage) (ModelPrice, bool) {
 	}
 	in, inOK := million(said.Prompt)
 	out, outOK := million(said.Completion)
-	return ModelPrice{Input: in, Output: out}, inOK && outOK
+	price := ModelPrice{Input: in, Output: out}
+	if n, ok := million(said.CacheRead); ok {
+		price.CacheRead = &n
+	}
+	if n, ok := million(said.CacheWrite); ok {
+		price.CacheWrite = &n
+	}
+	return price, inOK && outOK
 }
 
 // cantUseTools reports a model that says what it takes and doesn't list tools, which

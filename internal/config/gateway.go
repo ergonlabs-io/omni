@@ -60,11 +60,43 @@ type Gateway struct {
 	Listed []string `toml:"listed_models,omitempty"` // what the gateway last listed
 	// ListedAt is when it listed them. A list older than this field has none.
 	ListedAt time.Time `toml:"listed_at,omitempty"`
+	// Prices are what that list said its models cost, so a call is priced after a
+	// restart too. Only OpenRouter's list says.
+	Prices map[string]ListedPrice `toml:"listed_prices,omitempty"`
 	// CA and ClientCert say the gateway has its own CA bundle, and a client certificate
 	// and key. The files are at GatewayCertPath, named after the gateway, so this file
 	// can't point one at anything else.
 	CA         bool `toml:"ca,omitempty"`
 	ClientCert bool `toml:"client_cert,omitempty"`
+}
+
+// ListedPrice is what a gateway's list said one model costs, in US dollars per million
+// tokens. It comes from the list alone, never from a model's replies.
+type ListedPrice struct {
+	Input      float64  `toml:"input"`
+	Output     float64  `toml:"output"`
+	CacheRead  *float64 `toml:"cache_read,omitempty"`
+	CacheWrite *float64 `toml:"cache_write,omitempty"`
+	// Alias is another name a reply may give the same model.
+	Alias string `toml:"alias,omitempty"`
+}
+
+// ListedPrices are the listed prices of every gateway, by model name and alias.
+func ListedPrices(gateways map[string]Gateway) map[string]ListedPrice {
+	out := map[string]ListedPrice{}
+	names := slices.Sorted(maps.Keys(gateways))
+	// Aliases first, so that a name a list has as its own wins over another's alias.
+	for _, name := range names {
+		for _, p := range gateways[name].Prices {
+			if p.Alias != "" {
+				out[p.Alias] = p
+			}
+		}
+	}
+	for _, name := range names {
+		maps.Copy(out, gateways[name].Prices)
+	}
+	return out
 }
 
 // The files a gateway's certificates are kept in, under GatewayCertDir.
@@ -228,6 +260,7 @@ func loadGatewayLayer(e *Effective, home string) {
 		}
 		e.Issues = append(e.Issues, iss)
 	}
+	e.ListedPrices = ListedPrices(gateways)
 	for name, g := range gateways {
 		if b, ok := e.Backends.V[name]; ok {
 			b.Gateway, b.Offered = true, append(g.Models[:len(g.Models):len(g.Models)], g.Listed...)

@@ -18,6 +18,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/ledger"
 	"github.com/ergonlabs-io/omni/internal/provider"
 )
 
@@ -442,5 +443,35 @@ func TestAListedModelCanBeChosen(t *testing.T) {
 		if m.Default != (m.Model == "m2") {
 			t.Fatalf("%+v", m)
 		}
+	}
+}
+
+// What a list says its models cost is kept with the gateway, prices calls at once,
+// and is read back by a later daemon.
+func TestAListsPricesAreKeptAndUsed(t *testing.T) {
+	s := settingsIn(t, lifted)
+	const url, model = "http://127.0.0.1:1", "kept-prices/model"
+	saveKeyed(t, s, "acme", url)
+	t.Cleanup(func() { ledger.UseListedPrices(nil) })
+
+	s.noteListed("acme", url, []string{model}, map[string]provider.ModelPrice{model: {Input: 1, Output: 2}})
+	if !ledger.DefaultPrices().Priced(model, time.Now()) {
+		t.Fatal("the new list's price isn't in use")
+	}
+	ledger.UseListedPrices(nil)
+	if _, err := s.Readiness.Models.load(); err != nil {
+		t.Fatal(err)
+	}
+	if !ledger.DefaultPrices().Priced(model, time.Now()) {
+		t.Fatal("reading config didn't bring back the saved price")
+	}
+	// Saving the same gateway again keeps what its list said.
+	saveAgain := api.GatewaySaveParams{Name: "acme", URL: url, APIStyle: "anthropic", Credential: api.CredentialKey, Replace: true}
+	if _, err := s.SaveGateway(saveAgain); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := config.LoadGateways(s.Home)
+	if err != nil || stored["acme"].Prices[model].Output != 2 {
+		t.Fatalf("%+v %v", stored["acme"], err)
 	}
 }

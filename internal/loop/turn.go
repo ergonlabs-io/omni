@@ -13,6 +13,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/capacity"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/ledger"
 	"github.com/ergonlabs-io/omni/internal/loop/project"
 	"github.com/ergonlabs-io/omni/internal/provider"
 )
@@ -452,6 +453,9 @@ func (s *Session) call(ctx context.Context, turn event.TurnID, n int, req projec
 	}
 }
 
+// CostAtListPrice is the Basis of a cost worked out from list prices.
+const CostAtListPrice = "list_price"
+
 // settle completes an attempt's model_call and logs what it used.
 func (s *Session) settle(ctx context.Context, turn event.TurnID, id event.ItemID, record event.ModelCall, res *response, err error) error {
 	var usage *provider.Usage
@@ -481,6 +485,11 @@ func (s *Session) settle(ctx context.Context, turn event.TurnID, id event.ItemID
 	model := usage.ModelUsage
 	model.Model = cmp.Or(model.Model, record.Model)
 	body := event.Usage{Scope: ModelCallScope, Models: []event.ModelUsage{model}}
+	// What it cost goes on the log with it, at the price of the day, for a client to
+	// show. A model omni has no price for has none.
+	if c := ledger.DefaultPrices().UsageCost(model, time.Now()); c.Effective != nil {
+		body.Cost = &event.Cost{Amount: *c.Effective, Currency: "USD", Basis: CostAtListPrice}
+	}
 	if usage.ContextTokens != nil {
 		body.Context = &event.ContextUsage{Used: usage.ContextTokens}
 		// A window [models] gives the model, under whatever name a gateway has for it.

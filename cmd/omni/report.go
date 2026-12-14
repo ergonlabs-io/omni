@@ -251,6 +251,7 @@ func runReport(inv *Invocation) int {
 	// A price omni.conf sets is what a session cost, here as in the daemon. A config
 	// that can't be read leaves omni's own prices.
 	if eff, err := config.LoadFrom(home, daemon.NativeAgent, config.AgentDefaults{}); err == nil {
+		ledger.UseListedPrices(eff.ListedPrices)
 		ledger.UseConfigPrices(eff.ModelPrices())
 	}
 	if a.by == "team" {

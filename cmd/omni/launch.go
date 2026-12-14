@@ -77,6 +77,7 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 		errorf("%s in omni.conf can't be a limit, so omni doesn't start a session until it's fixed", budget.Broken)
 		return exitConfig
 	}
+	ledger.UseListedPrices(eff.ListedPrices)
 	ledger.UseConfigPrices(eff.ModelPrices())
 	if router != nil && verbose {
 		router.OnRoute = func(from, to, backend string) {

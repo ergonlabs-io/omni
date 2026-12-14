@@ -148,6 +148,9 @@ type Effective struct {
 	// Routes is the ordered routing rule list, first match wins. Per-agent.
 	// See Resolve to pair it with Backends.
 	Routes Value[[]Rule]
+	// ListedPrices are what gateways' model lists said their models cost.
+	ListedPrices map[string]ListedPrice
+
 	// Backends are the declared destinations a rule can target, keyed by
 	// name. Global config only.
 	Backends Value[map[string]Backend]
