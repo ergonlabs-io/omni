@@ -2334,30 +2334,39 @@ function inPage(el, req) {
           if (E.querySelector.call(f, 'input[type=password i]')) innerPassword = true;
           innerWords += ' ' + [...E.querySelectorAll.call(f, 'button,input[type=submit i],input[type=image i]')].map(say).join(' ');
         };
-        const stack = [...el.children];
-        if (el.shadowRoot) stack.push(...el.shadowRoot.children);
+        // The walk starts at el itself, for what it reaches (a slot's, an image's map),
+        // not for what el is: that is what start and act above say.
+        const stack = [el];
         const met = new Set();
         let n = 0;
-        while (stack.length && n++ < 5000) {
+        while (stack.length) {
+          // Past this many, what is left unread may send anywhere: the click is refused.
+          if (n++ >= 5000) {
+            unsure = true;
+            places.add('more').add('unread');
+            break;
+          }
           const e = stack.pop();
           if (met.has(e)) continue;
           met.add(e);
           const t = e.tagName;
-          const h = linkHref(e);
-          if (h !== null) {
+          const h = e === el ? null : linkHref(e);
+          if (e === el) {
+            // el's own link or submit is a place already; it sends nothing more.
+          } else if (h !== null) {
             unsure = true;
             const to = address(h, true);
             places.add(/^javascript:/i.test(to) ? 'script' : to || 'unreadable');
           } else if (submitter(e)) {
             unsure = true;
             sendsTo(e);
-          } else if (t === 'LABEL') {
+          } else if (t === 'LABEL' && e !== el) {
             const c = P(win.HTMLLabelElement.prototype, 'control', e);
             if (c && submitter(c)) {
               unsure = true;
               sendsTo(c);
             }
-          } else if (t === 'IFRAME' || t === 'FRAME' || t === 'OBJECT' || t === 'EMBED') {
+          } else if (e !== el && (t === 'IFRAME' || t === 'FRAME' || t === 'OBJECT' || t === 'EMBED')) {
             // A click in a frame is its document's, which this doesn't read.
             unsure = true;
             places.add('frame');
@@ -2859,7 +2868,10 @@ function ownGoto(p, url, go) {
       // typed window it closed opens again, as for any move of the page's.
       let root = res.request();
       while (root && root.redirectedFrom()) root = root.redirectedFrom();
-      if (root !== mark.first && mark.cleared) typedPages.set(p, Date.now());
+      if (root !== mark.first && mark.cleared) {
+        typedPages.set(p, Date.now());
+        noteSites([p.url()]);
+      }
     }
     return res;
   }, (e) => {
@@ -3282,7 +3294,7 @@ function usable(tool, f, args) {
     if (f.unreadable) refuse(`omni can't read the address ${ref} sends to, so it won't act on it.`);
     // No one address says what a click does that may land on any of several things
     // inside that send to different places.
-    if (tool === 'browser_click' && f.several && !f.linked && !f.submits) {
+    if (tool === 'browser_click' && f.several) {
       refuse(`omni can't tell which of the links or buttons inside ${ref} a click would land on, and they send to different places, so it won't click it. Click the one you mean.`);
     }
     const to = tool === 'browser_click' && f.linked ? f.href : tool === 'browser_click' && !f.submits && f.unsure ? f.mayGo : f.formAction;

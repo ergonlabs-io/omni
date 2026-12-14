@@ -155,7 +155,7 @@ Element.prototype.querySelectorAll = () => [];</script>`))
 			}[r.URL.Path]
 			w.Header().Set("Content-Type", "text/html")
 			io.WriteString(w, page("Around", `<main><h1>Around</h1>`+body+`</main>`))
-		case "/shadow-covered", "/label-covered", "/slot-covered", "/map-covered", "/mixed-covered", "/script-covered":
+		case "/shadow-covered", "/label-covered", "/slot-covered", "/map-covered", "/mixed-covered", "/script-covered", "/link-holds-submit-covered", "/crowded-covered", "/image-covered":
 			// Something on top of a tab, so where a click on it lands can't be told, and
 			// inside the tab, as a click reaches it, something that sends: a link in an
 			// open shadow root; a label whose control, outside the tab, submits a sign-in
@@ -175,6 +175,12 @@ Element.prototype.querySelectorAll = () => [];</script>`))
 				"/map-covered":    tab(`<img alt="" width="120" height="60" usemap="#m" src="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==">`) + `<map name="m"><area shape="rect" coords="0,0,120,60" href="` + to + `" alt="Area"></map>`,
 				"/mixed-covered":  tab(`<a href="` + to + `">Go there</a> <a href="javascript:void(0)">Or here</a>`),
 				"/script-covered": tab(`<a href="javascript:void(0)">Go there</a>`),
+				// A link of this site holding a submit that sends a form to the other.
+				"/link-holds-submit-covered": `<form id="f" action="/hit" method="post"><input name="q" aria-label="Name"></form><div style="position:relative;display:inline-block"><a href="/form"><span role="tab" aria-label="Onward">Here <button type="submit" form="f" formaction="` + to + `">Go</button></span></a>` + cover + `</div>`,
+				// A link, then more than the walk reads: what is past it can't be told.
+				"/crowded-covered": tab(`<a href="` + to + `">Go there</a>` + strings.Repeat("<span></span>", 5001)),
+				// An image clicked itself, whose map's area sends.
+				"/image-covered": `<div style="position:relative;display:inline-block"><img alt="Onward" role="button" width="120" height="60" usemap="#m" src="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==">` + cover + `</div><map name="m"><area shape="rect" coords="0,0,120,60" href="` + to + `" alt="Area"></map>`,
 			}[r.URL.Path]
 			w.Header().Set("Content-Type", "text/html")
 			io.WriteString(w, page("Covered", `<main><h1>Covered</h1>`+body+`</main>`))

@@ -412,13 +412,18 @@ func TestAClickThatMayLandInsideIsShownWhereItGoes(t *testing.T) {
 		{"/label-covered", event.ClassSignIn},
 		{"/slot-covered", event.ClassSubmit},
 		{"/map-covered", event.ClassSubmit},
+		{"/image-covered", event.ClassSubmit},
 	} {
 		t.Run(c.path, func(t *testing.T) {
 			site := boundarySite(t)
 			l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 			l.text("browser_navigate", map[string]any{"url": site.url(c.path)})
 			read := l.text("browser_read", map[string]any{})
-			out := l.text("browser_click", map[string]any{"ref": ref(t, read, "tab", "Onward")})
+			role := "tab"
+			if c.path == "/image-covered" {
+				role = "button"
+			}
+			out := l.text("browser_click", map[string]any{"ref": ref(t, read, role, "Onward")})
 			if a := l.lastAction(); a.Class != c.class || a.Flow != event.FlowCrossOrigin {
 				t.Errorf("judged as %+v: %s", a, out)
 			}
@@ -436,13 +441,18 @@ func TestAClickThatMayLandOnSeveralPlacesIsRefused(t *testing.T) {
 	t.Parallel()
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
-	l.text("browser_navigate", map[string]any{"url": site.url("/mixed-covered")})
-	read := l.text("browser_read", map[string]any{})
-	if out := l.text("browser_click", map[string]any{"ref": ref(t, read, "tab", "Onward")}); !strings.Contains(out, "can't tell which") || l.gate.count() != 0 {
-		t.Errorf("clicked: %s (asked %d)", out, l.gate.count())
+	// A link and a script link inside; a link of this site holding a submit to another;
+	// more inside than is read.
+	for _, path := range []string{"/mixed-covered", "/link-holds-submit-covered", "/crowded-covered"} {
+		l.text("browser_navigate", map[string]any{"url": site.url(path)})
+		read := l.text("browser_read", map[string]any{})
+		before := l.gate.count()
+		if out := l.text("browser_click", map[string]any{"ref": ref(t, read, "tab", "Onward")}); !strings.Contains(out, "can't tell which") || l.gate.count() != before {
+			t.Errorf("%s clicked: %s (asked %d)", path, out, l.gate.count()-before)
+		}
 	}
 	l.text("browser_navigate", map[string]any{"url": site.url("/script-covered")})
-	read = l.text("browser_read", map[string]any{})
+	read := l.text("browser_read", map[string]any{})
 	out := l.text("browser_click", map[string]any{"ref": ref(t, read, "tab", "Onward")})
 	if !scriptedShown(l) {
 		t.Errorf("not shown that the script decides: %+v; %s", l.gate.last().Subject.Consequence, out)
