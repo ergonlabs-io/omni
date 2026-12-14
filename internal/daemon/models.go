@@ -360,11 +360,15 @@ func (m Models) Provider(meta event.SessionMeta) (provider.Provider, Reach, erro
 			return nil, Reach{}, err
 		}
 	}
-	if hold != nil && !eff.NativeRealCredentials.V {
+	b, declared := eff.Backends.V[eff.NativeBackend.V]
+	declared = declared && eff.NativeBackend.V != ""
+	// given says the person's own key for this gateway is what lets it run.
+	given := hold != nil && declared && onGivenKey(eff, b)
+	if hold != nil && !given && !eff.NativeRealCredentials.V {
 		return nil, Reach{}, hold
 	}
 	p, err := provider.ForModel(eff, meta.Model, m.Helpers)
-	if b, ok := eff.Backends.V[eff.NativeBackend.V]; err == nil && ok && b.Gateway {
+	if err == nil && declared && b.Gateway {
 		// The gateway is asked about at each request, as config is then, not as the
 		// run's snapshot read it.
 		p = onGateway{Provider: p, models: m.live(), name: b.Name, base: b.BaseURL}
@@ -372,7 +376,7 @@ func (m Models) Provider(meta event.SessionMeta) (provider.Provider, Reach, erro
 	if err != nil {
 		return p, Reach{}, err
 	}
-	return p, Reach{Hosted: hold != nil || forwards(eff), Overridden: hold != nil}, nil
+	return p, Reach{Hosted: hold != nil || forwards(eff), Overridden: hold != nil && !given}, nil
 }
 
 // Sending says where pictures of a document's pages would go from a session on
@@ -878,6 +882,25 @@ func orgHoldsCredentials(eff *config.Effective) bool {
 	return set && !on
 }
 
+// onGivenKey says b is a gateway whose only credential is the key a person saved for
+// it, which omni takes as it takes a key added with omni key add: the hold isn't on
+// it. Saving a gateway, its key and choosing it are each a person's alone, and the
+// key is read from omni's credentials file and dropped when the gateway moves to
+// another server. A helper program, a client certificate, a variable or a backend
+// omni.conf declares stays held, and the organization's no is to this one too.
+func onGivenKey(eff *config.Effective, b config.Backend) bool {
+	return b.Gateway && b.APIKeyEnv == config.GatewayKeyEnv(b.Name) && len(b.APIKeyHelper.V) == 0 && b.APIKeyHelper.Source == "" &&
+		!b.HasClientCert() && !orgHoldsCredentials(eff)
+}
+
+// heldBackend is why nothing goes to b now, or nil if it may.
+func heldBackend(eff *config.Effective, b config.Backend) error {
+	if eff.NativeRealCredentials.V || onGivenKey(eff, b) {
+		return nil
+	}
+	return backendHold(b)
+}
+
 // credentialHold says why config would hand a native session a real credential, or
 // nil if it wouldn't. It runs before anything reads one, so it is the same whether
 // the key is in the environment, in ~/.omni/credentials, not there at all, or would
@@ -935,9 +958,9 @@ func backendHold(b config.Backend) error {
 				"has had an independent review. The gateway and its certificate stay saved. "+
 				"It works once you set native.allow_real_credentials in omni.conf yourself.", b.Name)
 		}
-		return fmt.Errorf("omni didn't call %s, because it isn't using real provider keys yet: native sessions can't reach anything "+
-			"that takes a key until their sandbox has had an independent review. The gateway stays saved. "+
-			"It works once you set native.allow_real_credentials in omni.conf yourself.", b.Name)
+		return fmt.Errorf("omni didn't call %s, because it isn't using real provider keys yet from a key helper or an organization-restricted "+
+			"setup: native sessions can't reach those until their sandbox has had an independent review. The gateway stays saved. "+
+			"A key you save for the gateway works. So does native.allow_real_credentials in omni.conf, set by you.", b.Name)
 	}
 	if !onLoopback(b.BaseURL) {
 		return fmt.Errorf("native.backend %q isn't at a loopback address: %s", b.Name, holdFix)

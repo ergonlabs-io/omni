@@ -43,16 +43,12 @@ export type SetupProblem = {
   scope: 'model' | 'sandbox'
   title: string
   body: string // the daemon's own words, which say what to do
-  snippet?: string // what to add to omni.conf
 }
-
-const MODEL_SNIPPET = '[native]\nmodel = "your-model"'
 
 const NO_MODEL: SetupProblem = {
   scope: 'model',
-  title: 'Choose a model',
-  body: 'omni has no default model. Pick one in Settings, under Models & accounts, or add one to omni.conf in your omni home, usually ~/.omni. Nothing needs restarting.',
-  snippet: MODEL_SNIPPET,
+  title: 'Connect a model',
+  body: 'omni needs an AI model before it can start. In Settings, under API providers, paste an OpenRouter key, or add an Anthropic or OpenAI key and then pick a model under Models & accounts.',
 }
 
 // setupProblem is what stands between a person and a first turn, if anything does. The

@@ -26,6 +26,10 @@ send prompts where they always did.
 
 ## Add one
 
+In the app, open Settings, then API providers. For OpenRouter, paste your key under
+**Connect OpenRouter**: omni saves it, makes one test call, and uses it for new sessions.
+For any other gateway choose **Add a gateway**, or use the command line:
+
 ```sh
 omni gateway add acme --url https://gateway.example.com --auth bearer
 omni gateway test acme
@@ -63,10 +67,10 @@ the reason, and the one after that goes wherever omni is set to go then. A gatew
 `omni gateway test` makes one small call and says what happened: the URL is wrong, the key
 was refused, the API style is wrong, it has no models, or something else, in plain words.
 
-While omni is holding real credentials, a gateway that takes a key stays saved and isn't
-called, and the test says that's why. See
-[API keys and credentials](../credentials/). A server on your own machine
-that takes no key works now.
+A key you save for a gateway is used as it is. A gateway that gets its key from a helper
+program, or has a client certificate, stays saved and isn't called unless
+`native.allow_real_credentials` is on, and the test says that's why. See
+[API keys and credentials](../credentials/).
 
 ## If your company runs its own certificates
 
@@ -95,8 +99,8 @@ omni gateway test acme
   new certificate on their next connection. Nothing restarts.
 - `--no-ca` and `--no-cert` take them away. Moving the gateway to another address drops
   them, as it drops the key.
-- A client certificate counts as a real credential, so while omni is holding real
-  credentials the gateway isn't called, and the test says so.
+- A client certificate counts as a real credential that omni holds back, so the gateway
+  isn't called unless `native.allow_real_credentials` is on, and the test says so.
 - A gateway that takes only a client certificate: add it with a key, give it the
   certificate, then `omni gateway change acme --url ... --no-key`.
 

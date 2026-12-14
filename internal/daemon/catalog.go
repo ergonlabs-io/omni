@@ -257,8 +257,7 @@ func (s *Settings) listFamily(ctx context.Context, eff *config.Effective, family
 // listBackend lists a backend or gateway, and says if anything was sent.
 func (s *Settings) listBackend(ctx context.Context, eff *config.Effective, b config.Backend) (listing, bool) {
 	origin := backendOrigin(b)
-	hold := backendHold(b)
-	if hold != nil && !eff.NativeRealCredentials.V {
+	if heldBackend(eff, b) != nil {
 		return s.catalog.note(b.Name, listing{origin: origin, failed: true, code: api.ListHeld, problem: listHold(b.Name)}), false
 	}
 	prov, err := provider.NewBackend(eff, b, s.Readiness.Models.Helpers)
@@ -269,7 +268,7 @@ func (s *Settings) listBackend(ctx context.Context, eff *config.Effective, b con
 		}
 		return s.catalog.note(b.Name, listing{origin: origin, failed: true, code: code, problem: err.Error()}), false
 	}
-	if hold != nil && s.Logf != nil {
+	if backendHold(b) != nil && !onGivenKey(eff, b) && s.Logf != nil {
 		s.Logf("backend %s: listing models with a real credential, under native.allow_real_credentials", b.Name)
 	}
 	return s.list(ctx, b.Name, origin, prov, b, nil), true

@@ -133,7 +133,7 @@ const servers: BoundServer[] = [
 ]
 
 const HOLD =
-  'omni isn’t using real provider keys yet. You can save a gateway and its key now, but omni won’t call a gateway that takes a key until native sessions’ sandbox has had an independent review, or you set native.allow_real_credentials in omni.conf yourself.'
+  'A gateway works on a key you save for it here. One that gets its key from a program, a client certificate or omni.conf stays saved and uncalled until native sessions’ sandbox has had an independent review, or you set native.allow_real_credentials in omni.conf yourself.'
 
 const gatewayNotes = [
   'Only omni’s own sessions use a gateway. Claude Code and Codex keep their own sign-in and send prompts where they always did.',

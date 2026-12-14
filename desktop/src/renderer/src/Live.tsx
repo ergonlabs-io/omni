@@ -232,7 +232,7 @@ export function Live({ footer, onGallery, theme, onTheme }: { footer: ReactNode;
     setSheet('new')
   }, [])
   const openModels = useCallback(() => {
-    setSection('models')
+    setSection('providers')
     setSheet('settings')
   }, [])
   // A session refused for a missing key opens API providers on that key and project.

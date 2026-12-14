@@ -216,13 +216,14 @@ func TestTheHoldStopsARefresh(t *testing.T) {
 	}
 
 	got := refresh(t, s, "", true)
-	if ant.sent() != 0 || gw.sent() != 0 {
+	// acme is on a key a person saved for it, so it alone is asked.
+	if ant.sent() != 0 || gw.sent() != 1 {
 		t.Fatalf("held providers were asked: %d %d", ant.sent(), gw.sent())
 	}
 	if _, err := os.Stat(ran); err == nil {
 		t.Fatal("the helper ran under the hold")
 	}
-	for _, name := range []string{provider.FamilyAnthropic, "acme", "h"} {
+	for _, name := range []string{provider.FamilyAnthropic, "h"} {
 		p := group(t, got, name)
 		// A provider's own API waits for a key added to omni, not for the override.
 		code, words := api.ListHeld, "allow_real_credentials"
@@ -236,7 +237,7 @@ func TestTheHoldStopsARefresh(t *testing.T) {
 	if strings.Join(offered(got, "local"), ",") != "typed,m1+" {
 		t.Fatalf("%v", offered(got, "local"))
 	}
-	res, err := s.RefreshGateway(context.Background(), api.GatewayRef{Name: "acme"})
+	res, err := s.RefreshGateway(context.Background(), api.GatewayRef{Name: "h"})
 	if err != nil || res.Ran || res.Listed || res.ReasonCode != api.ListHeld {
 		t.Fatalf("%+v %v", res, err)
 	}

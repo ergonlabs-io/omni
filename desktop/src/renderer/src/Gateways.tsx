@@ -113,6 +113,10 @@ export function Gateways({ api, embedded }: { api: GatewayApi; embedded?: boolea
       {problem && <Bad>{typeset(problem)}</Bad>}
       {list.problem && <Bad>{typeset(list.problem)}</Bad>}
 
+      {!form && !list.problem && !gateways.some((g) => g.host === OPENROUTER.host && g.keySaved && g.selected) && (
+        <ConnectOpenRouter api={api} existing={gateways.find((g) => g.name === OPENROUTER.name)} locked={list.locked ?? undefined} onChanged={reload} />
+      )}
+
       {gateways.length === 0 && !form && !list.problem && (
         <div className="gw-empty">
           <Icon name="globe" size={20} />
@@ -180,6 +184,68 @@ export function Gateways({ api, embedded }: { api: GatewayApi; embedded?: boolea
         ))}
       </ul>
     </>
+  )
+}
+
+// OPENROUTER is the one gateway set up from a key alone: a person with no company
+// gateway and no provider account needs nothing else to start.
+const OPENROUTER = { name: 'openrouter', host: 'openrouter.ai', url: 'https://openrouter.ai/api', model: 'deepseek/deepseek-v4.1-flash' }
+
+// connectOpenRouter saves the gateway and its key, tries one call, and only then sends
+// prompts there. It returns what to tell the person if it stopped short.
+export async function connectOpenRouter(api: GatewayApi, key: string, model: string, existing?: Gateway): Promise<string | undefined> {
+  const base = existing ? saved(existing) : { name: OPENROUTER.name, url: OPENROUTER.url, apiStyle: 'anthropic', authScheme: 'bearer' }
+  await api.save({ ...base, credential: 'key', model, replace: !!existing })
+  await api.setKey(OPENROUTER.name, key)
+  const result = await api.test(OPENROUTER.name, model)
+  if (!result.ok) return result.problem ?? 'The test call didn’t work.'
+  await api.select(OPENROUTER.name, model)
+  return undefined
+}
+
+// The sentence above the button is what the person agrees to by pressing it.
+function ConnectOpenRouter({ api, existing, locked, onChanged }: { api: GatewayApi; existing?: Gateway; locked?: string; onChanged: () => Promise<void> }) {
+  const [key, setKey] = useState('')
+  const [model, setModel] = useState(existing?.model || OPENROUTER.model)
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string>()
+
+  // A gateway of this name that goes somewhere else is the person's own, and is left be.
+  if (existing && (existing.host !== OPENROUTER.host || !existing.editable)) return null
+
+  const connect = async (e: FormEvent) => {
+    e.preventDefault()
+    const sent = key.trim()
+    setKey('')
+    setBusy(true)
+    setProblem(undefined)
+    try {
+      setProblem(await connectOpenRouter(api, sent, model.trim(), existing))
+    } catch (e) {
+      setProblem(message(e))
+    }
+    setBusy(false)
+    await onChanged()
+  }
+
+  return (
+    <form className="agent-card gw-card gw-quick" aria-label="Connect OpenRouter" onSubmit={connect}>
+      <strong>Connect OpenRouter</strong>
+      <p className="agent-note">
+        One key for many AI models, paid as you go. Get a key at openrouter.ai/keys. Your prompts, and what omni reads for them, are sent to openrouter.ai and on to the model’s maker.
+      </p>
+      <div className="gw-line gw-typed">
+        <input type="password" aria-label="OpenRouter key" placeholder="Paste your OpenRouter key" value={key} autoComplete="off" spellCheck={false} onChange={(e) => setKey(e.target.value)} />
+      </div>
+      <div className="gw-line gw-typed">
+        <input aria-label="Model" value={model} spellCheck={false} onChange={(e) => setModel(e.target.value)} />
+        <button className="btn primary" type="submit" disabled={busy || !key.trim() || !model.trim() || !!locked}>
+          {busy ? 'Connecting…' : 'Connect'}
+        </button>
+      </div>
+      {locked && <p className="agent-note">{typeset(locked)}</p>}
+      {problem && <Bad>{typeset(problem)}</Bad>}
+    </form>
   )
 }
 

@@ -298,7 +298,11 @@ Every other key is still refused, with a `session_cannot_run` notice saying why:
 - A `native.backend` that isn't on a loopback address, or that has `api_key_env` or
   `api_key_helper`, even on a loopback address, because omni can't tell a key that's
   real from one that isn't, or what the server does with it. A helper isn't run.
-- A gateway that takes a key or a client certificate.
+- A gateway that gets its key from a helper program or has a client certificate.
+
+A gateway on a key you saved for it, in the app or with `omni gateway add`, is used:
+saving it is how you gave it to omni. Your organization's policy can still refuse real
+credentials.
 
 Only an address counts as loopback: `127.0.0.1`, `[::1]` and the like. A name
 doesn't, not even `localhost`, so write the address.

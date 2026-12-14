@@ -133,33 +133,49 @@ func TestSelectingWithNoModelSaysWhatToDo(t *testing.T) {
 	}
 }
 
-// The test call counts as a real credential: under the hold nothing is sent, and it
-// says that plainly, and the setting stays out of reach of anything a client sends.
-func TestTheHoldStopsATestCall(t *testing.T) {
+// A key a person saved for a gateway is used as a key they added to omni is: nothing
+// in omni.conf has to say so.
+func TestASavedGatewayKeyNeedsNoHoldLifted(t *testing.T) {
 	s := settingsIn(t, "")
 	srv, calls := mockGateway(t, "")
 	saveKeyed(t, s, "acme", srv.URL)
 	got, err := s.TestGateway(context.Background(), api.GatewayTestParams{Name: "acme", Model: "m"})
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || !got.OK || *calls == 0 {
+		t.Fatalf("%+v %v calls=%d", got, err, *calls)
 	}
-	if got.OK || got.Ran || got.ReasonCode != api.GatewayHeld || *calls != 0 {
-		t.Fatalf("%+v calls=%d", got, *calls)
+	if list := s.Gateways(); list.RealCredentials || list.Hold != "" {
+		t.Fatalf("%+v", list)
 	}
-	for _, words := range []string{"didn't call acme", "real provider keys", "stays saved", "allow_real_credentials"} {
-		if !strings.Contains(got.Problem, words) {
-			t.Errorf("%q has no %q", got.Problem, words)
-		}
-	}
-	if s.Gateways().RealCredentials {
-		t.Fatal("the hold reads as lifted")
-	}
-	if st, err := s.SelectGateway(api.GatewaySelectParams{Name: "acme", Model: "m"}); err != nil || st.Ready || st.Model.ReasonCode != api.ReasonHeld {
+	if st, err := s.SelectGateway(api.GatewaySelectParams{Name: "acme", Model: "m"}); err != nil || !st.Ready {
 		t.Fatalf("%+v %v", st, err)
 	}
-	eff, err := s.Readiness.Models.load()
-	if err != nil || eff.NativeRealCredentials.V {
-		t.Fatalf("the hold moved: %v", err)
+	p, reach, err := s.Readiness.Models.Provider(event.SessionMeta{Model: "m"})
+	if err != nil || p == nil || !reach.Hosted || reach.Overridden {
+		t.Fatalf("%v %+v %v", p, reach, err)
+	}
+}
+
+// The organization's no to real credentials holds a saved gateway key too: nothing is
+// sent by a test or a listing, and no session runs on it.
+func TestTheOrganizationHoldsASavedGatewayKey(t *testing.T) {
+	s := settingsIn(t, "")
+	srv, calls := mockGateway(t, "")
+	saveKeyed(t, s, "acme", srv.URL)
+	if _, err := s.SelectGateway(api.GatewaySelectParams{Name: "acme", Model: "m"}); err != nil {
+		t.Fatal(err)
+	}
+	s.Readiness.Models.org = orgFiles(t, "org = \"acme\"\nversion = 1\n[set]\n\"native.real_credentials\" = false\n")
+	got, err := s.TestGateway(context.Background(), api.GatewayTestParams{Name: "acme", Model: "m"})
+	if err != nil || got.Ran || got.ReasonCode != api.GatewayHeld {
+		t.Fatalf("%+v %v", got, err)
+	}
+	refresh(t, s, "acme", true)
+	p, _, err := s.Readiness.Models.Provider(event.SessionMeta{Model: "m"})
+	if err == nil || p != nil || !strings.Contains(err.Error(), "organization") {
+		t.Fatalf("%v %v", p, err)
+	}
+	if *calls != 0 {
+		t.Fatalf("calls=%d", *calls)
 	}
 }
 

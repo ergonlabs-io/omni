@@ -32,7 +32,7 @@ var gatewayNotes = []string{
 }
 
 // gatewayHold is the hold, for someone setting up a gateway.
-const gatewayHold = "omni isn't using real provider keys yet. You can save a gateway and its key now, but omni won't call a gateway that takes a key until native sessions' sandbox has had an independent review, or you set native.allow_real_credentials in omni.conf yourself."
+const gatewayHold = "A gateway works on a key you save for it here. One that gets its key from a program, a client certificate or omni.conf stays saved and uncalled until native sessions' sandbox has had an independent review, or you set native.allow_real_credentials in omni.conf yourself."
 
 // Gateways lists every backend, as a settings page shows them: those a client can
 // change and those omni.conf declares.
@@ -96,7 +96,7 @@ func (s *Settings) Gateways() api.GatewayListResult {
 	}
 	got.Destination = destination(eff, model)
 	got.RealCredentials = eff.NativeRealCredentials.V
-	if !got.RealCredentials {
+	if slices.ContainsFunc(slices.Collect(maps.Values(eff.Backends.V)), func(b config.Backend) bool { return heldBackend(eff, b) != nil }) {
 		got.Hold = gatewayHold
 	}
 	switch {
@@ -398,8 +398,7 @@ func (s *Settings) TestGateway(ctx context.Context, p api.GatewayTestParams) (ap
 	if p.Model != "" && !config.ValidModelName(p.Model) {
 		return got, fmt.Errorf("%w: %q can't be a model's name", api.ErrBadSetting, p.Model)
 	}
-	hold := backendHold(b)
-	if hold != nil && !eff.NativeRealCredentials.V {
+	if hold := heldBackend(eff, b); hold != nil {
 		got.ReasonCode, got.Problem = api.GatewayHeld, hold.Error()
 		return got, nil
 	}
@@ -419,7 +418,7 @@ func (s *Settings) TestGateway(ctx context.Context, p api.GatewayTestParams) (ap
 		}
 		return got, nil
 	}
-	if hold != nil && s.Logf != nil {
+	if backendHold(b) != nil && !onGivenKey(eff, b) && s.Logf != nil {
 		s.Logf("gateway %s: test call with a real credential, under native.allow_real_credentials", b.Name)
 	}
 	found := provider.Probe(ctx, prov, model)

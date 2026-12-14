@@ -83,7 +83,7 @@ function Fixtures({ footer, onGallery, theme, onTheme }: { footer: React.ReactNo
     setSheet('new')
   }
   const openModels = () => {
-    setAt('models')
+    setAt('providers')
     setSheet('settings')
   }
   const open = (id: string) => setSelected(scenarios.find((s) => s.id === id))

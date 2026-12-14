@@ -330,7 +330,7 @@ func (s *Settings) Settings() api.SettingsResult {
 	}
 	got.Sandbox.RealCredentials = eff.NativeRealCredentials.V
 	if !eff.NativeRealCredentials.V {
-		got.Sandbox.Rules = append(got.Sandbox.Rules, "Native sessions can't use real provider keys until their sandbox has had an independent review.")
+		got.Sandbox.Rules = append(got.Sandbox.Rules, "Native sessions use a real provider key only if you added it to omni or saved it for a gateway. Keys from your environment or omni.conf wait for an independent review of their sandbox.")
 	}
 	got.Data.Recording = eff.RecordEnabled.V && eff.Mode.V != config.ModeOff
 	got.Data.Redact = eff.Redact.V

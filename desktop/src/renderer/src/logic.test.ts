@@ -78,8 +78,7 @@ describe('setupProblem', () => {
 
   it('uses the daemon’s words, and shows the setting only for no model', () => {
     expect(setupProblem(status(held))).toMatchObject({ scope: 'model', body: 'held' })
-    expect(setupProblem(status(held))?.snippet).toBeUndefined()
-    expect(setupProblem(status(noModel))?.snippet).toContain('[native]')
+    expect(setupProblem(status(noModel))?.body).not.toContain('omni.conf')
   })
 
   it('reads a reason it has never heard of', () => {
@@ -97,7 +96,7 @@ describe('sessionProblem', () => {
   const native = { kind: 'native', model: '' }
 
   it('falls back to a blank model on a daemon with no status', () => {
-    expect(sessionProblem(native, undefined, false)?.title).toBe('Choose a model')
+    expect(sessionProblem(native, undefined, false)?.title).toBe('Connect a model')
     expect(sessionProblem(native, undefined, true)).toBeUndefined()
     expect(sessionProblem({ kind: 'native', model: 'm' }, undefined, false)).toBeUndefined()
   })

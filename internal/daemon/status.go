@@ -107,7 +107,9 @@ func (r *Readiness) model(eff *config.Effective) api.ModelStatus {
 			return status
 		}
 	}
-	if hold != nil && !eff.NativeRealCredentials.V {
+	b, declared := eff.Backends.V[eff.NativeBackend.V]
+	given := declared && eff.NativeBackend.V != "" && onGivenKey(eff, b)
+	if hold != nil && !given && !eff.NativeRealCredentials.V {
 		status.ReasonCode = api.ReasonHeld
 		status.Problem = hold.Error()
 		return status
@@ -199,8 +201,8 @@ func providers(eff *config.Effective, model string, m Models) []api.ProviderStat
 			p.State, p.Detail = api.ProviderNoCredential, err.Error()
 		case err != nil:
 			p.State, p.Detail = api.ProviderUnusable, err.Error()
-		case held && backendHold(b) != nil:
-			p.State, p.Detail = api.ProviderHeld, backendHold(b).Error()
+		case heldBackend(eff, b) != nil:
+			p.State, p.Detail = api.ProviderHeld, heldBackend(eff, b).Error()
 		default:
 			p.State = api.ProviderReady
 		}

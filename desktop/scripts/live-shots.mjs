@@ -44,7 +44,7 @@ try {
   const enter = () => app.press('Enter')
 
   await waitFor('No sessions yet', 20_000)
-  if (noModel) await waitFor('Choose a model', 10_000)
+  if (noModel) await waitFor('Connect a model', 10_000)
   await shot('01-live-empty')
 
   const { OmniClient } = await import('@ergonlabs/omni-client')

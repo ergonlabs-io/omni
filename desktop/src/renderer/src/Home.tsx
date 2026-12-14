@@ -6,7 +6,7 @@ import { setupProblem } from './readiness'
 import { sentence } from './sentence'
 import type { SetupApi } from './Settings'
 import { AgentCards, useAgents } from './ui'
-import { SetupNote, Snippet } from './Setup'
+import { SetupNote } from './Setup'
 import { needsYou, type SessionListItem } from './Sidebar'
 import type { Panes } from './useView'
 
@@ -145,10 +145,9 @@ function Setup({ status, setup, onModels }: { status: StatusResult; setup?: Setu
         {modelBad && <p>{sentence(problem.body)}</p>}
         {modelBad && onModels && (
           <button className="btn small setup-more" onClick={onModels}>
-            Open Models &amp; accounts
+            Connect a model
           </button>
         )}
-        {modelBad && problem.snippet && <Snippet text={problem.snippet} />}
         {modelBad && setup && <FirstRunAgents setup={setup} />}
       </Step>
       {sandboxBad && (
