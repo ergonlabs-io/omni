@@ -307,7 +307,12 @@ func TestGatewayCommand(t *testing.T) {
 func TestGatewayTestUnderTheHoldSaysSoAndFails(t *testing.T) {
 	t.Parallel()
 	env := setupHome(t, "")
-	if _, stderr, err := runWithInput(t, env, gatewayTestKey, "gateway", "add", "acme", "--url", "https://gw.example.com"); err != nil {
+	// A key helper is still held: nothing in omni.conf lifted it, and it never runs.
+	helper, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, stderr, err := omni(t, env, "gateway", "add", "acme", "--url", "https://gw.example.com", "--key-helper", helper); err != nil {
 		t.Fatalf("%v %q", err, stderr)
 	}
 	_, stderr, err := omni(t, env, "gateway", "test", "acme", "--model", "m")

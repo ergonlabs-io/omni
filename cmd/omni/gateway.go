@@ -67,8 +67,9 @@ FLAGS
     --no-ca, --no-cert     take the CA bundle, or the client certificate, away
     --json                 the daemon's answer, on one line
 
-While omni is holding real credentials, a gateway that takes a key stays saved and
-isn't called. "omni gateway test" says when that's why.
+A key you save for a gateway is used. A gateway with a key helper or a client
+certificate stays saved and isn't called unless native.allow_real_credentials is on
+in omni.conf, and "omni gateway test" says when that's why.
 `
 
 // gatewayFlags is what add, change, test and use take.
