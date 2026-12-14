@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { relative, sessionLabel, stateOf, type StatusResult } from '@ergonlabs/omni-client'
 import { FAILED, Icon, StateMark } from './Icon'
 import { EXAMPLES } from './examples'
+import { costWords, todaySpend } from './money'
 import { setupProblem } from './readiness'
 import { sentence } from './sentence'
 import type { SetupApi } from './Settings'
@@ -30,6 +31,7 @@ export function Home({ items, onOpen, onNew, onExample, panes, status, setup, on
   const recent = items.filter((s) => !needsYou(s) && s.session.state !== 'running').slice(0, RECENT)
   const empty = items.length === 0
   const problem = status && setupProblem(status)
+  const today = costWords(todaySpend(items.map((s) => s.session)))
 
   return (
     <main className="home">
@@ -72,6 +74,7 @@ export function Home({ items, onOpen, onNew, onExample, panes, status, setup, on
               <h1>{needs.length > 0 ? `${needs.length} ${needs.length === 1 ? 'session needs' : 'sessions need'} you` : running.length > 0 ? `${running.length} running` : 'All quiet'}</h1>
               <NewButton onNew={onNew} />
             </div>
+            {today && <p className="home-cost">Today’s sessions cost {today} so far, at the model’s list price.</p>}
             {problem && <SetupNote problem={problem} />}
             <List title="Needs you" items={needs} onOpen={onOpen} />
             <List title="Running" items={running} onOpen={onOpen} />

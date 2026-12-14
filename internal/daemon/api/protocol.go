@@ -659,6 +659,17 @@ type Session struct {
 	// paired devices, each once, for a client to show. The owner's own clients aren't
 	// listed, and a shared client is never told who else is watching.
 	Watchers []Watcher `json:"watchers,omitempty"`
+	// Spend is what the session's own model calls cost, at list price. It is absent
+	// until a session omni runs has made a call, and subtasks are their own sessions.
+	Spend *SessionSpend `json:"spend,omitempty"`
+}
+
+// SessionSpend is what a session's model calls cost in US dollars. A figure with a
+// call omni has no price for is absent, since a sum without it would read as the whole.
+type SessionSpend struct {
+	USD *float64 `json:"usd,omitempty"`
+	// TodayUSD is the calls that ended today, where the daemon is.
+	TodayUSD *float64 `json:"todayUsd,omitempty"`
 }
 
 // Watcher is one shared client or paired device following a session.

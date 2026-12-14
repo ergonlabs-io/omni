@@ -34,7 +34,7 @@ one click away and never in the way.
 | **The log is the state** | The UI is a function of `session.entry` items plus snapshots. Nothing durable lives in the app |
 | **No decisions in the client** | The app never works out a session's state, whether something needs approval, or a price. If it would have to, that is a daemon gap (§11) |
 | **No private shortcuts** | Only the public protocol, the same one the CLI uses **[DECIDED]** |
-| **Unknown is not zero** | A missing cost shows `—`, never `$0.00`. `unknown` state stays `unknown` |
+| **Unknown is not zero** | A missing cost shows nothing, never `$0.00` and no warning. `unknown` state stays `unknown` |
 | **Enums are open** | Every item kind, state, tool kind and subject type has a fallback row |
 | **Agent text is hostile** | Anything a model or tool wrote is untrusted, however it is shown (§9) |
 | **Never overstate safety** | `folderEnforcement: agent` is never drawn as a boundary. Taint is always visible |
@@ -242,7 +242,7 @@ open range.
 | `peer_message` | Card, below. `body` is shown as untrusted text |
 | `task` | One line, also in the Tasks tab |
 | `child_session` | Card with name, state, and a link in. `result` shows inside it when done |
-| `usage` | Hidden: the rail shows how full the context is, and the model |
+| `usage` | What the reply cost, once its turn is over, if every call of it had a price. The rail shows how full the context is, and the model |
 | `compaction` | Divider: "Earlier messages summarised", expands to the summary. Originals stay reachable by scrolling |
 | `taint` | Amber line with `reason` and `source` |
 | `folder_grant` | One line: "Given read/write access to …" |
@@ -270,8 +270,8 @@ entry it reads "No activity for 2m", which tells you to look, not that anything 
 wrong.
 
 **End of turn.** A turn that changed files ends with a one-line summary, "3 files
-changed +141 −6", that opens Changes. Turn time sits beside it, and cost once it
-exists.
+changed +141 −6", that opens Changes. Turn time sits beside it. The reply's cost
+closes the turn, the session's sits under the composer, and today's is on Home.
 
 **Since you were last here.** Opening a session with unread entries scrolls to a
 "New since you left" divider at the last viewed `seq`, rather than the bottom. If

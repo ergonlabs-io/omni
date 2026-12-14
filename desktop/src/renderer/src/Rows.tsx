@@ -19,6 +19,7 @@ import { Copy } from './Copy'
 import { baseName, checkWords } from './document'
 import { Icon, type IconName, Spinner } from './Icon'
 import { Markdown } from './Markdown'
+import { costWords, turnCost } from './money'
 import { keyFix } from './keys'
 import { type KeyFixApi, KeyFixRow } from './KeyFix'
 import { type McpApi, McpSignInRow } from './McpSignIn'
@@ -228,7 +229,12 @@ function ItemRow({ row, log, view, tainted, refusal, state, kind, senders, onDec
       </div>
     )
   }
-  if (isKind(item, 'usage')) return null // how full the context is shows in the rail
+  // Once a turn is over its last usage says what the turn cost. How full the context is
+  // shows in the rail.
+  if (isKind(item, 'usage')) {
+    const cost = view === 'verbose' ? undefined : costWords(turnCost(log, row.turn))
+    return cost ? <div className="turn-cost">This reply cost {cost}</div> : null
+  }
   if (isKind(item, 'compaction')) {
     return (
       <div className="divider">

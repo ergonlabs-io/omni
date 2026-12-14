@@ -75,6 +75,26 @@ func (f *fold) charge(u event.Usage, ms int64) {
 	f.days[dayOf(at)] = day
 }
 
+// spend is what a session's calls cost, for a person to see. Only a session omni runs
+// has one: a wrapped agent may be on a subscription, which pays no price per call. A
+// call that reported no tokens has no cost to leave out, so it hides nothing.
+func (f *fold) spend(meta event.SessionMeta, today string) *SessionSpend {
+	if meta.Kind != nativeKind || len(f.days) == 0 {
+		return nil
+	}
+	var all spending
+	for _, day := range f.days {
+		all.add(day)
+	}
+	priced := func(u spending) *float64 {
+		if u.Unpriced > u.Uncounted {
+			return nil
+		}
+		return &u.Dollars
+	}
+	return &SessionSpend{USD: priced(all), TodayUSD: priced(f.days[today])}
+}
+
 // usageSpend is what a usage item counts for, by the rule a wrapped agent's proxy
 // counts by too.
 func usageSpend(u event.Usage, at time.Time) spending {

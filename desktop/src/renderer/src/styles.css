@@ -515,6 +515,8 @@ button.tool-row:hover .t { text-decoration: none; }
 .box.resume { align-items: center; justify-content: space-between; gap: var(--s3); padding: var(--s3) var(--s3) var(--s3) var(--s4); color: var(--text-2); font: var(--type-ui); }
 .facts { display: flex; justify-content: flex-end; gap: var(--s3); min-height: 24px; align-items: center; padding: 0 var(--s2); font: var(--type-xs); color: var(--text-3); white-space: nowrap; overflow: hidden; }
 .facts span { overflow: hidden; text-overflow: ellipsis; }
+.turn-cost { font: var(--type-xs); color: var(--text-3); }
+.home-cost { margin: 0 0 var(--s4); font: var(--type-xs); color: var(--text-3); }
 .setup { margin-bottom: var(--s3); padding: var(--s3) var(--s4) var(--s4); border-radius: var(--r-lg); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); color: var(--text-2); display: grid; gap: var(--s2); animation: fade var(--medium) var(--ease); }
 .setup-h { display: flex; align-items: center; gap: var(--s2); color: var(--text); }
 .setup-h strong { font-weight: 500; }

@@ -112,7 +112,7 @@ func (sub *subscription) add(id event.SessionID, from *uint64, states *[]Session
 		if l == nil && !alive {
 			view.abandon()
 		}
-		state := view.state(meta, alive, epoch)
+		state := view.state(meta, alive, epoch, dayOf(sub.s.now()))
 		state.Session = sub.c.shownSession(sub.s.named(state.Session))
 		*states = append(*states, state)
 	}

@@ -539,7 +539,7 @@ gets a `breaker_cleared` notice saying who cleared it and how. Raising the limit
 `omni.conf` lifts a native session's trip too, and a day's trip clears at midnight.
 
 A dollar limit counts only what omni can price. A call to a model omni has no price
-for, such as a local model under a name of its own or many models through a gateway,
+for, such as a local model under a name of its own or a model on a company gateway,
 adds nothing to the dollar limits and isn't refused for them. Its tokens still count
 towards the token limits, so use a token limit to cap such a model, or give it a price
 (see [Model prices](#model-prices)).
@@ -562,6 +562,11 @@ maker's own name, whatever a gateway or a cloud calls it: OpenRouter's
 `us.anthropic.claude-sonnet-4-5-20250929-v1:0` and Vertex's `claude-haiku-4-5@20251001`
 all cost what Anthropic or OpenAI charge. A name with a gateway's tag, such as
 `openai/gpt-oss-120b:free`, isn't priced that way, since the tag can change the price.
+
+For models on OpenRouter, omni takes the prices from OpenRouter's own list of models,
+which it reads when you test the gateway or refresh its models, and keeps with the gateway.
+A price from that list comes before the maker's. If you added OpenRouter with an earlier
+version, refresh its models once. A model's replies never set its price.
 
 For any other model, or a gateway that charges something else, set a price in
 `omni.conf`, in dollars per million tokens:

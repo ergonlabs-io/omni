@@ -680,7 +680,7 @@ func (c *call) historyFrom(meta event.SessionMeta, from uint64, fn func(event.En
 func (c *call) sessionOf(sum *summary) Session {
 	stuck := c.s.hub.stuck(sum.meta.ID)
 	f, live := c.look(sum, stuck)
-	s := c.s.named(f.session(sum.meta, live))
+	s := c.s.named(f.session(sum.meta, live, dayOf(c.s.now())))
 	if stuck {
 		s.StuckWriter = &StuckWriter{PID: holderPID(sum.meta)}
 	} else if why := c.s.hub.unverifiedWhy(sum.meta.ID); why != "" {

@@ -11191,6 +11191,16 @@
             }
           ]
         },
+        "spend": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionSpend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "state": {
           "type": "string"
         },
@@ -11409,6 +11419,32 @@
         "entries",
         "clientMsgId"
       ],
+      "type": "object"
+    },
+    "SessionSpend": {
+      "properties": {
+        "todayUsd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "usd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
       "type": "object"
     },
     "SessionState": {

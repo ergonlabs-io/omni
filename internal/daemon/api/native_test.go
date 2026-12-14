@@ -521,7 +521,7 @@ func TestLogFromBeforeTurnsEndedTheirRequestsFolds(t *testing.T) {
 	if len(f.pending) != 0 {
 		t.Fatalf("%+v", f.pending)
 	}
-	if got := f.session(event.SessionMeta{Kind: nativeKind}, true).State; got != StateIdle {
+	if got := f.session(event.SessionMeta{Kind: nativeKind}, true, "").State; got != StateIdle {
 		t.Fatalf("state %q", got)
 	}
 	d := f.decided["a1"]
@@ -594,7 +594,7 @@ func TestWaitingForCapacityIsAFoldOfTheLog(t *testing.T) {
 					f.apply(e)
 				}
 			}
-			if got := f.session(meta, c.live).State; got != c.want {
+			if got := f.session(meta, c.live, "").State; got != c.want {
 				t.Fatalf("state %s, want %s", got, c.want)
 			}
 		})

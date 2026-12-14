@@ -452,8 +452,8 @@ func (f *fold) view() *fold {
 }
 
 // session is the client's view of a session. live says something is writing it (see
-// Server.alive).
-func (f *fold) session(meta event.SessionMeta, live bool) Session {
+// Server.alive), and today is the day it is, as dayOf writes one.
+func (f *fold) session(meta event.SessionMeta, live bool, today string) Session {
 	state := StateIdle
 	switch {
 	case f.ended:
@@ -494,6 +494,7 @@ func (f *fold) session(meta event.SessionMeta, live bool) Session {
 		ApprovalRefused:  f.approvalRefused(meta),
 		Network:          f.network,
 		GitWrite:         f.gitWrite,
+		Spend:            f.spend(meta, today),
 	}
 }
 
@@ -591,7 +592,7 @@ func folderEnforcement(meta event.SessionMeta) string {
 	return EnforcedBySandbox
 }
 
-func (f *fold) state(meta event.SessionMeta, live bool, epoch uint64) SessionState {
+func (f *fold) state(meta event.SessionMeta, live bool, epoch uint64, today string) SessionState {
 	pending := f.pending
 	if pending == nil {
 		pending = []event.ApprovalRequest{}
@@ -601,7 +602,7 @@ func (f *fold) state(meta event.SessionMeta, live bool, epoch uint64) SessionSta
 		tasks = []event.Task{}
 	}
 	return SessionState{
-		Session:          f.session(meta, live),
+		Session:          f.session(meta, live, today),
 		PendingApprovals: pending,
 		Todo:             f.todo,
 		TodoStale:        f.stale,

@@ -192,7 +192,7 @@ func (r *roster) rowOf(sum *summary) *rosterRow {
 		f = f.view()
 		f.abandon()
 	}
-	row := &rosterRow{session: r.s.named(f.session(sum.meta, alive)), approvals: []PendingApproval{}}
+	row := &rosterRow{session: r.s.named(f.session(sum.meta, alive, dayOf(r.s.now()))), approvals: []PendingApproval{}}
 	if stuck {
 		row.session.StuckWriter = &StuckWriter{PID: holderPID(sum.meta)}
 	} else if why := r.s.hub.unverifiedWhy(id); why != "" {

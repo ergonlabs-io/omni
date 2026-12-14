@@ -192,7 +192,7 @@ func (c *conn) shownSession(s Session) Session {
 	// Where the work is and what serves it: the person's own, on their own device.
 	if !c.ownDevice() {
 		s.Folders = []event.Folder{}
-		s.Model = ""
+		s.Model, s.Spend = "", nil
 	}
 	return s
 }

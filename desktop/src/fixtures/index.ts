@@ -102,8 +102,9 @@ const diff = (toolCallId: string, path: string, change: string, added: number, r
   toolCallId,
   changes: [{ path, change, added, removed, patch: `@@ -1 +1 @@\n-old\n+new` }],
 })
-const usage = (id: string): Item => ({
+const usage = (id: string, cost?: number): Item => ({
   id,
+  ...(cost === undefined ? {} : { cost: { amount: cost, currency: 'USD', basis: 'list_price' } }),
   kind: 'usage',
   scope: 'turn',
   context: { used: 101040 },
@@ -333,15 +334,15 @@ export const scenarios: Scenario[] = [
   {
     id: 'everyday',
     title: 'A finished turn',
-    note: 'Activity group, edits outside it, end-of-turn summary. Context use and the model are in the rail, from the turn’s usage; cost is unknown, so it isn’t shown.',
+    note: 'Activity group, edits outside it, end-of-turn summary. Context use and the model are in the rail, from the turn’s usage. The reply’s cost closes the turn, the session’s sits under the composer and today’s is on Home. A model with no price, as in the other scenarios, has none of them.',
     project: 'shop-api',
-    session: session({ id: 'everyday', name: 'order-validation', lastSeq: 18 }),
+    session: session({ id: 'everyday', name: 'order-validation', lastSeq: 18, lastActivityAtMs: Date.now() - 60_000, spend: { usd: 0.0236, todayUsd: 0.0236 } }),
     unread: true,
     entries: log([
       ...opening,
       tool('t7', 'execute', 'Run go test ./api/...'),
       say('m2', 'Done. Invalid orders now return `422` with a typed error, and the tests pass.\n\n- `api/errors.go` holds the new error\n- [Details](https://example.test/docs)'),
-      usage('us1'),
+      usage('us1', 0.004),
       note('n2', 'turn_completed'),
     ]),
   },

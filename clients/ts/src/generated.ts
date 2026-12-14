@@ -286,6 +286,7 @@ SessionModelsResult?: SessionModelsResult
 SessionRef?: SessionRef
 SessionResult?: SessionResult
 SessionSharingParams?: SessionSharingParams
+SessionSpend?: SessionSpend
 SessionState?: SessionState
 SetModelParams?: SetModelParams
 SetSessionModelParams?: SetSessionModelParams
@@ -1216,6 +1217,7 @@ name?: (string | null)
 network: boolean
 parent: (ParentRef | null)
 projectId?: (string | null)
+spend?: (SessionSpend | null)
 state: string
 stuckWriter?: (StuckWriter | null)
 tainted: boolean
@@ -1232,6 +1234,10 @@ schedule?: (string | null)
 session: string
 toolCallId: string
 wake?: (string | null)
+}
+export interface SessionSpend {
+todayUsd?: (number | null)
+usd?: (number | null)
 }
 export interface StuckWriter {
 pid: number

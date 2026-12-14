@@ -40,6 +40,7 @@ import { passwordApi } from './passwordApi'
 import type { Focus } from './Providers'
 import { type SectionId, Settings, type SetupApi } from './Settings'
 import { needsYou, Sidebar, type SessionListItem } from './Sidebar'
+import { treeSpend } from './money'
 import { enableIn } from './keys'
 import { useReadiness } from './readiness'
 import type { ReadCapture } from './consequence'
@@ -315,7 +316,7 @@ export function Live({ footer, onGallery, theme, onTheme }: { footer: ReactNode;
       {!blocked && !scheduling && !current && <Home items={items} onOpen={open} onNew={keys.newSession} onExample={startFrom} panes={panes} status={status} setup={setup} onModels={openModels} />}
       {warm.map((id) => {
         const item = items.find((i) => i.id === id)
-        return item && <LiveSession key={id} client={client} item={item} active={!blocked && !scheduling && id === selected} inspector={panes.rail} panes={panes} status={status} mcp={setup?.mcp} names={names} onAddKey={addKeyFor} target={target?.id === id ? target : undefined} />
+        return item && <LiveSession key={id} client={client} item={item} spent={treeSpend(item.session, roster.sessions.values())} active={!blocked && !scheduling && id === selected} inspector={panes.rail} panes={panes} status={status} mcp={setup?.mcp} names={names} onAddKey={addKeyFor} target={target?.id === id ? target : undefined} />
       })}
       {trouble?.id !== 'diskimage' && <DiskImageNote />}
       {client && <RestartWait />}
@@ -330,7 +331,7 @@ export function Live({ footer, onGallery, theme, onTheme }: { footer: ReactNode;
 // A warm session stays mounted behind the open one, with its subscription, scroll and
 // draft, so that coming back to it is instant. Past the limit it unmounts, which
 // unsubscribes it.
-function LiveSession({ client, item, active, inspector, panes, status, mcp, names, onAddKey, target }: { target: Target | undefined; client: OmniClient | undefined; item: SessionListItem; active: boolean; inspector: boolean; panes: Panes; status: StatusResult | undefined; mcp: McpApi | undefined; names: string; onAddKey: (provider: string, project?: string) => void }) {
+function LiveSession({ client, item, spent, active, inspector, panes, status, mcp, names, onAddKey, target }: { target: Target | undefined; client: OmniClient | undefined; item: SessionListItem; spent: number | undefined; active: boolean; inspector: boolean; panes: Panes; status: StatusResult | undefined; mcp: McpApi | undefined; names: string; onAddKey: (provider: string, project?: string) => void }) {
   const id = item.id
   const [log, setLog] = useState<LogState>(() => initial(item.session))
   const held = useRef<LogState>(undefined) // survives a reconnect, so catch-up starts at the cursor
@@ -476,7 +477,7 @@ function LiveSession({ client, item, active, inspector, panes, status, mcp, name
 
   return (
     <div className="slot" hidden={!active}>
-      <SessionFrame model={{ ...item, problem: refused ?? problem, senders }} log={log} actions={actions} active={active} inspector={inspector} offline={!client} panes={panes} status={status} target={target} far={far} />
+      <SessionFrame model={{ ...item, problem: refused ?? problem, senders, spent }} log={log} actions={actions} active={active} inspector={inspector} offline={!client} panes={panes} status={status} target={target} far={far} />
     </div>
   )
 }

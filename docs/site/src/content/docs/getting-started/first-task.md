@@ -87,8 +87,10 @@ see [Installation](../installation/). You can always say no in the app.
 
 ## 6. See what it cost
 
-omni counts each task's cost in dollars, at list prices. The desktop app doesn't show it
-yet. With the command line, `omni report` shows the last week. See [Receipts and limits](../../reference/receipts/).
+omni counts each task's cost in dollars, at list prices. The desktop app says what each
+reply and each session has cost under the conversation, and what today's sessions have cost
+on the home screen. For a model omni has no price for, it shows nothing. With the command
+line, `omni report` shows the last week. See [Receipts and limits](../../reference/receipts/).
 
 ## Next tasks to try
 

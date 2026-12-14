@@ -57,7 +57,7 @@ func TestLastTurnSaysHowTheLatestTurnEnded(t *testing.T) {
 			f := foldOf(logOf(tc.log...))
 			f.running = false // the turn in progress is being run by nobody but this test
 			f.turnOpen = false
-			got := f.session(event.SessionMeta{Kind: nativeKind}, true).LastTurn
+			got := f.session(event.SessionMeta{Kind: nativeKind}, true, "").LastTurn
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("lastTurn = %+v, want %+v", got, tc.want)
 			}
@@ -71,24 +71,24 @@ func TestATurnNothingIsRunningHasStopped(t *testing.T) {
 
 	f := foldOf(log)
 	want := &LastTurn{TurnStopped, 200}
-	if got := f.session(native, false).LastTurn; !reflect.DeepEqual(got, want) {
+	if got := f.session(native, false, "").LastTurn; !reflect.DeepEqual(got, want) {
 		t.Errorf("seen from the files: lastTurn = %+v", got)
 	}
-	if got := f.session(native, true).LastTurn; got != nil {
+	if got := f.session(native, true, "").LastTurn; got != nil {
 		t.Errorf("while it runs: lastTurn = %+v", got)
 	}
-	if got := f.session(event.SessionMeta{Kind: "wrapped:claude"}, false).LastTurn; got != nil {
+	if got := f.session(event.SessionMeta{Kind: "wrapped:claude"}, false, "").LastTurn; got != nil {
 		t.Errorf("a process this daemon can't see may still be running it: lastTurn = %+v", got)
 	}
 	f.running = false // what a writer shows of a session nothing drives
-	if got := f.session(native, true).LastTurn; !reflect.DeepEqual(got, want) {
+	if got := f.session(native, true, "").LastTurn; !reflect.DeepEqual(got, want) {
 		t.Errorf("seen from a writer: lastTurn = %+v", got)
 	}
 }
 
 func TestAForkIsNotInsideItsSourcesTurn(t *testing.T) {
 	f := foldOf(logOf(notice("info", loop.NoticeTurnStarted), notice("info", noticeForked)))
-	if got := f.session(event.SessionMeta{Kind: nativeKind}, false).LastTurn; got != nil {
+	if got := f.session(event.SessionMeta{Kind: nativeKind}, false, "").LastTurn; got != nil {
 		t.Errorf("lastTurn = %+v", got)
 	}
 }
@@ -119,7 +119,7 @@ func TestTitle(t *testing.T) {
 		}}, Title{"one two", TitlePrompt}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := foldOf(logOf(tc.log...)).session(event.SessionMeta{Name: tc.meta}, false).Title
+			got := foldOf(logOf(tc.log...)).session(event.SessionMeta{Name: tc.meta}, false, "").Title
 			if got != tc.title {
 				t.Errorf("title = %+v, want %+v", got, tc.title)
 			}
@@ -128,7 +128,7 @@ func TestTitle(t *testing.T) {
 }
 
 func TestATitleIsAlwaysOnTheWire(t *testing.T) {
-	data, err := json.Marshal(foldOf(nil).session(event.SessionMeta{}, false))
+	data, err := json.Marshal(foldOf(nil).session(event.SessionMeta{}, false, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,15 +146,15 @@ func TestATitleIsAlwaysOnTheWire(t *testing.T) {
 
 func TestLastActivity(t *testing.T) {
 	meta := event.SessionMeta{CreatedAtMs: 50}
-	if got := foldOf(nil).session(meta, false).LastActivityAtMs; got != 50 {
+	if got := foldOf(nil).session(meta, false, "").LastActivityAtMs; got != 50 {
 		t.Errorf("an empty session: lastActivityAtMs = %d", got)
 	}
 	log := logOf(humanSays("a"), notice("info", "something"), event.Taint{Reason: "r"})
-	if got := foldOf(log).session(meta, false).LastActivityAtMs; got != 300 {
+	if got := foldOf(log).session(meta, false, "").LastActivityAtMs; got != 300 {
 		t.Errorf("lastActivityAtMs = %d", got)
 	}
 	log[2].EmittedAtMs = 10 // a clock that went back doesn't reorder the list
-	if got := foldOf(log).session(meta, false).LastActivityAtMs; got != 200 {
+	if got := foldOf(log).session(meta, false, "").LastActivityAtMs; got != 200 {
 		t.Errorf("lastActivityAtMs = %d", got)
 	}
 }

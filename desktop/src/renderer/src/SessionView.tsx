@@ -27,6 +27,7 @@ import { copyText } from './clipboard'
 import { found, type Target } from './found'
 import { FAILED, Icon, type IconName, StateMark } from './Icon'
 import { lastModel } from './lastModel'
+import { costWords } from './money'
 import { Menu, type MenuEntry } from './Menu'
 import type { KeyFixApi } from './KeyFix'
 import { PasswordAsks } from './PasswordAsk'
@@ -45,7 +46,7 @@ import type { Decide } from './useScenarioLog'
 import { DEFAULT_VIEW, load, type Panes } from './useView'
 import { wrappedWhere } from './wrappedWhere'
 
-export type SessionModel = Pick<Scenario, 'project' | 'session' | 'failed' | 'problem' | 'senders' | 'earlier'> & { chips?: Chip[]; dropping?: boolean; stuckStop?: boolean }
+export type SessionModel = Pick<Scenario, 'project' | 'session' | 'failed' | 'problem' | 'senders' | 'earlier'> & { chips?: Chip[]; dropping?: boolean; stuckStop?: boolean; spent?: number | undefined }
 
 export type Actions = {
   send: (text: string, clientMsgId: string, files: string[]) => Promise<void>
@@ -382,7 +383,7 @@ export function SessionView({ model, log, streaming, actions, files, diffPath, o
                 {forcing && <ForceStop run={actions.forceStopTurn} offline={offline} onClose={() => setForcing(false)} />}
                 <PasswordAsks rows={log.rows} api={actions.passwords} offline={offline} />
                 <Composer ref={composer} session={session} stopping={stopping} stuckAlready={model.stuckStop} refill={refill} actions={{ ...actions, send }} attachments={attachments} offline={offline} lastSent={lastSent} onPage={page} onForceStop={forcing ? undefined : () => setForcing(true)} />
-                <ComposerFacts session={session} model={lastModel(log, session.model)} models={actions.models} offline={offline} />
+                <ComposerFacts session={session} spent={'spent' in model ? model.spent : session.spend?.usd} model={lastModel(log, session.model)} models={actions.models} offline={offline} />
               </div>
             </div>
           </div>
@@ -472,11 +473,13 @@ function Skeleton() {
 
 // The facts under the composer. The model is a menu where the daemon can switch it
 // (session.setModel); the policy is read-only.
-function ComposerFacts({ session, model, models, offline }: { session: Session; model: string | undefined; models?: ModelApi; offline?: boolean }) {
+function ComposerFacts({ session, spent, model, models, offline }: { session: Session; spent: number | null | undefined; model: string | undefined; models?: ModelApi; offline?: boolean }) {
   const enforced = session.folderEnforcement === 'sandbox'
   const where = wrappedWhere(session)
+  const cost = costWords(spent)
   return (
     <div className="facts">
+      {cost && <span title="What this session has cost, at the model’s list price">{sentence(cost)} so far</span>}
       {where === 'terminal' && <span>Terminal</span>}
       {where === 'exited' && <span>Exited</span>}
       <span className={enforced ? undefined : 'warn'} title={enforced ? undefined : 'Only as strong as the agent’s own controls'}>
