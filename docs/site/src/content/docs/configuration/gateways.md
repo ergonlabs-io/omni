@@ -17,7 +17,7 @@ gateway, a hosted API, or a server on your machine. You set one up in the app, u
 
 :::caution[Your prompts go there]
 With a gateway selected, prompts, the files sessions read and what commands print go to
-it. Whoever runs it can read them and decides where they go next. omni says where prompts
+it. Whoever runs that service can see them and decides where they go next. omni says where prompts
 go at the top of that page, under the default model, and in `omni gateway`.
 :::
 
@@ -27,7 +27,8 @@ send prompts where they always did.
 ## Add one
 
 In the app, open Settings, then API providers. For OpenRouter, paste your key under
-**Connect OpenRouter**. omni saves it and lists OpenRouter's models that can use tools.
+**Connect OpenRouter**. omni saves it and lists OpenRouter's models that can use tools,
+with a few cheap ones and their prices at the top.
 Pick one: omni makes one test call to it and uses it for new sessions until you choose
 another under **Default model** in **Models & accounts**. A default you set for one
 project still applies in that project.

@@ -20,9 +20,10 @@ type Props = {
   models?: () => Promise<ModelListResult>
   project?: string // the project the person is in, which "this project" means
   focus?: Focus // where a session's missing key sent them
+  onStart?: () => void // opens New session, once a model is set up
 }
 
-export function Providers({ keys, gateways, models, project: here, focus }: Props) {
+export function Providers({ keys, gateways, models, project: here, focus, onStart }: Props) {
   const [connected, setConnected] = useState(0) // the gateway list below is read again after a connect
   const [gatewayList, setGatewayList] = useState<GatewayListResult>()
   const [list, setList] = useState<KeyListResult>()
@@ -62,7 +63,7 @@ export function Providers({ keys, gateways, models, project: here, focus }: Prop
         <h3>API providers</h3>
         <p>What omni’s own sessions can call, and with whose key. Claude Code and Codex use their own accounts, in Models &amp; accounts.</p>
       </header>
-      <QuickConnect api={gateways} list={gatewayList} onChanged={() => setConnected((n) => n + 1)} />
+      <QuickConnect api={gateways} list={gatewayList} onChanged={() => setConnected((n) => n + 1)} onStart={onStart} />
       {problem && <Bad>{typeset(problem)}</Bad>}
       {list?.problem && <Bad>{typeset(list.problem)}</Bad>}
       {!list && !problem && <p className="set-note">Checking…</p>}

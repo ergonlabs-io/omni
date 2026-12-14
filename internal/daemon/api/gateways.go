@@ -50,6 +50,9 @@ type Gateway struct {
 	Listed  []string `json:"listed"` // what the gateway last listed
 	// ListedAt is when, in RFC 3339, if omni knows.
 	ListedAt string `json:"listedAt,omitempty"`
+	// Prices are list prices for some of the listed models, by name, where the list
+	// gave them when this daemon last asked. OpenRouter's does.
+	Prices map[string]ModelPrice `json:"prices,omitempty"`
 	// Editable is false for a backend declared in omni.conf, which is changed there.
 	Editable bool `json:"editable"`
 	Selected bool `json:"selected"` // native sessions call this
@@ -63,6 +66,12 @@ type Gateway struct {
 	// which counts as a real credential. Neither is ever sent back.
 	CA         bool `json:"ca"`
 	ClientCert bool `json:"clientCert"`
+}
+
+// ModelPrice is what a model costs in US dollars per million tokens.
+type ModelPrice struct {
+	Input  float64 `json:"input"`
+	Output float64 `json:"output"`
 }
 
 // GatewayListResult is everything a settings page draws.

@@ -59,9 +59,10 @@ type Props = {
   preview?: boolean
   project?: string // the project of the session that's open, which "this project" means
   focus?: Focus // a session's missing key, which opens API providers on it
+  onNewSession?: () => void // closes this and opens New session
 }
 
-export function Settings({ api, theme, onTheme, onClose, start = 'general', preview, project, focus }: Props) {
+export function Settings({ api, theme, onTheme, onClose, start = 'general', preview, project, focus, onNewSession }: Props) {
   const [section, setSection] = useState<SectionId>(start)
   const dialog = useRef<HTMLDivElement>(null)
   useDialog(dialog, onClose, preview)
@@ -86,7 +87,7 @@ export function Settings({ api, theme, onTheme, onClose, start = 'general', prev
           {section === 'toybox' && <ToyboxSection />}
           {section === 'notifications' && <Notifications />}
           {section === 'models' && <Models api={api} onGateways={() => setSection('providers')} />}
-          {section === 'providers' && (api ? <Providers keys={api.keys} gateways={api.gateways} models={api.models} project={project} focus={focus} /> : <Offline />)}
+          {section === 'providers' && (api ? <Providers keys={api.keys} gateways={api.gateways} models={api.models} project={project} focus={focus} onStart={onNewSession} /> : <Offline />)}
           {section === 'mcp' && <McpServers api={api} />}
           {section === 'sandbox' && <Sandbox api={api} />}
           {section === 'project' && <ProjectSettings api={api?.projectConfig} project={project} />}

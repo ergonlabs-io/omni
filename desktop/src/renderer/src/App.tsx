@@ -125,10 +125,11 @@ function Fixtures({ footer, onGallery, theme, onTheme }: { footer: React.ReactNo
       {selected && <Session key={selected.id} scenario={selected} panes={panes} />}
       {sheet === 'palette' && <Palette sessions={list} commands={commands} onOpen={open} onClose={close} preview={!!preview.get('sheet')} />}
       {sheet === 'shortcuts' && <Shortcuts onClose={close} />}
-      {sheet === 'settings' && <Settings api={setup} theme={theme} onTheme={onTheme} onClose={close} start={at} preview={!!section} project={selected?.session.projectId ?? undefined} />}
+      {sheet === 'settings' && <Settings api={setup} theme={theme} onTheme={onTheme} onClose={close} start={at} preview={!!section} project={selected?.session.projectId ?? undefined} onNewSession={() => setSheet('new')} />}
       {sheet === 'new' && (
         <NewSession
-          api={{ projects, pickFolder: async () => undefined, resolve: async () => null, create: async () => {}, ...fixtureModels(agentFixtures[preview.get('agents') ?? ''] ?? []) }}
+          api={{ projects, pickFolder: async () => undefined, resolve: async () => null, create: async () => {}, ...(first ? { projects: [] } : {}), status: first ? firstRuns[state as string] : undefined, ...fixtureModels(agentFixtures[preview.get('agents') ?? ''] ?? []) }}
+          onConnect={openModels}
           onClose={close}
           start={preview.get('agent') ? { agent: preview.get('agent') as string } : draft === undefined ? undefined : { prompt: draft }}
           preview={!!preview.get('sheet')}

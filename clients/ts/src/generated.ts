@@ -193,6 +193,7 @@ ModelCall?: ModelCall
 ModelInfo?: ModelInfo
 ModelListResult?: ModelListResult
 ModelOutput?: ModelOutput
+ModelPrice?: ModelPrice
 ModelProvider?: ModelProvider
 ModelRefreshParams?: ModelRefreshParams
 ModelStatus?: ModelStatus
@@ -1288,9 +1289,16 @@ listedAt?: (string | null)
 model?: (string | null)
 models: (string[] | null)
 name: string
+prices?: ({
+[k: string]: ModelPrice
+} | null)
 selected: boolean
 state: string
 url: string
+}
+export interface ModelPrice {
+input: number
+output: number
 }
 export interface GatewayCertsParams {
 ca?: (string | null)

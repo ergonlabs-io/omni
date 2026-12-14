@@ -83,6 +83,13 @@ describe('New session from an example', () => {
     expect(create).not.toHaveBeenCalled()
   })
 
+  it('offers to connect a model when there is none to run on', () => {
+    const status = { model: { ready: false } } as NewSessionApi['status']
+    const html = renderToStaticMarkup(<NewSession api={{ ...api, status }} onClose={none} onConnect={() => {}} preview />)
+    expect(html).toContain('Connect a model')
+    expect(renderToStaticMarkup(<NewSession api={api} onClose={none} onConnect={() => {}} preview />)).not.toContain('Connect a model')
+  })
+
   it('opens empty without one', () => {
     expect(prompt(renderToStaticMarkup(<NewSession api={api} onClose={none} preview />))).toBe('')
   })

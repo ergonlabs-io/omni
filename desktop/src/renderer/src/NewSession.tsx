@@ -37,13 +37,14 @@ type Props = {
   onClose: () => void
   start?: { path?: string; problem?: string; next?: string; agent?: string; prompt?: string } // prompt: an example's words, to change or send
   preview?: boolean // in the gallery, where taking focus would scroll the page
+  onConnect?: (prompt: string) => void // opens where a model is connected
 }
 
 // NewSession is a small dialog over whatever you were doing (§4.3 of docs/design.md).
 // Its picker offers the models new sessions can run, grouped by provider, and Claude
 // Code and Codex once linked, which start with session.create { agent } on the person's
 // own login.
-export function NewSession({ api, onClose, start, preview }: Props) {
+export function NewSession({ api, onClose, start, preview, onConnect }: Props) {
   const [projectId, setProjectId] = useState<string | undefined>(start?.path ? undefined : api.projects[0]?.id)
   const [path, setPath] = useState(start?.path)
   const [resolved, setResolved] = useState<Project | null | undefined>(start?.path ? null : undefined)
@@ -223,7 +224,16 @@ export function NewSession({ api, onClose, start, preview }: Props) {
             />
           </label>
         )}
-        {!agent && !model.trim() && api.status && !fallback && <p className="hint-line">omni has no default model, so this session needs one named.</p>}
+        {!agent && !model.trim() && api.status && !fallback && (
+          <div className="new-nomodel">
+            <p className="hint-line">omni has no default model, so this session needs one named.</p>
+            {onConnect && (
+              <button className="btn small" type="button" onClick={() => onConnect(prompt)}>
+                Connect a model
+              </button>
+            )}
+          </div>
+        )}
         {path && resolved === null && <p className="hint-line">This creates a new project.</p>}
         {path && resolved && <p className="hint-line">This folder is already in {resolved.name}.</p>}
         {chosenAgent && (

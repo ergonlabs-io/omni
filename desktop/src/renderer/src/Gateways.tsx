@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import type { Gateway, GatewayListResult, GatewayRefreshResult, GatewaySaveParams, GatewayTestResult } from '@ergonlabs/omni-client'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import type { Gateway, GatewayListResult, GatewayRefreshResult, GatewaySaveParams, GatewayTestResult, ModelPrice } from '@ergonlabs/omni-client'
 import { Icon } from './Icon'
 import { message, typeset } from './McpSignIn'
 import { Bad, Segments } from './ui'
@@ -36,11 +36,21 @@ const AUTH = [
 
 const STYLE_NAME: Record<string, string> = { anthropic: 'Anthropic Messages', openai: 'OpenAI Responses' }
 
+// "ready" from the daemon means it has what a call needs, not that one has worked, so
+// stateName says "Ready" only after a test here.
 const STATE_NAME: Record<string, string> = {
-  ready: 'Ready',
   held: 'Waiting for real keys',
   no_credential: 'Needs a key',
   unusable: 'Can’t be used',
+}
+
+export function stateName(g: Gateway, tested?: Tested): string {
+  if (g.state !== 'ready') return STATE_NAME[g.state] ?? g.state
+  const r = tested?.result
+  if (r?.ok) return 'Ready'
+  if (r?.ran) return 'Test failed'
+  // The one in use is tagged so, and calling it untested after every restart would only worry.
+  return g.selected ? '' : 'Not tested'
 }
 
 // A test's or a refresh's answer stays with its card until its key or settings change.
@@ -184,20 +194,57 @@ export function Gateways({ api, embedded, onList }: { api: GatewayApi; embedded?
   )
 }
 
-// QuickConnect offers OpenRouter until it's the one in use. It sits at the top of the page,
-// where a first run is looking, and reads the list Gateways below it read, so that what a
-// person does down there is seen up here.
-export function QuickConnect({ api, list, onChanged }: { api: GatewayApi; list?: GatewayListResult; onChanged: () => void }) {
-  if (!list || list.problem) return null
-  const gateways = list.gateways ?? []
-  if (gateways.some((g) => g.host === OPENROUTER.host && g.keySaved && g.selected)) return null
-  return <ConnectOpenRouter api={api} existing={gateways.find((g) => g.name === OPENROUTER.name)} locked={list.locked ?? undefined} onChanged={onChanged} />
+// QuickConnect offers OpenRouter until it's the one in use, and says so when a person has
+// just set it up here. It sits at the top of the page, where a first run is looking, and
+// reads the list Gateways below it read, so that what a person does down there is seen up here.
+export function QuickConnect({ api, list, onChanged, onStart }: { api: GatewayApi; list?: GatewayListResult; onChanged: () => void; onStart?: () => void }) {
+  const [done, setDone] = useState<string>() // the model just chosen
+  const gateways = list?.gateways ?? []
+  const inUse = gateways.some((g) => g.host === OPENROUTER.host && g.keySaved && g.selected)
+  // The list is read again after the choice. Once it has shown OpenRouter in use, a later
+  // "Stop using" below takes the done step away too.
+  const seen = useRef(false)
+  useEffect(() => {
+    if (inUse) seen.current = true
+    else if (seen.current) {
+      seen.current = false
+      setDone(undefined)
+    }
+  }, [inUse])
+  if (done) return <Connected model={done} onStart={onStart} />
+  if (!list || list.problem || inUse) return null
+  return <ConnectOpenRouter api={api} existing={gateways.find((g) => g.name === OPENROUTER.name)} locked={list.locked ?? undefined} onChanged={onChanged} onDone={setDone} />
+}
+
+export function Connected({ model, onStart }: { model: string; onStart?: () => void }) {
+  return (
+    <section className="agent-card gw-card gw-quick" aria-label="Connected">
+      <p className="gw-ok" role="status">
+        <Icon name="check" size={14} /> A test call worked.
+      </p>
+      <strong>You’re set</strong>
+      <p className="agent-note">
+        New sessions use <span className="gw-id">{model}</span>. You can change it later under Default model in Models &amp; accounts.
+      </p>
+      {onStart && (
+        <div className="gw-line">
+          <button className="btn primary" type="button" autoFocus onClick={onStart}>
+            Start your first session
+          </button>
+        </div>
+      )}
+    </section>
+  )
 }
 
 // OPENROUTER is the one gateway set up from a key alone: a person with no company
 // gateway and no provider account needs nothing else to start. It names no model:
 // which one to use is the person's to pick from OpenRouter's own list.
-const OPENROUTER = { name: 'openrouter', host: 'openrouter.ai', url: 'https://openrouter.ai/api' }
+const OPENROUTER = { name: 'openrouter', host: 'openrouter.ai', url: 'https://openrouter.ai/api', keys: 'https://openrouter.ai/keys' }
+
+// RECOMMENDED are cheap models that can use tools, shown above the whole list where
+// OpenRouter lists them. None is chosen for the person.
+const RECOMMENDED = ['deepseek/deepseek-v4.1-flash', 'qwen/qwen4-35b-a3b']
 
 // saveOpenRouterKey saves the gateway and its key and asks for the list of models, which
 // calls none of them. It returns what to tell the person if there's no list to choose from.
@@ -220,7 +267,7 @@ export async function chooseOpenRouterModel(api: GatewayApi, model: string): Pro
 }
 
 // The sentence above the button is what the person agrees to by pressing it.
-function ConnectOpenRouter({ api, existing, locked, onChanged }: { api: GatewayApi; existing?: Gateway; locked?: string; onChanged: () => void }) {
+function ConnectOpenRouter({ api, existing, locked, onChanged, onDone }: { api: GatewayApi; existing?: Gateway; locked?: string; onChanged: () => void; onDone: (model: string) => void }) {
   const [key, setKey] = useState('')
   const [rekey, setRekey] = useState(false)
   const [search, setSearch] = useState('')
@@ -234,6 +281,9 @@ function ConnectOpenRouter({ api, existing, locked, onChanged }: { api: GatewayA
   const listed = existing?.keySaved ? (existing.listed ?? []) : []
   const choosing = listed.length > 0 && !rekey
   const found = listed.filter((m) => m.toLowerCase().includes(search.trim().toLowerCase())).sort()
+  const searching = !!search.trim()
+  const picks = searching ? [] : RECOMMENDED.filter((m) => listed.includes(m))
+  const rest = found.filter((m) => !picks.includes(m))
   // What a search has hidden can't be what the button uses.
   const chosen = found.includes(model) ? model : ''
 
@@ -253,7 +303,12 @@ function ConnectOpenRouter({ api, existing, locked, onChanged }: { api: GatewayA
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (choosing) return void run('Testing…', () => chooseOpenRouterModel(api, chosen))
+    if (choosing)
+      return void run('Testing…', async () => {
+        const stopped = await chooseOpenRouterModel(api, chosen)
+        if (!stopped) onDone(chosen)
+        return stopped
+      })
     const sent = key.trim()
     setKey('')
     void run('Getting models…', () => saveOpenRouterKey(api, sent, existing))
@@ -263,7 +318,18 @@ function ConnectOpenRouter({ api, existing, locked, onChanged }: { api: GatewayA
     <form className="agent-card gw-card gw-quick" aria-label="Connect OpenRouter" onSubmit={submit}>
       <strong>Connect OpenRouter</strong>
       <p className="agent-note">
-        One key for many AI models, paid as you go. Get a key at openrouter.ai/keys. Your prompts, and what omni reads for them, are sent to openrouter.ai and on to the model’s maker.
+        One key for many AI models, paid as you go. Get a key at{' '}
+        <a
+          className="link"
+          href={OPENROUTER.keys}
+          onClick={(e) => {
+            e.preventDefault()
+            void window.omni?.openExternal(OPENROUTER.keys)
+          }}
+        >
+          openrouter.ai/keys
+        </a>
+        . The key is kept on this Mac, in ~/.omni/credentials. Your prompts, and what omni reads for them, are sent to openrouter.ai and on to the model’s maker.
       </p>
       {choosing ? (
         <>
@@ -271,16 +337,23 @@ function ConnectOpenRouter({ api, existing, locked, onChanged }: { api: GatewayA
           <div className="gw-line gw-typed">
             <input type="search" aria-label="Search models" placeholder={`Search ${listed.length} models`} value={search} spellCheck={false} onChange={(e) => setSearch(e.target.value)} />
           </div>
-          <select className="gw-pick" aria-label="Model" size={8} value={chosen} onChange={(e) => setModel(e.target.value)}>
-            {/* React highlights the first row when no option has the value, and clicking
-                a highlighted row changes nothing: this one is there to hold "none". */}
-            <option value="" disabled hidden />
-            {found.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
+          {picks.length > 0 && (
+            <fieldset className="gw-models">
+              <legend>Recommended: cheap, and able to work with your files</legend>
+              {picks.map((m) => (
+                <ModelRow key={m} model={m} price={existing?.prices?.[m]} chosen={chosen === m} onChoose={setModel} />
+              ))}
+            </fieldset>
+          )}
+          {/* A new search starts at the top of what it found. */}
+          <fieldset key={search.trim()} className="gw-models gw-all">
+            <legend className={picks.length > 0 ? undefined : 'gw-unseen'}>All other models</legend>
+            {rest.map((m) => (
+              <ModelRow key={m} model={m} price={existing?.prices?.[m]} chosen={chosen === m} onChoose={setModel} />
             ))}
-          </select>
+            {found.length === 0 && <p className="agent-note">No models match “{search.trim()}”.</p>}
+          </fieldset>
+          {Object.keys(existing?.prices ?? {}).length > 0 && <p className="gw-hint">Prices are OpenRouter’s, in US dollars per million tokens (pieces of words): in is what omni reads, out is what it writes.</p>}
           <div className="gw-line">
             <button className="btn primary" type="submit" disabled={!!busy || !chosen || !!locked}>
               {busy ?? 'Use this model'}
@@ -302,6 +375,23 @@ function ConnectOpenRouter({ api, existing, locked, onChanged }: { api: GatewayA
       {problem && <Bad>{typeset(problem)}</Bad>}
     </form>
   )
+}
+
+function ModelRow({ model, price, chosen, onChoose }: { model: string; price?: ModelPrice; chosen: boolean; onChoose: (model: string) => void }) {
+  return (
+    <label className="gw-model">
+      <input type="radio" name="openrouter-model" value={model} checked={chosen} onChange={() => onChoose(model)} />
+      <span className="gw-id">{model}</span>
+      {price && <span className="gw-price">{priceWords(price)}</span>}
+    </label>
+  )
+}
+
+export function priceWords({ input, output }: ModelPrice): string {
+  if (input === 0 && output === 0) return 'free'
+  // Two figures are enough to compare by, and a cheap one stays more than $0.00.
+  const money = (n: number) => `$${n >= 1 ? n.toFixed(2) : Number(n.toPrecision(2))}`
+  return `${money(input)} in · ${money(output)} out`
 }
 
 // WhereTo is the first thing on the page, because it's the thing that matters.
@@ -387,7 +477,7 @@ function GatewayCard({ api, gateway: g, locked, tested, testing, onTest, onRefre
   return (
     <section className="agent-card gw-card" aria-label={g.name}>
       <div className="agent-top">
-        <span className={g.state === 'ready' ? 'agent-dot on' : g.state === 'held' || needsKey ? 'agent-dot wait' : 'agent-dot'} />
+        <span className={g.state === 'ready' && (tested?.result?.ok || (g.selected && !tested?.result?.ran)) ? 'agent-dot on' : g.state === 'held' || needsKey ? 'agent-dot wait' : 'agent-dot'} />
         <div className="agent-name">
           <strong>
             {g.name}
@@ -395,7 +485,7 @@ function GatewayCard({ api, gateway: g, locked, tested, testing, onTest, onRefre
           </strong>
           <span>{facts.join(' · ')}</span>
         </div>
-        <span className="gw-state">{STATE_NAME[g.state] ?? g.state}</span>
+        <span className="gw-state">{stateName(g, tested)}</span>
       </div>
 
       {ignored && g.detail && <p className="set-problem gw-result">{typeset(g.detail)}</p>}

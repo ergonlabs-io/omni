@@ -417,7 +417,7 @@ func TestDestinationSaysWhoCanReadPrompts(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := st.Destination
-	if d == nil || d.Kind != "gateway" || d.Host != "gw.example.com" || !strings.Contains(d.Text, "Whoever runs it can read them") {
+	if d == nil || d.Kind != "gateway" || d.Host != "gw.example.com" || !strings.Contains(d.Text, "Whoever runs that service can see them") {
 		t.Fatalf("%+v", d)
 	}
 	if strings.Contains(d.Text, "/some/path") {

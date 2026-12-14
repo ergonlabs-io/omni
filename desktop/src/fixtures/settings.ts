@@ -95,7 +95,7 @@ export const modelFixtures: Record<string, ModelListResult> = {
     backend: 'acme',
     source: 'app',
     locked: false,
-    destination: { kind: 'gateway', name: 'acme', host: 'gateway.acme.example', text: 'Prompts, the files sessions read and what commands print go to acme (gateway.acme.example). Whoever runs it can read them and decides where they go next.' },
+    destination: { kind: 'gateway', name: 'acme', host: 'gateway.acme.example', text: 'Prompts, the files sessions read and what commands print go to acme (gateway.acme.example). Whoever runs that service can see them, as with any online AI service, and decides where they go next. Its key is kept on this computer, in ~/.omni/credentials, and only sent to gateway.acme.example.' },
     models: [
       { model: 'claude-sonnet-5', backend: 'acme', provider: 'acme', default: true, listed: true, state: 'ready' },
       { model: 'claude-opus-5', backend: 'acme', provider: 'acme', default: false, listed: true, state: 'ready' },
@@ -144,7 +144,7 @@ const remoteTo = (name: string, host: string) => ({
   kind: 'gateway',
   name,
   host,
-  text: `Prompts, the files sessions read and what commands print go to ${name} (${host}). Whoever runs it can read them and decides where they go next.`,
+  text: `Prompts, the files sessions read and what commands print go to ${name} (${host}). Whoever runs that service can see them, as with any online AI service, and decides where they go next. Its key is kept on this computer, in ~/.omni/credentials, and only sent to ${host}.`,
 })
 
 const acme = (over: Partial<Gateway> = {}): Gateway => ({
@@ -193,7 +193,14 @@ const usable = (over: Partial<Gateway> = {}) => acme({ state: 'ready', listed: l
 
 // OpenRouter with a key saved and its list fetched, before the person has chosen a model.
 const openRouterListed = ['anthropic/claude-sonnet-5', 'deepseek/deepseek-v4.1-flash', 'google/gemini-3.5-pro', 'openai/gpt-6.1', 'qwen/qwen4-35b-a3b']
-const openRouter = () => usable({ name: 'openrouter', url: 'https://openrouter.ai/api', host: 'openrouter.ai', listed: openRouterListed, destination: remoteTo('openrouter', 'openrouter.ai') })
+const openRouterPrices = {
+  'anthropic/claude-sonnet-5': { input: 3, output: 15 },
+  'deepseek/deepseek-v4.1-flash': { input: 0.05, output: 0.48 },
+  'google/gemini-3.5-pro': { input: 2, output: 12 },
+  'openai/gpt-6.1': { input: 1.25, output: 10 },
+  'qwen/qwen4-35b-a3b': { input: 0.024, output: 0.144 },
+}
+const openRouter = () => usable({ name: 'openrouter', url: 'https://openrouter.ai/api', host: 'openrouter.ai', listed: openRouterListed, prices: openRouterPrices, destination: remoteTo('openrouter', 'openrouter.ai') })
 
 // Everything gateway.list can say, one state a page can be in.
 export const gatewayFixtures: Record<string, GatewayListResult> = {

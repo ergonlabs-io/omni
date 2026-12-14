@@ -235,6 +235,20 @@ export function Live({ footer, onGallery, theme, onTheme }: { footer: ReactNode;
     setSection('providers')
     setSheet('settings')
   }, [])
+  // Keeps the draft, so an example that had no model to run on is still there.
+  const startAfterSetup = useCallback(() => {
+    setFocus(undefined)
+    setSection(undefined)
+    setSheet('new')
+  }, [])
+  // New session had no model to offer: connect one, then come back to the same words.
+  const connectFrom = useCallback(
+    (prompt: string) => {
+      setDraft(prompt || undefined)
+      openModels()
+    },
+    [openModels],
+  )
   // A session refused for a missing key opens API providers on that key and project.
   const addKeyFor = useCallback((provider: string, project?: string) => {
     setFocus({ provider, project })
@@ -307,8 +321,8 @@ export function Live({ footer, onGallery, theme, onTheme }: { footer: ReactNode;
       {client && <RestartWait />}
       {sheet === 'palette' && <Palette sessions={items} commands={commands} onOpen={open} onClose={closeSheet} search={search} />}
       {sheet === 'shortcuts' && <Shortcuts onClose={closeSheet} />}
-      {sheet === 'settings' && <Settings api={setup} theme={theme} onTheme={onTheme} onClose={closeSheet} project={current?.session.projectId ?? undefined} focus={focus} start={focus ? 'providers' : section} />}
-      {sheet === 'new' && <NewSession api={newSession} onClose={closeSheet} start={draft === undefined ? undefined : { prompt: draft }} />}
+      {sheet === 'settings' && <Settings api={setup} theme={theme} onTheme={onTheme} onClose={closeSheet} project={current?.session.projectId ?? undefined} focus={focus} start={focus ? 'providers' : section} onNewSession={startAfterSetup} />}
+      {sheet === 'new' && <NewSession api={newSession} onClose={closeSheet} onConnect={connectFrom} start={draft === undefined ? undefined : { prompt: draft }} />}
     </div>
   )
 }

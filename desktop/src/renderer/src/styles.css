@@ -826,8 +826,23 @@ button.rail-head:hover .rail-title { color: var(--text); }
 .gw-select select { width: 100%; height: 32px; background: var(--inset); border: 0; border-radius: var(--r-md); box-shadow: inset 0 0 0 1px var(--line-strong); padding: 0 28px 0 var(--s3); color: var(--text); font: var(--type-ui); outline: none; }
 .gw-typed input { flex: 1; min-width: 0; height: 28px; padding: 0 var(--s2); border: 0; border-radius: var(--r-sm); outline: none; background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--text); font: var(--type-sm); }
 .gw-typed input::placeholder { color: var(--text-3); opacity: 1; }
-.gw-pick { width: 100%; padding: var(--s1); border: 0; border-radius: var(--r-sm); outline: none; background: var(--inset); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); font: var(--type-sm); }
-.gw-pick:focus { box-shadow: inset 0 0 0 2px var(--focus); }
+.gw-models { min-width: 0; margin: 0; padding: var(--s1); border: 0; border-radius: var(--r-sm); background: var(--inset); box-shadow: inset 0 0 0 1px var(--line); }
+.gw-models legend { float: left; width: 100%; padding: var(--s1); color: var(--text-3); font: var(--type-sm); }
+.gw-models legend + * { clear: left; }
+.gw-models legend.gw-unseen { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+.gw-all { max-height: 200px; overflow: auto; }
+.gw-model { display: flex; align-items: baseline; gap: var(--s2); padding: 3px var(--s1); border-radius: var(--r-sm); color: var(--text); font: var(--type-sm); }
+.gw-model:has(:checked) { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.gw-model:has(:focus-visible) { box-shadow: inset 0 0 0 2px var(--focus); }
+.gw-model input { flex: none; margin: 0; align-self: center; }
+.gw-id { min-width: 0; overflow-wrap: anywhere; }
+.gw-price { margin-left: auto; flex: none; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.new-nomodel { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); }
+.new-nomodel .hint-line { margin-top: 0; }
+.new-nomodel .btn { flex: none; }
+/* A card's buttons wrap, and its column never grows past the page. */
+.agent-cards { grid-template-columns: minmax(0, 1fr); }
+.gw-card .agent-foot { flex-wrap: wrap; }
 .gw-typed input:focus, .gw-select select:focus { box-shadow: inset 0 0 0 2px var(--focus); }
 .gw-ok { display: flex; align-items: center; gap: var(--s1); color: var(--green); font: var(--type-sm); }
 .gw-result { margin-top: 0; }

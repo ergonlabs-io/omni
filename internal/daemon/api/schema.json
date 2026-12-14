@@ -4487,6 +4487,19 @@
         "name": {
           "type": "string"
         },
+        "prices": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/ModelPrice"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "selected": {
           "type": "boolean"
         },
@@ -7559,6 +7572,21 @@
       "required": [
         "family",
         "items"
+      ],
+      "type": "object"
+    },
+    "ModelPrice": {
+      "properties": {
+        "input": {
+          "type": "number"
+        },
+        "output": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "input",
+        "output"
       ],
       "type": "object"
     },

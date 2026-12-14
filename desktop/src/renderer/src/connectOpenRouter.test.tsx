@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { gatewayFixtures } from '../../fixtures/settings'
-import { chooseOpenRouterModel, QuickConnect, saveOpenRouterKey, type GatewayApi } from './Gateways'
+import { chooseOpenRouterModel, Connected, priceWords, QuickConnect, saveOpenRouterKey, stateName, type GatewayApi } from './Gateways'
 
 const fake = ({ ok = true, models = ['a/b'] } = {}) => {
   const calls: string[] = []
@@ -53,13 +53,57 @@ describe('connecting OpenRouter from a key', () => {
     expect(html).not.toContain('deepseek')
   })
 
+  it('links to where a key is got, and says where it is kept', () => {
+    const html = page('none')
+    expect(html).toContain('href="https://openrouter.ai/keys"')
+    expect(html).toContain('~/.omni/credentials')
+  })
+
   it('offers the listed models once the key is saved, with none picked for the person', () => {
     const html = page('openrouter-choose')
     expect(html).toContain('Search 5 models')
-    expect(html).toContain('<option value="qwen/qwen4-35b-a3b">')
-    // The only selected row is the hidden empty one, so no model looks chosen.
-    expect(html.match(/<option[^>]*selected=""/g)).toEqual(['<option value="" disabled="" hidden="" selected=""'])
+    expect(html).not.toContain('checked=""')
     expect(html).toMatch(/type="submit" disabled="">Use this model/)
     expect(html).not.toContain('type="password"')
+  })
+
+  it('puts the cheap picks first, with their prices, and lists each model once', () => {
+    const html = page('openrouter-choose')
+    const [top, all] = html.split('All other models')
+    expect(top).toContain('value="deepseek/deepseek-v4.1-flash"')
+    expect(top).toContain('$0.05 in · $0.48 out')
+    expect(top).toContain('value="qwen/qwen4-35b-a3b"')
+    expect(top).not.toContain('value="openai/gpt-6.1"')
+    expect(all).toContain('value="openai/gpt-6.1"')
+    expect(all).not.toContain('value="qwen/qwen4-35b-a3b"')
+  })
+
+  it('recommends nothing OpenRouter does not list', () => {
+    const list = gatewayFixtures['openrouter-choose']!
+    const other = { ...list, gateways: list.gateways!.map((g) => ({ ...g, listed: ['openai/gpt-6.1'] })) }
+    const html = renderToStaticMarkup(<QuickConnect api={fake().api} list={other} onChanged={() => {}} />)
+    expect(html).not.toContain('Recommended')
+    expect(html).toContain('value="openai/gpt-6.1"')
+  })
+
+  it('says a price in words', () => {
+    expect(priceWords({ input: 3, output: 15 })).toBe('$3.00 in · $15.00 out')
+    expect(priceWords({ input: 0.024, output: 0.144 })).toBe('$0.024 in · $0.14 out')
+    expect(priceWords({ input: 0, output: 0 })).toBe('free')
+  })
+
+  it('ends on a step that names the model and starts a session', () => {
+    const html = renderToStaticMarkup(<Connected model="x/y" onStart={() => {}} />)
+    expect(html).toContain('You’re set')
+    expect(html).toContain('x/y')
+    expect(html).toContain('Start your first session')
+  })
+
+  it('does not call a gateway ready before a test call has passed', () => {
+    const g = gatewayFixtures.ready!.gateways![0]!
+    expect(stateName(g)).toBe('Not tested')
+    expect(stateName(g, { result: { ok: true, ran: true, models: [], listed: true } })).toBe('Ready')
+    expect(stateName(g, { result: { ok: false, ran: true, models: [], listed: false } })).toBe('Test failed')
+    expect(stateName({ ...g, selected: true })).toBe('')
   })
 })

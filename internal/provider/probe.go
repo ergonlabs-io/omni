@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/clientcert"
@@ -62,11 +64,18 @@ type ProbeResult struct {
 	Status  int      // the HTTP status behind Outcome, if any
 	Model   string   // the model the call was made with
 	Models  []string // what the gateway listed that can be a model's name
-	Listed  bool     // it answered a list of models, even an empty one
+	// Prices are what OpenRouter's list says each of those costs. Other lists have none.
+	Prices map[string]ModelPrice
+	Listed bool // it answered a list of models, even an empty one
 	// Detail is keyhelper's words for why it gave no key, or clientcert's for why it
 	// couldn't read a client certificate. It holds no key or file's contents. Nothing
 	// a server sent is ever here, as an error body can repeat what it was sent.
 	Detail string
+}
+
+// ModelPrice is a model's list price in US dollars per million tokens.
+type ModelPrice struct {
+	Input, Output float64
 }
 
 // Probe asks an API what models it has, then makes one small call: GET /v1/models,
@@ -143,6 +152,7 @@ func (c *client) probeList(ctx context.Context, got *ProbeResult) (stop bool) {
 			Data []struct {
 				ID         string          `json:"id"`
 				Parameters json.RawMessage `json:"supported_parameters"`
+				Pricing    json.RawMessage `json:"pricing"`
 			} `json:"data"`
 		}
 		if json.NewDecoder(io.LimitReader(resp.Body, maxProbeList)).Decode(&list) == nil && list.Data != nil {
@@ -151,6 +161,12 @@ func (c *client) probeList(ctx context.Context, got *ProbeResult) (stop bool) {
 			for _, m := range list.Data {
 				if !seen[m.ID] && config.ValidModelName(m.ID) && !holdsKey(m.ID, c.secret) && !(openRouter && cantUseTools(m.Parameters)) {
 					got.Models = append(got.Models, m.ID)
+					if price, ok := openRouterPrice(m.Pricing); ok && openRouter {
+						if got.Prices == nil {
+							got.Prices = map[string]ModelPrice{}
+						}
+						got.Prices[m.ID] = price
+					}
 				}
 				seen[m.ID] = true
 			}
@@ -176,6 +192,26 @@ func (c *client) probeList(ctx context.Context, got *ProbeResult) (stop bool) {
 		return false
 	}
 	return true
+}
+
+// openRouterPrice reads OpenRouter's price of one token, written as a string, as dollars
+// per million. A model whose price it doesn't fix, which it says as -1, has none here.
+func openRouterPrice(pricing json.RawMessage) (ModelPrice, bool) {
+	var said struct {
+		Prompt     string `json:"prompt"`
+		Completion string `json:"completion"`
+	}
+	if json.Unmarshal(pricing, &said) != nil {
+		return ModelPrice{}, false
+	}
+	million := func(each string) (float64, bool) {
+		n, err := strconv.ParseFloat(each, 64)
+		n *= 1e6
+		return n, err == nil && n >= 0 && n <= math.MaxInt32
+	}
+	in, inOK := million(said.Prompt)
+	out, outOK := million(said.Completion)
+	return ModelPrice{Input: in, Output: out}, inOK && outOK
 }
 
 // cantUseTools reports a model that says what it takes and doesn't list tools, which
@@ -354,9 +390,10 @@ func transportOf(p Provider) *client {
 // absence is no failure.
 type ListResult struct {
 	Outcome ProbeOutcome
-	Status  int      // the HTTP status behind Outcome, if any
-	Models  []string // what it listed that can be a model's name, in its order
-	Listed  bool     // it answered a list of models, even an empty one
+	Status  int                   // the HTTP status behind Outcome, if any
+	Models  []string              // what it listed that can be a model's name, in its order
+	Prices  map[string]ModelPrice // as ProbeResult's
+	Listed  bool                  // it answered a list of models, even an empty one
 	// Detail is as ProbeResult's: keyhelper's or clientcert's words, never a server's.
 	Detail string
 }
@@ -390,5 +427,5 @@ func List(ctx context.Context, p Provider) ListResult {
 	}
 	// Anything else, a 403 included, is an API with no list for this key, which some
 	// gateways keep from a key that can still call a model.
-	return ListResult{Outcome: ProbeOK, Status: found.Status, Models: found.Models, Listed: found.Listed}
+	return ListResult{Outcome: ProbeOK, Status: found.Status, Models: found.Models, Prices: found.Prices, Listed: found.Listed}
 }

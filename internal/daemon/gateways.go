@@ -86,6 +86,9 @@ func (s *Settings) Gateways() api.GatewayListResult {
 				g.ListedAt = st.ListedAt.UTC().Format(time.RFC3339)
 			}
 		}
+		if l, ok := s.catalog.get(name, backendOrigin(b)); ok {
+			g.Prices = modelPrices(l.prices)
+		}
 		got.Gateways = append(got.Gateways, g)
 	}
 	// What config left out is still in the file, and has to be there to be taken out.
@@ -108,6 +111,18 @@ func (s *Settings) Gateways() api.GatewayListResult {
 		got.Locked = fmt.Sprintf("native.backend is set at %s, which wins: change it there", eff.NativeBackend.Source)
 	case config.SetByPerson(s.Home, eff.NativeModel):
 		got.Locked = fmt.Sprintf("native.model is set at %s, which wins: change it there", eff.NativeModel.Source)
+	}
+	return got
+}
+
+// modelPrices is what a list said its models cost, as a client is told it.
+func modelPrices(said map[string]provider.ModelPrice) map[string]api.ModelPrice {
+	if len(said) == 0 {
+		return nil
+	}
+	got := make(map[string]api.ModelPrice, len(said))
+	for model, p := range said {
+		got[model] = api.ModelPrice{Input: p.Input, Output: p.Output}
 	}
 	return got
 }
@@ -686,7 +701,10 @@ func backendDestination(b config.Backend) *api.Destination {
 		d.Text = fmt.Sprintf("Prompts go to %s on this machine (%s). What it does with them is up to that server.", b.Name, d.Host)
 		return d
 	}
-	d.Text = fmt.Sprintf("Prompts, the files sessions read and what commands print go to %s (%s). Whoever runs it can read them and decides where they go next.", b.Name, d.Host)
+	d.Text = fmt.Sprintf("Prompts, the files sessions read and what commands print go to %s (%s). Whoever runs that service can see them, as with any online AI service, and decides where they go next.", b.Name, d.Host)
+	if b.Gateway && b.APIKeyEnv != "" {
+		d.Text += fmt.Sprintf(" Its key is kept on this computer, in ~/.omni/credentials, and only sent to %s.", d.Host)
+	}
 	return d
 }
 
