@@ -16,6 +16,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/provider"
 )
 
 const (
@@ -515,5 +516,45 @@ func TestOneBackendServesTwoAPIStyles(t *testing.T) {
 		if !slices.Contains(paths, want) {
 			t.Errorf("%s: the test call went to %v, not %s", model, paths, want)
 		}
+	}
+}
+
+// What a gateway's list said about pictures is kept with its models: a session on one
+// goes by it, a daemon started again still knows, and omni.conf has the last word.
+func TestAGatewaysListDecidesWhoIsShownPictures(t *testing.T) {
+	s := settingsIn(t, "\n[models.\"v/overridden\"]\nimages = false\n")
+	srv, _ := mockGateway(t, "")
+	saveKeyed(t, s, "acme", srv.URL)
+	listed := []string{"v/sees", "v/reads", "v/overridden", "claude-unsaid", "claude-reads"}
+	s.noteListed("acme", srv.URL, listed, nil, map[string]bool{"v/sees": true, "v/reads": false, "v/overridden": true, "claude-reads": false})
+	if _, err := s.SelectGateway(api.GatewaySelectParams{Name: "acme", Model: "v/sees"}); err != nil {
+		t.Fatal(err)
+	}
+
+	restarted := NewSettings(s.Home, s.Readiness)
+	for model, want := range map[string]bool{
+		"v/sees": true, "v/reads": false, "v/overridden": false,
+		"claude-unsaid": true, "claude-reads": false, "v/unlisted": false,
+	} {
+		if got := restarted.Readiness.Models.TakesImages("", model); got != want {
+			t.Errorf("%s: takes images = %v", model, got)
+		}
+		// What a session on it is built with is the same answer.
+		set := restarted.Readiness.Models.Settings(model).Images
+		if got := set != nil && *set || set == nil && provider.TakesImages(model); got != want {
+			t.Errorf("%s: a session's settings say %v", model, got)
+		}
+	}
+	if got := restarted.Gateways().Gateways[0].ImageModels; !slices.Equal(got, []string{"v/sees", "claude-unsaid"}) {
+		t.Errorf("the gateway's card: %q", got)
+	}
+	var menu []string
+	for _, m := range restarted.Models().Models {
+		if m.Images {
+			menu = append(menu, m.Model)
+		}
+	}
+	if !slices.Equal(menu, []string{"v/sees", "claude-unsaid"}) {
+		t.Errorf("the model menu: %q", menu)
 	}
 }

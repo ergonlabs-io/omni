@@ -54,7 +54,7 @@ func artifactRefused(err error) error {
 // before anything a client says about a model.
 func (c *call) artifactTarget(session event.SessionID, model string) (artifacts.Target, error) {
 	if session == "" {
-		return artifacts.Target{Model: model, Images: c.takesImages(model)}, nil
+		return artifacts.Target{Model: model, Images: c.takesImages("", model)}, nil
 	}
 	meta, err := c.s.cfg.Sessions.Get(c.ctx, session)
 	if err != nil {
@@ -71,15 +71,18 @@ func (c *call) artifactTarget(session event.SessionID, model string) (artifacts.
 	target := artifacts.Target{Kind: meta.Kind, Model: model}
 	// A session that hasn't started has no prefix yet, and will be frozen at this
 	// build's version.
-	target.Images = project.ShowsImages(entries) || (!project.Frozen(entries) && c.takesImages(model))
+	target.Images = project.ShowsImages(entries) || (!project.Frozen(entries) && c.takesImages(meta.ProjectID, model))
 	return target, nil
 }
 
 // takesImages says whether a session that isn't frozen yet could show a model
 // images. No model means whatever the daemon's default is by then.
-func (c *call) takesImages(model string) bool {
+func (c *call) takesImages(project event.ProjectID, model string) bool {
 	if model == "" && c.s.cfg.Status != nil {
 		model = c.s.cfg.Status().Model.Default
+	}
+	if c.s.cfg.TakesImages != nil {
+		return c.s.cfg.TakesImages(project, model)
 	}
 	return provider.TakesImages(model)
 }

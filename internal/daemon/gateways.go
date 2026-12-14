@@ -90,6 +90,7 @@ func (s *Settings) Gateways() api.GatewayListResult {
 		if l, ok := s.catalog.get(name, backendOrigin(b)); ok {
 			g.Prices = modelPrices(l.prices)
 		}
+		g.ImageModels = imageModels(eff, name, slices.Concat(g.Models, g.Listed))
 		got.Gateways = append(got.Gateways, g)
 	}
 	// What config left out is still in the file, and has to be there to be taken out.
@@ -114,6 +115,26 @@ func (s *Settings) Gateways() api.GatewayListResult {
 		got.Locked = fmt.Sprintf("native.model is set at %s, which wins: change it there", eff.NativeModel.Source)
 	}
 	return got
+}
+
+// imageModels are those of a backend's models that are shown pictures, as a session
+// on each would be, in the order given.
+func imageModels(eff *config.Effective, backend string, models []string) []string {
+	var got []string
+	for _, m := range models {
+		if takesImages(eff, backend, m) {
+			got = append(got, m)
+		}
+	}
+	return got
+}
+
+// takesImages says whether a session on a backend's model would be shown pictures.
+func takesImages(eff *config.Effective, backend, model string) bool {
+	if said := eff.TakesImages(backend, model); said != nil {
+		return *said
+	}
+	return provider.TakesImages(model)
 }
 
 // modelPrices is what a list said its models cost, as a client is told it.
@@ -349,6 +370,7 @@ func (s *Settings) checkGateway(p api.GatewaySaveParams, eff *config.Effective, 
 	sameServer := had && config.SameOrigin(old.BaseURL, clean)
 	if sameServer && old.APIStyle == p.APIStyle {
 		g.Listed, g.ListedAt, g.Prices = old.Listed, old.ListedAt, old.Prices
+		g.ImageModels, g.TextModels = old.ImageModels, old.TextModels
 	}
 	credential := p.Credential
 	if credential == "" {
@@ -449,7 +471,7 @@ func (s *Settings) TestGateway(ctx context.Context, p api.GatewayTestParams) (ap
 		got.ReasonCode, got.Problem = string(found.Outcome), probeWords(b, prov.Family(), found)
 	}
 	if found.Listed && b.Gateway {
-		s.noteListed(b.Name, b.BaseURL, got.Models, found.Prices)
+		s.noteListed(b.Name, b.BaseURL, got.Models, found.Prices, found.Images)
 	}
 	return got, nil
 }
@@ -457,7 +479,7 @@ func (s *Settings) TestGateway(ctx context.Context, p api.GatewayTestParams) (ap
 // noteListed keeps what a gateway listed, and what it said its models cost, unless the
 // gateway has changed meanwhile. Calls are priced by the new list from here on.
 // The call may have taken a while, and nothing is locked during it.
-func (s *Settings) noteListed(name, base string, models []string, prices map[string]provider.ModelPrice) {
+func (s *Settings) noteListed(name, base string, models []string, prices map[string]provider.ModelPrice, images map[string]bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	stored, err := config.LoadGateways(s.Home)
@@ -476,6 +498,16 @@ func (s *Settings) noteListed(name, base string, models []string, prices map[str
 				g.Prices = map[string]config.ListedPrice{}
 			}
 			g.Prices[m] = config.ListedPrice{Input: p.Input, Output: p.Output, CacheRead: p.CacheRead, CacheWrite: p.CacheWrite, Alias: p.Alias}
+		}
+	}
+	g.ImageModels, g.TextModels = nil, nil
+	for _, m := range g.Listed {
+		switch takes, said := images[m]; {
+		case !said:
+		case takes:
+			g.ImageModels = append(g.ImageModels, m)
+		default:
+			g.TextModels = append(g.TextModels, m)
 		}
 	}
 	stored[name] = g

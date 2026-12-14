@@ -53,6 +53,8 @@ type Gateway struct {
 	// Prices are list prices for some of the listed models, by name, where the list
 	// gave them when this daemon last asked. OpenRouter's does.
 	Prices map[string]ModelPrice `json:"prices,omitempty"`
+	// ImageModels are those of the typed and listed models that can be shown pictures.
+	ImageModels []string `json:"imageModels,omitempty"`
 	// Editable is false for a backend declared in omni.conf, which is changed there.
 	Editable bool `json:"editable"`
 	Selected bool `json:"selected"` // native sessions call this

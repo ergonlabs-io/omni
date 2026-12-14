@@ -199,6 +199,7 @@ func (s *Settings) ModelsIn(id event.ProjectID) api.ModelListResult {
 			Model: model, Backend: backend, Provider: name, Listed: listed,
 			Default: model == got.Default && backend == got.Backend,
 			State:   state.State, Detail: state.Detail,
+			Images: takesImages(eff, backend, model),
 		}
 		if b, ok := eff.Backends.V[backend]; ok {
 			m.Destination = backendDestination(b)

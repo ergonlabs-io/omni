@@ -44,6 +44,7 @@ type listing struct {
 	origin string
 	models []string
 	prices map[string]provider.ModelPrice // of those models, if the list said
+	images map[string]bool                // which take pictures, if the list said
 	at     time.Time                      // when it last listed, if it has
 	when   time.Time                      // when it was last asked
 	// failed says the last refresh didn't list, and code and problem say why. A list
@@ -72,7 +73,7 @@ func (c *catalog) note(name string, l listing) listing {
 	}
 	l.when = time.Now()
 	if old, ok := c.seen[name]; ok && l.failed && old.origin == l.origin {
-		l.models, l.prices, l.at = old.models, old.prices, old.at
+		l.models, l.prices, l.images, l.at = old.models, old.prices, old.images, old.at
 	}
 	c.seen[name] = l
 	return l
@@ -303,9 +304,9 @@ func (s *Settings) list(ctx context.Context, name, origin string, prov provider.
 		}
 	}
 	models = models[:min(len(models), maxListedModels)]
-	l := s.catalog.note(name, listing{origin: origin, models: models, prices: r.Prices, at: time.Now()})
+	l := s.catalog.note(name, listing{origin: origin, models: models, prices: r.Prices, images: r.Images, at: time.Now()})
 	if b.Gateway {
-		s.noteListed(name, b.BaseURL, models, r.Prices)
+		s.noteListed(name, b.BaseURL, models, r.Prices, r.Images)
 	}
 	return l
 }

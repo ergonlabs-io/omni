@@ -66,6 +66,9 @@ type ProbeResult struct {
 	Models  []string // what the gateway listed that can be a model's name
 	// Prices are what OpenRouter's list says each of those costs. Other lists have none.
 	Prices map[string]ModelPrice
+	// Images says which of them OpenRouter's list says can be shown pictures and which
+	// can't. A model it says nothing about isn't in it.
+	Images map[string]bool
 	Listed bool // it answered a list of models, even an empty one
 	// Detail is keyhelper's words for why it gave no key, or clientcert's for why it
 	// couldn't read a client certificate. It holds no key or file's contents. Nothing
@@ -154,10 +157,11 @@ func (c *client) probeList(ctx context.Context, got *ProbeResult) (stop bool) {
 	case s == http.StatusOK:
 		var list struct {
 			Data []struct {
-				ID         string          `json:"id"`
-				Parameters json.RawMessage `json:"supported_parameters"`
-				Pricing    json.RawMessage `json:"pricing"`
-				Canonical  string          `json:"canonical_slug"`
+				ID           string          `json:"id"`
+				Parameters   json.RawMessage `json:"supported_parameters"`
+				Pricing      json.RawMessage `json:"pricing"`
+				Canonical    string          `json:"canonical_slug"`
+				Architecture json.RawMessage `json:"architecture"`
 			} `json:"data"`
 		}
 		if json.NewDecoder(io.LimitReader(resp.Body, maxProbeList)).Decode(&list) == nil && list.Data != nil {
@@ -174,6 +178,12 @@ func (c *client) probeList(ctx context.Context, got *ProbeResult) (stop bool) {
 							got.Prices = map[string]ModelPrice{}
 						}
 						got.Prices[m.ID] = price
+					}
+					if takes, ok := openRouterImages(m.Architecture); ok && openRouter {
+						if got.Images == nil {
+							got.Images = map[string]bool{}
+						}
+						got.Images[m.ID] = takes
 					}
 				}
 				seen[m.ID] = true
@@ -200,6 +210,18 @@ func (c *client) probeList(ctx context.Context, got *ProbeResult) (stop bool) {
 		return false
 	}
 	return true
+}
+
+// openRouterImages reads whether OpenRouter's list says a model takes pictures as
+// input. It says nothing about one that doesn't list its inputs.
+func openRouterImages(architecture json.RawMessage) (takes, said bool) {
+	var a struct {
+		Inputs []string `json:"input_modalities"`
+	}
+	if json.Unmarshal(architecture, &a) != nil || len(a.Inputs) == 0 {
+		return false, false
+	}
+	return slices.Contains(a.Inputs, "image"), true
 }
 
 // openRouterPrice reads OpenRouter's price of one token, written as a string, as dollars
@@ -410,6 +432,7 @@ type ListResult struct {
 	Status  int                   // the HTTP status behind Outcome, if any
 	Models  []string              // what it listed that can be a model's name, in its order
 	Prices  map[string]ModelPrice // as ProbeResult's
+	Images  map[string]bool       // as ProbeResult's
 	Listed  bool                  // it answered a list of models, even an empty one
 	// Detail is as ProbeResult's: keyhelper's or clientcert's words, never a server's.
 	Detail string
@@ -444,5 +467,5 @@ func List(ctx context.Context, p Provider) ListResult {
 	}
 	// Anything else, a 403 included, is an API with no list for this key, which some
 	// gateways keep from a key that can still call a model.
-	return ListResult{Outcome: ProbeOK, Status: found.Status, Models: found.Models, Prices: found.Prices, Listed: found.Listed}
+	return ListResult{Outcome: ProbeOK, Status: found.Status, Models: found.Models, Prices: found.Prices, Images: found.Images, Listed: found.Listed}
 }

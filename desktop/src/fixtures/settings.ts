@@ -97,8 +97,8 @@ export const modelFixtures: Record<string, ModelListResult> = {
     locked: false,
     destination: { kind: 'gateway', name: 'acme', host: 'gateway.acme.example', text: 'Prompts, the files sessions read and what commands print go to acme (gateway.acme.example). Whoever runs that service can see them, as with any online AI service, and decides where they go next. Its key is kept on this computer, in ~/.omni/credentials, and only sent to gateway.acme.example.' },
     models: [
-      { model: 'claude-sonnet-5', backend: 'acme', provider: 'acme', default: true, listed: true, state: 'ready' },
-      { model: 'claude-opus-5', backend: 'acme', provider: 'acme', default: false, listed: true, state: 'ready' },
+      { model: 'claude-sonnet-5', backend: 'acme', provider: 'acme', default: true, listed: true, state: 'ready', images: true },
+      { model: 'claude-opus-5', backend: 'acme', provider: 'acme', default: false, listed: true, state: 'ready', images: true },
     ],
     providers: [
       ...families,
@@ -200,7 +200,7 @@ const openRouterPrices = {
   'openai/gpt-6.1': { input: 1.25, output: 10 },
   'qwen/qwen4-35b-a3b': { input: 0.024, output: 0.144 },
 }
-const openRouter = () => usable({ name: 'openrouter', url: 'https://openrouter.ai/api', host: 'openrouter.ai', listed: openRouterListed, prices: openRouterPrices, destination: remoteTo('openrouter', 'openrouter.ai') })
+const openRouter = () => usable({ name: 'openrouter', url: 'https://openrouter.ai/api', host: 'openrouter.ai', listed: openRouterListed, prices: openRouterPrices, imageModels: ['anthropic/claude-sonnet-5', 'google/gemini-3.5-pro', 'openai/gpt-6.1'], destination: remoteTo('openrouter', 'openrouter.ai') })
 
 // Everything gateway.list can say, one state a page can be in.
 export const gatewayFixtures: Record<string, GatewayListResult> = {

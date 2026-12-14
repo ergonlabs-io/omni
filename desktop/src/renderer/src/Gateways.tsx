@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { withSight } from './models'
 import type { Gateway, GatewayListResult, GatewayRefreshResult, GatewaySaveParams, GatewayTestResult, ModelPrice } from '@ergonlabs/omni-client'
 import { Icon } from './Icon'
 import { message, typeset } from './McpSignIn'
@@ -341,7 +342,7 @@ function ConnectOpenRouter({ api, existing, locked, onChanged, onDone }: { api: 
             <fieldset className="gw-models">
               <legend>Recommended: cheap, and able to work with your files</legend>
               {picks.map((m) => (
-                <ModelRow key={m} model={m} price={existing?.prices?.[m]} chosen={chosen === m} onChoose={setModel} />
+                <ModelRow key={m} model={m} price={existing?.prices?.[m]} sees={existing?.imageModels?.includes(m)} chosen={chosen === m} onChoose={setModel} />
               ))}
             </fieldset>
           )}
@@ -349,10 +350,11 @@ function ConnectOpenRouter({ api, existing, locked, onChanged, onDone }: { api: 
           <fieldset key={search.trim()} className="gw-models gw-all">
             <legend className={picks.length > 0 ? undefined : 'gw-unseen'}>All other models</legend>
             {rest.map((m) => (
-              <ModelRow key={m} model={m} price={existing?.prices?.[m]} chosen={chosen === m} onChoose={setModel} />
+              <ModelRow key={m} model={m} price={existing?.prices?.[m]} sees={existing?.imageModels?.includes(m)} chosen={chosen === m} onChoose={setModel} />
             ))}
             {found.length === 0 && <p className="agent-note">No models match “{search.trim()}”.</p>}
           </fieldset>
+          {!!existing?.imageModels?.length && <p className="gw-hint">A model that sees pictures can look at your photos and screenshots. The others only learn a picture’s size, date and camera.</p>}
           {Object.keys(existing?.prices ?? {}).length > 0 && <p className="gw-hint">Prices are OpenRouter’s, in US dollars per million tokens (pieces of words): in is what omni reads, out is what it writes.</p>}
           <div className="gw-line">
             <button className="btn primary" type="submit" disabled={!!busy || !chosen || !!locked}>
@@ -377,11 +379,12 @@ function ConnectOpenRouter({ api, existing, locked, onChanged, onDone }: { api: 
   )
 }
 
-function ModelRow({ model, price, chosen, onChoose }: { model: string; price?: ModelPrice; chosen: boolean; onChoose: (model: string) => void }) {
+function ModelRow({ model, price, sees, chosen, onChoose }: { model: string; price?: ModelPrice; sees?: boolean | undefined; chosen: boolean; onChoose: (model: string) => void }) {
   return (
     <label className="gw-model">
       <input type="radio" name="openrouter-model" value={model} checked={chosen} onChange={() => onChoose(model)} />
       <span className="gw-id">{model}</span>
+      {sees && <span className="gw-sees">sees pictures</span>}
       {price && <span className="gw-price">{priceWords(price)}</span>}
     </label>
   )
@@ -506,7 +509,7 @@ function GatewayCard({ api, gateway: g, locked, tested, testing, onTest, onRefre
             <select id={`gw-model-${g.name}`} value={chosen} onChange={(e) => setModel(e.target.value)}>
               {models.map((m) => (
                 <option key={m} value={m}>
-                  {m}
+                  {withSight(m, g.imageModels?.includes(m))}
                 </option>
               ))}
             </select>

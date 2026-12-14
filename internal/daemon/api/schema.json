@@ -4435,6 +4435,19 @@
         "host": {
           "type": "string"
         },
+        "imageModels": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "keySaved": {
           "type": "boolean"
         },
@@ -7431,6 +7444,16 @@
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "images": {
+          "anyOf": [
+            {
+              "type": "boolean"
             },
             {
               "type": "null"

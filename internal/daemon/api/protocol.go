@@ -560,6 +560,8 @@ type ModelInfo struct {
 	Listed bool   `json:"listed"`
 	State  string `json:"state"`
 	Detail string `json:"detail,omitempty"`
+	// Images says a session on it would be shown pictures.
+	Images bool `json:"images,omitempty"`
 	// Destination says where prompts would go on a backend or gateway, for a client to
 	// show before anyone chooses it.
 	Destination *Destination `json:"destination,omitempty"`

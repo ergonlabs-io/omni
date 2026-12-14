@@ -96,3 +96,29 @@ func TestOpenRouterCachePricesAndDatedNamesAreKept(t *testing.T) {
 		t.Errorf("a/plain: %+v", plain)
 	}
 }
+
+// OpenRouter's list says what each model takes as input, which decides who is shown
+// pictures. A model it says nothing about is left to its name.
+func TestOpenRouterSaysWhichModelsTakePictures(t *testing.T) {
+	t.Parallel()
+	const list = `{"data":[
+		{"id":"a/sees","architecture":{"input_modalities":["text","image"]}},
+		{"id":"a/reads","architecture":{"input_modalities":["text"]}},
+		{"id":"a/empty","architecture":{"input_modalities":[]}},
+		{"id":"a/unsaid"}]}`
+	for base, want := range map[string]map[string]bool{
+		"https://openrouter.ai/api": {"a/sees": true, "a/reads": false},
+		"https://gw.example.com":    nil,
+	} {
+		client := &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(list))}, nil
+		})}
+		p, err := NewAnthropic(Options{BaseURL: base, APIKey: probeKey, HTTPClient: client})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := List(context.Background(), p).Images; !maps.Equal(got, want) {
+			t.Errorf("%s: %v", base, got)
+		}
+	}
+}

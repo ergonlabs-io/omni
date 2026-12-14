@@ -1289,6 +1289,7 @@ headers?: (string[] | null)
 helper?: (string | null)
 helperArgs?: (string[] | null)
 host: string
+imageModels?: (string[] | null)
 keySaved: boolean
 listed: (string[] | null)
 listedAt?: (string | null)
@@ -1813,6 +1814,7 @@ backend?: (string | null)
 default: boolean
 destination?: (Destination | null)
 detail?: (string | null)
+images?: (boolean | null)
 listed: boolean
 model: string
 provider: string

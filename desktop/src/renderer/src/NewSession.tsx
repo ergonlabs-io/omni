@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { type ModelListResult, newMsgId, type Project, RpcError, type StatusResult } from '@ergonlabs/omni-client'
 import { Icon } from './Icon'
-import { agentState, groups, runsHere } from './models'
+import { agentState, groups, runsHere, withSight } from './models'
 import { useDialog } from './useDialog'
 
 // agent is "claude" or "codex" for that agent, which picks its own model, so a request
@@ -188,7 +188,7 @@ export function NewSession({ api, onClose, start, preview, onConnect }: Props) {
                   <optgroup key={g.name} label={g.label}>
                     {g.models.map((m) => (
                       <option key={m.model} value={m.model}>
-                        {m.model}
+                        {withSight(m.model, m.images)}
                       </option>
                     ))}
                   </optgroup>

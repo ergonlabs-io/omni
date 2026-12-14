@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { newMsgId, type ModelListResult, type Session, type SessionModelsResult } from '@ergonlabs/omni-client'
 import { Menu, type MenuEntry } from './Menu'
-import { groups } from './models'
+import { groups, withSight } from './models'
 
 // ModelApi is a session's model menu: what it can switch to, and the switch. Both are
 // the daemon's (session.models and session.setModel), so nothing here guesses which
@@ -23,7 +23,7 @@ export function menuEntries(menu: SessionModelsResult, pick: (model: string) => 
   for (const g of groups(list)) {
     out.push({ type: 'heading', label: g.label })
     for (const m of g.models) {
-      out.push({ type: 'item', label: m.model, checked: m.model === menu.current, onSelect: () => m.model !== menu.current && pick(m.model) })
+      out.push({ type: 'item', label: withSight(m.model, m.images), checked: m.model === menu.current, onSelect: () => m.model !== menu.current && pick(m.model) })
     }
   }
   if (out.length === 0) out.push({ type: 'heading', label: 'omni has no other model for this session.' })

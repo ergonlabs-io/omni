@@ -473,6 +473,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		NetworkAllowed:   models.NetworkAllowed,
 		OrgPolicy:        models.OrgStatus,
 		Status:           readiness.Status,
+		TakesImages:      models.TakesImages,
 		Settings:         settings,
 		Peers:            vouching(peers),
 		Remote:           remoteMail(peers),

@@ -70,6 +70,10 @@ export function agentState(a: ModelAgent): string {
   }
 }
 
+// withSight is a model's name where only words can be drawn, saying if it can be
+// shown pictures.
+export const withSight = (model: string, sees: boolean | null | undefined) => (sees ? `${model} · sees pictures` : model)
+
 // runsHere is a model a new session can name: one on what new sessions run on now,
 // because session.create takes a model and not a backend.
 export const runsHere = (list: ModelListResult | undefined) => (m: ModelInfo) => (m.backend ?? '') === (list?.backend ?? '')

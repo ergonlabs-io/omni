@@ -63,6 +63,10 @@ type Gateway struct {
 	// Prices are what that list said its models cost, so a call is priced after a
 	// restart too. Only OpenRouter's list says.
 	Prices map[string]ListedPrice `toml:"listed_prices,omitempty"`
+	// The listed models that the list said can be shown pictures, and those it said
+	// can't. One in neither it said nothing about.
+	ImageModels []string `toml:"listed_image_models,omitempty"`
+	TextModels  []string `toml:"listed_text_models,omitempty"`
 	// CA and ClientCert say the gateway has its own CA bundle, and a client certificate
 	// and key. The files are at GatewayCertPath, named after the gateway, so this file
 	// can't point one at anything else.
@@ -264,9 +268,22 @@ func loadGatewayLayer(e *Effective, home string) {
 	for name, g := range gateways {
 		if b, ok := e.Backends.V[name]; ok {
 			b.Gateway, b.Offered = true, append(g.Models[:len(g.Models):len(g.Models)], g.Listed...)
+			b.Sees = g.sees()
 			e.Backends.V[name] = b
 		}
 	}
+}
+
+// sees is what the gateway's last list said about pictures, by model.
+func (g Gateway) sees() map[string]bool {
+	said := make(map[string]bool, len(g.ImageModels)+len(g.TextModels))
+	for _, m := range g.TextModels {
+		said[m] = false
+	}
+	for _, m := range g.ImageModels {
+		said[m] = true
+	}
+	return said
 }
 
 // holdsCredential says scanCredentials would refuse this gateway, which would stop

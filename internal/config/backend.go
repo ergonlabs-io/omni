@@ -78,6 +78,9 @@ type Backend struct {
 	// and what the gateway listed.
 	Gateway bool
 	Offered []string
+	// Sees says, for a gateway, which models its list says can be shown pictures and
+	// which can't. A model it says nothing about isn't in it.
+	Sees map[string]bool
 	// Models are the [backends.<name>.models.<glob>] tables: a model's own API style
 	// where it isn't the backend's. Read them through StyleFor.
 	Models map[string]ModelStyle

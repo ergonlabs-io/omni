@@ -608,9 +608,18 @@ func (m Models) SettingsIn(id event.ProjectID, model string) SessionSettings {
 		},
 		ReasoningEffort: set.ReasoningEffort,
 		Thinking:        set.Thinking,
-		Images:          set.Images,
+		Images:          eff.TakesImages(eff.NativeBackend.V, model),
 		SubagentModel:   eff.NativeSubagentModel.V,
 	}
+}
+
+// TakesImages says whether a session in project on model is shown pictures.
+func (m Models) TakesImages(id event.ProjectID, model string) bool {
+	eff, err := m.loadIn(id)
+	if err != nil {
+		return provider.TakesImages(model)
+	}
+	return takesImages(eff, eff.NativeBackend.V, model)
 }
 
 // SandboxEnv is [sandbox.env]. A config that can't be read says nothing, which leaves

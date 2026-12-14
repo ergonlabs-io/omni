@@ -78,6 +78,12 @@ describe('connecting OpenRouter from a key', () => {
     expect(all).not.toContain('value="qwen/qwen4-35b-a3b"')
   })
 
+  it('says which models see pictures, and no others', () => {
+    const rows = page('openrouter-choose').split('<label class="gw-model">').slice(1)
+    const seeing = rows.filter((r) => r.split('</label>')[0]!.includes('sees pictures')).map((r) => r.match(/value="([^"]+)"/)![1])
+    expect(seeing).toEqual(['anthropic/claude-sonnet-5', 'google/gemini-3.5-pro', 'openai/gpt-6.1'])
+  })
+
   it('recommends nothing OpenRouter does not list', () => {
     const list = gatewayFixtures['openrouter-choose']!
     const other = { ...list, gateways: list.gateways!.map((g) => ({ ...g, listed: ['openai/gpt-6.1'] })) }

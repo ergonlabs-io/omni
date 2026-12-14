@@ -838,6 +838,7 @@ button.rail-head:hover .rail-title { color: var(--text); }
 .gw-model:has(:focus-visible) { box-shadow: inset 0 0 0 2px var(--focus); }
 .gw-model input { flex: none; margin: 0; align-self: center; }
 .gw-id { min-width: 0; overflow-wrap: anywhere; }
+.gw-sees { flex: none; padding: 0 var(--s1); border-radius: var(--r-sm); box-shadow: inset 0 0 0 1px var(--line); color: var(--text-3); }
 .gw-price { margin-left: auto; flex: none; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .new-nomodel { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); }
 .new-nomodel .hint-line { margin-top: 0; }

@@ -263,6 +263,9 @@ type Config struct {
 	// Status says whether a native session would run now. It's asked on every
 	// daemon.status, and clients poll that while a person sets things up.
 	Status func() StatusResult
+	// TakesImages says whether a session in a project on a model would be shown
+	// pictures, as config and a gateway's list have it. Nil goes by the model's name.
+	TakesImages func(event.ProjectID, string) bool
 	// Settings answers for this machine's setup. Without it those methods fail.
 	Settings Settings
 	// Peers sends what has to go to paired devices through the relays. Nil is a

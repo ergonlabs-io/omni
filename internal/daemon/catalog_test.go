@@ -454,7 +454,7 @@ func TestAListsPricesAreKeptAndUsed(t *testing.T) {
 	saveKeyed(t, s, "acme", url)
 	t.Cleanup(func() { ledger.UseListedPrices(nil) })
 
-	s.noteListed("acme", url, []string{model}, map[string]provider.ModelPrice{model: {Input: 1, Output: 2}})
+	s.noteListed("acme", url, []string{model}, map[string]provider.ModelPrice{model: {Input: 1, Output: 2}}, nil)
 	if !ledger.DefaultPrices().Priced(model, time.Now()) {
 		t.Fatal("the new list's price isn't in use")
 	}

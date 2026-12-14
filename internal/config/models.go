@@ -174,6 +174,19 @@ func (e *Effective) ModelSettings(model string) ModelSettings {
 	return out
 }
 
+// TakesImages says whether model can be shown pictures on the backend named, "" for
+// a provider's own API: [models] in a person's config says, and otherwise the
+// gateway's own list does. Nil means neither says, which leaves it to the model's name.
+func (e *Effective) TakesImages(backend, model string) *bool {
+	if set := e.ModelSettings(model); set.Images != nil {
+		return set.Images
+	}
+	if takes, ok := e.Backends.V[backend].Sees[model]; ok {
+		return &takes
+	}
+	return nil
+}
+
 // applyModels overlays [models] tables onto e, a key at a time. A bad value leaves
 // whatever was there.
 func applyModels(e *Effective, tables map[string]rawModel, loc locator, issues *[]Issue) {
