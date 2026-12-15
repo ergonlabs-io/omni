@@ -229,6 +229,24 @@ const sitesAsk = approval('a12', 'curl -sS https://api.weather.example/today', {
   justification: null,
 })
 
+const trashAsk = (id: string, names: string[], summary: string) => {
+  const command = JSON.stringify({ paths: names.map((n) => `/Users/sam/Documents/${n}`) })
+  return approval(id, command, {
+    subject: { type: 'tool', tool: 'trash', command },
+    question: 'Allow omni to move these files to the Trash?',
+    summary,
+    described: true,
+    title: 'Allow omni to move these files to the Trash?',
+    justification: null,
+  })
+}
+const trashOne = trashAsk('a13', ['groceries.txt'], 'Move “groceries.txt” to the Trash')
+const trashMany = trashAsk(
+  'a14',
+  ['groceries.txt', 'Tom\'s photo (1).jpg', 'old taxes.pdf', 'notes.txt', 'draft.docx', 'IMG_2041.jpg', 'IMG_2042.jpg'],
+  'Move 7 files to the Trash: “groceries.txt”, “Tom\'s photo (1).jpg”, “old taxes.pdf” and 4 more',
+)
+
 const askRequest = (id: string, responseSchema: unknown): Item & ApprovalRequest => ({
   id,
   kind: 'approval_request',
@@ -715,6 +733,24 @@ export const scenarios: Scenario[] = [
     session: session({ id: 'approval-sites', name: 'weather', state: 'requires_action' }),
     entries: log([you('u1', 'What is the weather today?'), note('n1', 'turn_started'), sitesAsk]),
     pending: [sitesAsk],
+  },
+  {
+    id: 'approval-trash',
+    title: 'Move a file to the Trash',
+    note: 'omni names the file in plain words, and the exact input follows.',
+    project: 'photos',
+    session: session({ id: 'approval-trash', name: 'tidy-documents', state: 'requires_action' }),
+    entries: log([you('u1', 'Please delete groceries.txt.'), note('n1', 'turn_started'), trashOne]),
+    pending: [trashOne],
+  },
+  {
+    id: 'approval-trash-many',
+    title: 'Move many files to the Trash',
+    note: 'A long list is counted, names the first few, and keeps the rest under Details.',
+    project: 'photos',
+    session: session({ id: 'approval-trash-many', name: 'tidy-documents', state: 'requires_action' }),
+    entries: log([you('u1', 'Clear out the old files.'), note('n1', 'turn_started'), trashMany]),
+    pending: [trashMany],
   },
   {
     id: 'approval-too-long',

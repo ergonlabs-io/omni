@@ -1237,6 +1237,7 @@ mark.word-del { background: rgba(248, 113, 113, .32); text-decoration: line-thro
 .why-asked { color: var(--text-2); font: var(--type-sm); }
 .why-asked-q { color: var(--text); font-weight: 500; }
 .arg { font: var(--type-sm); color: var(--text-2); margin-top: var(--s1); overflow-wrap: anywhere; }
+.trash-list { margin: 0; padding-left: var(--s4); font: var(--type-sm); color: var(--text); overflow-wrap: anywhere; user-select: text; }
 .cmd-fold summary { cursor: pointer; font: var(--type-xs); color: var(--text-2); margin-bottom: var(--s1); }
 .tell-why { display: grid; gap: var(--s2); }
 .tell-why label { display: grid; gap: var(--s1); }

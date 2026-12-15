@@ -56,6 +56,7 @@ export function ApprovalCard({ request, decision, tainted, refusal, onDecide, re
   const known = subject.type === 'tool' || subject.type === 'message'
   const reach = subject.escalation === 'network' ? networkReach(request.title) : undefined
   const gate = allowGate(whole)
+  const trashed = subject.tool === 'trash' && !subject.source && request.described ? trashPaths(subject.command) : []
   const hosts = subject.hosts ?? []
   // A long command folds away only where nothing from outside could be in it and it
   // leaves the sandbox for nothing: elsewhere every line is shown, as the dialog does.
@@ -83,6 +84,19 @@ export function ApprovalCard({ request, decision, tainted, refusal, onDecide, re
             </div>
           )}
         </div>
+        {trashed.length > MAX_TRASH_NAMED && (
+          // omni's line names the first few; this names the rest, one a line.
+          <details className="cmd-fold">
+            <summary>Details: all {trashed.length} files</summary>
+            <ul className="trash-list">
+              {trashed.map((p, i) => (
+                <li key={i}>
+                  <Marked text={p} />
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         {tainted && (
           <div className="why-asked">
             <span className="why-asked-q">Why am I asked?</span> {WHY_ASKED}
@@ -123,7 +137,7 @@ export function ApprovalCard({ request, decision, tainted, refusal, onDecide, re
         )}
         {subject.consequence && <ConsequenceFacts consequence={subject.consequence} whole={whole} />}
         {subject.command ? (
-          <Command command={subject.command} name={request.reasonCode === 'mcp_sampling' ? 'Whole prompt' : subject.tool === 'mcp' ? 'Exactly what it sends' : 'Exactly what it runs'} folds={folds} />
+          <Command command={subject.command} name={request.reasonCode === 'mcp_sampling' ? 'Whole prompt' : subject.tool === 'trash' && !subject.source ? 'Exactly what it moves' : subject.tool === 'mcp' ? 'Exactly what it sends' : 'Exactly what it runs'} folds={folds} />
         ) : (
           !known && (
             <div>
@@ -333,6 +347,21 @@ export function WholeAddressView({ found }: { found: WholeState }) {
           </div>
         )
       })
+  }
+}
+
+// MAX_TRASH_NAMED is how many files omni's line names before it counts the rest
+// (describe's maxTrashNamed).
+const MAX_TRASH_NAMED = 5
+
+// trashPaths are the files a Trash call names, to list them. Only for a call omni could
+// say, which is one it has already read strictly.
+function trashPaths(command: string | null | undefined): string[] {
+  try {
+    const paths: unknown = (JSON.parse(command ?? '') as { paths?: unknown }).paths
+    return Array.isArray(paths) && paths.every((p) => typeof p === 'string') ? (paths as string[]) : []
+  } catch {
+    return []
   }
 }
 

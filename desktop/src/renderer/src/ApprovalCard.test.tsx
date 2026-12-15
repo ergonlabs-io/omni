@@ -58,6 +58,17 @@ describe('ApprovalCard', () => {
     expect(ask.indexOf('Send answer')).toBeLessThan(ask.indexOf('Decline'))
   })
 
+  it('names what goes to the Trash, and lists a long list under Details', () => {
+    const one = draw('approval-trash')
+    expect(one).toContain('Move “groceries.txt” to the Trash')
+    expect(one).toContain('Exactly what it moves')
+    expect(one).not.toContain('Details:')
+    const many = draw('approval-trash-many')
+    expect(many).toContain('and 4 more')
+    expect(many).toContain('Details: all 7 files')
+    expect(many).toContain('/Users/sam/Documents/IMG_2042.jpg')
+  })
+
   it('keeps Allow once in the same place on every card', () => {
     for (const id of ['approval', 'approval-terminal', 'long-command', 'approval-plain']) {
       for (const here of [true, false]) {
