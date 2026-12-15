@@ -275,3 +275,43 @@ func TestAScratchHomeKeepsItsOwnTrash(t *testing.T) {
 		t.Fatalf("a scratch home got the system's Trash: %+v", tr.sys)
 	}
 }
+
+// TestTheRealSystemTrashTakesALink is TestTheRealSystemTrash for a link: the system
+// takes the link, not the file it leads to, and gives the link back. Asked for the
+// same way.
+func TestTheRealSystemTrashTakesALink(t *testing.T) {
+	if os.Getenv("OMNI_TEST_REAL_TRASH") != "1" {
+		t.Skip("set OMNI_TEST_REAL_TRASH=1 to use the real Trash")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := System(home, filepath.Join(t.TempDir(), "trash-staging"))
+	if tr.sys == nil {
+		t.Skip("no system Trash program here")
+	}
+	target := filepath.Join(t.TempDir(), "made-by-a-test.txt")
+	write(t, target, "made by a test")
+	dir, f := folder(t)
+	name := "omni-test-link-" + time.Now().Format("150405.000000")
+	if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+		t.Fatal(err)
+	}
+	it, err := tr.Move(f, name, filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read(t, target) != "made by a test" {
+		t.Fatalf("the file the link leads to went (the link is at %s)", it.Path)
+	}
+	if got, err := os.Readlink(it.Path); err != nil || got != target {
+		t.Fatalf("in the Trash: %q %v", got, err)
+	}
+	if err := tr.Restore(it, f, name); err != nil {
+		t.Fatalf("%v (the test link is at %s)", err, it.Path)
+	}
+	if got, err := os.Readlink(filepath.Join(dir, name)); err != nil || got != target {
+		t.Errorf("back as %q %v", got, err)
+	}
+}

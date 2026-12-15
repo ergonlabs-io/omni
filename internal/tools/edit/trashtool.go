@@ -118,7 +118,9 @@ func (t *TrashTool) run(ctx context.Context, input json.RawMessage, env tools.En
 	var targets []target
 	count := 0
 	for _, p := range in.Paths {
-		abs, rel, f := resolve(env.Sandbox, root, "", p)
+		// The name is what goes, never what a link leads to: the person was asked
+		// about the name, and a link may lead anywhere.
+		abs, rel, f := resolveName(env.Sandbox, root, p)
 		if f != nil {
 			return trashRefused(fmt.Sprintf("%s: %s. Nothing was moved to the Trash.", p, f.Message)), nil
 		}
@@ -229,4 +231,19 @@ func plural(n int, one, many string) string {
 		return one
 	}
 	return many
+}
+
+// deletesALink refuses an edit's delete of a link. An edit works on what a link
+// leads to, so its delete would take that file, which may be anywhere, while the
+// person was asked about the link's name. The trash tool takes the link itself.
+func deletesALink(root, workdir, path string) *Failure {
+	p := path
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(root, workdir, p)
+	}
+	if st, err := os.Lstat(p); err == nil && st.Mode()&fs.ModeSymlink != 0 {
+		return fail(CodeNotRegular, path, "this is a link, and an edit doesn't delete links").
+			hint("To delete the link itself, move it to the Trash with the trash command.")
+	}
+	return nil
 }

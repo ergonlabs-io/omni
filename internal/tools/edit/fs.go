@@ -76,7 +76,43 @@ func resolve(sb tools.Sandbox, root, workdir, path string) (abs, rel string, f *
 	if err != nil {
 		return "", "", fail(CodeBadPath, path, "cannot resolve path: %v", err)
 	}
-	rel, err = filepath.Rel(root, abs)
+	return checkResolved(sb, root, path, abs)
+}
+
+// resolveName is resolve for a call that acts on the name itself, as the trash
+// tool does: the folders above it are resolved, and the last name isn't, so a link
+// is the link and not what it leads to. Its own place is what the sandbox is asked
+// about.
+func resolveName(sb tools.Sandbox, root, path string) (abs, rel string, f *Failure) {
+	if path == "" {
+		return "", "", fail(CodeBadPath, path, "empty path")
+	}
+	if strings.IndexByte(path, 0) >= 0 {
+		return "", "", fail(CodeBadPath, "", "path contains a NUL byte")
+	}
+	p := path
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(root, p)
+	}
+	p = filepath.Clean(p)
+	name := filepath.Base(p)
+	if name == string(filepath.Separator) || name == "." || name == ".." {
+		return "", "", fail(CodeBadPath, path, "path names no file or folder")
+	}
+	dir, err := realPath(filepath.Dir(p))
+	if errors.Is(err, errDangling) {
+		return "", "", fail(CodeBadPath, path, "a folder on the path is a dangling symlink")
+	}
+	if err != nil {
+		return "", "", fail(CodeBadPath, path, "cannot resolve path: %v", err)
+	}
+	return checkResolved(sb, root, path, filepath.Join(dir, name))
+}
+
+// checkResolved asks the sandbox about a resolved path, and names it relative to
+// the workspace when it is inside.
+func checkResolved(sb tools.Sandbox, root, path, abs string) (_, rel string, f *Failure) {
+	rel, err := filepath.Rel(root, abs)
 	outside := err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
 	if err := sb.CheckWrite(abs); err != nil {
 		if outside {

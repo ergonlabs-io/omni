@@ -369,6 +369,11 @@ func (t *Tool) prepare(env tools.Env, req *request, root string) (*plan, *Failur
 		if f != nil {
 			return nil, f
 		}
+		if o.kind == opDelete {
+			if f := deletesALink(root, req.workdir, o.path); f != nil {
+				return nil, f
+			}
+		}
 		snap, f := readSnapshot(abs, rel)
 		if f != nil {
 			return nil, f
