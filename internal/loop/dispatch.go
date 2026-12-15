@@ -294,7 +294,9 @@ func outputLimit(body []byte) int {
 }
 
 // resolve works out what a call really is. A patch sent to the shell, which GPT
-// models do out of habit, is an edit, and goes through the edit engine.
+// models do out of habit, is an edit, and goes through the edit engine. A trash
+// command goes through the trash tool, in the daemon, where the Trash can be
+// reached.
 func (s *Session) resolve(turn event.TurnID, c provider.ToolCall) *pending {
 	id, ok := s.callNames[event.ToolCallID(c.ID)]
 	if !ok {
@@ -313,6 +315,11 @@ func (s *Session) resolve(turn event.TurnID, c provider.ToolCall) *pending {
 			if patch, ok := edit.InterceptShell(in.Command); ok {
 				call.Name, call.Input = "edit", patch
 				tool = s.tools["edit"]
+			} else if paths, ok := tools.InterceptTrash(in.Command, s.workspace); ok {
+				// The trash tool has no entry in the tool list, which every request
+				// carries: the model is told of the command, in the turn's context.
+				call.Name, call.Input = tools.TrashToolName, paths
+				tool = edit.NewTrash(s.cfg.Trash)
 			}
 		}
 	}
@@ -542,7 +549,19 @@ func (s *Session) authorize(ctx context.Context, p *pending, env tools.Env) (too
 		return nil, nil
 	}
 	_, bash := p.tool.(*tools.Bash)
-	return authorizeCall(ctx, p.call, p.tool, env, bash)
+	preview, asked, err := authorizeCall(ctx, p.call, p.tool, env, bash)
+	if err != nil || asked {
+		// A call policy put to the person was shown to them as it is, deletes and all,
+		// and one press is one yes: they aren't asked about it twice.
+		return preview, err
+	}
+	if err := s.askBeforeDeleting(ctx, p.call, env); err != nil {
+		if preview != nil {
+			preview.Discard()
+		}
+		return nil, err
+	}
+	return preview, nil
 }
 
 // AuthorizeCall is policy's say on a call of a tool, and a person's where policy asks
@@ -551,17 +570,18 @@ func (s *Session) authorize(ctx context.Context, p *pending, env tools.Env) (too
 // rules answer it. It never previews: a front that then runs the command would make
 // the edit again, rather than the one a person was shown.
 func AuthorizeCall(ctx context.Context, call tools.Call, env tools.Env) error {
-	_, err := authorizeCall(ctx, call, nil, env, false)
+	_, _, err := authorizeCall(ctx, call, nil, env, false)
 	return err
 }
 
 // authorizeCall is AuthorizeCall (tool is nil for a front that has none), previewing a bash call's document edit when
-// previewBash says the caller will put the preview in place on a yes.
-func authorizeCall(ctx context.Context, call tools.Call, tool tools.Tool, env tools.Env, previewBash bool) (tools.EditPreview, error) {
+// previewBash says the caller will put the preview in place on a yes. asked says a
+// person said yes to the call.
+func authorizeCall(ctx context.Context, call tools.Call, tool tools.Tool, env tools.Env, previewBash bool) (preview tools.EditPreview, asked bool, err error) {
 	subject := event.Subject{Type: policy.SubjectTool, Tool: call.Name, Command: string(call.Input)}
 	verdict, err := env.Check(ctx, policy.Query{Subject: subject})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	title := fmt.Sprintf("Local policy asks before this session uses %s (%s).", call.Name, verdict.Source)
 	if verdict.TaintGate() {
@@ -585,10 +605,9 @@ func authorizeCall(ctx context.Context, call tools.Call, tool tools.Tool, env to
 	}
 	// Only a question gets a preview: an allow runs the command as it is, and a deny
 	// runs nothing, so neither pays for one.
-	var preview tools.EditPreview
 	if previewBash && asks(verdict) && env.Gate != nil {
 		if preview, err = tools.PreviewBashEdit(ctx, call, env); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	if preview != nil {
@@ -599,9 +618,9 @@ func authorizeCall(ctx context.Context, call tools.Call, tool tools.Tool, env to
 		if preview != nil {
 			preview.Discard()
 		}
-		return nil, err
+		return nil, false, err
 	}
-	return preview, nil
+	return preview, asks(verdict), nil
 }
 
 // asks says permit puts a verdict to a person.

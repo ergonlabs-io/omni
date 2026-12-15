@@ -45,8 +45,8 @@ device: paired devices have rules of their own (see
 The first rule in a file that matches is the one that counts, so put the specific
 ones first.
 
-A `tool` rule's name is one of `read`, `edit`, `bash`, `search`, `spawn`, `todo`,
-`message` and `mcp`, or `mcp:<server>/<tool>` for one tool of an MCP server. What
+A `tool` rule's name is one of `read`, `edit`, `bash`, `trash`, `search`, `spawn`,
+`todo`, `message` and `mcp`, or `mcp:<server>/<tool>` for one tool of an MCP server. What
 else a server does has names of its own: `mcp:<server>/:resources`,
 `mcp:<server>/:subscribe`, `mcp:<server>/:prompts/<prompt>` and
 `mcp:<server>/:completion`. A tool rule's conditions are:
@@ -305,7 +305,7 @@ Four things hold whatever any layer says:
   rule only answers for the calls made to a server once it's running.
 - **`tainted` can only make things stricter.** `tool bash tainted allow` doesn't
   lower anything.
-- **A tainted session's `bash`, `edit` and MCP calls wait for a person.** See
+- **A tainted session's `bash`, `edit`, `trash` and MCP calls wait for a person.** See
   [Tainted sessions](#tainted-sessions).
 - **A browser step's consequence sets the least answer it gets.** See
   [Browser steps](#browser-steps).
@@ -426,8 +426,8 @@ that one. Either way, omni says which request it is answering before it does.
 ### Tainted sessions
 
 Once a session has taken in something it can't vouch for (see
-[What taints a session](#what-taints-a-session)), every `bash` call, every `edit`, and
-everything it asks of an MCP server waits for a person's yes. No rule or organization
+[What taints a session](#what-taints-a-session)), every `bash` call, every `edit` and `trash`,
+and everything it asks of an MCP server waits for a person's yes. No rule or organization
 policy lifts that, and an answer covers one call. That includes `bash` calls that only
 read, write to a running command's stdin, or look at its output, because omni goes by
 the tool and not by what a call says it will do. Reading files, searching, the todo

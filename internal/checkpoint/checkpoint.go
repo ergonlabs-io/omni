@@ -160,6 +160,9 @@ type Store struct {
 
 // Open opens a store, making it if need be. A run and a revert can each have one
 // open on the same directory: lock orders them, and load keeps them agreed.
+// Root is the working tree the store keeps.
+func (s *Store) Root() string { return s.opts.Root }
+
 func Open(opts Options) (*Store, error) {
 	if opts.Dir == "" || opts.Root == "" {
 		return nil, errors.New("checkpoint: a store needs a directory and a working tree")

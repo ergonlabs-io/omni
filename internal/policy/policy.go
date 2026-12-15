@@ -471,6 +471,7 @@ tool read    * allow
 tool search  * allow
 tool edit    * allow
 tool bash    * allow
+tool trash   * allow
 tool todo    * allow
 tool spawn   * allow
 tool message * allow
@@ -510,6 +511,7 @@ var floor = mustParse(sourceOmni, `
 tool *     escalate:* ask
 tool bash  tainted    ask
 tool edit  tainted    ask
+tool trash tainted    ask
 tool *     tainted memory:start:*  allow
 tool *     tainted memory:read:*   allow
 tool *     tainted memory:recall:* allow
@@ -529,6 +531,8 @@ func TaintGateTitle(tool string) string {
 		return "Allow omni to run this command?"
 	case "edit":
 		return "Allow omni to change this file?"
+	case "trash":
+		return "Allow omni to move these files to the Trash?"
 	case "mcp", "mcp_script":
 		return "Allow omni to use this connected app?"
 	}

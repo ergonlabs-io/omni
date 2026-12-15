@@ -38,7 +38,7 @@ func (s *Session) runTurn(ctx context.Context, resumed *startedTurn) error {
 	defer cancel()
 
 	s.mu.Lock()
-	s.turn = &activeTurn{id: id, seq: turn.seq, cancel: cancel}
+	s.turn = &activeTurn{id: id, seq: turn.seq, cancel: cancel, started: time.Now()}
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()

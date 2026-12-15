@@ -393,6 +393,9 @@ type activeTurn struct {
 	now    uint64 // the latest message sent now in this turn
 	// mailNoted is the latest mailSeen this turn's notices have looked at.
 	mailNoted uint64
+	// started is when this run of it began, which the delete check compares with
+	// the time a file was made.
+	started time.Time
 }
 
 // New returns a Session. Nothing happens until Prepare or Run.

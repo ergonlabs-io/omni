@@ -81,15 +81,28 @@ removes it. A file already in the Trash with the same name keeps its name, and t
 gets a number, such as `notes 2.txt`.
 
 A file the turn moved, say into a new folder while tidying up, doesn't go to the Trash when
-you put the turn back: omni moves it back to where it was. If it can't, the file stays
-where the turn put it, and the app says so. A put back never leaves two copies of a file.
+you put the turn back: omni moves it back to where it was. If the disk can't move it
+safely, omni brings back its own copy and moves the turn's to the Trash. If neither works,
+the file stays where the turn put it, and the app says so. A put back never leaves two
+copies of a file.
 
 ### Commands that delete files
 
-When a session's command deletes a file, such as `rm notes.txt`, the file doesn't go to the
-Trash. Commands run in omni's sandbox, which can't reach your Trash. omni still has its
-copy, so putting back the turn brings the file back, with the exceptions in
+Before omni's own agent deletes your files, it asks you, and names them. That covers
+`rm`, `find -delete`, moving files out of your folders, and commands such as `git clean`
+whose files omni can't tell in advance. Files the agent made itself in the same turn, and
+files in its scratch folder, go without asking. A file the turn only renamed is still
+yours.
+
+The agent deletes your files with `trash`, which omni runs itself, so they go to your
+Trash. When a command deletes a file, such as `rm notes.txt`, the file doesn't go to the
+Trash: commands run in omni's sandbox, which can't reach it. omni still has its copy, so
+putting back the turn brings the file back, with the exceptions in
 [What omni keeps copies of](#what-omni-keeps-copies-of).
+
+omni reads what a command says it deletes. A program that removes files on its own isn't
+seen in advance, but the put back still has its copies. Claude Code and Codex sessions
+are asked about by their own rules, not by this one.
 
 A command that keeps running in the background after its turn is different. omni sees its
 changes as changes from outside the session, so a put back leaves them alone.

@@ -1,0 +1,140 @@
+package tools
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func bash(t *testing.T, cmd string) json.RawMessage {
+	t.Helper()
+	b, err := json.Marshal(map[string]string{"command": cmd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestDeletesReadsWhatACommandRemoves(t *testing.T) {
+	dir, home := "/Users/p/Documents", "/Users/p"
+	cases := []struct {
+		cmd    string
+		paths  []string
+		unsure bool
+	}{
+		{"ls -la", nil, false},
+		{"rm notes.txt", []string{"/Users/p/Documents/notes.txt"}, false},
+		{"rm -rf ~/Desktop/old", []string{"/Users/p/Desktop/old"}, false},
+		{"cd Work && rm -f a.txt", []string{"/Users/p/Documents/Work/a.txt"}, false},
+		{"rm -- -odd", []string{"/Users/p/Documents/-odd"}, false},
+		{"unlink /tmp/x", []string{"/tmp/x"}, false},
+		{`rm "$TMPDIR/scratch.txt"`, nil, false},
+		{"cd $TMPDIR && rm -rf work", nil, false},
+		{"rm $FILE", nil, true},
+		{`cd "$X" && rm a`, nil, true},
+		{"find . -name '*.log' -delete", []string{"/Users/p/Documents"}, false},
+		{`find Old -exec rm {} \;`, []string{"/Users/p/Documents/Old"}, false},
+		{"find . -name x", nil, false},
+		{"ls | xargs rm", nil, true},
+		{"sudo rm a", []string{"/Users/p/Documents/a"}, false},
+		{"timeout 5 rm a", []string{"/Users/p/Documents/a"}, false},
+		{"env A=1 rm a", []string{"/Users/p/Documents/a"}, false},
+		{"sh -c 'rm a'", []string{"/Users/p/Documents/a"}, false},
+		{`bash -lc "cd Work; rm b"`, []string{"/Users/p/Documents/Work/b"}, false},
+		{"git clean -fdx", nil, true},
+		{"git reset --hard", nil, true},
+		{"git status", nil, false},
+		{"git rm --cached a", nil, false},
+		{"rsync -a --delete src/ dst/", nil, true},
+		{"mv a.txt $TMPDIR/", []string{"/Users/p/Documents/a.txt"}, false},
+		{"mv a.txt $DEST", nil, true},
+		{"rm ~other/x", nil, true},
+		{"cd ~ && trash Desktop/a", []string{"/Users/p/Desktop/a"}, false},
+	}
+	for _, c := range cases {
+		d := Deletes("bash", bash(t, c.cmd), dir, home)
+		if !slices.Equal(d.Paths, c.paths) || (len(d.Unsure) > 0) != c.unsure || d.Trash != strings.Contains(c.cmd, "trash") {
+			t.Errorf("%s: %+v", c.cmd, d)
+		}
+	}
+}
+
+func TestDeletesReadsAMove(t *testing.T) {
+	d := Deletes("bash", bash(t, "mv a.txt b.txt Sorted/"), "/w", "/h")
+	if len(d.Paths) != 0 || len(d.Moves) != 2 || d.Moves[0] != (Move{From: "/w/a.txt", Word: "a.txt", To: "/w/Sorted"}) || len(d.Replaced) != 0 {
+		t.Errorf("%+v", d)
+	}
+	d = Deletes("bash", bash(t, "mv new.txt old.txt"), "/w", "/h")
+	if !slices.Equal(d.Replaced, []string{"/w/old.txt"}) || len(d.Moves) != 1 {
+		t.Errorf("%+v", d)
+	}
+	d = Deletes("bash", bash(t, "mv -t /w/Sorted a b"), "/w", "/h")
+	if len(d.Moves) != 2 || d.Moves[1].To != "/w/Sorted" {
+		t.Errorf("%+v", d)
+	}
+}
+
+func TestDeletesExpandsAPattern(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"a.log", "b.log", "c.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, n), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := Deletes("bash", bash(t, "rm *.log"), dir, "/h")
+	if !slices.Equal(d.Paths, []string{filepath.Join(dir, "a.log"), filepath.Join(dir, "b.log")}) {
+		t.Errorf("%+v", d)
+	}
+}
+
+func TestDeletesReadsTheTrashAndEditTools(t *testing.T) {
+	d := Deletes(TrashToolName, json.RawMessage(`{"paths":["a.txt","/x/b"]}`), "/w", "/h")
+	if !d.Trash || !slices.Equal(d.Paths, []string{"/w/a.txt", "/x/b"}) {
+		t.Errorf("%+v", d)
+	}
+	patch := "*** Begin Patch\n*** Delete File: old.txt\n*** Add File: new.txt\n+hi\n*** End Patch"
+	in, _ := json.Marshal(map[string]string{"patch": patch, "workdir": "Sub"})
+	d = Deletes("edit", in, "/w", "/h")
+	if !d.Trash || !slices.Equal(d.Paths, []string{"/w/Sub/old.txt"}) {
+		t.Errorf("%+v", d)
+	}
+	if d := Deletes("read", json.RawMessage(`{"path":"a"}`), "/w", "/h"); !d.Empty() {
+		t.Errorf("%+v", d)
+	}
+}
+
+func TestInterceptTrash(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"a.log", "b.log"} {
+		if err := os.WriteFile(filepath.Join(dir, n), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for cmd, want := range map[string]string{
+		"trash a.txt 'My File.pdf'": `{"paths":["a.txt","My File.pdf"]}`,
+		"/usr/bin/trash -- -odd":    `{"paths":["-odd"]}`,
+		"trash *.log":               `{"paths":["` + filepath.Join(dir, "a.log") + `","` + filepath.Join(dir, "b.log") + `"]}`,
+		"trash -v a.txt":            "",
+		"trash":                     "",
+		"trash a && rm b":           "",
+		"trash $FILE":               "",
+		"trash a > out":             "",
+		"cd x && trash a":           "",
+		"trash *.none":              "",
+		"rm a.txt":                  "",
+	} {
+		got, ok := InterceptTrash(cmd, dir)
+		if want == "" {
+			if ok {
+				t.Errorf("%s: took it, %s", cmd, got)
+			}
+			continue
+		}
+		if !ok || string(got) != want {
+			t.Errorf("%s: %s %v, want %s", cmd, got, ok, want)
+		}
+	}
+}

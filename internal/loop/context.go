@@ -32,6 +32,7 @@ func environment(workspace, date, scratch string, documents, noCheck bool) strin
 	if scratch != "" {
 		env += "\n" + fmt.Sprintf(scratchNote, scratch)
 	}
+	env += "\n" + trashNote
 	switch {
 	case documents && noCheck:
 		env += "\n" + documentsToolsNote
@@ -47,6 +48,13 @@ func environment(workspace, date, scratch string, documents, noCheck bool) strin
 // and a tainted session's next request for access stops it.
 const scratchNote = "Scratch folder: %s (TMPDIR in bash). Put temporary files there, such as scripts, unpacked or rendered documents, working copies and intermediate versions, " +
 	"not in the working directory or /tmp. The working directory is the person's: only finished files they asked for go in it."
+
+// trashNote is how the model deletes the person's files. It sits in the tail, as
+// documentsNote does, so it costs the frozen prefix nothing. A file removed with rm
+// never reaches the person's Trash, where they would look for it, and a deletion
+// isn't permanent while its turn can be put back.
+const trashNote = "To delete the person's files, run `trash <paths>` in bash: they go to the person's Trash, and the person is asked first. " +
+	"Use rm only for files you made yourself in the scratch folder. Every turn can be put back, so never call a deletion permanent."
 
 // documentsNote steers the model to `omni doc` for Office files. It sits in the
 // tail with the environment, so it costs the frozen prefix nothing, and it is

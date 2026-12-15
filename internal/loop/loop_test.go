@@ -30,6 +30,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/replaybackend"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
 	"github.com/ergonlabs-io/omni/internal/tools"
+	"github.com/ergonlabs-io/omni/internal/trash"
 )
 
 const (
@@ -133,6 +134,7 @@ type bench struct {
 	onDelta   func(event.Delta)
 	wrapLog   func(Log) Log
 	gate      bool // its sessions have a gate, as the daemon's do
+	bin       *trash.Trash
 	account   *capacity.Account
 	limit     int  // the account's
 	parent    bool // its session has a parent
@@ -259,6 +261,7 @@ func (b *bench) session() *Session {
 		Route:           b.route,
 		Nest:            b.nest,
 		Checkpoints:     b.checkpoints,
+		Trash:           b.bin,
 		DocGuard:        b.documents,
 		Now:             func() time.Time { return time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC) },
 	})
