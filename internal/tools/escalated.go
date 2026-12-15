@@ -61,7 +61,8 @@ func BashEscalation(input json.RawMessage) (Escalated, bool) {
 	if !exactKeys(input, reflect.TypeFor[bashInput]()) || decode(input, &in) != nil || in.Task != "" || in.Command == "" {
 		return Escalated{}, false
 	}
-	if in.Escalate != EscalateNetwork && in.Escalate != EscalateFull || in.Justification == "" {
+	// A reason of only spaces is no reason, as approveEscalation holds.
+	if in.Escalate != EscalateNetwork && in.Escalate != EscalateFull || strings.TrimSpace(in.Justification) == "" {
 		return Escalated{}, false
 	}
 	return Escalated{Command: in.Command, Access: in.Escalate, Justification: in.Justification}, true

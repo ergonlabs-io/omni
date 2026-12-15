@@ -379,8 +379,9 @@ func TestTermsAreInPlainWords(t *testing.T) {
 		"0 17 * * 1-5": "every weekday at 17:00",
 		"0 9 1 * *":    "on day 1 of each month at 9:00",
 		"*/15 * * * *": "every 15 minutes",
+		"*/45 * * * *": "again and again on the exact timetable quoted with this request, first on",
 		"5 * * * *":    "every hour, at 5 minutes past",
-		"0 9 1-7 * 1":  "again and again on the timetable quoted below, first on",
+		"0 9 1-7 * 1":  "again and again on the exact timetable quoted with this request, first on",
 	} {
 		s, err := Plan(Spec{Prompt: "p", Cron: cron}, now)
 		if err != nil {

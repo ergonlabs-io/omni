@@ -544,8 +544,9 @@ func (s Schedule) When() string {
 		return words + zone + ", until " + until
 	}
 	// A timetable with no short way to say it is said by when it starts, and the
-	// person pointed at the exact timetable, which the request quotes below the words.
-	return "again and again on the timetable quoted below, first on " + time.UnixMilli(s.NextAtMs).In(loc).Format(dayAndTime) + zone + ", until " + until
+	// person pointed at the exact timetable, which the request quotes beside the words
+	// (above them in omni's dialog, below them in the app).
+	return "again and again on the exact timetable quoted with this request, first on " + time.UnixMilli(s.NextAtMs).In(loc).Format(dayAndTime) + zone + ", until " + until
 }
 
 // dayAndTime and dayOnly are how a person is told a time and a day.
@@ -564,7 +565,9 @@ func cronWords(expr string) (string, bool) {
 	}
 	min, hour, dom, dow := f[0], f[1], f[2], f[4]
 	if n, ok := strings.CutPrefix(min, "*/"); ok && hour == "*" && dom == "*" && dow == "*" {
-		if k, err := strconv.Atoi(n); err == nil && k > 0 && k < 60 && strconv.Itoa(k) == n {
+		// "*/45" runs at :00 and :45, gaps of 45 and 15 minutes: only a step that
+		// divides the hour runs every so many minutes, as the words would say.
+		if k, err := strconv.Atoi(n); err == nil && k > 0 && k < 60 && 60%k == 0 && strconv.Itoa(k) == n {
 			if k == 1 {
 				return "every minute", true
 			}

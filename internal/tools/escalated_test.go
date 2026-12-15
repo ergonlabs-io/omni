@@ -43,6 +43,7 @@ func TestAnEscalationIsSpelledExactly(t *testing.T) {
 		`{"command":"ls","escalate":"network","justification":"x","justification":"y"}`,
 		`{"command":"ls","escalate":"network","justification":"x","extra":1}`,
 		`{"command":"ls","escalate":"network","justification":"x"} {}`,
+		`{"command":"ls","escalate":"network","justification":" \n"}`,
 	} {
 		if _, ok := BashEscalation(json.RawMessage(in)); ok {
 			t.Errorf("taken as an escalation: %s", in)
