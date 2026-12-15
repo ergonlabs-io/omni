@@ -370,7 +370,7 @@ func (t *Tool) prepare(env tools.Env, req *request, root string) (*plan, *Failur
 			return nil, f
 		}
 		if o.kind == opDelete {
-			if f := deletesALink(root, req.workdir, o.path); f != nil {
+			if f := deletesALink(root, req.workdir, o.path, abs); f != nil {
 				return nil, f
 			}
 		}

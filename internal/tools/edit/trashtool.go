@@ -236,14 +236,20 @@ func plural(n int, one, many string) string {
 // deletesALink refuses an edit's delete of a link. An edit works on what a link
 // leads to, so its delete would take that file, which may be anywhere, while the
 // person was asked about the link's name. The trash tool takes the link itself.
-func deletesALink(root, workdir, path string) *Failure {
+// abs is where resolve took the path, and is what the delete would take: it must
+// be the name itself, with only the folders above it resolved. Comparing the one
+// resolution, rather than looking at the name again, leaves no moment for a link
+// to be swapped for a file between the two.
+func deletesALink(root, workdir, path, abs string) *Failure {
 	p := path
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(root, workdir, p)
 	}
-	if st, err := os.Lstat(p); err == nil && st.Mode()&fs.ModeSymlink != 0 {
-		return fail(CodeNotRegular, path, "this is a link, and an edit doesn't delete links").
-			hint("To delete the link itself, move it to the Trash with the trash command.")
+	p = filepath.Clean(p)
+	dir, err := realPath(filepath.Dir(p))
+	if err == nil && filepath.Join(dir, filepath.Base(p)) == abs {
+		return nil
 	}
-	return nil
+	return fail(CodeNotRegular, path, "this is a link, and an edit doesn't delete links").
+		hint("To delete the link itself, move it to the Trash with the trash command.")
 }
