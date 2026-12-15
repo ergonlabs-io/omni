@@ -4,7 +4,7 @@ import type { Schedule } from '@ergonlabs/omni-client'
 import { demoList, demoSchedules, fixtureSchedules } from '../../fixtures/schedules'
 import { actionsFor, createRequest, defaults, extendBy, reasonWords, runWords, stateWords, whenWords } from './scheduleModel'
 import { cronWords, parseSchedule } from './scheduleText'
-import { runAction, type ScheduleApi, Schedules } from './Schedules'
+import { runAction, type ScheduleApi, Schedules, stepsSentence } from './Schedules'
 import { Sidebar } from './Sidebar'
 
 // Saturday 12 December 2026, mid-morning, in whatever zone the tests run.
@@ -186,7 +186,8 @@ describe('the screen', () => {
     const html = draw('runs')
     for (const word of ['Done', 'Didn’t run (2 times)', 'A safety check blocked a step', 'Timed out', 'Needs your input']) expect(html).toContain(word)
     expect(html).toContain('Waiting for your approval timed out')
-    expect(html).toContain('Read invoice-0412.pdf')
+    expect(html).toContain('Ran a command 5 times, then changed summary.docx.')
+    expect(html).not.toContain('<li>Ran a command</li>')
     expect(html).toContain('Two are unpaid')
   })
 
@@ -205,5 +206,12 @@ describe('the screen', () => {
     const html = renderToStaticMarkup(<Sidebar items={[]} selected={undefined} onSelect={none} onSchedules={none} schedulesOn footer={null} />)
     expect(html).toContain('aria-current="page"')
     expect(html).toContain('Schedules')
+  })
+})
+
+describe('what a run did', () => {
+  it('says repeated steps once, in a sentence', () => {
+    expect(stepsSentence(['Ran a command', 'Ran a command', 'Ran a command', 'Changed summary.docx'])).toBe('Ran a command 3 times, then changed summary.docx.')
+    expect(stepsSentence(['Read a.pdf'])).toBe('Read a.pdf.')
   })
 })

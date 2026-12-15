@@ -45,7 +45,7 @@ export function listLine(p: ModelProvider): string | undefined {
     case 'stale':
       return `${p.label}: ${p.problem ?? 'this list may be out of date.'}${when ? ` Listed ${when}.` : ''}`
   }
-  if (p.reasonCode === 'not_refreshed') return `${p.label} hasn’t been asked for its models yet, so this shows what config names.`
+  if (p.reasonCode === 'not_refreshed') return `${p.label} hasn’t been asked for its models yet, so this shows the models you’ve set up.`
   if (p.problem) return `${p.label}: ${p.problem}`
   return undefined
 }
@@ -54,7 +54,7 @@ export function heldLine(list: ModelListResult | undefined): string | undefined 
   const held = (list?.providers ?? []).filter((p) => p.reasonCode === 'held')
   if (held.length === 0) return undefined
   const names = held.map((p) => p.label).join(', ')
-  return `omni isn’t asking ${names} for their models: that sends a key, and omni isn’t using real provider keys yet. It offers what config names meanwhile.`
+  return `omni isn’t asking ${names} for their models: so it shows the models you’ve set up instead.`
 }
 
 export function agentState(a: ModelAgent): string {

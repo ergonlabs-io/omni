@@ -24,7 +24,7 @@ export const demoSchedules: Schedule[] = [
     nextAtMs: at(14, 9),
     expiresAtMs: at(30, 9),
     runs: [
-      { id: 'r1', slotMs: at(7, 9), status: 'done', sessionId: 'ses_a', answer: '12 invoices, 8,420 in all. Two are unpaid.', log: [{ text: 'Read invoice-0412.pdf' }, { text: 'Changed summary.docx' }] },
+      { id: 'r1', slotMs: at(7, 9), status: 'done', sessionId: 'ses_a', answer: '**Summary**\n\n- 12 invoices, 8,420 in all\n- Two are unpaid', log: [{ text: 'Ran a command' }, { text: 'Ran a command' }, { text: 'Ran a command' }, { text: 'Ran a command' }, { text: 'Ran a command' }, { text: 'Changed summary.docx' }] },
       { id: 'r2', slotMs: at(9, 9), status: 'missed', times: 2, detail: 'your Mac was asleep, omni wasn’t running, or the schedule was off' },
       { id: 'r3', slotMs: at(10, 9), status: 'blocked', detail: 'it finished, but a safety check blocked a step', sessionId: 'ses_b', log: [{ text: 'A safety check blocked a step: Ran a command' }] },
       { id: 'r4', slotMs: at(11, 9), status: 'timed_out', detail: 'waiting for your approval timed out', sessionId: 'ses_c' },

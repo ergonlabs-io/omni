@@ -60,8 +60,8 @@ export function Providers({ keys, gateways, models, project: here, focus, onStar
   return (
     <>
       <header className="set-head">
-        <h3>API providers</h3>
-        <p>What omni’s own sessions can call, and with whose key. Claude Code and Codex use their own accounts, in Models &amp; accounts.</p>
+        <h3>AI services</h3>
+        <p>What omni’s own sessions can call, and with whose key. Claude Code and Codex use their own accounts, in AI models.</p>
       </header>
       <QuickConnect api={gateways} list={gatewayList} onChanged={() => setConnected((n) => n + 1)} onStart={onStart} />
       {problem && <Bad>{typeset(problem)}</Bad>}
@@ -96,7 +96,7 @@ export function Providers({ keys, gateways, models, project: here, focus, onStar
       {offer && <CapOffer api={keys} budget={offer.budget} first onDone={() => setOffer(undefined)} onSaved={() => void reload()} />}
       {list && !offer && (list.keys ?? []).some((k) => k.added) && <DayCap api={keys} budget={list.budget} onSaved={() => void reload()} />}
 
-      <h4 className="set-sub">Gateways</h4>
+      <h4 className="set-sub">Company or custom services</h4>
       <Gateways key={connected} api={gateways} embedded onList={setGatewayList} replaceKeyOf={focus?.gateway} />
     </>
   )

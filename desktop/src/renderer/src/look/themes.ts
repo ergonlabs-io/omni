@@ -13,7 +13,7 @@ export const THEMES: { id: ThemeId; name: string; scheme: 'dark' | 'light'; note
   { id: 'dark', name: 'Dark', scheme: 'dark', note: 'The original look.' },
   { id: 'light', name: 'Light', scheme: 'light', note: 'The same look, in daylight.' },
   { id: 'mocha', name: 'Mocha', scheme: 'dark', note: 'Warm pastel dark, rounder corners, a peach accent.' },
-  { id: 'terminal', name: 'Terminal', scheme: 'dark', note: 'Phosphor green on black, in one monospace face.' },
+  { id: 'terminal', name: 'Green on black', scheme: 'dark', note: 'Phosphor green on black, in one monospace face.' },
   { id: 'clear', name: 'Clear', scheme: 'dark', note: 'Colour-blind safe: blue, orange and pink mark the states.' },
   { id: 'contrast', name: 'High contrast', scheme: 'dark', note: 'Black and white, strong edges. Text passes AAA.' },
 ]

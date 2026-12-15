@@ -42,8 +42,8 @@ function Mini({ theme }: { theme: ThemeId }) {
     <span className="mini" data-theme={theme} aria-hidden="true" style={themeTokensFor(theme)}>
       <span className="mini-side"><i /><i /><i /></span>
       <span className="mini-main">
-        <b className="mini-bubble">Add a 422</b>
-        <b className="mini-text">The handler returns 500</b>
+        <b className="mini-bubble">Add a summary</b>
+        <b className="mini-text">Here’s what I found</b>
         <b className="mini-btn">Run</b>
       </span>
     </span>
@@ -147,7 +147,7 @@ function SkinMini({ skin }: { skin: Skin }) {
       {pattern && <span className="mini-pattern" style={{ backgroundImage: uri(pattern), opacity: m.pattern?.opacity, backgroundSize: `${Math.round((m.pattern?.size ?? 100) / 3)}px` }} />}
       <span className="mini-side"><i /><i /><i /></span>
       <span className="mini-main">
-        <b className="mini-bubble">Add a 422</b>
+        <b className="mini-bubble">Add a summary</b>
         <b className="mini-btn">Run</b>
       </span>
       {art && <span className="mini-art" style={{ backgroundImage: uri(art) }} />}

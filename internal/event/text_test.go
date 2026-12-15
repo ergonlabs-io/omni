@@ -39,7 +39,7 @@ func TestTextOfEveryKind(t *testing.T) {
 		KindAssistantMessage: "[attached notes.txt]",
 		KindReasoning:        "thinking: thinking",
 		KindToolCall:         "[completed] Edit a.go",
-		KindDiff:             "diff\n  modify a.go +1 -2 (3 changes omitted)",
+		KindDiff:             "diff\n  modify a.go (from old/a.go) +1 -2 (3 changes omitted)",
 		KindTodo:             "todo\n  [~] step (tsk_1)",
 		// A request with a consequence is worded from that alone: see TestPlainApprovalText.
 		KindApprovalRequest:  "approval needed: Pay on https://shop.example (sandbox_escalation)\n  site: https://shop.example\n  sends to: https://pay.example\n  browser: in the signed-out browser\n  it types: \"48.20\" (cut short: 1 character more isn't shown)\n  data: It uses words from your own request.\n  undo: This can't be undone.\n  only you can say yes to this, in the omni app or a terminal of your own",

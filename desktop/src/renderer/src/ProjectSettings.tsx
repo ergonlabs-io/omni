@@ -146,17 +146,17 @@ export function ProjectSettings({ api, project }: { api: ProjectConfigApi | unde
 
   return (
     <>
-      <Head title="This project">What every session in the project starts with, native and wrapped, across all its folders. They’re yours: no repository, model or session can write them.</Head>
+      <Head title="This folder">What every session in this folder starts with. They’re yours: no repository, model or session can write them.</Head>
       {problem && <Bad>{problem}</Bad>}
-      {projects && projects.length === 0 && <p className="set-note">No projects yet. A project is made when you start a session in a folder.</p>}
+      {projects && projects.length === 0 && <p className="set-note">No folders yet. One is added when you start a session in it.</p>}
       {projects && projects.length > 1 && (
         <div className="set-row">
           <div className="set-label">
-            <span>Project</span>
+            <span>Folder</span>
           </div>
           <div className="set-control">
             <div className="select">
-              <select aria-label="Project" value={id} onChange={(e) => setPicked(e.target.value)}>
+              <select aria-label="Folder" value={id} onChange={(e) => setPicked(e.target.value)}>
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -217,8 +217,8 @@ export function ProjectSettings({ api, project }: { api: ProjectConfigApi | unde
           ))}
 
           <Tables
-            title="MCP servers"
-            note="Limits on the MCP servers sessions in this project use. A server is named as it is in your omni.conf."
+            title="Connected tools"
+            note="Limits on the online tools sessions in this folder use."
             prefix="mcp"
             fields={MCP_FIELDS}
             names={namesUnder('mcp', keys)}

@@ -37,7 +37,7 @@ import { sentence } from './sentence'
 // What the pane says about its pages before the daemon has said it. The daemon's own
 // sentence replaces it with the first pages that come back.
 export const APPROXIMATE =
-  "This preview is approximate: it isn't Word's or PowerPoint's own drawing. In omni's tests it scored 0.82 for likeness to Word's and 0.91 to PowerPoint's, and it leaves out watermarks. Open the file to see it exactly."
+  "This preview may differ a little from how Word or PowerPoint draws it, and it leaves out watermarks. Open the file to see it exactly."
 
 // MAX_ROWS is how many changed pages the pane draws: one call a side.
 const MAX_ROWS = 8

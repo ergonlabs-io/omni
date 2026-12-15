@@ -50,9 +50,8 @@ describe('DocumentPane', () => {
     expect(html).toContain('id="change-page-2"')
     expect(html).toContain('Removed comment, page 2')
     // Plain about how close the pages are.
-    expect(html).toContain('This preview is approximate')
-    expect(html).toContain('0.82')
-    expect(html).toContain('0.91')
+    expect(html).toContain('This preview may differ a little')
+    expect(html).not.toContain('0.82')
     expect(html).toContain('watermarks')
     // One click to the person's own app.
     expect(html).toContain('Open in Word')

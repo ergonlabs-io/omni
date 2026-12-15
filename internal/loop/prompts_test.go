@@ -26,7 +26,7 @@ func registerTestPrompt(t *testing.T, prefix, instructions string) string {
 
 func TestPromptChosenByModel(t *testing.T) {
 	// Pin the original shared bytes, including paragraph boundaries.
-	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(systemPrompt))); got != "7f8a3048d01999da99b3b96133c1548c1d235320d9172725931e7c7d3c58c20f" {
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(systemPrompt))); got != "2718d763525ea978880c305914d372f733ee60d94d0c6570dc3affff8c31b8c8" {
 		t.Fatalf("shared prompt changed: %s", got)
 	}
 	for _, model := range []string{"claude-test", "gpt-test", "grok-test", "unknown", ""} {

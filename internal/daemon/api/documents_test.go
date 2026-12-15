@@ -53,7 +53,7 @@ func TestADocumentsPagesGoToTheAskerOnly(t *testing.T) {
 	if len(got.Pages) != 1 || !bytes.Equal(got.Pages[0].PNG, pagePNG) || got.Pages[0].Warnings[0] != "a chart" || got.PageCount != 4 || got.Left != 0 {
 		t.Fatalf("pages: %+v", got)
 	}
-	if !strings.Contains(got.Approximate, "approximate") || !strings.Contains(got.Approximate, "0.82") || !strings.Contains(got.Approximate, "0.91") || !strings.Contains(got.Approximate, "watermarks") {
+	if !strings.Contains(got.Approximate, "may differ") || strings.Contains(got.Approximate, "0.82") || !strings.Contains(got.Approximate, "watermarks") {
 		t.Fatalf("approximate: %q", got.Approximate)
 	}
 	if d.asked[0] != string(s.ID)+" turn_1 docs/report.docx before" {

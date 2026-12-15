@@ -137,11 +137,15 @@ function AgentCard({ api, agent: a, onChange, checking }: { api: SetupApi; agent
       {!installed && <p className="agent-note">Install {a.label}, then check again.</p>}
       {installed && !signedIn && (
         <>
-          <p className="agent-note">Run this in your own terminal, then come back.</p>
-          <div className="agent-cmd">
-            <code>{a.login}</code>
-            <Copy text={a.login} label="Copy the command" />
-          </div>
+          <p className="agent-note">Sign in to {a.label} first, then come back and check again.</p>
+          <details className="agent-details">
+            <summary>Details</summary>
+            <p className="agent-note">{a.label} signs in from Terminal. Open Terminal and run this:</p>
+            <div className="agent-cmd">
+              <code>{a.login}</code>
+              <Copy text={a.login} label="Copy the command" />
+            </div>
+          </details>
         </>
       )}
       {signedIn && (

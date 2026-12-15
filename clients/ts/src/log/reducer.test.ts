@@ -212,6 +212,12 @@ describe('selectors', () => {
     ])
   })
 
+  it('shows a moved file once, at its new place', () => {
+    const modify: Item = { id: 'd1', kind: 'diff', toolCallId: 'd1', changes: [{ path: 'a.txt', change: 'modify', added: 1, removed: 1 }] }
+    const move: Item = { id: 'd2', kind: 'diff', toolCallId: 'd2', changes: [{ path: 'Docs/a.txt', change: 'move', from: 'a.txt' }] }
+    expect(changes(replay(initial(idle), [entry(1, modify), entry(2, move)]))).toEqual([expect.objectContaining({ path: 'Docs/a.txt', change: 'move', from: 'a.txt' })])
+  })
+
   it('calls a tool unfinished only when no turn could be running it', () => {
     expect(unfinished(initial(idle), 'in_progress')).toBe(true)
     expect(unfinished(initial(running), 'in_progress')).toBe(false)

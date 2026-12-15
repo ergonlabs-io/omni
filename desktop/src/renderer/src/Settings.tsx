@@ -41,13 +41,13 @@ export type SectionId = 'general' | 'toybox' | 'notifications' | 'models' | 'pro
 
 const SECTIONS: { id: SectionId; label: string; icon: IconName }[] = [
   { id: 'general', label: 'General', icon: 'sliders' },
-  { id: 'toybox', label: 'Toybox', icon: 'sliders' },
+  { id: 'toybox', label: 'Seasonal looks', icon: 'sliders' },
   { id: 'notifications', label: 'Notifications', icon: 'bell' },
-  { id: 'models', label: 'Models & accounts', icon: 'model' },
-  { id: 'providers', label: 'API providers', icon: 'globe' },
-  { id: 'mcp', label: 'MCP servers', icon: 'plug' },
-  { id: 'sandbox', label: 'Sandbox & privacy', icon: 'shield' },
-  { id: 'project', label: 'This project', icon: 'project' },
+  { id: 'models', label: 'AI models', icon: 'model' },
+  { id: 'providers', label: 'AI services', icon: 'globe' },
+  { id: 'mcp', label: 'Connected tools', icon: 'plug' },
+  { id: 'sandbox', label: 'Safety & privacy', icon: 'shield' },
+  { id: 'project', label: 'This folder', icon: 'project' },
 ]
 
 type Props = {
@@ -142,7 +142,7 @@ function General({ theme, onTheme }: { theme: ThemeChoice; onTheme: (next: Theme
       <section className="look-block" aria-label="Theme">
         <div className="set-label">
           <span>Theme</span>
-          <p>Applies as you pick it. Choosing a theme turns off a Toybox skin.</p>
+          <p>Applies as you pick it. Choosing a theme turns off a seasonal look.</p>
         </div>
         <ThemePicker value={theme} onChange={onTheme} />
         <div className="look-actions">
@@ -181,7 +181,7 @@ function ToyboxSection() {
   const look = useLook()
   return (
     <>
-      <Head title="Toybox">Seasonal skins that dress up the app. They’re pictures and a few colours, drawn behind and beside your work, never over it. They ship inside the app, and nothing is downloaded.</Head>
+      <Head title="Seasonal looks">Seasonal skins that dress up the app. They’re pictures and a few colours, drawn behind and beside your work, never over it. They ship inside the app, and nothing is downloaded.</Head>
       <Row label="Reduce motion" note="Stops a skin’s animation.">
         <ReduceMotion />
       </Row>
@@ -274,7 +274,7 @@ function Models({ api, onGateways }: { api: SetupApi | undefined; onGateways: ()
 
   return (
     <>
-      <Head title="Models & accounts" />
+      <Head title="AI models" />
       <Row
         label="Default model"
         note={list?.locked ? 'Set in omni.conf, which wins over this app. Change it there.' : 'What a new session uses. Running sessions keep theirs.'}
@@ -316,7 +316,7 @@ function Models({ api, onGateways }: { api: SetupApi | undefined; onGateways: ()
         <p className="set-note gw-model-note">
           {typeset(list.destination.text)}{' '}
           <button className="link" onClick={onGateways}>
-            Gateways
+            AI services
           </button>
         </p>
       )}
@@ -364,7 +364,7 @@ function ModelLists({ list, refreshing, onRefresh, onGateways }: { list: ModelLi
           {refreshing ? 'Asking providers…' : 'Refresh model lists'}
         </button>
         <button className="link" onClick={onGateways}>
-          Gateways
+          AI services
         </button>
       </div>
     </div>
@@ -394,7 +394,7 @@ function McpServers({ api }: { api: SetupApi | undefined }) {
   const list = servers.value
   return (
     <>
-      <Head title="MCP servers">Sign-ins for HTTP servers. omni keeps them in the system keychain, each tied to one URL, and a session never sees them.</Head>
+      <Head title="Connected tools">Sign-ins for the online tools omni can use. They’re kept safely in your Mac’s keychain, each tied to one web address, and a session never sees them.</Head>
       {(problem || servers.problem) && <Bad>{problem ?? servers.problem}</Bad>}
 
       {prompt ? (
@@ -461,12 +461,12 @@ function Sandbox({ api }: { api: SetupApi | undefined }) {
   if (!api) return <Offline />
   return (
     <>
-      <Head title="Sandbox & privacy">Set by omni, so there’s nothing to change here.</Head>
+      <Head title="Safety & privacy">Set by omni, so there’s nothing to change here.</Head>
       {problem && <Bad>{problem}</Bad>}
       {value && (
         <>
-          <Row label="Sandbox" note={value.sandbox.detail ?? undefined}>
-            <span className="set-value">{value.sandbox.state === 'available' ? `On${value.sandbox.kind ? ` (${value.sandbox.kind})` : ''}` : 'Not available'}</span>
+          <Row label="Protection" note={value.sandbox.detail ?? undefined}>
+            <span className="set-value">{value.sandbox.state === 'available' ? 'On' : 'Not available'}</span>
           </Row>
           <ul className="set-rules">
             {(value.sandbox.rules ?? []).map((rule) => (

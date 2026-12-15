@@ -108,7 +108,46 @@ func (s *Store) turnDiff(ctx context.Context, turn event.TurnID) ([]event.FileCh
 		}
 		changes = append(changes, c)
 	}
-	return changes, first, last, nil
+	return pairMovedChanges(changes, before, after), first, last, nil
+}
+
+// pairMovedChanges folds a file the turn took away and an identical one it made
+// elsewhere into one move at the new place, the pairing a put back uses (pairPlaced).
+// Anything else stays a delete and an add.
+func pairMovedChanges(changes []event.FileChange, before, after map[string]entry) []event.FileChange {
+	var gone, back []placed
+	for _, c := range changes {
+		switch c.Change {
+		case event.ChangeDelete:
+			if e := fileAt(before, c.Path); !e.isLink() {
+				gone = append(gone, placed{c.Path, e})
+			}
+		case event.ChangeAdd:
+			if e := fileAt(after, c.Path); !e.isLink() {
+				back = append(back, placed{c.Path, e})
+			}
+		}
+	}
+	pairs := pairPlaced(gone, back)
+	if len(pairs) == 0 {
+		return changes
+	}
+	taken := map[string]bool{}
+	for _, from := range pairs {
+		taken[from] = true
+	}
+	out := changes[:0:0]
+	for _, c := range changes {
+		switch {
+		case taken[c.Path] && c.Change == event.ChangeDelete:
+			continue
+		case pairs[c.Path] != "" && c.Change == event.ChangeAdd:
+			out = append(out, event.FileChange{Path: c.Path, Change: event.ChangeMove, From: pairs[c.Path], OldHash: c.NewHash, NewHash: c.NewHash})
+		default:
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // fileAt is what a tree holds at a path, if that's a file or a link.

@@ -104,12 +104,12 @@ export function Sidebar({ items, selected, onSelect, onNew, onSearch, onSchedule
             </section>
           )
         })}
-        {items.length === 0 && <p className="side-empty">Sessions you start show here, by project.</p>}
+        {items.length === 0 && <p className="side-empty">Sessions you start show here, by folder.</p>}
       </nav>
       <div className="foot">
         <span className={connected ? 'foot-dot' : 'foot-dot off'} role="img" aria-label={connected ? 'Connected' : 'Not connected'} />
         <span className="foot-name" title={device}>
-          {device}
+          {connected ? 'omni is ready' : 'Not connected'}
         </span>
         {onSettings && (
           <button className="icon-btn" aria-label="Settings" title="Settings  ⌘," onClick={onSettings}>

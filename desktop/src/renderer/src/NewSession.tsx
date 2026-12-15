@@ -22,8 +22,8 @@ export type NewSessionApi = {
 // What to do next, for the ones a person can fix from here.
 const NEXT: Record<string, string> = {
   folder_too_broad: 'Choose a folder inside it, such as a single repository.',
-  folder_taken: 'Pick that project from the list instead.',
-  name_taken: 'Choose a different folder, or rename the other project.',
+  folder_taken: 'Pick that folder from the list instead.',
+  name_taken: 'Choose a different folder, or rename the other folder.',
 }
 
 const CHOOSE = '__choose__'
@@ -153,7 +153,7 @@ export function NewSession({ api, onClose, start, preview, onConnect }: Props) {
           />
         <div className="sheet-row">
           <label>
-            Project
+            Folder
             <span className="select">
               <select
                 value={projectId ?? ''}
@@ -168,7 +168,7 @@ export function NewSession({ api, onClose, start, preview, onConnect }: Props) {
                   setResolved(undefined)
                 }}
               >
-                {!projectId && <option value="">{path ?? 'Pick a project'}</option>}
+                {!projectId && <option value="">{path ?? 'Pick a folder'}</option>}
                 {api.projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -234,13 +234,13 @@ export function NewSession({ api, onClose, start, preview, onConnect }: Props) {
             )}
           </div>
         )}
-        {path && resolved === null && <p className="hint-line">This creates a new project.</p>}
+        {path && resolved === null && <p className="hint-line">omni will remember this folder.</p>}
         {path && resolved && <p className="hint-line">This folder is already in {resolved.name}.</p>}
         {chosenAgent && (
           <p className="sheet-note">
             {chosenAgent.ready
               ? `It runs on your account, under ${chosenAgent.label}’s own permission rules, not omni’s sandbox, and picks its own model.`
-              : `${chosenAgent.label} can’t start: ${agentState(chosenAgent).toLowerCase()}.${chosenAgent.state === 'signed_out' ? ` Run ${chosenAgent.login} in your own terminal, then try again.` : ''}`}
+              : `${chosenAgent.label} can’t start: ${agentState(chosenAgent).toLowerCase()}.${chosenAgent.state === 'signed_out' ? ` Sign in to ${chosenAgent.label} first (see AI models in Settings), then try again.` : ''}`}
           </p>
         )}
         {problem && (

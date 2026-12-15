@@ -16,10 +16,10 @@ export type ConnectionState = {
 }
 
 export const connectionStates: ConnectionState[] = [
-  { id: 'connecting', title: 'Connecting to omni', body: 'Your sessions run in omni’s background service, so they’re unaffected.' },
+  { id: 'connecting', title: 'Connecting to omni', body: 'Your sessions keep running in the background, so they’re unaffected.' },
   {
     id: 'unreachable',
-    title: 'Can’t reach omni’s background service',
+    title: 'Can’t reach omni',
     body: 'It isn’t answering. omni will keep trying.',
     action: 'Try now',
     log: true,
@@ -36,20 +36,20 @@ export const connectionStates: ConnectionState[] = [
   {
     id: 'damaged',
     title: 'This copy of omni is damaged',
-    body: 'Its background service is missing or won’t run. Move omni to the Trash and install it again. Your sessions aren’t stored in the app.',
+    body: 'Part of omni is missing or won’t run. Move omni to the Trash and install it again. Your sessions aren’t stored in the app.',
     action: 'Try again',
     blocks: true,
   },
   {
     id: 'diskimage',
     title: 'omni is running from the disk image',
-    body: 'A background service started from here would stop when you eject the image, and take your sessions with it, so omni won’t start one. Move omni to Applications and open it from there, or drag omni into the Applications folder in the Finder window, eject the disk image, and open omni from Applications.',
+    body: 'omni would stop when you eject the disk image, and take your sessions with it, so it won’t start from here. Move omni to Applications and open it from there, or drag omni into the Applications folder in the Finder window, eject the disk image, and open omni from Applications.',
     action: 'Move to Applications',
     blocks: true,
   },
   {
     id: 'stuck',
-    title: 'omni’s background service is running, but it isn’t answering',
+    title: 'omni is running, but it isn’t answering',
     body: 'It may be one you started, so this app won’t touch it. Stop that process, and omni will pick up from there.',
     action: 'Try again',
     detail: 'error: daemon already running (pid 4242)',
@@ -58,7 +58,7 @@ export const connectionStates: ConnectionState[] = [
   },
   {
     id: 'failed',
-    title: 'omni’s background service couldn’t start',
+    title: 'omni couldn’t start',
     body: 'Your sessions are safe. This is what it said.',
     action: 'Try again',
     detail: 'error: daemon: /Users/v/.omni/run/daemon.sock exists and is not a socket; move it out of the way',
@@ -68,7 +68,7 @@ export const connectionStates: ConnectionState[] = [
   {
     id: 'reconnecting',
     title: 'Reconnecting…',
-    body: 'The connection to omni’s background service dropped, and omni keeps trying. Once it’s back, open any session that was waiting for you: if its question was stopped, the session says so and you can continue.',
+    body: 'The connection to omni dropped, and omni keeps trying. Once it’s back, open any session that was waiting for you: if its question was stopped, the session says so and you can continue.',
   },
 ]
 

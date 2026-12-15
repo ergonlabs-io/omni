@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -125,8 +126,13 @@ func (c *call) sessionRevert(p RevertParams) (ckpt.Outcome, error) {
 }
 
 // revertText says what a revert did, for the session's log and so for the model.
+//
+// Its first line is for the person, who sees it as the session's own words: what they
+// put back, in plain terms. The rest is the model's, and the app folds it away.
 func revertText(o ckpt.Outcome, p RevertParams) string {
 	var b strings.Builder
+	b.WriteString(putBackLine(o))
+	b.WriteString("\n")
 	switch {
 	case p.UndoTurn != "":
 		fmt.Fprintf(&b, "Someone put back what turn %s changed, as of checkpoint %s, restoring %d and removing %d files. Other files are as they were.", p.UndoTurn, o.To, len(o.Restored), len(o.Removed))
@@ -159,4 +165,36 @@ func revertText(o ckpt.Outcome, p RevertParams) string {
 	named("Left as they were", o.Kept)
 	named("Not put back, since checkpoints don't hold them", o.NotKept)
 	return b.String()
+}
+
+// putBackLine says in a person's words what they put back: how many files, and the
+// first few by name. A file that went back as a move counts once, at the place it
+// came back to.
+func putBackLine(o ckpt.Outcome) string {
+	away := map[string]bool{}
+	for _, m := range o.Moved {
+		away[m.From] = true
+	}
+	var names []string
+	seen := map[string]bool{}
+	for _, list := range [][]string{o.Restored, o.Removed} {
+		for _, p := range list {
+			if !away[p] && !seen[p] {
+				seen[p] = true
+				names = append(names, path.Base(p))
+			}
+		}
+	}
+	switch len(names) {
+	case 0:
+		return "You put back nothing: the files were already as they were."
+	case 1:
+		return "You put back 1 file: " + names[0] + "."
+	}
+	shown := names[:min(len(names), 3)]
+	line := fmt.Sprintf("You put back %d files: %s", len(names), strings.Join(shown, ", "))
+	if len(shown) < len(names) {
+		line += fmt.Sprintf(" and %d more", len(names)-len(shown))
+	}
+	return line + "."
 }

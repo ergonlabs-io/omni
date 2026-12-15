@@ -353,13 +353,16 @@ type Diff struct {
 
 // FileChange is one file's part of a Diff.
 type FileChange struct {
-	Path    string     `json:"path"`
-	Change  ChangeKind `json:"change"`
-	OldHash string     `json:"oldHash,omitempty"`
-	NewHash string     `json:"newHash,omitempty"`
-	Patch   string     `json:"patch,omitempty"`
-	Added   int        `json:"added,omitempty"`
-	Removed int        `json:"removed,omitempty"`
+	Path   string     `json:"path"`
+	Change ChangeKind `json:"change"`
+	// From is where a moved file was: Path is where it is now. Only for ChangeMove,
+	// which has no patch, since the file is the same to the byte.
+	From    string `json:"from,omitempty"`
+	OldHash string `json:"oldHash,omitempty"`
+	NewHash string `json:"newHash,omitempty"`
+	Patch   string `json:"patch,omitempty"`
+	Added   int    `json:"added,omitempty"`
+	Removed int    `json:"removed,omitempty"`
 	// Omitted counts semantic changes excluded by the Office diff budget.
 	Omitted int `json:"omitted,omitempty"`
 }

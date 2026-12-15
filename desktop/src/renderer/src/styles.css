@@ -318,6 +318,8 @@ button.peer-reply:hover { color: var(--text); }
 .msg table { border-collapse: collapse; font: var(--type-ui); }
 .msg th { text-align: left; font-weight: 500; color: var(--text-2); }
 .msg th, .msg td { padding: var(--s1) var(--s3) var(--s1) 0; box-shadow: inset 0 -1px 0 var(--line); }
+/* A short cell, such as a number or 1 / 0, stays on one line; long text still wraps. */
+.msg td.short, .msg th.short { white-space: nowrap; }
 .code { position: relative; border-radius: var(--r-md); background: var(--inset); box-shadow: inset 0 0 0 1px var(--line); }
 .code pre { padding: var(--s2) var(--s3); overflow-x: auto; font: var(--type-code); color: var(--text); }
 .code .copy { position: absolute; top: var(--s1); right: var(--s1); opacity: 0; background: var(--inset); }
@@ -1155,6 +1157,10 @@ button.rail-head:hover .rail-title { color: var(--text); }
 .putback-change { color: var(--text-3); flex: none; }
 .putback-files .btn { flex: none; opacity: .7; }
 .putback-files li:hover .btn, .putback-files li.on .btn, .putback-files .btn:focus-visible { opacity: 1; }
+.putback-files li.putback-group { flex-direction: column; align-items: stretch; padding: 0; }
+.putback-files li.putback-group:hover { background: none; }
+.putback-moved { display: flex; align-items: center; gap: var(--s2); min-height: 28px; padding: 0 var(--s1); background: none; border: 0; color: var(--text); font: var(--type-sm); cursor: pointer; text-align: left; }
+.putback-moves { list-style: none; margin: 0; padding: 0 0 0 var(--s4); display: flex; flex-direction: column; }
 .putback-more { align-self: flex-start; }
 .putback-quiet { margin: 0; color: var(--text-3); font: var(--type-sm); }
 .putback-panel { display: flex; flex-direction: column; gap: var(--s2); padding: var(--s3); border-radius: var(--r-md); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong); font: var(--type-ui); }
@@ -1236,3 +1242,5 @@ mark.word-del { background: rgba(248, 113, 113, .32); text-decoration: line-thro
 .tell-why label { display: grid; gap: var(--s1); }
 .tell-why textarea { width: 100%; resize: vertical; background: var(--inset); border: 0; border-radius: var(--r-md); box-shadow: inset 0 0 0 1px var(--line-strong); padding: var(--s2) var(--s3); color: var(--text); font: var(--type-ui); outline: none; user-select: text; }
 .tell-why textarea:focus { box-shadow: inset 0 0 0 2px var(--focus); }
+.rail-more { display: flex; align-items: center; gap: var(--s2); background: none; border: 0; padding: var(--s1) 0; color: var(--text-3); font: var(--type-sm); cursor: pointer; }
+.agent-details > summary { cursor: pointer; color: var(--text-3); font: var(--type-sm); }

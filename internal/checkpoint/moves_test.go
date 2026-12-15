@@ -1,6 +1,8 @@
 package checkpoint
 
 import (
+	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -260,4 +262,38 @@ func TestAMoveThatCantRenameStillPutsBack(t *testing.T) {
 		t.Errorf("%v %+v", g.files(), out)
 	}
 	g.gone("Sorted")
+}
+
+// A turn's diff names a tidy-up's moved files as moves, each at its new place, and
+// leaves what was really made or deleted as that.
+func TestTurnDiffShowsMovesAsMoves(t *testing.T) {
+	f := newFixture(t)
+	f.write("gone.txt", "to be deleted")
+	turn, _ := tidyUp(f)
+	f.call(func() {
+		if err := os.Remove(f.path("gone.txt")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	changes, err := f.store.TurnDiff(context.Background(), turn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, c := range changes {
+		got[c.Path] = string(c.Change) + ":" + c.From
+		if c.Change == event.ChangeMove && (c.Patch != "" || c.Added != 0 || c.Removed != 0) {
+			t.Errorf("a move carries no patch: %+v", c)
+		}
+	}
+	want := map[string]string{
+		"Finance/Invoices/2026-10-03 invoice.pdf": "move:invoice.pdf",
+		"Photos/IMG_1.jpg":                        "move:IMG_1.jpg",
+		"Duplicates/IMG_1 duplicate.jpg":          "move:IMG_1 (1).jpg",
+		"Notes/summary.txt":                       "add:",
+		"gone.txt":                                "delete:",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("changes: %v, want %v", got, want)
+	}
 }

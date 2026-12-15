@@ -105,6 +105,9 @@ func (d Diff) text() string {
 	b.WriteString("diff")
 	for _, c := range d.Changes {
 		fmt.Fprintf(&b, "\n%s %s", c.Change, c.Path)
+		if c.From != "" {
+			fmt.Fprintf(&b, " (from %s)", c.From)
+		}
 		if c.Added != 0 || c.Removed != 0 {
 			fmt.Fprintf(&b, " +%d -%d", c.Added, c.Removed)
 		}

@@ -128,6 +128,6 @@ describe('the screen', () => {
 
   it('starts with its heading before anything loads', () => {
     const html = renderToStaticMarkup(<ProjectSettings api={fakeProjectConfig()} project="prj_1" />)
-    expect(html).toContain('This project')
+    expect(html).toContain('This folder')
   })
 })

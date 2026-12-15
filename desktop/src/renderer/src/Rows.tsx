@@ -350,6 +350,11 @@ function NoticeRow({ item, onTryAgain, keyFix: fixer }: { item: Extract<Item, { 
         <KeyFixRow fix={fix} api={fixer} />
       </div>
     )
+  // A put back opens with a line for the person; the rest is for the model, and a fold.
+  if (item.code === 'checkpoint_reverted' && item.text.includes('\n')) {
+    const [first, ...rest] = item.text.split('\n')
+    return <FoldedNotice tone={tone} first={first!} rest={rest.join('\n').trim()} />
+  }
   return (
     <div className={tone}>
       {item.level === 'error' && <Icon name="alert" size={14} />}
@@ -360,6 +365,24 @@ function NoticeRow({ item, onTryAgain, keyFix: fixer }: { item: Extract<Item, { 
           Try again
         </button>
       )}
+    </div>
+  )
+}
+
+function FoldedNotice({ tone, first, rest }: { tone: string; first: string; rest: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="key-fix-wrap">
+      <div className={tone}>
+        <Icon name="undo" size={14} />
+        <span>{first}</span>
+        {rest && (
+          <button className="btn ghost small" aria-expanded={open} onClick={() => setOpen(!open)}>
+            Details
+          </button>
+        )}
+      </div>
+      {open && <p className="msg quiet nested">{rest}</p>}
     </div>
   )
 }

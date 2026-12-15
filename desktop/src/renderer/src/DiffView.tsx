@@ -113,6 +113,13 @@ function FileBody({ file, unified, wrap }: { file: ChangedFile; unified: boolean
     return m
   }, [lines, found])
 
+  if (file.change === 'move' && file.from) {
+    return (
+      <p className="diff-note">
+        Moved from <span className="mono">{file.from}</span>. The file itself is the same.
+      </p>
+    )
+  }
   if (file.change === 'binary') return <p className="diff-note">Binary file, so there’s nothing to show.</p>
   if (lines.length === 0) {
     return (

@@ -22,8 +22,8 @@ const words = (html: string) => html.replace(/<[^>]+>/g, ' ').toLowerCase()
 describe('the first screen', () => {
   it('says when the app goes to the network by itself', () => {
     const html = renderToStaticMarkup(<Home items={[]} onOpen={none} onNew={none} />)
-    expect(html).toContain('doesn’t check for updates')
-    expect(html).toContain('makes no network calls of its own')
+    expect(html).toContain('doesn’t update itself')
+    expect(html).toContain('only sends your messages to the AI model you choose')
     expect(html).not.toContain('checks GitHub')
   })
 

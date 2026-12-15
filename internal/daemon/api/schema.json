@@ -4007,6 +4007,16 @@
           ],
           "type": "string"
         },
+        "from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "newHash": {
           "anyOf": [
             {

@@ -19,10 +19,25 @@ function fakeApi(over: Partial<PutBackApi> = {}): PutBackApi {
   return { preview: vi.fn(async () => plan), run: vi.fn(async () => done), undo: vi.fn(async () => ({ ...done, restored: ['budget/q3.xlsx', 'notes.txt'], removed: [], trashed: [] })), ...over }
 }
 
+describe('a tidy-up', () => {
+  const MOVES: TurnFile[] = [
+    ...Array.from({ length: 14 }, (_, i) => ({ path: `Photos/IMG_${i}.jpg`, change: 'move', from: `IMG_${i}.jpg` })),
+    { path: 'old.txt', change: 'delete', removed: 3 },
+  ]
+
+  it('says moves are moves, and a deleted file is deleted', () => {
+    const out = renderToStaticMarkup(<TurnChanges turn="t1" files={MOVES} api={fakeApi()} />)
+    expect(out).toContain('Moved 14 files and deleted 1')
+    expect(out).toContain('Moved 14 files to Photos')
+    expect(out).toContain('deleted</span>')
+    expect(out).not.toContain('>changed<')
+  })
+})
+
 describe('a turn’s changes', () => {
   it('lists the files with a button for the turn and one for each file', () => {
     const out = renderToStaticMarkup(<TurnChanges turn="t1" files={FILES} api={fakeApi()} />)
-    expect(out).toContain('This turn changed 2 files')
+    expect(out).toContain('Changed 1 file and made 1')
     expect(out).toContain('Put back what this turn changed')
     expect(out).toContain('aria-label="Put back budget/q3.xlsx"')
     expect(out).toContain('aria-label="Put back notes.txt"')

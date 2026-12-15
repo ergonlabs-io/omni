@@ -20,6 +20,7 @@ import {
   waiting,
   whenWords,
 } from './scheduleModel'
+import { Markdown } from './Markdown'
 import { parseSchedule, type Parsed } from './scheduleText'
 import { Bad, Offline, useLoaded } from './ui'
 import type { Panes } from './useView'
@@ -249,6 +250,22 @@ export function runAction(api: ScheduleApi, s: Schedule, action: Action, now?: n
   return api.update(s.id, action)
 }
 
+// stepsSentence says what a run did in one sentence: the same step over and over is
+// said once, with how many times, rather than listed.
+export function stepsSentence(steps: string[]): string {
+  const runs: { text: string; n: number }[] = []
+  for (const text of steps) {
+    const last = runs[runs.length - 1]
+    if (last && last.text === text) last.n++
+    else runs.push({ text, n: 1 })
+  }
+  const parts = runs.map((r, i) => {
+    const said = r.n === 1 ? r.text : `${r.text} ${r.n} times`
+    return i === 0 ? said : said[0]!.toLowerCase() + said.slice(1)
+  })
+  return parts.join(', then ') + '.'
+}
+
 function Card({ schedule: s, api, onChanged, onOpen, now, open, deleting }: { schedule: Schedule; api: ScheduleApi | undefined; onChanged: () => void; onOpen: (id: string) => void; now?: number; open?: boolean; deleting?: boolean }) {
   const [problem, setProblem] = useState<string>()
   const [busy, setBusy] = useState(false)
@@ -352,17 +369,11 @@ function RunRow({ run, onOpen, now, open }: { run: Run; onOpen: (id: string) => 
       </div>
       {more && has && (
         <div className="sched-log">
-          {log.length > 0 && (
-            <ol>
-              {log.map((step, i) => (
-                <li key={i}>{step.text}</li>
-              ))}
-            </ol>
-          )}
+          {log.length > 0 && <p>{stepsSentence(log.map((step) => step.text))}</p>}
           {run.answer && (
             <>
               <h4>What it said</h4>
-              <p>{run.answer}</p>
+              <Markdown text={run.answer} />
             </>
           )}
         </div>

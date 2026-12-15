@@ -272,7 +272,8 @@ export function display(s: LogState, view: TranscriptView = 'normal'): Display[]
   return out
 }
 
-export type ChangedFile = { path: string; change: string; added: number; removed: number; patch?: string | null }
+// from is where a moved file was; path is where it is now.
+export type ChangedFile = { path: string; change: string; added: number; removed: number; patch?: string | null; from?: string }
 
 // changes is the loaded range's files, latest diff per path.
 export function changes(s: LogState): ChangedFile[] {
@@ -280,12 +281,15 @@ export function changes(s: LogState): ChangedFile[] {
   for (const { item } of s.rows) {
     if (!isKind(item, 'diff')) continue
     for (const c of item.changes ?? []) {
+      // A moved file is no longer where an earlier diff left it.
+      if (c.change === 'move' && c.from) files.delete(c.from)
       files.set(c.path, {
         path: c.path,
         change: c.change,
         added: c.added ?? 0,
         removed: c.removed ?? 0,
         patch: c.patch,
+        ...(c.from ? { from: c.from } : {}),
       })
     }
   }

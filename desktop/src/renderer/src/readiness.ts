@@ -48,7 +48,7 @@ export type SetupProblem = {
 const NO_MODEL: SetupProblem = {
   scope: 'model',
   title: 'Connect a model',
-  body: 'omni needs an AI model before it can start. In Settings, under API providers, paste an OpenRouter key, or add an Anthropic or OpenAI key and then pick a model under Models & accounts.',
+  body: 'omni needs an AI model before it can start. In Settings, under AI services, paste an OpenRouter key, or add an Anthropic or OpenAI key and then pick a model under AI models.',
 }
 
 // setupProblem is what stands between a person and a first turn, if anything does. The

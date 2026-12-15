@@ -21,6 +21,10 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 // name, hash, then an optional step run on the page before the picture.
 const SHOTS = [
   ['transcript', 'session=everyday'],
+  ['tidy-up', 'session=tidy-up'],
+  ['tidy-up-open', 'session=tidy-up', `document.querySelector('.putback-moved').click()`],
+  ['tidy-up-changes', 'session=tidy-up', `document.querySelector('.turn-end .tool-row')?.click()`],
+  ['schedule-runs', 'screen=schedules&state=runs'],
   ['first-run', 'state=first-run'],
   ['first-run-today', 'state=first-run-today'],
   ['home', 'state=home'],

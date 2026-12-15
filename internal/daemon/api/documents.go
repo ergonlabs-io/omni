@@ -39,9 +39,8 @@ const (
 // past it are left for another call, and the reply says how many were drawn.
 const documentPagesBytes = 10 << 20
 
-// Approximate is what a pane says about its pages. The figures were measured
-// against Word's and PowerPoint's own drawing.
-const Approximate = "This preview is approximate: it isn't Word's or PowerPoint's own drawing. In omni's tests it scored 0.82 for likeness to Word's and 0.91 to PowerPoint's, and it leaves out watermarks. Open the file to see it exactly."
+// Approximate is what a pane says about its pages: in a person's words, not figures.
+const Approximate = "This preview may differ a little from how Word or PowerPoint draws it, and it leaves out watermarks. Open the file to see it exactly."
 
 // ApproximatePDF is what a pane says about a PDF's pages: they are omni's own
 // drawing, in its sandbox, never a viewer's, and the boxes are what omni's rules found.

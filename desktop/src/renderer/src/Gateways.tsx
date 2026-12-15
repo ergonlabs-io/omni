@@ -120,10 +120,10 @@ export function Gateways({ api, embedded, onList, replaceKeyOf }: { api: Gateway
   return (
     <>
       {embedded ? (
-        <p className="set-note gw-intro">Send omni’s own sessions to your company’s gateway or API, and use its models. A gateway’s key is kept in ~/.omni/credentials.</p>
+        <p className="set-note gw-intro">Send omni’s own sessions to your company’s AI service, and use its models. Its key is kept safely on this Mac.</p>
       ) : (
         <header className="set-head">
-          <h3>Inference gateways</h3>
+          <h3>Company or custom services</h3>
           <p>Send omni’s own sessions to your company’s gateway or API, and use its models.</p>
         </header>
       )}
@@ -139,7 +139,7 @@ export function Gateways({ api, embedded, onList, replaceKeyOf }: { api: Gateway
       {gateways.length === 0 && !form && !list.problem && (
         <div className="gw-empty">
           <Icon name="globe" size={20} />
-          <p>No gateways yet. Sessions use each model’s own API.</p>
+          <p>Nothing added yet. Sessions use each model maker’s own service.</p>
           <button className="btn primary" onClick={() => setForm('new')}>
             Add a gateway
           </button>
@@ -237,7 +237,7 @@ export function Connected({ model, onStart }: { model: string; onStart?: () => v
       </p>
       <strong>You’re set</strong>
       <p className="agent-note">
-        New sessions use <span className="gw-id">{model}</span>. You can change it later under Default model in Models &amp; accounts.
+        New sessions use <span className="gw-id">{model}</span>. You can change it later under Default model in AI models.
       </p>
       {onStart && (
         <div className="gw-line">
@@ -342,11 +342,11 @@ function ConnectOpenRouter({ api, existing, locked, onChanged, onDone }: { api: 
         >
           openrouter.ai/keys
         </a>
-        . The key is kept on this Mac, in ~/.omni/credentials. Your prompts, and what omni reads for them, are sent to openrouter.ai and on to the model’s maker.
+        . The key is kept safely on this Mac. Your prompts, and what omni reads for them, are sent to openrouter.ai and on to the model’s maker.
       </p>
       {choosing ? (
         <>
-          <p className="agent-note">Your key is saved. Choose the model new sessions use. You can change it later under Default model in Models &amp; accounts.</p>
+          <p className="agent-note">Your key is saved. Choose the model new sessions use. You can change it later under Default model in AI models.</p>
           <div className="gw-line gw-typed">
             <input type="search" aria-label="Search models" placeholder={`Search ${listed.length} models`} value={search} spellCheck={false} onChange={(e) => setSearch(e.target.value)} />
           </div>
@@ -739,7 +739,7 @@ function GatewayForm({ api, editing, onCancel, onDone }: { api: GatewayApi; edit
         {credential === 'key' && (
           <>
             <input type="password" aria-label="Key" value={key} autoComplete="off" spellCheck={false} placeholder={editing?.keySaved ? 'Saved. Leave empty to keep it' : undefined} onChange={(e) => setKey(e.target.value)} />
-            <span className="gw-hint">{editing?.keySaved ? 'It stays unless the address moves to another server.' : 'Kept in ~/.omni/credentials and can’t be shown again.'}</span>
+            <span className="gw-hint">{editing?.keySaved ? 'It stays unless the address moves to another server.' : 'Kept safely on this Mac and can’t be shown again.'}</span>
           </>
         )}
         {credential === 'none' && <span className="gw-hint">Only for a server on this machine.</span>}

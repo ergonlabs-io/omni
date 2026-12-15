@@ -3,6 +3,7 @@ import { type ChangedFile, enforcementLabel, formatTokens, isKind, type LogState
 import { Copy } from './Copy'
 import { Icon, type IconName } from './Icon'
 import { lastModel } from './lastModel'
+import { changeSummary } from './changeWords'
 import { Stat } from './Rows'
 import { TodoCard } from './SessionView'
 import { sentence } from './sentence'
@@ -28,8 +29,6 @@ export function Inspector({ session, project, log, files, over, onOpenFile }: Pr
     return row && isKind(row.item, 'todo') ? (row.item.steps ?? []) : []
   }, [log])
   const done = todo.filter((s) => s.status === 'completed').length
-  const added = files.reduce((n, f) => n + f.added, 0)
-  const removed = files.reduce((n, f) => n + f.removed, 0)
   const context = latestUsage(log)
   const model = lastModel(log, session.model)
   const where = wrappedWhere(session)
@@ -39,7 +38,7 @@ export function Inspector({ session, project, log, files, over, onOpenFile }: Pr
 
   return (
     <aside className={over ? 'rail over' : 'rail'} aria-label="Session details">
-      <Card title="Environment">
+      <Card title="About this session">
         <Fact icon="project" title={project}>
           {project}
         </Fact>
@@ -48,22 +47,25 @@ export function Inspector({ session, project, log, files, over, onOpenFile }: Pr
             <Path path={f.path} />
           </Fact>
         ))}
-        <Fact icon="model" title={model} mono>
-          {model ?? 'No model'}
-        </Fact>
         <Fact icon={enforced ? 'shield' : 'shieldOff'} title={enforced ? undefined : 'Only as strong as the agent’s own controls'}>
           <span className={enforced ? undefined : 'warn'}>{sentence(enforcementLabel(session.folderEnforcement))}</span>
         </Fact>
         {where && <Fact icon="terminal">{WHERE[where]}</Fact>}
-        <Fact icon="session" title={session.id} after={<Copy text={session.id} label="Copy session ID" />} mono>
-          {session.id}
-        </Fact>
+        <TechDetails>
+          <Fact icon="model" title={model} mono>
+            {model ?? 'No model'}
+          </Fact>
+          <Fact icon="session" title={session.id} after={<Copy text={session.id} label="Copy session ID" />} mono>
+            {session.id}
+          </Fact>
+          {context && <Fact icon="session">{formatTokens(context.used)} tokens used so far</Fact>}
+        </TechDetails>
       </Card>
 
       {context && (
-        <Card title="Context" summary={`${formatTokens(context.used)} tokens`} fixed>
+        <Card title="Conversation" summary={percent === undefined ? undefined : `${percent}% full`} fixed>
           {percent !== undefined && (
-            <div className="meter" role="img" aria-label={`${percent}% of context used`}>
+            <div className="meter" role="img" aria-label={`The conversation is ${percent}% full`}>
               <span style={{ width: `${percent}%` }} />
             </div>
           )}
@@ -73,12 +75,12 @@ export function Inspector({ session, project, log, files, over, onOpenFile }: Pr
       {files.length === 0 ? (
         <Card title="Changes" summary="None yet" fixed />
       ) : (
-        <Card title="Changes" summary={<Stat added={added} removed={removed} />}>
+        <Card title="Changes" summary={changeSummary(files)}>
           {log.windowStart > 0 && <p className="empty">Only the loaded history is counted.</p>}
           {files.map((f) => (
             <button key={f.path} className="file" title={`${CHANGE_LABELS[f.change] ?? f.change}: ${f.path}`} onClick={() => onOpenFile?.(f.path)}>
               <FileName path={f.path} />
-              <Stat added={f.added} removed={f.removed} />
+              {f.change === 'move' ? <span className="tag">moved</span> : f.change === 'delete' ? <span className="tag">deleted</span> : <Stat added={f.added} removed={f.removed} />}
             </button>
           ))}
         </Card>
@@ -101,6 +103,20 @@ export function Inspector({ session, project, log, files, over, onOpenFile }: Pr
         </Card>
       )}
     </aside>
+  )
+}
+
+// TechDetails folds away what only someone debugging wants: ids, the model's name, counts.
+function TechDetails({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button className="rail-more" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Icon name={open ? 'chevronDown' : 'chevronRight'} size={10} />
+        Details
+      </button>
+      {open && children}
+    </>
   )
 }
 

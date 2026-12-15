@@ -6,6 +6,7 @@ import {
   enforcementLabel,
   isKind,
   liveTool,
+  newMsgId,
   type LogState,
   type Session,
   sessionLabel,
@@ -41,6 +42,7 @@ import { ForceStop } from './ForceStop'
 import type { StopOutcome } from './stopOutcome'
 import { sentence } from './sentence'
 import { type AttachApi, type Chip, useAttachments } from './useAttachments'
+import { changeSummary } from './changeWords'
 import type { ReadCapture } from './consequence'
 import type { Decide } from './useScenarioLog'
 import { DEFAULT_VIEW, load, type Panes } from './useView'
@@ -166,7 +168,16 @@ export function SessionView({ model, log, streaming, actions, files, diffPath, o
   const takesFiles = session.state !== 'ended' && session.state !== 'unknown' && !session.stuckWriter && !offline
   const isFiles = (e: React.DragEvent) => takesFiles && e.dataTransfer.types.includes('Files')
   const tellWhy = typeHere
+  // One press sends the message again. Where it can't be sent just now, or there is
+  // nothing to send, the words go back in the box instead.
   const tryAgain = () => {
+    if (lastSent && takesFiles) {
+      void send(lastSent, newMsgId(), []).catch(() => {
+        setRefill(lastSent)
+        typeHere()
+      })
+      return
+    }
     setRefill(lastSent ?? '')
     typeHere()
   }
@@ -344,9 +355,7 @@ export function SessionView({ model, log, streaming, actions, files, diffPath, o
                       <span className="ico">
                         <Icon name="diff" size={14} />
                       </span>
-                      <span className="t">
-                        {files.length} {files.length === 1 ? 'file' : 'files'} changed
-                      </span>
+                      <span className="t">{changeSummary(files)}</span>
                       <Stat added={added} removed={removed} />
                       <span className="caret">
                         <Icon name="chevronRight" size={10} />

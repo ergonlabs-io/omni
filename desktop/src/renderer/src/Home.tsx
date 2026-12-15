@@ -20,7 +20,7 @@ type Props = {
   panes?: Panes
   status?: StatusResult // undefined until the daemon answers, or if it's too old to
   setup?: SetupApi // what the agent cards act on
-  onModels?: () => void // opens Settings on Models & accounts
+  onModels?: () => void // opens Settings on AI models
   schedules?: Schedule[] // the ones that are off and wait for the person, which Home lists under Needs you
   onSchedules?: () => void // opens the Schedules page
 }
@@ -57,7 +57,7 @@ export function Home({ items, onOpen, onNew, onExample, panes, status, setup, on
             {/* Said before the first session. The 1.0 app is signed ad hoc, so src/main/updater.ts
                 keeps updates off and it makes no network call of its own. A Developer ID build
                 checks GitHub: say so here when one ships. */}
-            <p className="home-keys">This version of omni doesn’t check for updates: you update it by hand, and Check for Updates… in the omni menu says why. The app makes no network calls of its own: requests to the AI model, and downloads you agree to, go from omni’s background service.</p>
+            <p className="home-keys">omni doesn’t update itself: you install new versions yourself. It only sends your messages to the AI model you choose, and downloads only what you agree to.</p>
             {status && problem && <Setup status={status} setup={setup} onModels={onModels} />}
             {!problem && (
               <button className="btn primary big" onClick={onNew}>

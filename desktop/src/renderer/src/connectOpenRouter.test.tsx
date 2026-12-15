@@ -56,7 +56,8 @@ describe('connecting OpenRouter from a key', () => {
   it('links to where a key is got, and says where it is kept', () => {
     const html = page('none')
     expect(html).toContain('href="https://openrouter.ai/keys"')
-    expect(html).toContain('~/.omni/credentials')
+    expect(html).toContain('kept safely on this Mac')
+    expect(html).not.toContain('.omni')
   })
 
   it('offers the listed models once the key is saved, with none picked for the person', () => {

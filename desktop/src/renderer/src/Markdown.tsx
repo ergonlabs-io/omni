@@ -94,6 +94,8 @@ export const Markdown = memo(function Markdown({ text: source }: { text: string 
           </div>
           )
         },
+        td: ({ children }) => <td className={text(children).length <= 24 ? 'short' : undefined}>{children}</td>,
+        th: ({ children }) => <th className={text(children).length <= 24 ? 'short' : undefined}>{children}</th>,
         table: ({ children }) => (
           <div className="table-box">
             <table>{children}</table>

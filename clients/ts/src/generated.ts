@@ -1035,6 +1035,7 @@ toolCallId?: (string | null)
 export interface FileChange {
 added?: (number | null)
 change: string
+from?: (string | null)
 newHash?: (string | null)
 oldHash?: (string | null)
 omitted?: (number | null)
