@@ -141,11 +141,17 @@ func edit(command string) (string, bool) {
 	if !ok {
 		return "", false
 	}
+	// A workdir moves the path somewhere the line wouldn't show, so only an empty one,
+	// which the tool reads as none, is passed over.
+	if _, given := args["workdir"]; given {
+		if dir, ok := str(args["workdir"]); !ok || dir != "" {
+			return "", false
+		}
+		delete(args, "workdir")
+	}
 	var keys []string
 	for k := range args {
-		if k != "workdir" {
-			keys = append(keys, k)
-		}
+		keys = append(keys, k)
 	}
 	slices.Sort(keys)
 	p, ok := text(args, "path")
@@ -208,24 +214,16 @@ func makeLine(name, content string) string {
 	return fmt.Sprintf("Make the file %s with %s", quote(name), lines(lineCount(content)))
 }
 
-// addedLines is how many whole lines a replacement adds after or before the text it
-// keeps as it was, and 0 where it does anything else.
+// addedLines is how many whole lines a replacement adds after the text it keeps as it
+// was, and 0 where it does anything else or that can't be told. The tool matches
+// old_str anywhere in a line, so only text put in after old_str's own line break, and
+// ending in one, is sure to add lines and leave the others as they were.
 func addedLines(before, after string) int {
-	if len(after) <= len(before) {
+	more, ok := strings.CutPrefix(after, before)
+	if !ok || !strings.HasSuffix(before, "\n") || !strings.HasSuffix(more, "\n") {
 		return 0
 	}
-	if more, ok := strings.CutPrefix(after, before); ok {
-		if strings.HasSuffix(before, "\n") && strings.HasSuffix(more, "\n") {
-			return lineCount(more)
-		}
-		if more, ok := strings.CutPrefix(more, "\n"); ok && !strings.HasSuffix(before, "\n") {
-			return strings.Count(more, "\n") + 1
-		}
-	}
-	if more, ok := strings.CutSuffix(after, before); ok && strings.HasSuffix(more, "\n") {
-		return lineCount(more)
-	}
-	return 0
+	return lineCount(more)
 }
 
 func lineCount(s string) int {

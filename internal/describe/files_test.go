@@ -77,9 +77,13 @@ func TestAnEditIsSaidByWhatItDoes(t *testing.T) {
 	tmp := "/private/var/folders/r8/z32lc9xs0dd2y4kgq152m0zw0000gn/T/omni-sandbox-2352365725/tmp/sum.py"
 	for _, c := range []struct{ in, want string }{
 		{`{"path":"notes.txt","old_str":"a","new_str":"b"}`, "Change the file “notes.txt”"},
-		{`{"path":"notes.txt","old_str":"a","new_str":"a\nb\nc\nd"}`, "Add 3 lines to “notes.txt”"},
+		{`{"path":"notes.txt","old_str":"a\n","new_str":"a\nb\nc\nd\n","workdir":""}`, "Add 3 lines to “notes.txt”"},
 		{`{"path":"notes.txt","old_str":"z\n","new_str":"z\ny\n"}`, "Add 1 line to “notes.txt”"},
-		{`{"path":"notes.txt","old_str":"z","new_str":"y\nz"}`, "Add 1 line to “notes.txt”"},
+		// old_str may sit in the middle of a line, which these would split or join.
+		{`{"path":"deploy.sh","old_str":"/tmp","new_str":"\n/tmp"}`, "Change the file “deploy.sh”"},
+		{`{"path":"deploy.sh","old_str":"rm -rf /","new_str":"rm -rf /\n# "}`, "Change the file “deploy.sh”"},
+		{`{"path":"notes.txt","old_str":"z","new_str":"y\nz"}`, "Change the file “notes.txt”"},
+		{`{"path":"notes.txt","old_str":"z\n","new_str":"y\nz\n"}`, "Change the file “notes.txt”"},
 		{`{"path":"notes.txt","old_str":"a","new_str":"abc"}`, "Change the file “notes.txt”"},
 		// A new line with no end of its own joins what follows it, so it isn't counted.
 		{`{"path":"notes.txt","old_str":"z\n","new_str":"z\ny"}`, "Change the file “notes.txt”"},
@@ -96,6 +100,9 @@ func TestAnEditIsSaidByWhatItDoes(t *testing.T) {
 	}
 	for _, in := range []string{
 		`{"path":"a","old_str":"x"}`,
+		`{"path":"a","workdir":"/etc","old_str":"x","new_str":"y"}`,
+		`{"path":"a","workdir":"../Library","create":"x"}`,
+		`{"path":"a","workdir":null,"create":"x"}`,
 		`{"path":"a","create":"x","old_str":"y","new_str":"z"}`,
 		`{"path":"a","create":"x","edits":[{"text":"y"}]}`,
 		`{"path":"a","create":null}`,
