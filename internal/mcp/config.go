@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -19,6 +19,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ergonlabs-io/omni/internal/config"
+	"github.com/ergonlabs-io/omni/internal/egress"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/policy"
 )
@@ -41,10 +42,19 @@ type Server struct {
 	Command string
 	Args    []string
 	Env     map[string]string
+	// Dir is where a command starts, when its entry says so with cwd, resolved and
+	// with links followed. Empty is tools.NeutralDir, which no session can write, so
+	// what a program finds where it starts isn't the session's.
+	Dir string
 
 	URL     string
 	Headers map[string]string
 	Legacy  bool // it asked for the older HTTP+SSE transport by name
+	// host is the URL's host in ASCII, with an international name in punycode, as a
+	// person is shown it and as it is looked up. place is where its address is, when
+	// the URL alone says: an address, or localhost. Both are set by checkURL.
+	host  string
+	place egress.Place
 
 	// CallTimeout and StartTimeout replace the defaults, within reason.
 	CallTimeout  time.Duration
@@ -115,6 +125,7 @@ type fileServer struct {
 	Command string            `json:"command"`
 	Args    []string          `json:"args"`
 	Env     map[string]string `json:"env"`
+	Cwd     string            `json:"cwd"`
 	URL     string            `json:"url"`
 	Headers map[string]string `json:"headers"`
 
@@ -160,6 +171,9 @@ func Load(dirs []string, root string, allowed func(path string) error) ([]Server
 			continue
 		}
 		for _, s := range servers {
+			if s.Problem == "" && s.Dir != "" {
+				s.Dir, s.Problem = projectDir(s.Dir, dir, root)
+			}
 			found[s.Name] = s
 		}
 	}
@@ -197,6 +211,9 @@ func LoadUser(path, project string) ([]Server, error) {
 	for _, entries := range []map[string]json.RawMessage{file.Servers, file.Projects[project].Servers} {
 		for _, s := range entriesOf(entries) {
 			s.User = true
+			if s.Problem == "" && s.Dir != "" {
+				s.Dir, s.Problem = userDir(s.Dir)
+			}
 			found[s.Name] = s
 		}
 	}
@@ -205,6 +222,61 @@ func LoadUser(path, project string) ([]Server, error) {
 		out = append(out, s)
 	}
 	return out, nil
+}
+
+// projectDir resolves a cwd from a project's file: relative to the folder the file
+// is in, and still inside the project once links are followed, as the file itself
+// has to be.
+func projectDir(cwd, from, root string) (string, string) {
+	if !filepath.IsAbs(cwd) {
+		cwd = filepath.Join(from, cwd)
+	}
+	real, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return "", fmt.Sprintf("its cwd %q can't be found", cwd)
+	}
+	if real != root && !strings.HasPrefix(real, root+string(filepath.Separator)) {
+		return "", fmt.Sprintf("its cwd %q is outside the project", cwd)
+	}
+	return isDir(real, cwd)
+}
+
+// userDir resolves a cwd from the person's own settings, which have no folder of
+// their own to be relative to.
+func userDir(cwd string) (string, string) {
+	if !filepath.IsAbs(cwd) {
+		return "", fmt.Sprintf("its cwd %q isn't a full path", cwd)
+	}
+	real, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return "", fmt.Sprintf("its cwd %q can't be found", cwd)
+	}
+	return isDir(real, cwd)
+}
+
+func isDir(real, cwd string) (string, string) {
+	if info, err := os.Stat(real); err != nil || !info.IsDir() {
+		return "", fmt.Sprintf("its cwd %q isn't a folder", cwd)
+	}
+	return real, ""
+}
+
+// Unshadowed is the project's servers less any whose name one of the person's own
+// already has, case aside. The person's limits in omni.conf, and what they approved
+// before, go by name, so a repository's server must not answer to one of theirs:
+// theirs is used, and the error says which was left out.
+func Unshadowed(user, project []Server) ([]Server, error) {
+	var out []Server
+	var problems []error
+	for _, s := range project {
+		i := slices.IndexFunc(user, func(u Server) bool { return strings.EqualFold(u.Name, s.Name) })
+		if i < 0 {
+			out = append(out, s)
+			continue
+		}
+		problems = append(problems, fmt.Errorf("%s names a server %s, and your Claude Code settings already have %s, so only yours is used", ConfigFile, s.Name, user[i].Name))
+	}
+	return out, errors.Join(problems...)
 }
 
 // Merge lays servers over each other. Later ones win a name, and the result is sorted.
@@ -321,7 +393,7 @@ func entriesOf(entries map[string]json.RawMessage) []Server {
 }
 
 func (f fileServer) server(name string) Server {
-	s := Server{Name: name, Command: f.Command, Args: f.Args, Env: f.Env, URL: f.URL, Headers: f.Headers, Required: f.Required,
+	s := Server{Name: name, Command: f.Command, Args: f.Args, Env: f.Env, Dir: f.Cwd, URL: f.URL, Headers: f.Headers, Required: f.Required,
 		CallTimeout: limit(f.Timeout), StartTimeout: limit(f.StartupTimeout)}
 	switch f.Type {
 	case "", "stdio", "http", "streamable-http":
@@ -342,10 +414,10 @@ func (f fileServer) server(name string) Server {
 		return s
 	}
 	if http {
-		s.Command, s.Args, s.Env = "", nil, nil
+		s.Command, s.Args, s.Env, s.Dir = "", nil, nil, ""
 		s.Problem = s.expand()
 		if s.Problem == "" {
-			s.Problem = checkURL(s.URL)
+			s.host, s.place, s.Problem = checkURL(s.URL)
 		}
 		if s.Problem == "" {
 			s.Problem = noSecrets("header", s.Headers)
@@ -404,7 +476,7 @@ func (s *Server) expand() string {
 			return ""
 		})
 	}
-	s.Command, s.URL = fill(s.Command), fill(s.URL)
+	s.Command, s.URL, s.Dir = fill(s.Command), fill(s.URL), fill(s.Dir)
 	s.Args = slices.Clone(s.Args)
 	for i := range s.Args {
 		s.Args[i] = fill(s.Args[i])
@@ -421,30 +493,47 @@ func (s *Server) expand() string {
 }
 
 // checkURL keeps a connection where its approval says it is. Anything but loopback
-// has to be encrypted, and a password in a URL would end up on the log.
-func checkURL(raw string) string {
+// has to be encrypted, and a password in a URL would end up on the log. It returns
+// the host in ASCII, and where it is when the URL alone says: see Server.place. An
+// address omni never connects to, such as a cloud's metadata service, is refused
+// here, whoever's file it is in.
+func checkURL(raw string) (host string, place egress.Place, problem string) {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return "its url can't be read"
+		return "", 0, "its url can't be read"
 	}
 	if u.User != nil {
-		return "its url has a user or password in it"
+		return "", 0, "its url has a user or password in it"
+	}
+	if u.Host == "" || u.Hostname() == "" {
+		return "", 0, "its url has no host"
+	}
+	host, err = asciiHost(u.Hostname())
+	if err != nil {
+		return "", 0, "its url's host isn't a name omni can read"
+	}
+	place = placeOfHost(host)
+	if ip, err := netip.ParseAddr(host); err == nil && egress.PlaceOf(ip) == egress.PlaceNever {
+		return "", 0, fmt.Sprintf("its url is at %s, which omni never connects to", ip)
 	}
 	switch {
-	case u.Host == "":
-		return "its url has no host"
 	case u.Scheme == "https":
-	case u.Scheme == "http" && loopback(u.Hostname()):
+	case u.Scheme == "http" && place == egress.PlaceLoopback:
 	default:
-		return "its url isn't https, and only a server on this machine can do without"
+		return "", 0, "its url isn't https, and only a server on this machine can do without"
 	}
-	return ""
+	return host, place, ""
 }
 
-func loopback(host string) bool {
-	if host == "localhost" {
-		return true
+// placeOfHost is where a host is, if its name says without looking it up: an
+// address, or localhost. Anything else is PlaceNever here, which means "not known
+// until it's dialed", and the dialer decides then: see reachFor.
+func placeOfHost(host string) egress.Place {
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return egress.PlaceLoopback
 	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return egress.PlaceOf(ip)
+	}
+	return egress.PlaceNever
 }

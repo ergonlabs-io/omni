@@ -67,7 +67,18 @@ func newHTTPClient(s Server, offer offer, wrap func(http.RoundTripper) http.Roun
 	if err != nil {
 		return nil, err
 	}
-	var base http.RoundTripper = http.DefaultTransport.(*http.Transport).Clone()
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if s.launcher == nil {
+		// A configured server's: one of omni's own is reached over its own socket.
+		host, place, problem := checkURL(s.URL)
+		if problem != "" {
+			return nil, errors.New(problem)
+		}
+		// No proxy: the address dialed has to be the server's, for holdTo to judge it.
+		transport.Proxy = nil
+		transport.DialContext = holdTo(reachFor(place, s.User), host)
+	}
+	var base http.RoundTripper = transport
 	if wrap != nil {
 		base = wrap(base)
 	}

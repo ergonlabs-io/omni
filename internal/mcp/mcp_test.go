@@ -670,7 +670,8 @@ func TestConfinementDecidesHowAServerRuns(t *testing.T) {
 	sb := &recorder{}
 	b.env.Sandbox = sb
 	b.ok(`{"server":"a"}`)
-	if sb.cmd.Dir != b.env.Workspace || sb.cmd.Escalation != tools.EscalateNone {
+	// It starts where the session can't write, not in its workspace.
+	if sb.cmd.Dir != tools.NeutralDir || !sb.cmd.Neutral || sb.cmd.Private != "" || sb.cmd.Escalation != tools.EscalateNone {
 		t.Fatalf("command: %+v", sb.cmd)
 	}
 	// A variable for the wrapper would run before confinement does.

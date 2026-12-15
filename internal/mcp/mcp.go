@@ -67,6 +67,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/egress"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/ledger"
 	"github.com/ergonlabs-io/omni/internal/mcp/auth"
@@ -779,7 +780,10 @@ func (m *Servers) connection(ctx context.Context, call tools.Call, s *server, in
 	if err != nil {
 		return nil, err
 	}
-	if err := approveStart(ctx, call, s.Server, in, env, m.opts.Auth, m.secretNote(secrets)); err != nil {
+	if len(secrets) > 0 && tools.SandboxOff(env.Sandbox) {
+		return nil, refused("%s has a secret bound to it, and sandbox.external is on, so it isn't started: any of the session's commands could change what it runs, and read the secret", s.Name)
+	}
+	if err := approveStart(ctx, call, s.Server, in, env, m.opts.Auth, m.secretNote(secrets), m.startFacts(s.Server)); err != nil {
 		return nil, err
 	}
 	if len(secrets) > 0 {
@@ -865,13 +869,58 @@ func (c *connection) report(env tools.Env, m *Servers) error {
 	}})
 }
 
+// placeWords is how an approval says where a host is.
+var placeWords = map[string]string{
+	event.ServerPlaceLoopback: "on this computer",
+	event.ServerPlacePrivate:  "on a private network",
+	event.ServerPlacePublic:   "on the internet",
+}
+
+// startFacts is what an approval to start s is told about where it runs or what it
+// reaches. Every connection is held to the place it names: see reachFor.
+func (m *Servers) startFacts(s Server) *event.ServerStart {
+	facts := &event.ServerStart{Origin: event.ServerOriginProject}
+	if s.User {
+		facts.Origin = event.ServerOriginUser
+	}
+	if s.URL != "" {
+		host, place, problem := checkURL(s.URL)
+		if problem != "" {
+			return facts
+		}
+		facts.Host, facts.LookAlike = host, lookAlike(host)
+		switch reachFor(place, s.User) {
+		case egress.PlacePublic:
+			facts.Place = event.ServerPlacePublic
+		case egress.PlacePrivate:
+			facts.Place = event.ServerPlacePrivate
+		case egress.PlaceLoopback:
+			// A name in the person's own settings can be anywhere, which is no place to
+			// name. An address or localhost is this computer.
+			if place == egress.PlaceLoopback {
+				facts.Place = event.ServerPlaceLoopback
+			}
+		}
+		return facts
+	}
+	if s.Dir != "" {
+		facts.Dir = s.Dir
+		var folders []event.Folder
+		if m.opts.Folders != nil {
+			folders = m.opts.Folders()
+		}
+		facts.DirWritable = passesThrough(s.Dir, folders)
+	}
+	return facts
+}
+
 // approveStart asks to run a server. Everything shown is checked or fixed here, so
 // an approver sees what will happen, and only Justification is the model's.
-func approveStart(ctx context.Context, call tools.Call, s Server, in input, env tools.Env, signIns Auth, secretNote string) error {
+func approveStart(ctx context.Context, call tools.Call, s Server, in input, env tools.Env, signIns Auth, secretNote string, facts *event.ServerStart) error {
 	if s.launcher != nil || s.own != nil {
 		return approveShipped(ctx, call, s, in, env)
 	}
-	subject := event.Subject{Type: "tool", Tool: "mcp", Escalation: in.Escalate}
+	subject := event.Subject{Type: "tool", Tool: "mcp", Escalation: in.Escalate, Server: facts}
 	var title string
 	if s.URL != "" {
 		subject.Command = s.URL
@@ -879,6 +928,16 @@ func approveStart(ctx context.Context, call tools.Call, s Server, in input, env 
 			subject.Command += " with headers " + strings.Join(sortedKeys(s.Headers), ", ")
 		}
 		title = fmt.Sprintf("Connect to MCP server %s from %s. It is reached from outside the sandbox, and gets whatever the model sends it.", s.Name, s.origin())
+		if facts != nil && facts.Host != "" {
+			title += fmt.Sprintf(" Its host is %q", facts.Host)
+			if where := placeWords[facts.Place]; where != "" {
+				title += ", " + where
+			}
+			title += "."
+			if facts.LookAlike != "" {
+				title += " Careful: " + facts.LookAlike + "."
+			}
+		}
 		if signIns != nil {
 			if use := signIns.Describe(s.URL); use != "" {
 				title += fmt.Sprintf(" omni will use %s for this server, so what the session does there, it does as you.", use)
@@ -894,6 +953,13 @@ func approveStart(ctx context.Context, call tools.Call, s Server, in input, env 
 		if tools.SandboxOff(env.Sandbox) {
 			title = fmt.Sprintf("Start MCP server %s from %s, a command that runs with no sandbox of omni's (sandbox.external is on), "+
 				"so it can reach and change whatever this machine lets it.", s.Name, s.origin())
+		}
+		if facts != nil && facts.Dir != "" {
+			title += fmt.Sprintf(" It starts in %q", facts.Dir)
+			if facts.DirWritable {
+				title += ", a folder the session can write"
+			}
+			title += "."
 		}
 		title += secretNote
 	}

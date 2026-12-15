@@ -466,6 +466,8 @@ func (s *Session) loadServers() ([]mcp.Server, error) {
 	if inProject == nil && err != nil {
 		return nil, err
 	}
+	inProject, shadowed := mcp.Unshadowed(user, inProject)
+	err = errors.Join(err, shadowed)
 	servers := mcp.Merge(user, inProject, mcp.Shipped(s.cfg.FirstParty), s.cfg.OwnServers)
 	if s.cfg.MCPLimits == nil {
 		return servers, err
@@ -507,6 +509,7 @@ func StdioServer(workspace, userSettings, name string) (mcp.Server, error) {
 	if inProject == nil {
 		return mcp.Server{}, err
 	}
+	inProject, _ = mcp.Unshadowed(user, inProject)
 	for _, s := range mcp.Merge(user, inProject) {
 		if s.Name != name {
 			continue

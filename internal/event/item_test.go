@@ -65,6 +65,8 @@ func allBodies() []Body {
 				},
 				Document: &DocumentPreview{Path: "plan.docx", Source: "old.docx", New: true, Before: "sha256:a", After: "sha256:b",
 					Patch: "@@ changed paragraph @@\n- p2 old\n+ p2 new\n", Changes: 2, Omitted: 1, Cut: true},
+				Server: &ServerStart{Origin: ServerOriginProject, Dir: "/repo/tools", DirWritable: true, Host: "xn--gthub-n2e.com",
+					Place: ServerPlacePublic, LookAlike: "its host name mixes letters from Latin and Cyrillic in one part"},
 			},
 			ReasonCode: ReasonSandboxEscalation, Justification: "the tests need it",
 			Options: []ApprovalOption{AllowOnce}, ExpiresAtMs: &done,

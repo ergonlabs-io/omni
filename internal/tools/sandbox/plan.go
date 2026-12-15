@@ -457,6 +457,26 @@ func (p *plan) addLocks(locks []lockedName) {
 }
 
 // reachable lists every root a command can see.
+// usePrivate gives the command a directory of its own in place of the session's
+// scratch: see tools.Command.Private. One that the session's commands could reach
+// isn't private, and is refused rather than used.
+func (p *plan) usePrivate(dir string) error {
+	real, err := project.Canonical(dir)
+	if err != nil {
+		return fmt.Errorf("private directory: %w", err)
+	}
+	if !filepath.IsAbs(real) || withinAny(p.reachable(), real) || within(real, p.scratch) {
+		return fmt.Errorf("private directory %s is somewhere the session's commands reach", dir)
+	}
+	for _, sub := range []string{"home", "tmp", "cache"} {
+		if err := os.MkdirAll(filepath.Join(real, sub), 0o700); err != nil {
+			return fmt.Errorf("private directory: %w", err)
+		}
+	}
+	p.scratch = real
+	return nil
+}
+
 func (p *plan) reachable() []string {
 	roots := slices.Concat(p.system, p.read, p.attached, []string{p.scratch})
 	for _, f := range p.folders {

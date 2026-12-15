@@ -202,6 +202,12 @@ type Sandbox interface {
 	Explain(output string) string
 }
 
+// NeutralDir is where a command with Neutral starts: the root of the filesystem,
+// which nobody but the system can write, and nothing a session does can put
+// anything in, so a program that looks for its packages or its settings where it
+// starts finds none of the session's.
+const NeutralDir = "/"
+
 // Unconfined is a Sandbox that allows everything. It is for tests and benchmarks, and
 // says nothing of the network, so a command it runs doesn't taint: a test that wants
 // one that does sets Network itself.
@@ -228,6 +234,16 @@ type Command struct {
 	Argv []string
 	Env  []string
 	Dir  string
+	// Neutral starts the command at NeutralDir, whatever Dir says, and is how a
+	// sandbox knows that a working directory outside the session's folders was meant.
+	// Only an MCP server's start sets it: a model never chooses where one starts.
+	Neutral bool
+	// Private, if set, is a directory the daemon made for this command alone. A
+	// sandbox gives it the command in place of the session's scratch, as its home,
+	// temporary files and caches, so nothing another of the session's commands left
+	// there can be picked up by this one. It must exist, and stay where no other
+	// command of the session reaches.
+	Private string
 	// Escalation has been approved by the time a Sandbox sees it, and the command
 	// it returns must carry the same value.
 	Escalation Escalation

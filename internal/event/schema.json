@@ -2869,6 +2869,67 @@
       ],
       "type": "object"
     },
+    "ServerStart": {
+      "properties": {
+        "dir": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dirWritable": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "host": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lookAlike": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "origin": {
+          "type": "string"
+        },
+        "place": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "origin"
+      ],
+      "type": "object"
+    },
     "Sharing": {
       "properties": {
         "action": {
@@ -3015,6 +3076,16 @@
           ]
         },
         "responseSchema": {},
+        "server": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ServerStart"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "source": {
           "anyOf": [
             {

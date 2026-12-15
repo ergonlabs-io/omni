@@ -10,6 +10,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/auth"
 	folderAccess "github.com/ergonlabs-io/omni/internal/project"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 // StdioAuth is what a session can ask of the secrets people have bound to stdio
@@ -78,17 +79,20 @@ func (m *Servers) secretNote(secrets []auth.EnvSecret) string {
 
 // rewritable says how a session could replace what a server runs, or "" if it found
 // no way: the program, wherever PATH finds it and wherever a link leads, a directory
-// on PATH before it, and any argument that names a file, all have to be somewhere the
-// session can't write. It can't see what a program loads by itself, such as a
-// package npx finds under the working directory, which is why an approval says so.
+// on PATH before it, where it starts, and any argument that names a file, all have
+// to be somewhere the session can't write. Where it starts matters because npx looks
+// for a package there first, and Python imports from it. Its home and caches are its
+// own: see connectStdio.
 func rewritable(s Server, folders []event.Folder) string {
 	writable := func(path string) bool { return passesThrough(path, folders) }
-	workspace := ""
-	for _, f := range folders {
-		if f.Access == event.AccessRW {
-			workspace = f.Path
-			break
-		}
+	start := s.Dir
+	if start == "" {
+		// Nothing a session does can write there: a server can't escalate to full,
+		// one with a secret doesn't start under sandbox.external, and under
+		// bubblewrap the root is the server's own.
+		start = tools.NeutralDir
+	} else if writable(start) {
+		return "it starts in " + start + ", a folder the session can write"
 	}
 	program := s.Command
 	if strings.Contains(program, "/") {
@@ -100,7 +104,7 @@ func rewritable(s Server, folders []event.Folder) string {
 		}
 	} else {
 		found := false
-		for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		for _, dir := range filepath.SplitList(serverPATH()) {
 			if dir == "" || !filepath.IsAbs(dir) {
 				return "PATH has a relative directory in it"
 			}
@@ -127,10 +131,7 @@ func rewritable(s Server, folders []event.Folder) string {
 			}
 			path := word
 			if !filepath.IsAbs(path) {
-				if workspace == "" {
-					continue
-				}
-				path = filepath.Join(workspace, path)
+				path = filepath.Join(start, path)
 			}
 			_, err := os.Lstat(path)
 			exists := err == nil || !errors.Is(err, fs.ErrNotExist)

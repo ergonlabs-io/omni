@@ -193,7 +193,8 @@ func answer(req testRequest) []byte {
 		text, isError := args.Text, false
 		switch req.Params.Name {
 		case "environment":
-			text = strings.Join(os.Environ(), "\n")
+			wd, _ := os.Getwd()
+			text = "cwd=" + wd + "\n" + strings.Join(os.Environ(), "\n")
 		case "digest":
 			// Whether a variable arrived, and what it was, without it coming back.
 			sum := sha256.Sum256([]byte(os.Getenv(args.Text)))

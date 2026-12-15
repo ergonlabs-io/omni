@@ -432,12 +432,45 @@ type Subject struct {
 	// worker on a private copy before the person is asked. omni sets it, never the
 	// model; but its Patch is the document's own words, so a client shows it as
 	// content, never as omni's.
-	Document       *DocumentPreview `json:"document,omitempty"`
-	ResponseSchema json.RawMessage  `json:"responseSchema,omitempty"`
+	Document *DocumentPreview `json:"document,omitempty"`
+	// Server is what omni worked out about an MCP server it is asked to start or
+	// connect to, set only for that.
+	Server         *ServerStart    `json:"server,omitempty"`
+	ResponseSchema json.RawMessage `json:"responseSchema,omitempty"`
 	// FieldOrder is the order the asker listed ResponseSchema's properties in. An
 	// object doesn't keep one once it has been decoded, in omni or in a client.
 	FieldOrder []string `json:"fieldOrder,omitempty"`
 }
+
+// ServerStart is an MCP server as omni found it before asking to start one. omni
+// works each field out, but Dir and Host come from a settings file a repository may
+// have written, so a client shows them quoted, as it shows Command.
+type ServerStart struct {
+	// Origin is where the server is configured: ServerOriginProject or ServerOriginUser.
+	Origin string `json:"origin"`
+	// Dir is where a command starts, when its entry names a folder. Empty is omni's
+	// own: the root of the filesystem, which nothing a session does can change.
+	Dir string `json:"dir,omitempty"`
+	// DirWritable says the session can write Dir, so it could leave there what the
+	// server's program looks for where it starts.
+	DirWritable bool `json:"dirWritable,omitempty"`
+	// Host is a URL's host as DNS spells it, an international name in punycode.
+	Host string `json:"host,omitempty"`
+	// Place is where Host is: ServerPlaceLoopback, ServerPlacePrivate or
+	// ServerPlacePublic. A connection that would go anywhere nearer is refused.
+	Place string `json:"place,omitempty"`
+	// LookAlike, if set, says why Host could pass for another name, as omni words it.
+	LookAlike string `json:"lookAlike,omitempty"`
+}
+
+const (
+	ServerOriginProject = "project"
+	ServerOriginUser    = "user"
+
+	ServerPlaceLoopback = "loopback"
+	ServerPlacePrivate  = "private"
+	ServerPlacePublic   = "public"
+)
 
 // Action is one browser or computer-use step, as policy rules on it and as a person
 // is asked about it. Nothing here is a page's or a model's words: the daemon works

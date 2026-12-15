@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +26,18 @@ const stopGrace = 2 * time.Second
 // server by being left in.
 var serverEnv = []string{"PATH", "USER", "LOGNAME", "SHELL", "TZ", "LANG", "LC_ALL"}
 
+// serverPATH is the daemon's PATH less any empty or relative entry, which would be
+// looked in from wherever the server starts.
+func serverPATH() string {
+	var keep []string
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if dir != "" && filepath.IsAbs(dir) {
+			keep = append(keep, dir)
+		}
+	}
+	return strings.Join(keep, string(filepath.ListSeparator))
+}
+
 // connectStdio starts a server and connects to it. Variables it declares are set by
 // env inside the sandbox, because a variable handed to the sandbox's own wrapper
 // would run before confinement does: LD_PRELOAD is one. The sandbox would drop them
@@ -32,24 +45,54 @@ var serverEnv = []string{"PATH", "USER", "LOGNAME", "SHELL", "TZ", "LANG", "LC_A
 //
 // secrets are what a person bound to exactly this command. See withSecrets.
 func connectStdio(ctx context.Context, env tools.Env, s Server, esc tools.Escalation, offer offer, secrets []auth.EnvSecret) (*client, error) {
-	cmd := tools.Command{Argv: withSecrets(argv(s), secrets), Dir: env.Workspace, Escalation: esc}
+	cmd := tools.Command{Argv: withSecrets(argv(s), secrets), Dir: s.Dir, Escalation: esc}
+	if s.Dir == "" {
+		cmd.Dir, cmd.Neutral = tools.NeutralDir, true
+	}
 	for _, name := range serverEnv {
 		if value, ok := os.LookupEnv(name); ok {
+			if name == "PATH" {
+				value = serverPATH()
+			}
 			cmd.Env = append(cmd.Env, name+"="+value)
 		}
 	}
+	// A server with secrets gets a home and caches of its own: the session's scratch
+	// is the session's to write, and npx, pip and the rest read their settings and
+	// packages from there.
+	cleanup := func() {}
+	if len(secrets) > 0 {
+		private, err := os.MkdirTemp("", "omni-mcp-")
+		if err != nil {
+			return nil, err
+		}
+		cmd.Private = private
+		cleanup = func() { os.RemoveAll(private) }
+	}
 	svc, err := tools.StartService(env, cmd)
 	if err != nil {
+		cleanup()
 		return nil, err
 	}
 	if err := giveSecrets(svc, secrets); err != nil {
 		svc.Stop(stopGrace)
+		cleanup()
 		return nil, err
 	}
 	stopServer, err := recordServer(svc, s, offer.record)
 	if err != nil {
 		svc.Stop(stopGrace)
+		cleanup()
 		return nil, err
+	}
+	if len(secrets) > 0 {
+		stop := stopServer
+		stopServer = func() {
+			stop()
+			if svc.Ended() {
+				cleanup()
+			}
+		}
 	}
 	var pipe io.ReadWriteCloser = servicePipe{svc}
 	scrub := func(text string) string { return text }

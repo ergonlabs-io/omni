@@ -283,6 +283,7 @@ SearchSessionsParams?: SearchSessionsParams
 SearchSessionsResult?: SearchSessionsResult
 SeqRange?: SeqRange
 SeqResult?: SeqResult
+ServerStart?: ServerStart
 Session?: Session
 SessionModelsResult?: SessionModelsResult
 SessionRef?: SessionRef
@@ -486,6 +487,7 @@ escalation?: (string | null)
 fieldOrder?: (string[] | null)
 hosts?: (string[] | null)
 responseSchema?: unknown
+server?: (ServerStart | null)
 source?: (string | null)
 tool?: (string | null)
 type: string
@@ -522,6 +524,14 @@ omitted?: (number | null)
 patch: string
 path: string
 source?: (string | null)
+}
+export interface ServerStart {
+dir?: (string | null)
+dirWritable?: (boolean | null)
+host?: (string | null)
+lookAlike?: (string | null)
+origin: string
+place?: (string | null)
 }
 export interface WakeRef {
 fork?: (string | null)

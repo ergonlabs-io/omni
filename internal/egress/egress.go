@@ -48,6 +48,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -230,6 +231,67 @@ func Public(a netip.Addr) bool {
 	}
 	return true
 }
+
+// Place is where an address is, as a person would be told it.
+type Place int
+
+const (
+	// PlaceNever is an address nothing of omni's connects to at any reach: link-local,
+	// where cloud metadata services answer, Azure's host endpoint, multicast, the
+	// wildcards, every IPv6 form that embeds an IPv4 address, and the reserved and
+	// documentation ranges.
+	PlaceNever Place = iota
+	// PlaceLoopback is this computer.
+	PlaceLoopback
+	// PlacePrivate is a private network: RFC 1918, carrier NAT (where tailnets live)
+	// and unique local IPv6.
+	PlacePrivate
+	// PlacePublic is what ReachPublic may dial: see Public.
+	PlacePublic
+)
+
+func (p Place) String() string {
+	switch p {
+	case PlaceLoopback:
+		return "this computer"
+	case PlacePrivate:
+		return "a private network"
+	case PlacePublic:
+		return "the internet"
+	}
+	return "an address omni never connects to"
+}
+
+// metadataAddrs answer inside private and carrier-NAT ranges, so those ranges being
+// allowed doesn't allow them.
+var metadataAddrs = []netip.Addr{
+	netip.MustParseAddr("fd00:ec2::254"),   // AWS, over IPv6
+	netip.MustParseAddr("100.100.100.200"), // Alibaba
+}
+
+// PlaceOf says where an address is. It reuses what Public refuses, so the two never
+// disagree about what the internet is: an address Public allows is PlacePublic, and
+// of the rest only loopback and the private ranges are anywhere at all. An IPv4
+// address written as IPv6 is judged by the IPv4 address it carries.
+func PlaceOf(a netip.Addr) Place {
+	if !a.IsValid() || a.Zone() != "" {
+		return PlaceNever
+	}
+	a = a.Unmap()
+	switch {
+	case slices.Contains(metadataAddrs, a):
+		return PlaceNever
+	case Public(a):
+		return PlacePublic
+	case a.IsLoopback():
+		return PlaceLoopback
+	case a.IsPrivate(), carrierNAT.Contains(a):
+		return PlacePrivate
+	}
+	return PlaceNever
+}
+
+var carrierNAT = netip.MustParsePrefix("100.64.0.0/10")
 
 var loopbackAddr = netip.MustParseAddr("127.0.0.1")
 

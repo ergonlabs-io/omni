@@ -54,7 +54,11 @@ func (s *Sandbox) orgInherits(k string) bool { return slices.Contains(s.env.OrgI
 // As in Codex's shell_environment_policy, a variable is inherited, then excluded, then
 // set, so set beats exclude. Unlike it, nothing here inherits everything: that would
 // rest on a pattern to catch every credential.
-func (s *Sandbox) stripEnv(environ []string) []string {
+func (s *Sandbox) stripEnv(environ []string) []string { return s.stripEnvAt(environ, s.scratch) }
+
+// stripEnvAt is stripEnv with scratch standing for the session's: a command with a
+// private directory of its own has its home and caches there.
+func (s *Sandbox) stripEnvAt(environ []string, scratch string) []string {
 	last := map[string]string{}
 	for _, kv := range environ {
 		if k, v, ok := strings.Cut(kv, "="); ok && s.keeps(k, v) {
@@ -72,12 +76,12 @@ func (s *Sandbox) stripEnv(environ []string) []string {
 	}
 	out = append(out,
 		envMarker+"=1",
-		"HOME="+filepath.Join(s.scratch, "home"),
-		"TMPDIR="+filepath.Join(s.scratch, "tmp"),
-		"XDG_CACHE_HOME="+filepath.Join(s.scratch, "cache"),
-		"GOCACHE="+filepath.Join(s.scratch, "cache", "go-build"),
-		"npm_config_cache="+filepath.Join(s.scratch, "cache", "npm"),
-		"PIP_CACHE_DIR="+filepath.Join(s.scratch, "cache", "pip"),
+		"HOME="+filepath.Join(scratch, "home"),
+		"TMPDIR="+filepath.Join(scratch, "tmp"),
+		"XDG_CACHE_HOME="+filepath.Join(scratch, "cache"),
+		"GOCACHE="+filepath.Join(scratch, "cache", "go-build"),
+		"npm_config_cache="+filepath.Join(scratch, "cache", "npm"),
+		"PIP_CACHE_DIR="+filepath.Join(scratch, "cache", "pip"),
 	)
 	if s.gitConfig != "" {
 		out = append(out, "GIT_CONFIG_GLOBAL="+s.gitConfig)

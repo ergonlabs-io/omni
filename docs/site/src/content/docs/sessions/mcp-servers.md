@@ -2,7 +2,7 @@
 title: MCP servers
 summary: How native sessions use the servers in a project's .mcp.json, what has to
   be approved, and what a server can and can't reach.
-last_updated: 2026-12-07
+last_updated: 2026-12-15
 related:
   - ../configuration/configuration-file/
   - ../configuration/credentials/
@@ -25,7 +25,9 @@ a name wins.
 ```
 
 Servers you've set up for yourself in `~/.claude.json` count too, both the ones for
-everywhere and the ones for this project. A project's definition of a name wins.
+everywhere and the ones for this project. A project's server can't take the name of one
+of yours, in any case: yours is used, and the session is told the project's was left
+out. Your limits in `omni.conf` go by name, so they always mean your server.
 
 A server started with `npx` or `uvx` fetches itself on first use, so that start needs
 network, which is asked for like any other. Without it the server doesn't start, and
@@ -44,6 +46,7 @@ An entry can also set:
 | `timeout` | Milliseconds one request gets. Default 5 minutes |
 | `startupTimeout` | Milliseconds a server gets to start. Default 30 seconds |
 | `required` | A turn stops if the server can't be used, as when its entry is wrong. It doesn't start the server: that still takes an approval |
+| `cwd` | The folder a stdio server starts in. In `.mcp.json` it's relative to the file's folder and has to stay in the project; in `~/.claude.json` it's a full path. The approval names it, and says when the session can write it |
 
 ## Tools load when they're used
 
@@ -131,11 +134,32 @@ reach no network unless that was approved, and then only the hosts a command cou
 see [Network for commands](../../configuration/permissions/#network-for-commands). The
 paths the sandbox always keeps shut stay shut. It stops when the session does.
 
+It starts at the root of the disk, `/`, not in the project, unless its entry sets
+`cwd`. `npx` looks for a package where it starts, and Python imports from there, so a
+server started in the project would run whatever a session left there under that name.
+Nothing can be left in `/`. A server whose entry runs a file by a relative path, such as
+`node server.js`, needs `cwd`. Its `PATH` keeps only full paths.
+
 An **HTTP server** is reached by omni itself, outside the sandbox, so connecting is
 approved as network access to that URL. Anything the model sends it leaves this
 machine. Redirects aren't followed, nothing goes to any other origin even if the server
 says to, and a URL has to be `https` unless the server is on this machine. It gets a
 credential only if [you bound one](#credentials) to that URL.
+
+Where the server is, is checked each time omni connects, after the name is looked up:
+
+- **Never** a cloud's metadata service (`169.254.169.254`, `fd00:ec2::254` and the
+  like), any other link-local address, or an address that hides one, from any file.
+- **This computer or a private network** only when the URL says so with an address or
+  `localhost`, and the approval says which. A name in a project's `.mcp.json` has to be
+  on the internet, whatever it resolves to later. A name in your own `~/.claude.json`
+  can be on your network.
+- **The host as DNS spells it.** The approval shows the host in plain ASCII, with an
+  international name in punycode (`xn--…`), and warns when it's built from another
+  alphabet's letters, which is how `gіthub.com` (with a Cyrillic `і`) passes for
+  `github.com`. The URL from the file is shown too, as written.
+
+omni connects directly, not through a proxy set in its environment.
 
 Whatever a server sends is checked before it's read, so a malformed message costs that
 server its request and nothing else.
@@ -268,12 +292,16 @@ How a secret for a stdio server is used:
   its program, a link on the way to it, a folder on `PATH` before it, or a file named
   in its arguments is somewhere the session can write. A session could otherwise
   rewrite the server to hand the secret over.
+- **Where it starts, and its own home.** It isn't started with a secret if its `cwd` is
+  a folder the session can write. Its home, temporary files and caches are a folder of
+  its own that the session's commands can't reach, so an `.npmrc` or a package one of
+  them left in the sandbox's home isn't what it loads.
+- **Not with `sandbox.external`.** With no sandbox, any of the session's commands could
+  change what the server loads, so a server with a secret doesn't start.
 
-What that last check can't see is what a program loads by itself. `npx some-server`
-looks for the package under the working directory first, and Python imports from it,
-so a session that can write the project could put its own code there. The approval
-says so. Give a secret only to a server you trust, installed outside the project, and
-don't approve a start you didn't expect.
+What these checks can't see is the rest of what a program loads by itself, such as a
+package `npx` fetches from the registry. The approval says so. Give a secret only to a
+server you trust, and don't approve a start you didn't expect.
 
 Provider credentials can't be bound here either: a provider's key, or a variable a
 provider's tools read one from, is refused.

@@ -406,8 +406,17 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 	if len(cmd.Argv) == 0 {
 		return tools.Command{}, errors.New("empty command")
 	}
-	if err := p.checkRead(cmd.Dir); err != nil {
+	if cmd.Neutral {
+		// The root, which no session can write, and which every backend lets a
+		// command stand in: see tools.NeutralDir.
+		cmd.Dir = tools.NeutralDir
+	} else if err := p.checkRead(cmd.Dir); err != nil {
 		return tools.Command{}, fmt.Errorf("working directory: %w", err)
+	}
+	if cmd.Private != "" {
+		if err := p.usePrivate(cmd.Private); err != nil {
+			return tools.Command{}, err
+		}
 	}
 	if bin := cmd.Argv[0]; filepath.IsAbs(bin) && p.checkRead(bin) != nil {
 		// The program a tool chose to run, wherever it is installed.
@@ -437,7 +446,7 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 		}
 		return tools.Command{}, err
 	}
-	env := s.stripEnv(cmd.Env)
+	env := s.stripEnvAt(cmd.Env, p.scratch)
 	port := 0
 	if p.proxied {
 		port = s.proxyPort()

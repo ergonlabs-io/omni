@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -172,9 +173,24 @@ func TestURLsStayWhereTheirApprovalSays(t *testing.T) {
 		"ftp://example.com":           false,
 		"https://":                    false,
 		"file:///etc/passwd":          false,
+		// Where omni never connects, whoever's file it's in.
+		"https://169.254.169.254/latest":    false,
+		"http://169.254.169.254/latest":     false,
+		"https://[fd00:ec2::254]/":          false,
+		"https://[::ffff:169.254.169.254]/": false,
+		"https://[64:ff9b::a9fe:a9fe]/":     false,
+		"https://100.100.100.200/":          false,
+		"https://0.0.0.0/":                  false,
+		"https://[fe80::1]/":                false,
+		"https://224.0.0.1/":                false,
+		"https://10.0.0.5/mcp":              true,
+		"https://100.101.1.2/mcp":           true,
+		"http://10.0.0.5/mcp":               false,
+		"http://dev.localhost:3000/mcp":     true,
+		"https://gіthub.com/mcp":            true, // shown in punycode, and flagged
 	} {
-		if got := checkURL(raw) == ""; got != ok {
-			t.Errorf("%s: %v, want %v", raw, got, ok)
+		if _, _, problem := checkURL(raw); (problem == "") != ok {
+			t.Errorf("%s: %q, want ok %v", raw, problem, ok)
 		}
 	}
 }
@@ -279,5 +295,64 @@ func TestConfiguredCredentialsMakeAServerUnusable(t *testing.T) {
 	servers, err := parse([]byte(`{"mcpServers":{"s":{"command":"run","env":{"LOG_LEVEL":"debug"}}}}`))
 	if err != nil || servers[0].Problem != "" {
 		t.Fatalf("an ordinary setting: %+v, %v", servers, err)
+	}
+}
+
+// TestAStartFolderIsTheProjectsOrNone: a server starts where its entry says only if
+// that's a folder in the project, named from the file it's in; the person's own
+// settings have to give a full path.
+func TestAStartFolderIsTheProjectsOrNone(t *testing.T) {
+	t.Parallel()
+	dir := project(t)
+	sub := filepath.Join(dir, "tools")
+	if err := os.Mkdir(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(dir, "away")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, ConfigFile), `{"mcpServers": {
+	  "here": {"command": "node", "args": ["index.js"], "cwd": "tools"},
+	  "none": {"command": "node"},
+	  "up": {"command": "node", "cwd": ".."},
+	  "away": {"command": "node", "cwd": "away"},
+	  "gone": {"command": "node", "cwd": "missing"},
+	  "web": {"url": "https://example.com/mcp", "cwd": "tools"}
+	}}`)
+	servers, err := Load([]string{dir}, dir, allowAll)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Server{}
+	for _, s := range servers {
+		got[s.Name] = s
+	}
+	real, _ := filepath.EvalSymlinks(sub)
+	if s := got["here"]; s.Dir != real || s.Problem != "" {
+		t.Errorf("here = %+v", s)
+	}
+	if s := got["none"]; s.Dir != "" || s.Problem != "" {
+		t.Errorf("none = %+v", s)
+	}
+	if s := got["web"]; s.Dir != "" || s.Problem != "" {
+		t.Errorf("web = %+v", s)
+	}
+	for _, name := range []string{"up", "away", "gone"} {
+		if got[name].Problem == "" {
+			t.Errorf("%s has no problem: %+v", name, got[name])
+		}
+	}
+
+	settings := filepath.Join(t.TempDir(), "claude.json")
+	write(t, settings, `{"mcpServers": {"rel": {"command": "x", "cwd": "tools"}, "abs": {"command": "x", "cwd": `+strconv.Quote(sub)+`}}}`)
+	user, err := LoadUser(settings, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range user {
+		if (s.Name == "rel") != (s.Problem != "") || (s.Name == "abs" && s.Dir != real) {
+			t.Errorf("%+v", s)
+		}
 	}
 }

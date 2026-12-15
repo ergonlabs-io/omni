@@ -225,9 +225,24 @@ func TestAServerTheSessionCouldRewriteGetsNoSecret(t *testing.T) {
 			t.Fatal(err)
 		}
 		folders := []event.Folder{{Path: workspace, Access: event.AccessRW}}
-		for _, args := range [][]string{{"server.js"}, {"./later.js"}, {"--entry=server.js"}, {filepath.Join(workspace, "x", "y.py")}} {
-			if why := rewritable(Server{Command: "/bin/sh", Args: args}, folders); why == "" {
+		// Started in the workspace, the program can be replaced in two ways: what it's
+		// told to run, and where it starts.
+		if why := rewritable(Server{Command: "/bin/sh", Dir: workspace}, folders); !strings.Contains(why, "starts in") {
+			t.Errorf("starting in the workspace: %q", why)
+		}
+		for _, args := range [][]string{{"server.js"}, {"./later.js"}, {"--entry=server.js"}} {
+			if why := rewritable(Server{Command: "/bin/sh", Args: args, Dir: workspace}, folders); why == "" {
 				t.Errorf("%q passed", args)
+			}
+		}
+		if why := rewritable(Server{Command: "/bin/sh", Args: []string{filepath.Join(workspace, "x", "y.py")}}, folders); why == "" {
+			t.Error("a script in the workspace passed")
+		}
+		// Relative ones are looked for where it starts, which is the root unless the
+		// entry says.
+		for _, args := range [][]string{{"server.js"}, {"--entry=server.js"}} {
+			if why := rewritable(Server{Command: "/bin/sh", Args: args}, folders); why != "" {
+				t.Errorf("%q from the root: %s", args, why)
 			}
 		}
 		for _, args := range [][]string{{"-y", "some-package"}, {"--port=3"}, {"/usr/bin/true"}} {
@@ -246,9 +261,14 @@ func TestAServerTheSessionCouldRewriteGetsNoSecret(t *testing.T) {
 		if why := rewritable(Server{Command: "sh"}, folders); why == "" {
 			t.Error("a writable folder early on PATH passed")
 		}
-		t.Setenv("PATH", ".:/usr/bin:/bin")
-		if why := rewritable(Server{Command: "sh"}, folders); why == "" {
-			t.Error("a relative folder on PATH passed")
+		// A relative folder would be looked in from where the server starts, so the
+		// server isn't given one.
+		t.Setenv("PATH", ".::bin:/usr/bin:/bin")
+		if got := serverPATH(); got != "/usr/bin:/bin" {
+			t.Errorf("PATH given to a server: %q", got)
+		}
+		if why := rewritable(Server{Command: "sh"}, folders); why != "" {
+			t.Error(why)
 		}
 		t.Setenv("PATH", "/usr/bin:/bin")
 		if why := rewritable(Server{Command: "sh"}, folders); why != "" {
@@ -361,6 +381,19 @@ func TestASessionsCommandsCantReadAServersSecret(t *testing.T) {
 	if got := b.ok(`{"server":"a","tool":"digest","arguments":{"text":"` + plantedName + `"}}`); !strings.Contains(got, digestOf(plantedValue)) {
 		t.Fatalf("the server didn't get the secret in the sandbox: %s", got)
 	}
+	// It starts where the session can't write, and its home and caches aren't the
+	// session's scratch, where the session's commands could leave an .npmrc or a
+	// package for it to load.
+	environment := text(t, b.ok(`{"server":"a","tool":"environment","arguments":{}}`))
+	if !strings.Contains(environment, "cwd="+tools.NeutralDir+"\n") {
+		t.Errorf("the server didn't start at the root:\n%s", environment)
+	}
+	for _, line := range strings.Split(environment, "\n") {
+		name, value, _ := strings.Cut(line, "=")
+		if (name == "HOME" || name == "npm_config_cache" || name == "XDG_CACHE_HOME" || name == "TMPDIR") && strings.HasPrefix(value, sb.Scratch()) {
+			t.Errorf("the server's %s is in the session's scratch: %s", name, value)
+		}
+	}
 
 	// Every process's command line and environment that a process can find.
 	const look = `ps -A -E -ww -o command= 2>/dev/null; for f in /proc/[0-9]*/environ /proc/[0-9]*/cmdline; do tr '\0' '\n' < "$f"; done 2>/dev/null; true`
@@ -400,13 +433,13 @@ func (p plantWhileAsked) Wait(context.Context, event.ApprovalRequest) (event.App
 
 func TestWhatChangesWhileAPersonIsAskedIsCheckedAgain(t *testing.T) {
 	t.Parallel()
-	s := fake(t, "a", "digest")
-	s.Args = append(s.Args, "later.js")
-	b, _ := secretBench(t, s)
-	workspace, err := filepath.EvalSymlinks(b.env.Workspace)
+	workspace, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
+	s := fake(t, "a", "digest")
+	s.Args = append(s.Args, filepath.Join(workspace, "later.js"))
+	b, _ := secretBench(t, s)
 	b.env.Workspace = workspace
 	b.servers.opts.Folders = func() []event.Folder { return []event.Folder{{Path: workspace, Access: event.AccessRW}} }
 	b.env.Gate = plantWhileAsked{filepath.Join(workspace, "later.js")}
