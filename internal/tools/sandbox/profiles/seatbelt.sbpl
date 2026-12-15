@@ -20,13 +20,13 @@
 (allow file-read-metadata)
 (allow file-read-data (literal "/"))
 
-; The system. Nothing here is the user's.
+; The system. Nothing here is the user's. Of /Library only what programs need
+; is read, and seatbelt.go adds it: libraryReads.
 (allow file-read*
   (subpath "/usr")
   (subpath "/bin")
   (subpath "/sbin")
   (subpath "/System")
-  (subpath "/Library")
   (subpath "/Applications")
   (subpath "/opt")
   (subpath "/private/etc")

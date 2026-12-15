@@ -27,9 +27,58 @@ var (
 
 type seatbelt struct{}
 
+// libraryReads is what of /Library a command can read. The rest of it is the
+// machine's and its vendors': device-management, security and VPN agents keep
+// their settings in Application Support, LaunchDaemons and Preferences, and the
+// Wi-Fi networks the Mac has joined are there too. What is here was measured: the
+// folders and files programs read while building, installing, converting and
+// fetching over TLS (git, curl, Python, Node, Swift, the C compiler, Apple's own
+// tools), and the folders toolchains and fonts install into on other machines.
+// Keychains isn't: TLS checks a certificate in trustd, which reads the keychains
+// in its own process.
+var libraryReads = []string{
+	"/Library/Apple",
+	"/Library/Developer",
+	"/Library/Frameworks",
+	"/Library/Java",
+	"/Library/Internet Plug-Ins/JavaAppletPlugin.plugin",
+	"/Library/Python",
+	"/Library/Perl",
+	"/Library/Ruby",
+	"/Library/Tcl",
+	"/Library/TeX",
+	"/Library/Fonts",
+	"/Library/Filesystems",
+	"/Library/Keyboard Layouts",
+	"/Library/ColorSync",
+	"/Library/Audio",
+	"/Library/Components",
+	"/Library/Spotlight",
+	"/Library/GPUBundles",
+	"/Library/Preferences/.GlobalPreferences.plist",
+	"/Library/Preferences/Logging",
+	"/Library/Preferences/com.apple.dt.Xcode.plist",
+	"/Library/Preferences/com.apple.networkd.plist",
+	"/Library/Preferences/com.apple.security.plist",
+	"/Library/Preferences/com.apple.HIToolbox.plist",
+}
+
+// seatbeltLibrary allows reading libraryReads, and listing /Library itself, whose
+// names anyone can see anyway. The paths are this file's own, so they are written
+// into the profile as they are.
+var seatbeltLibrary = func() string {
+	var b strings.Builder
+	b.WriteString(`(allow file-read* (literal "/Library")`)
+	for _, path := range libraryReads {
+		fmt.Fprintf(&b, ` (subpath "%s")`, path)
+	}
+	b.WriteString(")\n")
+	return b.String()
+}()
+
 func (seatbelt) systemRoots() []string {
-	return []string{"/usr", "/bin", "/sbin", "/System", "/Library", "/Applications", "/opt",
-		"/etc", "/private/etc", "/var/db/timezone", "/private/var/db/timezone", "/dev/null"}
+	return slices.Concat([]string{"/usr", "/bin", "/sbin", "/System", "/Applications", "/opt",
+		"/etc", "/private/etc", "/var/db/timezone", "/private/var/db/timezone", "/dev/null"}, libraryReads)
 }
 
 // argSpace is ARG_MAX, which macOS has at this for every process.
@@ -132,6 +181,7 @@ func inReach(paths, roots []string) []string {
 func renderSeatbelt(p *plan) (string, []string) {
 	b := &sbpl{}
 	b.rules.WriteString(seatbeltBase)
+	b.rules.WriteString(seatbeltLibrary)
 
 	b.each("READ", `(allow file-read* (subpath %s))`, p.read)
 	for i, f := range p.folders {

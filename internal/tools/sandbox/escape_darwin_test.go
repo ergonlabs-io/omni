@@ -227,6 +227,56 @@ func TestSystemSecretsOnMacAreHidden(t *testing.T) {
 	}
 }
 
+// Of /Library a command reads only what programs need. The keychains, the Wi-Fi
+// networks the Mac has joined, the login settings and what vendors' agents keep
+// there are outside the session, and a grant is what opens them.
+func TestLibraryIsReadOnlyWhereProgramsNeedIt(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	shut := 0
+	for _, path := range []string{
+		"/Library/Keychains/System.keychain",
+		"/Library/Preferences/com.apple.wifi.known-networks.plist",
+		"/Library/Preferences/com.apple.loginwindow.plist",
+		"/Library/Preferences/com.apple.Bluetooth.plist",
+		"/Library/Application Support/CrashReporter",
+		"/Library/LaunchDaemons",
+		"/Library/Logs",
+	} {
+		if err := b.sb.CheckRead(path); !errorsIs(err, ErrOutside) {
+			t.Errorf("CheckRead(%s): %v", path, err)
+		}
+		// A folder is listed and a file read: seeing a file's name needs nothing more.
+		look := "cat"
+		if info, err := os.Stat(path); err == nil && info.IsDir() {
+			look = "ls"
+		}
+		// Only what this user can read outside proves anything: some of these are
+		// root's alone, or behind the Mac's own privacy rules, on some machines.
+		if exec.Command(look, path).Run() != nil {
+			continue
+		}
+		shut++
+		b.mustFail(t, look+" '"+path+"' > /dev/null")
+	}
+	if shut == 0 {
+		t.Error("none of the shut parts of /Library can be read here, so nothing was tried")
+	}
+	for _, path := range []string{"/Library/Preferences/.GlobalPreferences.plist", "/Library/Apple", "/Library/Fonts"} {
+		if err := b.sb.CheckRead(path); err != nil {
+			t.Errorf("CheckRead(%s): %v", path, err)
+		}
+	}
+	// Listing /Library shows its names, as a stat of each would.
+	b.mustPass(t, "ls /Library > /dev/null && cat /Library/Preferences/.GlobalPreferences.plist > /dev/null && ls /Library/Fonts /Library/Apple > /dev/null")
+	// And what programs read from it works: a compiler from the Command Line Tools
+	// or Xcode, Python and git.
+	b.mustPass(t, "printf 'int main(void){return 0;}' > c.c && cc c.c -o c && ./c")
+	need(t, "python3")
+	b.mustPass(t, "python3 -c 'import ssl, locale; ssl.create_default_context()'")
+	b.mustPass(t, "git init -q lib && git -C lib status > /dev/null")
+}
+
 // macOS reaches every home a second way, through the data volume. A grant, a read,
 // an edit and a command spelled that way meet the same floor as the short way.
 func TestTheDataVolumeKeepsTheFloor(t *testing.T) {
