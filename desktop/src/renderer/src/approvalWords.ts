@@ -32,8 +32,10 @@ export const askedFor = (title: string): string => SHORT.map((p) => p.exec(title
 
 // A native call's command is its arguments as JSON, which the daemon keeps exactly as
 // the model sent them. The card shows the command as itself and each other argument
-// under its name, every value whole. Anything it can't read that way, duplicate keys
-// included (JSON.parse keeps the last, the daemon refuses them), is shown as it came.
+// under its name, every value whole. Anything it can't read that way is shown as it
+// came: duplicate keys (JSON.parse keeps the last), and keys Go's decoder would take
+// for one another ("Command" for command, the last winning), so a key that isn't
+// plain ASCII too, since Go folds "ſ" to "s".
 export type CallArgs = { command: string; others: [string, string][] }
 
 export function callArgs(text: string): CallArgs | undefined {
@@ -46,7 +48,7 @@ export function callArgs(text: string): CallArgs | undefined {
   }
   if (!args || typeof args !== 'object' || Array.isArray(args)) return undefined
   const keys = topKeys(text)
-  if (!keys || new Set(keys).size !== keys.length) return undefined
+  if (!keys || keys.some((k) => !/^[\x20-\x7e]*$/.test(k)) || new Set(keys.map((k) => k.toLowerCase())).size !== keys.length) return undefined
   const record = args as Record<string, unknown>
   const command = record.command
   if (typeof command !== 'string') return undefined

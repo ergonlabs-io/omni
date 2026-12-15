@@ -20,6 +20,9 @@ func TestOnlyANamedHostNoOneShutIsAskable(t *testing.T) {
 		"example.com":       false,
 		"example.com:0443":  false,
 		"example.com:70000": false,
+		"0x7f.1:443":        false,
+		"10.1:443":          false,
+		"a.b.0:443":         false,
 	} {
 		if got := r.Askable(hp); got != want {
 			t.Errorf("%s: %v, want %v", hp, got, want)

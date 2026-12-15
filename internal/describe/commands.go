@@ -119,13 +119,14 @@ func shellActs(command string) ([]act, string, bool) {
 func filter(words []string) bool {
 	switch words[0] {
 	case "head", "tail":
-		return flagsOnly(words[1:], "n", "c")
+		return flagsOnly(words[1:], "ncqv", "n", "c")
 	case "wc":
-		return flagsOnly(words[1:], "")
+		return flagsOnly(words[1:], "lwcm")
 	case "sort":
-		return flagsOnly(words[1:], "")
+		// Not -o, which writes a file, nor -T or -S, which name a place or a size.
+		return flagsOnly(words[1:], "rnufbdhMV")
 	case "uniq":
-		return flagsOnly(words[1:], "")
+		return flagsOnly(words[1:], "cdiu")
 	case "grep":
 		_, rest, ok := grepArgs(words[1:])
 		return ok && len(rest) == 0
@@ -133,9 +134,9 @@ func filter(words []string) bool {
 	return false
 }
 
-// flagsOnly says whether words are all short flags, each of valued taking the next
-// word (or written joined, as -n50), with numbers such as -50 allowed.
-func flagsOnly(words []string, valued ...string) bool {
+// flagsOnly says whether words are all short flags of allowed, each of valued taking
+// the next word (or written joined, as -n50), with numbers such as -50 allowed.
+func flagsOnly(words []string, allowed string, valued ...string) bool {
 	for i := 0; i < len(words); i++ {
 		w := words[i]
 		if !strings.HasPrefix(w, "-") || w == "-" {
@@ -145,7 +146,13 @@ func flagsOnly(words []string, valued ...string) bool {
 		if isNumber(f) {
 			continue
 		}
-		if !letters(f) {
+		joined := ""
+		for _, v := range valued {
+			if len(f) > len(v) && strings.HasPrefix(f, v) && isNumber(f[len(v):]) {
+				joined = v
+			}
+		}
+		if joined == "" && !only(f, allowed) {
 			return false
 		}
 		for _, v := range valued {
@@ -184,7 +191,7 @@ func one(s segment) (act, bool) {
 	case "echo", "printf":
 		return act{kind: look}, true
 	case "ls":
-		files, ok := operands(args, "")
+		files, ok := operands(args, "laAhR1tSrFdGp")
 		return act{kind: look, names: files}, ok
 	case "find":
 		// find walks from its first operands; a test that runs or deletes is refused.
@@ -206,26 +213,34 @@ func one(s segment) (act, bool) {
 		}
 		return act{kind: look, names: roots}, allPlain(roots)
 	case "cat", "head", "tail", "wc", "file", "stat", "du":
-		files, ok := operands(args, "n", "c")
+		// Each with flags that only change what is shown: file -C writes, and -m
+		// names a file it reads as its own.
+		allowed := map[string]string{"cat": "nbsvetAu", "head": "ncqv", "tail": "ncqv", "wc": "lwcm", "file": "bhiLz", "stat": "Lx", "du": "shckaHL"}[name]
+		var valued []string
+		if name == "head" || name == "tail" {
+			valued = []string{"n", "c"}
+		}
+		files, ok := operands(args, allowed, valued...)
 		return act{kind: read, names: files}, ok && len(files) > 0
 	case "grep", "rg":
 		pattern, files, ok := grepArgs(args)
 		_ = pattern
 		return act{kind: search, names: files}, ok
 	case "mkdir":
-		files, ok := operands(args, "")
+		files, ok := operands(args, "pv")
 		return act{kind: makeDir, names: files}, ok && len(files) > 0
 	case "touch":
-		files, ok := operands(args, "")
+		files, ok := operands(args, "c")
 		return act{kind: makeFile, names: files}, ok && len(files) > 0
 	case "rm":
-		files, ok := operands(args, "")
+		files, ok := operands(args, "rRfivd")
 		return act{kind: remove, names: files}, ok && len(files) > 0
 	case "rmdir":
-		files, ok := operands(args, "")
+		files, ok := operands(args, "pv")
 		return act{kind: remove, names: files}, ok && len(files) > 0
 	case "mv", "cp":
-		files, ok := operands(args, "")
+		// Never -t, which names the target first.
+		files, ok := operands(args, map[string]string{"mv": "fivn", "cp": "fivnRrpaP"}[name])
 		if !ok || len(files) < 2 {
 			return act{}, false
 		}
@@ -254,9 +269,9 @@ func one(s segment) (act, bool) {
 }
 
 // operands are the words of a command that aren't flags, if every flag is a short
-// one, -r or -p and the like, and each of valued takes the next word. A long flag
-// is refused: it may name a target, as --target-directory does.
-func operands(args []string, valued ...string) ([]string, bool) {
+// one of allowed, and each of valued takes the next word. A long flag is refused: it
+// may name a target, as --target-directory does.
+func operands(args []string, allowed string, valued ...string) ([]string, bool) {
 	var out []string
 	flags := true
 	for i := 0; i < len(args); i++ {
@@ -266,11 +281,10 @@ func operands(args []string, valued ...string) ([]string, bool) {
 			flags = false
 		case flags && strings.HasPrefix(a, "-") && a != "-":
 			f := a[1:]
-			if isNumber(f) {
+			if isNumber(f) && contains(valued, "n") {
 				continue
 			}
-			if !letters(f) || strings.ContainsAny(f, "t") && !contains(valued, "t") {
-				// -t names a target first, in mv and cp.
+			if !only(f, allowed) {
 				return nil, false
 			}
 			for _, v := range valued {
@@ -292,11 +306,21 @@ func operands(args []string, valued ...string) ([]string, bool) {
 }
 
 // grepArgs reads grep's words as short flags, a pattern and files.
+// Every flag comes before the pattern, and is one that only changes what matches or
+// how it is shown: after it, a word like --pre=prog would run a program.
 func grepArgs(args []string) (pattern string, files []string, ok bool) {
 	var rest []string
+	ended := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		if strings.HasPrefix(a, "-") && a != "-" && len(rest) == 0 {
+		if a == "--" && !ended {
+			ended = true
+			continue
+		}
+		if strings.HasPrefix(a, "-") && a != "-" && !ended && len(rest) > 0 {
+			return "", nil, false
+		}
+		if strings.HasPrefix(a, "-") && a != "-" && !ended && len(rest) == 0 {
 			f := a[1:]
 			if f == "e" || f == "m" || f == "A" || f == "B" || f == "C" {
 				i++
@@ -308,7 +332,7 @@ func grepArgs(args []string) (pattern string, files []string, ok bool) {
 				}
 				continue
 			}
-			if !letters(f) && !isNumber(f) {
+			if !only(f, "inrRlLcvwxFEHhsqoIu") && !isNumber(f) {
 				return "", nil, false
 			}
 			continue
@@ -385,18 +409,28 @@ func curl(args []string) (act, bool) {
 				a.kind = send
 			}
 		case w == "-H" || w == "--header" || w == "-A" || w == "--user-agent" || w == "-e" || w == "--referer":
-			// A header can carry anything to the site.
-			if _, ok := takes(); !ok {
+			// A header can carry anything to the site, and -H @file sends a file's lines.
+			v, ok := takes()
+			if !ok {
 				return act{}, false
 			}
 			a.kind = send
-		case w == "-m" || w == "--max-time" || w == "--connect-timeout" || w == "-w" || w == "--write-out" || w == "--retry":
+			if (w == "-H" || w == "--header") && strings.HasPrefix(v, "@") {
+				a.filed = true
+			}
+		case w == "-m" || w == "--max-time" || w == "--connect-timeout" || w == "--retry" || w == "--max-redirs":
 			if _, ok := takes(); !ok {
+				return act{}, false
+			}
+		case w == "-w" || w == "--write-out":
+			// What it prints, unless it reads a file (@) or writes one (%output).
+			v, ok := takes()
+			if !ok || strings.HasPrefix(v, "@") || strings.Contains(strings.ToLower(v), "%output") {
 				return act{}, false
 			}
 		case strings.HasPrefix(w, "--"):
 			switch w {
-			case "--silent", "--show-error", "--location", "--fail", "--include", "--head", "--compressed", "--max-redirs":
+			case "--silent", "--show-error", "--location", "--fail", "--include", "--head", "--compressed":
 			default:
 				return act{}, false
 			}
@@ -754,4 +788,17 @@ func hasExt(name string) bool {
 	b := path.Base(name)
 	i := strings.LastIndex(b, ".")
 	return i > 0 && i < len(b)-1
+}
+
+// only says f is one or more flag letters, each of allowed.
+func only(f, allowed string) bool {
+	if f == "" || !letters(f) {
+		return false
+	}
+	for _, r := range f {
+		if !strings.ContainsRune(allowed, r) {
+			return false
+		}
+	}
+	return true
 }

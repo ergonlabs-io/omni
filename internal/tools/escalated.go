@@ -1,10 +1,14 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
+	"reflect"
+	"strings"
 )
 
 // A bash call that asks to leave the sandbox is asked about once, where every call is
@@ -45,7 +49,7 @@ func granted(ctx context.Context, call Call, access Escalation) bool {
 // and goes the usual way.
 func BashEscalation(input json.RawMessage) (command string, access Escalation, ok bool) {
 	var in bashInput
-	if decode(input, &in) != nil || in.Task != "" || in.Command == "" {
+	if !exactKeys(input, reflect.TypeFor[bashInput]()) || decode(input, &in) != nil || in.Task != "" || in.Command == "" {
 		return "", "", false
 	}
 	if in.Escalate != EscalateNetwork && in.Escalate != EscalateFull || in.Justification == "" {
@@ -76,4 +80,39 @@ func OpenHosts(env Env, hosts []string) error {
 		e.Answer(h, true)
 	}
 	return nil
+}
+
+// exactKeys says input is one JSON object whose keys are each a field of t, spelled
+// exactly as its tag spells it, none twice. Go's decoder also takes "Escalate" or a
+// second "command", the last winning; what a person is shown about a call reads its
+// keys exactly, so a call that one could read two ways is not asked about as one.
+func exactKeys(input json.RawMessage, t reflect.Type) bool {
+	known := map[string]bool{}
+	for f := range t.Fields() {
+		if name, _, _ := strings.Cut(f.Tag.Get("json"), ","); name != "" && name != "-" {
+			known[name] = true
+		}
+	}
+	dec := json.NewDecoder(bytes.NewReader(input))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return false
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		tok, err := dec.Token()
+		k, isKey := tok.(string)
+		if err != nil || !isKey || !known[k] || seen[k] {
+			return false
+		}
+		seen[k] = true
+		var v json.RawMessage
+		if dec.Decode(&v) != nil {
+			return false
+		}
+	}
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
+		return false
+	}
+	_, err := dec.Token()
+	return err == io.EOF
 }

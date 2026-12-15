@@ -102,21 +102,15 @@ func reach(s event.Subject) string {
 
 // onlyHosts says a request's yes would let commands reach its hosts and do nothing
 // else: the question omni asks after a command found a site shut, which names the
-// command only as what found it. A call asking to leave the sandbox, which names its
-// own escalation, runs the command as well.
+// command, a line of shell, only as what found it. A call asking to leave the sandbox
+// names its call's arguments, a JSON object, and its yes runs the command as well.
+// Anything that reads as arguments is taken for the second, however its keys are
+// spelled, so the lighter words are never said of a yes that runs something.
 func onlyHosts(s event.Subject) bool {
 	if len(s.Hosts) == 0 {
 		return false
 	}
-	if s.Escalation == "" {
-		return true
-	}
-	args, ok := object(s.Command)
-	if !ok {
-		return true
-	}
-	asked, ok := text(args, "escalate")
-	return !ok || asked != string(s.Escalation)
+	return s.Escalation == "" || !strings.HasPrefix(strings.TrimSpace(s.Command), "{")
 }
 
 // siteNames are hosts as a person reads them: the site, with its port only when it

@@ -131,6 +131,11 @@ func (r *Rules) Askable(hostport string) bool {
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || !strings.Contains(host, ".") {
 		return false
 	}
+	// A name whose last label starts with a digit reads as an address to some
+	// resolvers (0x7f.1 is 127.0.0.1): no top-level domain does.
+	if last := host[strings.LastIndex(host, ".")+1:]; last == "" || last[0] >= '0' && last[0] <= '9' {
+		return false
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return !r.shut[hostport] && !r.open[hostport]

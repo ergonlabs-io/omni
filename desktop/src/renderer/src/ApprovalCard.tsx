@@ -59,7 +59,7 @@ export function ApprovalCard({ request, decision, tainted, refusal, onDecide, re
   const hosts = subject.hosts ?? []
   // A long command folds away only where nothing from outside could be in it and it
   // leaves the sandbox for nothing: elsewhere every line is shown, as the dialog does.
-  const folds = !tainted && !subject.escalation
+  const folds = !tainted && !subject.escalation && !request.described
 
   return (
     <section className="card" aria-label="Approval request">
