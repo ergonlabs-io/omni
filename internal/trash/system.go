@@ -195,15 +195,27 @@ func (t *Trash) restoreSystem(it Item, dir *os.File, name string) error {
 	if !sameFile(it.Path, it) {
 		return fmt.Errorf("couldn't take %s out of the Trash: %s isn't the file omni put there", name, it.Path)
 	}
-	err := renameExcl(unix.AT_FDCWD, it.Path, int(dir.Fd()), name)
+	err := restoreRename(unix.AT_FDCWD, it.Path, int(dir.Fd()), name)
 	switch {
 	case errors.Is(err, unix.EEXIST):
 		return t.err(name, os.ErrExist)
 	case errors.Is(err, unix.EXDEV):
-		return fmt.Errorf("couldn't take %s out of the Trash: it is on another disk, at %s", name, it.Path)
+		// The folder is on another disk than the Trash: it is copied back, and only
+		// then taken out of the Trash. Both work by the path, which needs no Full Disk
+		// Access, where the Trash's folder would.
+		if err := copyIn(unix.AT_FDCWD, it.Path, dir, name); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				return t.err(name, os.ErrExist)
+			}
+			return fmt.Errorf("couldn't take %s out of the Trash, at %s: %w", name, it.Path, err)
+		}
+		return unix.Unlinkat(unix.AT_FDCWD, it.Path, 0)
 	}
 	return err
 }
+
+// restoreRename is renameExcl, but for tests of a Trash on another disk.
+var restoreRename = renameExcl
 
 // staleAfter is how old a staging folder must be before Sweep takes it for one a
 // daemon left behind, rather than one a Move is using now.

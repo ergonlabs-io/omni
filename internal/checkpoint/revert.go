@@ -920,12 +920,46 @@ func (s *Store) apply(root *os.Root, tw *treeWriter, p *revertPlan, force bool, 
 //
 // A file at from that isn't the one the turn moved any more (edited since, which
 // only a forced revert gets this far with) goes to the Trash, and to comes back from
-// the store, as for any other file. Something at to now (again, only when forced)
-// goes to the Trash first; the store has it, for Undo.
+// the store, as for any other file. So does one that can't be moved: a disk that
+// can't rename without replacing, or a move the check stopped. Something at to now
+// (again, only when forced) goes to the Trash first; the store has it, for Undo, and
+// the outcome says so whatever happens next.
 func (s *Store) moveBack(root *os.Root, tw *treeWriter, p *revertPlan, from, to write, drop func(write, string), put func(write), out *Outcome) {
+	var occupant *write
 	failed := func(why string) {
 		drop(from, why)
 		drop(to, why)
+		if occupant != nil && s.trashes(*occupant) {
+			out.Trashed = append(out.Trashed, to.path)
+		}
+	}
+	// instead takes the file at from to the Trash, when there is one, and puts to
+	// back from the store.
+	instead := func() {
+		cur, err := s.current(root, from.path)
+		switch {
+		case err != nil:
+			failed(err.Error())
+			return
+		case cur.isDir():
+			failed("it changed while the revert ran")
+			return
+		case cur.exists():
+			taken := write{path: from.path, was: cur}
+			if err := s.take(tw, taken); err != nil {
+				failed(err.Error())
+				return
+			}
+			if s.trashes(taken) {
+				out.Trashed = append(out.Trashed, from.path)
+			}
+		}
+		out.Moved = slices.DeleteFunc(out.Moved, func(m Move) bool { return m.To == to.path })
+		if occupant != nil && s.trashes(*occupant) {
+			out.Trashed = append(out.Trashed, to.path)
+		}
+		s.tidy(tw, path.Dir(from.path), p.target)
+		put(to)
 	}
 	cur, err := s.current(root, from.path)
 	if err != nil {
@@ -937,16 +971,7 @@ func (s *Store) moveBack(root *os.Root, tw *treeWriter, p *revertPlan, from, to 
 		return
 	}
 	if cur != to.want {
-		if err := s.take(tw, write{path: from.path, was: cur}); err != nil {
-			failed(err.Error())
-			return
-		}
-		out.Moved = slices.DeleteFunc(out.Moved, func(m Move) bool { return m.To == to.path })
-		if s.trashes(from) {
-			out.Trashed = append(out.Trashed, from.path)
-		}
-		s.tidy(tw, path.Dir(from.path), p.target)
-		put(to)
+		instead()
 		return
 	}
 	there, err := s.current(root, to.path)
@@ -959,18 +984,23 @@ func (s *Store) moveBack(root *os.Root, tw *treeWriter, p *revertPlan, from, to 
 			failed("it changed while the revert ran")
 			return
 		}
-		if err := s.take(tw, write{path: to.path, was: there}); err != nil {
+		taken := write{path: to.path, was: there}
+		if err := s.take(tw, taken); err != nil {
 			failed(err.Error())
 			return
 		}
+		occupant = &taken
 	}
 	if err := s.rename(tw, from.path, to.path); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			failed("something is at " + to.path + " now")
 			return
 		}
-		failed("it couldn't be moved back: " + err.Error())
+		instead()
 		return
+	}
+	if occupant != nil && s.trashes(*occupant) {
+		out.Trashed = append(out.Trashed, to.path)
 	}
 	s.tidy(tw, path.Dir(from.path), p.target)
 }
@@ -995,7 +1025,7 @@ func (s *Store) rename(tw *treeWriter, from, to string) error {
 	if err := dst.allowed(tw, dname); err != nil {
 		return fmt.Errorf("%s %w: %w", to, errRefused, err)
 	}
-	if err := renameNoReplace(src.fd, sname, dst.fd, dname); err != nil {
+	if err := noReplace(src.fd, sname, dst.fd, dname); err != nil {
 		if errors.Is(err, unix.EEXIST) {
 			return os.ErrExist
 		}
@@ -1003,6 +1033,9 @@ func (s *Store) rename(tw *treeWriter, from, to string) error {
 	}
 	return nil
 }
+
+// noReplace is renameNoReplace, but for tests of a disk that can't do it.
+var noReplace = renameNoReplace
 
 // errRefused is a change the check said no to when it came to be made.
 var errRefused = errors.New("can't be changed")

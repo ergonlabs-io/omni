@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // The system's Trash, with a fake of its program: a script that does what
@@ -242,4 +244,25 @@ func TestTheRealSystemTrash(t *testing.T) {
 	if read(t, filepath.Join(dir, name)) != "made by a test" {
 		t.Error("not back")
 	}
+}
+
+// A folder on another disk than the Trash gets its file back by a copy, and the
+// Trash's copy goes.
+func TestSystemTrashRestoresToAnotherDisk(t *testing.T) {
+	restoreRename = func(int, string, int, string) error { return unix.EXDEV }
+	t.Cleanup(func() { restoreRename = renameExcl })
+	tr, _ := sysTrash(t, fakeProgram(t, "ok"))
+	dir, f := folder(t)
+	write(t, filepath.Join(dir, "photo.jpg"), "pixels")
+	it, err := tr.Move(f, "photo.jpg", filepath.Join(dir, "photo.jpg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Restore(it, f, "photo.jpg"); err != nil {
+		t.Fatal(err)
+	}
+	if read(t, filepath.Join(dir, "photo.jpg")) != "pixels" {
+		t.Error("not back")
+	}
+	gone(t, it.Path)
 }

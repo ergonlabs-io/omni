@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"golang.org/x/sys/unix"
 )
 
 // A turn that moved the person's files, as a tidy-up does, is put back by moving
@@ -221,4 +222,42 @@ func keys(m map[string]string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// A disk that can't rename without replacing (exFAT, some network shares) still
+// gets its files back: each moved file goes to the Trash and comes back from the
+// store, as before moves were paired. A file in the way goes to the Trash too, and
+// the outcome says so.
+func TestAMoveThatCantRenameStillPutsBack(t *testing.T) {
+	noReplace = func(int, string, int, string) error { return unix.ENOTSUP }
+	t.Cleanup(func() { noReplace = renameNoReplace })
+
+	f := newFixture(t)
+	withTrash(t, f)
+	turn, before := tidyUp(f)
+	out := f.revert(RevertOptions{Target: Target{UndoTurn: turn}, Key: "k"})
+	if !out.Reverted || len(out.Conflicts) != 0 || len(out.Moved) != 0 {
+		t.Fatalf("%+v", out)
+	}
+	got := f.files()
+	if len(got) != len(before) {
+		t.Errorf("files now: %v, want %v", keys(got), keys(before))
+	}
+	for p, want := range before {
+		if got[p] != want {
+			t.Errorf("%s holds %q, want %q", p, got[p], want)
+		}
+	}
+
+	g := newFixture(t)
+	bin := withTrash(t, g)
+	g.write("a.txt", "mine")
+	turn = g.turn()
+	g.call(func() { g.move("a.txt", "Sorted/a.txt") })
+	g.write("a.txt", "new one")
+	out = g.revert(RevertOptions{Target: Target{UndoTurn: turn}, Force: true, Key: "k"})
+	if g.read("a.txt") != "mine" || !slices.Contains(out.Trashed, "a.txt") || inTrash(t, bin)["a.txt"] != "new one" {
+		t.Errorf("%v %+v", g.files(), out)
+	}
+	g.gone("Sorted")
 }

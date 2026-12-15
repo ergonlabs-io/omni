@@ -283,21 +283,21 @@ func moveIn(fromDir *os.File, from string, toDir *os.File, to string) error {
 	if !errors.Is(err, unix.EXDEV) {
 		return err
 	}
-	if err := copyIn(fromDir, from, toDir, to); err != nil {
+	if err := copyIn(int(fromDir.Fd()), from, toDir, to); err != nil {
 		return err
 	}
 	return unix.Unlinkat(int(fromDir.Fd()), from, 0)
 }
 
 // copyIn copies a file or a link to a name that mustn't exist yet, durably.
-func copyIn(fromDir *os.File, from string, toDir *os.File, to string) error {
+func copyIn(fromfd int, from string, toDir *os.File, to string) error {
 	var st unix.Stat_t
-	if err := unix.Fstatat(int(fromDir.Fd()), from, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+	if err := unix.Fstatat(fromfd, from, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return err
 	}
 	if st.Mode&unix.S_IFMT == unix.S_IFLNK {
 		buf := make([]byte, unix.PathMax)
-		n, err := unix.Readlinkat(int(fromDir.Fd()), from, buf)
+		n, err := unix.Readlinkat(fromfd, from, buf)
 		if err != nil {
 			return err
 		}
@@ -307,7 +307,7 @@ func copyIn(fromDir *os.File, from string, toDir *os.File, to string) error {
 		}
 		return err
 	}
-	in, err := unix.Openat(int(fromDir.Fd()), from, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	in, err := unix.Openat(fromfd, from, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return err
 	}
