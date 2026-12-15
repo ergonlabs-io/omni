@@ -118,11 +118,20 @@ func (t *scheduleTools) vet(ctx context.Context, tool string, args json.RawMessa
 }
 
 // shown is the words a model wrote that a person is agreeing to, in full and exactly.
+// A recurring schedule's timetable is quoted too: the terms above say it in words,
+// which can't say every timetable, so the exact one is here for the person to check.
 func shown(sch schedule.Schedule) string {
-	if sch.Check == "" {
-		return strconv.Quote(sch.Prompt)
+	out := ""
+	if sch.Recurring() {
+		out = "timetable " + strconv.Quote(sch.Cron) + " then "
 	}
-	return "check " + strconv.Quote(sch.Check) + " then prompt " + strconv.Quote(sch.Prompt)
+	if sch.Check == "" {
+		if out == "" {
+			return strconv.Quote(sch.Prompt)
+		}
+		return out + "prompt " + strconv.Quote(sch.Prompt)
+	}
+	return out + "check " + strconv.Quote(sch.Check) + " then prompt " + strconv.Quote(sch.Prompt)
 }
 
 // short is the one schedule that needs nobody: "check back in ten minutes", in this

@@ -543,9 +543,9 @@ func (s Schedule) When() string {
 	if words, ok := cronWords(s.Cron); ok {
 		return words + zone + ", until " + until
 	}
-	// A timetable with no short way to say it is said by when it starts. The exact
-	// timetable is in the request, below the words.
-	return "again and again on a timetable, first on " + time.UnixMilli(s.NextAtMs).In(loc).Format(dayAndTime) + zone + ", until " + until
+	// A timetable with no short way to say it is said by when it starts, and the
+	// person pointed at the exact timetable, which the request quotes below the words.
+	return "again and again on the timetable quoted below, first on " + time.UnixMilli(s.NextAtMs).In(loc).Format(dayAndTime) + zone + ", until " + until
 }
 
 // dayAndTime and dayOnly are how a person is told a time and a day.
@@ -613,9 +613,26 @@ func (s Schedule) Terms() string {
 	if s.NewSession {
 		target = "each time in a new session with this session's folders and model"
 	}
-	return fmt.Sprintf("Let the agent run a message it wrote %s, %s. Each run can go on for up to %s, and omni stops it if it costs more than its limit. %s"+
+	// The caps are said in tokens, as that is what omni counts and stops a run at: what
+	// they cost in money depends on the model and its price, which omni can't promise.
+	return fmt.Sprintf("Let the agent run a message it wrote %s, %s. Each run can go on for up to %s and use up to %s tokens of the AI model, "+
+		"and all its runs together up to %s tokens; omni stops a run that reaches either. %s"+
 		"It only runs while omni is running and your Mac is awake. If omni restarts, it waits until you start it again.",
-		s.When(), target, spell(s.TimeLimit()), s.checkTerms())
+		s.When(), target, spell(s.TimeLimit()), count(s.Limits.FiringTokens), count(s.Limits.TotalTokens), s.checkTerms())
+}
+
+// count is a whole number as a person reads it, with commas between thousands. Plan
+// refuses a negative limit, so n is never below 0.
+func count(n int64) string {
+	digits := strconv.FormatInt(n, 10)
+	var b strings.Builder
+	for i, d := range digits {
+		if i > 0 && (len(digits)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(d)
+	}
+	return b.String()
 }
 
 // spell is a time limit in words: whole hours or whole minutes, else as Go writes it,
