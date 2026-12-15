@@ -12,6 +12,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/policy"
+	folders "github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
@@ -168,7 +169,7 @@ func (s *Session) madeThisTurn(ctx context.Context, turn event.TurnID) func(stri
 		return no
 	}
 	root := store.Root()
-	if r, err := filepath.EvalSymlinks(root); err == nil {
+	if r, err := folders.Canonical(root); err == nil {
 		root = r
 	}
 	made := map[string]bool{}
@@ -192,11 +193,14 @@ func (s *Session) inFolders(p string) bool {
 	return false
 }
 
-// realish is p with links in the folders above it resolved, as far as they exist.
-// The file itself isn't followed: a link is deleted, not what it leads to.
+// realish is p with links in the folders above it resolved, as far as they exist,
+// and spelled as the disk spells them: on a disk that ignores case, another
+// spelling of the person's folder is still theirs, and the sandbox, which spells
+// paths the same way, lets it be written. The file itself isn't followed: a link is
+// deleted, not what it leads to.
 func realish(p string) string {
 	p = filepath.Clean(p)
-	if dir, err := filepath.EvalSymlinks(filepath.Dir(p)); err == nil {
+	if dir, err := folders.Canonical(filepath.Dir(p)); err == nil {
 		return filepath.Join(dir, filepath.Base(p))
 	}
 	return p
