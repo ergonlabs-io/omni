@@ -190,6 +190,7 @@ MethodInfo?: MethodInfo
 MethodsResult?: MethodsResult
 ModelAgent?: ModelAgent
 ModelCall?: ModelCall
+ModelFailure?: ModelFailure
 ModelInfo?: ModelInfo
 ModelListResult?: ModelListResult
 ModelOutput?: ModelOutput
@@ -1809,6 +1810,17 @@ export interface PrefixPart {
 hash: string
 name: string
 }
+export interface ModelFailure {
+detail?: (string | null)
+family?: (string | null)
+fix?: (string | null)
+fixUrl?: (string | null)
+gateway?: (string | null)
+host?: (string | null)
+provider: string
+retryInMs?: (number | null)
+why: string
+}
 export interface ModelInfo {
 backend?: (string | null)
 default: boolean
@@ -1887,6 +1899,7 @@ export interface Notice {
 breaker?: (Breaker | null)
 code: string
 documentAsk?: (DocumentAsk | null)
+failure?: (ModelFailure | null)
 level: string
 route?: (Route | null)
 switch?: (ModelSwitch | null)

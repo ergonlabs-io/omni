@@ -1059,6 +1059,34 @@ type Notice struct {
 	// Tainted says Text holds words a peer chose (a question's topic or first
 	// words), so a client shows them as quoted data, not as omni's.
 	Tainted bool `json:"tainted,omitempty"`
+	// Failure is set on a notice about a model call that failed: Text says it in plain
+	// words, and this is what a client needs to offer a way to mend it.
+	Failure *ModelFailure `json:"failure,omitempty"`
+}
+
+// ModelFailure is a failed model call, for a client to act on. Nothing in it is a key.
+type ModelFailure struct {
+	// Why is one of: unreachable, dns, timeout, bad_key, out_of_credit, rate_limited,
+	// busy, no_such_model, provider_error, other.
+	Why string `json:"why"`
+	// Provider is where the call went, as a person knows it: "OpenRouter", or a host.
+	Provider string `json:"provider"`
+	// Host is the address it went to, such as openrouter.ai.
+	Host string `json:"host,omitempty"`
+	// Family is the API's shape and key name ("anthropic", "openai"), which is where a
+	// key for a provider of omni's own is kept. Gateway is the gateway's name when the
+	// call went to one, which is where its key is kept instead.
+	Family  string `json:"family,omitempty"`
+	Gateway string `json:"gateway,omitempty"`
+	// Fix is what would mend it: replace_key, add_credit or pick_model. FixURL is where
+	// to add credit, and is omni's own address, never one a server sent.
+	Fix    string `json:"fix,omitempty"`
+	FixURL string `json:"fixUrl,omitempty"`
+	// RetryInMs is how long omni waits before it tries again, if it will.
+	RetryInMs int64 `json:"retryInMs,omitempty"`
+	// Detail is the error as the provider and the network gave it, for support. A
+	// client shows it folded, and never in place of Text.
+	Detail string `json:"detail,omitempty"`
 }
 
 // NoticeRouted is a child that runs on another model than its parent's, by a route.

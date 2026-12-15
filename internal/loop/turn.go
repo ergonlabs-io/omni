@@ -100,7 +100,7 @@ func (s *Session) runTurn(ctx context.Context, resumed *startedTurn) error {
 	}
 	// Everything the turn did is on the log by now, and each write was fsynced, so
 	// a client told it's over can rely on what it reads.
-	_, err := s.notify(id, end.level, end.code, end.text)
+	_, err := s.add(id, event.ItemID("note:"+randomID()), event.Notice{Level: end.level, Code: end.code, Text: end.text, Failure: end.failure})
 	return err
 }
 
@@ -140,7 +140,8 @@ func (s *Session) priorityOf(t *turnFold) capacity.Priority {
 // ending is how a turn finished.
 type ending struct {
 	level, code, text string
-	overflow          bool // the request was too big for the model
+	overflow          bool                // the request was too big for the model
+	failure           *event.ModelFailure // set when a model call is why it failed
 }
 
 var (
@@ -438,11 +439,17 @@ func (s *Session) call(ctx context.Context, turn event.TurnID, n int, req projec
 				return nil, completed, false
 			}
 			end := failedTurn("model call failed: %v", err)
+			if text, why, ok := s.plainFailure(failure, record.Model, 0); ok {
+				end.text, end.failure = text, why
+			}
 			end.overflow = failure != nil && failure.Kind == provider.KindContextOverflow
 			return nil, end, false
 		}
-		text := fmt.Sprintf("model call failed, trying again in %s: %v", wait.Round(time.Millisecond), err)
-		if _, err := s.notify(turn, "warn", NoticeRetry, text); err != nil {
+		text, why := fmt.Sprintf("model call failed, trying again in %s: %v", wait.Round(time.Millisecond), err), (*event.ModelFailure)(nil)
+		if plain, detail, ok := s.plainFailure(failure, record.Model, wait); ok {
+			text, why = plain, detail
+		}
+		if _, err := s.add(turn, event.ItemID("note:"+randomID()), event.Notice{Level: "warn", Code: NoticeRetry, Text: text, Failure: why}); err != nil {
 			return nil, failedTurn("%v", err), false
 		}
 		select {
@@ -451,6 +458,33 @@ func (s *Session) call(ctx context.Context, turn event.TurnID, n int, req projec
 		case <-time.After(wait):
 		}
 	}
+}
+
+// plainFailure says a failed model call in words a person can act on, with what a
+// client needs to offer the fix, and the error as it came for support. ok is false for
+// a failure the loop handles without the person.
+func (s *Session) plainFailure(failure *provider.Error, model string, retry time.Duration) (string, *event.ModelFailure, bool) {
+	if failure == nil {
+		return "", nil, false
+	}
+	p, ok := failure.Plain(model, retry)
+	if !ok {
+		return "", nil, false
+	}
+	why := &event.ModelFailure{
+		Why:       string(p.Why),
+		Provider:  p.Name,
+		Host:      p.Host,
+		Family:    failure.Family,
+		Fix:       string(p.Fix),
+		FixURL:    p.FixURL,
+		RetryInMs: retry.Milliseconds(),
+		Detail:    failure.Error(),
+	}
+	if g, ok := s.cfg.Provider.(provider.OnGateway); ok {
+		why.Gateway = g.Gateway()
+	}
+	return p.Text, why, true
 }
 
 // CostAtListPrice is the Basis of a cost worked out from list prices.

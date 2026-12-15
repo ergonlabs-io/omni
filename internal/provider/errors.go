@@ -32,6 +32,7 @@ const (
 // Error is every failure a Provider or Stream returns, other than io.EOF.
 type Error struct {
 	Family    string
+	Host      string // where the call went, such as openrouter.ai: the family is only the API's shape
 	Kind      Kind
 	Status    int       // HTTP status, 0 if the failure came mid-stream
 	Code      string    // the provider's own code, if it gave one

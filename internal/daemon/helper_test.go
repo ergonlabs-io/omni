@@ -210,7 +210,7 @@ func TestMaxAttemptsStopsARealRun(t *testing.T) {
 	t.Cleanup(upstream.Close)
 
 	m := modelsIn(t, "[native]\nbackend = \"b\"\n[backends.b]\napi_style = \"anthropic\"\nbase_url = \""+upstream.URL+"\"\nmax_attempts = 2\n")
-	runWithHelper(t, m, "", "model call failed")
+	runWithHelper(t, m, "", "had a problem on its side")
 	mu.Lock()
 	defer mu.Unlock()
 	if calls != 2 {

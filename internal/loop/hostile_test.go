@@ -293,7 +293,7 @@ func TestAResponseHasABound(t *testing.T) {
 	for _, e := range b.entries() {
 		switch body := e.Item.Body.(type) {
 		case event.Notice:
-			failed = failed || (body.Code == NoticeTurnFailed && strings.Contains(body.Text, "passed 1048576 bytes"))
+			failed = failed || (body.Code == NoticeTurnFailed && body.Failure != nil && strings.Contains(body.Failure.Detail, "passed 1048576 bytes"))
 			if body.Code == NoticeRetry {
 				t.Fatal("a response that big was tried again")
 			}

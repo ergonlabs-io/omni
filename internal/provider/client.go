@@ -89,6 +89,7 @@ type decoder interface {
 // client is the transport both adapters share.
 type client struct {
 	family     string
+	host       string // the base URL's host, for an error to name
 	base       string
 	url        string
 	secret     string
@@ -162,6 +163,7 @@ func newClient(family, defaultBase, path string, o Options, headers http.Header)
 	}
 	return &client{
 		family:  family,
+		host:    u.Hostname(),
 		base:    base,
 		url:     base + path,
 		secret:  secret,
@@ -284,7 +286,7 @@ func (c *client) stream(parent context.Context, req Request) (Stream, error) {
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(req.Body))
 	if err != nil {
 		s.shutdown()
-		return nil, &Error{Family: c.family, Kind: KindInvalidRequest, Message: c.redact(err.Error()), Err: err}
+		return nil, &Error{Family: c.family, Host: c.host, Kind: KindInvalidRequest, Message: c.redact(err.Error()), Err: err}
 	}
 	hreq.Header = c.headers.Clone()
 
@@ -303,6 +305,7 @@ func (c *client) stream(parent context.Context, req Request) (Stream, error) {
 		defer resp.Body.Close()
 		return nil, &Error{
 			Family:    c.family,
+			Host:      c.host,
 			Kind:      KindProtocol,
 			Status:    resp.StatusCode,
 			Message:   fmt.Sprintf("expected an event stream, got content type %q", ct),
@@ -325,7 +328,7 @@ func (c *client) withKey(ctx context.Context) (*client, error) {
 	}
 	key, err := c.keys.Key(ctx)
 	if err != nil {
-		e := &Error{Family: c.family, Kind: KindAuth, Message: err.Error()}
+		e := &Error{Family: c.family, Host: c.host, Kind: KindAuth, Message: err.Error()}
 		if ctx.Err() != nil {
 			e.Kind, e.Err = KindCanceled, ctx.Err()
 		}
@@ -417,7 +420,7 @@ func (c *client) providerError(code, message string) *Error {
 	if kind == "" {
 		kind = KindUnknown
 	}
-	return &Error{Family: c.family, Kind: kind, Code: c.redact(code), Message: c.redact(message)}
+	return &Error{Family: c.family, Host: c.host, Kind: kind, Code: c.redact(code), Message: c.redact(message)}
 }
 
 // redact removes the credential from provider text. Some APIs quote part or
@@ -543,6 +546,7 @@ func (s *stream) finish(err error) {
 	var e *Error
 	if errors.As(err, &e) {
 		e.Message = s.redact(e.Message)
+		e.Host = s.host
 		e.Usage = s.dec.usage()
 		if e.RequestID == "" {
 			e.RequestID = s.requestID
@@ -576,7 +580,7 @@ func (s *stream) readError(err error) error {
 // transportError names a failure below HTTP. The order matters: cancelling on
 // a timeout or Close also surfaces as a context error.
 func (s *stream) transportError(err error) error {
-	e := &Error{Family: s.family, Kind: KindNetwork, Message: s.redact(err.Error()), Err: err}
+	e := &Error{Family: s.family, Host: s.host, Kind: KindNetwork, Message: s.redact(err.Error()), Err: err}
 	switch {
 	case s.timedOut.Load():
 		e.Kind = KindIdleTimeout

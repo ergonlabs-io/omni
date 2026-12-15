@@ -1851,3 +1851,47 @@ func TestASessionRefusesAModelOfAnotherAPIStyle(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// A model call that fails ends the turn in words a person can act on, with what a
+// client needs to offer the fix, and the error as it came kept beside it.
+func TestARefusedKeyEndsTheTurnInPlainWords(t *testing.T) {
+	t.Parallel()
+	refused := replaybackend.Exchange{
+		Status:   401,
+		Header:   http.Header{"Content-Type": {"application/json"}},
+		Response: []byte(`{"type":"error","error":{"type":"authentication_error","message":"User not found."}}`),
+	}
+	b := newBench(t, refused)
+	b.say("one")
+	b.complete(1)
+	failed := notices(b.entries(), NoticeTurnFailed)
+	if len(failed) != 1 || failed[0].Failure == nil {
+		t.Fatalf("%+v", failed)
+	}
+	n, f := failed[0], failed[0].Failure
+	if strings.Contains(n.Text, "anthropic") || strings.Contains(n.Text, "401") || !strings.Contains(n.Text, "refused your key") {
+		t.Errorf("%q", n.Text)
+	}
+	if f.Why != "bad_key" || f.Fix != "replace_key" || f.Family != "anthropic" || !strings.Contains(f.Detail, "authentication_error") {
+		t.Errorf("%+v", f)
+	}
+}
+
+func TestARateLimitIsSaidWhileOmniTriesAgain(t *testing.T) {
+	t.Parallel()
+	limited := replaybackend.Exchange{
+		Status:   429,
+		Header:   http.Header{"Content-Type": {"application/json"}},
+		Response: []byte(`{"type":"error","error":{"type":"rate_limit_error","message":"slow"}}`),
+	}
+	b := newBench(t, limited, reply(text("back")))
+	b.say("one")
+	b.complete(1)
+	retries := notices(b.entries(), NoticeRetry)
+	if len(retries) != 1 || retries[0].Failure == nil {
+		t.Fatalf("%+v", retries)
+	}
+	if f := retries[0].Failure; f.Why != "rate_limited" || f.RetryInMs <= 0 || !strings.Contains(retries[0].Text, "omni will try again") {
+		t.Errorf("%+v %q", f, retries[0].Text)
+	}
+}
