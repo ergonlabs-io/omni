@@ -69,6 +69,12 @@ const script = `function run(argv) {
 	}
 	var app = Application.currentApplication();
 	app.includeStandardAdditions = true;
+	// The daemon starts this in the background, and macOS may then keep it behind the
+	// window the person just pressed Allow in: it is asked to come to the front past
+	// other apps as well, so the dialog isn't hidden after a relaunch.
+	$.NSApplication.sharedApplication.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+	$.NSRunningApplication.currentApplication.activateWithOptions($.NSApplicationActivateIgnoringOtherApps | $.NSApplicationActivateAllWindows);
+	$.NSApplication.sharedApplication.activateIgnoringOtherApps(true);
 	app.activate();
 	try {
 		var shown = Date.now();

@@ -126,3 +126,22 @@ func TestRejectInTheAppTakesTheDialogDown(t *testing.T) {
 	f.advance(promptGap)
 	rpc[SeqResult](t, confirmer, "approval.confirm", confirmOf(next, "next"))
 }
+
+// Stop ends the turn, and the loop writes down that what it asked has expired: a
+// dialog still up for it is taken down, and nothing is allowed.
+func TestStopTakesTheDialogDown(t *testing.T) {
+	h, f, p := confirmHarness(t)
+	w, pending := waitingFor(t, h, curl("apr_1"))
+	confirmer := h.clientAs(f, theApp, "omni-desktop-approve")
+	p.says(true)
+	p.held = true
+	p.during = func() {
+		w.append(t, event.Expired("apr_1", event.ReasonSessionStopped))
+	}
+	if e := refused(t, confirmer, "approval.confirm", confirmOf(pending, "yes"), CodeNotPermitted); !strings.Contains(e.Message, "answered or ended while omni was asking") {
+		t.Fatalf("got %v", e)
+	}
+	if d := decisionOf(t, h, w.id); d.Decision == event.AllowOnce || d.Confirmed {
+		t.Fatalf("logged %+v", d)
+	}
+}
