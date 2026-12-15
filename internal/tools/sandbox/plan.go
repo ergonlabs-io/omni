@@ -50,29 +50,30 @@ type access struct {
 
 // plan is the session's policy turned into paths for one command.
 type plan struct {
-	system    []string
-	read      []string // beyond the system and the folders
-	folders   []access // shortest first, so that the deepest applies last
-	project   []string // the folders the session started with, as they are now
-	scratch   string
-	mark      string // the label every process of the command carries: see tools.Command.Mark
-	network   bool
-	proxied   bool   // network goes through the sandbox's egress proxy, and only there
-	proxyPort int    // the proxy's port on loopback, on macOS
-	ownPorts  []int  // omni's own ports on loopback, which full still can't reach, on macOS
-	proxySock string // the proxy's Unix socket, and bridge the program that reaches it, on Linux
-	bridge    string
-	gitWrite  bool // git's config is open in the repositories found: see gitConfigNames
-	hidden    []string
-	locked    []string
-	lockNames []lockedName // locked paths and what kind each is
-	unlocked  []string
-	attached  []string // holes in the floor, for reading only
-	programs  []string // of those, the ones whose programs may also run
-	listen    []string // a Unix socket a server may make and accept on, both spellings
-	gpu       bool     // Metal: the GPU's driver and the shader compiler
-	anchors   []string // must not be renamed or removed
-	unmade    []string // must not come to exist: they lead to a read-only path
+	system     []string
+	unreadable []string // where what ordinary users can't read is hidden: see unreadableRoots
+	read       []string // beyond the system and the folders
+	folders    []access // shortest first, so that the deepest applies last
+	project    []string // the folders the session started with, as they are now
+	scratch    string
+	mark       string // the label every process of the command carries: see tools.Command.Mark
+	network    bool
+	proxied    bool   // network goes through the sandbox's egress proxy, and only there
+	proxyPort  int    // the proxy's port on loopback, on macOS
+	ownPorts   []int  // omni's own ports on loopback, which full still can't reach, on macOS
+	proxySock  string // the proxy's Unix socket, and bridge the program that reaches it, on Linux
+	bridge     string
+	gitWrite   bool // git's config is open in the repositories found: see gitConfigNames
+	hidden     []string
+	locked     []string
+	lockNames  []lockedName // locked paths and what kind each is
+	unlocked   []string
+	attached   []string // holes in the floor, for reading only
+	programs   []string // of those, the ones whose programs may also run
+	listen     []string // a Unix socket a server may make and accept on, both spellings
+	gpu        bool     // Metal: the GPU's driver and the shader compiler
+	anchors    []string // must not be renamed or removed
+	unmade     []string // must not come to exist: they lead to a read-only path
 	// unmadeWay are the first names missing on the way to an include or the hooks:
 	// macOS denies them, as unmade; on Linux sweepWay takes back what is made there.
 	unmadeWay []way
@@ -107,6 +108,16 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 		hidden:   slices.Clone(s.hidden),
 		buses:    s.buses,
 		home:     s.home,
+	}
+	// Every command, not once a session: a secret rotated in since, as a mounted
+	// Kubernetes secret is, is hidden from the next command.
+	p.unreadable = s.unreadable
+	for _, root := range p.unreadable {
+		found, err := unreadableUnder(root, unreadableBudget, p.isHidden)
+		if err != nil {
+			return nil, err
+		}
+		p.hidden = append(p.hidden, found...)
 	}
 	for _, l := range s.locked {
 		p.lockNames = append(p.lockNames, l)

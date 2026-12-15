@@ -1,7 +1,10 @@
 package sandbox
 
 import (
+	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -232,6 +235,98 @@ var hiddenSystem = map[string][]string{
 			"/Library/Preferences/com.apple.networkextension.necp.plist",
 		},
 	),
+}
+
+// unreadableRoots are the system folders where whatever an ordinary user can't
+// read is hidden as well, on top of the names in hiddenSystem. A command run as
+// root, as a container runs them, could otherwise read every root-only file there,
+// named or not. A user who isn't root gains nothing from the rule but loses
+// nothing either: Unix permissions already kept those files from it.
+var unreadableRoots = map[string][]string{"linux": {"/etc"}}
+
+// unreadableBudget bounds the walk of each unreadable root. A real /etc has a few
+// thousand entries. Past the budget, what the walk hasn't reached is hidden whole,
+// so that padding /etc can't push a secret out of reach of the rule.
+const unreadableBudget = 20000
+
+// publicInEtc is what the rule leaves open in an unreadable root even when it has
+// lost its read bit for others, as an image built with a strict umask leaves it:
+// none of it is secret, and without it names don't resolve, TLS can't check a
+// certificate and programs don't load. A folder here is still walked, and what in
+// it others can't read is hidden: a key kept beside the certificates stays a key.
+var publicInEtc = []string{
+	"resolv.conf", "hosts", "hostname", "nsswitch.conf", "host.conf", "gai.conf",
+	"passwd", "group", "services", "protocols", "localtime", "timezone",
+	"ld.so.cache", "ld.so.conf", "ld.so.conf.d", "mime.types", "gitconfig",
+	"ssl", "ssl/certs", "ssl/openssl.cnf", "ca-certificates", "ca-certificates.conf",
+	"pki", "pki/tls", "pki/tls/certs", "pki/ca-trust", "alternatives",
+}
+
+// unreadableUnder lists what under root an ordinary user can't read: each regular
+// file without the read bit for others, and each folder without the search bit
+// for others, which is hidden whole. A folder others can search is walked,
+// whether or not they can list it, because a name in it can still be opened. Links
+// aren't followed: one leads to somewhere either hidden or readable in its own
+// right. What hidden says is hidden already is neither listed nor walked: a mask
+// inside a mask has no place to go. The walk is breadth first and stops after
+// budget entries, and then the folders it hasn't walked yet are listed too. A
+// folder that can't be listed for any reason but permission is an error, so that
+// a command doesn't run with what is in it unhidden.
+func unreadableUnder(root string, budget int, hidden func(string) bool) ([]string, error) {
+	var found []string
+	public := func(path string) bool {
+		return slices.Contains(publicInEtc, mustRel(root, path))
+	}
+	queue := []string{root}
+	for len(queue) > 0 {
+		dir := queue[0]
+		queue = queue[1:]
+		if budget <= 0 {
+			if !public(dir) {
+				found = append(found, dir)
+			}
+			continue
+		}
+		entries, err := os.ReadDir(dir)
+		switch {
+		case errors.Is(err, fs.ErrPermission), dir == root && errors.Is(err, fs.ErrNotExist):
+			// Only root can list it, and the daemon isn't root, so neither is the
+			// command: the names in it keep their own permissions.
+			continue
+		case err != nil:
+			return nil, fmt.Errorf("sandbox: can't look through %s for what to hide, so the command didn't run: %w", dir, err)
+		}
+		if len(entries) > budget {
+			if !public(dir) {
+				found = append(found, dir)
+			}
+			budget = 0
+			continue
+		}
+		for _, e := range entries {
+			budget--
+			path := filepath.Join(dir, e.Name())
+			if (!e.IsDir() && !e.Type().IsRegular()) || hidden(path) {
+				continue
+			}
+			info, err := e.Info()
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("sandbox: can't look at %s for what to hide, so the command didn't run: %w", path, err)
+			}
+			mode := info.Mode().Perm()
+			switch {
+			case e.IsDir() && (mode&0o001 != 0 || public(path)):
+				queue = append(queue, path)
+			case public(path):
+			case e.IsDir() && mode&0o001 == 0, mode&0o004 == 0:
+				found = append(found, path)
+			}
+		}
+	}
+	return found, nil
 }
 
 // homebrewServices names what in a Homebrew etc holds a service's passwords, keys

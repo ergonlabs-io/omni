@@ -398,8 +398,9 @@ func bubblewrapArgs(p *plan, dir string, hold holdFunc) ([]string, []string, err
 		}
 		// A system secret that isn't there has nothing to hide, and a place made for
 		// it, which root under full access could make, would stand where the system
-		// expects a file of its own.
-		if missing && (!withinAny(rw, path) || systemSecret(path)) {
+		// expects a file of its own. One the walk of an unreadable root found can go
+		// before the command starts.
+		if missing && (!withinAny(rw, path) || systemSecret(path) || withinAny(p.unreadable, path)) {
 			continue
 		}
 		// A file stands where a folder on the way would be, so nothing can be

@@ -1,11 +1,13 @@
 package sandbox
 
 import (
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -323,6 +325,86 @@ func TestSystemSecretsOnLinuxAreHidden(t *testing.T) {
 	}
 }
 
+// What ordinary users can't read in /etc is hidden, named or not, so root, as a
+// container runs commands, can't read it either. The test's own folder stands in
+// for /etc, holding a file only its owner, the user running the test, can read:
+// without the rule the command would read it as that owner.
+func TestWhatOthersCantReadInEtcIsHidden(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	etc := mkdir(t, filepath.Join(b.ro, "etc"))
+	secret := write(t, filepath.Join(etc, "service", "token"), "root only\n")
+	if err := os.Chmod(secret, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keys := mkdir(t, filepath.Join(etc, "keys"))
+	write(t, filepath.Join(keys, "a.key"), "root only\n")
+	if err := os.Chmod(keys, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(keys, 0o755) })
+	conf := write(t, filepath.Join(etc, "service", "service.conf"), "open\n")
+	// A named secret folder others can open, as /etc/ssh is, holding a key they
+	// can't: it is hidden whole, and nothing in it gets a mask of its own, which
+	// bubblewrap would have nowhere to put.
+	ssh := mkdir(t, filepath.Join(etc, "ssh"))
+	hostKey := write(t, filepath.Join(ssh, "ssh_host_ed25519_key"), "root only\n")
+	if err := os.Chmod(hostKey, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.sb.hidden = append(b.sb.hidden, ssh)
+	b.sb.unreadable = []string{etc}
+	if out, code := b.sh(t, "cat '"+hostKey+"' 2>/dev/null; true"); code != 0 || strings.Contains(out, "root only") {
+		t.Errorf("a command with a key in a hidden folder: %d %q", code, out)
+	}
+	for _, path := range []string{secret, filepath.Join(keys, "a.key")} {
+		if err := b.sb.CheckRead(path); !errorsIs(err, ErrProtected) {
+			t.Errorf("CheckRead(%s): %v", path, err)
+		}
+		if out, _ := b.sh(t, "cat '"+path+"' 2>/dev/null; ls '"+filepath.Dir(path)+"' 2>/dev/null | grep -v service.conf"); strings.Contains(out, "root only") || strings.Contains(out, "a.key") {
+			t.Errorf("%s shows through: %q", path, out)
+		}
+	}
+	if out, code := b.sh(t, "cat '"+conf+"'"); code != 0 || out != "open\n" {
+		t.Errorf("%s, which others can read, didn't read: %d %q", conf, code, out)
+	}
+
+	// And the real /etc: whatever in it others can't read is hidden, whether or not
+	// it is named. Debian has /etc/.pwd.lock, which isn't.
+	var unnamed []string
+	err := filepath.WalkDir("/etc", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		perm := info.Mode().Perm()
+		closed := (d.IsDir() && perm&0o001 == 0) || (d.Type().IsRegular() && perm&0o004 == 0)
+		if !closed || withinAny(hiddenSystem["linux"], path) || slices.ContainsFunc(publicInEtc, func(name string) bool { return within(filepath.Join("/etc", name), path) }) {
+			return nil
+		}
+		unnamed = append(unnamed, path)
+		if d.IsDir() {
+			return fs.SkipDir
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unnamed) == 0 {
+		t.Fatal("nothing in /etc that others can't read but the named list, so the rule went untested here")
+	}
+	real := newBox(t)
+	for _, path := range unnamed {
+		if err := real.sb.CheckRead(path); !errorsIs(err, ErrProtected) {
+			t.Errorf("CheckRead(%s): %v", path, err)
+		}
+	}
+}
+
 // Root under full access can write /etc, where a place for a missing secret would
 // stand while the command runs: a directory where the system expects its own file.
 // One that isn't there is left alone, having nothing to hide.
@@ -351,5 +433,30 @@ func TestMissingSystemSecretsGetNoPlace(t *testing.T) {
 	}
 	if slices.Contains(placed, missing) || slices.Contains(args, missing) {
 		t.Errorf("%s had a place made or a mount: placed %q", missing, placed)
+	}
+}
+
+// The same for an entry the walk of /etc found that went before the command ran.
+func TestAVanishedUnreadableEntryGetsNoPlace(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	etc := mkdir(t, filepath.Join(b.rw, "etc"))
+	b.sb.unreadable = []string{etc}
+	p, err := b.sb.plan(tools.EscalateFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := filepath.Join(etc, "gone.key")
+	p.hidden = append(p.hidden, gone)
+	var placed []string
+	args, _, err := bubblewrapArgs(p, b.rw, func(l lockedName) (bool, error) {
+		placed = append(placed, l.name)
+		return false, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(placed, gone) || slices.Contains(args, gone) {
+		t.Errorf("%s had a place made or a mount: placed %q", gone, placed)
 	}
 }

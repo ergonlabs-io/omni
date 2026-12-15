@@ -233,6 +233,7 @@ type Sandbox struct {
 	buses     []string // see sessionbus.Reach.Paths
 
 	placeholders map[string]int // places, unless a test gives it its own
+	unreadable   []string       // unreadableRoots, unless a test gives it its own
 
 	proxy       *egress.Proxy // nil with no Options.Egress
 	rules       *egress.Rules
@@ -337,6 +338,7 @@ func build(opts Options, b backend) (*Sandbox, error) {
 		env:          opts.Env,
 		buses:        sessionbus.Find(os.Getenv, os.Getuid()).Paths,
 		placeholders: places,
+		unreadable:   unreadableRoots[runtime.GOOS],
 	}
 	if opts.Bare {
 		for _, p := range opts.ReadPaths {

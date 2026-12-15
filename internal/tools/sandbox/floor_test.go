@@ -559,3 +559,75 @@ func TestLinuxSystemSecretsAreListed(t *testing.T) {
 		}
 	}
 }
+
+// What an ordinary user can't read under an unreadable root is found: a file without
+// the read bit for others, and a folder without the search bit, whole. What others
+// can read, links, and what has to stay open for names and TLS are left alone.
+func TestTheWalkFindsWhatOthersCantRead(t *testing.T) {
+	t.Parallel()
+	root := canonical(t, t.TempDir())
+	mode := func(path string, m os.FileMode) string {
+		t.Helper()
+		if err := os.Chmod(path, m); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	secret := mode(write(t, filepath.Join(root, "app", "key.pem"), "k"), 0o600)
+	write(t, filepath.Join(root, "app", "app.conf"), "c")
+	closed := filepath.Join(root, "private")
+	write(t, filepath.Join(closed, "inside"), "i")
+	mode(closed, 0o700)
+	t.Cleanup(func() { os.Chmod(closed, 0o755) })
+	// Others can search it but not list it: a name in it can still be opened.
+	searchable := filepath.Join(root, "drop")
+	deep := mode(write(t, filepath.Join(searchable, "deep.key"), "d"), 0o640)
+	write(t, filepath.Join(searchable, "open"), "o")
+	mode(searchable, 0o711)
+	if err := os.Symlink(secret, filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(closed, filepath.Join(root, "linkdir")); err != nil {
+		t.Fatal(err)
+	}
+	// What names and TLS need stays open, but a key beside the certificates doesn't.
+	mode(write(t, filepath.Join(root, "resolv.conf"), "r"), 0o600)
+	write(t, filepath.Join(root, "ssl", "certs", "ca.pem"), "c")
+	combined := mode(write(t, filepath.Join(root, "ssl", "certs", "site.pem"), "c+k"), 0o600)
+	sslKey := mode(write(t, filepath.Join(root, "ssl", "private.pem"), "p"), 0o600)
+	// What is hidden already isn't walked: a mask inside it would have no place.
+	ssh := filepath.Join(root, "ssh")
+	mode(write(t, filepath.Join(ssh, "ssh_host_ed25519_key"), "h"), 0o600)
+	hidden := func(path string) bool { return within(ssh, path) }
+
+	got, err := unreadableUnder(root, unreadableBudget, hidden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(got)
+	want := []string{secret, closed, deep, sslKey, combined}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("found %q, want %q", got, want)
+	}
+
+	// Past the budget, what it found stays found and the folders it didn't reach
+	// are hidden whole.
+	got, _ = unreadableUnder(root, 8, hidden)
+	for _, path := range []string{closed} {
+		if !slices.Contains(got, path) {
+			t.Errorf("with a small budget, %s wasn't found: %q", path, got)
+		}
+	}
+	for _, path := range []string{searchable, filepath.Join(root, "app")} {
+		if !slices.Contains(got, path) {
+			t.Errorf("with a small budget, %s wasn't hidden whole: %q", path, got)
+		}
+	}
+	if _, err := unreadableUnder(filepath.Join(root, "missing"), unreadableBudget, hidden); err != nil {
+		t.Errorf("a root that isn't there: %v", err)
+	}
+	if got, _ := unreadableUnder(root, 0, hidden); !slices.Equal(got, []string{root}) {
+		t.Errorf("with no budget the root isn't hidden whole: %q", got)
+	}
+}
