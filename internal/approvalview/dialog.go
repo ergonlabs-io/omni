@@ -57,7 +57,7 @@ func Head(w io.Writer, r event.ApprovalRequest, name, addr string, tainted bool)
 func Body(w io.Writer, r event.ApprovalRequest) error {
 	s := r.Subject
 	switch s.Tool {
-	case "", "bash", "edit", "document", "mcp", "mcp_script":
+	case "", "bash", "edit", "trash", "document", "mcp", "mcp_script":
 	default:
 		// A tool omni has no words of its own for is named, whole, as a value.
 		fmt.Fprintf(w, "the tool: %s\n", Mark(s.Tool))
@@ -67,6 +67,8 @@ func Body(w io.Writer, r event.ApprovalRequest) error {
 		switch {
 		case s.Tool == "edit":
 			label = "Exactly what it changes:"
+		case s.Tool == "trash" && s.Source == "":
+			label = "Exactly what it moves:"
 		case s.Tool == "mcp" || s.Tool == "mcp_script" || strings.HasPrefix(s.Source, "mcp:"):
 			label = "Exactly what it sends:"
 		}

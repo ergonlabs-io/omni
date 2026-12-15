@@ -63,6 +63,14 @@ func Step(r event.ApprovalRequest) (string, bool) {
 			return Unknown, false
 		}
 		return line + reach(s), true
+	case "trash":
+		// Only omni's own tool: nothing from a server or with more to it than files.
+		if s.Type == "tool" && s.Source == "" && s.Escalation == "" && len(s.Hosts) == 0 {
+			if line, ok := trash(s.Command); ok {
+				return line, true
+			}
+		}
+		return Unknown, false
 	case "edit":
 		if line, ok := edit(s.Command); ok {
 			return line, true
@@ -203,29 +211,6 @@ func bash(command string) (string, bool) {
 		line += ", in the background"
 	}
 	return line, ok
-}
-
-// edit is an edit call in plain words: one file, changed or made.
-func edit(command string) (string, bool) {
-	args, ok := object(command)
-	if !ok {
-		return "", false
-	}
-	p, ok := text(args, "path")
-	if !ok || !plainName(p) {
-		return "", false
-	}
-	for k := range args {
-		switch k {
-		case "path", "old_str", "new_str", "replace_all", "edits", "create", "workdir":
-		default:
-			return "", false
-		}
-	}
-	if _, made := args["create"]; made {
-		return "Make the file " + quote(p), true
-	}
-	return "Change the file " + quote(p), true
 }
 
 // object reads command as one JSON object, refusing a key given twice or two that
