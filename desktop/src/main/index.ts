@@ -2,6 +2,7 @@ import { basename, join } from 'node:path'
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeTheme, protocol, session, shell } from 'electron'
 import { PAGE_URL, PRIVILEGES, rendererRoot, SCHEME, serveAsset } from './appProtocol'
 import { CLOSE_NOTE, explain, markNoteSeen, noteSeen } from './closeNote'
+import { QUIT_NOTE, explainQuit, quitNoteSilenced, silenceQuitNote } from './quitNote'
 import { serveDaemon, sessionWorkspace } from './daemon'
 import { IMAGE_HOW } from './diskImage'
 import { fileDeps, MACRO_NOTE, openDocument } from './openDocument'
@@ -18,8 +19,38 @@ protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: PRIVILEGES }
 let mainWindow: BrowserWindow | undefined
 let sessionsRunning: () => boolean = () => false
 let quitting = false
-app.on('before-quit', () => {
+// A quit while a session works says, once and plainly, that omni carries on. The note is a
+// dialog the person answers; the daemon is never asked and never waited on, and the quit
+// goes ahead whatever happens to it.
+let quitExplained = false
+app.on('before-quit', (e) => {
   quitting = true
+  if (quitExplained) return
+  quitExplained = true
+  let running = false
+  try {
+    running = sessionsRunning()
+  } catch {
+    // The quit isn't held up by a watcher that failed.
+  }
+  if (!running) return
+  e.preventDefault()
+  const state = app.getPath('userData')
+  const parent = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() ? mainWindow : undefined
+  const options = {
+    type: 'info' as const,
+    message: QUIT_NOTE.message,
+    detail: QUIT_NOTE.detail,
+    buttons: [QUIT_NOTE.quit],
+    defaultId: 0,
+    checkboxLabel: QUIT_NOTE.checkbox,
+  }
+  void explainQuit({
+    running: () => true,
+    silenced: () => quitNoteSilenced(state),
+    silence: () => silenceQuitNote(state),
+    show: async () => (parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)).checkboxChecked,
+  }).finally(() => app.quit())
 })
 
 function createWindow(): BrowserWindow {
