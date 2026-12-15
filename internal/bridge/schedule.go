@@ -43,7 +43,7 @@ const (
 		`"cron":{"type":"string","description":"Five fields, to run again and again."},` +
 		`"timeZone":{"type":"string","description":"An IANA zone for cron. This machine's if left out."},` +
 		`"onMissed":{"type":"string","enum":["run","skip"],"description":"Whether a time missed while the machine slept runs once late."},` +
-		`"expiresIn":{"type":"string","description":"How long a cron schedule lasts: 7 days if left out."},` +
+		`"expiresIn":{"type":"string","description":"How long a cron schedule lasts: 7 days if left out, 30 days (720h) at most. Say it to the person."},` +
 		`"maxTokensPerFiring":{"type":"integer"},` +
 		`"maxTokensTotal":{"type":"integer"},` +
 		`"newSession":{"type":"boolean","description":"Run in a new session with this one's folders and model, not in this one."}}}`
@@ -58,7 +58,7 @@ var scheduleTools = []struct {
 }{
 	{
 		ToolScheduleCreate,
-		"Ask to run a prompt later: once, with at or in, or again and again, with cron. With check it is a watch, which costs no model call until the command finds something. A person has to approve it, unless it is a one-shot under an hour with a person here. It only runs while the daemon is running on an awake machine, and a daemon restart holds it until a person resumes it.",
+		"Ask to run a prompt later: once, with at or in, or again and again, with cron. With check it is a watch, which costs no model call until the command finds something. A person has to approve it, unless it is a one-shot under an hour with a person here. A cron schedule ends: after expiresIn, or 7 days if that is left out, so \"every Monday\" with no expiresIn runs once. If the person wants it to go on, set expiresIn for as long as they want, up to 30 days (720h). When it is made, tell the person the end date the answer gives, for example \"I'll check every Monday until 20 Dec\". It only runs while the daemon is running on an awake machine, and a daemon restart holds it until a person resumes it.",
 		scheduleCreateSchema,
 		func(ctx context.Context, s Schedules, call event.ToolCallID, args json.RawMessage) (string, error) {
 			return s.Create(ctx, call, args)

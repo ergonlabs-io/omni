@@ -68,7 +68,7 @@ export const connectionStates: ConnectionState[] = [
   {
     id: 'reconnecting',
     title: 'Reconnecting…',
-    body: 'Your sessions keep running in omni’s background service, and nothing here has been lost.',
+    body: 'The connection to omni’s background service dropped, and omni keeps trying. Once it’s back, open any session that was waiting for you: if its question was stopped, the session says so and you can continue.',
   },
 ]
 

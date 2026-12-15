@@ -11,7 +11,7 @@ import { Icon } from './Icon'
 import { Live } from './Live'
 import { NewSession } from './NewSession'
 import { Schedules } from './Schedules'
-import { fixtureSchedules } from '../../fixtures/schedules'
+import { demoSchedules, fixtureSchedules } from '../../fixtures/schedules'
 import { Palette, Shortcuts } from './Palette'
 import { SessionFrame } from './SessionFrame'
 import { type SectionId, Settings } from './Settings'
@@ -119,7 +119,7 @@ function Fixtures({ footer, onGallery, theme, onTheme }: { footer: React.ReactNo
       )}
       {preview.get('screen') === 'schedules' && <Schedules api={undefined} onOpen={nothing} panes={panes} start={fixtureSchedules(preview.get('state') ?? undefined)} />}
       {!connection && !selected && preview.get('screen') !== 'schedules' && (
-        <Home items={list} onOpen={open} onNew={keys.newSession} onExample={startFrom} panes={panes} status={first ? firstRuns[state as string] : undefined} setup={setup} onModels={openModels} />
+        <Home items={list} onOpen={open} onNew={keys.newSession} onExample={startFrom} panes={panes} status={first ? firstRuns[state as string] : undefined} setup={setup} onModels={openModels} schedules={preview.get('schedules') === 'off' ? demoSchedules : undefined} onSchedules={nothing} />
       )}
       {/* A session's scroll, draft and expanded rows belong to it, so each gets its own tree. */}
       {selected && <Session key={selected.id} scenario={selected} panes={panes} />}

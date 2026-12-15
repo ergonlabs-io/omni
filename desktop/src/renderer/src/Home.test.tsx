@@ -2,6 +2,8 @@ import { Children, isValidElement, type ReactElement, type ReactNode } from 'rea
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { firstRuns, roster } from '../../fixtures/app'
+import { demoSchedules } from '../../fixtures/schedules'
+import { connectionStates } from './Connection'
 import { EXAMPLES } from './examples'
 import { Examples, Home } from './Home'
 import { NewSession, type NewSessionApi } from './NewSession'
@@ -92,5 +94,36 @@ describe('New session from an example', () => {
 
   it('opens empty without one', () => {
     expect(prompt(renderToStaticMarkup(<NewSession api={api} onClose={none} preview />))).toBe('')
+  })
+})
+
+describe('a schedule that turned off', () => {
+  it('is listed under Needs you, and the page is not quiet', () => {
+    const html = renderToStaticMarkup(<Home items={[]} onOpen={none} onNew={none} schedules={demoSchedules} onSchedules={none} />)
+    expect(html).toContain('1 schedule needs you')
+    expect(html).toContain('Needs you')
+    expect(html).toContain('List the files added since yesterday')
+    expect(html).toContain('Turn it on to approve it again')
+    expect(html).not.toContain('All quiet')
+  })
+
+  it('counts sessions and schedules together', () => {
+    const html = renderToStaticMarkup(<Home items={roster} onOpen={none} onNew={none} schedules={demoSchedules} onSchedules={none} />)
+    expect(html).toMatch(/\d+ sessions? and 1 schedule need you/)
+  })
+
+  it('leaves a running or paused schedule out', () => {
+    const on = demoSchedules.filter((s) => s.state !== 'held')
+    const html = renderToStaticMarkup(<Home items={roster} onOpen={none} onNew={none} schedules={on} onSchedules={none} />)
+    expect(html).not.toContain('schedule need')
+    expect(html).not.toContain('Summarise last week')
+  })
+})
+
+describe('the reconnecting screen', () => {
+  it('claims nothing about sessions that it cannot know', () => {
+    const body = connectionStates.find((c) => c.id === 'reconnecting')?.body ?? ''
+    expect(body).not.toMatch(/keep running|nothing here has been lost/)
+    expect(body).toContain('stopped')
   })
 })

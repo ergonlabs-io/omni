@@ -34,6 +34,7 @@ import { documentApi } from './documentApi'
 import { putBackApi } from './putBackApi'
 import { SessionFrame } from './SessionFrame'
 import { type ScheduleApi, Schedules } from './Schedules'
+import { useLoaded } from './ui'
 import type { Actions } from './SessionView'
 import type { KeyFixApi } from './KeyFix'
 import { passwordApi } from './passwordApi'
@@ -182,6 +183,17 @@ export function Live({ footer, onGallery, theme, onTheme }: { footer: ReactNode;
     [client],
   )
 
+  // Schedules that are off wait for the person, so Home lists them. Read on the same beat
+  // as the Schedules page, and only for a daemon that keeps schedules.
+  const keepsSchedules = !!client?.hello.capabilities?.includes('schedules')
+  const scheduleList = useLoaded(keepsSchedules ? schedules?.list : undefined)
+  const reloadSchedules = scheduleList.reload
+  useEffect(() => {
+    if (!keepsSchedules) return
+    const timer = setInterval(reloadSchedules, 4000)
+    return () => clearInterval(timer)
+  }, [keepsSchedules, reloadSchedules])
+
   // A session can bring a project this app hasn't seen.
   const unknownProject = useMemo(
     () => [...roster.sessions.values()].some((s) => s.projectId && !projects.some((p) => p.id === s.projectId)),
@@ -313,7 +325,7 @@ export function Live({ footer, onGallery, theme, onTheme }: { footer: ReactNode;
         </main>
       )}
       {!blocked && scheduling && <Schedules api={schedules} unsupported={!!client && !client.hello.capabilities?.includes('schedules')} onOpen={open} panes={panes} />}
-      {!blocked && !scheduling && !current && <Home items={items} onOpen={open} onNew={keys.newSession} onExample={startFrom} panes={panes} status={status} setup={setup} onModels={openModels} />}
+      {!blocked && !scheduling && !current && <Home items={items} onOpen={open} onNew={keys.newSession} onExample={startFrom} panes={panes} status={status} setup={setup} onModels={openModels} schedules={scheduleList.value?.schedules ?? undefined} onSchedules={() => setScheduling(true)} />}
       {warm.map((id) => {
         const item = items.find((i) => i.id === id)
         return item && <LiveSession key={id} client={client} item={item} spent={treeSpend(item.session, roster.sessions.values())} active={!blocked && !scheduling && id === selected} inspector={panes.rail} panes={panes} status={status} mcp={setup?.mcp} names={names} onAddKey={addKeyFor} target={target?.id === id ? target : undefined} />

@@ -10,6 +10,7 @@ import { DocumentPane } from './DocumentPane'
 import { EXAMPLES } from './examples'
 import { type DocumentFixture, documentFixtures, fixtureDocument } from '../../fixtures/document'
 import { Connection, connectionStates } from './Connection'
+import { demoSchedules } from '../../fixtures/schedules'
 import { Home } from './Home'
 import { NewSession, type NewSessionApi } from './NewSession'
 import { Palette, Shortcuts } from './Palette'
@@ -119,6 +120,14 @@ export function Gallery({ onClose, footer }: { onClose: () => void; footer: Reac
           </div>
         </section>
       ))}
+      <h2>A schedule that turned off, with sessions and with none</h2>
+      <p className="gallery-note">After omni restarts each schedule waits for the person, so Home lists it under Needs you and the heading counts it.</p>
+      <div className="frame">
+        <Home items={items} onOpen={nothing} onNew={nothing} schedules={demoSchedules} onSchedules={nothing} />
+      </div>
+      <div className="frame">
+        <Home items={[]} onOpen={nothing} onNew={nothing} schedules={demoSchedules} onSchedules={nothing} />
+      </div>
       <h2>A setting that broke later, with sessions</h2>
       <div className="frame">
         <Home items={items} onOpen={nothing} onNew={nothing} status={firstRuns['first-run']} />

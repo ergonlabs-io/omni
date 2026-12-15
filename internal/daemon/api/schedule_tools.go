@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -206,11 +207,28 @@ func (t *scheduleTools) Create(ctx context.Context, call event.ToolCallID, args 
 		return "", err
 	}
 	return toolAnswer(struct {
-		ID       string `json:"id"`
-		State    string `json:"state"`
-		NextAtMs int64  `json:"nextAtMs"`
-		Note     string `json:"note"`
-	}{sch.ID, sch.State, sch.NextAtMs, scheduleNote})
+		ID        string `json:"id"`
+		State     string `json:"state"`
+		NextAtMs  int64  `json:"nextAtMs"`
+		ExpiresAt int64  `json:"expiresAtMs,omitempty"`
+		Ends      string `json:"ends,omitempty"`
+		Note      string `json:"note"`
+	}{sch.ID, sch.State, sch.NextAtMs, sch.ExpiresAtMs, endsWords(sch), scheduleNote})
+}
+
+// endsWords is what the agent has to tell the person about a repeating schedule: when it
+// stops, which is not when they might think. "Every Monday" made on a Tuesday for the
+// default week runs once, and the person has only the agent's words to go on besides the
+// approval.
+func endsWords(sch schedule.Schedule) string {
+	if !sch.Recurring() || sch.ExpiresAtMs == 0 {
+		return ""
+	}
+	loc, err := schedule.Location(sch.TimeZone)
+	if err != nil {
+		loc = time.Local
+	}
+	return "This schedule ends on " + time.UnixMilli(sch.ExpiresAtMs).In(loc).Format("Monday 2 January 2006") + ", and stops running after that unless a person extends it. Tell the person this date in your reply."
 }
 
 // mine reports whether a schedule is any of this session's business: it wrote it, or

@@ -1347,6 +1347,43 @@ func TestAnApprovalSurvivesTheWire(t *testing.T) {
 	}
 }
 
+// "Every Monday" with no end given stops after a week, so the answer the agent gets has
+// to say when, in words it can pass on. A one-shot has no end to say.
+func TestTheAnswerToACreateSaysWhenItEnds(t *testing.T) {
+	h := schedulingHarness(t)
+	s := h.session(h.c, "s")
+	tools := &scheduleTools{e: h.srv.sched, id: s.ID, allowed: map[event.ToolCallID]allowedCall{}}
+	for _, c := range []struct{ args, ends string }{
+		{`{"prompt":"p","cron":"0 9 * * 1"}`, "This schedule ends on "},
+		{`{"prompt":"p","cron":"0 9 * * 1","expiresIn":"720h"}`, "This schedule ends on "},
+		{`{"prompt":"p","in":"10m"}`, ""},
+	} {
+		call := event.ToolCallID(c.args)
+		tools.approved(call, "schedule_create", json.RawMessage(c.args), "person")
+		got, err := tools.Create(context.Background(), call, json.RawMessage(c.args))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out struct {
+			ExpiresAt int64  `json:"expiresAtMs"`
+			Ends      string `json:"ends"`
+		}
+		if err := json.Unmarshal([]byte(got), &out); err != nil {
+			t.Fatalf("%v: %s", err, got)
+		}
+		if c.ends == "" {
+			if out.Ends != "" || out.ExpiresAt != 0 {
+				t.Fatalf("a one-shot has no end: %s", got)
+			}
+			continue
+		}
+		want := time.UnixMilli(out.ExpiresAt).In(time.Local).Format("Monday 2 January 2006")
+		if out.ExpiresAt == 0 || !strings.HasPrefix(out.Ends, c.ends+want) || !strings.Contains(out.Ends, "Tell the person") {
+			t.Fatalf("want %q in %q", want, got)
+		}
+	}
+}
+
 func TestResumeClosesAFiringTheStartCouldNot(t *testing.T) {
 	h := schedulingHarness(t)
 	s := h.session(h.c, "s")

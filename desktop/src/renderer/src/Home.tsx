@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react'
-import { relative, sessionLabel, stateOf, type StatusResult } from '@ergonlabs/omni-client'
+import { relative, sessionLabel, stateOf, type Schedule, type StatusResult } from '@ergonlabs/omni-client'
 import { FAILED, Icon, StateMark } from './Icon'
 import { EXAMPLES } from './examples'
 import { costWords, todaySpend } from './money'
 import { setupProblem } from './readiness'
+import { folderName, whenWords } from './scheduleModel'
 import { sentence } from './sentence'
 import type { SetupApi } from './Settings'
 import { AgentCards, useAgents } from './ui'
@@ -20,16 +21,19 @@ type Props = {
   status?: StatusResult // undefined until the daemon answers, or if it's too old to
   setup?: SetupApi // what the agent cards act on
   onModels?: () => void // opens Settings on Models & accounts
+  schedules?: Schedule[] // the ones that are off and wait for the person, which Home lists under Needs you
+  onSchedules?: () => void // opens the Schedules page
 }
 
 const RECENT = 6
 
 // Home shows when no session is open (§4.2 of docs/design.md).
-export function Home({ items, onOpen, onNew, onExample, panes, status, setup, onModels }: Props) {
+export function Home({ items, onOpen, onNew, onExample, panes, status, setup, onModels, schedules = [], onSchedules }: Props) {
   const needs = items.filter(needsYou)
   const running = items.filter((s) => !needsYou(s) && s.session.state === 'running')
   const recent = items.filter((s) => !needsYou(s) && s.session.state !== 'running').slice(0, RECENT)
-  const empty = items.length === 0
+  const off = schedules.filter(turnedOff)
+  const empty = items.length === 0 && off.length === 0
   const problem = status && setupProblem(status)
   const today = costWords(todaySpend(items.map((s) => s.session)))
 
@@ -71,12 +75,12 @@ export function Home({ items, onOpen, onNew, onExample, panes, status, setup, on
         ) : (
           <div className="home-col">
             <div className="home-head">
-              <h1>{needs.length > 0 ? `${needs.length} ${needs.length === 1 ? 'session needs' : 'sessions need'} you` : running.length > 0 ? `${running.length} running` : 'All quiet'}</h1>
+              <h1>{headline(needs.length, off.length, running.length)}</h1>
               <NewButton onNew={onNew} />
             </div>
             {today && <p className="home-cost">Today’s sessions cost {today} so far, at the model’s list price.</p>}
             {problem && <SetupNote problem={problem} />}
-            <List title="Needs you" items={needs} onOpen={onOpen} />
+            <List title="Needs you" items={needs} onOpen={onOpen} schedules={off} onSchedules={onSchedules} />
             <List title="Running" items={running} onOpen={onOpen} />
             <List title="Recent" items={recent} onOpen={onOpen} />
           </div>
@@ -84,6 +88,21 @@ export function Home({ items, onOpen, onNew, onExample, panes, status, setup, on
       </div>
     </main>
   )
+}
+
+// A schedule that is off waits for the person: it never starts again by itself.
+const turnedOff = (s: Schedule) => s.state === 'held'
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+// The page's heading says everything that waits on the person, so it is never quiet
+// while a session or a schedule does.
+function headline(sessions: number, schedules: number, running: number) {
+  if (sessions + schedules > 0) {
+    const parts = [sessions > 0 && plural(sessions, 'session', 'sessions'), schedules > 0 && plural(schedules, 'schedule', 'schedules')].filter(Boolean)
+    return `${parts.join(' and ')} ${sessions + schedules === 1 ? 'needs' : 'need'} you`
+  }
+  return running > 0 ? `${running} running` : 'All quiet'
 }
 
 // At the top of the page, so a long checklist can't push it out of a first window.
@@ -114,12 +133,20 @@ export function Examples({ onExample }: { onExample: (prompt: string) => void })
   )
 }
 
-function List({ title, items, onOpen }: { title: string; items: SessionListItem[]; onOpen: (id: string) => void }) {
-  if (items.length === 0) return null
+function List({ title, items, onOpen, schedules = [], onSchedules }: { title: string; items: SessionListItem[]; onOpen: (id: string) => void; schedules?: Schedule[]; onSchedules?: () => void }) {
+  if (items.length === 0 && schedules.length === 0) return null
   return (
     <section className="home-list">
       <h2>{title}</h2>
       <div className="home-box">
+        {schedules.map((s) => (
+          <button key={s.id} className="home-row" onClick={onSchedules}>
+            <Icon name="clock" size={14} />
+            <span className="home-name">{s.prompt}</span>
+            <span className="home-project">{s.folder ? folderName(s.folder) : whenWords(s)}</span>
+            <span className="home-when">Turned off. Turn it on to approve it again</span>
+          </button>
+        ))}
         {items.map((s) => {
           const state = s.failed ? FAILED : stateOf(s.session)
           return (
