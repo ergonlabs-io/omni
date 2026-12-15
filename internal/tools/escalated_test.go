@@ -33,8 +33,8 @@ func TestAGrantIsForOneCallAlone(t *testing.T) {
 // Go's decoder takes "Escalate" for escalate and the last of two "command"s; a call
 // that reads two ways is not asked about as one that leaves the sandbox.
 func TestAnEscalationIsSpelledExactly(t *testing.T) {
-	if _, access, ok := BashEscalation(json.RawMessage(`{"command":"ls","escalate":"network","justification":"x","timeout_ms":5}`)); !ok || access != EscalateNetwork {
-		t.Fatalf("a plain escalation was refused")
+	if e, ok := BashEscalation(json.RawMessage(`{"command":"ls","escalate":"network","justification":"x","timeout_ms":5}`)); !ok || e != (Escalated{Command: "ls", Access: EscalateNetwork, Justification: "x"}) {
+		t.Fatalf("a plain escalation was refused: %+v", e)
 	}
 	for _, in := range []string{
 		`{"command":"ls","Escalate":"network","justification":"x"}`,
@@ -44,7 +44,7 @@ func TestAnEscalationIsSpelledExactly(t *testing.T) {
 		`{"command":"ls","escalate":"network","justification":"x","extra":1}`,
 		`{"command":"ls","escalate":"network","justification":"x"} {}`,
 	} {
-		if _, _, ok := BashEscalation(json.RawMessage(in)); ok {
+		if _, ok := BashEscalation(json.RawMessage(in)); ok {
 			t.Errorf("taken as an escalation: %s", in)
 		}
 	}

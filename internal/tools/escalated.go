@@ -44,18 +44,27 @@ func granted(ctx context.Context, call Call, access Escalation) bool {
 	return ok && access != EscalateNone && g.call == string(call.ID) && g.access == access && g.input == sha256.Sum256(call.Input)
 }
 
-// BashEscalation is a bash call's command and the escalation it asks for, when it is a
-// command that asks for one omni knows, with a reason given. Anything else is false,
-// and goes the usual way.
-func BashEscalation(input json.RawMessage) (command string, access Escalation, ok bool) {
+// Escalated is what a bash call that asks to leave the sandbox asks for.
+type Escalated struct {
+	Command string
+	Access  Escalation
+	// Justification is the agent's reason, a model's words, which a question shows
+	// apart from omni's own (event.ApprovalRequest's Justification).
+	Justification string
+}
+
+// BashEscalation is a bash call's command, the escalation it asks for and why, when it
+// is a command that asks for one omni knows, with a reason given. Anything else is
+// false, and goes the usual way.
+func BashEscalation(input json.RawMessage) (Escalated, bool) {
 	var in bashInput
 	if !exactKeys(input, reflect.TypeFor[bashInput]()) || decode(input, &in) != nil || in.Task != "" || in.Command == "" {
-		return "", "", false
+		return Escalated{}, false
 	}
 	if in.Escalate != EscalateNetwork && in.Escalate != EscalateFull || in.Justification == "" {
-		return "", "", false
+		return Escalated{}, false
 	}
-	return in.Command, in.Escalate, true
+	return Escalated{Command: in.Command, Access: in.Escalate, Justification: in.Justification}, true
 }
 
 // EscalationTitle is what an escalation's question says it opens.

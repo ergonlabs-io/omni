@@ -553,8 +553,8 @@ func (s *Session) authorize(ctx context.Context, p *pending, env tools.Env) (too
 	}
 	_, bash := p.tool.(*tools.Bash)
 	if bash && env.Gate != nil {
-		if command, access, ok := tools.BashEscalation(p.call.Input); ok {
-			grant, asked, err := authorizeEscalated(ctx, p.call, command, access, env)
+		if esc, ok := tools.BashEscalation(p.call.Input); ok {
+			grant, asked, err := authorizeEscalated(ctx, p.call, esc, env)
 			if err != nil {
 				return nil, ctx, err
 			}
@@ -594,7 +594,8 @@ const maxOpenAsked = 4
 // that the person could otherwise only open after it failed are named in the question,
 // and opened, the session marked first, only on its yes. The yes is a grant for this
 // call and input alone, which the bash tool takes in place of asking again.
-func authorizeEscalated(ctx context.Context, call tools.Call, command string, access tools.Escalation, env tools.Env) (grant tools.EscalationGrant, asked bool, err error) {
+func authorizeEscalated(ctx context.Context, call tools.Call, esc tools.Escalated, env tools.Env) (grant tools.EscalationGrant, asked bool, err error) {
+	command, access := esc.Command, esc.Access
 	plain, err := env.Check(ctx, policy.Query{Subject: event.Subject{Type: policy.SubjectTool, Tool: call.Name, Command: string(call.Input)}})
 	if err != nil {
 		return tools.EscalationGrant{}, false, err
@@ -629,7 +630,10 @@ func authorizeEscalated(ctx context.Context, call tools.Call, command string, ac
 		Subject:    event.Subject{Type: policy.SubjectTool, Tool: "bash", Command: string(call.Input), Escalation: access, Hosts: hosts},
 		Title:      tools.EscalationTitle(access, env.Sandbox),
 		ReasonCode: event.ReasonSandboxEscalation,
-		Options:    []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
+		// Only this field carries the model's words, which a client shows as the
+		// agent's, apart from omni's: the rest is checked above or fixed here.
+		Justification: esc.Justification,
+		Options:       []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
 	}
 	if plain.Decision == policy.Person || escalated.Decision == policy.Person {
 		req.ReasonCode = event.ReasonPersonOnly

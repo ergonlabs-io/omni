@@ -75,13 +75,17 @@ func TestHostsAreOpenedOnlyOnTheYesThatNamesThem(t *testing.T) {
 		env := tools.Env{Sandbox: sb, Sink: sink, Gate: gate, Policy: func(context.Context, policy.Query) (policy.Verdict, error) {
 			return policy.Verdict{Decision: policy.Ask}, nil
 		}}
-		command, access, ok := tools.BashEscalation(call.Input)
+		esc, ok := tools.BashEscalation(call.Input)
 		if !ok {
 			t.Fatal("not an escalation")
 		}
-		_, _, err := authorizeEscalated(context.Background(), call, command, access, env)
+		_, _, err := authorizeEscalated(context.Background(), call, esc, env)
 		if len(gate.asked) != 1 || !slices.Equal(gate.asked[0].Subject.Hosts, []string{"example.com:443"}) || len(gate.openYet) != 0 {
 			t.Fatalf("asked %+v, open before the answer: %v", gate.asked, gate.openYet)
+		}
+		// The agent's reason is shown as the agent's, apart from omni's words.
+		if gate.asked[0].Justification != esc.Justification || esc.Justification == "" {
+			t.Fatalf("the agent's reason isn't shown: %+v", gate.asked[0])
 		}
 		if !yes {
 			if err == nil || len(sb.answered) != 0 {
@@ -106,7 +110,7 @@ func TestHostsAreOpenedOnlyOnTheYesThatNamesThem(t *testing.T) {
 	env := tools.Env{Sandbox: sb, Sink: &recordSink{}, Gate: gate, Policy: func(context.Context, policy.Query) (policy.Verdict, error) {
 		return policy.Verdict{Decision: policy.Ask}, nil
 	}}
-	if _, _, err := authorizeEscalated(context.Background(), call, "echo https://example.com > /dev/null; curl https://example.com", tools.EscalateNetwork, env); err != nil {
+	if _, _, err := authorizeEscalated(context.Background(), call, tools.Escalated{Command: "echo https://example.com > /dev/null; curl https://example.com", Access: tools.EscalateNetwork, Justification: "x"}, env); err != nil {
 		t.Fatal(err)
 	}
 	if len(gate.asked[0].Subject.Hosts) != 0 || len(sb.answered) != 0 {
@@ -123,7 +127,7 @@ func TestTheAgentHearsWhatThePersonSaidWithANo(t *testing.T) {
 	env := tools.Env{Sandbox: sb, Sink: &recordSink{}, Gate: gate, Policy: func(context.Context, policy.Query) (policy.Verdict, error) {
 		return policy.Verdict{Decision: policy.Ask}, nil
 	}}
-	_, _, err := authorizeEscalated(context.Background(), call, "curl -sS https://example.com", tools.EscalateNetwork, env)
+	_, _, err := authorizeEscalated(context.Background(), call, tools.Escalated{Command: "curl -sS https://example.com", Access: tools.EscalateNetwork, Justification: "x"}, env)
 	if err == nil || !strings.HasSuffix(err.Error(), "did not run. The person said: \u201cuse the copy in Downloads\u201d") {
 		t.Fatalf("got %v", err)
 	}
