@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -45,15 +46,15 @@ func TestWhereAServerMayBeReached(t *testing.T) {
 	for _, c := range []struct {
 		url  string
 		user bool
-		want egress.Place
+		want reach
 	}{
-		{"https://docs.example.com/mcp", false, egress.PlacePublic},
-		{"https://docs.example.com/mcp", true, egress.PlaceLoopback},
-		{"http://127.0.0.1:3000/mcp", false, egress.PlaceLoopback},
-		{"http://localhost:3000/mcp", false, egress.PlaceLoopback},
-		{"https://10.0.0.5/mcp", false, egress.PlacePrivate},
-		{"https://[fd12::1]/mcp", false, egress.PlacePrivate},
-		{"https://8.8.8.8/mcp", false, egress.PlacePublic},
+		{"https://docs.example.com/mcp", false, reach{nearest: egress.PlacePublic}},
+		{"https://docs.example.com/mcp", true, reach{nearest: egress.PlaceLoopback}},
+		{"http://127.0.0.1:3000/mcp", false, reach{egress.PlaceLoopback, true}},
+		{"http://localhost:3000/mcp", true, reach{egress.PlaceLoopback, true}},
+		{"https://10.0.0.5/mcp", false, reach{egress.PlacePrivate, true}},
+		{"https://[fd12::1]/mcp", false, reach{egress.PlacePrivate, true}},
+		{"https://8.8.8.8/mcp", false, reach{egress.PlacePublic, true}},
 	} {
 		_, place, problem := checkURL(c.url)
 		if problem != "" {
@@ -66,6 +67,31 @@ func TestWhereAServerMayBeReached(t *testing.T) {
 	}
 }
 
+// TestANamedPlaceIsTheOnlyOne: a server whose URL names this computer or a private
+// address goes nowhere else, so one approved as local can't reach the internet; a
+// name goes no nearer than it was approved for, and nothing goes where omni never
+// connects.
+func TestANamedPlaceIsTheOnlyOne(t *testing.T) {
+	t.Parallel()
+	all := []egress.Place{egress.PlaceNever, egress.PlaceLoopback, egress.PlacePrivate, egress.PlacePublic}
+	for _, c := range []struct {
+		r    reach
+		want []egress.Place
+	}{
+		{reach{egress.PlaceLoopback, true}, []egress.Place{egress.PlaceLoopback}},
+		{reach{egress.PlacePrivate, true}, []egress.Place{egress.PlacePrivate}},
+		{reach{egress.PlacePublic, true}, []egress.Place{egress.PlacePublic}},
+		{reach{nearest: egress.PlaceLoopback}, []egress.Place{egress.PlaceLoopback, egress.PlacePrivate, egress.PlacePublic}},
+		{reach{nearest: egress.PlacePublic}, []egress.Place{egress.PlacePublic}},
+	} {
+		for _, place := range all {
+			if got, want := c.r.admits(place), slices.Contains(c.want, place); got != want {
+				t.Errorf("%+v admits %v: %v, want %v", c.r, place, got, want)
+			}
+		}
+	}
+}
+
 // TestEveryConnectionIsHeldToItsPlace: the address is checked as it's dialed, after
 // the lookup, so a name that answered as the internet can't then be this computer.
 func TestEveryConnectionIsHeldToItsPlace(t *testing.T) {
@@ -74,16 +100,16 @@ func TestEveryConnectionIsHeldToItsPlace(t *testing.T) {
 	defer srv.Close()
 	addr := strings.TrimPrefix(srv.URL, "http://")
 	ctx := context.Background()
-	if conn, err := holdTo(egress.PlacePublic, "docs.example.com")(ctx, "tcp", addr); err == nil {
+	if conn, err := holdTo(reachFor(egress.PlaceNever, false), "docs.example.com")(ctx, "tcp", addr); err == nil {
 		conn.Close()
 		t.Fatal("a server held to the internet reached this computer")
 	} else if !strings.Contains(err.Error(), "this computer") {
 		t.Fatalf("said: %v", err)
 	}
-	if _, err := holdTo(egress.PlacePrivate, "10.0.0.5")(ctx, "tcp", addr); err == nil {
+	if _, err := holdTo(reachFor(egress.PlacePrivate, false), "10.0.0.5")(ctx, "tcp", addr); err == nil {
 		t.Fatal("a server held to a private network reached this computer")
 	}
-	conn, err := holdTo(egress.PlaceLoopback, "localhost")(ctx, "tcp", addr)
+	conn, err := holdTo(reachFor(egress.PlaceLoopback, false), "localhost")(ctx, "tcp", addr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,6 +130,24 @@ func TestEveryConnectionIsHeldToItsPlace(t *testing.T) {
 	named := "http://localhost.example.com:" + u.Port()
 	if _, _, problem := checkURL(named); problem == "" {
 		t.Fatalf("%s passed as plain http", named)
+	}
+
+	// A project's server by name gets a client that dials through the hold, with no
+	// proxy in between to dial for it, and so can't be pointed at this computer.
+	client, err = newHTTPClient(Server{URL: "https://docs.example.com/mcp"}, offer{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := client.Transport.(*guard).base.(*http.Transport)
+	if transport.Proxy != nil {
+		t.Fatal("a server's client goes through a proxy, which dials for it")
+	}
+	if transport.DialContext == nil {
+		t.Fatal("a server's client dials without its hold")
+	}
+	if conn, err := transport.DialContext(ctx, "tcp", addr); err == nil {
+		conn.Close()
+		t.Fatal("a project's server by name reached this computer")
 	}
 }
 

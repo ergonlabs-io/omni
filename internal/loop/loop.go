@@ -466,8 +466,6 @@ func (s *Session) loadServers() ([]mcp.Server, error) {
 	if inProject == nil && err != nil {
 		return nil, err
 	}
-	inProject, shadowed := mcp.Unshadowed(user, inProject)
-	err = errors.Join(err, shadowed)
 	servers := mcp.Merge(user, inProject, mcp.Shipped(s.cfg.FirstParty), s.cfg.OwnServers)
 	if s.cfg.MCPLimits == nil {
 		return servers, err
@@ -480,7 +478,8 @@ func (s *Session) loadServers() ([]mcp.Server, error) {
 }
 
 // configuredServers reads the servers configured for a workspace, as a session there
-// sees them: the user's own, and the project's. inProject is nil when the project's
+// sees them: the user's own, and the project's, less any that would take one of the
+// user's names (err says which). inProject is nil when the project's
 // files can't be read, and err for the user's alone leaves it.
 func configuredServers(workspace, userSettings string, allowed func(string) error) (user, inProject []mcp.Server, err error) {
 	dirs, root, err := projectDirs(workspace)
@@ -497,7 +496,8 @@ func configuredServers(workspace, userSettings string, allowed func(string) erro
 	if userSettings != "" {
 		user, err = mcp.LoadUser(userSettings, workspace)
 	}
-	return user, inProject, err
+	inProject, shadowed := mcp.Unshadowed(user, inProject)
+	return user, inProject, errors.Join(err, shadowed)
 }
 
 // StdioServer is a stdio server named in a workspace's configuration, as a session
@@ -509,7 +509,6 @@ func StdioServer(workspace, userSettings, name string) (mcp.Server, error) {
 	if inProject == nil {
 		return mcp.Server{}, err
 	}
-	inProject, _ = mcp.Unshadowed(user, inProject)
 	for _, s := range mcp.Merge(user, inProject) {
 		if s.Name != name {
 			continue

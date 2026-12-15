@@ -50,12 +50,6 @@ type Server struct {
 	URL     string
 	Headers map[string]string
 	Legacy  bool // it asked for the older HTTP+SSE transport by name
-	// host is the URL's host in ASCII, with an international name in punycode, as a
-	// person is shown it and as it is looked up. place is where its address is, when
-	// the URL alone says: an address, or localhost. Both are set by checkURL.
-	host  string
-	place egress.Place
-
 	// CallTimeout and StartTimeout replace the defaults, within reason.
 	CallTimeout  time.Duration
 	StartTimeout time.Duration
@@ -266,7 +260,7 @@ func isDir(real, cwd string) (string, string) {
 // before, go by name, so a repository's server must not answer to one of theirs:
 // theirs is used, and the error says which was left out.
 func Unshadowed(user, project []Server) ([]Server, error) {
-	var out []Server
+	out := make([]Server, 0, len(project))
 	var problems []error
 	for _, s := range project {
 		i := slices.IndexFunc(user, func(u Server) bool { return strings.EqualFold(u.Name, s.Name) })
@@ -417,7 +411,7 @@ func (f fileServer) server(name string) Server {
 		s.Command, s.Args, s.Env, s.Dir = "", nil, nil, ""
 		s.Problem = s.expand()
 		if s.Problem == "" {
-			s.host, s.place, s.Problem = checkURL(s.URL)
+			_, _, s.Problem = checkURL(s.URL)
 		}
 		if s.Problem == "" {
 			s.Problem = noSecrets("header", s.Headers)
@@ -494,7 +488,8 @@ func (s *Server) expand() string {
 
 // checkURL keeps a connection where its approval says it is. Anything but loopback
 // has to be encrypted, and a password in a URL would end up on the log. It returns
-// the host in ASCII, and where it is when the URL alone says: see Server.place. An
+// the host in ASCII, with an international name in punycode, as a person is shown it
+// and as it is looked up, and where it is when the URL alone says: see placeOfHost. An
 // address omni never connects to, such as a cloud's metadata service, is refused
 // here, whoever's file it is in.
 func checkURL(raw string) (host string, place egress.Place, problem string) {

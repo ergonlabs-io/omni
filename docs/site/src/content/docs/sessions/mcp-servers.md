@@ -151,7 +151,8 @@ Where the server is, is checked each time omni connects, after the name is looke
 - **Never** a cloud's metadata service (`169.254.169.254`, `fd00:ec2::254` and the
   like), any other link-local address, or an address that hides one, from any file.
 - **This computer or a private network** only when the URL says so with an address or
-  `localhost`, and the approval says which. A name in a project's `.mcp.json` has to be
+  `localhost`, and the approval says which. A server named so stays there: one at
+  `localhost` can't connect to the internet either. A name in a project's `.mcp.json` has to be
   on the internet, whatever it resolves to later. A name in your own `~/.claude.json`
   can be on your network.
 - **The host as DNS spells it.** The approval shows the host in plain ASCII, with an

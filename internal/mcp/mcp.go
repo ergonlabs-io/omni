@@ -889,7 +889,7 @@ func (m *Servers) startFacts(s Server) *event.ServerStart {
 			return facts
 		}
 		facts.Host, facts.LookAlike = host, lookAlike(host)
-		switch reachFor(place, s.User) {
+		switch reachFor(place, s.User).nearest {
 		case egress.PlacePublic:
 			facts.Place = event.ServerPlacePublic
 		case egress.PlacePrivate:

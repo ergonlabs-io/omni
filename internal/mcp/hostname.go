@@ -88,34 +88,53 @@ func and(words []string) string {
 	return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
 }
 
-// reachFor is the nearest place a server's connections may go, which every address
-// is held to as it is dialed. A URL that names an address or localhost goes there
-// and nowhere nearer. A name in a project's file has to be on the internet: a
-// repository's name that resolves to this computer or a private network is the
-// shape a rebinding attack has, and the person was told "the internet". A name in
-// the person's own settings may be anywhere but where omni never connects, as their
-// company's servers are.
-func reachFor(place egress.Place, user bool) egress.Place {
+// reach is where a server's connections may go, which every address is held to as
+// it is dialed: nowhere nearer than nearest, and when the URL itself names the
+// place, an address or localhost, nowhere else either.
+type reach struct {
+	nearest egress.Place
+	exact   bool
+}
+
+// admits says whether an address at place is somewhere r lets a server go.
+func (r reach) admits(place egress.Place) bool {
+	switch {
+	case place == egress.PlaceNever:
+		return false
+	case r.exact:
+		return place == r.nearest
+	}
+	return place >= r.nearest
+}
+
+// reachFor is where a server's connections may go. A URL that names an address or
+// localhost goes there and nowhere else, so a server approved as on this computer
+// can't send what it's given to the internet. A name in a project's file has to be
+// on the internet: a repository's name that resolves to this computer or a private
+// network is the shape a rebinding attack has, and the person was told "the
+// internet". A name in the person's own settings may be anywhere but where omni
+// never connects, as their company's servers are.
+func reachFor(place egress.Place, user bool) reach {
 	switch {
 	case place != egress.PlaceNever:
-		return place
+		return reach{nearest: place, exact: true}
 	case user:
-		return egress.PlaceLoopback
+		return reach{nearest: egress.PlaceLoopback}
 	}
-	return egress.PlacePublic
+	return reach{nearest: egress.PlacePublic}
 }
 
 // holdTo is a dialer for a server's connections. It checks each address as it is
 // connected to, after the lookup, so a name that answers differently the second time
 // gets no further than one that answered so the first time.
-func holdTo(nearest egress.Place, host string) func(ctx context.Context, network, addr string) (net.Conn, error) {
+func holdTo(r reach, host string) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	d := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
 		ap, err := netip.ParseAddrPort(address)
 		if err != nil {
 			return fmt.Errorf("can't read the address %s", address)
 		}
 		place := egress.PlaceOf(ap.Addr())
-		if place == egress.PlaceNever || place < nearest {
+		if !r.admits(place) {
 			return fmt.Errorf("%s is at %s, on %s, which this server isn't allowed to reach", host, ap.Addr(), place)
 		}
 		return nil

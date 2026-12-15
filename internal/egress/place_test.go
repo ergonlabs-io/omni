@@ -18,6 +18,8 @@ func TestPlaceOf(t *testing.T) {
 		"10.1.2.3":               PlacePrivate,
 		"192.168.1.1":            PlacePrivate,
 		"100.101.1.2":            PlacePrivate,
+		"::ffff:100.101.1.2":     PlacePrivate,
+		"::ffff:8.8.8.8":         PlacePublic,
 		"fd12::1":                PlacePrivate,
 		"169.254.169.254":        PlaceNever,
 		"::ffff:169.254.169.254": PlaceNever,
