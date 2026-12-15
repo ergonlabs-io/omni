@@ -229,10 +229,10 @@ async function modelMenu(socket, folder) {
 
 // Putting back what a turn did, and the Trash, against the real daemon: what the put back
 // card in the transcript depends on. A turn edits a file, makes one and deletes one with
-// omni's own file tool; the deleted one must be in the Trash of the fake home this daemon
-// runs in, never the person's. Then one file of the turn is put back, a turn's other files
-// and another turn's file stay, a change made since stops it, and the app's own words read
-// what the daemon said.
+// omni's own file tool, which asks first; the deleted one must be in the Trash of the fake
+// home this daemon runs in, never the person's. Then one file of the turn is put back, a
+// turn's other files and another turn's file stay, a change made since stops it, and the
+// app's own words read what the daemon said.
 async function putBack(socket, folder, userHome) {
   mkdirSync(folder, { recursive: true })
   writeFileSync(join(folder, 'a.txt'), 'before\n')
@@ -248,6 +248,11 @@ async function putBack(socket, folder, userHome) {
     const patch = '*** Begin Patch\n*** Update File: a.txt\n-before\n+after\n*** Add File: new.txt\n+made by the turn\n*** Delete File: gone.txt\n*** End Patch'
     model.script.push({ tool: { name: 'read', input: { path: 'a.txt' } } }, { tool: { name: 'read', input: { path: 'gone.txt' } } }, { tool: { name: 'edit', input: { patch } } }, { say: 'Edited.' })
     await client.call('session.submit', { sessionId, clientMsgId: 'contract-putback-2', input: { content: [{ type: 'text', text: 'Edit the files.' }] } })
+    // Deleting a file the person had asks first, and says which. The yes is the card's,
+    // a click on an untainted session.
+    const ask = await until('the ask before deleting', async () => (await client.call('approval.list', { sessionId })).approvals?.[0], 30_000)
+    assert(JSON.stringify(ask.request).includes('gone.txt') && existsSync(join(folder, 'gone.txt')), 'deleting the person’s file asks first, naming it, and nothing has gone yet')
+    await client.call('approval.decide', { sessionId, approvalId: ask.request.approvalId, decision: 'allow_once', clientMsgId: 'contract-putback-yes' })
     await idle()
     model.script.push({ run: 'echo extra > other.txt' }, { say: 'Added another.' })
     await client.call('session.submit', { sessionId, clientMsgId: 'contract-putback-3', input: { content: [{ type: 'text', text: 'And another.' }] } })
