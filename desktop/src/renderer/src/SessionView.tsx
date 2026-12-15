@@ -541,11 +541,11 @@ function StatusLine({ log, streaming, session, todo }: { log: LogState; streamin
   const started = useMemo(() => log.rows.findLast((r) => isKind(r.item, 'notice') && r.item.code === 'turn_started')?.emittedAtMs, [log])
   const retrying = useMemo(() => {
     const last = log.rows.at(-1)?.item
-    return last !== undefined && isKind(last, 'notice') && last.code === 'model_retry'
+    return last !== undefined && isKind(last, 'notice') && last.code === 'model_retry' ? (last.failure ? sentence(last.text) : 'Retrying…') : undefined
   }, [log])
   const step = todo?.find((s) => s.status === 'in_progress')?.text
   const quiet = now - moved.current
-  const words = retrying ? 'Retrying…' : quiet > QUIET_AFTER ? `No activity for ${duration(quiet)}` : (liveTool(log) ?? step ?? 'Working')
+  const words = retrying ?? (quiet > QUIET_AFTER ? `No activity for ${duration(quiet)}` : (liveTool(log) ?? step ?? 'Working'))
   return (
     <div className="strip" role="status">
       <StateMark state={stateOf(session)} />

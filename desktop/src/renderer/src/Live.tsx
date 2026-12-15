@@ -263,8 +263,8 @@ export function Live({ footer, onGallery, theme, onTheme }: { footer: ReactNode;
     [openModels],
   )
   // A session refused for a missing key opens API providers on that key and project.
-  const addKeyFor = useCallback((provider: string, project?: string) => {
-    setFocus({ provider, project })
+  const addKeyFor = useCallback((provider: string, project?: string, gateway?: string) => {
+    setFocus({ provider: provider || undefined, project, gateway })
     setSheet('settings')
   }, [])
 
@@ -343,7 +343,7 @@ export function Live({ footer, onGallery, theme, onTheme }: { footer: ReactNode;
 // A warm session stays mounted behind the open one, with its subscription, scroll and
 // draft, so that coming back to it is instant. Past the limit it unmounts, which
 // unsubscribes it.
-function LiveSession({ client, item, spent, active, inspector, panes, status, mcp, names, onAddKey, target }: { target: Target | undefined; client: OmniClient | undefined; item: SessionListItem; spent: number | undefined; active: boolean; inspector: boolean; panes: Panes; status: StatusResult | undefined; mcp: McpApi | undefined; names: string; onAddKey: (provider: string, project?: string) => void }) {
+function LiveSession({ client, item, spent, active, inspector, panes, status, mcp, names, onAddKey, target }: { target: Target | undefined; client: OmniClient | undefined; item: SessionListItem; spent: number | undefined; active: boolean; inspector: boolean; panes: Panes; status: StatusResult | undefined; mcp: McpApi | undefined; names: string; onAddKey: (provider: string, project?: string, gateway?: string) => void }) {
   const id = item.id
   const [log, setLog] = useState<LogState>(() => initial(item.session))
   const held = useRef<LogState>(undefined) // survives a reconnect, so catch-up starts at the cursor
@@ -427,6 +427,7 @@ function LiveSession({ client, item, spent, active, inspector, panes, status, mc
           await client.call('key.scope', enableIn(k, project))
         },
         add: (provider) => onAddKey(provider, project),
+        replace: (where) => onAddKey(where.provider ?? '', project, where.gateway),
         project,
         projectName: projectName === 'other' ? undefined : projectName,
       },

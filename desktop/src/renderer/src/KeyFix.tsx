@@ -9,6 +9,7 @@ export type KeyFixApi = {
   list: () => Promise<KeyListResult>
   enable: (provider: string) => Promise<void> // in this session's project
   add: (provider: string) => void // opens API providers on it, for this session's project
+  replace?: (where: { gateway?: string; provider?: string }) => void // opens the form that holds a refused key
   project?: string
   projectName?: string
 }

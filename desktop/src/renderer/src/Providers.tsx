@@ -12,7 +12,7 @@ import { Bad, Segments } from './ui'
 // A key is typed into a field React never holds, read once as it's sent through the
 // main process to key.add, and the field is emptied then.
 
-export type Focus = { provider?: string; project?: string }
+export type Focus = { provider?: string; project?: string; gateway?: string } // gateway: the one whose key to replace
 
 type Props = {
   keys: KeysApi
@@ -31,7 +31,7 @@ export function Providers({ keys, gateways, models, project: here, focus, onStar
   const [listed, setProjects] = useState<Project[]>() // undefined until the daemon says
   const projects = listed ?? []
   const [problem, setProblem] = useState<string>()
-  const [adding, setAdding] = useState<string | undefined>(focus?.provider)
+  const [adding, setAdding] = useState<string | undefined>(focus?.gateway ? undefined : focus?.provider)
   const [offer, setOffer] = useState<KeyAddResult>() // the first key, and its spend cap
   const project = focus?.project ?? here
 
@@ -97,7 +97,7 @@ export function Providers({ keys, gateways, models, project: here, focus, onStar
       {list && !offer && (list.keys ?? []).some((k) => k.added) && <DayCap api={keys} budget={list.budget} onSaved={() => void reload()} />}
 
       <h4 className="set-sub">Gateways</h4>
-      <Gateways key={connected} api={gateways} embedded onList={setGatewayList} />
+      <Gateways key={connected} api={gateways} embedded onList={setGatewayList} replaceKeyOf={focus?.gateway} />
     </>
   )
 }

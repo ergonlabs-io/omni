@@ -22,6 +22,7 @@ import { Markdown } from './Markdown'
 import { costWords, turnCost } from './money'
 import { keyFix } from './keys'
 import { type KeyFixApi, KeyFixRow } from './KeyFix'
+import { FailureRow } from './Failure'
 import { type McpApi, McpSignInRow } from './McpSignIn'
 import { PeerCard } from './PeerCard'
 import { TurnChanges } from './PutBack'
@@ -337,6 +338,7 @@ function Thought({ text, open: start }: { text: string; open: boolean }) {
 function NoticeRow({ item, onTryAgain, keyFix: fixer }: { item: Extract<Item, { kind: 'notice' }>; onTryAgain?: () => void; keyFix?: KeyFixApi }) {
   const tone = item.level === 'error' ? 'line bad' : item.level === 'warn' ? 'line amber' : 'line'
   // Refused for a missing key: the daemon's words, and a way to add or enable one.
+  if (item.failure) return <FailureRow text={item.text} failure={item.failure} tone={tone} onTryAgain={item.code === 'turn_failed' ? onTryAgain : undefined} keys={fixer} />
   const fix = keyFix(item)
   if (fix)
     return (

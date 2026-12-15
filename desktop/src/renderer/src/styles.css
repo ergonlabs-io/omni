@@ -822,6 +822,7 @@ button.rail-head:hover .rail-title { color: var(--text); }
 .gw-notes { margin-top: var(--s5); color: var(--text-3); font: var(--type-sm); }
 .gw-tag { margin-left: var(--s2); padding: 1px 6px; border-radius: var(--r-sm); background: var(--green-soft); color: var(--green); font: 500 11px/16px var(--sans); }
 .agent-dot.wait { background: var(--amber); opacity: 1; }
+.agent-dot.bad { background: var(--red); opacity: 1; }
 .gw-line { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: 32px; color: var(--text-2); font: var(--type-ui); }
 .gw-line label { flex: none; }
 .gw-select { flex: 1; min-width: 0; max-width: 320px; margin-left: auto; }
@@ -1021,6 +1022,10 @@ button.rail-head:hover .rail-title { color: var(--text); }
 .key-fix-wrap { display: grid; gap: var(--s2); }
 .key-fix { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); padding: var(--s2) var(--s3); border-radius: var(--r-md); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); color: var(--text-2); font: var(--type-ui); }
 .key-fix span { flex: 1; min-width: 0; }
+.fail-fix { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-top: var(--s1); }
+.fail-details { margin-top: var(--s1); font: var(--type-sm); color: var(--text-3); }
+.fail-details summary { cursor: pointer; }
+.fail-details pre { margin: var(--s1) 0 0; white-space: pre-wrap; word-break: break-word; user-select: text; }
 .key-fix .key-fix-bad { flex-basis: 100%; color: var(--red); font: var(--type-sm); }
 /* The document pane: the browser pane's place and frame, with a scrolling column
    of the check, the changed pages before and after, and the diff. */

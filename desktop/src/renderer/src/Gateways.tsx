@@ -45,8 +45,19 @@ const STATE_NAME: Record<string, string> = {
   unusable: 'Can’t be used',
 }
 
+// What the last test or list said about the key, if it said no. Ready can't stand
+// beside that: the card would be green over the very words that say it isn't.
+const KEY_STATE: Record<string, string> = { bad_key: 'Key refused', billing: 'Out of credit' }
+
+export function keyTrouble(tested?: Tested): string | undefined {
+  const code = tested?.result?.ran ? tested.result.reasonCode : tested?.refreshed?.ran ? tested.refreshed.reasonCode : undefined
+  return code && KEY_STATE[code] ? code : undefined
+}
+
 export function stateName(g: Gateway, tested?: Tested): string {
   if (g.state !== 'ready') return STATE_NAME[g.state] ?? g.state
+  const trouble = keyTrouble(tested)
+  if (trouble) return KEY_STATE[trouble] as string
   const r = tested?.result
   if (r?.ok) return 'Ready'
   if (r?.ran) return 'Test failed'
@@ -55,10 +66,10 @@ export function stateName(g: Gateway, tested?: Tested): string {
 }
 
 // A test's or a refresh's answer stays with its card until its key or settings change.
-type Tested = { result?: GatewayTestResult; refreshed?: GatewayRefreshResult; problem?: string }
+export type Tested = { result?: GatewayTestResult; refreshed?: GatewayRefreshResult; problem?: string }
 
 // embedded is the gateways part of the API providers section, under its own heading.
-export function Gateways({ api, embedded, onList }: { api: GatewayApi; embedded?: boolean; onList?: (list: GatewayListResult) => void }) {
+export function Gateways({ api, embedded, onList, replaceKeyOf }: { api: GatewayApi; embedded?: boolean; onList?: (list: GatewayListResult) => void; replaceKeyOf?: string }) {
   const [list, setList] = useState<GatewayListResult>()
   const [problem, setProblem] = useState<string>()
   const [form, setForm] = useState<Gateway | 'new'>()
@@ -157,6 +168,7 @@ export function Gateways({ api, embedded, onList }: { api: GatewayApi; embedded?
                 gateway={g}
                 locked={list.locked ?? undefined}
                 tested={tests[g.name]}
+                replaceKey={g.name === replaceKeyOf}
                 testing={testing?.name === g.name ? (testing.refreshing ? 'refreshing' : 'testing') : undefined}
                 onTest={(model) => void test(g.name, model)}
                 onRefresh={() => void refresh(g.name)}
@@ -415,6 +427,7 @@ type CardProps = {
   gateway: Gateway
   locked?: string
   tested?: Tested
+  replaceKey?: boolean // a session's refused key sent the person here to replace it
   testing?: 'testing' | 'refreshing'
   onTest: (model?: string) => void
   onRefresh: () => void
@@ -423,13 +436,13 @@ type CardProps = {
   onChanged: () => void // what a test said no longer holds
 }
 
-function GatewayCard({ api, gateway: g, locked, tested, testing, onTest, onRefresh, onEdit, onChange, onChanged }: CardProps) {
+function GatewayCard({ api, gateway: g, locked, tested, replaceKey, testing, onTest, onRefresh, onEdit, onChange, onChanged }: CardProps) {
   const models = [...new Set([...(g.model ? [g.model] : []), ...(g.models ?? []), ...(g.listed ?? [])])]
   const [model, setModel] = useState<string>()
   const [typed, setTyped] = useState('')
   const [typing, setTyping] = useState(false)
   const [key, setKey] = useState('')
-  const [keying, setKeying] = useState(false)
+  const [keying, setKeying] = useState(!!replaceKey)
   const [asking, setAsking] = useState(false)
   const [removing, setRemoving] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -480,7 +493,7 @@ function GatewayCard({ api, gateway: g, locked, tested, testing, onTest, onRefre
   return (
     <section className="agent-card gw-card" aria-label={g.name}>
       <div className="agent-top">
-        <span className={g.state === 'ready' && (tested?.result?.ok || (g.selected && !tested?.result?.ran)) ? 'agent-dot on' : g.state === 'held' || needsKey ? 'agent-dot wait' : 'agent-dot'} />
+        <span className={g.state === 'ready' && !keyTrouble(tested) && (tested?.result?.ok || (g.selected && !tested?.result?.ran)) ? 'agent-dot on' : g.state === 'held' || needsKey ? 'agent-dot wait' : keyTrouble(tested) ? 'agent-dot bad' : 'agent-dot'} />
         <div className="agent-name">
           <strong>
             {g.name}

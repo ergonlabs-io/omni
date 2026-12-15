@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { gatewayFixtures } from '../../fixtures/settings'
-import { chooseOpenRouterModel, Connected, priceWords, QuickConnect, saveOpenRouterKey, stateName, type GatewayApi } from './Gateways'
+import { chooseOpenRouterModel, Connected, keyTrouble, priceWords, QuickConnect, saveOpenRouterKey, stateName, type GatewayApi } from './Gateways'
 
 const fake = ({ ok = true, models = ['a/b'] } = {}) => {
   const calls: string[] = []
@@ -111,5 +111,15 @@ describe('connecting OpenRouter from a key', () => {
     expect(stateName(g, { result: { ok: true, ran: true, models: [], listed: true } })).toBe('Ready')
     expect(stateName(g, { result: { ok: false, ran: true, models: [], listed: false } })).toBe('Test failed')
     expect(stateName({ ...g, selected: true })).toBe('')
+  })
+
+  it('never says ready, or shows green, over a key that was refused', () => {
+    const g = { ...gatewayFixtures.ready!.gateways![0]!, selected: true }
+    const refused = { result: { ok: false, ran: true, models: [], listed: false, reasonCode: 'bad_key' } }
+    expect(stateName(g, refused)).toBe('Key refused')
+    expect(keyTrouble({ refreshed: { ran: true, listed: false, models: [], reasonCode: 'bad_key' } })).toBe('bad_key')
+    expect(stateName(g, { result: { ok: false, ran: true, models: [], listed: false, reasonCode: 'billing' } })).toBe('Out of credit')
+    // A test that never reached the gateway says nothing about its key.
+    expect(keyTrouble({ result: { ok: false, ran: false, models: [], listed: false, reasonCode: 'bad_key' } })).toBeUndefined()
   })
 })

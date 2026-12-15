@@ -85,6 +85,9 @@ const say = (id: string, text: string, phase = 'final_answer'): Item => ({
   phase,
 })
 const note = (id: string, code: string, text = code, level = 'info'): Item => ({ id, kind: 'notice', level, code, text })
+// A model call that failed: the daemon's plain words, and what a client needs to mend it.
+const failedCall = (id: string, code: string, text: string, failure: object, level = 'error'): Item => ({ id, kind: 'notice', level, code, text, failure })
+const OR = { provider: 'OpenRouter', host: 'openrouter.ai', family: 'anthropic', gateway: 'openrouter' }
 const tool = (id: string, toolKind: string, title: string, status = 'completed', extra: object = {}): Item => ({
   id,
   kind: 'tool_call',
@@ -543,6 +546,84 @@ export const scenarios: Scenario[] = [
       tool('t1', 'read', 'Read config/flags.go', 'failed'),
       note('n2', 'tool_outcome_unknown', 'A tool may have run, and nothing recorded how it ended.', 'warn'),
       note('n3', 'turn_failed', 'The provider returned 529 after 3 retries.', 'error'),
+    ]),
+  },
+  {
+    id: 'fail-unreachable',
+    title: 'A failed turn: no connection',
+    note: 'The raw dial error is folded under Details.',
+    project: 'shop-api',
+    failed: true,
+    session: session({ id: 'fail-unreachable', name: 'cleanup', lastSeq: 4 }),
+    entries: log([
+      you('u1', 'Remove the old payment flag.'),
+      note('n1', 'turn_started'),
+      failedCall('n2', 'turn_failed', "Can't reach openrouter.ai. Check your internet connection.", { why: 'unreachable', ...OR, detail: 'anthropic: network: Post "https://openrouter.ai/api/v1/messages": dial tcp: lookup openrouter.ai: no such host' }, 'error'),
+    ]),
+  },
+  {
+    id: 'fail-key',
+    title: 'A failed turn: key refused',
+    note: 'Replace key opens the gateway’s key field.',
+    project: 'shop-api',
+    failed: true,
+    session: session({ id: 'fail-key', name: 'cleanup', lastSeq: 4 }),
+    entries: log([
+      you('u1', 'Remove the old payment flag.'),
+      note('n1', 'turn_started'),
+      failedCall('n2', 'turn_failed', 'openrouter.ai refused your key. It may be wrong, or it may have been turned off.', { why: 'bad_key', ...OR, fix: 'replace_key', detail: 'anthropic: auth (HTTP 401) [authentication_error]: User not found.' }, 'error'),
+    ]),
+  },
+  {
+    id: 'fail-credit',
+    title: 'A failed turn: out of credit',
+    note: 'Add credit opens OpenRouter’s own page.',
+    project: 'shop-api',
+    failed: true,
+    session: session({ id: 'fail-credit', name: 'cleanup', lastSeq: 4 }),
+    entries: log([
+      you('u1', 'Remove the old payment flag.'),
+      note('n1', 'turn_started'),
+      failedCall('n2', 'turn_failed', 'Your OpenRouter account is out of credit. Add some, then send your message again.', { why: 'out_of_credit', ...OR, fix: 'add_credit', fixUrl: 'https://openrouter.ai/settings/credits', detail: 'anthropic: quota (HTTP 402): Insufficient credits' }, 'error'),
+    ]),
+  },
+  {
+    id: 'fail-model',
+    title: 'A failed turn: no such model',
+    note: 'No button: the model menu is where to choose another.',
+    project: 'shop-api',
+    failed: true,
+    session: session({ id: 'fail-model', name: 'cleanup', lastSeq: 4 }),
+    entries: log([
+      you('u1', 'Remove the old payment flag.'),
+      note('n1', 'turn_started'),
+      failedCall('n2', 'turn_failed', "openrouter.ai doesn't have the model deepseek/deepseek-v9. Choose another.", { why: 'no_such_model', ...OR, fix: 'pick_model', detail: 'anthropic: invalid_request (HTTP 404): No endpoints found for deepseek/deepseek-v9' }, 'error'),
+    ]),
+  },
+  {
+    id: 'fail-server',
+    title: 'A failed turn: the provider failed',
+    note: 'Tried three times before it gave up.',
+    project: 'shop-api',
+    failed: true,
+    session: session({ id: 'fail-server', name: 'cleanup', lastSeq: 4 }),
+    entries: log([
+      you('u1', 'Remove the old payment flag.'),
+      note('n1', 'turn_started'),
+      failedCall('n2', 'turn_failed', 'openrouter.ai had a problem on its side. Try again in a moment.', { why: 'provider_error', ...OR, detail: 'anthropic: server (HTTP 502): Bad gateway' }, 'error'),
+    ]),
+  },
+  {
+    id: 'fail-retry',
+    title: 'Too many requests, retrying',
+    note: 'The strip says it; the log keeps one quiet line.',
+    project: 'shop-api',
+    
+    session: session({ id: 'fail-retry', name: 'cleanup', lastSeq: 4, state: 'running' }),
+    entries: log([
+      you('u1', 'Remove the old payment flag.'),
+      note('n1', 'turn_started'),
+      failedCall('n2', 'model_retry', 'Too many requests to openrouter.ai right now; omni will try again in 5s.', { why: 'rate_limited', ...OR, retryInMs: 5000, detail: 'anthropic: rate_limited (HTTP 429)' }, 'warn'),
     ]),
   },
   {
