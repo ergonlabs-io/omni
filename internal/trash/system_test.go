@@ -266,3 +266,12 @@ func TestSystemTrashRestoresToAnotherDisk(t *testing.T) {
 	}
 	gone(t, it.Path)
 }
+
+// A scratch home, as every test and live script has, never reaches the system's
+// Trash, which is the account's whatever HOME says.
+func TestAScratchHomeKeepsItsOwnTrash(t *testing.T) {
+	home := t.TempDir()
+	if tr := System(home, filepath.Join(t.TempDir(), "staging")); tr.sys != nil || tr.Dir() != ForHome(home).Dir() {
+		t.Fatalf("a scratch home got the system's Trash: %+v", tr.sys)
+	}
+}

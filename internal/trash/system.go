@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -49,10 +50,12 @@ type system struct {
 // System is the person's Trash as the system keeps it: on macOS through the system's
 // own Trash call, so that it works without Full Disk Access, with staging as the
 // daemon's folder for files on their way there. Elsewhere, or on a macOS without the
-// program, it is ForHome.
+// program, it is ForHome. So is a home that isn't the account's own, as a test's
+// scratch home is: the system's Trash is the account's whatever HOME says, and a
+// daemon told to keep house elsewhere mustn't fill the person's.
 func System(home, staging string) *Trash {
 	t := ForHome(home)
-	if runtime.GOOS != "darwin" {
+	if runtime.GOOS != "darwin" || !accountHome(home) {
 		return t
 	}
 	if info, err := os.Stat(systemProgram); err != nil || !info.Mode().IsRegular() {
@@ -60,6 +63,17 @@ func System(home, staging string) *Trash {
 	}
 	t.sys = &system{program: systemProgram, staging: filepath.Clean(staging), home: home}
 	return t
+}
+
+// accountHome says home is the home the system has for this account.
+func accountHome(home string) bool {
+	u, err := user.Current()
+	if err != nil || u.HomeDir == "" {
+		return false
+	}
+	a, aerr := filepath.EvalSymlinks(u.HomeDir)
+	b, berr := filepath.EvalSymlinks(home)
+	return aerr == nil && berr == nil && a == b
 }
 
 // moveSystem is Move through the system's Trash.
