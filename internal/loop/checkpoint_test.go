@@ -225,3 +225,53 @@ func TestTheModelHearsOfARevertOnce(t *testing.T) {
 		t.Errorf("told %d times", n)
 	}
 }
+
+// After a put back, the model's history still has the calls that made the changes and
+// its own word that they were done. Each later turn starts a new Session from the log,
+// as a resumed session does, and the model is still told the person chose this, once,
+// in its own terms rather than the person's.
+func TestAPutBackSticksAcrossTurns(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, reply(text("Tidied into Bills.")), reply(text("Deleted it.")), reply(text("ok")))
+	b.say("Tidy up this folder")
+	b.complete(1)
+	item := event.Item{ID: "note", Version: event.Version, Body: event.Notice{Level: "info", Code: NoticeReverted,
+		Text: "You put back 2 files: a.pdf, b.pdf.\nThe person put back what you did for their earlier request \"Tidy up this folder\" (turn t1); that request is finished. As of checkpoint cp1, restoring 2 and removing 2 files. Moved back: Bills/a.pdf back to a.pdf, Bills/b.pdf back to b.pdf."}}
+	if _, err := b.log.Append(context.Background(), b.lease.Epoch(), item); err != nil {
+		t.Fatal(err)
+	}
+	b.say("Please delete groceries.txt")
+	b.complete(2)
+	b.say("thanks")
+	b.complete(3)
+	requests := b.backend.Requests()
+	if len(requests) != 3 {
+		t.Fatalf("%d requests", len(requests))
+	}
+	for i, r := range requests[1:] {
+		got := string(r)
+		if n := strings.Count(got, "The person chose this."); n != 1 {
+			t.Errorf("request %d told %d times: %s", i+2, n, got)
+		}
+		if !strings.Contains(got, "don't make any of those changes again") || !strings.Contains(got, "Bills/a.pdf back to a.pdf") {
+			t.Errorf("request %d: %s", i+2, got)
+		}
+		if strings.Contains(got, "You put back") {
+			t.Errorf("request %d has the person's line, which reads as the model's own doing: %s", i+2, got)
+		}
+	}
+}
+
+func TestARevertNoticeReadsForTheModel(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"You put back 1 file: a.txt.\nThe person put back what turn t changed.": "The person put back what turn t changed.",
+		"Someone reverted the working tree to checkpoint cp3.":                  "Someone reverted the working tree to checkpoint cp3.",
+		"You put back nothing: the files were already as they were.":            "You put back nothing: the files were already as they were.",
+		"First line\nsecond": "First line\nsecond",
+	} {
+		if got := revertForModel(in); got != want {
+			t.Errorf("%q: got %q", in, got)
+		}
+	}
+}

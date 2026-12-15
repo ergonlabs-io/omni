@@ -533,8 +533,11 @@ func cuts(entries []event.Entry, through uint64) []uint64 {
 	return out
 }
 
-// keepers picks what stays word for word in a span: the latest of the context blocks
-// and of each grant, folder, network and git-write, since they say how things stand now and nothing would restate
+// keptReverts is how many put backs a compaction keeps word for word.
+const keptReverts = 5
+
+// keepers picks what stays word for word in a span: the latest of the context blocks,
+// the latest few put backs (the person chose them, and a summary could blur that), and of each grant, folder, network and git-write, since they say how things stand now and nothing would restate
 // them, the current todo list, and what users have said, newest first and whole,
 // up to maxKeptBytes. The newest always stays, however long.
 func keepers(entries []event.Entry, through uint64) []uint64 {
@@ -542,6 +545,7 @@ func keepers(entries []event.Entry, through uint64) []uint64 {
 	blocks := map[string]bool{}
 	grants := map[string]bool{}
 	todo := false
+	reverts := 0
 	left := maxKeptBytes
 	for _, e := range slices.Backward(entries) {
 		if e.Seq > through {
@@ -567,6 +571,13 @@ func keepers(entries []event.Entry, through uint64) []uint64 {
 		case event.UserMessage:
 			if b.Source == event.SourceSystem {
 				id := string(e.Item.ID)
+				// Each put back stays, to a few: an earlier one is as much the person's
+				// choice as the latest, and the summary still says its work was done.
+				if strings.HasPrefix(id, revertItem) && reverts < keptReverts {
+					reverts++
+					keep = append(keep, e.Seq)
+					continue
+				}
 				for _, name := range []string{environmentItem, instructionsItem, mcpItem, skillsItem, memoryItem} {
 					if strings.HasPrefix(id, name) && !blocks[name] {
 						blocks[name] = true

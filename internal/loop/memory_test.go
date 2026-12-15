@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -292,5 +293,18 @@ func TestCompactionKeepsOnlyTheLatestMemoryBlock(t *testing.T) {
 	}
 	if got := keepers(entries, 4); !slices.Equal(got, []uint64{2, 4}) {
 		t.Fatalf("%v", got)
+	}
+	// A put back is the person's choice, and the model is told of it once: a summary
+	// that blurred it would leave the model free to redo it.
+	for seq := uint64(5); seq < 5+keptReverts+1; seq++ {
+		entries = append(entries, block(seq, revertItem+fmt.Sprint(seq)))
+	}
+	last := uint64(4 + keptReverts + 1)
+	want := []uint64{2, 4}
+	for seq := last - keptReverts + 1; seq <= last; seq++ {
+		want = append(want, seq)
+	}
+	if got := keepers(entries, last); !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }

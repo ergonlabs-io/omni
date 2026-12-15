@@ -107,7 +107,7 @@ func TestPuttingBackATurnOverTheProtocol(t *testing.T) {
 	}
 	said := 0
 	for _, e := range entries {
-		if n, ok := e.Item.Body.(event.Notice); ok && n.Code == loop.NoticeReverted && strings.Contains(n.Text, "put back what turn") {
+		if n, ok := e.Item.Body.(event.Notice); ok && n.Code == loop.NoticeReverted && strings.Contains(n.Text, "The person put back what") {
 			said++
 			if !strings.Contains(n.Text, "Trash") && said == 1 {
 				t.Errorf("the notice doesn't say the Trash: %s", n.Text)
@@ -116,5 +116,56 @@ func TestPuttingBackATurnOverTheProtocol(t *testing.T) {
 	}
 	if said != 2 {
 		t.Errorf("%d notices", said)
+	}
+}
+
+// A person tidies a folder, puts it back, then asks for something else. The model's
+// history still holds the moves and its own "done", so the next request has to say
+// the person chose to put them back, naming the request they came from.
+func TestAPutBackIsToldToTheModelAsThePersonsChoice(t *testing.T) {
+	c, _, backend := nativeDaemonWith(t, scratchConfinement(t),
+		anthropicReply("", "mkdir Bills && mv a.pdf b.pdf Bills/"), anthropicReply("Tidied into Bills.", ""),
+		anthropicReply("ok", ""))
+	workspace := folder(t)
+	for _, name := range []string{"a.pdf", "b.pdf"} {
+		if err := os.WriteFile(filepath.Join(workspace, name), []byte(name), 0o666); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := nativeCall[api.SessionResult](t, c, "session.create", api.CreateSessionParams{
+		ClientMsgID: "c1", Path: workspace, Model: "claude-test",
+		Input: &api.Input{Content: []event.Part{{Type: event.PartText, Text: "Tidy up this folder"}}},
+	}).Session
+	s = waitForState(t, c, s.ID, func(s api.Session) bool { return s.State == api.StateIdle && s.LastSeq > 5 })
+	list := nativeCall[api.CheckpointsResult](t, c, "session.checkpoints", api.SessionRef{SessionID: s.ID})
+	var tidy event.TurnID
+	for _, cp := range list.Checkpoints {
+		if cp.Turn == 1 {
+			tidy = cp.TurnID
+		}
+	}
+	out, err := revertCall(t, c, api.RevertParams{SessionID: s.ID, UndoTurn: tidy, ClientMsgID: "r1"})
+	if err != nil || !out.Reverted {
+		t.Fatalf("put back: %+v, %v", out, err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "a.pdf")); err != nil {
+		t.Fatalf("a.pdf isn't back: %v", err)
+	}
+
+	before := len(backend.Requests())
+	askIn(t, c, s.ID, "c2", "Please delete groceries.txt")
+	waitForState(t, c, s.ID, func(got api.Session) bool { return got.State == api.StateIdle && len(backend.Requests()) > before })
+	requests := backend.Requests()
+	last := string(requests[len(requests)-1])
+	for _, want := range []string{
+		`their earlier request \"Tidy up this folder\"`, "that request is finished",
+		"The person chose this.", "don't make any of those changes again", "Bills/a.pdf back to a.pdf",
+	} {
+		if !strings.Contains(last, want) {
+			t.Errorf("the next request doesn't say %q: %s", want, last)
+		}
+	}
+	if strings.Contains(last, "You put back") {
+		t.Errorf("the model was given the person's line: %s", last)
 	}
 }

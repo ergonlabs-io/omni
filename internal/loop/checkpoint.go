@@ -67,12 +67,29 @@ func (s *Session) turnDiff(turn event.TurnID) error {
 
 // tellReverts tells the model about the latest revert, the first time it could matter.
 // What the model remembers of the files is now wrong, and nothing else would say so.
+// Its history still holds the calls that made those changes and its own word that they
+// were done, so it is told too that the person chose this: otherwise it can read the
+// put back as work left undone, and do it again.
 func (s *Session) tellReverts(turn event.TurnID, reverted *event.Entry, before, suffix string) error {
 	if reverted == nil {
 		return nil
 	}
 	n := reverted.Item.Body.(event.Notice)
-	text := fmt.Sprintf("At log position %s: %s\nFiles may no longer be as you last saw them. Read them again before you rely on them.",
-		strconv.FormatUint(reverted.Seq, 10), strings.TrimSpace(n.Text))
+	text := fmt.Sprintf("At log position %s: %s\n%s", strconv.FormatUint(reverted.Seq, 10), revertForModel(n.Text), revertAdvice)
 	return s.block(turn, before, revertItem, suffix, text)
+}
+
+// revertAdvice follows what a revert did, in what the model is told.
+const revertAdvice = "The person chose this. Leave what was put back as it now is: don't make any of those changes again, or undo this, unless they have asked you to since. If something they ask for later seems to need that, ask them first.\n" +
+	"Files may no longer be as you last saw them. Read them again before you rely on them."
+
+// revertForModel is a revert notice without its first line, when it has more: that
+// line is the person's ("You put back 3 files"), and the model would take the "you"
+// for itself. The lines after it say the same for the model.
+func revertForModel(text string) string {
+	text = strings.TrimSpace(text)
+	if first, rest, ok := strings.Cut(text, "\n"); ok && strings.HasPrefix(first, "You put back") && strings.TrimSpace(rest) != "" {
+		return strings.TrimSpace(rest)
+	}
+	return text
 }

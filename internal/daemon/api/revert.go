@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
 
 	ckpt "github.com/ergonlabs-io/omni/internal/checkpoint"
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -118,28 +120,89 @@ func (c *call) sessionRevert(p RevertParams) (ckpt.Outcome, error) {
 	}
 	// A revert that fails part way has still changed files, which the model must hear.
 	if out.Reverted && !p.DryRun && !out.Repeat {
-		if _, nerr := l.w.once(c.ctx, noticeItem(itemIDFor(key), loop.NoticeReverted, revertText(out, p)), guardNone); nerr != nil {
+		if _, nerr := l.w.once(c.ctx, noticeItem(itemIDFor(key), loop.NoticeReverted, revertText(out, p, requestOf(entries, p.UndoTurn))), guardNone); nerr != nil {
 			return out, errors.Join(err, nerr)
 		}
 	}
 	return out, err
 }
 
+// requestQuoted is how much of a turn's request a revert quotes back to the model.
+const requestQuoted = 120
+
+// requestOf is what the person asked for in a turn, cut short: the words the model
+// knows that turn by, where its ID means nothing to it. A message is logged before the
+// turn it starts, so it is the first a person sent since the turn before began, or
+// failing that the first they sent during the turn. Only a person's own message
+// counts; a turn another session or a schedule started gives none.
+func requestOf(entries []event.Entry, turn event.TurnID) string {
+	if turn == "" {
+		return ""
+	}
+	var before, during *event.UserMessage
+	started := false
+	for _, e := range entries {
+		switch b := e.Item.Body.(type) {
+		case event.Notice:
+			if b.Code != loop.NoticeTurnStarted {
+				break
+			}
+			if e.TurnID == turn {
+				started = true
+			} else if !started {
+				before = nil
+			}
+		case event.UserMessage:
+			if b.Source != event.SourceHuman {
+				break
+			}
+			switch {
+			case e.TurnID == turn && during == nil:
+				during = &b
+			case e.TurnID == "" && !started && before == nil:
+				before = &b
+			}
+		}
+	}
+	m := during
+	if started && before != nil {
+		m = before
+	}
+	if m == nil {
+		return ""
+	}
+	var text []string
+	for _, part := range m.Content {
+		if part.Type == event.PartText {
+			text = append(text, part.Text)
+		}
+	}
+	said := strings.Join(strings.Fields(strings.Join(text, " ")), " ")
+	if r := []rune(said); len(r) > requestQuoted {
+		said = string(r[:requestQuoted]) + "…"
+	}
+	return said
+}
+
 // revertText says what a revert did, for the session's log and so for the model.
 //
 // Its first line is for the person, who sees it as the session's own words: what they
-// put back, in plain terms. The rest is the model's, and the app folds it away.
-func revertText(o ckpt.Outcome, p RevertParams) string {
+// put back, in plain terms. The rest is the model's, and the app folds it away. Only
+// a person can put back (the model has no tool for it), so the model is told it was
+// their choice, which is what keeps it from doing the same work again unasked.
+func revertText(o ckpt.Outcome, p RevertParams, request string) string {
 	var b strings.Builder
 	b.WriteString(putBackLine(o))
 	b.WriteString("\n")
 	switch {
+	case p.UndoTurn != "" && request != "":
+		fmt.Fprintf(&b, "The person put back what you did for their earlier request %q (turn %s); that request is finished. As of checkpoint %s, restoring %d and removing %d files. Other files are as they were.", request, p.UndoTurn, o.To, len(o.Restored), len(o.Removed))
 	case p.UndoTurn != "":
-		fmt.Fprintf(&b, "Someone put back what turn %s changed, as of checkpoint %s, restoring %d and removing %d files. Other files are as they were.", p.UndoTurn, o.To, len(o.Restored), len(o.Removed))
+		fmt.Fprintf(&b, "The person put back what turn %s changed, as of checkpoint %s, restoring %d and removing %d files. Other files are as they were.", p.UndoTurn, o.To, len(o.Restored), len(o.Removed))
 	case len(p.Paths) > 0:
-		fmt.Fprintf(&b, "Someone put back some files as of checkpoint %s, restoring %d and removing %d files. Other files are as they were.", o.To, len(o.Restored), len(o.Removed))
+		fmt.Fprintf(&b, "The person put back some files as of checkpoint %s, restoring %d and removing %d files. Other files are as they were.", o.To, len(o.Restored), len(o.Removed))
 	default:
-		fmt.Fprintf(&b, "Someone reverted the working tree to checkpoint %s, restoring %d and removing %d files.", o.To, len(o.Restored), len(o.Removed))
+		fmt.Fprintf(&b, "The person reverted the working tree to checkpoint %s, restoring %d and removing %d files.", o.To, len(o.Restored), len(o.Removed))
 	}
 	named := func(what string, paths []string) {
 		if len(paths) == 0 {
@@ -167,6 +230,15 @@ func revertText(o ckpt.Outcome, p RevertParams) string {
 	return b.String()
 }
 
+// oneLine is a name as it is, or quoted if it holds a line break or other control
+// character: the person's line is the notice's first, and the model is given the rest.
+func oneLine(name string) string {
+	if strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return strconv.Quote(name)
+	}
+	return name
+}
+
 // putBackLine says in a person's words what they put back: how many files, and the
 // first few by name. A file that went back as a move counts once, at the place it
 // came back to.
@@ -181,7 +253,7 @@ func putBackLine(o ckpt.Outcome) string {
 		for _, p := range list {
 			if !away[p] && !seen[p] {
 				seen[p] = true
-				names = append(names, path.Base(p))
+				names = append(names, oneLine(path.Base(p)))
 			}
 		}
 	}
