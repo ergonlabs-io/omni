@@ -932,7 +932,7 @@ func approveStart(ctx context.Context, call tools.Call, s Server, in input, env 
 		return err
 	}
 	if decision.Decision != event.AllowOnce {
-		return refused("starting %s was not approved, so it is not running", s.Name)
+		return refused("starting %s was not approved, so it is not running.%s", s.Name, decision.Said())
 	}
 	return nil
 }
@@ -1045,7 +1045,7 @@ func (m *Servers) approve(ctx context.Context, call tools.Call, s *server, in in
 		m.allowed[answered] = true
 		m.mu.Unlock()
 	default:
-		return refused("%s was not approved, so it did not happen", what)
+		return refused("%s was not approved, so it did not happen.%s", what, decision.Said())
 	}
 	return nil
 }

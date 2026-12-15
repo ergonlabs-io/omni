@@ -450,8 +450,10 @@ totalTokens: number
 export interface ApprovalDecision {
 approvalId: string
 by: string
+confirmed?: (boolean | null)
 decision: string
 isAutomatic: boolean
+message?: (string | null)
 reasonCode?: (string | null)
 response?: unknown
 }
@@ -462,11 +464,14 @@ reason: string
 }
 export interface ApprovalRequest {
 approvalId: string
+described?: (boolean | null)
 expiresAtMs?: (number | null)
 justification?: (string | null)
 options: (string[] | null)
+question?: (string | null)
 reasonCode?: (string | null)
 subject: Subject
+summary?: (string | null)
 taskId?: (string | null)
 title: string
 toolCallId?: (string | null)
@@ -479,6 +484,7 @@ consequence?: (Consequence | null)
 document?: (DocumentPreview | null)
 escalation?: (string | null)
 fieldOrder?: (string[] | null)
+hosts?: (string[] | null)
 responseSchema?: unknown
 source?: (string | null)
 tool?: (string | null)
@@ -985,6 +991,7 @@ amendPolicy?: unknown
 approvalId: string
 clientMsgId: string
 decision: string
+message?: (string | null)
 requestDigest?: (string | null)
 response?: unknown
 sessionId?: (string | null)

@@ -106,6 +106,16 @@
         "by": {
           "type": "string"
         },
+        "confirmed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "decision": {
           "examples": [
             "allow_once",
@@ -117,6 +127,16 @@
         },
         "isAutomatic": {
           "type": "boolean"
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "reasonCode": {
           "anyOf": [
@@ -161,6 +181,16 @@
         "approvalId": {
           "type": "string"
         },
+        "described": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "expiresAtMs": {
           "anyOf": [
             {
@@ -200,6 +230,16 @@
             }
           ]
         },
+        "question": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "reasonCode": {
           "anyOf": [
             {
@@ -230,6 +270,16 @@
         },
         "subject": {
           "$ref": "#/$defs/Subject"
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "taskId": {
           "anyOf": [
@@ -2939,6 +2989,19 @@
           ]
         },
         "fieldOrder": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hosts": {
           "anyOf": [
             {
               "items": {

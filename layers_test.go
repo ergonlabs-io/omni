@@ -72,6 +72,7 @@ var layers = map[string]layer{
 	"internal/apikeys":       layerServices,
 	"internal/audit":         layerServices,
 	"internal/address":       layerServices,
+	"internal/describe":      layerServices, // one plain line of what an approval would do
 	"internal/artifacts":     layerServices,
 	"internal/breaker":       layerServices,
 	"internal/capacity":      layerServices,

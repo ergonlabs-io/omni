@@ -67,7 +67,7 @@ func approveShipped(ctx context.Context, call tools.Call, s Server, in input, en
 		return err
 	}
 	if decision.Decision != event.AllowOnce {
-		return refused("starting %s was not approved, so it is not running", s.Name)
+		return refused("starting %s was not approved, so it is not running.%s", s.Name, decision.Said())
 	}
 	return nil
 }

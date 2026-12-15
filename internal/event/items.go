@@ -396,6 +396,15 @@ type ApprovalRequest struct {
 	// question that waits on its log (subject type "wake"). Every field is a daemon
 	// fact: the paired peer, its pinned key, and the question's item on this log.
 	Wake *WakeRef `json:"wake,omitempty"`
+	// Question and Summary are what the person is asked, in omni's words: a question
+	// by kind, and one plain line of what a yes would do (internal/describe). omni
+	// works both out from the Subject when the request is asked, never from Title or
+	// Justification; a client shows them as omni's, over the exact Subject.
+	Question string `json:"question,omitempty"`
+	Summary  string `json:"summary,omitempty"`
+	// Described says Summary says what the step does. Without it, Summary says omni
+	// can't, and the exact command is all there is to go by.
+	Described bool `json:"described,omitempty"`
 }
 
 // Subject is what an approval is about. Type is open: "tool", "message" and
@@ -407,6 +416,9 @@ type Subject struct {
 	// Escalation is what allowing this grants. It is a daemon fact: a client can
 	// show it in its own voice, unlike anything in Title or Justification.
 	Escalation Escalation `json:"escalation,omitempty"`
+	// Hosts are what a yes opens to the session's commands from now on, as host:port,
+	// each spelled and checked by omni's egress proxy. A daemon fact.
+	Hosts []string `json:"hosts,omitempty"`
 	// Source is who's asking, when that isn't the session: mcp:<server>. It is a
 	// daemon fact as well, so a client can say so in its own voice.
 	Source string `json:"source,omitempty"`
@@ -579,6 +591,25 @@ type ApprovalDecision struct {
 	// Response is the answer to an "ask", in the shape its ResponseSchema gives. It
 	// goes to whoever asked, and never into the conversation.
 	Response json.RawMessage `json:"response,omitempty"`
+	// Message is what the person said to the agent with a no: why, or what to do
+	// instead. Only a no carries one, and only from a client on this device that no
+	// session started, so the agent hears it as the person's.
+	Message string `json:"message,omitempty"`
+	// Confirmed says the person allowed this in omni's own dialog. Only the daemon
+	// sets it, when it asked them there; a client can't.
+	Confirmed bool `json:"confirmed,omitempty"`
+}
+
+// MaxDecisionMessage is the most a person's words with a no can take.
+const MaxDecisionMessage = 2000
+
+// Said is what the person told the agent with a no, as a sentence to add to the
+// refusal the agent reads, or "".
+func (d ApprovalDecision) Said() string {
+	if d.Message == "" || (d.Decision != RejectOnce && d.Decision != RejectAlways) {
+		return ""
+	}
+	return " The person said: \u201c" + d.Message + "\u201d"
 }
 
 // DecidedByOmni is the By of a decision no client made. A client's identity is

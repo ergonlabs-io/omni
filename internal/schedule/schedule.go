@@ -529,14 +529,81 @@ func (s Schedule) WaitUntil() time.Time {
 
 // When says when a schedule runs and ends, in words for a person.
 func (s Schedule) When() string {
+	loc := time.Local
+	zone := ""
+	if s.TimeZone != "" {
+		if l, err := time.LoadLocation(s.TimeZone); err == nil {
+			loc, zone = l, " ("+s.TimeZone+" time)"
+		}
+	}
 	if !s.Recurring() {
-		return "once, at " + time.UnixMilli(s.NextAtMs).Format(time.RFC1123)
+		return "once, on " + time.UnixMilli(s.NextAtMs).In(loc).Format(dayAndTime) + zone
 	}
-	zone := s.TimeZone
-	if zone == "" {
-		zone = "this machine's time"
+	until := time.UnixMilli(s.ExpiresAtMs).In(loc).Format(dayOnly)
+	if words, ok := cronWords(s.Cron); ok {
+		return words + zone + ", until " + until
 	}
-	return fmt.Sprintf("on cron %q in %s, until %s", s.Cron, zone, time.UnixMilli(s.ExpiresAtMs).Format(time.RFC1123))
+	// A timetable with no short way to say it is said by when it starts. The exact
+	// timetable is in the request, below the words.
+	return "again and again on a timetable, first on " + time.UnixMilli(s.NextAtMs).In(loc).Format(dayAndTime) + zone + ", until " + until
+}
+
+// dayAndTime and dayOnly are how a person is told a time and a day.
+const (
+	dayAndTime = "Monday 2 January at 15:04"
+	dayOnly    = "Monday 2 January 2006"
+)
+
+// cronWords is a cron expression in words, for the timetables people set most: every
+// few minutes, every hour, every day, every weekday, one day a week or a month.
+// Anything else is false.
+func cronWords(expr string) (string, bool) {
+	f := strings.Fields(expr)
+	if len(f) != 5 || f[3] != "*" {
+		return "", false
+	}
+	min, hour, dom, dow := f[0], f[1], f[2], f[4]
+	if n, ok := strings.CutPrefix(min, "*/"); ok && hour == "*" && dom == "*" && dow == "*" {
+		if k, err := strconv.Atoi(n); err == nil && k > 0 && k < 60 && strconv.Itoa(k) == n {
+			if k == 1 {
+				return "every minute", true
+			}
+			return fmt.Sprintf("every %d minutes", k), true
+		}
+		return "", false
+	}
+	m, err := strconv.Atoi(min)
+	if err != nil || m < 0 || m > 59 || strconv.Itoa(m) != min {
+		return "", false
+	}
+	if hour == "*" && dom == "*" && dow == "*" {
+		return fmt.Sprintf("every hour, at %d minutes past", m), true
+	}
+	h, err := strconv.Atoi(hour)
+	if err != nil || h < 0 || h > 23 || strconv.Itoa(h) != hour {
+		return "", false
+	}
+	at := fmt.Sprintf("at %d:%02d", h, m)
+	days := []string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"}
+	switch {
+	case dom == "*" && dow == "*":
+		return "every day " + at, true
+	case dom == "*" && dow == "1-5":
+		return "every weekday " + at, true
+	case dom == "*":
+		d, err := strconv.Atoi(dow)
+		if err != nil || d < 0 || d > 7 || strconv.Itoa(d) != dow {
+			return "", false
+		}
+		return "every " + days[d] + " " + at, true
+	case dow == "*":
+		d, err := strconv.Atoi(dom)
+		if err != nil || d < 1 || d > 31 || strconv.Itoa(d) != dom {
+			return "", false
+		}
+		return fmt.Sprintf("on day %d of each month %s", d, at), true
+	}
+	return "", false
 }
 
 // Terms is everything a person is agreeing to, other than the prompt. Only omni's own
@@ -546,9 +613,9 @@ func (s Schedule) Terms() string {
 	if s.NewSession {
 		target = "each time in a new session with this session's folders and model"
 	}
-	return fmt.Sprintf("Let this session schedule a prompt it wrote, to run %s, %s. Each run can go on for up to %s and spend up to %d tokens, and %d in all. %s"+
-		"It only runs while the daemon is running on an awake machine, and a daemon restart holds it until a person resumes it.",
-		s.When(), target, spell(s.TimeLimit()), s.Limits.FiringTokens, s.Limits.TotalTokens, s.checkTerms())
+	return fmt.Sprintf("Let the agent run a message it wrote %s, %s. Each run can go on for up to %s, and omni stops it if it costs more than its limit. %s"+
+		"It only runs while omni is running and your Mac is awake. If omni restarts, it waits until you start it again.",
+		s.When(), target, spell(s.TimeLimit()), s.checkTerms())
 }
 
 // spell is a time limit in words: whole hours or whole minutes, else as Go writes it,

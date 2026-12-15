@@ -7,7 +7,8 @@ import { applyDelta, applyEntry, initial, type LogState, replay } from '@ergonla
 import { FIXTURE_PASSWORD, noticeAsks, type DocumentAsk, type PasswordApi } from './passwords'
 import type { AttachApi } from './useAttachments'
 
-export type Decide = (approvalId: string, decision: string, response?: unknown) => void
+// message is what the person tells the agent with a no.
+export type Decide = (approvalId: string, decision: string, response?: unknown, message?: string) => void
 
 // The gallery has no daemon. It shows the limits a real one reports, and holds a file
 // where it would be going up.
@@ -61,7 +62,7 @@ export function useScenarioLog(scenario: Scenario): { scenario: Scenario; log: L
   }, [scenario])
   const [log, setLog] = useState(start)
 
-  const decide: Decide = (approvalId, decision) =>
+  const decide: Decide = (approvalId, decision, _response, message) =>
     setLog((s) =>
       applyEntry(s, {
         seq: s.cursor + 1,
@@ -75,6 +76,7 @@ export function useScenarioLog(scenario: Scenario): { scenario: Scenario; log: L
           decision,
           by: 'omni-desktop',
           isAutomatic: false,
+          ...(message ? { message } : {}),
         },
       }),
     )

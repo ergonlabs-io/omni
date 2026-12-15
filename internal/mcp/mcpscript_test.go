@@ -561,7 +561,8 @@ func TestAStepsEnvKeepsEveryField(t *testing.T) {
 	t.Parallel()
 	env := tools.Env{Turn: "t", Workspace: "/w", Sandbox: tools.Unconfined{}, Sink: &log{}, Gate: gate{}, Images: &tools.ImageStore{},
 		Captures: &tools.CaptureStore{}, Secrets: &tools.Secrets{}, Documents: &fakeDocs{}, Shown: &tools.Shown{},
-		Policy: func(context.Context, policy.Query) (policy.Verdict, error) { return policy.Verdict{}, nil }}
+		Policy:  func(context.Context, policy.Query) (policy.Verdict, error) { return policy.Verdict{}, nil },
+		Tainted: func(context.Context) bool { return true }}
 	got := reflect.ValueOf(scriptStepEnv(env, "call", func() func() { return func() {} }))
 	want := reflect.ValueOf(env)
 	for i := range want.NumField() {
@@ -573,9 +574,9 @@ func TestAStepsEnvKeepsEveryField(t *testing.T) {
 			if got.Field(i).IsZero() {
 				t.Errorf("a step has no %s", name)
 			}
-		case name == "Policy":
+		case name == "Policy" || name == "Tainted":
 			if got.Field(i).IsNil() {
-				t.Errorf("a step has no Policy")
+				t.Errorf("a step has no %s", name)
 			}
 		case !reflect.DeepEqual(got.Field(i).Interface(), want.Field(i).Interface()):
 			t.Errorf("a step's %s isn't the call's", name)

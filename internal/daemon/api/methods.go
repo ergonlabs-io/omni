@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -2046,6 +2047,27 @@ func (c *call) approvalList(p ListApprovalsParams) (ListApprovalsResult, error) 
 	return out, err
 }
 
+// mayTell says whether a decision may carry words to the agent. They reach it as the
+// person's, so they come only with a no, and only from a client on this device's own
+// socket that no session started: not a shared or remote one, and not an agent's
+// command answering its own request.
+func (c *call) mayTell(p DecideParams) error {
+	switch {
+	case p.Decision != event.RejectOnce && p.Decision != event.RejectAlways:
+		return invalidParams("only a no carries a message")
+	case len(p.Message) > event.MaxDecisionMessage:
+		return invalidParams("message is over %d bytes", event.MaxDecisionMessage)
+	case !utf8.ValidString(p.Message) || strings.TrimSpace(p.Message) == "":
+		return invalidParams("message isn't text")
+	case c.c.remote != nil || c.c.scoped():
+		return fail(rpcServerError, CodeNotPermitted, "only a client on this device's own socket can send words with a no")
+	}
+	if err := c.outsideSessions(); err != nil {
+		return fail(rpcServerError, CodeNotPermitted, "%s, so it can't send words with a no", err)
+	}
+	return nil
+}
+
 // maxResponseBytes is the most a person's answer to a form can take on the log.
 const maxResponseBytes = 64 << 10
 
@@ -2076,6 +2098,11 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 	// that is this device's configuration, which sharing never gives. It answers once.
 	if c.c.scoped() && (p.Decision == event.AllowAlways || len(p.AmendPolicy) > 0) {
 		return SeqResult{}, fail(rpcServerError, CodeNotPermitted, "a named client can only answer this once")
+	}
+	if p.Message != "" {
+		if err := c.mayTell(p); err != nil {
+			return SeqResult{}, err
+		}
 	}
 	var session event.SessionID
 	var found event.SessionMeta
@@ -2135,6 +2162,7 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 		Decision:   p.Decision,
 		By:         c.c.identity,
 		Response:   p.Response,
+		Message:    p.Message,
 	}}
 	seq, err := c.s.writeWakeDecision(c.ctx, l, item, g)
 	if err != nil {

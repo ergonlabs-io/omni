@@ -11,7 +11,7 @@ import {
   optionLabel,
   scopeLabel,
 } from '@ergonlabs/omni-client'
-import { askedFor, networkReach } from './approvalWords'
+import { askedFor, callArgs, networkReach, sites, WHY_ASKED } from './approvalWords'
 import { AskCard } from './AskCard'
 import { sourceName } from './askForm'
 import { appApproves, AtATerminal, openOptions } from './AtATerminal'
@@ -26,7 +26,7 @@ type Props = {
   tainted: boolean
   refusal?: ApprovalRefusal | null
   onDecide: Decide
-  onTellWhy: () => void
+  onTellWhy?: () => void // kept for callers; the card asks why itself
   readCapture?: ReadCapture // undefined while the connection is down, or with no daemon
   whole?: WholeAddresses // what reading the whole address came to, given rather than read: for tests and the gallery
   here?: boolean // whether this window can give a person's yes (appApproves), given: for tests and the gallery
@@ -34,70 +34,75 @@ type Props = {
 
 // The strictest component in the app, because a mistake here runs a command. See
 // §5 of docs/design.md. Buttons come only from the request's options, nothing here
-// takes focus, and everything the agent wrote is drawn as a quotation.
-export function ApprovalCard({ request, decision, tainted, refusal, onDecide, onTellWhy, readCapture, whole: given, here = appApproves() }: Props) {
+// takes focus, and everything the agent wrote is drawn as a quotation. omni's question
+// and its one line for the step lead; what exactly would run follows, whole.
+export function ApprovalCard({ request, decision, tainted, refusal, onDecide, readCapture, whole: given, here = appApproves() }: Props) {
   const whole = useWholeAddress(request.subject.consequence, !decision && request.subject.type !== 'ask', readCapture, given)
+  const [telling, setTelling] = useState(false)
   if (decision?.isAutomatic) {
     return (
       <div className="line">
         <Icon name="x" size={14} />
         <span>
-          Ended without an answer because {endedLabel(decision.reasonCode)}: <Marked text={askedFor(request.title)} />
+          Ended without an answer because {endedLabel(decision.reasonCode)}: <Marked text={whatItWas(request)} />
         </span>
       </div>
     )
   }
   const { subject } = request
-  if (decision) {
-    const allowed = decision.decision.startsWith('allow')
-    return (
-      <div className="line">
-        <Icon name={allowed ? 'check' : 'x'} size={14} />
-        <span>
-          {subject.type === 'ask' ? (
-            <>
-              {allowed ? 'Answered' : 'Declined'} by {deciderName(decision.by)}: a question from <Marked text={sourceName(subject.source)} />
-            </>
-          ) : (
-            <>
-              {decisionLabel(decision.decision)} by {deciderName(decision.by)}: <Marked text={askedFor(request.title)} />
-            </>
-          )}
-        </span>
-      </div>
-    )
-  }
+  if (decision) return <Decided request={request} decision={decision} />
   if (subject.type === 'ask') return <AskCard request={request} tainted={tainted} refusal={refusal} onDecide={onDecide} here={here} />
   const options = openOptions(request, refusal, here)
   const known = subject.type === 'tool' || subject.type === 'message'
   const reach = subject.escalation === 'network' ? networkReach(request.title) : undefined
   const gate = allowGate(whole)
+  const hosts = subject.hosts ?? []
+  // A long command folds away only where nothing from outside could be in it and it
+  // leaves the sandbox for nothing: elsewhere every line is shown, as the dialog does.
+  const folds = !tainted && !subject.escalation
 
   return (
     <section className="card" aria-label="Approval request">
       <div className="card-h">
         <span className="card-dot" />
         <span>Needs your approval</span>
-        {tainted && (
-          <span className="card-taint">
-            <Icon name="shieldOff" size={14} /> Tainted session
-          </span>
-        )}
       </div>
       <div className="card-b">
-        <div>
-          {subject.escalation && (
+        <div className="asks">
+          <div className="ask-q">
+            <Marked text={request.question || reach?.title || request.title} />
+          </div>
+          {request.summary && (
+            <div className={request.described ? 'ask-line' : 'ask-line unknown'}>
+              <Marked text={request.summary} />
+            </div>
+          )}
+          {!request.question && subject.escalation && (
             <div className="grants">
               Grants: <Marked text={scopeLabel(subject.escalation)} />
             </div>
           )}
-          <div className={subject.escalation ? 'card-title' : 'grants'}>
-            <Marked text={reach?.title ?? request.title} />
-          </div>
         </div>
+        {tainted && (
+          <div className="why-asked">
+            <span className="why-asked-q">Why am I asked?</span> {WHY_ASKED}
+          </div>
+        )}
+        {hosts.length > 0 && (
+          <div className="reach">
+            <div className="label">From now on, commands can reach</div>
+            <ul>
+              {sites(hosts).map((h) => (
+                <li key={h}>
+                  <Marked text={h} />
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {reach && (
           <div className="reach">
-            <div className="label">Can reach</div>
+            <div className="label">With internet access, commands can reach</div>
             <ul>
               {reach.can.map((c) => (
                 <li key={c}>{c}</li>
@@ -106,9 +111,19 @@ export function ApprovalCard({ request, decision, tainted, refusal, onDecide, on
             <p>{reach.rest}</p>
           </div>
         )}
+        {subject.escalation && !reach && request.question && hosts.length === 0 && (
+          // omni's own words for what leaving the sandbox opens, where the card has no
+          // shorter list for them.
+          <div className="reach">
+            <div className="label">
+              <Marked text={scopeLabel(subject.escalation)} />
+            </div>
+            <Marked text={request.title} />
+          </div>
+        )}
         {subject.consequence && <ConsequenceFacts consequence={subject.consequence} whole={whole} />}
         {subject.command ? (
-          <Command command={subject.command} name={request.reasonCode === 'mcp_sampling' ? 'Whole prompt' : subject.tool === 'mcp' ? 'Exact request' : 'Exact command'} />
+          <Command command={subject.command} name={request.reasonCode === 'mcp_sampling' ? 'Whole prompt' : subject.tool === 'mcp' ? 'Exactly what it sends' : 'Exactly what it runs'} folds={folds} />
         ) : (
           !known && (
             <div>
@@ -141,20 +156,84 @@ export function ApprovalCard({ request, decision, tainted, refusal, onDecide, on
               </button>
             )
           })}
-          {options.includes('reject_once') && (
-            <button
-              className="btn ghost"
-              onClick={() => {
-                onDecide(request.approvalId, 'reject_once')
-                onTellWhy()
-              }}
-            >
+          {options.includes('reject_once') && !telling && (
+            <button className="btn ghost" onClick={() => setTelling(true)}>
               Reject and tell it why
             </button>
           )}
         </div>
+        {telling && <TellWhy onSend={(why) => onDecide(request.approvalId, 'reject_once', undefined, why)} onCancel={() => setTelling(false)} />}
       </div>
     </section>
+  )
+}
+
+// MAX_WHY is the most the daemon takes with a no, in bytes; the box counts characters,
+// so it stops well short for any language.
+const MAX_WHY = 500
+
+// TellWhy is where the person says why they said no, or what to do instead. It goes to
+// the agent with the no, as their words. Return in the box is a new line, never a send.
+function TellWhy({ onSend, onCancel }: { onSend: (why: string) => void; onCancel: () => void }) {
+  const [why, setWhy] = useState('')
+  const said = why.trim()
+  return (
+    <div className="tell-why">
+      <label>
+        <span className="label">Tell the agent why, or what to do instead</span>
+        <textarea value={why} maxLength={MAX_WHY} rows={3} onChange={(e) => setWhy(e.target.value)} />
+      </label>
+      <div className="acts">
+        <button className="btn" disabled={!said} onClick={() => onSend(said)}>
+          Reject and send
+        </button>
+        <button className="btn ghost" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  )
+}
+
+// whatItWas is a request in one line, for a line about it once it's over.
+const whatItWas = (r: ApprovalRequest): string => (r.described && r.summary ? r.summary : askedFor(r.title))
+
+// DECIDED_BY_YOU is a decision of the person's own, in their words.
+const DECIDED_BY_YOU: Record<string, string> = {
+  allow_once: 'You allowed this once',
+  allow_always: 'You allowed this from now on',
+  reject_once: 'You rejected this',
+  reject_always: 'You rejected this from now on',
+}
+
+// Decided is the line an answered request leaves. One the person gave, in omni's
+// dialog or in this app, says so; what they said with a no is shown, as theirs.
+function Decided({ request, decision }: { request: ApprovalRequest; decision: ApprovalDecision }) {
+  const { subject } = request
+  const allowed = decision.decision.startsWith('allow')
+  const mine = decision.confirmed || deciderName(decision.by) === 'you'
+  return (
+    <div className="line">
+      <Icon name={allowed ? 'check' : 'x'} size={14} />
+      <span>
+        {subject.type === 'ask' ? (
+          <>
+            {allowed ? 'Answered' : 'Declined'} by {deciderName(decision.by)}: a question from <Marked text={sourceName(subject.source)} />
+          </>
+        ) : (
+          <>
+            {mine && DECIDED_BY_YOU[decision.decision] ? DECIDED_BY_YOU[decision.decision] : `${decisionLabel(decision.decision)} by ${deciderName(decision.by)}`}:{' '}
+            <Marked text={whatItWas(request)} />
+          </>
+        )}
+        {decision.message && (
+          <>
+            {' '}
+            · {mine ? 'you said' : 'they said'} “<Marked text={decision.message} />”
+          </>
+        )}
+      </span>
+    </div>
   )
 }
 
@@ -257,17 +336,53 @@ export function WholeAddressView({ found }: { found: WholeState }) {
   }
 }
 
-function Command({ command, name }: { command: string; name: string }) {
-  const { lines, lineCount } = useMemo(() => formatCommand(command), [command])
+// FOLD_LINES is how long a command gets before it folds, where it may.
+const FOLD_LINES = 12
+
+// Command is exactly what a step runs: a call's command as itself, then each other
+// argument under its name, every value whole and marked.
+function Command({ command, name, folds }: { command: string; name: string; folds: boolean }) {
+  const args = useMemo(() => callArgs(command), [command])
+  const { lines, lineCount } = useMemo(() => formatCommand(args ? args.command : command), [args, command])
+  const shown = (
+    <div className="cmd">
+      <CommandLines lines={lines} />
+    </div>
+  )
   return (
     <div>
       <div className="label">
         {name} · {lineCount} {lineCount === 1 ? 'line' : 'lines'}
       </div>
-      <div className="cmd">
-        <CommandLines lines={lines} />
-      </div>
+      {folds && lineCount > FOLD_LINES ? (
+        <details className="cmd-fold">
+          <summary>Show all {lineCount} lines</summary>
+          {shown}
+        </details>
+      ) : (
+        shown
+      )}
+      {args?.others.map(([k, v]) => (
+        <div key={k} className="arg">
+          <span className="label">
+            <Marked text={argLabel(k)} />:{' '}
+          </span>
+          <Marked text={v} />
+        </div>
+      ))}
     </div>
   )
 }
+
+// ARG_LABELS name a native call's arguments in words; any other is shown by its key.
+const ARG_LABELS: Record<string, string> = {
+  timeout_ms: 'Time limit (ms)',
+  escalate: 'Asks for',
+  justification: 'Reason given',
+  description: 'Described as',
+  background: 'In the background',
+  tty: 'In a terminal',
+  cwd: 'In the folder',
+}
+const argLabel = (k: string): string => ARG_LABELS[k] ?? k
 

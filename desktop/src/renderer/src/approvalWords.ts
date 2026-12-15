@@ -20,7 +20,7 @@ export function networkReach(title: string): Reach | undefined {
   if (!rest) return undefined
   return {
     title: 'Run with network access',
-    can: ['Package registries, unless the session is tainted', 'github.com, which taints the session', 'Any other site only once you open it'],
+    can: ['Package registries, until omni has read something from outside', 'github.com, after which omni checks with you as it does after a web page', 'Any other site only once you open it'],
     rest,
   }
 }
@@ -29,3 +29,54 @@ const SHORT = [/^Run with (?:network|full) access(?=: )/, /^Let this session's c
 
 // askedFor is a request's title without the explanation after it.
 export const askedFor = (title: string): string => SHORT.map((p) => p.exec(title)?.[0]).find(Boolean) ?? title
+
+// A native call's command is its arguments as JSON, which the daemon keeps exactly as
+// the model sent them. The card shows the command as itself and each other argument
+// under its name, every value whole. Anything it can't read that way, duplicate keys
+// included (JSON.parse keeps the last, the daemon refuses them), is shown as it came.
+export type CallArgs = { command: string; others: [string, string][] }
+
+export function callArgs(text: string): CallArgs | undefined {
+  if (!text.startsWith('{')) return undefined
+  let args: unknown
+  try {
+    args = JSON.parse(text)
+  } catch {
+    return undefined
+  }
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return undefined
+  const keys = topKeys(text)
+  if (!keys || new Set(keys).size !== keys.length) return undefined
+  const record = args as Record<string, unknown>
+  const command = record.command
+  if (typeof command !== 'string') return undefined
+  const others: [string, string][] = keys.filter((k) => k !== 'command').map((k) => [k, typeof record[k] === 'string' ? (record[k] as string) : JSON.stringify(record[k])])
+  return { command, others }
+}
+
+// topKeys are a JSON object's own keys, in order, repeats kept. text has parsed.
+function topKeys(text: string): string[] | undefined {
+  const keys: string[] = []
+  let depth = 0
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (c === '"') {
+      let j = i + 1
+      while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1
+      if (depth === 1) {
+        let k = j + 1
+        while (k < text.length && /\s/.test(text[k] as string)) k++
+        if (text[k] === ':') keys.push(JSON.parse(text.slice(i, j + 1)) as string)
+      }
+      i = j
+    } else if (c === '{' || c === '[') depth++
+    else if (c === '}' || c === ']') depth--
+  }
+  return depth === 0 ? keys : undefined
+}
+
+// Why a tainted session's person is asked, in their words.
+export const WHY_ASKED = 'Earlier in this task omni read something from outside your Mac, such as a web page or an email, so it checks with you before anything that could act on it.'
+
+// sites are the host:port names a yes opens from now on, as a person reads them.
+export const sites = (hosts: string[]): string[] => hosts.map((h) => h.replace(/:(443|80)$/, ''))

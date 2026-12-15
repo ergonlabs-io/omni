@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/approvalview"
+	"github.com/ergonlabs-io/omni/internal/describe"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/provider"
@@ -371,7 +373,8 @@ func (s *Session) runBatch(ctx, cut context.Context, batch []*pending) {
 // stopped here would lose more than the one call. ctx is the call's, which a message
 // sent now can end, and turn is its turn's.
 func (s *Session) run(turn, ctx context.Context, p *pending) {
-	env := tools.Env{Turn: p.sink.turn, Workspace: s.workspace, Sandbox: s.cfg.Sandbox, Sink: p.sink, Gate: s.gate(p.sink.turn), Policy: s.check, Secrets: s.cfg.Secrets, Documents: s.cfg.Documents}
+	env := tools.Env{Turn: p.sink.turn, Workspace: s.workspace, Sandbox: s.cfg.Sandbox, Sink: p.sink, Gate: s.gate(p.sink.turn), Policy: s.check, Secrets: s.cfg.Secrets, Documents: s.cfg.Documents,
+		Tainted: func(context.Context) bool { t, _ := s.taintNow(); return t }}
 	if s.showImages {
 		env.Images = &tools.ImageStore{Root: s.cfg.ImageRoot, Session: s.cfg.Meta.ID, LongEdge: s.cfg.ImageLongEdge}
 	}
@@ -379,7 +382,7 @@ func (s *Session) run(turn, ctx context.Context, p *pending) {
 		env.Captures = &tools.CaptureStore{Root: s.cfg.ImageRoot, Session: s.cfg.Meta.ID}
 	}
 	// What stops here never started, which an interrupt mustn't leave in doubt.
-	preview, err := s.authorize(ctx, p, env)
+	preview, runCtx, err := s.authorize(ctx, p, env)
 	if preview != nil {
 		defer preview.Discard() // nothing, once it has been put in place
 	}
@@ -412,7 +415,7 @@ func (s *Session) run(turn, ctx context.Context, p *pending) {
 			_, err = bash.RunPreviewed(ctx, p.call, env, preview)
 			return err
 		}
-		_, err = p.tool.Run(ctx, p.call, env)
+		_, err = p.tool.Run(runCtx, p.call, env)
 		return err
 	}()
 	cancelled := errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
@@ -544,24 +547,107 @@ func (s *Session) noteRunningTasks(turn event.TurnID) error {
 // about, is previewed first, so the question shows what the edit changes. The
 // preview comes back with a yes, and the call is then run by putting that preview in
 // place: see tools.PreviewBashEdit.
-func (s *Session) authorize(ctx context.Context, p *pending, env tools.Env) (tools.EditPreview, error) {
+func (s *Session) authorize(ctx context.Context, p *pending, env tools.Env) (tools.EditPreview, context.Context, error) {
 	if _, cannotRun := p.tool.(unavailable); cannotRun {
-		return nil, nil
+		return nil, ctx, nil
 	}
 	_, bash := p.tool.(*tools.Bash)
+	if bash && env.Gate != nil {
+		if command, access, ok := tools.BashEscalation(p.call.Input); ok {
+			grant, asked, err := authorizeEscalated(ctx, p.call, command, access, env)
+			if err != nil {
+				return nil, ctx, err
+			}
+			ctx = tools.WithEscalation(ctx, grant)
+			if asked {
+				// The person was shown the whole call, deletes and all: one press, one yes.
+				return nil, ctx, nil
+			}
+			return nil, ctx, s.askBeforeDeleting(ctx, p.call, env)
+		}
+	}
 	preview, asked, err := authorizeCall(ctx, p.call, p.tool, env, bash)
 	if err != nil || asked {
 		// A call policy put to the person was shown to them as it is, deletes and all,
 		// and one press is one yes: they aren't asked about it twice.
-		return preview, err
+		return preview, ctx, err
 	}
 	if err := s.askBeforeDeleting(ctx, p.call, env); err != nil {
 		if preview != nil {
 			preview.Discard()
 		}
-		return nil, err
+		return nil, ctx, err
 	}
-	return preview, nil
+	return preview, ctx, nil
+}
+
+// maxOpenAsked is how many hosts one escalated command's question can open, as
+// askEgress asks about at most so many after a command.
+const maxOpenAsked = 4
+
+// authorizeEscalated asks once about a native bash call that asks to leave the
+// sandbox, where it would otherwise be asked twice: by the floor about the call (in a
+// tainted session) and about its escalation. Both are put to policy as they always
+// are, and the stricter answer stands: either's no is a no, and either's "only a
+// person" makes the one question a person's. The question shows the call's whole
+// input. For network access, the sites the command reads from, as omni follows it,
+// that the person could otherwise only open after it failed are named in the question,
+// and opened, the session marked first, only on its yes. The yes is a grant for this
+// call and input alone, which the bash tool takes in place of asking again.
+func authorizeEscalated(ctx context.Context, call tools.Call, command string, access tools.Escalation, env tools.Env) (grant tools.EscalationGrant, asked bool, err error) {
+	plain, err := env.Check(ctx, policy.Query{Subject: event.Subject{Type: policy.SubjectTool, Tool: call.Name, Command: string(call.Input)}})
+	if err != nil {
+		return tools.EscalationGrant{}, false, err
+	}
+	switch {
+	case plain.Decision == policy.Allow && len(plain.Budgets) == 0, plain.Decision.Asks() && len(plain.Budgets) == 0:
+	case plain.Decision == policy.Allow || plain.Decision.Asks():
+		// A budget is counted where permit counts it: ask the usual way.
+		_, asked, err := authorizeCall(ctx, call, nil, env, false)
+		return tools.EscalationGrant{}, asked, err
+	default:
+		return tools.EscalationGrant{}, false, fmt.Errorf(DeniedText+"the %s call (%s)", call.Name, plain.Source)
+	}
+	escalated, err := env.Check(ctx, policy.Query{Subject: event.Subject{Type: policy.SubjectTool, Tool: "bash", Command: command, Escalation: access}})
+	if err != nil {
+		return tools.EscalationGrant{}, false, err
+	}
+	if !escalated.Decision.Asks() {
+		return tools.EscalationGrant{}, false, fmt.Errorf("local policy does not allow %s access (%s), so the command did not run", access, escalated.Source)
+	}
+	var hosts []string
+	if e, ok := env.Sandbox.(tools.EgressAsk); ok && access == tools.EscalateNetwork {
+		for _, h := range describe.Hosts(command) {
+			if len(hosts) < maxOpenAsked && e.Askable(h) {
+				hosts = append(hosts, h)
+			}
+		}
+	}
+	req := event.ApprovalRequest{
+		ApprovalID: event.ApprovalID("apr-" + call.ID),
+		ToolCallID: call.ID,
+		Subject:    event.Subject{Type: policy.SubjectTool, Tool: "bash", Command: string(call.Input), Escalation: access, Hosts: hosts},
+		Title:      tools.EscalationTitle(access, env.Sandbox),
+		ReasonCode: event.ReasonSandboxEscalation,
+		Options:    []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
+	}
+	if plain.Decision == policy.Person || escalated.Decision == policy.Person {
+		req.ReasonCode = event.ReasonPersonOnly
+	}
+	if err := fitsAsk(env, req); err != nil {
+		return tools.EscalationGrant{}, false, err
+	}
+	decision, err := tools.Ask(ctx, event.ItemID(call.ID+"-approval"), req, env)
+	if err != nil {
+		return tools.EscalationGrant{}, false, err
+	}
+	if decision.Decision != event.AllowOnce {
+		return tools.EscalationGrant{}, false, fmt.Errorf("%s access was not approved, so the command did not run.%s", access, decision.Said())
+	}
+	if err := tools.OpenHosts(env, hosts); err != nil {
+		return tools.EscalationGrant{}, false, fmt.Errorf("omni couldn't record this session's taint, so the command did not run: %w", err)
+	}
+	return tools.GrantEscalation(call, access), true, nil
 }
 
 // AuthorizeCall is policy's say on a call of a tool, and a person's where policy asks
@@ -651,14 +737,42 @@ func permit(ctx context.Context, env tools.Env, verdict policy.Verdict, id event
 		req.ReasonCode = event.ReasonPersonOnly
 	}
 	req.Options = []event.ApprovalOption{event.AllowOnce, event.RejectOnce}
+	if err := fitsAsk(env, req); err != nil {
+		return err
+	}
 	decision, err := tools.Ask(ctx, id, req, env)
 	if err != nil {
 		return err
 	}
 	if decision.Decision != event.AllowOnce {
-		return fmt.Errorf("%s was not approved, so it did not happen", what)
+		return fmt.Errorf("%s was not approved, so it did not happen.%s", what, decision.Said())
 	}
 	return nil
+}
+
+// errTooLongToAsk is what the agent is told of a step its person couldn't be shown.
+var errTooLongToAsk = errors.New("this step is too long for the person to check in omni's approval dialog, so they were not asked and it did not run. " +
+	"Split it into smaller steps, each a short command that does one thing, and try again")
+
+// fitsAsk refuses a question that only the person can answer, in omni's own dialog,
+// when the dialog couldn't show all of it: the person would be shown a step they
+// can't allow, with nothing to do but say no. The agent is told to split it instead,
+// and the person is told it happened. It only ever asks less of a yes: what isn't
+// asked doesn't run.
+func fitsAsk(env tools.Env, req event.ApprovalRequest) error {
+	tainted := env.Tainted != nil && env.Tainted(context.Background())
+	if !tainted && req.ReasonCode != event.ReasonPersonOnly {
+		return nil
+	}
+	if approvalview.Fits(req, tainted) {
+		return nil
+	}
+	note := event.Notice{Level: "warn", Code: NoticeTooLongToAsk,
+		Text: "omni didn't ask you about a step too long to show you whole, and told the agent to split it into smaller steps."}
+	if err := env.Sink.Emit(event.Item{ID: event.ItemID("note:too-long:" + string(req.ApprovalID)), Version: event.Version, Body: note}); err != nil {
+		return err
+	}
+	return errTooLongToAsk
 }
 
 // finish writes a call's outcome on the tool's behalf.

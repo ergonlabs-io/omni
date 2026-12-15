@@ -352,11 +352,11 @@ func TestTermsSayWhatAWatchDoes(t *testing.T) {
 func TestTheTermsSayTheTimeLimit(t *testing.T) {
 	now := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
 	for limit, want := range map[string]string{
-		"":      "up to 1 hour ",
-		"24h":   "up to 24 hours ",
-		"90m":   "up to 90 minutes ",
-		"1m":    "up to 1 minute ",
-		"1m30s": "up to 1m30s ",
+		"":      "up to 1 hour,",
+		"24h":   "up to 24 hours,",
+		"90m":   "up to 90 minutes,",
+		"1m":    "up to 1 minute,",
+		"1m30s": "up to 1m30s,",
 	} {
 		s, err := Plan(Spec{Prompt: "p", Cron: "0 9 * * *", TimeLimit: limit}, now)
 		if err != nil {
@@ -364,6 +364,35 @@ func TestTheTermsSayTheTimeLimit(t *testing.T) {
 		}
 		if !strings.Contains(s.Terms(), "Each run can go on for "+want) {
 			t.Errorf("%q: %s", limit, s.Terms())
+		}
+	}
+}
+
+// A person is told when a schedule runs in words, never as a cron expression, and
+// what holds it back without token counts or omni's inner names.
+func TestTermsAreInPlainWords(t *testing.T) {
+	now := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
+	for cron, want := range map[string]string{
+		"0 9 * * *":    "every day at 9:00",
+		"30 8 * * 1":   "every Monday at 8:30",
+		"0 17 * * 1-5": "every weekday at 17:00",
+		"0 9 1 * *":    "on day 1 of each month at 9:00",
+		"*/15 * * * *": "every 15 minutes",
+		"5 * * * *":    "every hour, at 5 minutes past",
+		"0 9 1-7 * 1":  "again and again on a timetable, first on",
+	} {
+		s, err := Plan(Spec{Prompt: "p", Cron: cron}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		terms := s.Terms()
+		if !strings.Contains(terms, want) {
+			t.Errorf("%q: %q isn't in %s", cron, want, terms)
+		}
+		for _, not := range []string{cron, "cron", "token", "daemon", "UTC"} {
+			if strings.Contains(terms, not) {
+				t.Errorf("%q: the terms say %q: %s", cron, not, terms)
+			}
 		}
 	}
 }

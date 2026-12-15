@@ -141,25 +141,56 @@ func TestAPatchThroughTheShellDoesNotGetPastTheGate(t *testing.T) {
 	}
 }
 
-// Asking for wider access is still two answers: one for the taint and one for the
-// access, which is the one that says what a yes opens.
-func TestATaintedEscalationIsAskedAboutTwice(t *testing.T) {
+// Asking for wider access in a tainted session is one question, not two: the floor's
+// ask about the call and the ask about the access are put together, with the whole
+// call in it, and only a yes to it runs the command.
+func TestATaintedEscalationIsOneQuestion(t *testing.T) {
 	t.Parallel()
-	b := newBench(t, reply(call("c1", "bash", escalation)), reply(text("done")))
+	for _, yes := range []bool{true, false} {
+		b := newBench(t, reply(call("c1", "bash", escalation)), reply(text("done")))
+		b.gate = true
+		b.taint()
+		stop := b.start(b.session())
+		b.say("go")
+		req := b.waitForRequest()
+		if b.ran() {
+			t.Fatal("it ran before anyone answered")
+		}
+		if req.Subject.Escalation != event.EscalateNetwork || req.Subject.Command != escalation || req.ReasonCode != event.ReasonSandboxEscalation {
+			t.Fatalf("%+v", req)
+		}
+		answer := event.RejectOnce
+		if yes {
+			answer = event.AllowOnce
+		}
+		b.decide(req.ApprovalID, answer)
+		b.waitTurns(1)
+		if err := stop(); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(requestsOn(b.entries())); n != 1 {
+			t.Fatalf("asked %d times:\n%s", n, dump(b.entries()))
+		}
+		if b.ran() != yes {
+			t.Fatalf("yes = %v, ran = %v", yes, b.ran())
+		}
+	}
+}
+
+// A call to a running task carries no escalation the tool acts on, so it isn't put
+// together with one: in a tainted session the floor still asks about it.
+func TestATaskCallWithAnEscalationIsStillAsked(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, reply(call("c1", "bash", `{"task":"t1","stdin":"touch ran\n","escalate":"network","justification":"x"}`)), reply(text("done")))
 	b.gate = true
 	b.taint()
 	stop := b.start(b.session())
 	b.say("go")
-	b.decide(b.waitForRequest().ApprovalID, event.AllowOnce)
-	b.waitFor("the second question", func(entries []event.Entry) bool { return len(requestsOn(entries)) > 1 })
-	if b.ran() {
-		t.Fatal("the first answer let it through")
+	req := b.waitForRequest()
+	if req.Title != policy.TaintGateTitle("bash") {
+		t.Fatalf("%+v", req)
 	}
-	second := requestsOn(b.entries())[1]
-	if second.Subject.Escalation != event.EscalateNetwork {
-		t.Fatalf("%+v", second)
-	}
-	b.decide(second.ApprovalID, event.AllowOnce)
+	b.decide(req.ApprovalID, event.RejectOnce)
 	b.waitTurns(1)
 	if err := stop(); err != nil {
 		t.Fatal(err)
@@ -527,5 +558,49 @@ func TestATaintedSessionsWriteToAnInstructionFileWaitsForAPerson(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// A step too long for the person to check in omni's dialog isn't put to them, where all
+// they could do is say no: the agent is told to split it, and the person is told why.
+func TestAStepTooLongForTheDialogGoesBackToTheAgent(t *testing.T) {
+	t.Parallel()
+	long, _ := json.Marshal(map[string]string{"command": "touch ran" + strings.Repeat("; echo this line is long enough to wrap", 60)})
+	b := newBench(t, reply(call("c1", "bash", string(long))), reply(text("done")))
+	b.gate = true
+	b.taint()
+	stop := b.start(b.session())
+	b.say("go")
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	entries := b.entries()
+	if b.ran() || len(requestsOn(entries)) != 0 {
+		t.Fatalf("ran = %v:\n%s", b.ran(), dump(entries))
+	}
+	if got := finalCall(t, entries, "c1"); got.Status != event.ToolFailed || !strings.Contains(string(got.RawOutput), "Split it into smaller steps") {
+		t.Fatalf("%+v", got)
+	}
+	told := false
+	for _, e := range entries {
+		if n, ok := e.Item.Body.(event.Notice); ok && n.Code == NoticeTooLongToAsk {
+			told = true
+		}
+	}
+	if !told {
+		t.Fatalf("the person wasn't told:\n%s", dump(entries))
+	}
+
+	// One that fits is asked as before.
+	b = newBench(t, reply(call("c1", "bash", touch)), reply(text("done")))
+	b.gate = true
+	b.taint()
+	stop = b.start(b.session())
+	b.say("go")
+	b.decide(b.waitForRequest().ApprovalID, event.RejectOnce)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
 	}
 }

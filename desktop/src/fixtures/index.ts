@@ -190,6 +190,45 @@ const unknownSubject: Item = {
   options: ['allow_once', 'reject_once', 'vendor:defer'],
 }
 
+// A native session's requests, as a daemon that words them sends them: omni's question
+// and one line first, the call's arguments exactly as the model sent them.
+const plainAsk = approval('a9', JSON.stringify({ command: 'curl -sS https://example.com/news', escalate: 'network', justification: 'The page has the release notes.' }), {
+  subject: { type: 'tool', tool: 'bash', command: JSON.stringify({ command: 'curl -sS https://example.com/news', escalate: 'network', justification: 'The page has the release notes.' }), escalation: 'network', hosts: ['example.com:443'] },
+  question: 'Allow omni to run this command with internet access?',
+  summary: 'Read a page from example.com, and let commands reach example.com from now on',
+  described: true,
+  justification: 'The page has the release notes.',
+})
+const renames = ['IMG_2041.jpg', 'IMG_2042.jpg', 'IMG_2043.jpg', 'IMG_2044.jpg', 'IMG_2045.jpg', 'IMG_2046.jpg']
+const renameCommand = `cd Holiday && ${renames.map((f, i) => `mv ${f} beach-${i + 1}.jpg`).join(' && ')}`
+const renameAsk = approval('a10', JSON.stringify({ command: renameCommand }), {
+  subject: { type: 'tool', tool: 'bash', command: JSON.stringify({ command: renameCommand }) },
+  question: 'Allow omni to run this command?',
+  summary: 'Rename 6 files in “Holiday”',
+  described: true,
+  title: 'Allow omni to run this command?',
+  reasonCode: 'session_tainted',
+  justification: null,
+})
+const unknownCommand = 'for f in *.txt; do sed -i "" "s/old/new/g" "$f"; done'
+const unknownAsk = approval('a11', JSON.stringify({ command: unknownCommand, timeout_ms: 60000 }), {
+  subject: { type: 'tool', tool: 'bash', command: JSON.stringify({ command: unknownCommand, timeout_ms: 60000 }) },
+  question: 'Allow omni to run this command?',
+  summary: "omni can't say in plain words what this does. The exact command is below.",
+  described: false,
+  title: 'Allow omni to run this command?',
+  reasonCode: 'session_tainted',
+  justification: null,
+})
+const sitesAsk = approval('a12', 'curl -sS https://api.weather.example/today', {
+  subject: { type: 'tool', tool: 'bash', command: 'curl -sS https://api.weather.example/today', escalation: 'network', hosts: ['api.weather.example:443'] },
+  question: "Allow omni's commands to reach api.weather.example?",
+  summary: 'Let commands reach api.weather.example from now on',
+  described: true,
+  title: "Let this session's commands connect to api.weather.example:443 from now on. What comes back is outside content, so the session will be marked as tainted",
+  justification: null,
+})
+
 const askRequest = (id: string, responseSchema: unknown): Item & ApprovalRequest => ({
   id,
   kind: 'approval_request',
@@ -639,6 +678,79 @@ export const scenarios: Scenario[] = [
       tool('t1', 'execute', 'Run make migrate', 'in_progress'),
       tool('t2', 'execute', 'Run make seed', 'unknown'),
       note('n2', 'turn_interrupted', 'Stopped by you.'),
+    ]),
+  },
+  {
+    id: 'approval-plain',
+    title: 'An approval in plain words',
+    note: 'omni’s question and its line for the step lead. The call’s command is shown as itself, its other arguments under their names. A tainted session says why it is asked.',
+    project: 'notes',
+    session: session({ id: 'approval-plain', name: 'release-notes', state: 'requires_action', tainted: true, approvalRefused: refusal('approval-plain') }),
+    entries: log([you('u1', 'What changed in the last release?'), note('n1', 'turn_started'), { id: 'tn', kind: 'taint', reason: 'Fetched a web page', source: 'example.com' }, plainAsk]),
+    pending: [plainAsk],
+  },
+  {
+    id: 'approval-renames',
+    title: 'Six renames in one line',
+    note: 'A command omni follows whole, said in one line. Allow once is first, as on every card.',
+    project: 'photos',
+    session: session({ id: 'approval-renames', name: 'holiday-photos', state: 'requires_action', tainted: true, approvalRefused: refusal('approval-renames') }),
+    entries: log([you('u1', 'Give the holiday photos better names.'), note('n1', 'turn_started'), { id: 'tn', kind: 'taint', reason: 'Read an email', source: 'mail' }, renameAsk]),
+    pending: [renameAsk],
+  },
+  {
+    id: 'approval-unknown',
+    title: 'A command omni can’t put in words',
+    note: 'It says so, rather than guessing, and the exact command is below. No “Why am I asked?” in a clean session.',
+    project: 'notes',
+    session: session({ id: 'approval-unknown', name: 'find-and-replace', state: 'requires_action' }),
+    entries: log([you('u1', 'Replace old with new in my notes.'), note('n1', 'turn_started'), unknownAsk]),
+    pending: [unknownAsk],
+  },
+  {
+    id: 'approval-sites',
+    title: 'Letting commands reach a site',
+    note: 'After a command found a site shut: a yes opens it from now on, and the card says so first.',
+    project: 'weather',
+    session: session({ id: 'approval-sites', name: 'weather', state: 'requires_action' }),
+    entries: log([you('u1', 'What is the weather today?'), note('n1', 'turn_started'), sitesAsk]),
+    pending: [sitesAsk],
+  },
+  {
+    id: 'approval-too-long',
+    title: 'A step too long for omni’s dialog',
+    note: 'The daemon refused to ask, and says why: the person can reject it with a reason, which goes to the agent.',
+    project: 'notes',
+    session: session({ id: 'approval-too-long', name: 'find-and-replace', state: 'requires_action', tainted: true, approvalRefused: refusal('approval-too-long') }),
+    entries: log([you('u1', 'Replace old with new in my notes.'), note('n1', 'turn_started'), { id: 'tn', kind: 'taint', reason: 'Fetched a web page', source: 'example.com' }, unknownAsk]),
+    pending: [unknownAsk],
+    problem: "this step is too long for omni to show you whole in its dialog, so it can't be allowed here: reject it and ask the agent to split it into smaller steps",
+  },
+  {
+    id: 'approval-cooldown',
+    title: 'After several noes',
+    note: 'The daemon says how long it won’t ask, and that rejecting still works.',
+    project: 'photos',
+    session: session({ id: 'approval-cooldown', name: 'holiday-photos', state: 'requires_action', tainted: true, approvalRefused: refusal('approval-cooldown') }),
+    entries: log([you('u1', 'Give the holiday photos better names.'), note('n1', 'turn_started'), { id: 'tn', kind: 'taint', reason: 'Read an email', source: 'mail' }, renameAsk]),
+    pending: [renameAsk],
+    problem: "you said no to several requests just now, so omni won't ask you to allow anything for 4 minutes. You can still reject what you don't want",
+  },
+  {
+    id: 'approval-history',
+    title: 'What you answered',
+    note: 'A yes you gave in omni’s dialog says it was yours, with omni’s line for the step. A no you sent words with shows them.',
+    project: 'photos',
+    session: session({ id: 'approval-history', name: 'holiday-photos', lastSeq: 9 }),
+    entries: log([
+      you('u1', 'Give the holiday photos better names.'),
+      note('n1', 'turn_started'),
+      renameAsk,
+      { id: 'dr1', kind: 'approval_decision', approvalId: 'apr-a10', decision: 'allow_once', by: '20:omni-desktop-approve:ab', isAutomatic: false, confirmed: true },
+      unknownAsk,
+      { id: 'dr2', kind: 'approval_decision', approvalId: 'apr-a11', decision: 'reject_once', by: '12:omni-desktop:ab', isAutomatic: false, message: 'Only change the notes in the Work folder.' },
+      say('m1', 'Renamed the six photos. I left the notes alone, as you asked.'),
+      note('n2', 'turn_completed'),
     ]),
   },
   {

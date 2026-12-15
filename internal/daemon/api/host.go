@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/net/websocket"
 
+	"github.com/ergonlabs-io/omni/internal/describe"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/peer"
 	"github.com/ergonlabs-io/omni/internal/sessionlog"
@@ -481,6 +482,7 @@ func (h *Host) Mark(ctx context.Context, reason, source string) error {
 // waiting with nothing behind it, and the answer that stood is returned with ctx's
 // error.
 func (h *Host) Ask(ctx context.Context, req event.ApprovalRequest) (event.ApprovalDecision, error) {
+	describe.Fill(&req)
 	entry, err := h.w.Append(ctx, 0, event.Item{ID: event.ItemID("approval:" + req.ApprovalID), Body: req})
 	if err != nil {
 		return event.ApprovalDecision{}, err

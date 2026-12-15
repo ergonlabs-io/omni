@@ -50,9 +50,11 @@ func allBodies() []Body {
 		Todo{Steps: []TodoStep{{Text: "step", Status: StepInProgress, TaskID: "tsk_1"}}},
 		ApprovalRequest{
 			ApprovalID: "apr_1", ToolCallID: "tc_1", TaskID: "tsk_1", Title: "Run go test",
+			Question: "Allow omni to run this command?", Summary: "Run the tests", Described: true,
 			Subject: Subject{
 				Type: "tool", Tool: "bash", Command: "go test ./...", Escalation: EscalateNetwork,
 				ResponseSchema: json.RawMessage(`{"type":"object"}`), FieldOrder: []string{"name"}, Source: "mcp:docs",
+				Hosts:  []string{"example.com:443"},
 				Action: &Action{Origin: "https://shop.example", Tier: TierBrowse, Class: ClassRead, Flow: FlowNone},
 				Consequence: &Consequence{
 					Summary: "Pay on https://shop.example", Site: "https://shop.example", SendsTo: "https://pay.example",
@@ -75,7 +77,7 @@ func allBodies() []Body {
 		DocumentCheck{Turn: "turn_1", Files: []DocumentFile{{Path: "book.xlsx", Opens: true, New: true, Formulas: 3, Findings: []DocumentFinding{{
 			Kind: "dropped", Feature: "comments", Count: 1, Items: []string{`comment on "Sheet1!B2"`}, Recalculate: true, Text: "It has 1 fewer comments than before this turn.",
 		}}}}, Added: []string{"_v/check.csv"}},
-		ApprovalDecision{ApprovalID: "apr_1", Decision: AllowOnce, By: "human", IsAutomatic: true, ReasonCode: ReasonSessionStopped, Response: json.RawMessage(`{"name":"Ada"}`)},
+		ApprovalDecision{ApprovalID: "apr_1", Decision: AllowOnce, By: "human", IsAutomatic: true, ReasonCode: ReasonSessionStopped, Response: json.RawMessage(`{"name":"Ada"}`), Message: "use the other folder", Confirmed: true},
 		PeerMessage{PeerKey: "SHA256:fake-peer", Hop: 1, From: "peer", Type: "chat", Body: json.RawMessage(`"hello"`), Authority: "read", Urgent: true, Quiet: true, SenderTainted: true, Schedule: &ScheduleFiring{ID: "sch_1", SlotMs: 1, LateMs: 2, WrittenBy: "ses_1", WrittenByAgent: true, ApprovedBy: "cli", Check: &ScheduleCheck{ExitCode: 1, Output: "o", OutputBytes: 1}}, Grant: &MessageGrant{Topic: "contract", Source: "policy:1"}},
 		Task{TaskID: "tsk_1", TaskKind: "bash", State: "running", SessionID: "ses_2", ExitCode: new(3), Signal: "terminated"},
 		ChildSession{SessionID: "ses_2", ToolCallID: "tc_1", State: "running", Artifacts: []string{"branch:b"}},

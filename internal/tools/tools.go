@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/ergonlabs-io/omni/internal/describe"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/policy"
 )
@@ -106,6 +107,9 @@ type Env struct {
 	// images go with that command's result. Nil means nothing can be shown that
 	// way, as for a command in the background.
 	Shown *Shown
+	// Tainted says whether the session has taken in outside content, as of now, so
+	// that only its person can say yes. Nil means no one can say.
+	Tainted func(context.Context) bool
 }
 
 // With is e with its sink and gate replaced, made whole, field by field: a wrapper
@@ -124,6 +128,7 @@ func (e Env) With(sink event.Sink, gate Gate) Env {
 		Secrets:   e.Secrets,
 		Documents: e.Documents,
 		Shown:     e.Shown,
+		Tainted:   e.Tainted,
 	}
 }
 
@@ -285,6 +290,13 @@ type Egress interface {
 	Answer(hostport string, yes bool)
 }
 
+// EgressAsk is an Egress that can say which hosts a person may be asked to open
+// before a command tries them: see egress.Rules.Askable.
+type EgressAsk interface {
+	Egress
+	Askable(hostport string) bool
+}
+
 var errNoSandbox = errors.New("this session has no sandbox, so nothing can run")
 
 // Policy says what local policy makes of something a call is about to do. Whoever
@@ -314,6 +326,8 @@ func Ask(ctx context.Context, id event.ItemID, req event.ApprovalRequest, env En
 		}
 		req, _ = policy.Prompt(req, asked)
 	}
+	// What the person reads first is omni's, worked out from the subject alone.
+	describe.Fill(&req)
 	var unique [8]byte
 	if _, err := rand.Read(unique[:]); err != nil {
 		return event.ApprovalDecision{}, err

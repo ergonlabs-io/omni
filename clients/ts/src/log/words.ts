@@ -75,7 +75,8 @@ export function deciderName(by: string, me = 'omni-desktop'): string {
     const rest = m[2] as string
     if (rest[len] === ':') name = rest.slice(0, len)
   }
-  return name === me ? 'you' : name
+  // The app's own confirming client is the person too: it only answers through omni's dialog.
+  return name === me || name === `${me}-approve` ? 'you' : name
 }
 
 const ENFORCEMENT: Record<string, string> = { sandbox: 'sandboxed', agent: 'folders not enforced' }

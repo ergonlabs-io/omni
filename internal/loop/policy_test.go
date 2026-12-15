@@ -139,34 +139,43 @@ func TestARuleOnlyAsksWhereSomeoneCanAnswer(t *testing.T) {
 	}
 }
 
-// A person answering one question must not answer another by accident: the first
-// answer to an ID is the one that counts, so a call asking twice needs two IDs.
-func TestARuleAndAnEscalationAreTwoQuestions(t *testing.T) {
+// A rule that asks about a call that also asks for wider access is one question: the
+// stricter of the two answers policy gives stands. A rule's "person" makes it a
+// person's question, and a rule's no is a no, asked of nobody.
+func TestARuleAndAnEscalationAreOneQuestion(t *testing.T) {
 	t.Parallel()
+	for _, c := range []struct {
+		rule   string
+		reason event.ApprovalReason
+	}{
+		{"tool bash * ask", event.ReasonSandboxEscalation},
+		{"tool bash * person", event.ReasonPersonOnly},
+	} {
+		b := newBench(t, reply(call("c1", "bash", escalation)), reply(text("done")))
+		b.gate = true
+		s := b.session()
+		s.cfg.Policy = policyOf(t, c.rule)
+		stop := b.start(s)
+		b.say("go")
+		req := b.waitForRequest()
+		if req.ReasonCode != c.reason || req.Subject.Escalation != event.EscalateNetwork {
+			t.Fatalf("%s: %+v", c.rule, req)
+		}
+		b.decide(req.ApprovalID, event.AllowOnce)
+		b.waitTurns(1)
+		if err := stop(); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(requestsOn(b.entries())); n != 1 || !b.ran() {
+			t.Fatalf("%s: asked %d times, ran = %v", c.rule, n, b.ran())
+		}
+	}
+
 	b := newBench(t, reply(call("c1", "bash", escalation)), reply(text("done")))
 	b.gate = true
-	s := b.session()
-	s.cfg.Policy = policyOf(t, "tool bash * ask")
-	stop := b.start(s)
-	b.say("go")
-
-	first := b.waitForRequest()
-	b.decide(first.ApprovalID, event.AllowOnce)
-	b.waitFor("the second question", func(entries []event.Entry) bool { return len(requestsOn(entries)) > 1 })
-	if b.ran() {
-		t.Fatal("the first answer let the escalation through")
-	}
-	second := requestsOn(b.entries())[1]
-	if second.ApprovalID == first.ApprovalID || second.Subject.Escalation != event.EscalateNetwork {
-		t.Fatalf("%+v", second)
-	}
-	b.decide(second.ApprovalID, event.AllowOnce)
-	b.waitTurns(1)
-	if err := stop(); err != nil {
-		t.Fatal(err)
-	}
-	if !b.ran() {
-		t.Fatal("it didn't run")
+	entries := b.runUnder("tool bash * deny")
+	if b.ran() || len(requestsOn(entries)) != 0 {
+		t.Fatalf("ran = %v:\n%s", b.ran(), dump(entries))
 	}
 }
 

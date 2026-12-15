@@ -182,6 +182,11 @@ func (s *Sandbox) Waiting() []string {
 	return s.rules.Waiting()
 }
 
+// Askable implements tools.EgressAsk.
+func (s *Sandbox) Askable(hostport string) bool {
+	return s.rules != nil && s.rules.Askable(hostport)
+}
+
 // Answer implements tools.Egress.
 func (s *Sandbox) Answer(hostport string, yes bool) {
 	if s.rules != nil {

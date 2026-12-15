@@ -223,7 +223,7 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 		return failure("%v", err)
 	}
 
-	if in.Escalate != EscalateNone {
+	if in.Escalate != EscalateNone && !granted(ctx, call, in.Escalate) {
 		if res, ok, err := approveEscalation(ctx, call, in, env); !ok {
 			return res, err
 		}
@@ -692,7 +692,7 @@ func approveEscalation(ctx context.Context, call Call, in bashInput, env Env) (R
 		ApprovalID: event.ApprovalID("apr-" + call.ID),
 		ToolCallID: call.ID,
 		Subject:    subject,
-		Title:      fmt.Sprintf("Run with %s access: %s", in.Escalate, EscalationReach(in.Escalate, env.Sandbox)),
+		Title:      EscalationTitle(in.Escalate, env.Sandbox),
 		ReasonCode: event.ReasonSandboxEscalation,
 		// Only this field carries the model's words. The rest is checked above or
 		// fixed here, and in.Escalate is the value run hands the sandbox.
@@ -707,7 +707,7 @@ func approveEscalation(ctx context.Context, call Call, in bashInput, env Env) (R
 		return Result{}, false, err
 	}
 	if decision.Decision != event.AllowOnce {
-		res, err := failure("%s access was not approved, so the command did not run", in.Escalate)
+		res, err := failure("%s access was not approved, so the command did not run.%s", in.Escalate, decision.Said())
 		return res, false, err
 	}
 	return Result{}, true, nil

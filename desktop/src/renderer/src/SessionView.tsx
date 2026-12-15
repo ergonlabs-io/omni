@@ -152,8 +152,8 @@ export function SessionView({ model, log, streaming, actions, files, diffPath, o
 
   // Answering and sending are both you coming back to the end, so the view comes too. The
   // card you were on goes, and focus would go with it.
-  const decide: Decide = (approvalId, decision, response) => {
-    actions.decide(approvalId, decision, response)
+  const decide: Decide = (approvalId, decision, response, message) => {
+    actions.decide(approvalId, decision, response, message)
     follow()
     typeHere()
   }

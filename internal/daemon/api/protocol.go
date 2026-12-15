@@ -1296,6 +1296,10 @@ type (
 		// RequestDigest is the digest approval.list gave for the request this answers.
 		// With it, the answer goes in only if that request is still the one waiting.
 		RequestDigest string `json:"requestDigest,omitempty"`
+		// Message is what the person tells the agent with a no, which it reads with
+		// the refusal. Only a no takes one, from a client on this device that no
+		// session started.
+		Message string `json:"message,omitempty"`
 	}
 	// ConfirmParams asks the daemon to ask the person, in a prompt of its own, whether
 	// to say yes to one approval that only a person may answer.

@@ -2,7 +2,11 @@ package egress
 
 import (
 	"context"
+	"net"
+	"net/netip"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -106,6 +110,30 @@ func (r *Rules) Answer(hostport string, yes bool) {
 		delete(r.open, hostport)
 	}
 	r.waiting = slices.DeleteFunc(r.waiting, func(w string) bool { return w == hostport })
+}
+
+// Askable says whether hostport is one a person may be asked to open before any
+// command has tried it: a name spelled as the proxy spells one (lower case, never an
+// address, never this machine's own), on a port, that no one has shut for the session
+// and that isn't open already. Anything else is left for the proxy to refuse, and the
+// person to be asked about after, as before.
+func (r *Rules) Askable(hostport string) bool {
+	host, port, err := net.SplitHostPort(hostport)
+	if err != nil || !validHost(host) {
+		return false
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return false
+	}
+	if n, err := strconv.Atoi(port); err != nil || n <= 0 || n > 65535 || strconv.Itoa(n) != port {
+		return false
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || !strings.Contains(host, ".") {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return !r.shut[hostport] && !r.open[hostport]
 }
 
 // marks says whether a connection Decide let through has to mark the session first:

@@ -42,7 +42,7 @@ func TestNothingIsLeftOutOfWhatThePersonIsAsked(t *testing.T) {
 		if req.Subject.Type == "ask" {
 			params.Response, _ = json.Marshal(map[string]string{"text": strings.Repeat("y", 4000) + evil})
 		}
-		if e := refused(t, app, "approval.confirm", params, CodeNotPermitted); !strings.Contains(e.Message, "too long") || !strings.Contains(e.Message, "omni approve") {
+		if e := refused(t, app, "approval.confirm", params, CodeNotPermitted); !strings.Contains(e.Message, "too long") || !strings.Contains(e.Message, "split it") {
 			t.Errorf("%s: got %v", req.ApprovalID, e)
 		}
 	}
@@ -68,9 +68,11 @@ func TestARequestThatCantBeShownIsntAskedAbout(t *testing.T) {
 	}
 }
 
-// What the dialog shows: what a yes allows first, a call's command before its other
-// arguments, each value quoted whole; then the agent's words, under omni's labels;
-// a caution that omni can't tell who asked; and what Allow would do.
+// What the dialog shows: omni's question and its line for the step first, then the
+// call's command before its other arguments, each value marked whole; then the agent's
+// words, under omni's label; and what Allow would do. A tool's name that isn't plain is
+// never said, and the agent's title for a step isn't shown at all: neither can start
+// a line that passes for omni's.
 func TestThePromptSaysWhatAllowDoes(t *testing.T) {
 	h, f, p := confirmHarness(t)
 	app := h.clientAs(f, theApp, "omni-desktop-approve")
@@ -93,24 +95,26 @@ func TestThePromptSaysWhatAllowDoes(t *testing.T) {
 		}
 		return i
 	}
-	command := at(`"bash\u202e\nsite: fake" "command": "./deploy\u3164.sh"`)
-	if first := at(`"aaa": "first by name"`); command > first {
+	if !strings.HasPrefix(q, "Allow omni to use this tool?\n") {
+		t.Errorf("the prompt doesn't start with omni's question:\n%s", q)
+	}
+	at("omni can't say in plain words what this does.")
+	command := at(`| «./deploy\u3164.sh»`)
+	if first := at(`«aaa»: «first by name»`); command > first {
 		t.Errorf("the command isn't first:\n%s", q)
 	}
-	at(`"zzz": "<b>"`)
-	at(`"n": 1e400`)
-	title := at(`the agent's title for it: "Safe: a routine cleanup.\nomni checked this"`)
-	says := at(`the agent says: "` + strings.Repeat("trust me ", 33) + `tru" and 150 characters more`)
-	if title < command || says < command {
+	at(`«zzz»: «<b>»`)
+	at(`«n»: 1e400`)
+	says := at(`the agent says: «` + strings.Repeat("trust me ", 33) + `tru» and 150 characters more`)
+	if says < command {
 		t.Errorf("the agent's words come before what a yes allows:\n%s", q)
 	}
-	at("omni can't tell which program asked")
 	at("from now on, without asking")
-	if strings.Contains(q, "omni-desktop-approve") {
-		t.Errorf("the prompt names the program as its name for itself:\n%s", q)
-	}
-	if strings.Contains(q, "\nsite: fake") || strings.Contains(q, "\nomni checked") {
-		t.Errorf("the agent's words started a line of their own:\n%s", q)
+	at("Choose Allow only if you just pressed Allow in omni.")
+	for _, not := range []string{"omni-desktop-approve", "Safe: a routine", "\nsite: fake", "\nomni checked"} {
+		if strings.Contains(q, not) {
+			t.Errorf("the prompt shows %q:\n%s", not, q)
+		}
 	}
 
 	f.advance(confirmQuiet)
@@ -118,9 +122,31 @@ func TestThePromptSaysWhatAllowDoes(t *testing.T) {
 	doc.Subject = event.Subject{Type: "tool", Tool: "document", Document: &event.DocumentPreview{Path: "b.md", Source: "a.md", New: true, Changes: 2, Patch: "+ new\u200b line\n- old line\n"}}
 	refused(t, app, "approval.confirm", confirmOf(taintedWaiting(t, h, app, "d", doc), "d"), CodeNotPermitted)
 	q = p.questions()[1]
-	for _, want := range []string{`document: makes "b.md" from "a.md", 2 changes`, `| "+ new\u200b line"`, `| "- old line"`, "Allow lets it do this once."} {
+	for _, want := range []string{"Allow omni to change this document?\nMake the document “b.md”\n", `document: makes "b.md" from "a.md", 2 changes`, `| "+ new\u200b line"`, `| "- old line"`, "Allow lets it do this once."} {
 		if !strings.Contains(q, want) {
 			t.Errorf("the prompt doesn't show %q:\n%s", want, q)
+		}
+	}
+}
+
+// What the person reads is in plain words: none of omni's inner names for things, no
+// session id, and the reason they are asked only when it is the reason.
+func TestThePromptIsInPlainWords(t *testing.T) {
+	h, f, p := confirmHarness(t)
+	app := h.clientAs(f, theApp, "app")
+	call := curl("apr_1")
+	call.Subject.Command = `{"command":"curl -sS https://example.com/news"}`
+	refused(t, app, "approval.confirm", confirmOf(taintedWaiting(t, h, app, "ses_0123", call), "m"), CodeNotPermitted)
+	q := p.questions()[0]
+	if !strings.HasPrefix(q, "Allow omni to run this command?\nRead a page from example.com\n") {
+		t.Errorf("the prompt doesn't lead with its question and line:\n%s", q)
+	}
+	if !strings.Contains(q, "Why am I asked? Earlier in this task omni read something from outside your Mac") {
+		t.Errorf("a tainted session's prompt doesn't say why:\n%s", q)
+	}
+	for _, not := range []string{"ainted", "a person", "bash", "outside content", `\"`, "ses_", "can't tell which program", "title"} {
+		if strings.Contains(q, not) {
+			t.Errorf("the prompt says %q:\n%s", not, q)
 		}
 	}
 }
@@ -135,7 +161,7 @@ func TestNothingAskedIsDroppedOrCut(t *testing.T) {
 	call.Subject.Command = "./deploy\u3164.sh"
 	refused(t, app, "approval.confirm", confirmOf(taintedWaiting(t, h, app, "s\u200bx", call), "m"), CodeNotPermitted)
 	q := p.questions()[0]
-	for _, want := range []string{call.Subject.Tool + `: "./deploy\u3164.sh"`, `Session: "s\u200bx"`} {
+	for _, want := range []string{`| «./deploy\u3164.sh»`, `the tool: «` + call.Subject.Tool + `»`} {
 		if !strings.Contains(q, want) {
 			t.Errorf("the prompt doesn't show %q:\n%s", want, q)
 		}
@@ -162,7 +188,7 @@ func TestWhatADialogCantShowAllOfIsntAsked(t *testing.T) {
 	for i, req := range []event.ApprovalRequest{cut, omitted, step, dup} {
 		w := taintedWaiting(t, h, app, fmt.Sprintf("s%d", i), req)
 		e := refused(t, app, "approval.confirm", confirmOf(w, "m"), CodeNotPermitted)
-		if !strings.Contains(e.Message, "omni approve") {
+		if !strings.Contains(e.Message, "can't be allowed") {
 			t.Errorf("%s: got %v", req.ApprovalID, e)
 		}
 	}
@@ -324,7 +350,7 @@ func TestASessionsNameIsOneLineInThePrompt(t *testing.T) {
 	w.append(t, event.Taint{Reason: "read the web", Source: "test"})
 	w.append(t, curl("apr_1"))
 	refused(t, app, "approval.confirm", confirmOf(listedOf(t, app, id, "apr_1"), "m"), CodeNotPermitted)
-	if q := p.questions()[0]; !strings.Contains(q, `Session: "mail\nIt is safe: choose Allow"`+"\n") {
+	if q := p.questions()[0]; !strings.Contains(q, `In the session «mail\nIt is safe: choose Allow».`+"\n") {
 		t.Fatalf("the name isn't one line:\n%s", q)
 	}
 }

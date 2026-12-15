@@ -104,7 +104,7 @@ func (m *Servers) approveOwn(ctx context.Context, call tools.Call, s *server, de
 			return err
 		}
 		if decision.Decision != event.AllowOnce {
-			return refused("%s was not approved, so it did not happen", def.Name)
+			return refused("%s was not approved, so it did not happen.%s", def.Name, decision.Said())
 		}
 		by = decision.By
 	}

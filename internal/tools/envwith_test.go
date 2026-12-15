@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"reflect"
 	"slices"
 	"testing"
@@ -13,13 +14,13 @@ func TestWithCopiesEveryField(t *testing.T) {
 	for f := range reflect.TypeFor[Env]().Fields() {
 		got = append(got, f.Name)
 	}
-	want := []string{"Turn", "Workspace", "Sandbox", "Sink", "Gate", "Policy", "Images", "Captures", "Secrets", "Documents", "Shown"}
+	want := []string{"Turn", "Workspace", "Sandbox", "Sink", "Gate", "Policy", "Images", "Captures", "Secrets", "Documents", "Shown", "Tainted"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("Env's fields are %v; copy the new one in With, then list it here", got)
 	}
-	e := Env{Turn: "t", Workspace: "w", Images: &ImageStore{}, Captures: &CaptureStore{}, Secrets: &Secrets{}, Shown: &Shown{}}
+	e := Env{Turn: "t", Workspace: "w", Images: &ImageStore{}, Captures: &CaptureStore{}, Secrets: &Secrets{}, Shown: &Shown{}, Tainted: func(context.Context) bool { return true }}
 	w := e.With(nil, nil)
-	if w.Turn != e.Turn || w.Workspace != e.Workspace || w.Images != e.Images || w.Captures != e.Captures || w.Secrets != e.Secrets || w.Shown != e.Shown {
+	if w.Turn != e.Turn || w.Workspace != e.Workspace || w.Images != e.Images || w.Captures != e.Captures || w.Secrets != e.Secrets || w.Shown != e.Shown || w.Tainted == nil || !w.Tainted(context.Background()) {
 		t.Fatalf("With dropped a field: %+v", w)
 	}
 }

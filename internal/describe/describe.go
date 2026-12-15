@@ -1,0 +1,298 @@
+// Package describe says in one plain line what an approval would do, for a person who
+// doesn't read commands: "Rename 6 files in “Holiday”", "Read a page from example.com".
+//
+// A line here is omni's, worked out from what a request holds: a command is read by
+// omni itself, word by word, and never from a title or a reason, which are the model's.
+// It says only what it is sure of. A command it doesn't follow all of, every word and
+// every flag, isn't summed up in part: the line says plainly that omni can't say what
+// it does, and the exact command, which is always shown below it, is the answer.
+//
+// Names in a line are the command's, so the model's: they are quoted, and one with a
+// character that isn't plainly part of a name makes the command one omni can't say.
+package describe
+
+import (
+	"bytes"
+	"encoding/json"
+	"net"
+	"strings"
+	"unicode"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/policy"
+)
+
+// Unknown is the line for a step omni can't put in plain words.
+const Unknown = "omni can't say in plain words what this does. The exact command is below."
+
+// maxName is the longest name a line quotes. A longer one is more than a person reads
+// at a glance, and could push what matters out of view.
+const maxName = 80
+
+// Step is one plain line of what r would do, and whether omni could say. With false,
+// the line is Unknown, or empty for a kind of request that needs none (a question).
+func Step(r event.ApprovalRequest) (string, bool) {
+	s := r.Subject
+	switch {
+	case s.Type == "ask":
+		return "", false
+	case s.Consequence != nil:
+		// policy.Prompt words it from the step's Action alone.
+		return s.Consequence.Summary, s.Consequence.Summary != ""
+	case s.Document != nil:
+		if !plainName(s.Document.Path) {
+			return Unknown, false
+		}
+		if s.Document.New {
+			return "Make the document " + quote(s.Document.Path), true
+		}
+		return "Change the document " + quote(s.Document.Path), true
+	case r.ReasonCode == event.ReasonSchedule:
+		return "Set up a task that runs on its own later", true
+	case onlyHosts(s):
+		sites, ok := siteNames(s.Hosts)
+		if !ok {
+			return Unknown, false
+		}
+		return "Let commands reach " + sites + " from now on", true
+	}
+	switch s.Tool {
+	case "bash":
+		line, ok := bash(s.Command)
+		if !ok {
+			return Unknown, false
+		}
+		return line + reach(s), true
+	case "edit":
+		if line, ok := edit(s.Command); ok {
+			return line, true
+		}
+		return "omni can't say in plain words what this change does. The exact change is below.", false
+	}
+	if server, ok := strings.CutPrefix(s.Source, "mcp:"); ok && plainName(server) {
+		return "Use the connected app " + quote(server), true
+	}
+	if s.Tool == "mcp" || s.Tool == "mcp_script" {
+		if args, ok := object(s.Command); ok {
+			if server, ok := text(args, "server"); ok && plainName(server) {
+				return "Use the connected app " + quote(server), true
+			}
+		}
+	}
+	return Unknown, false
+}
+
+// Fill puts omni's question and line on r, over anything a caller put there.
+func Fill(r *event.ApprovalRequest) {
+	r.Question = Question(*r)
+	r.Summary, r.Described = Step(*r)
+}
+
+// reach is what a yes opens besides the command, for a command that names hosts.
+func reach(s event.Subject) string {
+	if len(s.Hosts) == 0 {
+		return ""
+	}
+	sites, ok := siteNames(s.Hosts)
+	if !ok {
+		sites = "the sites named below"
+	}
+	return ", and let commands reach " + sites + " from now on"
+}
+
+// onlyHosts says a request's yes would let commands reach its hosts and do nothing
+// else: the question omni asks after a command found a site shut, which names the
+// command only as what found it. A call asking to leave the sandbox, which names its
+// own escalation, runs the command as well.
+func onlyHosts(s event.Subject) bool {
+	if len(s.Hosts) == 0 {
+		return false
+	}
+	if s.Escalation == "" {
+		return true
+	}
+	args, ok := object(s.Command)
+	if !ok {
+		return true
+	}
+	asked, ok := text(args, "escalate")
+	return !ok || asked != string(s.Escalation)
+}
+
+// siteNames are hosts as a person reads them: the site, with its port only when it
+// isn't the web's own. Each must be a host:port as omni's egress proxy names one, or
+// none is said.
+func siteNames(hosts []string) (string, bool) {
+	var said []string
+	for _, h := range hosts {
+		host, port, err := net.SplitHostPort(h)
+		if err != nil {
+			return "", false
+		}
+		if got, ok := HostPort("https://" + h); !ok || got != h {
+			return "", false
+		}
+		if port == "443" || port == "80" {
+			said = append(said, host)
+		} else {
+			said = append(said, h)
+		}
+	}
+	return joinAnd(said), len(said) > 0
+}
+
+// plainTool is a tool's name a question can say as it is.
+func plainTool(tool string) bool {
+	for _, c := range tool {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.') {
+			return false
+		}
+	}
+	return tool != "" && len(tool) <= 40
+}
+
+// Question is what a person is asked: a question, worded by kind.
+func Question(r event.ApprovalRequest) string {
+	s := r.Subject
+	switch {
+	case s.Type == "ask":
+		return "Answer omni's question?"
+	case s.Consequence != nil:
+		return "Allow omni to do this?"
+	case s.Document != nil:
+		return "Allow omni to change this document?"
+	case r.ReasonCode == event.ReasonSchedule:
+		return "Allow omni to set up this task?"
+	case onlyHosts(s):
+		if sites, ok := siteNames(s.Hosts); ok {
+			return "Allow omni's commands to reach " + sites + "?"
+		}
+		return "Allow omni's commands to reach these sites?"
+	case s.Escalation == "network":
+		return "Allow omni to run this command with internet access?"
+	case s.Escalation == "full":
+		return "Allow omni to run this command with full access to your Mac?"
+	case strings.HasPrefix(s.Source, "mcp:"):
+		return policy.TaintGateTitle("mcp")
+	case plainTool(s.Tool):
+		return policy.TaintGateTitle(s.Tool)
+	case s.Tool != "":
+		return "Allow omni to use this tool?"
+	}
+	return "Allow omni to do this?"
+}
+
+// bash is a bash call's command in plain words. The command is the call's arguments as
+// the session has them, a JSON object, or the command itself.
+func bash(command string) (string, bool) {
+	args, ok := object(command)
+	if !ok {
+		return shellCommand(command)
+	}
+	cmd, ok := text(args, "command")
+	if !ok {
+		return "", false
+	}
+	background := false
+	for k, v := range args {
+		switch k {
+		case "command", "timeout_ms", "escalate", "justification", "tty", "description":
+		case "background":
+			background = string(v) == "true"
+		default:
+			// stdin to a task, a signal, a watch: not what this reads.
+			return "", false
+		}
+	}
+	line, ok := shellCommand(cmd)
+	if ok && background {
+		line += ", in the background"
+	}
+	return line, ok
+}
+
+// edit is an edit call in plain words: one file, changed or made.
+func edit(command string) (string, bool) {
+	args, ok := object(command)
+	if !ok {
+		return "", false
+	}
+	p, ok := text(args, "path")
+	if !ok || !plainName(p) {
+		return "", false
+	}
+	for k := range args {
+		switch k {
+		case "path", "old_str", "new_str", "replace_all", "edits", "create", "workdir":
+		default:
+			return "", false
+		}
+	}
+	if _, made := args["create"]; made {
+		return "Make the file " + quote(p), true
+	}
+	return "Change the file " + quote(p), true
+}
+
+// object reads command as one JSON object, refusing a key given twice or two that
+// differ only in case, of which a tool may take either.
+func object(command string) (map[string]json.RawMessage, bool) {
+	if !strings.HasPrefix(strings.TrimSpace(command), "{") {
+		return nil, false
+	}
+	dec := json.NewDecoder(bytes.NewReader([]byte(command)))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil, false
+	}
+	out := map[string]json.RawMessage{}
+	seen := map[string]bool{}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return nil, false
+		}
+		k, _ := t.(string)
+		var v json.RawMessage
+		if dec.Decode(&v) != nil || seen[strings.ToLower(k)] {
+			return nil, false
+		}
+		seen[strings.ToLower(k)] = true
+		out[k] = v
+	}
+	if _, err := dec.Token(); err != nil || dec.More() {
+		return nil, false
+	}
+	return out, true
+}
+
+func text(args map[string]json.RawMessage, key string) (string, bool) {
+	var s string
+	raw, ok := args[key]
+	if !ok || json.Unmarshal(raw, &s) != nil {
+		return "", false
+	}
+	return s, true
+}
+
+// plainName says whether s reads as a name and nothing else: letters and digits of any
+// script, spaces, and the few signs names have. Quotes of any kind, brackets, signs a
+// shell reads, controls and anything that draws as nothing make it not one, as does a
+// name too long to read at a glance.
+func plainName(s string) bool {
+	if s == "" || len([]rune(s)) > maxName || strings.HasPrefix(s, " ") || strings.HasSuffix(s, " ") || strings.Contains(s, "  ") {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r < 0x7f && (r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'):
+		case strings.ContainsRune("._-/ ,+@%:=", r):
+		case r >= 0x7f && (unicode.IsLetter(r) || unicode.IsDigit(r)) && !unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// quote is a name as a line shows it.
+func quote(s string) string { return "“" + s + "”" }

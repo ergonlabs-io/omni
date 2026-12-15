@@ -21,7 +21,8 @@ import { OmniClient, RpcError, type Transport } from '@ergonlabs/omni-client'
 // A yes in a clean session is still one click, and a no never asks.
 
 // ApproveInput is what the window may send.
-export type ApproveInput = { sessionId: string; approvalId: string; decision: string; clientMsgId: string; response?: unknown }
+// message rides only with a no, which never comes this way: checked drops it.
+export type ApproveInput = { sessionId: string; approvalId: string; decision: string; clientMsgId: string; response?: unknown; message?: string }
 
 // ApproveAnswer is never an exception: Electron prints a handler's error to stderr.
 export type ApproveAnswer = { ok: true } | { ok: false; problem: string; cancelled?: boolean; code?: string }

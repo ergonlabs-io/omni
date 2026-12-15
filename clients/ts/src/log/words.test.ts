@@ -6,6 +6,7 @@ describe('words', () => {
     expect(deciderName('5:phone:9f2')).toBe('phone')
     expect(deciderName('12:omni-desktop:abc')).toBe('you')
     expect(deciderName('omni-desktop')).toBe('you')
+    expect(deciderName('20:omni-desktop-approve:abc')).toBe('you')
     expect(deciderName('tool')).toBe('tool')
     expect(deciderName('9:phone:x')).toBe('9:phone:x') // not the format after all
   })

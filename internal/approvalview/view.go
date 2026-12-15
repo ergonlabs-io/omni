@@ -334,3 +334,76 @@ func AgentWords(w io.Writer, indent string, r event.ApprovalRequest, most int) {
 		fmt.Fprintf(w, "%sthe agent says: %s\n", indent, said)
 	}
 }
+
+// Mark is a value of the model's or a page's as the dialog shows it: between « and »,
+// with every character that isn't printable ASCII escaped as Quote escapes it, and a
+// run of spaces shown by its length. Only a plain " is left as it is, so a command
+// reads as itself and not as a mass of \". « and » are past ASCII, so a value can't
+// close its own quote, and a backslash is shown doubled, so nothing reads as an escape.
+func Mark(s string) string {
+	var b strings.Builder
+	b.WriteString("«")
+	for len(s) > 0 {
+		r, n := utf8.DecodeRuneInString(s)
+		switch {
+		case r == utf8.RuneError && n == 1:
+			fmt.Fprintf(&b, `\x%02x`, s[0])
+		case r == '"':
+			b.WriteByte('"')
+		default:
+			q := strconv.QuoteToASCII(s[:n])
+			b.WriteString(q[1 : len(q)-1])
+		}
+		s = s[n:]
+	}
+	b.WriteString("»")
+	return markSpaces(b.String())
+}
+
+// argWords are omni's labels for the arguments of a native call that aren't its
+// command. Any other is shown by its own name, quoted.
+var argWords = map[string]string{
+	"background":    "runs in the background",
+	"escalate":      "access it asks for",
+	"justification": "the agent says",
+	"timeout_ms":    "time limit in milliseconds",
+	"tty":           "in a terminal",
+	"description":   "the agent's note",
+}
+
+// Command shows what a call would run, all of it: a command a line at a time, each
+// line marked (Mark) behind omni's "| ", where no line of it can pass for omni's, and
+// each other argument of a call on a line of its own under omni's label for it. A call
+// that names an argument twice is refused (ErrUnclearCall), as Call refuses it.
+func Command(w io.Writer, indent, command string) error {
+	args, err := callArgs(command)
+	if err != nil {
+		return err
+	}
+	lines := func(s string) {
+		for _, line := range strings.Split(s, "\n") {
+			fmt.Fprintf(w, "%s| %s\n", indent, Mark(line))
+		}
+	}
+	if args == nil {
+		lines(command)
+		return nil
+	}
+	for _, a := range args {
+		s, isText := a.str()
+		if a.key == "command" && isText {
+			lines(s)
+			continue
+		}
+		label, ok := argWords[a.key]
+		if !ok {
+			label = Mark(a.key)
+		}
+		v := a.raw
+		if isText {
+			v = Mark(s)
+		}
+		fmt.Fprintf(w, "%s%s: %s\n", indent, label, v)
+	}
+	return nil
+}

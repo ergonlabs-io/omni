@@ -1222,3 +1222,17 @@ mark.word-del { background: rgba(248, 113, 113, .32); text-decoration: line-thro
 .sched-log ol { margin: 0; padding-left: var(--s5); }
 .sched-log h4 { margin: var(--s2) 0 var(--s1); color: var(--text-3); font: var(--type-sm); }
 .sched-log p { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* approval: omni's question and line first */
+.asks { display: grid; gap: var(--s1); }
+.ask-q { color: var(--text); font: var(--type-lead); font-weight: 600; }
+.ask-line { color: var(--text); font: var(--type-ui); overflow-wrap: anywhere; }
+.ask-line.unknown { color: var(--text-2); }
+.why-asked { color: var(--text-2); font: var(--type-sm); }
+.why-asked-q { color: var(--text); font-weight: 500; }
+.arg { font: var(--type-sm); color: var(--text-2); margin-top: var(--s1); overflow-wrap: anywhere; }
+.cmd-fold summary { cursor: pointer; font: var(--type-xs); color: var(--text-2); margin-bottom: var(--s1); }
+.tell-why { display: grid; gap: var(--s2); }
+.tell-why label { display: grid; gap: var(--s1); }
+.tell-why textarea { width: 100%; resize: vertical; background: var(--inset); border: 0; border-radius: var(--r-md); box-shadow: inset 0 0 0 1px var(--line-strong); padding: var(--s2) var(--s3); color: var(--text); font: var(--type-ui); outline: none; user-select: text; }
+.tell-why textarea:focus { box-shadow: inset 0 0 0 2px var(--focus); }

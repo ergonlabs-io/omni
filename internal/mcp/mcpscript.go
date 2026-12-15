@@ -769,7 +769,7 @@ func (m *Servers) authorizeDoc(ctx context.Context, sub tools.Call, verb, line s
 		return err
 	}
 	if decision.Decision != event.AllowOnce {
-		return fmt.Errorf("omni doc %s was not approved, so it did not happen", verb)
+		return fmt.Errorf("omni doc %s was not approved, so it did not happen.%s", verb, decision.Said())
 	}
 	return nil
 }
@@ -814,7 +814,7 @@ func authorizeCall(ctx context.Context, call tools.Call, env tools.Env) error {
 		return err
 	}
 	if decision.Decision != event.AllowOnce {
-		return fmt.Errorf("%s was not approved, so it did not happen", what)
+		return fmt.Errorf("%s was not approved, so it did not happen.%s", what, decision.Said())
 	}
 	return nil
 }

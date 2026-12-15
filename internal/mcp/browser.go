@@ -176,7 +176,7 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 		if decision.Decision != event.AllowOnce {
 			report(firstparty.StepFailed)
 			logged(event.StepRejected)
-			return tools.Result{}, refused("%s was not approved, so it did not happen", def.Name)
+			return tools.Result{}, refused("%s was not approved, so it did not happen.%s", def.Name, decision.Said())
 		}
 	}
 

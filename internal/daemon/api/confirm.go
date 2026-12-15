@@ -105,27 +105,81 @@ type refusals struct {
 	until time.Time
 }
 
+// dialogEnd is how a dialog ended.
+type dialogEnd int
+
+const (
+	saidNo dialogEnd = iota
+	saidYes
+	// answeredElsewhere is a dialog taken down because its request was answered
+	// or ended while it was up, such as by Reject in the app.
+	answeredElsewhere
+)
+
+// confirmWatch is how often a dialog's request is looked at while the dialog is up.
+const confirmWatch = 250 * time.Millisecond
+
+// takeDownWhenAnswered cancels a dialog once its request is no longer the one waiting,
+// answered or ended elsewhere. Anything it can't read takes the dialog down too: that
+// only ever loses a yes.
+func (c *call) takeDownWhenAnswered(ctx context.Context, cancel context.CancelFunc, w waitingRequest) {
+	hash := requestHash(w.req)
+	tick := time.NewTicker(confirmWatch)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		now, err := c.waitingRequest(w.meta.ID, w.req.ApprovalID)
+		if err != nil || requestHash(now.req) != hash {
+			cancel()
+			return
+		}
+	}
+}
+
+// waitWords is how long a person waits, in words, never said as less than it is.
+func waitWords(d time.Duration) string {
+	switch {
+	case d <= time.Second:
+		return "a second"
+	case d < time.Minute:
+		return fmt.Sprintf("%d seconds", int((d+time.Second-1)/time.Second))
+	case d <= time.Minute:
+		return "a minute"
+	}
+	return fmt.Sprintf("%d minutes", int((d+time.Minute-1)/time.Minute))
+}
+
 // begin takes the one prompt there is, for a request of session's. end says how it
 // went, and when.
-func (q *confirms) begin(session event.SessionID, now time.Time) (end func(yes bool, at time.Time), err error) {
+func (q *confirms) begin(session event.SessionID, now time.Time) (end func(said dialogEnd, at time.Time), err error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	switch r := q.sessions[session]; {
 	case q.asking:
 		return nil, fail(rpcServerError, CodeSessionBusy, "omni is already asking you about something: answer that first")
 	case now.Before(q.ended.Add(promptGap)):
-		return nil, fail(rpcServerError, CodeSessionBusy, "omni asked you something a moment ago: ask again in a few seconds")
+		return nil, fail(rpcServerError, CodeSessionBusy, "omni asked you something a moment ago: try again in %s", waitWords(q.ended.Add(promptGap).Sub(now)))
 	case now.Before(q.quiet):
 		// After several nos, from any sessions: new sessions don't get around it.
-		return nil, notConfirmed("you said no to several requests just now, so omni won't ask you anything for a while: answer in a terminal with omni approve")
+		return nil, notConfirmed("you said no to several requests just now, so omni won't ask you to allow anything for %s. You can still reject what you don't want", waitWords(q.quiet.Sub(now)))
 	case r != nil && now.Before(r.until):
-		return nil, notConfirmed("you said no to a request from this session a moment ago, so omni won't ask about its requests just yet")
+		return nil, notConfirmed("you said no to a request from this session a moment ago, so omni won't ask you to allow its requests for %s", waitWords(r.until.Sub(now)))
 	}
 	q.asking = true
-	return func(yes bool, at time.Time) {
+	return func(said dialogEnd, at time.Time) {
 		q.mu.Lock()
 		defer q.mu.Unlock()
 		q.asking, q.ended = false, at
+		if said == answeredElsewhere {
+			// The person, or omni, ended the request while the dialog was up: that is
+			// no no of theirs to count against the session.
+			return
+		}
+		yes := said == saidYes
 		if q.sessions == nil {
 			q.sessions = map[event.SessionID]*refusals{}
 		}
@@ -171,20 +225,29 @@ func (c *call) mayAsk() error {
 	if c.s.askPerson == nil {
 		return notConfirmed("%s", personprompt.ErrUnavailable)
 	}
+	if err := c.outsideSessions(); err != nil {
+		return notConfirmed("%s, so it can't ask omni to ask you", err)
+	}
+	return nil
+}
+
+// outsideSessions says whether this client is a process on this device that no
+// session started: no agent's command, and nothing such a command left behind.
+func (c *call) outsideSessions() error {
 	who := c.c.peer
 	if who.pid <= 0 {
-		return notConfirmed("the daemon can't tell which process this client is")
+		return errors.New("the daemon can't tell which process this client is")
 	}
 	table, err := c.s.procs.Snapshot()
 	if err != nil {
-		return notConfirmed("the daemon can't read the process table: %v", err)
+		return fmt.Errorf("the daemon can't read the process table: %v", err)
 	}
 	me, ok := table[who.pid]
 	if !ok || me.Start != who.start {
-		return notConfirmed("the process that opened this connection has gone")
+		return errors.New("the process that opened this connection has gone")
 	}
 	if why := c.s.sessionsReach(c.ctx, table, me); why != "" {
-		return notConfirmed("%s, so it can't ask omni to ask you", why)
+		return errors.New(why)
 	}
 	return nil
 }
@@ -277,7 +340,7 @@ func (c *call) approvalConfirm(p ConfirmParams) (SeqResult, error) {
 	case !w.tainted && w.req.ReasonCode != event.ReasonPersonOnly:
 		return SeqResult{}, invalidParams("this doesn't need a person to confirm it: approval.decide answers it")
 	case !showable(w.req):
-		return SeqResult{}, notConfirmed("this request doesn't say enough for omni to show you what it would do in a dialog: answer it with omni approve in a terminal of your own, outside any session")
+		return SeqResult{}, notConfirmed("this request doesn't say enough for omni to show you what it would do, so it can't be allowed here")
 	}
 	text, err := c.consent(w, p)
 	if err == nil {
@@ -290,8 +353,20 @@ func (c *call) approvalConfirm(p ConfirmParams) (SeqResult, error) {
 	if err != nil {
 		return SeqResult{}, err
 	}
-	yes, err := c.s.askPerson(c.ctx, text)
-	end(err == nil && yes, c.s.now())
+	asking, takeDown := context.WithCancel(c.ctx)
+	defer takeDown()
+	go c.takeDownWhenAnswered(asking, takeDown, w)
+	yes, err := c.s.askPerson(asking, text)
+	gone := asking.Err() != nil && c.ctx.Err() == nil
+	switch {
+	case gone:
+		end(answeredElsewhere, c.s.now())
+		return SeqResult{}, notConfirmed("this request was answered or ended while omni was asking you, so nothing was allowed")
+	case err == nil && yes:
+		end(saidYes, c.s.now())
+	default:
+		end(saidNo, c.s.now())
+	}
 	if errors.Is(err, personprompt.ErrTooFast) {
 		return SeqResult{}, notConfirmed("%s", err)
 	}
@@ -311,6 +386,7 @@ func (c *call) approvalConfirm(p ConfirmParams) (SeqResult, error) {
 		Decision:   p.Decision,
 		By:         c.c.identity,
 		Response:   p.Response,
+		Confirmed:  true,
 	}}
 	seq, err := c.s.writeWakeDecision(c.ctx, l, item, decisionGuard(true, requestHash(w.req)))
 	if err != nil {
@@ -320,7 +396,7 @@ func (c *call) approvalConfirm(p ConfirmParams) (SeqResult, error) {
 }
 
 // errNotWhole is a request part of which a dialog couldn't show.
-var errNotWhole = errors.New("omni can't show you all of this request in a dialog: answer it with omni approve in a terminal of your own, outside any session")
+var errNotWhole = errors.New("omni can't show you all of this request in its dialog, so it can't be allowed")
 
 // showable says whether a request says enough for a dialog to show what it would do:
 // a command, a step's consequence, a document's change, or a question. A tool's request
@@ -339,57 +415,30 @@ func containsOption(options []event.ApprovalOption, o event.ApprovalOption) bool
 	return false
 }
 
-// decisionWords say what a yes would do, in the person's words.
-var decisionWords = map[event.ApprovalOption]string{
-	event.AllowOnce:    "Allow lets it do this once.",
-	event.AllowAlways:  "Allow lets it do this from now on, without asking.",
-	event.RejectAlways: "Allow refuses this from now on, without asking.",
-}
-
-// maxJustification is how much of the agent's own reason a dialog shows. It is the
-// agent's words about the request, not the request, so the rest can be left out, and
-// the dialog says how much was.
-const maxJustification = 300
-
 // consent is the whole of what the person is asked, all of it the daemon's: nothing a
-// client says is in it. What a yes would do comes first, all of it, as omni approve
-// shows it, with every address whole; then what the agent says about it, quoted under
-// omni's label. Every value of the model's or a page's is quoted to ASCII, and the rest
-// shows any character that wouldn't draw (approvalview.Visible), so the person sees
-// all of what is there. A request part of which can't be shown isn't asked about.
+// client says is in it. It asks first, in omni's words: the question, then one plain
+// line of what a yes does (describe.Step), worked out here again from the request
+// rather than taken from the log, and the session by its name. Then all of what a yes
+// would allow, as omni approve shows it, with every address whole, each value of the
+// model's or a page's marked as a value (approvalview.Mark, Quote), and the rest shown
+// with any character that wouldn't draw (approvalview.Visible), so the person sees all
+// of what is there. A request part of which can't be shown isn't asked about.
+//
+// Any program running as the person can have omni ask, so the last line says to allow
+// only what they just asked for themselves.
 func (c *call) consent(w waitingRequest, p ConfirmParams) (string, error) {
 	var b strings.Builder
-	b.WriteString("A session is waiting for your yes.\n")
 	name, addr := w.meta.Name, ""
 	if c.s.cfg.Names != nil {
 		if n, a := c.s.cfg.Names.Of(w.meta.ID, w.meta.ProjectID); n != "" {
 			name, addr = n, a
 		}
 	}
-	if name == "" {
-		name = string(w.meta.ID)
+	approvalview.Head(&b, w.req, name, addr, w.tainted)
+	if err := approvalview.Body(&b, w.req); err != nil {
+		return "", fmt.Errorf("%w: omni can't show you all of this request, so it can't be allowed", err)
 	}
-	fmt.Fprintf(&b, "Session: %s", approvalview.Quote(name))
-	if addr != "" {
-		fmt.Fprintf(&b, " at %s", approvalview.Quote(addr))
-	}
-	b.WriteString("\n")
-	if w.tainted {
-		b.WriteString("It read something from outside, such as an email or a web page, so only you can say yes.\n")
-	}
-	b.WriteString("omni can't tell which program asked for this dialog. Say yes only if you just chose Allow yourself.\n\n")
-
 	s := w.req.Subject
-	b.WriteString("What a yes allows:\n")
-	if s.Command != "" && s.Consequence == nil {
-		tool := s.Tool
-		if tool == "" {
-			tool = "runs"
-		}
-		if err := approvalview.Call(&b, "", tool, s.Command); err != nil {
-			return "", fmt.Errorf("%w: answer it with omni approve in a terminal of your own, outside any session", err)
-		}
-	}
 	if con := s.Consequence; con != nil {
 		if slices.ContainsFunc(con.Values, func(v event.ConsequenceValue) bool { return v.Cut > 0 }) {
 			return "", errNotWhole
@@ -416,19 +465,7 @@ func (c *call) consent(w waitingRequest, p ConfirmParams) (string, error) {
 	if len(p.Response) > 0 {
 		fmt.Fprintf(&b, "your answer, which goes with the yes: %s\n", approvalview.Quote(string(p.Response)))
 	}
-
-	if s.Consequence == nil {
-		b.WriteString("\n")
-		approvalview.AgentWords(&b, "", w.req, maxJustification)
-	}
-	if s.Source != "" {
-		fmt.Fprintf(&b, "asked for by: %s\n", approvalview.Quote(s.Source))
-	}
-	words := decisionWords[p.Decision]
-	if words == "" {
-		words = "Allow answers " + string(p.Decision) + "."
-	}
-	b.WriteString("\n" + words + " Choose Allow only if you meant to.")
+	approvalview.Tail(&b, w.req, p.Decision)
 	return approvalview.Visible(b.String()), nil
 }
 

@@ -43,6 +43,7 @@ func askEgress(ctx context.Context, call Call, command string, env Env) (string,
 		return fmt.Sprintf("omni's egress proxy refused %s, and this session has nobody to ask", strings.Join(hosts, ", ")), nil
 	}
 	var opened, shut, unasked []string
+	said := ""
 	for i, host := range hosts {
 		if i >= maxEgressAsks {
 			unasked = append(unasked, host)
@@ -52,7 +53,8 @@ func askEgress(ctx context.Context, call Call, command string, env Env) (string,
 			ApprovalID: event.ApprovalID(fmt.Sprintf("apr-%s-egress-%d", call.ID, i)),
 			ToolCallID: call.ID,
 			// The host is a daemon fact: the proxy checked it is spelled as a host.
-			Subject: event.Subject{Type: policy.SubjectTool, Tool: "bash", Command: command, Escalation: EscalateNetwork},
+			// Hosts names it as what a yes opens, so the person reads it first.
+			Subject: event.Subject{Type: policy.SubjectTool, Tool: "bash", Command: command, Escalation: EscalateNetwork, Hosts: []string{host}},
 			Title: fmt.Sprintf("Let this session's commands connect to %s from now on. "+
 				"What comes back is outside content, so the session will be marked as tainted", host),
 			ReasonCode: event.ReasonSandboxEscalation,
@@ -65,6 +67,7 @@ func askEgress(ctx context.Context, call Call, command string, env Env) (string,
 		if decision.Decision != event.AllowOnce {
 			e.Answer(host, false)
 			shut = append(shut, host)
+			said += decision.Said()
 			continue
 		}
 		if err := MarkTaint(env, TaintEgress); err != nil {
@@ -79,7 +82,7 @@ func askEgress(ctx context.Context, call Call, command string, env Env) (string,
 		notes = append(notes, fmt.Sprintf("a person let this session's commands reach %s, so running the command again will get through", strings.Join(opened, ", ")))
 	}
 	if len(shut) > 0 {
-		notes = append(notes, fmt.Sprintf("a person said no to %s for this session", strings.Join(shut, ", ")))
+		notes = append(notes, fmt.Sprintf("a person said no to %s for this session.%s", strings.Join(shut, ", "), said))
 	}
 	if len(unasked) > 0 {
 		notes = append(notes, fmt.Sprintf("omni's egress proxy refused %s, and nobody was asked yet: a command that tries again will be asked about", strings.Join(unasked, ", ")))

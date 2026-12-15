@@ -95,6 +95,7 @@ const (
 
 	NoticeNoCheckpoint = "checkpoint_failed"   // a snapshot didn't happen, so a revert can't go through it
 	NoticeTaintedTasks = "tainted_tasks"       // commands from before the taint are still running
+	NoticeTooLongToAsk = "approval_too_long"   // a step too long for the person's dialog went back to the agent
 	NoticeReverted     = "checkpoint_reverted" // someone took the working tree back
 
 	NoticeNoMCPScript = "mcp_script_unavailable" // native.mcp_script is on, and this run can't have it

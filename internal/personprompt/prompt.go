@@ -24,13 +24,13 @@ var ErrUnavailable = errors.New("omni can't ask you in a prompt of its own on th
 
 // ErrTooLong is a question too long to show whole. Nothing is ever left out of what a
 // person says yes to, so it isn't asked here at all.
-var ErrTooLong = errors.New("this is too long to show whole in a dialog: answer it with omni approve in a terminal of your own, outside any session")
+var ErrTooLong = errors.New("this step is too long for omni to show you whole in its dialog, so it can't be allowed here: reject it and ask the agent to split it into smaller steps")
 
 // ErrHidden is a question with a character in it that draws as nothing, or that
 // changes how what is near it draws. A prompt never drops one, as that would show
 // something other than what is asked; whoever writes the question shows each one
 // visibly (as the daemon does, \u{...}), and one left in isn't asked about.
-var ErrHidden = errors.New("this has a character in it that wouldn't show in a dialog: answer it with omni approve in a terminal of your own, outside any session")
+var ErrHidden = errors.New("this has a character in it that wouldn't show in omni's dialog, so it can't be allowed here: reject it and ask the agent to do it another way")
 
 // ErrTooFast is an Allow chosen within MinRead of omni asking for the dialog. It was most
 // likely a click meant for something else, landing where the dialog came up, so it
