@@ -411,10 +411,17 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	settings := NewSettings(home, readiness)
 	settings.Logf = logger.Printf
 	settings.Projects = projects.projects
-	// The Trash is the person's, in the home the sandbox's floor keeps it out of.
+	// The Trash is the person's, in the home the sandbox's floor keeps it out of. On
+	// macOS a file reaches it through the system, by way of a folder in omni's home,
+	// which no session can see: see internal/trash.
 	var bin *trash.Trash
 	if userHome, err := os.UserHomeDir(); err == nil {
-		bin = trash.ForHome(userHome)
+		bin = trash.System(userHome, filepath.Join(home, "trash-staging"))
+		work.Go(func() {
+			if err := bin.Sweep(); err != nil {
+				logger.Printf("sending files a stopped daemon left on their way to the Trash: %v", err)
+			}
+		})
 	} else {
 		logger.Printf("no home, so deleted files can't go to the Trash: %v", err)
 	}

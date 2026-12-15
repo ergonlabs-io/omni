@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -80,6 +82,10 @@ type Outcome struct {
 	// Trashed is what of Removed went to the person's Trash rather than away: every
 	// file and link, when the store has a Trash. Folders go only once empty.
 	Trashed []string `json:"trashed,omitempty"`
+	// Moved is what went back as a move: a file a turn moved, taken from where the
+	// turn left it back to where it was, which needs no Trash and leaves no second
+	// copy. Both ends are in Restored and Removed too, and neither is in Trashed.
+	Moved []Move `json:"moved,omitempty"`
 	// Later is what of an UndoTurn's paths a later turn changed too: putting them
 	// back undoes that as well.
 	Later []string `json:"later,omitempty"`
@@ -96,6 +102,12 @@ type Outcome struct {
 	Exact bool `json:"exact"`
 	// Repeat says this request was already carried out, and nothing happened now.
 	Repeat bool `json:"repeat,omitempty"`
+}
+
+// Move is a file going back from where a turn moved it to where it was.
+type Move struct {
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 // Errors a revert can give, which a client can act on.
@@ -214,6 +226,13 @@ func (s *Store) Revert(ctx context.Context, o RevertOptions) (Outcome, error) {
 			sel = turned
 		}
 		later = after
+		if len(o.Paths) > 0 {
+			// One end of a move put back alone would leave the file in the Trash, or
+			// twice: the other end comes too, and goes through the same checks.
+			if sel, err = s.withPartners(sel, turned, chain[at].tree, chain[len(chain)-1].tree); err != nil {
+				return Outcome{}, err
+			}
+		}
 	}
 	head, target := chain[len(chain)-1], chain[at]
 	if head.n == target.n {
@@ -242,8 +261,11 @@ func (s *Store) Revert(ctx context.Context, o RevertOptions) (Outcome, error) {
 		} else {
 			out.Removed = append(out.Removed, w.path)
 		}
-		if s.trashes(w) && !w.want.exists() {
+		if s.trashes(w) && !w.want.exists() && !p.sources[w.path] {
 			out.Trashed = append(out.Trashed, w.path)
+		}
+		if from, ok := p.moves[w.path]; ok {
+			out.Moved = append(out.Moved, Move{From: from, To: w.path})
 		}
 	}
 	if o.DryRun {
@@ -466,10 +488,16 @@ type write struct {
 	path string
 	want entry // nothing means remove
 	was  entry // what was there when this was decided
+	left entry // what the session last left there
 }
 
 type revertPlan struct {
-	writes    []write
+	writes []write
+	// moves pairs a write that brings a file back (the key) with one that takes the
+	// same file away from where a turn moved it (the value): see pairMoves. sources
+	// are the values.
+	moves     map[string]string
+	sources   map[string]bool
 	held      []write // already right, as long as a write doesn't take them away
 	kept      []string
 	conflicts []Conflict
@@ -500,6 +528,21 @@ func (s *Store) plan(root *os.Root, chain []Record, at int, o RevertOptions, sel
 	last, err := s.flatten(chain[len(chain)-1].tree)
 	if err != nil {
 		return nil, err
+	}
+	// What the session itself last left, before anything outside it since: a move
+	// is paired by that, so a file put at a moved file's old place since doesn't
+	// hide the move.
+	left := last
+	for i := len(chain) - 1; i > at; i-- {
+		if chain[i].Kind == KindOutside {
+			continue
+		}
+		if i != len(chain)-1 {
+			if left, err = s.flatten(chain[i].tree); err != nil {
+				return nil, err
+			}
+		}
+		break
 	}
 	p := &revertPlan{target: target}
 	for _, rel := range sortedKeys(others) {
@@ -534,10 +577,102 @@ func (s *Store) plan(root *os.Root, chain []Record, at int, o RevertOptions, sel
 				continue
 			}
 		}
-		p.writes = append(p.writes, write{path: rel, want: want, was: cur})
+		p.writes = append(p.writes, write{path: rel, want: want, was: cur, left: left[rel]})
 	}
 	p.checkShape(root)
+	p.moves, p.sources = pairMoves(p.writes), map[string]bool{}
+	for _, from := range p.moves {
+		p.sources[from] = true
+	}
 	return p, nil
+}
+
+// placed is a file at a path, for pairing moves.
+type placed struct {
+	path string
+	e    entry
+}
+
+// pairMoves finds the files a revert would take away from one place, as the session
+// left them, and bring back, the same to the byte and mode, at another: what a turn
+// moved. Each such pair goes back as a move (moveBack). Otherwise the file would go
+// to the Trash and come back from the store, and if the Trash failed it would be
+// there twice. Among identical files a same name pairs first, then the order of the
+// paths. A pair that differs only by case is left alone: on a disk that folds case
+// that is one file, which apply's look at what was held deals with.
+func pairMoves(writes []write) map[string]string {
+	var gone, back []placed
+	for _, w := range writes {
+		switch {
+		case w.left.exists() && !w.left.isDir() && w.was.exists() && !w.was.isDir() && !w.want.exists():
+			gone = append(gone, placed{w.path, w.left})
+		case w.want.exists() && !w.want.isDir() && !w.was.isDir() && !w.left.exists():
+			back = append(back, placed{w.path, w.want})
+		}
+	}
+	return pairPlaced(gone, back)
+}
+
+// pairPlaced pairs files taken away with files brought back, as pairMoves says,
+// keyed by where each comes back.
+func pairPlaced(gone, back []placed) map[string]string {
+	if len(gone) == 0 || len(back) == 0 {
+		return nil
+	}
+	free := map[entry][]string{}
+	for _, g := range gone {
+		free[g.e] = append(free[g.e], g.path)
+	}
+	pairs := map[string]string{}
+	take := func(b placed, ok func(string) bool) {
+		from := free[b.e]
+		for i, f := range from {
+			if ok(f) && !strings.EqualFold(f, b.path) {
+				pairs[b.path] = f
+				free[b.e] = slices.Delete(from, i, i+1)
+				return
+			}
+		}
+	}
+	for _, b := range back {
+		take(b, func(f string) bool { return path.Base(f) == path.Base(b.path) })
+	}
+	for _, b := range back {
+		if _, done := pairs[b.path]; !done {
+			take(b, func(string) bool { return true })
+		}
+	}
+	return pairs
+}
+
+// withPartners adds to sel the other end of every move, of the turn's paths, that
+// has one end in sel. from is the state a revert goes to, and to the latest.
+func (s *Store) withPartners(sel, turned selection, from, to oid) (selection, error) {
+	then, err := s.flatten(from)
+	if err != nil {
+		return nil, err
+	}
+	now, err := s.flatten(to)
+	if err != nil {
+		return nil, err
+	}
+	var gone, back []placed
+	for _, rel := range sortedKeys(turned) {
+		was, is := then[rel], now[rel]
+		switch {
+		case is.exists() && !is.isDir() && !was.exists():
+			gone = append(gone, placed{rel, is})
+		case was.exists() && !was.isDir() && !is.exists():
+			back = append(back, placed{rel, was})
+		}
+	}
+	out := maps.Clone(sel)
+	for b, g := range pairPlaced(gone, back) {
+		if sel.has(b) || sel.has(g) {
+			out[b], out[g] = true, true
+		}
+	}
+	return out, nil
 }
 
 // checkShape finds writes that would have to go through or remove something the
@@ -692,6 +827,7 @@ func (s *Store) apply(root *os.Root, tw *treeWriter, p *revertPlan, force bool, 
 		out.Restored = slices.DeleteFunc(out.Restored, func(r string) bool { return r == w.path })
 		out.Removed = slices.DeleteFunc(out.Removed, func(r string) bool { return r == w.path })
 		out.Trashed = slices.DeleteFunc(out.Trashed, func(r string) bool { return r == w.path })
+		out.Moved = slices.DeleteFunc(out.Moved, func(m Move) bool { return m.From == w.path || m.To == w.path })
 	}
 	// settled says there's nothing to do at a path, or nothing that may be done. An
 	// empty directory can have gone already, with the last thing in it.
@@ -721,6 +857,10 @@ func (s *Store) apply(root *os.Root, tw *treeWriter, p *revertPlan, force bool, 
 	backward := slices.Clone(p.writes)
 	slices.Reverse(backward)
 	for _, w := range backward {
+		// A move's source goes when it moves, below.
+		if p.sources[w.path] {
+			continue
+		}
 		// Whatever comes back as a file or a folder has to find the place empty.
 		if !w.was.exists() || (w.want.exists() && (same(w.was, w.want) || (!w.want.isDir() && !w.was.isDir()))) {
 			continue
@@ -748,8 +888,16 @@ func (s *Store) apply(root *os.Root, tw *treeWriter, p *revertPlan, force bool, 
 			s.tidy(tw, path.Dir(w.path), p.target)
 		}
 	}
+	byPath := map[string]write{}
+	for _, w := range p.writes {
+		byPath[w.path] = w
+	}
 	for _, w := range p.writes {
 		if !w.want.exists() {
+			continue
+		}
+		if from, ok := p.moves[w.path]; ok {
+			s.moveBack(root, tw, p, byPath[from], w, drop, put, out)
 			continue
 		}
 		put(w)
@@ -763,6 +911,97 @@ func (s *Store) apply(root *os.Root, tw *treeWriter, p *revertPlan, force bool, 
 		}
 	}
 	return errors.Join(failed...)
+}
+
+// moveBack carries out one move of a plan: the file the turn moved goes from where
+// it is now (from) back to where it was (to). Nothing is brought back while what
+// would have gone is still there, so a failure leaves the file where the turn left
+// it, once, and both paths are named.
+//
+// A file at from that isn't the one the turn moved any more (edited since, which
+// only a forced revert gets this far with) goes to the Trash, and to comes back from
+// the store, as for any other file. Something at to now (again, only when forced)
+// goes to the Trash first; the store has it, for Undo.
+func (s *Store) moveBack(root *os.Root, tw *treeWriter, p *revertPlan, from, to write, drop func(write, string), put func(write), out *Outcome) {
+	failed := func(why string) {
+		drop(from, why)
+		drop(to, why)
+	}
+	cur, err := s.current(root, from.path)
+	if err != nil {
+		failed(err.Error())
+		return
+	}
+	if !cur.exists() || cur.isDir() {
+		failed("it changed while the revert ran")
+		return
+	}
+	if cur != to.want {
+		if err := s.take(tw, write{path: from.path, was: cur}); err != nil {
+			failed(err.Error())
+			return
+		}
+		out.Moved = slices.DeleteFunc(out.Moved, func(m Move) bool { return m.To == to.path })
+		if s.trashes(from) {
+			out.Trashed = append(out.Trashed, from.path)
+		}
+		s.tidy(tw, path.Dir(from.path), p.target)
+		put(to)
+		return
+	}
+	there, err := s.current(root, to.path)
+	if err != nil {
+		failed(err.Error())
+		return
+	}
+	if there.exists() {
+		if there.isDir() || there != to.was {
+			failed("it changed while the revert ran")
+			return
+		}
+		if err := s.take(tw, write{path: to.path, was: there}); err != nil {
+			failed(err.Error())
+			return
+		}
+	}
+	if err := s.rename(tw, from.path, to.path); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			failed("something is at " + to.path + " now")
+			return
+		}
+		failed("it couldn't be moved back: " + err.Error())
+		return
+	}
+	s.tidy(tw, path.Dir(from.path), p.target)
+}
+
+// rename moves what is at from to to, through folders held one name at a time and
+// the check asked of both, and never over something at to: that is os.ErrExist. A
+// disk that can't promise that gets no move.
+func (s *Store) rename(tw *treeWriter, from, to string) error {
+	src, sname, err := tw.parent(from, false)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	if err := src.allowed(tw, sname); err != nil {
+		return fmt.Errorf("%s %w: %w", from, errRefused, err)
+	}
+	dst, dname, err := tw.parent(to, true)
+	if err != nil {
+		return err
+	}
+	defer dst.Close()
+	if err := dst.allowed(tw, dname); err != nil {
+		return fmt.Errorf("%s %w: %w", to, errRefused, err)
+	}
+	if err := renameNoReplace(src.fd, sname, dst.fd, dname); err != nil {
+		if errors.Is(err, unix.EEXIST) {
+			return os.ErrExist
+		}
+		return &fs.PathError{Op: "rename", Path: from, Err: err}
+	}
+	return nil
 }
 
 // errRefused is a change the check said no to when it came to be made.

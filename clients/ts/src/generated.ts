@@ -200,6 +200,7 @@ ModelRefreshParams?: ModelRefreshParams
 ModelStatus?: ModelStatus
 ModelSwitch?: ModelSwitch
 ModelUsage?: ModelUsage
+Move?: Move
 NetworkGrant?: NetworkGrant
 Note?: Note
 Notice?: Notice
@@ -1887,6 +1888,10 @@ reasoningTokens?: (number | null)
 serviceTier?: (string | null)
 speed?: (string | null)
 }
+export interface Move {
+from: string
+to: string
+}
 export interface NetworkGrant {
 allow: boolean
 }
@@ -1918,6 +1923,7 @@ conflicts?: (Conflict[] | null)
 exact: boolean
 kept?: (string[] | null)
 later?: (string[] | null)
+moved?: (Move[] | null)
 notKept?: (string[] | null)
 removed?: (string[] | null)
 repeat?: (boolean | null)

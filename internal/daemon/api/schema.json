@@ -7985,6 +7985,21 @@
       ],
       "type": "object"
     },
+    "Move": {
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
     "NetworkGrant": {
       "properties": {
         "allow": {
@@ -8130,6 +8145,19 @@
             {
               "items": {
                 "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "moved": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Move"
               },
               "type": "array"
             },

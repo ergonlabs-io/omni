@@ -1,8 +1,10 @@
 // Package trash moves a file omni would otherwise delete into the person's Trash,
 // where they can find it and take it back.
 //
-// On macOS that is ~/.Trash, as Finder keeps it: a name already there gets a number,
-// as Finder does ("notes 2.txt"). Finder's own Put Back can't send such a file home,
+// On macOS the system puts it there (see system.go), which works without Full Disk
+// Access. Without the system's program, on a macOS older than 15, it is ~/.Trash
+// opened as a folder, which needs Full Disk Access: a name already there gets a
+// number, as Finder does ("notes 2.txt"). Finder's own Put Back can't send such a file home,
 // since only Finder records where its files came from; the file is in the Trash all
 // the same. On Linux it is the freedesktop.org Trash, $XDG_DATA_HOME/Trash or
 // ~/.local/share/Trash: the file goes in files/ and a .trashinfo in info/ says where
@@ -40,6 +42,7 @@ type Trash struct {
 	dir         string
 	freedesktop bool
 	now         func() time.Time
+	sys         *system // the system's own Trash call, when there is one
 }
 
 // Dir says where the Trash is for a home on this platform. On Linux, XDG_DATA_HOME
@@ -74,6 +77,11 @@ type Item struct {
 	Path string
 	name string
 	info string // its .trashinfo, on Linux
+	// system says the system put it there. Path is then what the system said, and
+	// empty if that couldn't be confirmed; dev and ino are the file's, so that what
+	// is taken out again is the same file.
+	system   bool
+	dev, ino uint64
 }
 
 // ErrNotAFile is a Move of something that isn't a file or a link.
@@ -92,6 +100,9 @@ func (t *Trash) Move(dir *os.File, name, original string) (Item, error) {
 	}
 	if kind := st.Mode & unix.S_IFMT; kind != unix.S_IFREG && kind != unix.S_IFLNK {
 		return Item{}, fmt.Errorf("trash: %s: %w", name, ErrNotAFile)
+	}
+	if t.sys != nil {
+		return t.moveSystem(dir, name)
 	}
 	files, info, err := t.open()
 	if err != nil {
@@ -132,6 +143,9 @@ const maxTries = 10000
 
 // Restore moves an item back to name in dir, as long as nothing is there now.
 func (t *Trash) Restore(it Item, dir *os.File, name string) error {
+	if it.system {
+		return t.restoreSystem(it, dir, name)
+	}
 	files, info, err := t.open()
 	if err != nil {
 		return err

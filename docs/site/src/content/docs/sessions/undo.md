@@ -26,6 +26,7 @@ In the desktop app, each turn that changed files ends with a list of them.
 Before anything changes, the app shows what will happen:
 
 - the files that go back to how they were before the turn
+- the files the turn moved, which move back to where they were
 - the files the turn made, which go to your Trash
 - the files a later turn changed too, whose later changes go as well
 - the files that stay as they are, and why
@@ -67,7 +68,9 @@ session is deleted, or for 30 days after the session last changed anything
 When omni's own file tool deletes a file, omni moves it to your Trash. A file a put back
 takes away goes there too. If omni can't move a file to the Trash, it doesn't delete it.
 
-- **macOS:** the file is in the Trash in the Dock. Finder's **Put Back** doesn't know
+- **macOS:** the file is in the Trash in the Dock. omni asks macOS to move it there, so
+  this works without giving omni Full Disk Access (macOS 15 and later; on an older macOS
+  omni needs Full Disk Access to reach the Trash). Finder's **Put Back** doesn't know
   where it came from, because only Finder records that. Drag the file out, or put back the
   turn in omni.
 - **Linux:** the file is in the desktop's Trash (`~/.local/share/Trash`, or under
@@ -76,6 +79,10 @@ takes away goes there too. If omni can't move a file to the Trash, it doesn't de
 If the file is on another disk than your Trash, omni copies it into the Trash first, then
 removes it. A file already in the Trash with the same name keeps its name, and the new one
 gets a number, such as `notes 2.txt`.
+
+A file the turn moved, say into a new folder while tidying up, doesn't go to the Trash when
+you put the turn back: omni moves it back to where it was. If it can't, the file stays
+where the turn put it, and the app says so. A put back never leaves two copies of a file.
 
 ### Commands that delete files
 

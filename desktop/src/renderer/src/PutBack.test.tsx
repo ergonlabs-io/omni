@@ -147,6 +147,18 @@ describe('the words and the calls', () => {
     expect(planParts(plan).map((p) => p.text)).toEqual(['Go back to how it was before this turn', 'Made by this turn, so it goes to the Trash'])
     expect(resultLine({ reverted: false, exact: false, to: 'x', conflicts: [{ path: 'a', why: 'b' }] })).toContain('Nothing was changed')
     expect(resultLine({ ...done, repeat: true })).toBe('That was already put back.')
+    // A turn's moves go back as moves, not as files made and files to the Trash.
+    const moves: Outcome = { reverted: false, exact: false, to: 'cp1', restored: ['a.pdf', 'b.txt'], removed: ['Sorted/a.pdf', 'made.txt'], trashed: ['made.txt'], moved: [{ from: 'Sorted/a.pdf', to: 'a.pdf' }] }
+    expect(planParts(moves).map((p) => [p.text, p.paths.map((x) => x.path)])).toEqual([
+      ['Moved back to where it was before this turn', ['a.pdf']],
+      ['Go back to how it was before this turn', ['b.txt']],
+      ['Made by this turn, so it goes to the Trash', ['made.txt']],
+    ])
+    expect(resultLine({ ...moves, reverted: true })).toBe('Moved 1 file back to where it was, and put back 1 file, and moved 1 file this turn made to the Trash.')
+    // Nothing done because everything failed isn't "nothing needed".
+    const failed: Outcome = { reverted: true, exact: false, to: 'cp1', conflicts: [{ path: 'made.txt', why: "couldn't move made.txt to the Trash" }] }
+    expect(resultLine(failed)).toBe('Nothing was put back.')
+    expect(resultLine({ reverted: true, exact: true, to: 'cp1' })).toContain('Nothing needed putting back')
     expect(whyWords({ path: 'a', why: "it isn't what this session last left there" })).toBe('it was changed since omni last touched it')
     expect(failWords(new Error('invalid params: this session hasn\'t changed anything to revert: turn t changed no files'))).toContain('didn’t change any files')
   })

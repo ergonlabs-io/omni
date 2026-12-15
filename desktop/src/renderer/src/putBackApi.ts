@@ -1,7 +1,8 @@
 import { type Conflict, type OmniClient, type Outcome, RpcError } from '@ergonlabs/omni-client'
 
 // Putting back what a turn did, over the daemon's revert (session.revert). A turn's
-// files go back to how they were before it; a file the turn made goes to the Trash.
+// files go back to how they were before it; a file the turn moved goes back where it
+// was; a file the turn made goes to the Trash.
 // The daemon decides everything: what changed since and so stays, what would be
 // overwritten and so stops it, and what no checkpoint holds. This only asks and says.
 
@@ -57,10 +58,14 @@ const files = (n: number) => (n === 1 ? '1 file' : `${n} files`)
 export function planParts(o: Outcome): Part[] {
   const parts: Part[] = []
   const trashed = new Set(list(o.trashed))
-  const restored = list(o.restored)
-  const removed = list(o.removed)
+  const moves = list(o.moved)
+  const movedTo = new Set(moves.map((m) => m.to))
+  const movedFrom = new Set(moves.map((m) => m.from))
+  const restored = list(o.restored).filter((p) => !movedTo.has(p))
+  const removed = list(o.removed).filter((p) => !movedFrom.has(p))
   const toTrash = removed.filter((p) => trashed.has(p))
   const away = removed.filter((p) => !trashed.has(p))
+  if (moves.length) parts.push({ tone: 'ok', text: `Moved back to where ${moves.length === 1 ? 'it was' : 'they were'} before this turn`, paths: moves.map((m) => ({ path: m.to, why: `from ${m.from}` })) })
   if (restored.length) parts.push({ tone: 'ok', text: `Go back to how ${restored.length === 1 ? 'it was' : 'they were'} before this turn`, paths: restored.map((path) => ({ path })) })
   if (toTrash.length) parts.push({ tone: 'ok', text: `Made by this turn, so ${toTrash.length === 1 ? 'it goes' : 'they go'} to the Trash`, paths: toTrash.map((path) => ({ path })) })
   if (away.length) parts.push({ tone: 'ok', text: 'Made by this turn, so taken away', paths: away.map((path) => ({ path })) })
@@ -87,16 +92,20 @@ export function planState(o: Outcome): { nothing: boolean; blocked: boolean; for
 
 // resultLine sums up what a put back did, in one sentence.
 export function resultLine(o: Outcome): string {
-  const restored = list(o.restored).length
+  const moved = list(o.moved).length
+  const restored = list(o.restored).length - moved
   const trashed = list(o.trashed).length
-  const removed = list(o.removed).length - trashed
+  const removed = list(o.removed).length - trashed - moved
   if (!o.reverted) return list(o.conflicts).length ? 'Nothing was changed: some files were changed since, and putting them back would lose that.' : 'Nothing was changed.'
   if (o.repeat) return 'That was already put back.'
   const done: string[] = []
+  if (moved) done.push(`moved ${files(moved)} back to where ${moved === 1 ? 'it was' : 'they were'}`)
   if (restored) done.push(`put back ${files(restored)}`)
   if (trashed) done.push(`moved ${files(trashed)} this turn made to the Trash`)
   if (removed) done.push(`took away ${files(removed)} this turn made`)
-  if (done.length === 0) return 'Nothing needed putting back: the files were already as they were before this turn.'
+  if (done.length === 0) {
+    return list(o.conflicts).length ? 'Nothing was put back.' : 'Nothing needed putting back: the files were already as they were before this turn.'
+  }
   const s = done.join(', and ')
   return s[0]!.toUpperCase() + s.slice(1) + '.'
 }

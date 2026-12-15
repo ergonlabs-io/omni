@@ -146,6 +146,13 @@ func revertText(o ckpt.Outcome, p RevertParams) string {
 		}
 		b.WriteString(".")
 	}
+	if len(o.Moved) > 0 {
+		moved := make([]string, len(o.Moved))
+		for i, m := range o.Moved {
+			moved[i] = m.From + " back to " + m.To
+		}
+		named("Moved back", moved)
+	}
 	named("Restored", o.Restored)
 	named("Removed", o.Removed)
 	named("Moved to the person's Trash rather than deleted", o.Trashed)
