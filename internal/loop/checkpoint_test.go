@@ -236,7 +236,7 @@ func TestAPutBackSticksAcrossTurns(t *testing.T) {
 	b.say("Tidy up this folder")
 	b.complete(1)
 	item := event.Item{ID: "note", Version: event.Version, Body: event.Notice{Level: "info", Code: NoticeReverted,
-		Text: "You put back 2 files: a.pdf, b.pdf.\nThe person put back what you did for their earlier request \"Tidy up this folder\" (turn t1); that request is finished. As of checkpoint cp1, restoring 2 and removing 2 files. Moved back: Bills/a.pdf back to a.pdf, Bills/b.pdf back to b.pdf."}}
+		Text: "You put back 2 files: a.pdf, b.pdf.\nThe person put back what you did for their earlier request \"Tidy up this folder\" (turn t1); that request is finished. As of checkpoint cp1, restoring 2 and removing 2 files. Moved back: \"Bills/a.pdf\" back to \"a.pdf\", \"Bills/b.pdf\" back to \"b.pdf\"."}}
 	if _, err := b.log.Append(context.Background(), b.lease.Epoch(), item); err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +253,7 @@ func TestAPutBackSticksAcrossTurns(t *testing.T) {
 		if n := strings.Count(got, "The person chose this."); n != 1 {
 			t.Errorf("request %d told %d times: %s", i+2, n, got)
 		}
-		if !strings.Contains(got, "don't make any of those changes again") || !strings.Contains(got, "Bills/a.pdf back to a.pdf") {
+		if !strings.Contains(got, "don't make any of those changes again") || !strings.Contains(got, `\"Bills/a.pdf\" back to \"a.pdf\"`) {
 			t.Errorf("request %d: %s", i+2, got)
 		}
 		if strings.Contains(got, "You put back") {

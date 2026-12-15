@@ -159,7 +159,7 @@ func TestAPutBackIsToldToTheModelAsThePersonsChoice(t *testing.T) {
 	last := string(requests[len(requests)-1])
 	for _, want := range []string{
 		`their earlier request \"Tidy up this folder\"`, "that request is finished",
-		"The person chose this.", "don't make any of those changes again", "Bills/a.pdf back to a.pdf",
+		"The person chose this.", "don't make any of those changes again", `\"Bills/a.pdf\" back to \"a.pdf\"`,
 	} {
 		if !strings.Contains(last, want) {
 			t.Errorf("the next request doesn't say %q: %s", want, last)

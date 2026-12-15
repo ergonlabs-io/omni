@@ -131,16 +131,16 @@ func (c *call) sessionRevert(p RevertParams) (ckpt.Outcome, error) {
 const requestQuoted = 120
 
 // requestOf is what the person asked for in a turn, cut short: the words the model
-// knows that turn by, where its ID means nothing to it. A message is logged before the
-// turn it starts, so it is the first a person sent since the turn before began, or
-// failing that the first they sent during the turn. Only a person's own message
-// counts; a turn another session or a schedule started gives none.
+// knows that turn by, where its ID means nothing to it. A message is logged with no
+// turn, before the turn it starts, so it is the last input before that turn began. A
+// message sent during an earlier turn steered that one, so only input since the
+// latest turn began counts. Only a person's own message is quoted: if the last input
+// came from another session or a schedule, or there was none, this gives nothing.
 func requestOf(entries []event.Entry, turn event.TurnID) string {
 	if turn == "" {
 		return ""
 	}
-	var before, during *event.UserMessage
-	started := false
+	var last *event.UserMessage
 	for _, e := range entries {
 		switch b := e.Item.Body.(type) {
 		case event.Notice:
@@ -148,26 +148,26 @@ func requestOf(entries []event.Entry, turn event.TurnID) string {
 				break
 			}
 			if e.TurnID == turn {
-				started = true
-			} else if !started {
-				before = nil
+				return quoted(last)
 			}
+			last = nil
 		case event.UserMessage:
-			if b.Source != event.SourceHuman {
-				break
-			}
 			switch {
-			case e.TurnID == turn && during == nil:
-				during = &b
-			case e.TurnID == "" && !started && before == nil:
-				before = &b
+			case b.Source == event.SourceSystem:
+			case b.Source == event.SourceHuman && e.TurnID == "":
+				last = &b
+			default:
+				last = nil
 			}
+		case event.PeerMessage:
+			last = nil
 		}
 	}
-	m := during
-	if started && before != nil {
-		m = before
-	}
+	return ""
+}
+
+// quoted is a person's message as one line, cut to requestQuoted.
+func quoted(m *event.UserMessage) string {
 	if m == nil {
 		return ""
 	}
@@ -204,29 +204,36 @@ func revertText(o ckpt.Outcome, p RevertParams, request string) string {
 	default:
 		fmt.Fprintf(&b, "The person reverted the working tree to checkpoint %s, restoring %d and removing %d files.", o.To, len(o.Restored), len(o.Removed))
 	}
-	named := func(what string, paths []string) {
-		if len(paths) == 0 {
+	// Names are quoted: a file can be called anything, and this is read as the
+	// system's word.
+	named := func(what string, items []string) {
+		if len(items) == 0 {
 			return
 		}
-		shown := paths[:min(len(paths), revertNamed)]
+		shown := items[:min(len(items), revertNamed)]
 		fmt.Fprintf(&b, " %s: %s", what, strings.Join(shown, ", "))
-		if len(shown) < len(paths) {
-			fmt.Fprintf(&b, " and %d more", len(paths)-len(shown))
+		if len(shown) < len(items) {
+			fmt.Fprintf(&b, " and %d more", len(items)-len(shown))
 		}
 		b.WriteString(".")
 	}
-	if len(o.Moved) > 0 {
-		moved := make([]string, len(o.Moved))
-		for i, m := range o.Moved {
-			moved[i] = m.From + " back to " + m.To
+	quote := func(paths []string) []string {
+		out := make([]string, len(paths))
+		for i, p := range paths {
+			out[i] = strconv.Quote(p)
 		}
-		named("Moved back", moved)
+		return out
 	}
-	named("Restored", o.Restored)
-	named("Removed", o.Removed)
-	named("Moved to the person's Trash rather than deleted", o.Trashed)
-	named("Left as they were", o.Kept)
-	named("Not put back, since checkpoints don't hold them", o.NotKept)
+	moved := make([]string, len(o.Moved))
+	for i, m := range o.Moved {
+		moved[i] = strconv.Quote(m.From) + " back to " + strconv.Quote(m.To)
+	}
+	named("Moved back", moved)
+	named("Restored", quote(o.Restored))
+	named("Removed", quote(o.Removed))
+	named("Moved to the person's Trash rather than deleted", quote(o.Trashed))
+	named("Left as they were", quote(o.Kept))
+	named("Not put back, since checkpoints don't hold them", quote(o.NotKept))
 	return b.String()
 }
 
