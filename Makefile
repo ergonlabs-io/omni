@@ -215,10 +215,13 @@ client-check: node-check
 # the typed client's contract against a daemon built from this tree, on a scratch home
 # with a fake model on loopback. The app is built on clients/ts, so that is built first.
 # macOS only, like the app. The gate runs it when desktop/ or clients/ts changed.
+# Electron 45 runs no install script, so npm ci leaves it without its app: install.js
+# fetches it, from electron's download cache when there is one.
 desktop-check: node-check
 	cd clients/ts && PATH="$$(dirname "$(NODE)"):$$PATH" npm ci $(NPM_CI_FLAGS) && \
 		PATH="$$(dirname "$(NODE)"):$$PATH" npm run -s build
 	cd desktop && PATH="$$(dirname "$(NODE)"):$$PATH" npm ci $(NPM_CI_FLAGS) && \
+		PATH="$$(dirname "$(NODE)"):$$PATH" node node_modules/electron/install.js && \
 		PATH="$$(dirname "$(NODE)"):$$PATH" npm run ci
 
 # The Node the client check runs on, and npm's scripts with it: its folder goes first
