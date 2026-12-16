@@ -25,6 +25,7 @@ approval_decision.isAutomatic
 approval_decision.message
 approval_decision.reasonCode
 approval_decision.response
+approval_decision.stop
 approval_request.approvalId
 approval_request.described
 approval_request.expiresAtMs
