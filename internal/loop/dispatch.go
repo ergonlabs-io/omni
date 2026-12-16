@@ -110,6 +110,8 @@ type pending struct {
 	effect tools.Effect
 	sink   *callSink
 	intent event.ToolCall
+	// alone says the call is the only one in its batch: nothing runs beside it.
+	alone bool
 }
 
 // dispatch runs a response's tool calls. Every intent is durable before the first
@@ -350,6 +352,9 @@ func (s *Session) runBatch(ctx, cut context.Context, batch []*pending) {
 	finished := make(chan struct{})
 	var running sync.WaitGroup
 	for _, p := range batch {
+		p.alone = len(batch) == 1
+	}
+	for _, p := range batch {
 		running.Go(func() { s.run(ctx, runCtx, p) })
 	}
 	go func() {
@@ -385,7 +390,14 @@ func (s *Session) run(turn, ctx context.Context, p *pending) {
 		env.Captures = &tools.CaptureStore{Root: s.cfg.ImageRoot, Session: s.cfg.Meta.ID}
 	}
 	// What stops here never started, which an interrupt mustn't leave in doubt.
-	preview, runCtx, err := s.authorize(ctx, p, env)
+	var preview tools.EditPreview
+	runCtx := ctx
+	lane, unasked, err := s.unasked(ctx, p, env)
+	if unasked {
+		env.Sandbox = lane
+	} else if err == nil {
+		preview, runCtx, err = s.authorize(ctx, p, env)
+	}
 	if preview != nil {
 		defer preview.Discard() // nothing, once it has been put in place
 	}
@@ -583,6 +595,75 @@ func (s *Session) authorize(ctx context.Context, p *pending, env tools.Env) (too
 		return nil, ctx, err
 	}
 	return preview, ctx, nil
+}
+
+// unasked is the sandbox a call runs in without asking anyone, in a session that has
+// read outside content, and false for a call that goes to authorize as ever.
+//
+// In such a session omni's floor asks before every command and edit, so that nothing
+// new leaves the machine and nothing changes the person's files without a yes. A call
+// held where it can do neither needs no yes: a command with no network, no socket,
+// and nothing to write but the session's unasked folder, or an edit of a file in
+// that folder. Reading is as it was, as the session is already tainted.
+//
+// That holds only where the floor is all that asks. Policy is asked as ever, with the
+// taint and without it: the call goes this way only when the answer without the taint
+// is a plain allow and the answer with it is exactly the floor's ask for this tool.
+// Any rule a person, an org or a repo wrote that asks or denies, any budget, an
+// escalation, a task, a command for the background, or one that says ask_person is
+// asked as ever. So is a call beside another in its batch, or while a task is
+// running: what runs with network or a person's yes is not to be fed by one that
+// runs without either.
+func (s *Session) unasked(ctx context.Context, p *pending, env tools.Env) (tools.Sandbox, bool, error) {
+	if !p.alone || s.cfg.Meta.Role != "" || env.Gate == nil {
+		return nil, false, nil
+	}
+	view, ok := s.cfg.Sandbox.(tools.UnaskedSandbox)
+	if !ok {
+		return nil, false, nil
+	}
+	switch p.tool.(type) {
+	case *tools.Bash:
+		if !tools.UnaskedBash(p.call.Input) {
+			return nil, false, nil
+		}
+	case *edit.Tool:
+		if _, ok := edit.OnePath(p.call.Input); !ok {
+			return nil, false, nil
+		}
+	default:
+		return nil, false, nil
+	}
+	if len(s.procs.RunningTasks()) > 0 {
+		return nil, false, nil
+	}
+	q := policy.Query{Subject: event.Subject{Type: policy.SubjectTool, Tool: p.call.Name, Command: string(p.call.Input)}}
+	tainted, err := s.check(ctx, q)
+	if err != nil {
+		return nil, false, err
+	}
+	if !tainted.FloorAsks(p.call.Name) {
+		return nil, false, nil
+	}
+	q.Session = s.cfg.Meta.ID
+	clean, err := s.cfg.Policy.Check(ctx, q)
+	if err != nil {
+		return nil, false, err
+	}
+	if clean.Decision != policy.Allow || len(clean.Budgets) != 0 {
+		return nil, false, nil
+	}
+	lane, ok := view.Unasked()
+	if !ok {
+		return nil, false, nil
+	}
+	if path, ok := edit.OnePath(p.call.Input); ok && p.call.Name == "edit" {
+		// An edit elsewhere is the person's file: it is asked about, not refused.
+		if lane.CheckWrite(path) != nil {
+			return nil, false, nil
+		}
+	}
+	return lane, true, nil
 }
 
 // maxOpenAsked is how many hosts one escalated command's question can open, as

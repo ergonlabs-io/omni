@@ -785,3 +785,19 @@ func (t *textFile) lineEndOf(offset int) int {
 	}
 	return len(t.data)
 }
+
+// OnePath is the one file a call writes, when it is a str_replace or hash-anchored
+// call to a path given whole, in no working directory: the only calls a caller can
+// hold to a folder by their path alone. A patch, which can touch, move and delete
+// several, is never one.
+func OnePath(input json.RawMessage) (string, bool) {
+	req, f := parseInput(input)
+	if f != nil || req.workdir != "" || len(req.ops) != 1 || (req.format != FormatStrReplace && req.format != FormatHashline) {
+		return "", false
+	}
+	o := req.ops[0]
+	if o.moveTo != "" || !filepath.IsAbs(o.path) || filepath.Clean(o.path) != o.path {
+		return "", false
+	}
+	return o.path, true
+}

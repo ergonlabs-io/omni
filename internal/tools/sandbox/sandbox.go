@@ -327,7 +327,7 @@ func build(opts Options, b backend) (*Sandbox, error) {
 	if err != nil {
 		return nil, fmt.Errorf("sandbox: %w", err)
 	}
-	for _, dir := range []string{"home", "tmp", "cache"} {
+	for _, dir := range []string{"home", "tmp", "cache", filepath.Join(UnaskedDir, "home"), filepath.Join(UnaskedDir, "tmp"), filepath.Join(UnaskedDir, "cache")} {
 		if err := os.MkdirAll(filepath.Join(scratch, dir), 0o700); err != nil {
 			return nil, fmt.Errorf("sandbox: %w", err)
 		}
@@ -428,6 +428,11 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 			return tools.Command{}, err
 		}
 	}
+	if cmd.Unasked {
+		if err := p.unasked(cmd, s.External()); err != nil {
+			return tools.Command{}, err
+		}
+	}
 	if bin := cmd.Argv[0]; filepath.IsAbs(bin) && p.checkRead(bin) != nil {
 		// The program a tool chose to run, wherever it is installed.
 		p.read = appendBoth(p.read, bin)
@@ -481,6 +486,7 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 		Env:        env,
 		Dir:        cmd.Dir,
 		Escalation: cmd.Escalation,
+		Unasked:    cmd.Unasked,
 		ExtraFiles: files,
 		Cleanup:    p.cleanup,
 		Wrapped:    s.backend.wrapper(),

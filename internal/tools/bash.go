@@ -88,6 +88,10 @@ type bashInput struct {
 	Stdin  string       `json:"stdin,omitempty"`
 	Signal string       `json:"signal,omitempty"`
 	Offset *int64       `json:"offset,omitempty"`
+	// AskPerson puts a command to the person even where it could run unasked: in a
+	// session that has read outside content, a plain command runs with no network and
+	// writes only to its own folder, without asking (see the loop's lane).
+	AskPerson bool `json:"ask_person,omitempty"`
 }
 
 // bashOutput is what the model gets. A command that is still running has a
@@ -135,7 +139,8 @@ func (*Bash) Render(string) ToolSpec {
 			`"signal":{"type":"string","description":"TERM, INT..., kill, or eof to close stdin"},` +
 			`"offset":{"type":"integer","description":"Read output from here; negative is from the end"},` +
 			`"escalate":{"type":"string","enum":["network","full"],"description":"For this command. full adds writes anywhere"},` +
-			`"justification":{"type":"string"}` +
+			`"justification":{"type":"string"},` +
+			`"ask_person":{"type":"boolean","description":"Ask the person even where the command could run without asking"}` +
 			`}}`),
 	}
 }

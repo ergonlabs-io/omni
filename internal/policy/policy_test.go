@@ -571,3 +571,38 @@ func TestATaintKindCantLowerAnAnswer(t *testing.T) {
 		t.Errorf("mcp: %+v", v)
 	}
 }
+
+// FloorAsks is omni's own floor and nothing else: a rule anyone wrote that asks the
+// same, a repo's narrowing, a person-only answer, or the floor for another tool is not
+// it, as none of those can give way to an unasked step.
+func TestFloorAsksIsOnlyTheFloor(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name   string
+		layers Layers
+		tool   string
+		want   bool
+	}{
+		{"no rules, bash", Layers{}, "bash", true},
+		{"no rules, edit", Layers{}, "edit", true},
+
+		{"the owner asks the same", Layers{User: rules(t, "tool bash tainted ask\n")}, "bash", false},
+		{"the owner asks of file taint", Layers{User: rules(t, "tool bash tainted:file ask\n")}, "bash", false},
+		{"the org asks the same", Layers{Org: rules(t, "tool edit tainted ask\n")}, "edit", false},
+		{"a repo asks the same", Layers{Repo: [][]Rule{rules(t, "tool bash tainted ask\n")}}, "bash", false},
+		{"the owner asks always", Layers{User: rules(t, "tool bash * ask\n")}, "bash", false},
+		{"the owner wants a person", Layers{User: rules(t, "tool bash tainted person\n")}, "bash", false},
+	} {
+		v, err := New(c.layers).Check(ctx, taintedBy(tool(c.tool), event.TaintFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := v.FloorAsks(c.tool); got != c.want {
+			t.Errorf("%s: FloorAsks = %v (%+v)", c.name, got, v)
+		}
+	}
+	v, _ := New(Layers{}).Check(ctx, tainted(tool("bash")))
+	if v.FloorAsks("edit") {
+		t.Error("bash's floor counted for edit")
+	}
+}

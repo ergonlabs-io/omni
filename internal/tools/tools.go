@@ -207,6 +207,16 @@ type Sandbox interface {
 	Explain(output string) string
 }
 
+// UnaskedSandbox is a Sandbox that can hold a step to what a session that has taken
+// in outside content may do without asking its person: change nothing of theirs and
+// send nothing anywhere. Unasked returns the session's sandbox as such a step has it:
+// commands it confines carry Unasked, and CheckWrite allows only the unasked folder.
+// ok is false where that can't be held, as with no sandbox of omni's. The view has
+// no egress of its own, so nothing it runs asks to open a host.
+type UnaskedSandbox interface {
+	Unasked() (sb Sandbox, ok bool)
+}
+
 // NeutralDir is where a command with Neutral starts: the root of the filesystem,
 // which nobody but the system can write, and nothing a session does can put
 // anything in, so a program that looks for its packages or its settings where it
@@ -252,6 +262,12 @@ type Command struct {
 	// Escalation has been approved by the time a Sandbox sees it, and the command
 	// it returns must carry the same value.
 	Escalation Escalation
+	// Unasked runs the command as a step nobody was asked about, in a session that
+	// has taken in outside content: see UnaskedSandbox. It has no network, can write
+	// nothing of a person's, and keeps its home, temporary files and caches in the
+	// session's unasked folder, the one place it can write, which no other command
+	// takes for its own. The command a Sandbox returns must carry the same value.
+	Unasked bool
 	// ExtraFiles are inherited from descriptor 3 up, and closed once it starts.
 	ExtraFiles []*os.File
 	// Cleanup, if set, runs once when the process has ended or failed to start.

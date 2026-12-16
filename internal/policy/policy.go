@@ -539,6 +539,23 @@ func TaintGateTitle(tool string) string {
 	return "Allow omni to use " + tool + "?"
 }
 
+// FloorAsks reports whether this verdict is exactly omni's floor asking before a tool
+// runs in a tainted session, `tool <tool> tainted ask`, and nothing else: not a rule
+// a person, an org or a repo wrote, which speaks ahead of the floor on a tie, and not
+// a budget. Only such a verdict can give way to a step held where it can neither
+// reach anything nor change the person's files.
+func (v Verdict) FloorAsks(tool string) bool {
+	if v.Decision != Ask || len(v.Budgets) != 0 {
+		return false
+	}
+	for _, r := range floor {
+		if r.source == v.Source && r.text == v.Rule {
+			return slices.Equal(strings.Fields(r.text), []string{"tool", tool, factTainted, "ask"})
+		}
+	}
+	return false
+}
+
 // TaintGate reports whether this verdict is the floor holding a tainted session back,
 // and not a rule someone wrote.
 func (v Verdict) TaintGate() bool {

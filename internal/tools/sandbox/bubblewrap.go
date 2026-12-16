@@ -98,7 +98,7 @@ func (b bubblewrap) wrap(s *Sandbox, p *plan, argv []string, dir string) ([]stri
 	// Only the host's namespace holds abstract sockets, and only full keeps it, where
 	// the machine is in reach anyway, as the approval says. Everything else has a
 	// namespace of its own, and the bridge needs a Unix socket to reach the proxy.
-	filter, err := seccompFile(b.arch, p.network, false)
+	filter, err := seccompFile(b.arch, p.network, p.shutUnix)
 	if err != nil {
 		p.cleanup()
 		return nil, nil, err

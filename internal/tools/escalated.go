@@ -68,6 +68,18 @@ func BashEscalation(input json.RawMessage) (Escalated, bool) {
 	return Escalated{Command: in.Command, Access: in.Escalate, Justification: in.Justification}, true
 }
 
+// UnaskedBash says a bash call is one new command, in the foreground, that asks for
+// nothing more than the sandbox gives and didn't ask for the person: the only kind
+// that can run unasked. Input with a key bash doesn't know is not one.
+func UnaskedBash(input json.RawMessage) bool {
+	var in bashInput
+	if !exactKeys(input, reflect.TypeFor[bashInput]()) || decode(input, &in) != nil {
+		return false
+	}
+	return strings.TrimSpace(in.Command) != "" && in.Task == "" && !in.Background && in.Watch == "" && !in.TTY &&
+		in.Escalate == EscalateNone && in.Justification == "" && in.Stdin == "" && in.Signal == "" && in.Offset == nil && !in.AskPerson
+}
+
 // EscalationTitle is what an escalation's question says it opens.
 func EscalationTitle(access Escalation, sb Sandbox) string {
 	return fmt.Sprintf("Run with %s access: %s", access, EscalationReach(access, sb))

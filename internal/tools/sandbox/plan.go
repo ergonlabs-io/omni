@@ -73,6 +73,7 @@ type plan struct {
 	programs   []string // of those, the ones whose programs may also run
 	listen     []string // a Unix socket a server may make and accept on, both spellings
 	gpu        bool     // Metal: the GPU's driver and the shader compiler
+	shutUnix   bool     // no Unix sockets at all, on Linux: see unasked
 	anchors    []string // must not be renamed or removed
 	unmade     []string // must not come to exist: they lead to a read-only path
 	// unmadeWay are the first names missing on the way to an include or the hooks:
@@ -481,6 +482,43 @@ func (p *plan) usePrivate(dir string) error {
 	p.scratch = real
 	return nil
 }
+
+// unasked holds a plan to a step nobody was asked about in a session that has taken in
+// outside content (tools.Command.Unasked). What it may do is what needs no yes there:
+//
+//   - No network: no proxy, no listening, nothing on loopback. Its words can carry
+//     anything the session has read, so a host a person opened is shut to it too.
+//   - Nothing of a person's to write: every folder is read-only, git's config too.
+//   - Its home, temporary files and caches are the unasked folder, the one place it
+//     writes. The rest of scratch it can read, never write: commands a person allows
+//     keep their home, caches and TMPDIR there, and a file planted where they look
+//     without being told (.curlrc, a .pth, xcrun's database) would run as their yes.
+//   - On Linux no Unix socket: a socket on a path crosses network namespaces, so one
+//     that a command with network listens on would be a way out.
+//
+// It is never escalated, never runs where omni has no sandbox, and never takes a
+// private directory, which is another command's.
+func (p *plan) unasked(cmd tools.Command, external bool) error {
+	switch {
+	case external:
+		return errors.New("sandbox: commands here run without omni's sandbox, so none can run unasked")
+	case cmd.Escalation != tools.EscalateNone:
+		return errors.New("sandbox: an unasked command can't be escalated")
+	case cmd.Private != "":
+		return errors.New("sandbox: an unasked command can't have a private directory")
+	}
+	p.network, p.proxied, p.proxyPort, p.proxySock, p.bridge, p.ownPorts = false, false, 0, "", "", nil
+	p.listen, p.gpu, p.gitWrite, p.shutUnix, p.buses = nil, false, false, true, nil
+	for i := range p.folders {
+		p.folders[i].write = false
+	}
+	p.read = appendBoth(p.read, p.scratch)
+	p.scratch = filepath.Join(p.scratch, UnaskedDir)
+	return nil
+}
+
+// UnaskedDir is the unasked folder, in the session's scratch: see plan.unasked.
+const UnaskedDir = "unasked"
 
 func (p *plan) reachable() []string {
 	roots := slices.Concat(p.system, p.read, p.attached, []string{p.scratch})
