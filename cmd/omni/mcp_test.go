@@ -252,8 +252,9 @@ func TestSecretShowsTheCommandAndReadsTheValueFromInput(t *testing.T) {
 	}
 }
 
+// Not parallel: mcpCommand swaps the process's stdout and stderr, which tests running
+// beside it read, as starting a relay does.
 func TestMCPCommandArguments(t *testing.T) {
-	t.Parallel()
 	if code, stdout, _ := mcpCommand(t, "--help"); code != exitOK || !strings.Contains(stdout, "omni mcp login") {
 		t.Fatalf("%d %s", code, stdout)
 	}
