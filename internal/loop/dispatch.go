@@ -753,14 +753,19 @@ func AuthorizeCall(ctx context.Context, call tools.Call, env tools.Env) error {
 // previewBash says the caller will put the preview in place on a yes. asked says a
 // person said yes to the call.
 func authorizeCall(ctx context.Context, call tools.Call, tool tools.Tool, env tools.Env, previewBash bool) (preview tools.EditPreview, asked bool, err error) {
-	subject := event.Subject{Type: policy.SubjectTool, Tool: call.Name, Command: string(call.Input)}
+	// A browser tool offered to the model directly is judged as the mcp call it is.
+	name := call.Name
+	if tool != nil {
+		name = tools.PolicyName(tool, name)
+	}
+	subject := event.Subject{Type: policy.SubjectTool, Tool: name, Command: string(call.Input)}
 	verdict, err := env.Check(ctx, policy.Query{Subject: subject})
 	if err != nil {
 		return nil, false, err
 	}
-	title := fmt.Sprintf("Local policy asks before this session uses %s (%s).", call.Name, verdict.Source)
+	title := fmt.Sprintf("Local policy asks before this session uses %s (%s).", name, verdict.Source)
 	if verdict.TaintGate() {
-		title = policy.TaintGateTitle(call.Name)
+		title = policy.TaintGateTitle(name)
 	}
 	req := event.ApprovalRequest{
 		ApprovalID: event.ApprovalID("apr-" + call.ID + "-policy"),
@@ -768,7 +773,7 @@ func authorizeCall(ctx context.Context, call tools.Call, tool tools.Tool, env to
 		Subject:    subject,
 		Title:      title,
 	}
-	if call.Name == "mcp" || call.Name == "mcp_script" {
+	if name == "mcp" || name == "mcp_script" {
 		// The question is on the log, and a browser call's typed text and address
 		// queries aren't to be there. Policy was judged on the call
 		// itself, above.

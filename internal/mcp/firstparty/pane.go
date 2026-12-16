@@ -266,7 +266,7 @@ func (v *Viewer) Do(ctx context.Context, args map[string]any) (json.RawMessage, 
 	if err := v.SignIns(); err != nil {
 		switch op := args["op"]; {
 		case op == "hold" && args["on"] != false:
-			return nil, Refusal(takeoverRefused(err))
+			return nil, Refusal(TakeoverRefused(err))
 		case op == "popout":
 			return nil, Refusal(PopOutRefused(err))
 		}
@@ -339,16 +339,22 @@ func (v *Viewer) Do(ctx context.Context, args map[string]any) (json.RawMessage, 
 // signs in to in it. A browser that keeps none can't be taken over: see Do.
 func (v *Viewer) SignIns() error { return v.l.SignIns(v.key.name) }
 
-// takeoverRefused is why a person can't take a browser over that keeps no sign-ins,
-// in a sentence.
-func takeoverRefused(why error) string {
-	return "You can't take this browser over, as it keeps no sign-ins. " + why.Error()
+// TakeoverRefused is why a person can't take a browser over that keeps no sign-ins,
+// in one sentence: the pane shows it as it is.
+func TakeoverRefused(why error) string {
+	if errors.Is(why, errNoSignIns) {
+		return "You can't take over this browser: it starts empty each time and keeps no sign-ins."
+	}
+	return "You can't take over this browser, as it keeps no sign-ins yet: " + why.Error()
 }
 
 // PopOutRefused is why a person can't show a browser that keeps no sign-ins in a
-// window, in a sentence.
+// window, in one sentence.
 func PopOutRefused(why error) string {
-	return "You can't show this browser in a window, as it keeps no sign-ins. " + why.Error()
+	if errors.Is(why, errNoSignIns) {
+		return "You can't show this browser in a window: it starts empty each time and keeps no sign-ins."
+	}
+	return "You can't show this browser in a window, as it keeps no sign-ins yet: " + why.Error()
 }
 
 // Frames is the browser's stream of frames and tabs, one JSON object a line, until

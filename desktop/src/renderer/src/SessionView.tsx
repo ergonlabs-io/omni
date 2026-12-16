@@ -116,6 +116,8 @@ export function SessionView({ model, log, streaming, actions, files, diffPath, o
   const loading = log.rows.length === 0 && session.lastSeq > 0 && !model.problem
   const blank = log.rows.length === 0 && session.lastSeq === 0 && !problem
 
+  useBrowserOpensItself(log, active, panes, !!actions.browser)
+
   const shownDocuments = actions.document?.shownDocuments
   const documents = useMemo(() => shownDocuments ?? documentsIn(log), [log, shownDocuments])
   const [docTarget, setDocTarget] = useState<{ turn: string; path: string }>()
@@ -780,4 +782,29 @@ function useFollow(rows: unknown, streaming: unknown, pending: LogState['rows'][
     setPaused(!following.current)
   }, [])
   return { scroller, paused, onScroll, jump, follow, page, show }
+}
+
+// useBrowserOpensItself shows the browser pane when the agent starts a browser step,
+// so the person sees the page it works on, as they would beside them. Steps already
+// in the log when the session is opened don't, and once the person closes the pane
+// it stays closed for this session until they open it again.
+function useBrowserOpensItself(log: LogState, active: boolean, panes: Panes | undefined, has: boolean) {
+  const seen = useRef<Set<string> | undefined>(undefined)
+  const closed = useRef(false)
+  const was = useRef(panes?.browser)
+  if (was.current && panes && !panes.browser) closed.current = true
+  if (panes?.browser) closed.current = false
+  was.current = panes?.browser
+  const show = panes?.showBrowser
+  const shown = panes?.browser
+  useEffect(() => {
+    const steps = log.rows.filter((r) => isKind(r.item, 'tool_call') && r.item.tool.startsWith('browser_')).map((r) => r.item.id)
+    if (!seen.current) {
+      seen.current = new Set(steps)
+      return
+    }
+    const fresh = steps.filter((id) => !seen.current!.has(id))
+    for (const id of fresh) seen.current.add(id)
+    if (fresh.length > 0 && active && has && show && !shown && !closed.current) show(true)
+  }, [log, active, has, show, shown])
 }

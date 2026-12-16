@@ -127,6 +127,7 @@ const (
 	// nobody could classify is treated as the worst it could be.
 	ClassRead     ActionClass = "read"     // reading or scrolling a page
 	ClassNavigate ActionClass = "navigate" // going to a URL
+	ClassDismiss  ActionClass = "dismiss"  // closing a cookie banner or a notice, by a button omni names
 	ClassType     ActionClass = "type"     // putting text into a page, without sending it
 	ClassDownload ActionClass = "download"
 	ClassSubmit   ActionClass = "submit"   // submitting, sending or publishing
@@ -521,7 +522,20 @@ type Consequence struct {
 	// ConsequenceValue with the typed texts and the whole addresses. Only a client
 	// that holds the capture grant is given it, and reads it as it reads any capture.
 	Detail *Capture `json:"detail,omitempty"`
+	// Grants says a yes also covers more steps of the same kind, for the rest of the
+	// session: site, going to that site's front page and the links its pages offer;
+	// typing, typing the person's own words there. Only the daemon sets it, and the
+	// question says so in omni's words.
+	Grants ConsequenceGrant `json:"grants,omitempty"`
 }
+
+// ConsequenceGrant is what a yes to a browser step covers beyond the step itself.
+type ConsequenceGrant string
+
+const (
+	GrantSite   ConsequenceGrant = "site"
+	GrantTyping ConsequenceGrant = "typing"
+)
 
 // DocumentPreview is a document edit as it would land, made on a private copy that
 // nothing in the session's files can see, so a person can judge it before saying

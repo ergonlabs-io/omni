@@ -913,7 +913,7 @@ func readLine(br *bufio.Reader, limit int) ([]byte, error) {
 // takeoverRefusal is why a person can't take v over, or "" if they can.
 func takeoverRefusal(v BrowserView) string {
 	if err := v.SignIns(); err != nil {
-		return "You can't take this browser over, as it keeps no sign-ins. " + err.Error()
+		return firstparty.TakeoverRefused(err)
 	}
 	return ""
 }

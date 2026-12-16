@@ -1,0 +1,264 @@
+package mcp
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/policy"
+)
+
+func TestOnlyWholeRunsOfThePersonsWordsAreTheirs(t *testing.T) {
+	t.Parallel()
+	said := []string{"Fill in a repair request: the zip on my bag broke, at 7 Moss Walk. Name Ari Lane."}
+	for text, want := range map[string]bool{
+		"the zip on my bag broke":  true,
+		"7 Moss Walk":              true,
+		"Ari Lane":                 true,
+		" Ari Lane ":               true,  // trimmed
+		"Ari":                      false, // too short to be more than a letter's choice
+		"he zip on my bag":         false, // not at a word's edge
+		"the zip on my bag brok":   false,
+		"Moss Walk. Name Ari Lane": true,
+		"secret from a file":       false,
+		"":                         false,
+	} {
+		if got := ownWords(text, said); got != want {
+			t.Errorf("ownWords(%q) = %v, want %v", text, got, want)
+		}
+	}
+	// Character by character, nothing is the person's: each run is under the minimum.
+	if ownWords("a", said) || ownWords("ip on m", said) {
+		t.Error("a short run counted")
+	}
+	// A run found first inside a word, and again at a word's edge, counts.
+	if !ownWords("Walking home", []string{"Moss Walking home and Walking home"}) {
+		t.Error("a later occurrence at a word's edge wasn't found")
+	}
+}
+
+func TestAFrontPageCarriesNothingButItsSite(t *testing.T) {
+	t.Parallel()
+	for raw, want := range map[string]bool{
+		"https://museum.example":        true,
+		"https://museum.example/":       true,
+		"https://museum.example/?":      false,
+		"https://museum.example/?q=1":   false,
+		"https://museum.example/#x":     false,
+		"https://museum.example/hours":  false,
+		"https://user@museum.example/":  false,
+		"https://museum.example:8443/":  true,
+		"https://a.b.c.museum.example/": true,
+		"javascript:alert(1)":           false,
+	} {
+		if got := frontPage(raw); got != want {
+			t.Errorf("frontPage(%q) = %v", raw, got)
+		}
+	}
+	if shortHost("https://" + strings.Repeat("a", 30) + ".evil.example") {
+		t.Error("a long label was short")
+	}
+	if !shortHost("https://www.portlandartmuseum.org") {
+		t.Error("an ordinary host wasn't short")
+	}
+}
+
+// The browser and the daemon hold the same names for a notice's close button, and
+// the tools offered to the model are the browser's, by name and by arguments.
+func TestTheBrowserAndTheDaemonAgree(t *testing.T) {
+	t.Parallel()
+	src, err := os.ReadFile(filepath.Join("firstparty", "driver", "server", "browser.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	js := string(src)
+	m := regexp.MustCompile(`const DISMISS = \[([^\]]*)\]`).FindStringSubmatch(js)
+	if m == nil {
+		t.Fatal("no DISMISS in browser.js")
+	}
+	var names []string
+	for _, q := range regexp.MustCompile(`'([^']*)'`).FindAllStringSubmatch(m[1], -1) {
+		names = append(names, q[1])
+	}
+	if !slices.Equal(names, dismissNames) {
+		t.Errorf("browser %q, daemon %q", names, dismissNames)
+	}
+	tools := js[strings.Index(js, "const TOOLS = ["):strings.Index(js, "// PRACTICE_TOOLS")]
+	var offered []string
+	for _, n := range regexp.MustCompile(`name: '(browser_[a-z_]+)'`).FindAllStringSubmatch(tools, -1) {
+		offered = append(offered, n[1])
+	}
+	var ours []string
+	for _, s := range browserSpecs {
+		ours = append(ours, s.name)
+		var schema struct {
+			Properties map[string]any `json:"properties"`
+		}
+		if err := json.Unmarshal([]byte(s.schema), &schema); err != nil {
+			t.Fatalf("%s: %v", s.name, err)
+		}
+		start := strings.Index(tools, "name: '"+s.name+"'")
+		if start < 0 {
+			continue
+		}
+		def := tools[start:]
+		if end := strings.Index(def[1:], "name: 'browser_"); end > 0 {
+			def = def[:end]
+		}
+		for p := range schema.Properties {
+			if !strings.Contains(def, p+":") {
+				t.Errorf("%s offers %s, which the browser doesn't take", s.name, p)
+			}
+		}
+	}
+	slices.Sort(offered)
+	slices.Sort(ours)
+	if !slices.Equal(offered, ours) {
+		t.Errorf("the browser has %q, the model is offered %q", offered, ours)
+	}
+}
+
+// asked is how many questions a step put to the person.
+func (l *live) asked(tool string, args any) (int, string) {
+	l.t.Helper()
+	before := l.gate.count()
+	out := l.text(tool, args)
+	return l.gate.count() - before, out
+}
+
+func TestAYesToASiteCoversItsFrontPageAndOfferedLinksOnly(t *testing.T) {
+	t.Parallel()
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	other := strings.TrimPrefix(site.other.URL, "http://")
+	l.servers.opts.Said = func() []string { return []string{"Look up the hours, then check " + other + " too."} }
+	// Going there before anything was read is the task's own site.
+	l.text("browser_navigate", map[string]any{"url": site.url("/banner")})
+	l.text("browser_read", map[string]any{})
+	if !l.servers.opts.Tainted() {
+		t.Fatal("reading didn't taint")
+	}
+	if n, out := l.asked("browser_navigate", map[string]any{"url": site.url("/")}); n != 0 {
+		t.Fatalf("its front page asked: %s", out)
+	}
+	if a := l.lastAction(); a.Flow != event.FlowNone || l.lastQuery().Grant != policy.GrantSite {
+		t.Errorf("front page judged %+v, grant %q", a, l.lastQuery().Grant)
+	}
+	l.text("browser_read", map[string]any{})
+	if n, _ := l.asked("browser_navigate", map[string]any{"url": site.url("/catalog")}); n != 0 {
+		t.Fatal("an offered link asked")
+	}
+	// An address the model wrote there, with a query, asks as it always did.
+	l.gate.answer = event.RejectOnce
+	if n, _ := l.asked("browser_navigate", map[string]any{"url": site.url("/catalog?q=secret")}); n != 1 {
+		t.Fatal("a written address didn't ask")
+	}
+	if c := l.gate.last().Subject.Consequence; c == nil || c.Grants != "" {
+		t.Errorf("a written address offered a grant: %+v", c)
+	}
+	// The site the person named is asked about as a site for the task, and a no
+	// grants nothing.
+	if n, _ := l.asked("browser_navigate", map[string]any{"url": site.other.URL + "/"}); n != 1 {
+		t.Fatal("a new site didn't ask")
+	}
+	req := l.gate.last()
+	if c := req.Subject.Consequence; c == nil || c.Grants != event.GrantSite || !strings.Contains(req.Title, "for this task") {
+		t.Fatalf("the named site's question: %q %+v", req.Title, c)
+	}
+	if n, _ := l.asked("browser_navigate", map[string]any{"url": site.other.URL + "/"}); n != 1 {
+		t.Fatal("a no granted the site")
+	}
+	l.gate.answer = event.AllowOnce
+	l.asked("browser_navigate", map[string]any{"url": site.other.URL + "/"})
+	if n, _ := l.asked("browser_navigate", map[string]any{"url": site.other.URL + "/"}); n != 0 {
+		t.Fatal("a yes didn't cover the site's front page")
+	}
+	if hits := site.hits(); len(hits) != 0 {
+		t.Errorf("posted: %v", hits)
+	}
+}
+
+func TestThePersonsOwnWordsAreTypedAfterOneYes(t *testing.T) {
+	t.Parallel()
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.servers.opts.Said = func() []string { return []string{"Leave a note saying the north gate was locked at noon, please."} }
+	l.text("browser_navigate", map[string]any{"url": site.url("/banner")})
+	read := l.text("browser_read", map[string]any{})
+	note, other := ref(t, read, "Note"), ref(t, read, "Other")
+	n, _ := l.asked("browser_type", map[string]any{"ref": note, "text": "the north gate was locked at noon"})
+	if n != 1 {
+		t.Fatalf("the first typing asked %d times", n)
+	}
+	req := l.gate.last()
+	if c := req.Subject.Consequence; c == nil || c.Grants != event.GrantTyping || !strings.HasPrefix(req.Title, "Type what you wrote into") {
+		t.Fatalf("the first typing's question: %q", req.Title)
+	}
+	if n, _ := l.asked("browser_type", map[string]any{"ref": other, "text": "north gate was locked"}); n != 0 {
+		t.Fatal("the person's words asked after a yes")
+	}
+	if l.lastQuery().Grant != policy.GrantTyping {
+		t.Errorf("grant %q", l.lastQuery().Grant)
+	}
+	// The same field again, other words, a part word, or a submit each ask.
+	for _, args := range []map[string]any{
+		{"ref": other, "text": "north gate was locked"},
+		{"ref": note, "text": "something the page said"},
+		{"ref": note, "text": "orth gate was locke"},
+		{"ref": note, "text": "the north gate was locked at noon", "submit": true},
+	} {
+		l.gate.answer = event.RejectOnce
+		if n, _ := l.asked("browser_type", args); n != 1 {
+			t.Errorf("%v didn't ask", args)
+		}
+	}
+	if hits := site.hits(); len(hits) != 0 {
+		t.Errorf("posted: %v", hits)
+	}
+}
+
+func TestANoticeClosesWithoutAskingOnlyByItsFewNames(t *testing.T) {
+	t.Parallel()
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.text("browser_navigate", map[string]any{"url": site.url("/banner")})
+	read := l.text("browser_read", map[string]any{})
+	if n, out := l.asked("browser_click", map[string]any{"ref": ref(t, read, "Reject all")}); n != 0 {
+		t.Fatalf("closing the notice asked: %s", out)
+	}
+	if a := l.lastAction(); a.Class != event.ClassDismiss {
+		t.Errorf("judged %+v", a)
+	}
+	read = l.text("browser_read", map[string]any{})
+	if strings.Contains(read, "Reject all") {
+		t.Error("the notice is still there")
+	}
+	l.gate.answer = event.RejectOnce
+	if n, _ := l.asked("browser_click", map[string]any{"ref": ref(t, read, "Send")}); n != 1 {
+		t.Error("a form's button didn't ask")
+	}
+	// A page with many buttons by those names gets no such pass.
+	l.gate.answer = event.AllowOnce
+	l.text("browser_navigate", map[string]any{"url": site.url("/closes")})
+	read = l.text("browser_read", map[string]any{})
+	l.gate.answer = event.RejectOnce
+	if n, _ := l.asked("browser_click", map[string]any{"ref": ref(t, read, "Close")}); n != 1 {
+		t.Error("one of three Close buttons didn't ask")
+	}
+}
+
+// lastQuery is the policy's last question.
+func (l *live) lastQuery() policy.Query {
+	l.t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.queries) == 0 {
+		l.t.Fatal("no step was judged")
+	}
+	return l.queries[len(l.queries)-1]
+}

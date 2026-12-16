@@ -158,6 +158,11 @@ func parseLines(source string, lines []string) ([]Rule, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", where, err)
 		}
+		// What a person's earlier yes covers is omni's to say, in its own floor: a rule
+		// anyone else wrote that tested it could only mislead its reader.
+		if source != sourceOmni && rule.names(factGrant) {
+			return nil, fmt.Errorf("%s: %q: grant: is omni's own, and no rule file can test it", where, text)
+		}
 		rule.source = where
 		out = append(out, rule)
 	}

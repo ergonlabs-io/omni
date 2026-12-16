@@ -497,6 +497,7 @@ export interface Consequence {
 browser: string
 data?: (string | null)
 detail?: (Capture | null)
+grants?: (string | null)
 personOnly?: (boolean | null)
 sendsTo?: (string | null)
 site: string

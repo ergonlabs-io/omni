@@ -12,8 +12,8 @@ import (
 	"github.com/ergonlabs-io/omni/internal/tools/edit"
 )
 
-// build makes the session's tools: eight, and mcp_script as a ninth when
-// native.mcp_script gave the run a runner. The list goes with every request, so the
+// build makes the session's tools: eight, mcp_script as a ninth when
+// native.mcp_script gave the run a runner, and omni's browser's when it has one. The list goes with every request, so the
 // setting applies from a session's next run, and never changes during one.
 func (s *Session) build() map[string]tools.Tool {
 	read := tools.Read{Observer: skillReads{s}}
@@ -41,6 +41,8 @@ func (s *Session) build() map[string]tools.Tool {
 	if script := s.mcp.ScriptTool(); script != nil {
 		set = append(set, script)
 	}
+	// omni's browser, when the session has one, is offered as tools of their own.
+	set = append(set, s.mcp.BrowserTools()...)
 	out := make(map[string]tools.Tool, len(set))
 	for _, t := range append(set, s.extra...) {
 		out[t.Name()] = t

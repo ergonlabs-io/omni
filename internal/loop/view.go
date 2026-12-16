@@ -31,12 +31,14 @@ type steps struct {
 	waitingAt uint64
 	todo      todoFold
 	turns     turnFold
+	said      saidFold
 }
 
 func (s *steps) add(e event.Entry) {
 	s.mail.Add(e)
 	s.todo.add(e)
 	s.turns.add(e)
+	s.said.add(e)
 	if _, ok := e.Item.Body.(event.UserMessage); ok && strings.HasPrefix(string(e.Item.ID), waitingItem) {
 		s.waitingAt = e.Seq
 	}
@@ -193,4 +195,49 @@ func (s *Session) look(ask func(v *view)) error {
 	}
 	ask(&s.view)
 	return nil
+}
+
+// saidFold keeps the latest messages the person typed in this session, which are
+// the only words omni's browser may type into a page without asking each time. A
+// peer's, a parent's or omni's own messages are not the person's.
+type saidFold struct {
+	texts []string
+}
+
+// The person's messages the browser may type from, and how much of each.
+const (
+	saidKept  = 3
+	saidBytes = 8 << 10
+)
+
+func (f *saidFold) add(e event.Entry) {
+	m, ok := e.Item.Body.(event.UserMessage)
+	if !ok || m.Source != event.SourceHuman {
+		return
+	}
+	var b strings.Builder
+	for _, p := range m.Content {
+		if p.Type == event.PartText {
+			b.WriteString(p.Text)
+			b.WriteString("\n")
+		}
+	}
+	text := strings.TrimSpace(b.String())
+	if text == "" {
+		return
+	}
+	if len(text) > saidBytes {
+		text = text[:saidBytes]
+	}
+	f.texts = append(f.texts, text)
+	f.texts = f.texts[max(0, len(f.texts)-saidKept):]
+}
+
+// said is the person's latest messages, oldest first.
+func (s *Session) said() []string {
+	var out []string
+	if err := s.look(func(v *view) { out = slices.Clone(v.said.texts) }); err != nil {
+		return nil
+	}
+	return out
 }

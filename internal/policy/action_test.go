@@ -472,3 +472,49 @@ func TestADocumentReadIsAnActionOnlyTheDocToolHas(t *testing.T) {
 		t.Errorf("a rule can't name the files origin: %v", err)
 	}
 }
+
+// A grant lets a tainted session's step through only as far as omni's own floor says:
+// the step it covers, at tier 0 and no wider flow, never a download, a submit or a
+// sign-in, and no rule file can test for one.
+func TestAGrantCoversOnlyItsOwnSteps(t *testing.T) {
+	rules := New(Layers{})
+	check := func(class event.ActionClass, flow event.ActionFlow, grant Grant) Decision {
+		t.Helper()
+		v, err := rules.Check(context.Background(), Query{
+			Subject: event.Subject{Type: SubjectTool, Tool: "mcp:omni.browser/x", Action: &event.Action{Origin: "https://museum.example", Tier: event.TierBrowse, Class: class, Flow: flow}},
+			Tainted: true, Grant: grant,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.Decision
+	}
+	for _, c := range []struct {
+		class event.ActionClass
+		flow  event.ActionFlow
+		grant Grant
+		want  Decision
+	}{
+		{event.ClassNavigate, event.FlowNone, GrantSite, Allow},
+		{event.ClassNavigate, event.FlowNone, GrantNone, Ask},
+		{event.ClassNavigate, event.FlowCrossOrigin, GrantSite, Ask},
+		{event.ClassNavigate, event.FlowNone, GrantTyping, Ask},
+		{event.ClassDismiss, event.FlowNone, GrantSite, Allow},
+		{event.ClassDismiss, event.FlowNone, GrantNone, Ask},
+		{event.ClassType, event.FlowRequest, GrantTyping, Allow},
+		{event.ClassType, event.FlowRequest, GrantSite, Ask},
+		{event.ClassType, event.FlowPage, GrantTyping, Ask},
+		{event.ClassDownload, event.FlowNone, GrantSite, Ask},
+		{event.ClassSubmit, event.FlowNone, GrantSite, Ask},
+		{event.ClassSignIn, event.FlowNone, GrantSite, Person},
+	} {
+		if got := check(c.class, c.flow, c.grant); got != c.want {
+			t.Errorf("%s %s %q: %s, want %s", c.class, c.flow, c.grant, got, c.want)
+		}
+	}
+	for _, line := range []string{"tool * grant:site allow", "tool mcp:* tainted class:navigate grant:site allow"} {
+		if _, err := Parse("user", line); err == nil {
+			t.Errorf("a rule file tested a grant: %s", line)
+		}
+	}
+}

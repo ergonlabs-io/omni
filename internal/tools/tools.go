@@ -396,3 +396,18 @@ func Ask(ctx context.Context, id event.ItemID, req event.ApprovalRequest, env En
 	}
 	return decision, nil
 }
+
+// PolicyNamer is a tool that policy knows by another tool's name, as one of the mcp
+// tool's servers offered to the model directly is still a call of mcp: the rules
+// written for mcp answer it, and nothing about it is new to them.
+type PolicyNamer interface {
+	PolicyName() string
+}
+
+// PolicyName is the name policy judges a call of t by.
+func PolicyName(t Tool, name string) string {
+	if p, ok := t.(PolicyNamer); ok {
+		return p.PolicyName()
+	}
+	return name
+}

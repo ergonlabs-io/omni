@@ -45,6 +45,7 @@ const (
 	navigateTool = "browser_navigate"
 	typeTool     = "browser_type"
 	clickTool    = "browser_click"
+	downloadTool = "browser_download"
 	selectTool   = "browser_select"
 	checkTool    = "browser_check"
 	takeoverTool = "browser_request_takeover"
@@ -73,8 +74,19 @@ type stepPlan struct {
 	Offered bool `json:"offered,omitempty"`
 	// Scripted says where the step sends is the page's script's to decide: a
 	// javascript: link or form action, which has no address to show.
-	Scripted bool   `json:"scripted,omitempty"`
-	Refusal  string `json:"refusal"`
+	Scripted bool `json:"scripted,omitempty"`
+	// OfferedBefore says a navigation's address is exactly one a link on a page of its
+	// own site pointed to, in an earlier read.
+	OfferedBefore bool `json:"offeredBefore,omitempty"`
+	// Dismiss says a click is on a plain button by one of the browser's few names for
+	// closing a notice, which sends nowhere it can see; Label is that name, which the
+	// daemon checks against its own list. Neither is ever shown to anyone.
+	Dismiss bool   `json:"dismiss,omitempty"`
+	Label   string `json:"label,omitempty"`
+	// Field names the field a typing step types into, for typing the person's words
+	// into each field once.
+	Field   string `json:"field,omitempty"`
+	Refusal string `json:"refusal"`
 	// Point is where on the viewport the element is, for a pane to show. It is a
 	// place, never words, and the model doesn't get it.
 	Point *firstparty.Point `json:"point,omitempty"`
@@ -89,6 +101,8 @@ type browsing struct {
 	// person asked about a submit can see what it may send. They are in memory only:
 	// the approval's log entry has their lengths, and the texts are a capture.
 	words map[string][]string
+	// grants are what the person's yeses cover (see browsergrant.go).
+	grants grants
 }
 
 // maxWords is how many typed texts a connection keeps for each origin.
@@ -105,9 +119,13 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 	if err != nil {
 		return tools.Result{}, err
 	}
+	m.mu.Lock()
+	j := m.judge(browsingOf(conn), def.Name, in, plan, &action)
+	m.mu.Unlock()
 	verdict, err := env.Check(ctx, policy.Query{
 		Subject: event.Subject{Type: policy.SubjectTool, Tool: "mcp:" + s.Name + "/" + def.Name, Action: &action},
 		Server:  s.policyOrigin(),
+		Grant:   j.grant,
 	})
 	if err != nil {
 		return tools.Result{}, err
@@ -160,6 +178,11 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 		if verdict.Decision == policy.Person {
 			req.ReasonCode = event.ReasonPersonOnly
 		}
+		// The question says what else a yes covers (policy.Prompt words it), so the
+		// person knows what they are giving.
+		if j.offer != "" && req.Subject.Consequence != nil {
+			req.Subject.Consequence.Grants = j.offer
+		}
 		asked = true
 		decision, err := m.askStep(ctx, event.ItemID(call.ID+"-approval"), req, env, planned)
 		if errors.Is(err, errPlanExpired) {
@@ -177,6 +200,12 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 			report(firstparty.StepFailed)
 			logged(event.StepRejected)
 			return tools.Result{}, refused("%s was not approved, so it did not happen.%s", def.Name, decision.Said())
+		}
+		// The person said yes to a question that said what else it covers.
+		if j.offer != "" {
+			m.mu.Lock()
+			browsingOf(conn).grants.granted(j.offer, action.Origin)
+			m.mu.Unlock()
 		}
 	}
 
@@ -200,7 +229,13 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 		result.Unknown = true
 		return result, encodeErr
 	}
+	if def.Name == downloadTool {
+		res = keepDownload(res, env.Workspace, action.Origin)
+	}
 	m.took(conn, def.Name, in, action)
+	m.mu.Lock()
+	browsingOf(conn).grants.ran(def.Name, j, action)
+	m.mu.Unlock()
 	if res.IsError {
 		report(firstparty.StepFailed)
 		logged(event.StepFailed)
@@ -261,7 +296,8 @@ func decodePlan(res toolResult, plan *stepPlan) bool {
 // word, and one the policy doesn't know is unknown, which it denies.
 func (m *Servers) action(conn *connection, tool string, in input, plan stepPlan, tier event.ActionTier) (event.Action, error) {
 	where := plan.URL
-	if goesTo(tool) {
+	// A download is asked about as the site the file comes from.
+	if goesTo(tool) || tool == downloadTool {
 		where = plan.Target
 	}
 	origin, err := policy.Origin(where)
@@ -332,7 +368,7 @@ func (m *Servers) flow(conn *connection, tool string, in input, origin string, p
 		if args.Submit {
 			sent = policy.HighestFlow(words, typed)
 		}
-	case clickTool:
+	case clickTool, downloadTool:
 		sent = typed
 	case selectTool:
 		// The option chosen is words, as typing is.
@@ -370,10 +406,7 @@ func (b *browsing) seenOrigins() map[string]bool {
 func (m *Servers) took(conn *connection, tool string, in input, action event.Action) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if conn.browsing == nil {
-		conn.browsing = &browsing{seen: map[string]bool{}, typed: map[string]event.ActionFlow{}, words: map[string][]string{}}
-	}
-	b := conn.browsing
+	b := browsingOf(conn)
 	b.seen[action.Origin] = true
 	if tool == typeTool {
 		before := b.typed[action.Origin]

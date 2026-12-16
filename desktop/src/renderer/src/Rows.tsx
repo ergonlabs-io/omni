@@ -137,14 +137,18 @@ function ToolRow({ row, log, view, found, folded }: { row: Row; log: LogState; v
   const word = sent?.word ?? statusWord(item.status, notFinished)
   const diff = log.rows.find((r) => isKind(r.item, 'diff') && r.item.toolCallId === item.toolCallId)
   const change = diff && isKind(diff.item, 'diff') ? diff.item.changes?.[0] : undefined
+  // A browser step that ended says what it did in omni's words ("Opened …"), so its
+  // row reads that rather than what it was doing.
+  const did = log.rows.find((r) => isKind(r.item, 'activity') && r.item.toolCallId === item.toolCallId)
+  const title = did && isKind(did.item, 'activity') && did.item.text ? did.item.text : item.title
   const hasDetail = !!detail
   const open = hasDetail && (chosen ?? ((failed && !folded) || view === 'verbose'))
   return (
     <div className="tool-block" data-item={item.id}>
       <button className={failed ? 'tool-row bad' : 'tool-row'} aria-expanded={hasDetail ? open : undefined} onClick={() => setChosen(!open)}>
         <span className="ico">{running ? <Spinner /> : <Icon name={item.tool === 'message' ? 'session' : (TOOL_ICONS[item.toolKind] ?? 'tool')} size={14} />}</span>
-        <span className="t" title={item.title}>
-          {item.title}
+        <span className="t" title={title}>
+          {title}
           {row.startedEarlier && <span className="earlier-tag"> started earlier</span>}
         </span>
         {change && <Stat added={change.added} removed={change.removed} />}
@@ -275,6 +279,8 @@ function ItemRow({ row, log, view, tainted, refusal, state, kind, stops, senders
   if (isKind(item, 'diff')) return null
   if (isKind(item, 'document_check')) return <DocumentCheckRow item={item} onShow={onShowDocument} />
   if (isKind(item, 'todo')) return null // pinned under the latest message, and in the rail
+  // A browser step's own record is folded into its tool row, which shows its words.
+  if (isKind(item, 'activity')) return null
   if (isKind(item, 'notice') && item.code === SANDBOX_NOTE) return <SandboxNote id={item.id} log={log} kind={kind} />
   if (isKind(item, 'notice')) return <NoticeRow item={item} onTryAgain={onTryAgain} keyFix={fixer} />
   return <UnknownRow item={item} />

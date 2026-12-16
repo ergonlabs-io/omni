@@ -111,6 +111,11 @@ const TOOLS = [
     },
   },
   {
+    name: 'browser_download',
+    description: 'Download the file a link points to, into the project\'s Downloads folder. Documents, spreadsheets, slides, PDFs, pictures and text only, up to 10 MB. The person is asked every time.',
+    inputSchema: { type: 'object', properties: { ref: { type: 'string', description: 'Ref of the link to the file.' } }, required: ['ref'], additionalProperties: false },
+  },
+  {
     name: 'browser_switch_tab',
     description: 'Make a tab that opened by itself the one steps act on, by the number omni gave it when it said the tab opened. What it shows is untrusted, like any page.',
     inputSchema: { type: 'object', properties: { tab: { type: 'number', description: 'The tab\'s number, from omni\'s note that it opened.' } }, required: ['tab'], additionalProperties: false },
@@ -289,6 +294,7 @@ const state = {
   paused: false,
   closing: false,
   shown: new Map(), // ref -> what the last read showed of it
+  offeredBy: new Map(), // origin -> the link addresses its pages' reads showed, to that origin
   plans: new Map(),
   lease: null, // the session holding the browser, by its lease's token
   // held is a person's takeover from the pane (BR-31). The daemon owns it: adopt
@@ -488,7 +494,9 @@ async function browser() {
       // Popup blocking stays on: Playwright's default turns it off, so a page could open
       // windows with no click.
       ignoreDefaultArgs: [...(opts.osKeys ? KEYCHAIN_DEFAULTS : []), '--disable-popup-blocking'],
-      acceptDownloads: false,
+      // Downloads are taken, so that browser_download can keep the one the person said
+      // yes to; any other is cancelled as it starts (see onDownload).
+      acceptDownloads: true,
       serviceWorkers: 'block',
       timeout: LAUNCH_TIMEOUT,
     });
@@ -1873,6 +1881,7 @@ function switched() {
 
 function watch(page) {
   tabID(page);
+  page.on('download', (d) => onDownload(page, d));
   page.on('request', (r) => ownRedirect(page, r));
   // Only a new document counts for navCount: a pushState or a hash change keeps the
   // page a step is reading. Page.frameNavigated is the cross-document one.
@@ -2413,6 +2422,7 @@ function inPage(el, req) {
         form: !!form, formAction, formPassword, formWords, unreadable, linked: !!link && !script,
         captcha: /captcha|recaptcha|hcaptcha|turnstile|arkoselabs/i.test(location.href) || !!el.closest('[class*=captcha i],[id*=captcha i]'),
         frame: location.href,
+        field: `${location.origin}${location.pathname}|${tag}|${el.id || el.getAttribute('name') || [...doc.querySelectorAll(tag)].indexOf(el)}`.slice(0, 300),
       };
     }
     case 'credpage': {
@@ -2650,7 +2660,10 @@ async function snapshot(p, o) {
   const shown = new Map();
   const out = clean(tree, [...secrets], shown);
   // A recording's reads are its own: they leave the refs a step would use alone.
-  if (!scratch) state.shown = shown;
+  if (!scratch) {
+    state.shown = shown;
+    keepOffered(p.url(), shown);
+  }
   return out;
 }
 
@@ -3213,6 +3226,7 @@ async function plan(tool, args) {
     out.target = checkURL(args.url);
     out.class = 'navigate';
     out.offered = offered(out.target, url);
+    out.offeredBefore = offeredBefore(out.target);
   } else if (tool === 'browser_switch_tab') {
     // Steps go to the tab's page, at the address it has: the person is asked about
     // that site, as for going there, and the step holds only while the tab is there.
@@ -3221,6 +3235,17 @@ async function plan(tool, args) {
     out.class = 'navigate';
   } else if (!out.origin) {
     refuse('No page is open yet: use browser_navigate first.');
+  }
+  if (tool === 'browser_download') {
+    // A download is a click on a link to the file, judged as one, and asked about as a
+    // download whatever the link's words say.
+    const { handle, f } = await facts(p, args.ref);
+    if (!f.href || !f.linked) refuse(`${args.ref} isn't a link, so it can't be downloaded. Use browser_download on the link to the file.`);
+    usable('browser_click', f, args);
+    out.handle = handle;
+    out.element = describe(p, args.ref);
+    out.class = highest('download', classify('browser_click', f, args));
+    out.target = String(f.href);
   }
   if (tool === 'browser_click' || tool === 'browser_type' || tool === 'browser_select' || tool === 'browser_check') {
     const { handle, f } = await facts(p, args.ref);
@@ -3233,6 +3258,15 @@ async function plan(tool, args) {
     out.class = classify(tool, f, args);
     out.target = targetOf(tool, f, args, out.class);
     out.scripted = !out.target && scriptedOf(tool, f, args);
+    if (tool === 'browser_click' && !out.target && !out.scripted) {
+      const shownAs = state.shown.get(args.ref);
+      if (shownAs && dismissable(f, out.class, shownAs.name)) {
+        out.dismiss = true;
+        out.label = String(shownAs.name).trim().toLowerCase().replace(/\s+/g, ' ');
+      }
+    }
+    // Which field this is, so the daemon can let the person's words into each only once.
+    if (tool === 'browser_type' || tool === 'browser_select') out.field = f.field;
   }
   if (tool === 'browser_request_takeover') {
     // Only the person can show the browser in a window, and not every browser may have
@@ -3241,6 +3275,63 @@ async function plan(tool, args) {
     out.takeover = true;
   }
   return out;
+}
+
+// The most link addresses kept for each origin, and origins kept, for offeredBefore.
+const OFFERED_MAX = 2000;
+const OFFERED_ORIGINS = 50;
+
+// keepOffered remembers the links a read of a page showed that stay on its own origin:
+// a later step may go to one without the model having written it, as the daemon
+// judges such an address the page's (see offeredBefore).
+function keepOffered(base, shown) {
+  const origin = originOf(base);
+  if (!origin) return;
+  let set = state.offeredBy.get(origin);
+  if (!set) {
+    set = new Set();
+    state.offeredBy.set(origin, set);
+    while (state.offeredBy.size > OFFERED_ORIGINS) state.offeredBy.delete(state.offeredBy.keys().next().value);
+  }
+  for (const s of shown.values()) {
+    if (!s.url || set.size >= OFFERED_MAX) continue;
+    try {
+      const href = new URL(s.url, base).href;
+      if (originOf(href) === origin) set.add(href);
+    } catch {
+      // An href that isn't an address offers nothing.
+    }
+  }
+}
+
+// offeredBefore is whether an address is, exactly, one a link on a page of its own
+// origin pointed to, in any read since the browser started.
+function offeredBefore(target) {
+  const set = state.offeredBy.get(originOf(target));
+  return !!set && set.has(target);
+}
+
+// DISMISS are the only names a click may have to close a notice without asking: a
+// cookie banner's or a popup's. The daemon holds the same list and checks it again.
+const DISMISS = ['reject all', 'no thanks', 'close', 'dismiss', 'not now'];
+// DISMISS_SHOWN is the most elements so named a page may show for any of them to
+// count: a page of many Close buttons could spell something out by which is clicked.
+const DISMISS_SHOWN = 2;
+
+function dismissName(name) {
+  return DISMISS.includes(String(name || '').trim().toLowerCase().replace(/\s+/g, ' '));
+}
+
+// dismissable is whether a click only closes a notice: a plain button by one of
+// DISMISS's names, in no form, no link, no control, sending nowhere omni can see, on a
+// page that shows few of them.
+function dismissable(f, cls, name) {
+  if (cls !== 'submit' || !dismissName(name)) return false;
+  if (f.form || f.submits || f.href || f.linked || f.linkScript || f.formScript || f.unsure || f.mayGo || f.mayScript || f.several) return false;
+  if (f.inControl || f.editable || f.checkable || f.captcha || f.unreadable) return false;
+  let named = 0;
+  for (const s of state.shown.values()) if (dismissName(s.name)) named++;
+  return named >= 1 && named <= DISMISS_SHOWN;
 }
 
 // offered is whether an address is, exactly, one a link in the last read of this page
@@ -3338,6 +3429,70 @@ function classify(tool, f, args) {
   return highest('submit', ...consequences(f.words));
 }
 
+// The most a download may be: its bytes go back to the daemon in the step's answer,
+// which is bounded at 16 MB, as base64.
+const DOWNLOAD_MAX = 10 << 20;
+const DOWNLOAD_WAIT = 20000;
+
+// armed is the one download a browser_download step the person said yes to waits
+// for, on its own page. Every other download is cancelled as it starts: a page can
+// start one at any time, and nothing it saves should land anywhere.
+let armed = null;
+
+function onDownload(page, d) {
+  if (armed && armed.page === page) {
+    const take = armed.take;
+    armed = null;
+    take(d);
+    return;
+  }
+  d.cancel().catch(() => {});
+}
+
+// takeDownload clicks a link with one download armed, and reads what came, whole, up
+// to DOWNLOAD_MAX. Nothing is kept on disk past the read.
+async function takeDownload(pg, ref) {
+  let timer;
+  const came = new Promise((resolve) => {
+    armed = { page: pg, take: resolve };
+    timer = setTimeout(() => resolve(null), DOWNLOAD_WAIT);
+  });
+  try {
+    await pg.locator(`aria-ref=${ref}`).click({ timeout: ACTION_TIMEOUT });
+  } catch (e) {
+    armed = null;
+    clearTimeout(timer);
+    return text(`It wasn't clicked: ${clickError(e)}`, true);
+  }
+  const d = await came;
+  clearTimeout(timer);
+  armed = null;
+  if (!d) return text('No file came from that link. Read the page again: it may have opened a page instead.', true);
+  const chunks = [];
+  let size = 0;
+  try {
+    const stream = await d.createReadStream();
+    for await (const chunk of stream) {
+      size += chunk.length;
+      if (size > DOWNLOAD_MAX) {
+        stream.destroy();
+        await d.cancel().catch(() => {});
+        await d.delete().catch(() => {});
+        return text('The file is over 10 MB, so it wasn\'t kept.', true);
+      }
+      chunks.push(chunk);
+    }
+  } catch (e) {
+    await d.delete().catch(() => {});
+    return text(`The file didn't download: ${firstLine(e)}`, true);
+  }
+  const failed = await d.failure().catch(() => 'unknown');
+  await d.delete().catch(() => {});
+  if (failed) return text(`The file didn't download: ${failed}`, true);
+  const head = JSON.stringify({ url: d.url(), name: d.suggestedFilename(), size });
+  return { content: [{ type: 'text', text: head }, { type: 'resource', resource: { uri: 'omni-download:file', mimeType: 'application/octet-stream', blob: Buffer.concat(chunks).toString('base64') } }] };
+}
+
 function remember(p) {
   const id = crypto.randomBytes(16).toString('hex');
   p.made = Date.now();
@@ -3366,11 +3521,14 @@ async function approved(id, tool, args) {
   if (p.handle) {
     const { handle, f } = await facts(now, args.ref);
     const same = await handle.evaluate((a, b) => a === b, p.handle).catch(() => false);
-    usable(tool, f, args);
-    const cls = classify(tool, f, args);
+    // A download is a link's click, judged as one (see plan).
+    const as = tool === 'browser_download' ? 'browser_click' : tool;
+    if (tool === 'browser_download' && (!f.href || !f.linked)) refuse('The element changed after this step was approved, so it wasn\'t taken. Read the page again.');
+    usable(as, f, args);
+    const cls = tool === 'browser_download' ? highest('download', classify(as, f, args)) : classify(tool, f, args);
     if (!same || cls !== p.class) refuse('The element changed after this step was approved, so it wasn\'t taken. Read the page again.');
     // A page can point a link or a form somewhere else while a person is asked.
-    const target = targetOf(tool, f, args, cls);
+    const target = tool === 'browser_download' ? String(f.href) : targetOf(tool, f, args, cls);
     if (target !== p.target || (!target && scriptedOf(tool, f, args)) !== !!p.scripted) refuse('Where this step sends to changed after this step was approved, so it wasn\'t taken. Read the page again.');
   }
   return p;
@@ -3442,6 +3600,8 @@ async function act(tool, args, p) {
       const body = hits.length ? hits.slice(0, FIND_MAX).join('\n') + (hits.length > FIND_MAX ? `\n[${hits.length - FIND_MAX} more not shown]` : '') : '(nothing found)';
       return text(`${header(pg)}\n${cap(body, READ_CAP)}`);
     }
+    case 'browser_download':
+      return takeDownload(pg, args.ref);
     case 'browser_click': {
       const before = pg.url();
       try {
@@ -4635,6 +4795,12 @@ async function call(params, lease) {
         // person's question and the log, so they go without it.
         const out = { plan: id, url: hideTyped(p.url, 'typed-by-the-person'), target: hideTyped(p.target, 'typed-by-the-person'), class: p.class, element: hideTyped(p.element), takeover: p.takeover };
         if (p.offered) out.offered = true;
+        if (p.offeredBefore) out.offeredBefore = true;
+        if (p.dismiss) {
+          out.dismiss = true;
+          out.label = p.label;
+        }
+        if (p.field) out.field = p.field;
         if (p.scripted) out.scripted = true;
         if (p.point) out.point = p.point;
         return json(out);

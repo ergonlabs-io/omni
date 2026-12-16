@@ -121,7 +121,16 @@ var (
 	// requests that carried it go at the same sweep, even under a running or followed
 	// session's writer (sessionlog.RemoveRequests). A request stored after is caught by
 	// the loop (loop.outlived).
-	captures = Control{What: "keeping screenshots and page captures apart from the rest, and deleting them soon", in: "internal/daemon/api/captures.go"}
+	// A tainted session would ask before nearly every browser step; a yes that covers a
+	// site, or typing the person's own words there, is what keeps asking rare enough to
+	// mean something, and covers nothing that sends, downloads or signs in.
+	siteGrants = Control{What: "one question per site in a task, covering only its own pages and links", in: "internal/mcp/browsergrant.go"}
+	typedWords = Control{What: "typing your own words on a site after one question, and asking before any other text", in: "internal/mcp/browsergrant.go"}
+	// A hosted model fetching files would reach for curl, out of the browser's sight;
+	// in it, each download is asked about and only a document a person reads is kept,
+	// marked so that reading it counts as outside content.
+	browserDownloads = Control{What: "browser downloads asked about every time, kept only if they are documents or pictures, and marked as downloads", in: "internal/mcp/browserdownload.go"}
+	captures         = Control{What: "keeping screenshots and page captures apart from the rest, and deleting them soon", in: "internal/daemon/api/captures.go"}
 	// retention: the daemon deletes sessions nothing has touched for retention_days (90
 	// by default) at start and every hour, by session.gc's rules (SweepSessions).
 	retention = Control{What: "deleting old session records on a schedule", in: "internal/daemon/api/retention.go"}
@@ -176,7 +185,7 @@ var rules = map[Level]rule{
 	PublicSites: {
 		name:     "public_sites",
 		title:    "the browser on real websites",
-		needs:    []*Control{&permissionRules, &taintTracking, &taintGate, &actionRules, &egress, &captures, &retention},
+		needs:    []*Control{&permissionRules, &taintTracking, &taintGate, &actionRules, &egress, &captures, &retention, &siteGrants, &typedWords},
 		meantime: "Until then omni's browser works only on practice sites on this computer.",
 	},
 	SignedIn: {
@@ -192,7 +201,7 @@ var rules = map[Level]rule{
 	RealModel: {
 		name:  "real_model",
 		title: "a hosted AI model driving the browser in a native session",
-		needs: []*Control{&sandboxReview, &browserReview},
+		needs: []*Control{&sandboxReview, &browserReview, &siteGrants, &typedWords, &browserDownloads},
 		meantime: "Until then only a model running on this computer, or a scripted one, can use omni's browser in a native session. " +
 			"Claude Code or Codex launched with --browser can use it on your own plan. " +
 			"native.allow_real_credentials in omni.conf doesn't change this, and nor does a key you added with omni key add. " +

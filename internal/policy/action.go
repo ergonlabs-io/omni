@@ -19,7 +19,7 @@ import (
 // treated as the worst it could be.
 var (
 	classes = []event.ActionClass{
-		event.ClassRead, event.ClassNavigate, event.ClassType, event.ClassDownload, event.ClassSubmit,
+		event.ClassRead, event.ClassNavigate, event.ClassDismiss, event.ClassType, event.ClassDownload, event.ClassSubmit,
 		event.ClassSignIn, event.ClassSecurity, event.ClassDelete, event.ClassPay,
 		event.ClassCaptcha, event.ClassTrade,
 	}
@@ -197,6 +197,7 @@ var (
 	classWords = map[event.ActionClass]string{
 		event.ClassRead:     "Read a page on %s",
 		event.ClassNavigate: "Go to %s",
+		event.ClassDismiss:  "Close a notice on %s",
 		event.ClassType:     "Type into a page on %s, without sending it",
 		event.ClassDownload: "Download a file from %s",
 		event.ClassSubmit:   "Submit, send or publish something on %s",
@@ -234,6 +235,7 @@ var undoWords = map[event.ActionClass]struct {
 }{
 	event.ClassRead:     {event.UndoYes, "Nothing on the site changes."},
 	event.ClassNavigate: {event.UndoYes, "You can go back."},
+	event.ClassDismiss:  {event.UndoYes, "It only closes a notice."},
 	event.ClassType:     {event.UndoYes, "Nothing is sent yet."},
 	event.ClassDownload: {event.UndoYes, "You can delete the file afterwards."},
 	event.ClassSubmit:   {event.UndoMaybeNot, "Once sent, it may not be possible to take back."},
@@ -301,12 +303,33 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 		// which holds no words of a page's or the model's and is read only by a client
 		// with the capture grant.
 		c.Detail = given.Detail
+		// A yes that covers more of the session is asked as such, and only in the
+		// signed-out browser, for the steps omni lets a grant cover.
+		if a.Tier == event.TierBrowse && (given.Grants == event.GrantSite && class == event.ClassNavigate || given.Grants == event.GrantTyping && class == event.ClassType) {
+			c.Grants = given.Grants
+		}
 	}
 	title := c.Summary + ", " + c.Browser + "."
-	if c.SendsTo != "" {
-		title += " What it sends goes to " + c.SendsTo + "."
+	switch c.Grants {
+	case event.GrantSite:
+		// Only a front page or a link a page offered is asked about this way: its address
+		// is the site's or the page's, not words the session chose.
+		c.Data = ""
+		c.Undo, c.UndoText = undo(class, event.FlowNone)
+		c.Summary = "Open " + origin + " for this task"
+		title = c.Summary + ", " + c.Browser + "? omni will read pages there and follow the links they offer, for the rest of this task. " +
+			"It asks before typing, sending or downloading anything there."
+	case event.GrantTyping:
+		c.Summary = "Type what you wrote into " + origin
+		title = c.Summary + ", " + c.Browser + "? Nothing is sent yet. For the rest of this task omni types your own words there without asking, " +
+			"and asks before typing anything else, sending or downloading."
 	}
-	title += " " + c.UndoText + flowWords[flow]
+	if c.Grants == "" {
+		if c.SendsTo != "" {
+			title += " What it sends goes to " + c.SendsTo + "."
+		}
+		title += " " + c.UndoText + flowWords[flow]
+	}
 	req.ReasonCode = event.ReasonAction
 	if v.Decision == Person {
 		req.ReasonCode = event.ReasonPersonOnly
@@ -394,6 +417,7 @@ func cutValue(s string) (string, int) {
 var doingWords = map[event.ActionClass]string{
 	event.ClassRead:     "Reading a page on %s",
 	event.ClassNavigate: "Going to %s",
+	event.ClassDismiss:  "Closing a notice on %s",
 	event.ClassType:     "Typing into a page on %s",
 	event.ClassDownload: "Downloading a file from %s",
 	event.ClassSubmit:   "Submitting something on %s",
@@ -424,6 +448,7 @@ var (
 	didWords = map[event.ActionClass]string{
 		event.ClassRead:     "Read a page on %s",
 		event.ClassNavigate: "Went to %s",
+		event.ClassDismiss:  "Closed a notice on %s",
 		event.ClassType:     "Typed into a page on %s, without sending it",
 		event.ClassDownload: "Downloaded a file from %s",
 		event.ClassSubmit:   "Submitted, sent or published something on %s",
@@ -438,6 +463,7 @@ var (
 	wouldWords = map[event.ActionClass]string{
 		event.ClassRead:     "read a page on %s",
 		event.ClassNavigate: "go to %s",
+		event.ClassDismiss:  "close a notice on %s",
 		event.ClassType:     "type into a page on %s",
 		event.ClassDownload: "download a file from %s",
 		event.ClassSubmit:   "submit, send or publish something on %s",

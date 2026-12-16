@@ -176,7 +176,7 @@ const BrowserName = Prefix + "browser"
 // without asking, because what decides about a step is the browser's own
 // question to a person, in omni.
 var BrowserTools = []string{
-	"browser_navigate", "browser_read", "browser_find", "browser_click", "browser_type",
+	"browser_navigate", "browser_read", "browser_find", "browser_click", "browser_type", "browser_download",
 	"browser_switch_tab", "browser_screenshot", "browser_request_takeover",
 }
 

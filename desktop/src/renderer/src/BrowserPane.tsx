@@ -205,7 +205,7 @@ export function BrowserPane({ api, offline, over, width, onWidth, onClose, onSto
               aria-pressed={held}
               disabled={busy || heldElsewhere || !!cantTake}
               aria-describedby={cantTake ? 'browser-take-refusal' : undefined}
-              title={cantTake ?? (heldElsewhere ? 'Another window has control' : held ? 'Hand the browser back to the agent' : heldLeft ? 'Take control here' : 'Take control of the browser. The agent waits.')}
+              title={cantTake ? undefined : (heldElsewhere ? 'Another window has control' : held ? 'Hand the browser back to the agent' : heldLeft ? 'Take control here' : 'Take control of the browser. The agent waits.')}
               onClick={() => void run(() => (held ? api!.handBack() : api!.takeover()))}
             >
               <Icon name={held ? 'check' : 'hand'} size={13} />

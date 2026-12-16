@@ -127,12 +127,28 @@ type Query struct {
 	// them: one that asks or denies still does, and an allow's budget still counts,
 	// but no allow adds to what the link grants. See LinkNeeds.
 	Link *Link
+	// Grant says a browser step is inside what the person said yes to earlier in
+	// this session, through a question omni worded: site, for going to an address on
+	// a site they let the browser open, or typing, for typing their own words on a
+	// site they let it type on. Only omni's browser glue sets it (internal/mcp), only
+	// for a step that meets that grant's conditions, and only omni's floor tests it:
+	// a rule from anywhere else can't name it (see parseLines).
+	Grant Grant
 	// Memory says what a call of omni's memory server does, as <action>:<scope>, such
 	// as write:project, and rules test it as memory:. The daemon sets it from what it
 	// knows of the call, as with an action, so a model can't name one and nothing can
 	// vouch for a call that isn't memory's: see validMemory.
 	Memory string
 }
+
+// Grant is what a person's earlier yes covers of a browser step: see Query.Grant.
+type Grant string
+
+const (
+	GrantNone   Grant = ""
+	GrantSite   Grant = "site"
+	GrantTyping Grant = "typing"
+)
 
 // Link is a project link's grants to the peer, in the project the query is about.
 type Link struct {
@@ -218,6 +234,7 @@ const (
 	factClass    = "class"
 	factFlow     = "flow"
 	factMemory   = "memory"
+	factGrant    = "grant"
 )
 
 // facts lists what a query's conditions can see. Everything a rule can test goes
@@ -247,6 +264,9 @@ func (q Query) facts() []fact {
 				fact{factClass, string(known(a.Class, classes, event.ClassUnknown))},
 				fact{factFlow, string(known(a.Flow, flows, event.FlowUnknown))},
 			)
+			if q.Grant == GrantSite || q.Grant == GrantTyping {
+				out = append(out, fact{factGrant, string(q.Grant)})
+			}
 		}
 	case SubjectMessage:
 		if q.Scope.Type != "" {
@@ -269,6 +289,7 @@ var toolFacts = map[string][]string{
 	factClass:    append(names(classes), string(event.ClassUnknown)),
 	factFlow:     append(names(flows), string(event.FlowUnknown)),
 	factMemory:   nil,
+	factGrant:    {string(GrantSite), string(GrantTyping)},
 }
 
 // openFacts take any pattern.
@@ -466,6 +487,7 @@ const sourceOmni = "omni"
 var defaults = mustParse(sourceOmni, `
 tool * class:read                  allow
 tool * class:navigate tier:0       allow
+tool * class:dismiss  tier:0       allow
 tool * class:type     flow:request allow
 tool read    * allow
 tool search  * allow
@@ -504,6 +526,15 @@ tool * memory:forget-other:* ask
 // its path or query, a project file included, so it is cross-origin and asked about.
 // Only the daemon gives a call an action, and only to omni's browser's steps, so no
 // other call can match these, as with the defaults' class rules.
+// Three more are let past for a step inside what the person said yes to, through a
+// question omni worded, earlier in this session (Query.Grant), in the signed-out
+// browser only: going to the front page of a site they let the browser open (an
+// address with no path or query carries nothing but the site, which they saw),
+// closing a notice there by one of the few buttons omni names (class dismiss, which
+// only the daemon gives and only within its limits), and typing their own words on a
+// site they let it type on (flow request, which the daemon gives typed text only
+// when it is a run of the person's own message). A link the page offered is flow
+// page, as above.
 // Everything else stays asked: going to another site, typing, clicking, and anything
 // actionFloor or the rules ask about, which this lowers nothing of. The layer takes
 // its first match, so these come before the gate they pass.
@@ -517,6 +548,9 @@ tool *     tainted memory:read:*   allow
 tool *     tainted memory:recall:* allow
 tool *     tainted class:read     flow:none allow
 tool *     tainted class:navigate flow:page allow
+tool *     tainted class:navigate tier:0 flow:none    grant:site   allow
+tool *     tainted class:dismiss  tier:0 flow:none    grant:site   allow
+tool *     tainted class:type     tier:0 flow:request grant:typing allow
 tool mcp:* tainted    ask
 `)
 

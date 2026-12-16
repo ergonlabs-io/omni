@@ -427,7 +427,7 @@ func chromes(t *testing.T, profile string) map[string]string {
 	return found
 }
 
-func TestTheBrowserServerOffersSevenToolsAndNothingElse(t *testing.T) {
+func TestTheBrowserServerOffersItsToolsAndNothingElse(t *testing.T) {
 	t.Parallel()
 	l := newLive(t, newMockSite(t), filepath.Join(shortDir(t), "profile"), false)
 	out := l.ok(`{"server":"omni.browser"}`)
@@ -1200,6 +1200,11 @@ func newMockSite(t *testing.T) *mockSite {
 	t.Helper()
 	s := &mockSite{}
 	s.other = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/file.pdf" {
+			w.Header().Set("Content-Disposition", `attachment; filename="mirror.pdf"`)
+			io.WriteString(w, "%PDF-1.4 mirror")
+			return
+		}
 		w.Header().Set("Content-Type", "text/html")
 		io.WriteString(w, page("Inner", `<p>MARK-cross-origin-iframe</p><button>Cross frame button</button>`))
 	}))
@@ -1290,6 +1295,28 @@ func (s *mockSite) serve(w http.ResponseWriter, r *http.Request) {
 		s.posted = append(s.posted, string(body))
 		s.mu.Unlock()
 		b.WriteString(page("Done", "<h1>Received</h1>"))
+	case "/banner":
+		b.WriteString(page("Banner", nav+`<main><h1>Opening hours</h1><div id="cookies" role="dialog" aria-label="Cookies"><p>This site uses cookies.</p>
+<button onclick="document.getElementById('cookies').remove()">Reject all</button></div>
+<form action="/hit" method="post"><label>Note <input name="note"></label><label>Other <input name="other"></label><button type="submit">Send</button></form></main>`))
+	case "/files":
+		b.WriteString(page("Files", nav+`<main><h1>Files</h1><a href="/file.pdf">Opening hours</a> <a href="/file.bin">Tool</a> <a href="/bounce.pdf">Mirror</a></main>`))
+	case "/file.pdf", "/file.bin":
+		w.Header().Set("Content-Disposition", `attachment; filename="`+strings.TrimPrefix(r.URL.Path, "/")+`"`)
+		w.Header().Set("Content-Type", "application/octet-stream")
+		if r.URL.Path == "/file.pdf" {
+			io.WriteString(w, "%PDF-1.4 opening hours")
+		} else {
+			io.WriteString(w, "\x7fELF\x00binary")
+		}
+		return
+	case "/bounce.pdf":
+		http.Redirect(w, r, s.other.URL+"/file.pdf", http.StatusFound)
+		return
+	case "/autodl":
+		b.WriteString(page("Auto", `<main><h1>Auto</h1><script>location.href='/file.pdf'</script></main>`))
+	case "/closes":
+		b.WriteString(page("Closes", nav+`<main><button>Close</button><button>Close</button><button>Close</button></main>`))
 	case "/flipped":
 		fmt.Fprint(&b, s.flip.Load())
 	case "/form":

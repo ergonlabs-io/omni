@@ -667,9 +667,9 @@ func TestAServersAnswerIsRedactedOfKnownSecrets(t *testing.T) {
 	}
 }
 
-// The browser is one of omni's own servers like any other: turning it on changes
-// neither the system prompt nor the tools, byte for byte, so it costs a session's
-// cache nothing, and the model hears of it in the tail.
+// The browser is offered to the model as tools of its own, with one line in the tail
+// saying what it is for: turning it on leaves the system prompt alone, byte for byte,
+// and adds only the browser's tools to the rest, so a session's cache keeps all else.
 func TestTheBrowserLeavesThePrefixAlone(t *testing.T) {
 	t.Parallel()
 	launcher := firstparty.New(firstparty.Options{
@@ -682,25 +682,30 @@ func TestTheBrowserLeavesThePrefixAlone(t *testing.T) {
 	if err := s.Prepare(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got := mcpBlocks(on.entries()); len(got) != 1 || !strings.Contains(got[0], "- omni.browser: not started") {
+	if got := mcpBlocks(on.entries()); len(got) != 1 || got[0] != mcp.BrowserLine {
 		t.Fatalf("with it on: %q", got)
 	}
 	off := newBench(t)
 	if err := off.session().Prepare(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	prefix := func(p event.ContextPrefix) string {
-		out, err := json.Marshal(struct {
-			System string
-			Tools  any
-		}{p.System, p.Tools})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(out)
+	a, b := prefixOf(t, off.entries()), prefixOf(t, on.entries())
+	if a.System != b.System {
+		t.Fatalf("the system prompt changed:\n%s\n%s", a.System, b.System)
 	}
-	if a, b := prefix(prefixOf(t, off.entries())), prefix(prefixOf(t, on.entries())); a != b {
-		t.Fatalf("the prefix changed:\n%s\n%s", a, b)
+	var rest []event.ToolDefinition
+	browser := 0
+	for _, d := range b.Tools {
+		if strings.HasPrefix(d.Name, "browser_") {
+			browser++
+			continue
+		}
+		rest = append(rest, d)
+	}
+	x, _ := json.Marshal(a.Tools)
+	y, _ := json.Marshal(rest)
+	if browser == 0 || string(x) != string(y) {
+		t.Fatalf("the tools changed by more than the browser's (%d of them):\n%s\n%s", browser, x, y)
 	}
 }
 

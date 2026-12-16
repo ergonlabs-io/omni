@@ -6,6 +6,7 @@
           "examples": [
             "read",
             "navigate",
+            "dismiss",
             "type",
             "download",
             "submit",
@@ -669,6 +670,20 @@
           "anyOf": [
             {
               "$ref": "#/$defs/Capture"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "grants": {
+          "anyOf": [
+            {
+              "examples": [
+                "site",
+                "typing"
+              ],
+              "type": "string"
             },
             {
               "type": "null"

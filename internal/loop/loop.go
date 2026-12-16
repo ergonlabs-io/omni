@@ -455,6 +455,7 @@ func New(cfg Config) (*Session, error) {
 		Sampler:   s.sample,
 		Tainted:   func() bool { tainted, _ := s.taintNow(); return tainted },
 		TaintedBy: func() []event.TaintKind { _, by := s.taintNow(); return by },
+		Said:      s.said,
 		Record:    s.recordItem,
 		Authorize: AuthorizeCall,
 		Script:    cfg.MCPScript,

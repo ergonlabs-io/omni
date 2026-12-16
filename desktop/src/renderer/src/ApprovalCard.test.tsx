@@ -285,6 +285,14 @@ describe('a navigation’s whole address', () => {
   // The buttons, as [label, disabled].
   const buttons = (html: string) => [...html.matchAll(/<button([^>]*)>([^<]*)<\/button>/g)].map((m) => [m[2], (m[1] ?? '').includes('disabled')])
 
+  it('says what a yes covers beyond the step', () => {
+    const base = navigate()
+    const grant = (grants: string) => renderToStaticMarkup(<ApprovalCard request={{ ...base, subject: { ...base.subject, consequence: { ...base.subject.consequence!, grants } } }} tainted onDecide={() => {}} onTellWhy={() => {}} />)
+    expect(grant('site')).toContain('the links its pages offer, for the rest of this task')
+    expect(grant('typing')).toContain('Typing your own words on this site')
+    expect(card()).not.toContain('Covers')
+  })
+
   it('reads the capture the consequence names, and keeps only its addresses', async () => {
     const asked: string[] = []
     const read: ReadCapture = async (sha256, session) => {
