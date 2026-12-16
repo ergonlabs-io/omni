@@ -41,13 +41,18 @@ var installs = map[string][]string{
 
 // ErrNoChrome is a computer with no Chrome or Edge the driver may drive. omni's own
 // Chrome for Testing (omni setup chrome) is used only where it keeps cookies under an
-// OS key on macOS, so it isn't a fallback here.
-var ErrNoChrome = errors.New("no Chrome or Edge is installed that the browser driver can drive")
+// OS key on macOS, so it isn't a fallback here. A person reads it when omni's browser
+// won't start, so it says what to do.
+var ErrNoChrome = errors.New("omni browses the web with Google Chrome or Microsoft Edge, and neither is installed where omni looks. " +
+	"Install Google Chrome, then try again")
 
-// FindChrome is the first installed Chrome or Edge that SystemChrome allows.
+// FindChrome is the first installed Chrome or Edge that SystemChrome allows. When
+// every install is the wrong version, the error is the first one's
+// *ChromeVersionError, which says what to update.
 func FindChrome() (Chrome, error) {
 	home, _ := os.UserHomeDir()
 	var problems []string
+	var wrong *ChromeVersionError
 	for _, at := range installs[runtime.GOOS] {
 		if rest, ok := strings.CutPrefix(at, "~/"); ok {
 			if home == "" {
@@ -65,7 +70,17 @@ func FindChrome() (Chrome, error) {
 		if err == nil {
 			return c, nil
 		}
+		var version *ChromeVersionError
+		if errors.As(err, &version) {
+			version.Browser = browserName(at)
+			if wrong == nil {
+				wrong = version
+			}
+		}
 		problems = append(problems, fmt.Sprintf("%s: %v", at, err))
+	}
+	if wrong != nil {
+		return Chrome{}, wrong
 	}
 	if len(problems) == 0 {
 		return Chrome{}, ErrNoChrome

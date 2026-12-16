@@ -102,7 +102,7 @@ func TestPracticeSitesAndLinuxDontUseChromeForTesting(t *testing.T) {
 	home := t.TempDir()
 	prepare := prepareBrowser(home, func() bool { return false })
 	args, err := prepare(keptAt(enablement.Mock), firstparty.Scope{Project: "prj_ABC234"})
-	if slices.Contains(args, "--os-keys") || (err != nil && !errors.Is(err, driver.ErrNoChrome) && !strings.Contains(err.Error(), "browser driver is pinned")) {
+	if slices.Contains(args, "--os-keys") || (err != nil && !errors.Is(err, driver.ErrNoChrome)) {
 		t.Fatalf("practice: %v %v", args, err)
 	}
 	if err == nil {

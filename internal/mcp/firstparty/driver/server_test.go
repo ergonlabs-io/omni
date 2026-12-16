@@ -24,7 +24,7 @@ func TestThePinnedBundleHoldsThisBuildsServers(t *testing.T) {
 	}
 	sum := sha256.Sum256(manifest)
 	if hex.EncodeToString(sum[:]) != driver.Pinned().Bundle[driver.Platform()].Manifest {
-		livePrerequisiteMissing(t, "the bundle built isn't the pinned one")
+		livePrerequisiteMissing(t, "the bundle in dist/browser-driver was built from other pins: run make browser-driver")
 	}
 	err = fs.WalkDir(driver.Servers, ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {

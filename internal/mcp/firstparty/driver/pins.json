@@ -133,6 +133,6 @@
   },
   "system_chrome": {
     "min_major": 155,
-    "max_major": 158
+    "max_major": 159
   }
 }

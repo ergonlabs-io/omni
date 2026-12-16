@@ -163,10 +163,15 @@ the same way.
   provenance, so the pinned signature, hashes and cooldown carry the weight.
 - A process of the same user outside any sandbox can change the bundle between a
   launch's check and Node opening a file. That's the limit package firstparty states.
-- `system_chrome` is a judgment, not a measurement. Only major 156 has been tested.
-  Chrome ships a major about every four weeks, and Playwright follows. The range
-  allows one major behind the tested one and two ahead, to cover automatic updates
-  between releases of omni. Outside it, the browser server should use the fallback.
+- `system_chrome` is a judgment, not a measurement. The live browser tests have
+  passed on majors 156 and 159 with `playwright-core` 1.64.1, whose own Chromium is
+  156. Chrome ships a major about every four weeks, and Playwright follows. The
+  range reaches one major behind Playwright's Chromium, and ahead only as far as a
+  major the live tests passed on. To widen it, run the live tests
+  (`make test-live`, with `make browser-driver` and `make document-engine` built)
+  on the new Chrome, then raise `max_major`. That needs no `PINS=write`: the range
+  is compiled into omni, not packed in the bundle. Outside it, the browser doesn't
+  start, and the person is told whether to update Chrome or omni.
 - An archive's hash depends on the builder packing it the same way every time,
   gzip included. If a Go upgrade changes gzip's output, `make browser-driver` fails
   until the pins are rewritten with `PINS=write`. That is a pin change like any

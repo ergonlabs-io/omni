@@ -377,6 +377,43 @@ func TestSystemChrome(t *testing.T) {
 	}
 }
 
+// A browser of the wrong version is what a person reads when omni's browser won't
+// start, so it says what to update, in the browser's own words, and never what a pin
+// or a driver is.
+func TestSystemChromeSaysWhatToDo(t *testing.T) {
+	r := driver.Pinned().SystemChrome
+	for _, c := range []struct {
+		version, browser string
+		want             []string
+	}{
+		{fmt.Sprintf("%d.0.1.2", r.MinMajor-3), "Google Chrome", []string{
+			fmt.Sprintf("your Google Chrome: it is version %d", r.MinMajor-3), fmt.Sprintf("version %d or newer", r.MinMajor),
+			"Help, then About Google Chrome", "try again"}},
+		{fmt.Sprintf("%d.0", r.MinMajor-1), "Microsoft Edge", []string{"About Microsoft Edge"}},
+		{fmt.Sprintf("%d.0.9.9", r.MaxMajor+1), "Google Chrome", []string{
+			fmt.Sprintf("your Google Chrome yet: it is version %d", r.MaxMajor+1),
+			fmt.Sprintf("versions %d to %d", r.MinMajor, r.MaxMajor), "Update omni to its newest version"}},
+	} {
+		err := driver.SystemChrome(c.version)
+		var v *driver.ChromeVersionError
+		if !errors.As(err, &v) || !errors.Is(err, driver.ErrNoChrome) {
+			t.Fatalf("%s: %v isn't a version error that counts as no Chrome", c.version, err)
+		}
+		v.Browser = c.browser
+		msg := v.Error()
+		for _, w := range c.want {
+			if !strings.Contains(msg, w) {
+				t.Errorf("%s: %q doesn't say %q", c.version, msg, w)
+			}
+		}
+		for _, jargon := range []string{"pinned", "driver", "playwright", "major"} {
+			if strings.Contains(strings.ToLower(msg), jargon) {
+				t.Errorf("%s: %q says %q", c.version, msg, jargon)
+			}
+		}
+	}
+}
+
 func TestArchiveCheck(t *testing.T) {
 	a := driver.Archive{URL: "https://example.test/x.zip", SHA256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824", Size: 5}
 	if err := a.Check(strings.NewReader("hello")); err != nil {
