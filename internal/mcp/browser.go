@@ -233,9 +233,12 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 		res = keepDownload(res, env.Workspace, action.Origin)
 	}
 	m.took(conn, def.Name, in, action)
-	m.mu.Lock()
-	browsingOf(conn).grants.ran(def.Name, j, action)
-	m.mu.Unlock()
+	if !res.IsError {
+		// A step that didn't happen opened nothing, so it grants nothing.
+		m.mu.Lock()
+		browsingOf(conn).grants.ran(def.Name, j, action)
+		m.mu.Unlock()
+	}
 	if res.IsError {
 		report(firstparty.StepFailed)
 		logged(event.StepFailed)

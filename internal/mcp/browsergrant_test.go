@@ -20,7 +20,7 @@ func TestOnlyWholeRunsOfThePersonsWordsAreTheirs(t *testing.T) {
 		"the zip on my bag broke":  true,
 		"7 Moss Walk":              true,
 		"Ari Lane":                 true,
-		" Ari Lane ":               true,  // trimmed
+		" Ari Lane ":               false, // the space isn't theirs
 		"Ari":                      false, // too short to be more than a letter's choice
 		"he zip on my bag":         false, // not at a word's edge
 		"the zip on my bag brok":   false,
@@ -33,6 +33,12 @@ func TestOnlyWholeRunsOfThePersonsWordsAreTheirs(t *testing.T) {
 		}
 	}
 	// Character by character, nothing is the person's: each run is under the minimum.
+	// Space around the person's words is not theirs: it could spell a file out.
+	for _, padded := range []string{"Ari Lane ", " Ari Lane", "Ari Lane\t\u00a0\u2003", "Ari Lane\n"} {
+		if ownWords(padded, said) {
+			t.Errorf("ownWords(%q) took padding as the person's", padded)
+		}
+	}
 	if ownWords("a", said) || ownWords("ip on m", said) {
 		t.Error("a short run counted")
 	}

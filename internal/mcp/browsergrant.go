@@ -237,9 +237,11 @@ func (m *Servers) said() []string {
 // messages that starts and ends at a word's edge, of at least minOwn characters.
 // Chosen character by character it could spell anything; chosen in whole words from
 // what the person wrote, it says only what they did.
+// The text is taken as it will be typed, untrimmed: space around a run, of any kind, is
+// characters the person didn't write, and could carry anything.
 func ownWords(text string, said []string) bool {
-	t := strings.TrimSpace(text)
-	if utf8.RuneCountInString(t) < minOwn {
+	t := text
+	if t != strings.TrimSpace(t) || utf8.RuneCountInString(t) < minOwn {
 		return false
 	}
 	for _, msg := range said {
