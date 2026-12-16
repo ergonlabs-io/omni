@@ -107,6 +107,8 @@ diff --turn	changes[].omitted
 diff --turn	changes[].patch
 diff --turn	changes[].path
 diff --turn	changes[].removed
+edit	added[].at
+edit	added[].name
 edit	applied[].changes
 edit	applied[].op
 edit	hash

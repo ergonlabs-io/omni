@@ -698,15 +698,20 @@ func toEdits(format Format, raw []json.RawMessage) ([]Edit, bool, error) {
 			}
 			return nil, false, bad("there is no %s edit. %s", quote(op, 40), editsOf(format))
 		}
+		for _, k := range slices.Sorted(maps.Keys(keys)) {
+			if k != "op" && !slices.Contains(takes, k) {
+				return nil, false, bad("%s doesn't take %q", op, k)
+			}
+		}
 		if !slices.Contains(formatEdits[format], op) {
 			if op == "chart" && format == Excel {
 				return nil, false, bad(`chart changes the data of a chart already on a slide. To draw a workbook's cells as a new chart, use add-chart: {"op":"add-chart","at":"Sheet1!A1:C7","type":"column","title":"..."}`)
 			}
-			return nil, false, bad("%s isn't an edit for %s. %s", op, formatNames[format], editsOf(format))
-		}
-		for _, k := range slices.Sorted(maps.Keys(keys)) {
-			if k != "op" && !slices.Contains(takes, k) {
-				return nil, false, bad("%s doesn't take %q", op, k)
+			// The edit's own refusal says what it is for, and the kind's edits
+			// follow it, so the one that would do is in the same answer.
+			bad = func(f string, args ...any) error {
+				return usage("edit %d: %s isn't an edit for %s: %s. %s", i+1, op, formatNames[format],
+					strings.TrimSuffix(fmt.Sprintf(f, args...), "."), editsOf(format))
 			}
 		}
 		var c cliEdit
@@ -939,6 +944,9 @@ func toEdits(format Format, raw []json.RawMessage) ([]Edit, bool, error) {
 			e.Op, recalc = Recalculate, true
 		default:
 			return nil, false, bad("there is no %s edit. %s", quote(c.Op, 40), editsOf(format))
+		}
+		if !slices.Contains(formatEdits[format], op) {
+			return nil, false, usage("edit %d: %s isn't an edit for %s. %s", i+1, op, formatNames[format], editsOf(format))
 		}
 		out = append(out, e)
 	}

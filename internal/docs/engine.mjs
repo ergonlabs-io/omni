@@ -238,7 +238,7 @@ function write(h, sheetName, range, matrix, kind) {
   const b = corners(range);
   if (b.rows * b.cols > 1024) fail('RANGE_LIMIT');
   if (!Array.isArray(matrix) || matrix.length !== b.rows || matrix.some((r) => !Array.isArray(r) || r.length !== b.cols)) fail('INVALID_MATRIX');
-  extendFormat(h, sheet, b);
+  extendFormat(h, sheet, b, (r, c) => kind === 'values' && typeof matrix[r - b.start.row][c - b.start.col] === 'string');
   const target = { sheetId: sheet.id, range: { kind: 'a1', a1: range } };
   const step = kind === 'values'
     ? { op: 'setCellValues', target, values: matrix.map((r) => r.map(scalar)) }
@@ -246,24 +246,26 @@ function write(h, sheetName, range, matrix, kind) {
   return ok(h.applyEdits({ expectVersion: h.version(), source: 'agent', steps: [step] }));
 }
 
-// extendFormat gives cells written just to the right of a sheet's used range
-// the look of the row they extend, as Excel carries a table's formatting into
-// a column typed beside it: a header written in D1 next to a green header row
-// comes out green, not as a plain cell beside it. Only a cell with no format
-// of its own takes one, from the last used column of its row, and not that
-// cell's number format: a new column's numbers are what they are, not the
-// pounds of the column beside them.
-function extendFormat(h, sheet, b) {
+// extendFormat gives a header written just to the right of a sheet's header
+// row the look of that row: a header written in D1 next to a green header row
+// comes out green, not as a plain cell beside it. Only text in the used range's
+// first row with no format of its own takes one, from the last used column, and
+// not that cell's number format. Numbers written beside a column keep the plain
+// look, as they always have: a bold total beside them is not a table's style.
+function extendFormat(h, sheet, b, isText) {
   const used = outline(h)[sheet.index].usedRange;
   if (!used) return;
   const span = corners(used);
   if (b.end.col <= span.end.col || span.start.col === span.end.col && span.start.row === span.end.row) return;
   const plainCell = JSON.stringify(h.captureFormat(sheet.index, 'XFD1048576').formats[0]);
-  for (let r = Math.max(b.start.row, span.start.row); r <= Math.min(b.end.row, span.end.row); r++) {
+  const r = span.start.row;
+  if (r < b.start.row || r > b.end.row) return;
+  {
     const from = h.captureFormat(sheet.index, a1(r, span.end.col));
     const look = from.formats[0];
-    if (!look || JSON.stringify(look) === plainCell) continue;
+    if (!look || JSON.stringify(look) === plainCell) return;
     for (let c = Math.max(b.start.col, span.end.col + 1); c <= b.end.col; c++) {
+      if (!isText(r, c)) continue;
       const own = h.captureFormat(sheet.index, a1(r, c)).formats[0];
       if (JSON.stringify(own) !== plainCell) continue;
       h.applyFormat(sheet.index, a1(r, c), { ...from, formats: [{ ...look, numberFormat: own.numberFormat }] });
@@ -1342,8 +1344,12 @@ const tidy = (x) => x
   .replace(/<w:(ins|del|moveFrom|moveTo)(\s[^>]*)?\/>/g, '');
 
 async function lookLikeNeighbours(bytes) {
-  // The tests' stand-in for the package saves JSON, which has no parts.
-  if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) return bytes;
+  // The tests' stand-in for the package saves JSON, which has no parts: only
+  // the marks come out, so its text is what was asked for.
+  if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+    const text = new TextDecoder().decode(bytes).replace(/\uE000L\d+\uE001|\\u[eE]000L\d+\\u[eE]001/g, '');
+    return new TextEncoder().encode(text);
+  }
   const z = await zipOf(bytes);
   const name = 'word/document.xml';
   let s = await z.file(name).async('string');
@@ -1387,7 +1393,8 @@ async function lookLikeNeighbours(bytes) {
     return null;
   };
   const edits = [];
-  for (const [p, k] of marked) {
+  const bulletLook = new Map();
+  for (const [p, k] of [...marked].sort((a, b) => a[0].start - b[0].start)) {
     const job = lookJobs[k];
     const x = xml(p);
     const text = textOfPara(x).replace(/\uE000[^\uE001]*\uE001/g, '');
@@ -1424,6 +1431,13 @@ async function lookLikeNeighbours(bytes) {
     }
     const bullet = BULLET.test(text);
     if (bullet && !job.like && !job.style && !(donor && isList(xml(donor)))) donor = nearest(p, isList) ?? donor;
+    // Typed bullets in one insert are one list: they all look like the first,
+    // not like whichever paragraphs follow in the section.
+    if (bullet && !job.like && !job.style) {
+      const before = paras[paras.indexOf(p) - 1];
+      if (bulletLook.has(before)) donor = bulletLook.get(before);
+      bulletLook.set(p, donor);
+    }
     // The donor's XML now: rewriting a paragraph before it moves its span.
     edits.push({ p, d: donor ? xml(donor) : null, strip: bullet && !!donor && isList(xml(donor)) });
   }
