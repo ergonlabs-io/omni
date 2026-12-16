@@ -320,7 +320,7 @@ func launch(inv *Invocation, p *profile.Profile, eff *config.Effective, binPath 
 	}
 
 	// Tier 2 is not implemented yet; no CA path is injected.
-	env := childEnv(os.Environ(), eff.Env.V, p.Env(srv.URL(), ""))
+	env := childEnv(omniFirst(os.Environ()), eff.Env.V, p.Env(srv.URL(), ""))
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -603,6 +603,22 @@ func (t *taintWatch) stripped(names []string) {
 // is the only thing keeping a user [env] entry from pointing the agent at
 // something other than the proxy — which would not fail loudly, it would
 // quietly produce a session omni believes it is intercepting and is not.
+// omniFirst puts this omni first on the agent's PATH, so a bare `omni` the agent
+// runs is the one that wrapped it: the daemon's own when the daemon started the
+// session, rather than whichever the login shell finds first. A PATH the person
+// sets in omni.conf's env still wins, as childEnv adds it later.
+func omniFirst(environ []string) []string {
+	self := config.SelfOmni()
+	out := make([]string, 0, len(environ))
+	for _, kv := range environ {
+		if path, ok := strings.CutPrefix(kv, "PATH="); ok {
+			kv = "PATH=" + config.OmniFirst(path, self)
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
 func childEnv(base []string, userEnv map[string]string, steering []string) []string {
 	env := make([]string, 0, len(base)+len(userEnv)+len(steering))
 	env = append(env, base...)

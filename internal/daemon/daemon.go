@@ -330,6 +330,13 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 	if err := scratch.RemoveStale(""); err != nil {
 		logger.Printf("removing the document copies a stopped daemon left: %v", err)
 	}
+	// A session's bare `omni` runs this daemon's own binary, through a link alone in
+	// a folder of the daemon's, so nothing else in the binary's folder comes first
+	// on a command's PATH. See sandbox.Options.Omni.
+	selfLink := linkSelf(logger.Printf)
+	if selfLink != "" {
+		defer os.RemoveAll(filepath.Dir(selfLink))
+	}
 	// The script runners, document workers and OCR server a stopped daemon left
 	// running are stopped: nothing else would. Each is checked to be the process
 	// that was started before it is signalled.
@@ -426,7 +433,7 @@ func run(ctx context.Context, home string, logger *log.Logger, checkEvery time.D
 		logger.Printf("no home, so deleted files can't go to the Trash: %v", err)
 	}
 	native := &Native{
-		Root: root, OmniHome: home, Trash: bin, DocumentEngine: documentEngine, DocumentStage: documentStage, Helpers: helpers, Provider: models.Provider, DefaultModel: models.Default,
+		Root: root, OmniHome: home, Omni: selfLink, Trash: bin, DocumentEngine: documentEngine, DocumentStage: documentStage, Helpers: helpers, Provider: models.Provider, DefaultModel: models.Default,
 		Gone:     func(gateway string) error { return models.Gone(gateway, "") },
 		Capacity: capacity.New(capacity.Options{Shared: p.Capacity}), Account: models.Account, Settings: models.SettingsIn,
 		ProjectModel: models.DefaultIn, Budget: models.BudgetIn, Routes: routing.Path(home),

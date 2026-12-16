@@ -53,6 +53,7 @@ type plan struct {
 	system     []string
 	unreadable []string // where what ordinary users can't read is hidden: see unreadableRoots
 	read       []string // beyond the system and the folders
+	omni       bool     // the daemon's omni is first on PATH and can run: see omniFor
 	folders    []access // shortest first, so that the deepest applies last
 	project    []string // the folders the session started with, as they are now
 	scratch    string
@@ -208,6 +209,10 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 	// A grant can't reach into the floor. Left in, a folder would also be mounted
 	// where the floor's own mount can't see it.
 	p.folders = slices.DeleteFunc(p.folders, func(a access) bool { return p.isHidden(a.path) })
+	if roots := p.omniFor(s.omni); roots != nil {
+		p.omni = true
+		p.read = append(p.read, roots...)
+	}
 	// Locks come from the session's own folders, even when an escalation below
 	// opens everything: an escalated command still can't edit a hook.
 	for _, f := range p.folders {

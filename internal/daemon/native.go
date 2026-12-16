@@ -46,6 +46,9 @@ type Native struct {
 	// OmniHome is omni's home, where the document worker stages its engine.
 	// Empty means the default.
 	OmniHome string
+	// Omni is this daemon's own binary, which a bare `omni` in a session's commands
+	// runs: see sandbox.Options.Omni. Empty leaves their PATH as it came.
+	Omni string
 	// Trash is the person's Trash, where a file the edit tool deletes or a revert
 	// takes away goes. The sandbox's floor keeps every command out of it. Nil removes
 	// those files outright, which only tests choose.
@@ -290,6 +293,7 @@ func (n *Native) confineWith(rc runConfig, s api.NativeSession) (Confinement, er
 	// The floor hides the home this daemon serves, which isn't always the one the
 	// environment names, and on Linux the egress proxy's socket goes under it.
 	opts := sandbox.Options{OmniHome: n.OmniHome, Policy: n.orgBound(sandbox.FromLog(s.Log, s.Meta.Folders, false, reach))}
+	opts.Omni = n.Omni
 	opts.External = n.externalWith(rc, s)
 	if !opts.External {
 		opts.Egress = &sandbox.Egress{Rules: n.egressRules(s.Meta.ID), Tainted: taintOf(s.Log), Mark: markTaint(s)}

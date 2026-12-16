@@ -356,9 +356,16 @@ PAGER MANPAGER GIT_PAGER GH_PAGER EDITOR VISUAL GIT_EDITOR GIT_TERMINAL_PROMPT
 
 omni then sets `HOME`, `TMPDIR`, `XDG_CACHE_HOME`, `GOCACHE`, `npm_config_cache`,
 `PIP_CACHE_DIR`, `GIT_CONFIG_GLOBAL` and `OMNI_SANDBOX` itself, pointing at the
-session's scratch directory. A command with network also gets `HTTP_PROXY`,
-`HTTPS_PROXY` and `ALL_PROXY`, in upper and lower case, pointing at the session's
-proxy, and any other proxy setting is taken away: see
+session's scratch directory. A folder holding only a link to the running omni goes first
+on `PATH`, unless `PATH` already finds that same omni first, so `omni` in a command is
+the daemon's own (the app's copy, for the desktop app), not an older one your shell
+finds first. Only that one program is opened to commands, not the rest of its folder.
+An omni in a folder the session can write, such as one built in the folder it works
+on, is left out, and commands get `PATH` as it came. Claude Code and Codex sessions
+get the omni that started them first on `PATH`.
+
+A command with network also gets `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY`, in upper
+and lower case, pointing at the session's proxy, and any other proxy setting is taken away: see
 [Network for commands](../permissions/#network-for-commands). A list
 says what to keep, rather than what to drop, because
 no pattern catches every name a credential goes by. `[sandbox.env]` changes the list:

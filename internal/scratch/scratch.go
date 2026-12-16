@@ -22,11 +22,12 @@ const (
 	DocRender = "doc-render" // a render of a checkpoint copy
 	Guard     = "guard"      // the post-edit check's copies
 	Script    = "script"     // a script run's files
+	Self      = "self"       // the link to the daemon's own omni that sessions run
 )
 
 // names matches the folders: with a pid, or, made by a build before this one,
 // with the random part alone.
-var names = regexp.MustCompile(`^omni-(doc|doc-diff|doc-render|guard|script)-([0-9]+)(-[0-9]+)?$`)
+var names = regexp.MustCompile(`^omni-(doc|doc-diff|doc-render|guard|script|self)-([0-9]+)(-[0-9]+)?$`)
 
 // oldAge is how long a folder with no pid in its name is kept: its process can't
 // be told apart from a live one, so only one older than any call is taken for left.

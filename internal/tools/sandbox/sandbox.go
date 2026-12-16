@@ -207,6 +207,12 @@ type Options struct {
 	// ~/.gitconfig. They see the system, the policy's folders and scratch, and
 	// ReadPaths. The document worker runs bare, as it runs nothing of the user's.
 	Bare bool
+	// Omni is a link named omni, alone in a folder the daemon made, to the daemon's
+	// own binary: what a bare `omni` in a command runs. That folder goes first on a
+	// command's PATH (config.OmniFirst), and it and the binary alone can be read and
+	// run, even where the binary's own folder is in the home and isn't. Empty, or
+	// with Bare, PATH is left as it is. See plan.omniFor for when it is held back.
+	Omni string
 	// Egress holds a command with network to the session's rules, host by host: see
 	// Egress. Nil means a command can have network only by escalating in full, and
 	// one that would have it otherwise doesn't run.
@@ -225,6 +231,7 @@ type Sandbox struct {
 	ownedDir  bool
 	readRoots []string // beyond the system, which readableSystem covers
 	gitConfig string
+	omni      *omniBinary // see Options.Omni; nil for none
 	incMu     sync.Mutex
 	incAt     time.Time
 	incList   []string
@@ -347,6 +354,9 @@ func build(opts Options, b backend) (*Sandbox, error) {
 	} else {
 		s.readRoots = s.toolRoots(opts.ReadPaths)
 	}
+	if opts.Omni != "" && !opts.Bare {
+		s.omni = pinOmni(opts.Omni)
+	}
 	if gc := filepath.Join(home, ".gitconfig"); exists(gc) && !opts.Bare {
 		s.gitConfig = gc
 		s.readRoots = appendBoth(s.readRoots, gc)
@@ -446,7 +456,7 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 		}
 		return tools.Command{}, err
 	}
-	env := s.stripEnvAt(cmd.Env, p.scratch)
+	env := s.stripEnvAt(cmd.Env, p.scratch, p.omni)
 	port := 0
 	if p.proxied {
 		port = s.proxyPort()

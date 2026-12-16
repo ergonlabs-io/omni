@@ -54,11 +54,14 @@ func (s *Sandbox) orgInherits(k string) bool { return slices.Contains(s.env.OrgI
 // As in Codex's shell_environment_policy, a variable is inherited, then excluded, then
 // set, so set beats exclude. Unlike it, nothing here inherits everything: that would
 // rest on a pattern to catch every credential.
-func (s *Sandbox) stripEnv(environ []string) []string { return s.stripEnvAt(environ, s.scratch) }
+func (s *Sandbox) stripEnv(environ []string) []string {
+	return s.stripEnvAt(environ, s.scratch, s.omni != nil)
+}
 
 // stripEnvAt is stripEnv with scratch standing for the session's: a command with a
-// private directory of its own has its home and caches there.
-func (s *Sandbox) stripEnvAt(environ []string, scratch string) []string {
+// private directory of its own has its home and caches there. With omni, the
+// daemon's omni goes first on PATH: see Options.Omni.
+func (s *Sandbox) stripEnvAt(environ []string, scratch string, omni bool) []string {
 	last := map[string]string{}
 	for _, kv := range environ {
 		if k, v, ok := strings.Cut(kv, "="); ok && s.keeps(k, v) {
@@ -69,6 +72,9 @@ func (s *Sandbox) stripEnvAt(environ []string, scratch string) []string {
 		if config.RefusedCommandEnv(k) == "" && !s.orgDrops(k) {
 			last[k] = s.env.Set[k]
 		}
+	}
+	if path, ok := last["PATH"]; ok && omni {
+		last["PATH"] = config.OmniFirst(path, s.omni.link)
 	}
 	out := make([]string, 0, len(last)+8)
 	for _, k := range slices.Sorted(maps.Keys(last)) {
