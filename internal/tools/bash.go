@@ -90,7 +90,9 @@ type bashInput struct {
 	Offset *int64       `json:"offset,omitempty"`
 	// AskPerson puts a command to the person even where it could run unasked: in a
 	// session that has read outside content, a plain command runs with no network and
-	// writes only to its own folder, without asking (see the loop's lane).
+	// writes only to its own folder, without asking (see the loop's lane). It is
+	// left out of the schema, which every request carries: only a step that ran
+	// unasked and couldn't do what it needed wants it, and that step's result names it.
 	AskPerson bool `json:"ask_person,omitempty"`
 }
 
@@ -139,8 +141,7 @@ func (*Bash) Render(string) ToolSpec {
 			`"signal":{"type":"string","description":"TERM, INT..., kill, or eof to close stdin"},` +
 			`"offset":{"type":"integer","description":"Read output from here; negative is from the end"},` +
 			`"escalate":{"type":"string","enum":["network","full"],"description":"For this command. full adds writes anywhere"},` +
-			`"justification":{"type":"string"},` +
-			`"ask_person":{"type":"boolean","description":"Ask the person even where the command could run without asking"}` +
+			`"justification":{"type":"string"}` +
 			`}}`),
 	}
 }
