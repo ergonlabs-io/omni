@@ -87,6 +87,9 @@ func (s *Session) cutInNow(e event.Entry) {
 		return
 	}
 	t.now = max(t.now, e.Seq)
+	// The person has spoken since any no in the turn, and may have said what to do
+	// instead: what the no held back is theirs to ask for again. See stop.go.
+	t.refused, t.stopped = false, false
 	if t.cut != nil && t.cut.after != 0 && e.Seq > t.cut.after {
 		t.cut.cancel()
 	}

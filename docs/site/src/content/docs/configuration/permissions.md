@@ -423,6 +423,17 @@ The list gives each request a digest. Pass it back with `--digest` to answer onl
 request you read: if another has taken its ID since, omni refuses rather than answer
 that one. Either way, omni says which request it is answering before it does.
 
+### Saying no
+
+A no tells the agent not to look for another way round it: it does what you said
+instead, or stops and tells you what it couldn't do. In the desktop app, **Reject and
+tell it why** sends your words with the no. In omni's own sessions it also offers **Stop
+and tell me**, which omni holds the agent to: nothing else in that response runs, the
+agent answers you in a few words without using any tools, and the turn ends.
+
+After you say no to anything in a turn, omni doesn't ask you for full access to your
+computer for the rest of that turn. The agent is told to stop and explain instead.
+
 ### Tainted sessions
 
 Once a session has taken in something it can't vouch for (see

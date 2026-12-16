@@ -178,3 +178,55 @@ func TestAnAutomaticNoIsntHeardAsThePersons(t *testing.T) {
 		t.Fatal("another turn heard it")
 	}
 }
+
+// A call that goes on after the no that stopped it, as a script's later steps or a
+// command's other hosts do, asks nothing more: nothing it would ask is put to the person.
+func TestNothingMoreIsAskedAfterAStop(t *testing.T) {
+	t.Parallel()
+	second := make(chan error, 1)
+	asker := fakeTool{name: "asker", effect: tools.External, run: func(ctx context.Context, call tools.Call, env tools.Env) (tools.Result, error) {
+		return tools.Report(call, env, tools.CallInfo{Title: "asker"}, func() (tools.Result, error) {
+			ask := func(id string) error {
+				req := event.ApprovalRequest{ApprovalID: event.ApprovalID(id), ToolCallID: call.ID, Title: id, Options: []event.ApprovalOption{event.AllowOnce, event.RejectOnce}}
+				_, err := tools.Ask(ctx, event.ItemID(id), req, env)
+				return err
+			}
+			_ = ask("first")
+			second <- ask("second")
+			return tools.Result{Output: []byte(`{}`)}, nil
+		})
+	}}
+	b := newBench(t, reply(call("c1", "asker", `{}`)), reply(text("I stopped.")))
+	b.gate = true
+	stop := b.startWith(b.session(), asker)
+	b.say("go")
+	req := b.waitForRequest()
+	b.sayNo(req.ApprovalID, "", true)
+	if err := <-second; err != errStoppedAsk {
+		t.Fatalf("the second question: %v", err)
+	}
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if got := requestsOn(b.entries()); len(got) != 1 {
+		t.Fatalf("asked %+v", got)
+	}
+}
+
+// The person speaking now, after a no, lifts what the no held back: they may have said
+// what to do instead.
+func TestAMessageSentNowLiftsTheStop(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	s := b.session()
+	s.turn = &activeTurn{id: "t1", seq: 1}
+	s.heard("t1", event.ApprovalDecision{Decision: event.RejectOnce, By: "phone", Stop: true})
+	if s.withheld("t1", event.ApprovalRequest{Subject: event.Subject{Escalation: tools.EscalateFull}}) == nil {
+		t.Fatal("asked after a stop")
+	}
+	s.cutInNow(event.Entry{Seq: 5})
+	if s.stopped("t1") || s.saidNo("t1") || s.withheld("t1", event.ApprovalRequest{Subject: event.Subject{Escalation: tools.EscalateFull}}) != nil {
+		t.Fatal("still held after the person spoke")
+	}
+}

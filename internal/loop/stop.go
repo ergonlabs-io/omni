@@ -2,6 +2,7 @@ package loop
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -71,6 +72,21 @@ func (s *Session) heard(turn event.TurnID, d event.ApprovalDecision) {
 	if d.Stop {
 		t.stopped = true
 	}
+}
+
+// errStoppedAsk is what a call that would ask after a stop reads: the call that heard
+// the no can go on, as a script's later steps or a command's other hosts would.
+var errStoppedAsk = errors.New("omni didn't ask the person: they said no to a step and asked you to stop, so nothing more is asked or runs in this turn")
+
+// withheld says why a question isn't put to the person now: see tools.Env.Withheld.
+func (s *Session) withheld(turn event.TurnID, req event.ApprovalRequest) error {
+	switch {
+	case s.stopped(turn):
+		return errStoppedAsk
+	case req.Subject.Escalation == tools.EscalateFull && s.saidNo(turn):
+		return tools.ErrFullAfterNo
+	}
+	return nil
 }
 
 // cutIfStopped cuts off the step once the person has asked the turn to stop. A call

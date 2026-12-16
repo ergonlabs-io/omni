@@ -110,10 +110,10 @@ type Env struct {
 	// Tainted says whether the session has taken in outside content, as of now, so
 	// that only its person can say yes. Nil means no one can say.
 	Tainted func(context.Context) bool
-	// Refused says a no has been given in this turn, as of now. After one, omni
-	// doesn't ask for full access to the machine in the same turn: see Ask. Nil
-	// means none has.
-	Refused func() bool
+	// Withheld says why omni won't put a question to the person now, as of now, or
+	// nil: after a no that asked to stop, nothing more is asked in the turn, and after
+	// any no, full access to the machine isn't. See Ask. Nil withholds nothing.
+	Withheld func(event.ApprovalRequest) error
 }
 
 // With is e with its sink and gate replaced, made whole, field by field: a wrapper
@@ -133,7 +133,7 @@ func (e Env) With(sink event.Sink, gate Gate) Env {
 		Documents: e.Documents,
 		Shown:     e.Shown,
 		Tainted:   e.Tainted,
-		Refused:   e.Refused,
+		Withheld:  e.Withheld,
 	}
 }
 
@@ -351,11 +351,13 @@ func Ask(ctx context.Context, id event.ItemID, req event.ApprovalRequest, env En
 		}
 		req, _ = policy.Prompt(req, asked)
 	}
-	// After a no, a question about the whole machine isn't the next thing the person
-	// is asked: whatever was refused, this would be the riskiest way round it. It is
-	// never asked, so it only ever asks less.
-	if req.Subject.Escalation == EscalateFull && env.Refused != nil && env.Refused() {
-		return event.ApprovalDecision{}, ErrFullAfterNo
+	// After a no, some questions aren't put to the person at all, such as one about
+	// the whole machine, the riskiest way round whatever was refused. They are never
+	// asked, before they are on the log, so this only ever asks less.
+	if env.Withheld != nil {
+		if err := env.Withheld(req); err != nil {
+			return event.ApprovalDecision{}, err
+		}
 	}
 	// What the person reads first is omni's, worked out from the subject alone.
 	describe.Fill(&req)

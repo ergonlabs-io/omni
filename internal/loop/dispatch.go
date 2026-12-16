@@ -376,9 +376,8 @@ func (s *Session) run(turn, ctx context.Context, p *pending) {
 	id := p.sink.turn
 	defer s.cutIfStopped(id)
 	env := tools.Env{Turn: id, Workspace: s.workspace, Sandbox: s.cfg.Sandbox, Sink: p.sink, Gate: s.heardGate(id), Policy: s.check, Secrets: s.cfg.Secrets, Documents: s.cfg.Documents,
-		Tainted: func(context.Context) bool { t, _ := s.taintNow(); return t },
-		Refused: func() bool { return s.saidNo(id) }}
-	notRun, _ := s.cutTexts(id)
+		Tainted:  func(context.Context) bool { t, _ := s.taintNow(); return t },
+		Withheld: func(req event.ApprovalRequest) error { return s.withheld(id, req) }}
 	if s.showImages {
 		env.Images = &tools.ImageStore{Root: s.cfg.ImageRoot, Session: s.cfg.Meta.ID, LongEdge: s.cfg.ImageLongEdge}
 	}
@@ -396,7 +395,7 @@ func (s *Session) run(turn, ctx context.Context, p *pending) {
 			status = event.ToolCancelled
 		}
 		if cutOff(turn, ctx) {
-			why = notRun
+			why, _ = s.cutTexts(id)
 		}
 		p.finish(status, why)
 		return
@@ -404,7 +403,7 @@ func (s *Session) run(turn, ctx context.Context, p *pending) {
 	// Approved after a message sent now: it is too late to start. A preview that came
 	// with the yes is discarded, as nothing will put it in place.
 	if cutOff(turn, ctx) {
-		notRun, _ = s.cutTexts(id)
+		notRun, _ := s.cutTexts(id)
 		p.finish(event.ToolCancelled, notRun)
 		return
 	}
