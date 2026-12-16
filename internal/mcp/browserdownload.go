@@ -1,12 +1,10 @@
 package mcp
 
 import (
-	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"net/url"
 	"os"
@@ -14,12 +12,12 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/sys/unix"
 
 	"github.com/ergonlabs-io/omni/internal/downloadmark"
 	"github.com/ergonlabs-io/omni/internal/policy"
@@ -117,7 +115,10 @@ func fileKind(data []byte, given string) (ext, why string) {
 		return officeKind(data)
 	}
 	if utf8.Valid(data) && !bytes.ContainsRune(data, 0) {
-		if strings.EqualFold(filepath.Ext(given), ".csv") {
+		// A spreadsheet opens a CSV's cells as formulas: one that starts as a formula
+		// would, and isn't a number, could run or fetch when the file is opened. Such a
+		// file is kept as text.
+		if strings.EqualFold(filepath.Ext(given), ".csv") && !csvFormulas(data) {
 			return ".csv", ""
 		}
 		return ".txt", ""
@@ -125,56 +126,20 @@ func fileKind(data []byte, given string) (ext, why string) {
 	return "", "it isn't a document, picture, PDF or text file, which are all omni downloads"
 }
 
-// officeKind says which Office document a zip is, or why it isn't kept: a macro, or a
-// link to content elsewhere that opening it would fetch.
-func officeKind(data []byte) (ext, why string) {
-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		return "", "it is an archive omni couldn't read"
-	}
-	ext = ""
-	for _, f := range zr.File {
-		lower := strings.ToLower(f.Name)
-		switch {
-		case strings.HasPrefix(lower, "word/"):
-			ext = ".docx"
-		case strings.HasPrefix(lower, "xl/"):
-			ext = ".xlsx"
-		case strings.HasPrefix(lower, "ppt/"):
-			ext = ".pptx"
+// csvFormulas says a CSV has a cell a spreadsheet would read as a formula, split on
+// any separator one might guess: a comma, a semicolon or a tab.
+func csvFormulas(data []byte) bool {
+	cells := strings.FieldsFunc(string(data), func(r rune) bool { return r == ',' || r == ';' || r == '\t' || r == '\n' || r == '\r' })
+	for _, cell := range cells {
+		c := strings.TrimLeft(cell, " \"'")
+		if c == "" || !strings.ContainsRune("=+-@\uff1d\uff0b\uff0d\uff20", []rune(c)[0]) {
+			continue
 		}
-		if strings.Contains(lower, "vbaproject") || strings.Contains(lower, "activex") {
-			return "", "it has macros or controls in it"
-		}
-		if lower == "[content_types].xml" || strings.HasSuffix(lower, ".rels") {
-			body, err := readZip(f)
-			if err != nil {
-				return "", "it is an archive omni couldn't read"
-			}
-			b := strings.ToLower(string(body))
-			if strings.Contains(b, "macroenabled") || strings.Contains(b, "vbaproject") {
-				return "", "it has macros in it"
-			}
-			if strings.Contains(b, `targetmode="external"`) {
-				return "", "it links to content elsewhere, which opening it would fetch"
-			}
+		if _, err := strconv.ParseFloat(strings.TrimRight(c, " \"'"), 64); err != nil {
+			return true
 		}
 	}
-	if ext == "" {
-		return "", "it is an archive, not a document, picture, PDF or text file, which are all omni downloads"
-	}
-	return ext, ""
-}
-
-// readZip reads one part of a document, bounded: a part's parts list is small, and a
-// zip can claim any size.
-func readZip(f *zip.File) ([]byte, error) {
-	rc, err := f.Open()
-	if err != nil {
-		return nil, err
-	}
-	defer rc.Close()
-	return io.ReadAll(io.LimitReader(rc, 4<<20))
+	return false
 }
 
 // cleanName is the name a site gave a file, as words a person would give one: letters,
@@ -212,21 +177,26 @@ func saveDownload(project, name, ext string, data []byte, from string) (string, 
 	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", fmt.Errorf("omni couldn't make the %s folder: %w", DownloadsFolder, err)
 	}
-	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+	// The folder is opened once, not followed if it is a link, and the file made in
+	// that open folder: a link put in its place after the check has nothing to catch.
+	dfd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
 		return "", fmt.Errorf("the project's %s isn't a plain folder, so omni won't put a file in it", DownloadsFolder)
 	}
+	defer unix.Close(dfd)
 	for i := 1; i <= 100; i++ {
 		kept := name + ext
 		if i > 1 {
 			kept = name + " (" + strconv.Itoa(i) + ")" + ext
 		}
-		f, err := os.OpenFile(filepath.Join(dir, kept), os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o644)
-		if errors.Is(err, fs.ErrExist) {
+		fd, err := unix.Openat(dfd, kept, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o644)
+		if errors.Is(err, unix.EEXIST) {
 			continue
 		}
 		if err != nil {
 			return "", fmt.Errorf("omni couldn't write it: %w", err)
 		}
+		f := os.NewFile(uintptr(fd), filepath.Join(dir, kept))
 		// Marked before a byte is written, so there is never a copy without the mark.
 		err = downloadmark.Write(f, downloadMarks(from))
 		if err == nil {
@@ -236,7 +206,7 @@ func saveDownload(project, name, ext string, data []byte, from string) (string, 
 			err = cerr
 		}
 		if err != nil {
-			_ = os.Remove(filepath.Join(dir, kept))
+			_ = unix.Unlinkat(dfd, kept, 0)
 			return "", fmt.Errorf("omni couldn't write it with its download mark: %w", err)
 		}
 		return kept, nil

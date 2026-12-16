@@ -1,0 +1,146 @@
+package mcp
+
+import (
+	"testing"
+
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/policy"
+)
+
+func TestAHostIsNamedOnlyAsAHost(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		said, origin string
+		want         bool
+	}{
+		{"look at t.co please", "https://t.co", true},
+		{"open https://t.co/abc", "https://t.co", true},
+		{"is it on t.co?", "https://t.co", true},
+		{"try t.co.", "https://t.co", true},
+		{"see www.t.co", "https://t.co", true},
+		{"Check T.CO", "https://t.co", true},
+		{"read internet.com", "https://t.co", false},
+		{"read t.co.uk", "https://t.co", false},
+		{"read t.com", "https://t.co", false},
+		{"go to t.co:8080", "https://t.co", false},
+		{"mail bob@t.co", "https://t.co", false},
+		{"see at.co", "https://t.co", false},
+		{"see my-t.co", "https://t.co", false},
+		{"see xwww.t.co", "https://t.co", false},
+		{"open 127.0.0.1:5284/banner", "http://127.0.0.1:5284", true},
+		{"open 127.0.0.1:52845", "http://127.0.0.1:5284", false},
+		{"open 10.0.0.1", "http://110.0.0.1", false},
+		{"open localhost:8080", "http://localhost", false},
+		{"open localhost: the first one", "http://localhost", true},
+		{"musée.example has it", "https://musée.example", true},
+		{"amusée.example has it", "https://musée.example", false},
+	} {
+		m := &Servers{opts: Options{Said: func() []string { return []string{c.said} }}}
+		if got := m.namedByPerson(c.origin); got != c.want {
+			t.Errorf("namedByPerson(%q) in %q = %v, want %v", c.origin, c.said, got, c.want)
+		}
+	}
+}
+
+// grantRig is judge and ran on their own, in a session that has read pages.
+type grantRig struct {
+	m       *Servers
+	b       *browsing
+	tainted bool
+	by      []event.TaintKind
+}
+
+func newGrantRig(said string) *grantRig {
+	r := &grantRig{by: []event.TaintKind{event.TaintPage}}
+	r.m = &Servers{opts: Options{
+		Tainted:   func() bool { return r.tainted },
+		TaintedBy: func() []event.TaintKind { return r.by },
+		Said:      func() []string { return []string{said} },
+	}}
+	r.b = browsingOf(&connection{})
+	return r
+}
+
+// navigate judges a navigation and counts it as gone ahead without a yes.
+func (r *grantRig) navigate(target string, plan stepPlan) (judged, event.Action) {
+	plan.Target = target
+	origin, _ := policy.Origin(target)
+	action := event.Action{Origin: origin, Tier: event.TierBrowse, Class: event.ClassNavigate, Flow: event.FlowCrossOrigin}
+	j := r.m.judge(r.b, navigateTool, input{}, plan, &action)
+	if j.grant != "" {
+		r.b.seen[origin] = true
+		r.b.grants.ran(navigateTool, j, action)
+	}
+	return j, action
+}
+
+// A site gone to while the session was clean isn't granted by it: only a yes to the
+// question that says so grants one.
+func TestASiteIsGrantedOnlyByAYes(t *testing.T) {
+	t.Parallel()
+	r := newGrantRig("look up museum.example's hours")
+	const site = "https://museum.example"
+	action := event.Action{Origin: site, Tier: event.TierBrowse, Class: event.ClassNavigate}
+	j := r.m.judge(r.b, navigateTool, input{}, stepPlan{Target: site + "/hours"}, &action)
+	r.b.seen[site] = true
+	r.b.grants.ran(navigateTool, j, action)
+	if r.b.grants.sites[site] {
+		t.Fatal("going to a site while clean granted it")
+	}
+	r.tainted = true
+	j, _ = r.navigate(site+"/", stepPlan{})
+	if j.grant != "" || j.offer != event.GrantSite {
+		t.Fatalf("the site's front page after reading: %+v, want a question offering the site", j)
+	}
+	r.b.grants.granted(j.offer, site)
+	if j, _ = r.navigate(site+"/", stepPlan{}); j.grant != policy.GrantSite {
+		t.Fatalf("a yes didn't cover the front page: %+v", j)
+	}
+}
+
+// An offered link goes without asking only while that site's pages are all the browser
+// has shown: with another site read, which link is chosen could carry what it said.
+func TestOfferedLinksPassOnlyWhileOneSiteWasRead(t *testing.T) {
+	t.Parallel()
+	r := newGrantRig("museum.example and tickets.example")
+	r.tainted = true
+	const museum, tickets = "https://museum.example", "https://tickets.example"
+	r.b.grants.granted(event.GrantSite, museum)
+	r.b.grants.granted(event.GrantSite, tickets)
+	r.b.seen[museum] = true
+	j, action := r.navigate(museum+"/hours", stepPlan{Offered: true})
+	if j.grant != policy.GrantSite || action.Flow != event.FlowPage {
+		t.Fatalf("an offered link with one site read: %+v %+v", j, action)
+	}
+	r.b.seen[tickets] = true
+	for _, plan := range []stepPlan{{Offered: true}, {OfferedBefore: true}} {
+		j, action = r.navigate(museum+"/hours", plan)
+		if j.grant != "" || action.Flow != event.FlowCrossOrigin {
+			t.Errorf("an offered link (%+v) after another site was read: %+v %+v", plan, j, action)
+		}
+	}
+	// A front page still carries nothing.
+	if j, _ = r.navigate(museum+"/", stepPlan{}); j.grant != policy.GrantSite {
+		t.Errorf("a granted front page asked: %+v", j)
+	}
+}
+
+// A notice closes without asking in a tainted session only where pages are all it read.
+func TestANoticeClosesWithoutAskingOnlyWherePagesAloneWereRead(t *testing.T) {
+	t.Parallel()
+	r := newGrantRig("")
+	r.tainted = true
+	const site = "https://museum.example"
+	r.b.grants.granted(event.GrantSite, site)
+	dismiss := func() judged {
+		action := event.Action{Origin: site, Tier: event.TierBrowse, Class: event.ClassSubmit}
+		return r.m.judge(r.b, clickTool, input{}, stepPlan{Dismiss: true, Label: "Reject all"}, &action)
+	}
+	if j := dismiss(); j.grant != policy.GrantSite {
+		t.Fatalf("a notice on a granted site, pages read: %+v", j)
+	}
+	r.by = []event.TaintKind{event.TaintPage, event.TaintFile}
+	if j := dismiss(); j.grant != "" {
+		t.Errorf("a notice closed without asking after a file was read: %+v", j)
+	}
+}

@@ -141,16 +141,24 @@ func TestAYesToASiteCoversItsFrontPageAndOfferedLinksOnly(t *testing.T) {
 	t.Parallel()
 	site := newMockSite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	main := strings.TrimPrefix(site.main.URL, "http://")
 	other := strings.TrimPrefix(site.other.URL, "http://")
-	l.servers.opts.Said = func() []string { return []string{"Look up the hours, then check " + other + " too."} }
-	// Going there before anything was read is the task's own site.
+	l.servers.opts.Said = func() []string { return []string{"Look up the hours on " + main + ", then check " + other + " too."} }
 	l.text("browser_navigate", map[string]any{"url": site.url("/banner")})
 	l.text("browser_read", map[string]any{})
 	if !l.servers.opts.Tainted() {
 		t.Fatal("reading didn't taint")
 	}
+	// Having gone there before anything was read grants nothing: the site is asked
+	// about, once, as a site for the task.
+	if n, _ := l.asked("browser_navigate", map[string]any{"url": site.url("/")}); n != 1 {
+		t.Fatal("a site gone to while clean was taken as granted")
+	}
+	if c := l.gate.last().Subject.Consequence; c == nil || c.Grants != event.GrantSite {
+		t.Fatalf("the site's question offered %+v", c)
+	}
 	if n, out := l.asked("browser_navigate", map[string]any{"url": site.url("/")}); n != 0 {
-		t.Fatalf("its front page asked: %s", out)
+		t.Fatalf("its front page asked after a yes: %s", out)
 	}
 	if a := l.lastAction(); a.Flow != event.FlowNone || l.lastQuery().Grant != policy.GrantSite {
 		t.Errorf("front page judged %+v, grant %q", a, l.lastQuery().Grant)
@@ -184,6 +192,14 @@ func TestAYesToASiteCoversItsFrontPageAndOfferedLinksOnly(t *testing.T) {
 	if n, _ := l.asked("browser_navigate", map[string]any{"url": site.other.URL + "/"}); n != 0 {
 		t.Fatal("a yes didn't cover the site's front page")
 	}
+	// With the other site read, the first site's offered links are asked about again:
+	// which one is chosen could carry what the other said.
+	l.text("browser_read", map[string]any{})
+	l.text("browser_navigate", map[string]any{"url": site.url("/")})
+	l.text("browser_read", map[string]any{})
+	if n, _ := l.asked("browser_navigate", map[string]any{"url": site.url("/catalog")}); n != 1 {
+		t.Fatal("an offered link didn't ask after another site was read")
+	}
 	if hits := site.hits(); len(hits) != 0 {
 		t.Errorf("posted: %v", hits)
 	}
@@ -193,9 +209,10 @@ func TestThePersonsOwnWordsAreTypedAfterOneYes(t *testing.T) {
 	t.Parallel()
 	site := newMockSite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
-	l.servers.opts.Said = func() []string { return []string{"Leave a note saying the north gate was locked at noon, please."} }
-	l.text("browser_navigate", map[string]any{"url": site.url("/banner")})
-	read := l.text("browser_read", map[string]any{})
+	l.servers.opts.Said = func() []string {
+		return []string{"Leave a note saying the north gate was locked at noon, please.", "It's on " + strings.TrimPrefix(site.main.URL, "http://")}
+	}
+	read := l.grantSite("/banner")
 	note, other := ref(t, read, "Note"), ref(t, read, "Other")
 	n, _ := l.asked("browser_type", map[string]any{"ref": note, "text": "the north gate was locked at noon"})
 	if n != 1 {
@@ -232,8 +249,8 @@ func TestANoticeClosesWithoutAskingOnlyByItsFewNames(t *testing.T) {
 	t.Parallel()
 	site := newMockSite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
-	l.text("browser_navigate", map[string]any{"url": site.url("/banner")})
-	read := l.text("browser_read", map[string]any{})
+	l.servers.opts.Said = func() []string { return []string{"Find the hours on " + strings.TrimPrefix(site.main.URL, "http://")} }
+	read := l.grantSite("/banner")
 	if n, out := l.asked("browser_click", map[string]any{"ref": ref(t, read, "Reject all")}); n != 0 {
 		t.Fatalf("closing the notice asked: %s", out)
 	}
@@ -256,6 +273,22 @@ func TestANoticeClosesWithoutAskingOnlyByItsFewNames(t *testing.T) {
 	if n, _ := l.asked("browser_click", map[string]any{"ref": ref(t, read, "Close")}); n != 1 {
 		t.Error("one of three Close buttons didn't ask")
 	}
+}
+
+// grantSite has the person say yes to the mock site, after reading its front page,
+// and reads path there.
+func (l *live) grantSite(path string) string {
+	l.t.Helper()
+	l.text("browser_navigate", map[string]any{"url": l.site.url("/")})
+	l.text("browser_read", map[string]any{})
+	if n, _ := l.asked("browser_navigate", map[string]any{"url": l.site.url("/")}); n != 1 {
+		l.t.Fatal("the site wasn't asked about")
+	}
+	if c := l.gate.last().Subject.Consequence; c == nil || c.Grants != event.GrantSite {
+		l.t.Fatalf("the site's question offered %+v", c)
+	}
+	l.text("browser_navigate", map[string]any{"url": l.site.url(path)})
+	return l.text("browser_read", map[string]any{})
 }
 
 // lastQuery is the policy's last question.

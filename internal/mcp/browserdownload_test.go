@@ -45,6 +45,10 @@ func TestOnlyFilesAPersonReadsAreKept(t *testing.T) {
 		{"jpeg", []byte("\xff\xd8\xff\xe0rest"), "a", ".jpg"},
 		{"webp", []byte("RIFF\x00\x00\x00\x00WEBPVP8 "), "", ".webp"},
 		{"csv", []byte("a,b\n1,2\n"), "hours.CSV", ".csv"},
+		{"csv negative numbers", []byte("a;b\n-1.5;+2\n"), "hours.csv", ".csv"},
+		{"csv formula", []byte("a,b\n1,=HYPERLINK(\"x\")\n"), "hours.csv", ".txt"},
+		{"csv quoted formula", []byte("a,b\n1, \"@SUM(1)\"\n"), "hours.csv", ".txt"},
+		{"csv tab formula", []byte("a\t-cmd|x\n"), "hours.csv", ".txt"},
 		{"text", []byte("plain words"), "notes.sh", ".txt"},
 		{"docx", docx, "form.docx", ".docx"},
 		{"linked docx", linked, "form.docx", ""},
@@ -98,6 +102,17 @@ func TestANameIsCleanedAndNothingIsOverwritten(t *testing.T) {
 	if entries, _ := os.ReadDir(other); len(entries) != 0 {
 		t.Errorf("wrote through the link: %v", entries)
 	}
+	// A link where the file would go is neither followed nor written over.
+	target := filepath.Join(other, "target.pdf")
+	if err := os.Symlink(target, filepath.Join(project, DownloadsFolder, "trap.pdf")); err != nil {
+		t.Fatal(err)
+	}
+	if name, err := saveDownload(project, "trap", ".pdf", []byte("%PDF-1"), "https://a.example/x"); err != nil || name != "trap (2).pdf" {
+		t.Errorf("saved as %q, %v", name, err)
+	}
+	if _, err := os.Lstat(target); err == nil {
+		t.Error("wrote through a link in Downloads")
+	}
 }
 
 func TestADownloadAsksAndKeepsOnlyADocumentFromTheSiteAskedAbout(t *testing.T) {
@@ -126,8 +141,10 @@ func TestADownloadAsksAndKeepsOnlyADocumentFromTheSiteAskedAbout(t *testing.T) {
 		t.Errorf("a program was kept: %s", out)
 	}
 	read = l.text("browser_read", map[string]any{})
-	if out := l.text("browser_download", map[string]any{"ref": ref(t, read, "Mirror")}); !strings.Contains(out, "wasn't kept") {
-		t.Errorf("another site's file was kept: %s", out)
+	// The link is the site's own, and redirects to another: the browser reports where
+	// the file came from after the redirect, so it isn't kept.
+	if out := l.text("browser_download", map[string]any{"ref": ref(t, read, "Mirror")}); !strings.Contains(out, "The file came from "+site.other.URL) {
+		t.Errorf("another site's file, by a redirect, was kept: %s", out)
 	}
 	// A no keeps nothing.
 	l.gate.answer = "reject_once"

@@ -134,6 +134,8 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 		conn.client.step(firstparty.Step{Action: action, Tool: def.Name, Phase: phase, Point: plan.Point})
 	}
 	asked := false
+	// yes is what the person's yes to this step's question covers beyond it.
+	var yes event.ConsequenceGrant
 	// logged puts how the step ended on the session's activity log.
 	logged := func(outcome event.StepOutcome) {
 		m.logStep(call, def.Name, action, outcome, asked, env)
@@ -201,11 +203,10 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 			logged(event.StepRejected)
 			return tools.Result{}, refused("%s was not approved, so it did not happen.%s", def.Name, decision.Said())
 		}
-		// The person said yes to a question that said what else it covers.
-		if j.offer != "" {
-			m.mu.Lock()
-			browsingOf(conn).grants.granted(j.offer, action.Origin)
-			m.mu.Unlock()
+		// The person said yes to a question that said what else it covers: only what
+		// the question said, and only once the step has gone ahead (below).
+		if req.Subject.Consequence != nil {
+			yes = req.Subject.Consequence.Grants
 		}
 	}
 
@@ -236,6 +237,7 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 	if !res.IsError {
 		// A step that didn't happen opened nothing, so it grants nothing.
 		m.mu.Lock()
+		browsingOf(conn).grants.granted(yes, action.Origin)
 		browsingOf(conn).grants.ran(def.Name, j, action)
 		m.mu.Unlock()
 	}

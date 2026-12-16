@@ -1,0 +1,131 @@
+package mcp
+
+import (
+	"archive/zip"
+	"bytes"
+	"strings"
+	"testing"
+)
+
+const okTypes = `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/></Types>`
+
+// docx is a minimal Word document with parts beside its main one.
+func docx(t *testing.T, extra map[string]string) []byte {
+	t.Helper()
+	parts := map[string]string{"[Content_Types].xml": okTypes, "word/document.xml": `<w:document xmlns:w="w"><w:body/></w:document>`, "_rels/.rels": `<Relationships/>`}
+	for k, v := range extra {
+		parts[k] = v
+	}
+	return office(t, parts)
+}
+
+func TestAnOfficeDocumentIsParsedNotSearched(t *testing.T) {
+	t.Parallel()
+	rel := func(attrs string) map[string]string {
+		return map[string]string{"word/_rels/document.xml.rels": `<Relationships xmlns="r"><Relationship Id="r1" ` + attrs + `/></Relationships>`}
+	}
+	doc := func(body string) map[string]string {
+		return map[string]string{"word/document.xml": `<w:document xmlns:w="w"><w:body><w:p>` + body + `</w:p></w:body></w:document>`}
+	}
+	utf16 := func(s string) string {
+		var b strings.Builder
+		b.WriteString("\xff\xfe")
+		for _, r := range s {
+			b.WriteRune(r)
+			b.WriteByte(0)
+		}
+		return b.String()
+	}
+	chart := docx(t, nil)
+	macroInside := docx(t, map[string]string{"word/vbaProject.bin": "x"})
+	for name, c := range map[string]struct {
+		extra map[string]string
+		kept  bool
+	}{
+		"plain":                {nil, true},
+		"internal link":        {rel(`Type="http://x/image" Target="media/a.png"`), true},
+		"hyperlink kept out":   {rel(`Type="http://x/hyperlink" TargetMode="External" Target="https://x.example"`), false},
+		"single quotes":        {rel(`Type='http://x/image' TargetMode='External' Target='https://x.example'`), false},
+		"character reference":  {rel(`Type="http://x/image" TargetMode="&#69;xternal" Target="https://x.example"`), false},
+		"spaces":               {rel(`Type="http://x/image" TargetMode=" External " Target="https://x.example"`), false},
+		"utf-16 rels":          {map[string]string{"word/_rels/document.xml.rels": utf16(`<Relationships><Relationship TargetMode="External"/></Relationships>`)}, false},
+		"latin-1 declared":     {map[string]string{"word/_rels/document.xml.rels": `<?xml version="1.0" encoding="ISO-8859-1"?><Relationships/>`}, false},
+		"invalid utf-8":        {map[string]string{"word/styles.xml": "<a>\xff</a>"}, false},
+		"not xml":              {map[string]string{"word/styles.xml": "<a><b></a>"}, false},
+		"dtd":                  {map[string]string{"word/styles.xml": `<!DOCTYPE a [<!ENTITY x "y">]><a/>`}, false},
+		"ole object":           {rel(`Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="embeddings/o.bin"`), false},
+		"alt chunk":            {rel(`Type="http://x/aFChunk" Target="a.html"`), false},
+		"compound file":        {map[string]string{"word/media/a.bin": "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1rest"}, false},
+		"embedded binary":      {map[string]string{"word/embeddings/oleObject1.bin": "data"}, false},
+		"embedded workbook":    {map[string]string{"word/embeddings/Sheet.docx": string(chart)}, true},
+		"embedded with macros": {map[string]string{"word/embeddings/Sheet.docx": string(macroInside)}, false},
+		"macro":                {map[string]string{"word/vbaProject.bin": "x"}, false},
+		"macro type":           {map[string]string{"[Content_Types].xml": strings.Replace(okTypes, "</Types>", `<Override PartName="/word/document.xml" ContentType="application/vnd.ms-word.document.macroEnabled.main+xml"/></Types>`, 1)}, false},
+		"control":              {map[string]string{"word/activeX/activeX1.xml": "<a/>"}, false},
+		"include picture":      {doc(`<w:fldSimple w:instr=" INCLUDEPICTURE &quot;http://x.example/a.png&quot; \d"/>`), false},
+		"split field": {doc(`<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>DDE</w:instrText></w:r>` +
+			`<w:r><w:instrText>AUTO c:\\x</w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>`), false},
+		"page field":          {doc(`<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>`), true},
+		"hyperlink field":     {doc(`<w:fldSimple w:instr="HYPERLINK \l &quot;link&quot;"/>`), true},
+		"power query":         {map[string]string{"customXml/item1.xml": `<DataMashup xmlns="http://schemas.microsoft.com/DataMashup">AAA</DataMashup>`}, false},
+		"dde link":            {map[string]string{"word/x.xml": `<ddeLink ddeService="cmd"/>`}, false},
+		"encrypted or oddity": {map[string]string{"word/../x.xml": "<a/>"}, false},
+	} {
+		ext, why := officeKind(docx(t, c.extra))
+		if (ext == ".docx") != c.kept || (why == "") != c.kept {
+			t.Errorf("%s: kept as %q, %q", name, ext, why)
+		}
+	}
+}
+
+func TestAWorkbookThatReachesOutIsNotKept(t *testing.T) {
+	t.Parallel()
+	book := func(extra map[string]string) []byte {
+		parts := map[string]string{"[Content_Types].xml": okTypes, "xl/workbook.xml": `<workbook/>`}
+		for k, v := range extra {
+			parts[k] = v
+		}
+		return office(t, parts)
+	}
+	sheet := func(f string) map[string]string {
+		return map[string]string{"xl/worksheets/sheet1.xml": `<worksheet><sheetData><row><c><f>` + f + `</f></c></row></sheetData></worksheet>`}
+	}
+	for name, c := range map[string]struct {
+		extra map[string]string
+		kept  bool
+	}{
+		"sum":            {sheet("SUM(A1:A3)"), true},
+		"dde":            {sheet(`cmd|' /c calc'!A0`), false},
+		"web service":    {sheet(`WEBSERVICE("http://x.example")`), false},
+		"external":       {map[string]string{"xl/externalLinks/externalLink1.xml": "<externalLink/>"}, false},
+		"connection":     {map[string]string{"xl/connections.xml": "<connections/>"}, false},
+		"macro sheet":    {map[string]string{"xl/macrosheets/sheet1.xml": "<a/>"}, false},
+		"two main parts": {map[string]string{"word/document.xml": "<a/>"}, false},
+	} {
+		ext, why := officeKind(book(c.extra))
+		if (ext == ".xlsx") != c.kept || (why == "") != c.kept {
+			t.Errorf("%s: kept as %q, %q", name, ext, why)
+		}
+	}
+}
+
+// A part too large to check, or one that inflates far past its stored size, is
+// refused rather than passed unread.
+func TestAnOfficePartTooLargeToReadIsRefused(t *testing.T) {
+	t.Parallel()
+	var b bytes.Buffer
+	w := zip.NewWriter(&b)
+	for name, body := range map[string]string{"[Content_Types].xml": okTypes, "word/document.xml": "<w:document/>"} {
+		f, _ := w.Create(name)
+		f.Write([]byte(body))
+	}
+	f, _ := w.Create("word/_rels/document.xml.rels")
+	// Past the bound, a relationship to elsewhere that a capped read would miss.
+	f.Write([]byte("<Relationships>" + strings.Repeat(" ", int(officeMaxXML)) + `<Relationship TargetMode="External"/></Relationships>`))
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if ext, why := officeKind(b.Bytes()); ext != "" || why == "" {
+		t.Errorf("kept as %q", ext)
+	}
+}

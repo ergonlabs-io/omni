@@ -72,9 +72,6 @@ func newGrants() grants {
 type judged struct {
 	grant policy.Grant
 	offer event.ConsequenceGrant
-	// clean says the session hadn't read anything when the step was judged: a site it
-	// went to then is the person's own task's.
-	clean bool
 	field string
 }
 
@@ -84,7 +81,7 @@ type judged struct {
 // page's; a notice's close button is class dismiss. Called under m.mu.
 func (m *Servers) judge(b *browsing, tool string, in input, plan stepPlan, action *event.Action) judged {
 	tainted := m.opts.Tainted == nil || m.opts.Tainted()
-	j := judged{clean: !tainted}
+	var j judged
 	if action.Tier != event.TierBrowse {
 		return j
 	}
@@ -101,7 +98,10 @@ func (m *Servers) judge(b *browsing, tool string, in input, plan stepPlan, actio
 			case root:
 				action.Flow = event.FlowNone
 				j.grant = policy.GrantSite
-			case (plan.Offered || plan.OfferedBefore) && m.pagesOnly():
+			case (plan.Offered || plan.OfferedBefore) && m.pagesOnly() && onlySeen(b, action.Origin):
+				// A link is the page's own words only while that site's pages are all
+				// the browser has shown: with another site's read, which of the offered
+				// links is chosen could carry what that site said, a little at a time.
 				action.Flow = event.FlowPage
 				j.grant = policy.GrantSite
 			}
@@ -144,7 +144,10 @@ func (m *Servers) judge(b *browsing, tool string, in input, plan stepPlan, actio
 		if b.typed[action.Origin] != "" || g.dismissed[action.Origin] >= maxDismiss || action.Class != event.ClassSubmit {
 			return j
 		}
-		if tainted && !g.sites[action.Origin] {
+		// In a session that has read something, only on a site the person let the
+		// browser open, and only where pages are all it read: a click gives the page a
+		// person's activation, which is no place for anything else read to steer.
+		if tainted && (!g.sites[action.Origin] || !m.pagesOnly()) {
 			return j
 		}
 		action.Class = event.ClassDismiss
@@ -166,11 +169,11 @@ func (g *grants) granted(offer event.ConsequenceGrant, origin string) {
 	}
 }
 
-// ran counts a step that went ahead on what it used of a grant.
+// ran counts a step that went ahead on what it used of a grant. It grants nothing: a
+// site is the person's only by their yes to a question that said so (step), never by
+// having been gone to, however the session got there.
 func (g *grants) ran(tool string, j judged, action event.Action) {
 	switch {
-	case tool == navigateTool && j.clean:
-		g.sites[action.Origin] = true
 	case action.Class == event.ClassDismiss:
 		g.dismissed[action.Origin]++
 	case j.grant == policy.GrantSite && tool == navigateTool:
@@ -209,20 +212,90 @@ func shortHost(origin string) bool {
 	return true
 }
 
-// namedByPerson says the person's own latest messages name an origin's host.
+// namedByPerson says the person's own latest messages name an origin's host, as a
+// host: on its own, not inside a longer name ("t.co" isn't named by "internet.com",
+// "t.co.uk", "t.co:8080" or "bob@t.co").
 func (m *Servers) namedByPerson(origin string) bool {
 	u, err := url.Parse(origin)
 	if err != nil {
 		return false
 	}
 	// The host with its port, if it has one, so one site on a machine isn't another.
-	host := strings.TrimPrefix(u.Host, "www.")
+	host := strings.ToLower(strings.TrimPrefix(u.Host, "www."))
+	if host == "" {
+		return false
+	}
 	for _, said := range m.said() {
-		if strings.Contains(strings.ToLower(said), host) {
+		if namesHost(strings.ToLower(said), host) {
 			return true
 		}
 	}
 	return false
+}
+
+// namesHost says text has host in it at a host's edges: nothing before it that a
+// longer name, a user or a subdomain would have, and nothing after it that a longer
+// name or a port would. A full stop or a colon that ends a sentence is an edge.
+func namesHost(text, host string) bool {
+	for from := 0; from <= len(text)-len(host); {
+		i := strings.Index(text[from:], host)
+		if i < 0 {
+			return false
+		}
+		i += from
+		end := i + len(host)
+		if hostStart(text, i) && hostEnd(text, end) {
+			return true
+		}
+		from = i + 1
+	}
+	return false
+}
+
+func hostStart(s string, i int) bool {
+	if i == 0 {
+		return true
+	}
+	r, _ := utf8.DecodeLastRuneInString(s[:i])
+	if r == '.' {
+		// "www." before the host is the same site; any other label is another.
+		return strings.HasSuffix(s[:i], "www.") && hostStart(s, i-len("www."))
+	}
+	return !hostRune(r) && r != '@'
+}
+
+func hostEnd(s string, i int) bool {
+	if i >= len(s) {
+		return true
+	}
+	r, size := utf8.DecodeRuneInString(s[i:])
+	switch {
+	case r == '.' || r == ':':
+		// The end of a sentence, or a longer name or a port.
+		next, _ := utf8.DecodeRuneInString(s[i+size:])
+		return i+size >= len(s) || !hostRune(next)
+	case hostRune(r):
+		return false
+	}
+	return true
+}
+
+// hostRune is a character a host name can have, besides its dots: an international
+// name's letters included.
+func hostRune(r rune) bool { return wordRune(r) || r == '-' || r == '_' }
+
+// onlySeen says the browser has shown pages of origin and of nowhere else. With none
+// shown on this connection, what tainted the session was seen elsewhere.
+func onlySeen(b *browsing, origin string) bool {
+	if len(b.seen) == 0 {
+		return false
+	}
+	for o := range b.seen {
+		if o != origin {
+			return false
+		}
+	}
+	return true
 }
 
 // said is the person's latest messages.
