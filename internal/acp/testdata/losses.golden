@@ -19,12 +19,17 @@ activity.toolCallId
 approval_decision (entire kind)
 approval_decision.approvalId
 approval_decision.by
+approval_decision.confirmed
 approval_decision.decision
 approval_decision.isAutomatic
+approval_decision.message
 approval_decision.reasonCode
 approval_decision.response
 approval_request.approvalId
+approval_request.described
 approval_request.expiresAtMs
+approval_request.question
+approval_request.summary
 approval_request.taskId
 approval_request.wake.fork
 approval_request.wake.from
@@ -77,6 +82,7 @@ context_prefix.tools[].description
 context_prefix.tools[].inputSchema
 context_prefix.tools[].name
 diff.changes[].added
+diff.changes[].from
 diff.changes[].newHash
 diff.changes[].oldHash
 diff.changes[].omitted
@@ -153,6 +159,15 @@ notice.breaker.value
 notice.documentAsk.hash
 notice.documentAsk.path
 notice.documentAsk.wrong
+notice.failure.detail
+notice.failure.family
+notice.failure.fix
+notice.failure.fixUrl
+notice.failure.gateway
+notice.failure.host
+notice.failure.provider
+notice.failure.retryInMs
+notice.failure.why
 notice.level
 notice.route.evidence
 notice.route.from
