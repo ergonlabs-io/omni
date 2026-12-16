@@ -330,6 +330,12 @@ wait:
 		if p.ended() {
 			break
 		}
+		if cmd.Unasked {
+			// A step nobody was asked about ends at its deadline: it doesn't go on
+			// beside the steps a person says yes to.
+			b.stop(p, out)
+			return finished(p, out, started, env)
+		}
 		admitted, later := b.moving(ctx, started)
 		if later > 0 {
 			deadline.Reset(later)

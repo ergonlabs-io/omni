@@ -74,6 +74,7 @@ type plan struct {
 	listen     []string // a Unix socket a server may make and accept on, both spellings
 	gpu        bool     // Metal: the GPU's driver and the shader compiler
 	shutUnix   bool     // no Unix sockets at all, on Linux: see unasked
+	noTerminal bool     // no terminal device, on macOS: see unasked
 	anchors    []string // must not be renamed or removed
 	unmade     []string // must not come to exist: they lead to a read-only path
 	// unmadeWay are the first names missing on the way to an include or the hooks:
@@ -508,7 +509,7 @@ func (p *plan) unasked(cmd tools.Command, external bool) error {
 		return errors.New("sandbox: an unasked command can't have a private directory")
 	}
 	p.network, p.proxied, p.proxyPort, p.proxySock, p.bridge, p.ownPorts = false, false, 0, "", "", nil
-	p.listen, p.gpu, p.gitWrite, p.shutUnix, p.buses = nil, false, false, true, nil
+	p.listen, p.gpu, p.gitWrite, p.shutUnix, p.noTerminal = nil, false, false, true, true
 	for i := range p.folders {
 		p.folders[i].write = false
 	}

@@ -158,8 +158,12 @@ func systemTrees(goos string) []string {
 }
 
 // rootOnly says a folder, as a link leads, is root's, and that neither its group nor
-// anyone else can write it. A variable for tests.
+// anyone else can write it. Where omni itself runs as root, as in a container, root's
+// folders are the session's own, so none counts. A variable for tests.
 var rootOnly = func(path string) bool {
+	if os.Geteuid() == 0 {
+		return false
+	}
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return false

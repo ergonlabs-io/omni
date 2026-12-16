@@ -238,3 +238,31 @@ func TestAnEditRunsUnaskedOnlyInItsFolder(t *testing.T) {
 		t.Fatalf("%d requests", n)
 	}
 }
+
+// An unasked command that outlives its deadline is stopped, not moved to the
+// background, where it would run beside the steps a person says yes to.
+func TestAnUnaskedCommandEndsAtItsDeadline(t *testing.T) {
+	t.Parallel()
+	b, sb := newLaneBench(t, reply(call("c1", "bash", `{"command":"sleep 30","timeout_ms":200}`)), reply(text("done")))
+	s := b.session()
+	s.cfg.Policy = policyOf(t, "tool bash * allow")
+	entries := func() []event.Entry {
+		stop := b.start(s)
+		b.say("go")
+		b.waitTurns(1)
+		if err := stop(); err != nil {
+			t.Fatal(err)
+		}
+		return b.entries()
+	}()
+	if unasked, _ := sb.held(); unasked != 1 {
+		t.Fatalf("held %d unasked", unasked)
+	}
+	got := finalCall(t, entries, "c1")
+	if strings.Contains(string(got.RawOutput), "taskId") {
+		t.Fatalf("it went to the background: %s", got.RawOutput)
+	}
+	if n := len(s.procs.RunningTasks()); n != 0 {
+		t.Fatalf("%d tasks running", n)
+	}
+}

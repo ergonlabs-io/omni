@@ -266,5 +266,15 @@ func renderSeatbelt(p *plan) (string, []string) {
 	// A staged engine runs as well: its programs, and the native code they load. It
 	// still can't be written.
 	b.oneRule("PROGRAMS", "(allow file-read* file-map-executable process-exec", ")", p.programs, "(subpath %s)")
+	// Last, as the base profile opens the terminals: a command nobody was asked about
+	// can't write over the question a person reads in one, or read what they type.
+	if p.noTerminal {
+		b.rules.WriteString(seatbeltNoTerminal)
+	}
 	return b.rules.String(), b.params
 }
+
+const seatbeltNoTerminal = `(deny file-read* file-write* file-ioctl
+  (literal "/dev/tty" "/dev/ptmx")
+  (regex #"^/dev/ttys[0-9]+$"))
+`
