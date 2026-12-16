@@ -185,6 +185,7 @@ export const FINDING_TITLES: Record<string, string> = {
   not_opened: 'Doesn’t open',
   dropped: 'Lost',
   lost_parts: 'Parts gone',
+  removed_text: 'Text removed',
   added_macros: 'Macros added',
   added_links: 'Outside links added',
   empty_values: 'Empty formula values',

@@ -48,6 +48,8 @@ type inventory struct {
 	items  map[string][]invItem
 	counts map[string]int
 	parts  map[string]bool
+	// text is the document's paragraphs' text (see inventoryText).
+	text []string
 }
 
 func newInventory() *inventory {
@@ -105,6 +107,7 @@ func takeInventory(format Format, pkg *Package, parts *partReader) (*inventory, 
 	if err != nil {
 		return nil, err
 	}
+	inv.text = inventoryText(format, parts)
 	return inv, nil
 }
 

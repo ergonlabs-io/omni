@@ -605,8 +605,9 @@ type DocumentFile struct {
 
 // DocumentFinding is one thing a check caught.
 type DocumentFinding struct {
-	// Kind is what was caught: not_opened, dropped, lost_parts, added_macros,
-	// added_links, empty_values, stale_values, disagreement or not_checked.
+	// Kind is what was caught: not_opened, dropped, lost_parts, removed_text,
+	// added_macros, added_links, empty_values, stale_values, disagreement or
+	// not_checked.
 	Kind string `json:"kind"`
 	// Feature is what was dropped, such as "comments" or "tables".
 	Feature string   `json:"feature,omitempty"`

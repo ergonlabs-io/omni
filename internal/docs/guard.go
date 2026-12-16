@@ -236,6 +236,7 @@ func compareInventories(before, after *inventory, bpkg, apkg *Package) []Finding
 		out = append(out, Finding{Kind: LostParts, Count: len(lost), Items: cut(quoted),
 			Text: fmt.Sprintf("%d %s of the package %s gone: %s.", len(lost), plural(len(lost), "part", "parts"), plural(len(lost), "is", "are"), listed(quoted, len(quoted)))})
 	}
+	out = append(out, removedFinding(before.text, after.text)...)
 	if len(apkg.Macros) > 0 && len(bpkg.Macros) == 0 {
 		out = append(out, Finding{Kind: AddedMacros, Count: len(apkg.Macros),
 			Text: "This turn added macros to it. Office runs macros only if a person allows them, but a person may not expect any here."})

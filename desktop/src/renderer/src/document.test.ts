@@ -15,7 +15,7 @@ describe('documentsIn', () => {
       [DOC_TURN, DECK, 'pptx', 'modified'],
       [DOC_TURN, PLAN, 'docx', 'modified'],
     ])
-    expect(docs[1]?.check?.findings?.map((f) => f.kind)).toEqual(['dropped', 'lost_parts'])
+    expect(docs[1]?.check?.findings?.map((f) => f.kind)).toEqual(['dropped', 'lost_parts', 'removed_text'])
     expect(docs[1]?.patch).toBe(planPatch)
   })
 

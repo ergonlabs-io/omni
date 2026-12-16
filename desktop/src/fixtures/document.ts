@@ -59,6 +59,12 @@ export const planCheck: DocumentFile = {
       text: 'It has 1 fewer comments than before this turn (1, now 0): comment by "Sam Rivera" ("Check this against the finance sheet.").',
     },
     { kind: 'lost_parts', count: 1, items: ['"word/comments.xml"'], text: '1 part of the package is gone: "word/comments.xml".' },
+    {
+      kind: 'removed_text',
+      count: 1,
+      items: ['"Each site keeps its own supplier until March."'],
+      text: 'Text it had before this turn is gone (1 place): "Each site keeps its own supplier until March.". If the person asked for that, tell them what was taken out; if not, put it back.',
+    },
   ],
 }
 

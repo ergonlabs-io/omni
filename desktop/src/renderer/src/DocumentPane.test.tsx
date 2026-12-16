@@ -30,10 +30,11 @@ describe('DocumentPane', () => {
     expect(html.match(/src="data:image\/png;base64,[A-Za-z0-9+/=]+"/g)).toHaveLength(2)
     expect(html).not.toMatch(/src="(https?|file):/)
     // The guard's findings, in omni's words.
-    expect(html).toContain('2 problems')
+    expect(html).toContain('3 problems')
     expect(html).toMatch(/Lost(<!-- -->)?: comments/)
     expect(html).toContain('It has 1 fewer comments than before this turn')
     expect(html).toContain('1 part of the package is gone')
+    expect(html).toContain('Text removed')
     // The turn's diff, by paragraph.
     expect(html).toContain('Changed paragraph, page 2')
     // The words that differ are marked on each side; the anchor stays quiet beside them.
