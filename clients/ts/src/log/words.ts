@@ -62,6 +62,7 @@ const ENDED: Record<string, string> = {
   tree_limit: 'nobody answered in time',
   plan_expired: 'the step it was about expired',
   cut_off: 'a new message cut it off',
+  stopped: 'you asked omni to stop',
 }
 export const endedLabel = (code: string | null | undefined): string => ENDED[code ?? ''] ?? 'the turn ended'
 

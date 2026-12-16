@@ -47,7 +47,46 @@ func TestOnlyThePersonsNoCarriesWords(t *testing.T) {
 	if d.Message != "use the folder on the Desktop instead" || d.Confirmed {
 		t.Fatalf("logged %+v", d)
 	}
-	if said := d.Said(); said != " The person said: “use the folder on the Desktop instead”" {
+	if said := d.Said(); said != " The person said: “use the folder on the Desktop instead” "+event.RefusedText {
+		t.Fatalf("the agent reads %q", said)
+	}
+}
+
+// A no can ask the agent to stop, which omni's own loop holds it to. The agent and the
+// person are told the person asked, so it takes the clients words do; and only a native
+// session that is nobody's child can be held to it.
+func TestOnlyThePersonsNoOnANativeSessionStops(t *testing.T) {
+	h, f, _ := confirmHarness(t)
+	app := h.clientAs(f, theApp, "app")
+	stop := func(id event.SessionID, digest, msg string) DecideParams {
+		return DecideParams{SessionID: id, ApprovalID: "apr_1", ClientMsgID: msg, Decision: event.RejectOnce, RequestDigest: digest, Stop: true}
+	}
+	session := func(meta event.SessionMeta) (*wrapped, string) {
+		w := h.hostOf(meta)
+		w.append(t, curl("apr_1"))
+		return w, listedOf(t, h.client("lister"), w.id, "apr_1").Digest
+	}
+
+	wrapped, digest := session(event.SessionMeta{ID: "wrapped", Kind: "wrapped:claude"})
+	refused(t, app, "approval.decide", stop(wrapped.id, digest, "wrapped"), CodeInvalidParams)
+	child, digest := session(event.SessionMeta{ID: "child", Kind: "native", Parent: &event.ParentRef{Session: "wrapped"}})
+	refused(t, app, "approval.decide", stop(child.id, digest, "child"), CodeInvalidParams)
+
+	native, digest := session(event.SessionMeta{ID: "native", Kind: "native"})
+	yes := stop(native.id, digest, "yes")
+	yes.Decision = event.AllowOnce
+	refused(t, app, "approval.decide", yes, CodeInvalidParams)
+	for _, pid := range []int{agentProcess, agentsChild} {
+		refused(t, h.clientAs(f, pid, "agent"), "approval.decide", stop(native.id, digest, "agent"), CodeNotPermitted)
+	}
+	stillWaiting(t, app, native.id)
+
+	rpc[SeqResult](t, app, "approval.decide", stop(native.id, digest, "stop"))
+	d := decisionOf(t, h, native.id)
+	if !d.Stop || d.Decision != event.RejectOnce {
+		t.Fatalf("logged %+v", d)
+	}
+	if said := d.Said(); said != " "+event.StoppedText {
 		t.Fatalf("the agent reads %q", said)
 	}
 }

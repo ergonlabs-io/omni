@@ -157,7 +157,8 @@
                 "turn_failed",
                 "tree_limit",
                 "plan_expired",
-                "cut_off"
+                "cut_off",
+                "stopped"
               ],
               "type": "string"
             },
@@ -166,7 +167,17 @@
             }
           ]
         },
-        "response": {}
+        "response": {},
+        "stop": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
       },
       "required": [
         "approvalId",
@@ -259,7 +270,8 @@
                 "turn_failed",
                 "tree_limit",
                 "plan_expired",
-                "cut_off"
+                "cut_off",
+                "stopped"
               ],
               "type": "string"
             },

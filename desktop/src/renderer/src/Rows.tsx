@@ -41,6 +41,7 @@ type Props = {
   refusal?: ApprovalRefusal | null
   state: string
   kind?: string // the session's, which names a wrapped agent
+  stops?: boolean // whether a no can ask the agent to stop: a native session that is nobody's child
   senders?: Senders
   onDecide: Decide
   onTellWhy: () => void
@@ -195,7 +196,7 @@ function ToolOutput({ detail, verbose, input, output, whole }: { detail: ToolDet
 const textOf = (content: { text?: string | null }[] | null | undefined): string =>
   (content ?? []).map((p) => p.text ?? '').join('')
 
-function ItemRow({ row, log, view, tainted, refusal, state, kind, senders, onDecide, onTellWhy, onTryAgain, mcp, keyFix: fixer, onShowDocument, readCapture, putBack, found }: Props & { row: Row }) {
+function ItemRow({ row, log, view, tainted, refusal, state, kind, stops, senders, onDecide, onTellWhy, onTryAgain, mcp, keyFix: fixer, onShowDocument, readCapture, putBack, found }: Props & { row: Row }) {
   const { item } = row
   if (isKind(item, 'tool_call')) return <ToolRow row={row} log={log} view={view} found={item.id === found} />
   if (isDelivery(item, log) && view !== 'verbose') return null
@@ -220,6 +221,7 @@ function ItemRow({ row, log, view, tainted, refusal, state, kind, senders, onDec
         onDecide={onDecide}
         onTellWhy={onTellWhy}
         readCapture={readCapture}
+        stops={stops}
       />
     )
   }

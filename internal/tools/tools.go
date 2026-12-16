@@ -110,6 +110,10 @@ type Env struct {
 	// Tainted says whether the session has taken in outside content, as of now, so
 	// that only its person can say yes. Nil means no one can say.
 	Tainted func(context.Context) bool
+	// Refused says a no has been given in this turn, as of now. After one, omni
+	// doesn't ask for full access to the machine in the same turn: see Ask. Nil
+	// means none has.
+	Refused func() bool
 }
 
 // With is e with its sink and gate replaced, made whole, field by field: a wrapper
@@ -129,6 +133,7 @@ func (e Env) With(sink event.Sink, gate Gate) Env {
 		Documents: e.Documents,
 		Shown:     e.Shown,
 		Tainted:   e.Tainted,
+		Refused:   e.Refused,
 	}
 }
 
@@ -328,6 +333,10 @@ type Gate interface {
 	Wait(ctx context.Context, req event.ApprovalRequest) (event.ApprovalDecision, error)
 }
 
+// ErrFullAfterNo is what the agent reads of a full-access request that wasn't asked.
+var ErrFullAfterNo = errors.New("omni didn't ask the person for full access to their machine: they said no to a step earlier in this task. " +
+	"Don't look for another way to do it. Stop, and tell them in plain words what you couldn't do")
+
 // Ask puts a question on the log and waits for its answer. The caller has checked
 // there is a gate. A call's ID can be the model's choice, and the first answer to an
 // approval ID is the one that counts, so the ID ends in something nobody chose: no
@@ -341,6 +350,12 @@ func Ask(ctx context.Context, id event.ItemID, req event.ApprovalRequest, env En
 			asked.Decision = policy.Person
 		}
 		req, _ = policy.Prompt(req, asked)
+	}
+	// After a no, a question about the whole machine isn't the next thing the person
+	// is asked: whatever was refused, this would be the riskiest way round it. It is
+	// never asked, so it only ever asks less.
+	if req.Subject.Escalation == EscalateFull && env.Refused != nil && env.Refused() {
+		return event.ApprovalDecision{}, ErrFullAfterNo
 	}
 	// What the person reads first is omni's, worked out from the subject alone.
 	describe.Fill(&req)

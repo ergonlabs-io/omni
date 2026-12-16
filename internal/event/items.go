@@ -185,6 +185,7 @@ const (
 	ReasonTreeLimit       ApprovalReason = "tree_limit"   // a child's tree ran out of time or budget first
 	ReasonPlanExpired     ApprovalReason = "plan_expired" // a browser step's plan expired before anyone answered
 	ReasonCutOff          ApprovalReason = "cut_off"      // a person's message sent now cut its call off
+	ReasonStopped         ApprovalReason = "stopped"      // the person said no to another step and asked the agent to stop
 
 	ThreadMain     ThreadKind = "main"
 	ThreadSubagent ThreadKind = "subagent"
@@ -631,6 +632,11 @@ type ApprovalDecision struct {
 	// instead. Only a no carries one, and only from a client on this device that no
 	// session started, so the agent hears it as the person's.
 	Message string `json:"message,omitempty"`
+	// Stop says the person, with this no, asked the agent to stop trying: the native
+	// loop runs nothing more in the turn and has the model answer them in words. Only
+	// a no carries it, from the same clients as Message, and only for a native session
+	// that is nobody's child, where omni's own loop can hold to it.
+	Stop bool `json:"stop,omitempty"`
 	// Confirmed says the person allowed this in omni's own dialog. Only the daemon
 	// sets it, when it asked them there; a client can't.
 	Confirmed bool `json:"confirmed,omitempty"`
@@ -639,14 +645,33 @@ type ApprovalDecision struct {
 // MaxDecisionMessage is the most a person's words with a no can take.
 const MaxDecisionMessage = 2000
 
-// Said is what the person told the agent with a no, as a sentence to add to the
-// refusal the agent reads, or "".
+// Said is what a no tells the agent, as sentences to add to the refusal it reads: what
+// the person said with it, if anything, and what a no means. It is "" for a yes, and
+// for a no omni gave when nobody answered.
+//
+// What a no means is said here, where the agent reads it as it happens, rather than in
+// every request's instructions: a model told only that one step was refused has gone on
+// looking for another way round it, as far as a request for full access to the machine.
 func (d ApprovalDecision) Said() string {
-	if d.Message == "" || (d.Decision != RejectOnce && d.Decision != RejectAlways) {
+	if (d.Decision != RejectOnce && d.Decision != RejectAlways) || d.IsAutomatic {
 		return ""
 	}
-	return " The person said: \u201c" + d.Message + "\u201d"
+	var said string
+	if d.Message != "" {
+		said = " The person said: \u201c" + d.Message + "\u201d"
+	}
+	if d.Stop {
+		return said + " " + StoppedText
+	}
+	return said + " " + RefusedText
 }
+
+// RefusedText is what the agent reads of any no a person gave.
+const RefusedText = "A no is about what you were trying to do, not only this step: don't look for another way to do it. " +
+	"If the person said what to do instead, do that; if not, stop and tell them plainly what you couldn't do."
+
+// StoppedText is what the agent reads of a no that asked it to stop.
+const StoppedText = "The person asked you to stop: don't try anything else, and don't look for another way to do this."
 
 // DecidedByOmni is the By of a decision no client made. A client's identity is
 // never this: the daemon builds it as the name's length, the name and the ID

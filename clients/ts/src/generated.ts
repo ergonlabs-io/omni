@@ -457,6 +457,7 @@ isAutomatic: boolean
 message?: (string | null)
 reasonCode?: (string | null)
 response?: unknown
+stop?: (boolean | null)
 }
 export interface ApprovalRefusal {
 answers: (string[] | null)
@@ -1005,6 +1006,7 @@ message?: (string | null)
 requestDigest?: (string | null)
 response?: unknown
 sessionId?: (string | null)
+stop?: (boolean | null)
 token?: (string | null)
 }
 export interface Defaults {

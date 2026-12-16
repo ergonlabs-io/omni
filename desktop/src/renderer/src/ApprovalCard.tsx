@@ -11,7 +11,7 @@ import {
   optionLabel,
   scopeLabel,
 } from '@ergonlabs/omni-client'
-import { askedFor, callArgs, networkReach, sites, WHY_ASKED } from './approvalWords'
+import { askedFor, callArgs, fullReach, networkReach, sites, WHY_ASKED } from './approvalWords'
 import { AskCard } from './AskCard'
 import { sourceName } from './askForm'
 import { appApproves, AtATerminal, openOptions } from './AtATerminal'
@@ -30,13 +30,14 @@ type Props = {
   readCapture?: ReadCapture // undefined while the connection is down, or with no daemon
   whole?: WholeAddresses // what reading the whole address came to, given rather than read: for tests and the gallery
   here?: boolean // whether this window can give a person's yes (appApproves), given: for tests and the gallery
+  stops?: boolean // whether a no can ask the agent to stop: a native session that is nobody's child
 }
 
 // The strictest component in the app, because a mistake here runs a command. See
 // §5 of docs/design.md. Buttons come only from the request's options, nothing here
 // takes focus, and everything the agent wrote is drawn as a quotation. omni's question
 // and its one line for the step lead; what exactly would run follows, whole.
-export function ApprovalCard({ request, decision, tainted, refusal, onDecide, readCapture, whole: given, here = appApproves() }: Props) {
+export function ApprovalCard({ request, decision, tainted, refusal, onDecide, readCapture, whole: given, here = appApproves(), stops = false }: Props) {
   const whole = useWholeAddress(request.subject.consequence, !decision && request.subject.type !== 'ask', readCapture, given)
   const [telling, setTelling] = useState(false)
   if (decision?.isAutomatic) {
@@ -55,6 +56,7 @@ export function ApprovalCard({ request, decision, tainted, refusal, onDecide, re
   const options = openOptions(request, refusal, here)
   const known = subject.type === 'tool' || subject.type === 'message'
   const reach = subject.escalation === 'network' ? networkReach(request.title) : undefined
+  const full = subject.escalation === 'full' ? fullReach(request.title) : undefined
   const gate = allowGate(whole)
   const trashed = subject.tool === 'trash' && !subject.source && request.described ? trashPaths(subject.command) : []
   const hosts = subject.hosts ?? []
@@ -125,7 +127,25 @@ export function ApprovalCard({ request, decision, tainted, refusal, onDecide, re
             <p>{reach.rest}</p>
           </div>
         )}
-        {subject.escalation && !reach && request.question && hosts.length === 0 && (
+        {full && (
+          // Full access in everyday words, and how serious it is. omni's own words for it
+          // stay one press away, unchanged.
+          <div className="reach full-reach">
+            <div className="label">With full access, this command could</div>
+            <ul>
+              {full.can.map((c) => (
+                <li key={c}>{c}</li>
+              ))}
+            </ul>
+            <p>{full.rest}</p>
+            <p className="serious">Only allow this if you know why this command needs it.</p>
+            <details className="cmd-fold">
+              <summary>omni's full description</summary>
+              <Marked text={request.title} />
+            </details>
+          </div>
+        )}
+        {subject.escalation && !reach && !full && request.question && hosts.length === 0 && (
           // omni's own words for what leaving the sandbox opens, where the card has no
           // shorter list for them.
           <div className="reach">
@@ -176,7 +196,13 @@ export function ApprovalCard({ request, decision, tainted, refusal, onDecide, re
             </button>
           )}
         </div>
-        {telling && <TellWhy onSend={(why) => onDecide(request.approvalId, 'reject_once', undefined, why)} onCancel={() => setTelling(false)} />}
+        {telling && (
+          <TellWhy
+            onSend={(why) => onDecide(request.approvalId, 'reject_once', undefined, why)}
+            onStop={stops ? (why) => onDecide(request.approvalId, 'reject_once', undefined, why || undefined, true) : undefined}
+            onCancel={() => setTelling(false)}
+          />
+        )}
       </div>
     </section>
   )
@@ -188,18 +214,26 @@ const MAX_WHY = 500
 
 // TellWhy is where the person says why they said no, or what to do instead. It goes to
 // the agent with the no, as their words. Return in the box is a new line, never a send.
-function TellWhy({ onSend, onCancel }: { onSend: (why: string) => void; onCancel: () => void }) {
+// Where omni's loop can hold the agent to it (onStop), the person also picks whether it
+// stops there and tells them, or goes on with their words: a model told "stop" in words
+// alone has gone on looking for another way. Stopping needs no words.
+export function TellWhy({ onSend, onStop, onCancel }: { onSend: (why: string) => void; onStop?: (why: string) => void; onCancel: () => void }) {
   const [why, setWhy] = useState('')
   const said = why.trim()
   return (
     <div className="tell-why">
       <label>
-        <span className="label">Tell the agent why, or what to do instead</span>
+        <span className="label">{onStop ? 'Tell the agent why, or what to do instead (you can leave this empty to stop)' : 'Tell the agent why, or what to do instead'}</span>
         <textarea value={why} maxLength={MAX_WHY} rows={3} onChange={(e) => setWhy(e.target.value)} />
       </label>
       <div className="acts">
-        <button className="btn" disabled={!said} onClick={() => onSend(said)}>
-          Reject and send
+        {onStop && (
+          <button className="btn" onClick={() => onStop(said)}>
+            Stop and tell me
+          </button>
+        )}
+        <button className={onStop ? 'btn ghost' : 'btn'} disabled={!said} onClick={() => onSend(said)}>
+          {onStop ? 'Send, and let it go on' : 'Reject and send'}
         </button>
         <button className="btn ghost" onClick={onCancel}>
           Cancel
@@ -236,7 +270,7 @@ function Decided({ request, decision }: { request: ApprovalRequest; decision: Ap
           </>
         ) : (
           <>
-            {mine && DECIDED_BY_YOU[decision.decision] ? DECIDED_BY_YOU[decision.decision] : `${decisionLabel(decision.decision)} by ${deciderName(decision.by)}`}:{' '}
+            {mine && decision.stop && !allowed ? 'You stopped this' : mine && DECIDED_BY_YOU[decision.decision] ? DECIDED_BY_YOU[decision.decision] : `${decisionLabel(decision.decision)} by ${deciderName(decision.by)}`}:{' '}
             <Marked text={whatItWas(request)} />
           </>
         )}

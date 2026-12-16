@@ -2,8 +2,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { type ApprovalRequest, initial, isKind, replay } from '@ergonlabs/omni-client'
 import { scenarios } from '../../fixtures'
-import { ApprovalCard, WholeAddressView } from './ApprovalCard'
-import { askedFor } from './approvalWords'
+import { ApprovalCard, TellWhy, WholeAddressView } from './ApprovalCard'
+import { askedFor, fullReach } from './approvalWords'
 import { followWholeAddress, type ReadCapture, readWholeAddresses, WHOLE_ENDS, type WholeAddresses } from './consequence'
 
 const fixture = (id: string) => {
@@ -185,6 +185,62 @@ describe('the network approval’s words', () => {
     expect(askedFor(title)).toBe('Run with network access')
     expect(askedFor('Let this session\'s commands connect to example.test from now on. What comes back is outside content')).toBe('Let this session\'s commands connect to example.test from now on')
     expect(askedFor('Run the tests')).toBe('Run the tests')
+  })
+})
+
+describe('the full-access approval’s words', () => {
+  const full = request('approval-full')
+
+  it('says what full access opens in everyday words, and keeps omni’s own words and the command whole', () => {
+    const html = draw('approval-full')
+    expect(html).toContain('With full access, this command could')
+    expect(html).toContain('Change or delete files anywhere on your Mac')
+    expect(html).toContain('Only allow this if you know why this command needs it.')
+    // omni's whole description, unchanged, one press away.
+    expect(html).toContain('omni&#x27;s full description')
+    expect(html).toContain('cloud metadata addresses')
+    expect(html).toContain('lsof -p 38973 -i -P -n')
+  })
+
+  it('shows a description it doesn’t know in the daemon’s own words', () => {
+    expect(fullReach(full.title)).toBeDefined()
+    expect(fullReach(full.title.replace('stay closed', 'stay open'))).toBeUndefined()
+    // With omni's sandbox off nothing stays locked, so the plain list would be wrong.
+    const off = 'Run with full access: no limits from omni: its sandbox is turned off on this machine (sandbox.external), so the command can reach and change whatever the machine lets it, and nothing omni protects stays closed.'
+    expect(fullReach(off)).toBeUndefined()
+    const html = draw('approval-full', undefined, { ...full, title: off })
+    expect(html).not.toContain('With full access, this command could')
+    expect(html).toContain('sandbox is turned off')
+  })
+
+  it('says “you stopped this” of a no that asked omni to stop', () => {
+    const { session, entries } = fixture('approval-stopped')
+    const log = replay(initial(session, 0), entries)
+    const ask = request('approval-stopped')
+    const html = renderToStaticMarkup(<ApprovalCard request={ask} decision={log.decisions.get(ask.approvalId)} tainted={false} onDecide={() => {}} />)
+    expect(html).toContain('You stopped this')
+    expect(html).toContain('just tell me')
+  })
+})
+
+describe('telling the agent why', () => {
+  const buttonsOf = (html: string) => [...html.matchAll(/<button([^>]*)>([^<]*)<\/button>/g)].map((m) => [m[2], (m[1] ?? '').includes('disabled')])
+
+  it('offers to stop, with or without words, where omni can hold the agent to it', () => {
+    const html = renderToStaticMarkup(<TellWhy onSend={() => {}} onStop={() => {}} onCancel={() => {}} />)
+    expect(buttonsOf(html)).toEqual([
+      ['Stop and tell me', false],
+      ['Send, and let it go on', true],
+      ['Cancel', false],
+    ])
+  })
+
+  it('only sends words where it can’t', () => {
+    const html = renderToStaticMarkup(<TellWhy onSend={() => {}} onCancel={() => {}} />)
+    expect(buttonsOf(html)).toEqual([
+      ['Reject and send', true],
+      ['Cancel', false],
+    ])
   })
 })
 

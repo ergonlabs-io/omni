@@ -48,8 +48,15 @@ type wrapped struct {
 
 func (h *harness) wrap(id event.SessionID) *wrapped {
 	h.t.Helper()
+	return h.hostOf(event.SessionMeta{ID: id, Kind: "wrapped:claude"})
+}
+
+// hostOf is a session the test writes, of any kind, through a host as wrap's is.
+func (h *harness) hostOf(meta event.SessionMeta) *wrapped {
+	h.t.Helper()
+	id := meta.ID
 	ctx := context.Background()
-	log, lease, err := h.store.Create(ctx, event.SessionMeta{ID: id, Kind: "wrapped:claude"})
+	log, lease, err := h.store.Create(ctx, meta)
 	if err != nil {
 		h.t.Fatal(err)
 	}

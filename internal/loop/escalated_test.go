@@ -128,11 +128,19 @@ func TestTheAgentHearsWhatThePersonSaidWithANo(t *testing.T) {
 		return policy.Verdict{Decision: policy.Ask}, nil
 	}}
 	_, _, err := authorizeEscalated(context.Background(), call, tools.Escalated{Command: "curl -sS https://example.com", Access: tools.EscalateNetwork, Justification: "x"}, env)
-	if err == nil || !strings.HasSuffix(err.Error(), "did not run. The person said: \u201cuse the copy in Downloads\u201d") {
+	if err == nil || !strings.HasSuffix(err.Error(), "did not run. The person said: \u201cuse the copy in Downloads\u201d "+event.RefusedText) {
 		t.Fatalf("got %v", err)
 	}
 	// Words on a yes say nothing: only a no carries them.
 	if said := (event.ApprovalDecision{Decision: event.AllowOnce, Message: "x"}).Said(); said != "" {
 		t.Fatalf("a yes said %q", said)
+	}
+	// A no omni gave when nobody answered is nobody's: the agent isn't told a person refused.
+	if said := event.Expired("a1", event.ReasonTurnCompleted).Said(); said != "" {
+		t.Fatalf("an automatic no said %q", said)
+	}
+	// A no without words still says what a no means.
+	if said := (event.ApprovalDecision{Decision: event.RejectOnce, By: "phone"}).Said(); said != " "+event.RefusedText {
+		t.Fatalf("a plain no said %q", said)
 	}
 }

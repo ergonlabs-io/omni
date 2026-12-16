@@ -8,7 +8,8 @@ import { FIXTURE_PASSWORD, noticeAsks, type DocumentAsk, type PasswordApi } from
 import type { AttachApi } from './useAttachments'
 
 // message is what the person tells the agent with a no.
-export type Decide = (approvalId: string, decision: string, response?: unknown, message?: string) => void
+// stop, with a no, asks the agent to stop trying: see ApprovalCard's TellWhy.
+export type Decide = (approvalId: string, decision: string, response?: unknown, message?: string, stop?: boolean) => void
 
 // The gallery has no daemon. It shows the limits a real one reports, and holds a file
 // where it would be going up.
@@ -62,7 +63,7 @@ export function useScenarioLog(scenario: Scenario): { scenario: Scenario; log: L
   }, [scenario])
   const [log, setLog] = useState(start)
 
-  const decide: Decide = (approvalId, decision, _response, message) =>
+  const decide: Decide = (approvalId, decision, _response, message, stop) =>
     setLog((s) =>
       applyEntry(s, {
         seq: s.cursor + 1,
@@ -77,6 +78,7 @@ export function useScenarioLog(scenario: Scenario): { scenario: Scenario; log: L
           by: 'omni-desktop',
           isAutomatic: false,
           ...(message ? { message } : {}),
+          ...(stop ? { stop } : {}),
         },
       }),
     )

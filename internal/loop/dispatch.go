@@ -205,7 +205,7 @@ func (s *Session) endCutRequests(turn event.TurnID, calls []provider.ToolCall) e
 	}
 	for _, r := range Unanswered(entries) {
 		if r.ToolCallID != "" && ids[r.ToolCallID] {
-			if err := s.endRequest(turn, r, event.ReasonCutOff); err != nil {
+			if err := s.endRequest(turn, r, s.cutReason(turn)); err != nil {
 				return err
 			}
 		}
@@ -373,8 +373,12 @@ func (s *Session) runBatch(ctx, cut context.Context, batch []*pending) {
 // stopped here would lose more than the one call. ctx is the call's, which a message
 // sent now can end, and turn is its turn's.
 func (s *Session) run(turn, ctx context.Context, p *pending) {
-	env := tools.Env{Turn: p.sink.turn, Workspace: s.workspace, Sandbox: s.cfg.Sandbox, Sink: p.sink, Gate: s.gate(p.sink.turn), Policy: s.check, Secrets: s.cfg.Secrets, Documents: s.cfg.Documents,
-		Tainted: func(context.Context) bool { t, _ := s.taintNow(); return t }}
+	id := p.sink.turn
+	defer s.cutIfStopped(id)
+	env := tools.Env{Turn: id, Workspace: s.workspace, Sandbox: s.cfg.Sandbox, Sink: p.sink, Gate: s.heardGate(id), Policy: s.check, Secrets: s.cfg.Secrets, Documents: s.cfg.Documents,
+		Tainted: func(context.Context) bool { t, _ := s.taintNow(); return t },
+		Refused: func() bool { return s.saidNo(id) }}
+	notRun, _ := s.cutTexts(id)
 	if s.showImages {
 		env.Images = &tools.ImageStore{Root: s.cfg.ImageRoot, Session: s.cfg.Meta.ID, LongEdge: s.cfg.ImageLongEdge}
 	}
@@ -392,7 +396,7 @@ func (s *Session) run(turn, ctx context.Context, p *pending) {
 			status = event.ToolCancelled
 		}
 		if cutOff(turn, ctx) {
-			why = notRunNow
+			why = notRun
 		}
 		p.finish(status, why)
 		return
@@ -400,7 +404,8 @@ func (s *Session) run(turn, ctx context.Context, p *pending) {
 	// Approved after a message sent now: it is too late to start. A preview that came
 	// with the yes is discarded, as nothing will put it in place.
 	if cutOff(turn, ctx) {
-		p.finish(event.ToolCancelled, notRunNow)
+		notRun, _ = s.cutTexts(id)
+		p.finish(event.ToolCancelled, notRun)
 		return
 	}
 	defer s.checkpoint(p)()
@@ -802,14 +807,15 @@ func (p *pending) finish(status event.ToolStatus, message string) {
 // sent now, and not an interrupt, which only ever gets to read-only calls running.
 func (s *Session) settleAll(batch []*pending, started, now bool) {
 	for _, p := range batch {
+		notRun, cut := s.cutTexts(p.sink.turn)
 		switch {
 		case !open(p.sink.status()):
 		case !started && now:
-			p.finish(event.ToolCancelled, notRunNow)
+			p.finish(event.ToolCancelled, notRun)
 		case !started:
 			p.finish(event.ToolCancelled, "not run: the turn was interrupted")
 		case p.effect == tools.ReadOnly && now:
-			p.finish(event.ToolCancelled, cutNow)
+			p.finish(event.ToolCancelled, cut)
 		case p.effect == tools.ReadOnly:
 			p.finish(event.ToolCancelled, "interrupted before it finished")
 		default:

@@ -215,6 +215,11 @@ func (s *Session) step(ctx context.Context, turn event.TurnID, n int) (end endin
 	if err := s.noteWaiting(turn, n); err != nil {
 		return failedTurn("%v", err), false
 	}
+	// A turn the person asked to stop has this one response left: see stop.go.
+	last := s.stopped(turn)
+	if err := s.noteStopped(turn, n); err != nil {
+		return failedTurn("%v", err), false
+	}
 	slotID := event.ItemID(fmt.Sprintf("out:%s:%d", turn, n))
 	slot, err := s.add(turn, slotID, event.ModelOutput{Family: s.family, Items: []json.RawMessage{}})
 	if err != nil {
@@ -259,6 +264,21 @@ func (s *Session) step(ctx context.Context, turn event.TurnID, n int) (end endin
 		return failedTurn("%v", err), false
 	}
 
+	if last {
+		// Nothing it asks for runs, and the turn ends here, whatever it said.
+		if len(done.ToolCalls) > 0 {
+			s.dispatch(ctx, alreadyCut(ctx), turn, done.ToolCalls)
+		}
+		if len(done.CutCalls) > 0 {
+			if err := s.answerCut(turn, done.CutCalls, outputLimit(req.Body)); err != nil {
+				return failedTurn("%v", s.fail(fmt.Errorf("loop: answer a cut-off call: %w", err))), false
+			}
+		}
+		if ctx.Err() != nil {
+			return interrupted, false
+		}
+		return completed, false
+	}
 	if len(done.ToolCalls) > 0 {
 		s.dispatch(ctx, stepCtx, turn, done.ToolCalls)
 		if ctx.Err() != nil {

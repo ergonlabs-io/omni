@@ -154,8 +154,8 @@ export function SessionView({ model, log, streaming, actions, files, diffPath, o
 
   // Answering and sending are both you coming back to the end, so the view comes too. The
   // card you were on goes, and focus would go with it.
-  const decide: Decide = (approvalId, decision, response, message) => {
-    actions.decide(approvalId, decision, response, message)
+  const decide: Decide = (approvalId, decision, response, message, stop) => {
+    actions.decide(approvalId, decision, response, message, stop)
     follow()
     typeHere()
   }
@@ -190,6 +190,9 @@ export function SessionView({ model, log, streaming, actions, files, diffPath, o
   // Only a native session keeps checkpoints. A turn still running is still changing
   // what would be put back, and the daemon refuses then, so the buttons wait.
   const native = session.kind === 'native'
+  // Only omni's own loop can be held to a stop, and a child's would leave its parent
+  // to try again: the daemon takes one only here.
+  const stops = native && !session.parent
   const putBackApi = actions.putBack
   const putBack = useMemo(() => {
     if (!native) return undefined
@@ -213,6 +216,7 @@ export function SessionView({ model, log, streaming, actions, files, diffPath, o
           refusal={refusal}
           state={sessionState}
           kind={session.kind}
+          stops={stops}
           senders={model.senders}
           onDecide={onDecide}
           onTellWhy={onTellWhy}
@@ -232,7 +236,7 @@ export function SessionView({ model, log, streaming, actions, files, diffPath, o
         row
       )
     })
-  }, [rows, log, view, tainted, refusal, sessionState, session.kind, model.senders, failed, actions.mcp, actions.keyFix, panes, onShowDocument, actions.readCapture, putBack, match])
+  }, [rows, log, view, tainted, refusal, sessionState, session.kind, stops, model.senders, failed, actions.mcp, actions.keyFix, panes, onShowDocument, actions.readCapture, putBack, match])
 
   const [forcing, setForcing] = useState(false)
   const canForce = canStop(session) && !offline

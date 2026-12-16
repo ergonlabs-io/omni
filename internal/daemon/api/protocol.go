@@ -1300,6 +1300,10 @@ type (
 		// the refusal. Only a no takes one, from a client on this device that no
 		// session started.
 		Message string `json:"message,omitempty"`
+		// Stop says the person, with this no, asks the agent to stop trying: nothing
+		// more runs in the turn, and the model answers them in words. It takes the
+		// same clients as Message, and only a native session that is nobody's child.
+		Stop bool `json:"stop,omitempty"`
 	}
 	// ConfirmParams asks the daemon to ask the person, in a prompt of its own, whether
 	// to say yes to one approval that only a person may answer.

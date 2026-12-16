@@ -398,6 +398,9 @@ button.tool-row:hover .t { text-decoration: none; }
 .consequence summary { cursor: pointer; font: var(--type-xs); color: var(--text-2); margin-bottom: var(--s1); }
 .acts .btn:disabled { opacity: 0.5; }
 .reach ul { margin: 0 0 var(--s1); padding-left: var(--s4); }
+.full-reach ul, .full-reach .serious { color: var(--text); }
+.full-reach .serious { font-weight: 500; margin: var(--s1) 0; }
+.full-reach details { margin-top: var(--s1); }
 .label { font: var(--type-xs); color: var(--text-3); margin-bottom: var(--s1); }
 .cmd { padding: var(--s2) var(--s3); border-radius: var(--r-md); background: var(--inset); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); font: var(--type-code); white-space: pre-wrap; overflow-wrap: anywhere; }
 .blanks { color: var(--amber); }

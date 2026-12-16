@@ -25,6 +25,33 @@ export function networkReach(title: string): Reach | undefined {
   }
 }
 
+// What the daemon says full access opens on a Mac, word for word, in both of its forms:
+// with omni's own ports shut to the command, and without. internal/tools/bash.go in omni.
+const FULL_FLOOR =
+  'and write access to the whole machine. Unix sockets stay closed. Protected paths such as SSH keys, omni\'s own data and your shell startup files stay closed. ' +
+  'Git hooks and folders such as .vscode and .claude are protected only in this session\'s folders, so the command can change them in other projects.'
+const FULL = [
+  'Run with full access: network to anything this computer can reach, including services running on it (such as databases and dev servers), your local network and cloud metadata addresses, ' +
+    'but not omni\'s own services that are running when it starts, such as its model proxy, ' +
+    FULL_FLOOR,
+  'Run with full access: network to anything this computer can reach, including services running on it (such as omni\'s model proxy, databases and dev servers), your local network and cloud metadata addresses, ' +
+    FULL_FLOOR,
+]
+
+// fullReach is full access in everyday words, for a daemon that says exactly what this
+// one does on a Mac. Anything else is shown in the daemon's own words.
+export function fullReach(title: string): Reach | undefined {
+  if (!FULL.includes(title)) return undefined
+  return {
+    title: 'Run with full access to your Mac',
+    can: [
+      'Change or delete files anywhere on your Mac, not only in this session\'s folders',
+      'Reach anything on the internet, on your home or office network, and other programs running on your Mac',
+    ],
+    rest: 'Some protected things, such as your SSH keys, omni\'s own data and your shell settings, stay locked.',
+  }
+}
+
 const SHORT = [/^Run with (?:network|full) access(?=: )/, /^Let this session's commands connect to \S+ from now on(?=\. )/]
 
 // askedFor is a request's title without the explanation after it.

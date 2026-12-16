@@ -478,10 +478,11 @@ function LiveSession({ client, item, spent, active, inspector, panes, status, mc
       return toOutcome(await connected().call('session.stop', { sessionId: id, clientMsgId: newMsgId() }))
     },
     forceStop: (pid) => guard((c) => c.call('session.killWriter', { sessionId: id, pid }))(),
-    decide: (approvalId, decision, response, message) => {
+    decide: (approvalId, decision, response, message, stop) => {
       setRefused(undefined)
-      // Words go only with a no, the daemon's rule too: approval.decide refuses them on a yes.
-      const said = message && decision.startsWith('reject') ? { message } : {}
+      // Words and a stop go only with a no, the daemon's rule too: approval.decide refuses them on a yes.
+      const no = decision.startsWith('reject')
+      const said = { ...(message && no ? { message } : {}), ...(stop && no ? { stop: true } : {}) }
       const input = { sessionId: id, approvalId, decision, response, clientMsgId: newMsgId(), ...said }
       void decideAs({ tainted: item.session.tainted, app: window.omni?.approvals, pipe: () => connected().call('approval.decide', input as never), input }).then(
         (problem) => problem && setRefused(problem),

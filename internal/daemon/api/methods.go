@@ -2059,11 +2059,34 @@ func (c *call) mayTell(p DecideParams) error {
 		return invalidParams("message is over %d bytes", event.MaxDecisionMessage)
 	case !utf8.ValidString(p.Message) || strings.TrimSpace(p.Message) == "":
 		return invalidParams("message isn't text")
-	case c.c.remote != nil || c.c.scoped():
-		return fail(rpcServerError, CodeNotPermitted, "only a client on this device's own socket can send words with a no")
+	}
+	return c.personsOwn("send words with a no")
+}
+
+// mayStop says whether a no may ask the agent to stop. The agent and the person are
+// told the person asked it, so it comes from the clients words do. Only omni's own loop
+// can hold an agent to it, and a child's stop would leave its parent to try again, so
+// it is for a native session that is nobody's child.
+func (c *call) mayStop(p DecideParams, meta event.SessionMeta) error {
+	switch {
+	case p.Decision != event.RejectOnce && p.Decision != event.RejectAlways:
+		return invalidParams("only a no can ask the agent to stop")
+	case meta.Kind != event.SessionKind("native"):
+		return invalidParams("only omni's own sessions can be asked to stop with a no; stop the turn instead")
+	case meta.Parent != nil:
+		return invalidParams("a session another one started can't be asked to stop with a no; stop the turn instead")
+	}
+	return c.personsOwn("ask the agent to stop")
+}
+
+// personsOwn refuses what only the person's own client may do: a client on this
+// device's own socket that no session started.
+func (c *call) personsOwn(what string) error {
+	if c.c.remote != nil || c.c.scoped() {
+		return fail(rpcServerError, CodeNotPermitted, "only a client on this device's own socket can %s", what)
 	}
 	if err := c.outsideSessions(); err != nil {
-		return fail(rpcServerError, CodeNotPermitted, "%s, so it can't send words with a no", err)
+		return fail(rpcServerError, CodeNotPermitted, "%s, so it can't %s", err, what)
 	}
 	return nil
 }
@@ -2134,6 +2157,11 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 	if session == "" {
 		return SeqResult{}, fail(rpcServerError, CodeNotFound, "no approval %q", p.ApprovalID)
 	}
+	if p.Stop {
+		if err := c.mayStop(p, found); err != nil {
+			return SeqResult{}, err
+		}
+	}
 	// With a digest, the answer goes in only for the request it names, in the same
 	// step as the write: omni approve sends one, so a request that has taken the same
 	// ID since it was listed is refused, not answered.
@@ -2163,6 +2191,7 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 		By:         c.c.identity,
 		Response:   p.Response,
 		Message:    p.Message,
+		Stop:       p.Stop,
 	}}
 	seq, err := c.s.writeWakeDecision(c.ctx, l, item, g)
 	if err != nil {

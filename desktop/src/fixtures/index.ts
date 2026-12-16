@@ -199,6 +199,22 @@ const plainAsk = approval('a9', JSON.stringify({ command: 'curl -sS https://exam
   described: true,
   justification: 'The page has the release notes.',
 })
+// A first-time ask for full access, with the daemon's own title on a Mac, word for word.
+const fullCommand = 'lsof -p 38973 -i -P -n 2>/dev/null || echo "trying another way"'
+const fullAsk = approval('a20', JSON.stringify({ command: fullCommand, escalate: 'full', justification: 'I need to see which port the page server listens on.' }), {
+  subject: { type: 'tool', tool: 'bash', command: JSON.stringify({ command: fullCommand, escalate: 'full', justification: 'I need to see which port the page server listens on.' }), escalation: 'full' },
+  question: 'Allow omni to run this command with full access to your Mac?',
+  summary: 'omni can’t say in plain words what this does. The exact command is below.',
+  described: false,
+  title:
+    'Run with full access: network to anything this computer can reach, including services running on it (such as databases and dev servers), your local network and cloud metadata addresses, ' +
+    'but not omni\'s own services that are running when it starts, such as its model proxy, and write access to the whole machine. Unix sockets stay closed. ' +
+    'Protected paths such as SSH keys, omni\'s own data and your shell startup files stay closed. Git hooks and folders such as .vscode and .claude are protected only in this session\'s folders, so the command can change them in other projects.',
+  justification: 'I need to see which port the page server listens on.',
+})
+const stoppedAsk = approval('a21', JSON.stringify({ command: 'curl -sS http://127.0.0.1:61985/forms', escalate: 'network', justification: 'Try the page without the proxy.' }), {
+  question: 'Allow omni to run this command with internet access?',
+})
 const renames = ['IMG_2041.jpg', 'IMG_2042.jpg', 'IMG_2043.jpg', 'IMG_2044.jpg', 'IMG_2045.jpg', 'IMG_2046.jpg']
 const renameCommand = `cd Holiday && ${renames.map((f, i) => `mv ${f} beach-${i + 1}.jpg`).join(' && ')}`
 const renameAsk = approval('a10', JSON.stringify({ command: renameCommand }), {
@@ -706,6 +722,30 @@ export const scenarios: Scenario[] = [
     session: session({ id: 'approval-plain', name: 'release-notes', state: 'requires_action', tainted: true, approvalRefused: refusal('approval-plain') }),
     entries: log([you('u1', 'What changed in the last release?'), note('n1', 'turn_started'), { id: 'tn', kind: 'taint', reason: 'Fetched a web page', source: 'example.com' }, plainAsk]),
     pending: [plainAsk],
+  },
+  {
+    id: 'approval-full',
+    title: 'A first ask for full access',
+    note: 'Full access in everyday words, and how serious it is. omni’s own description is one press away, unchanged, and the command is shown whole.',
+    project: 'notes',
+    session: session({ id: 'approval-full', name: 'repairs-form', state: 'requires_action' }),
+    entries: log([you('u1', 'Change my address on the repairs page.'), note('n1', 'turn_started'), fullAsk]),
+    pending: [fullAsk],
+  },
+  {
+    id: 'approval-stopped',
+    title: 'A no that asked omni to stop',
+    note: 'The person said no and pressed Stop and tell me: nothing more ran, and the agent answered in words.',
+    project: 'notes',
+    session: session({ id: 'approval-stopped', name: 'repairs-form', state: 'idle' }),
+    entries: log([
+      you('u1', 'Change my address on the repairs page.'),
+      note('n1', 'turn_started'),
+      stoppedAsk,
+      { id: 'ds1', kind: 'approval_decision', approvalId: 'apr-a21', decision: 'reject_once', by: '12:omni-desktop:ab', isAutomatic: false, message: 'No, don\'t take full access to my Mac. If you can\'t open the page, just tell me.', stop: true },
+      { id: 'm1', kind: 'assistant_message', content: [{ type: 'text', text: 'I couldn’t open the repairs page, so your address isn’t changed. You can change it yourself on the page.' }], phase: 'final_answer' },
+      note('n2', 'turn_completed'),
+    ]),
   },
   {
     id: 'approval-renames',

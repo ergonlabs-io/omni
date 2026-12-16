@@ -397,6 +397,9 @@ type activeTurn struct {
 	// started is when this run of it began, which the delete check compares with
 	// the time a file was made.
 	started time.Time
+	// refused says a client said no in this turn, stopped that the no asked to stop,
+	// and stopNoted that the model has been told: see stop.go.
+	refused, stopped, stopNoted bool
 }
 
 // New returns a Session. Nothing happens until Prepare or Run.
