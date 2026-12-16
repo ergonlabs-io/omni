@@ -60,7 +60,7 @@ func TestCheckBuiltRefusesAStaleArchive(t *testing.T) {
 	if err == nil {
 		t.Fatal("a stale archive passed")
 	}
-	want := filepath.Join(dist, "browser-driver", "browser-driver-linux-arm64.tar.gz") + " is "
+	want := filepath.Join(dist, "browser-driver", "browser-driver-linux-arm64.tar.gz") + " is stale"
 	if !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "make browser-driver builds it") {
 		t.Errorf("got %v", err)
 	}
@@ -113,7 +113,7 @@ func TestCheckBuiltUsesThisBuildsPins(t *testing.T) {
 	if err == nil {
 		t.Fatal("fake archives passed this build's pins")
 	}
-	if n := strings.Count(err.Error(), " is "); n != 16 {
+	if n := strings.Count(err.Error(), " is stale"); n != 16 {
 		t.Errorf("refused %d archives, want 2 builds of 4 platforms, each with its runtime: %v", n, err)
 	}
 }

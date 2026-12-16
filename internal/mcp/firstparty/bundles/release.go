@@ -62,7 +62,10 @@ func checkBuilt(dist string, pins map[nodebundle.Kind]map[string]nodebundle.Buil
 				name := nodebundle.Bundle{Kind: kind, Platform: p}.ArchiveName()
 				path := filepath.Join(dist, string(dir), name)
 				if err := checkArchive(path, pins[kind][p]); err != nil {
-					errs = append(errs, fmt.Errorf("%w (make %s builds it)", err, dir))
+					// make PLATFORM=x rebuilds one platform's archives and leaves the
+					// others as an earlier pin built them, so the hint names the run
+					// that builds them all.
+					errs = append(errs, fmt.Errorf("%w (make %s builds it, for every platform when PLATFORM isn't set)", err, dir))
 				}
 			}
 		}
@@ -80,7 +83,7 @@ func checkArchive(path string, pin nodebundle.Built) error {
 	case err != nil:
 		return err
 	case size != pin.Size || got != pin.Archive:
-		return fmt.Errorf("%s is %d bytes hashing to %s, and pins.json pins %d bytes hashing to %s", path, size, got, pin.Size, pin.Archive)
+		return fmt.Errorf("%s is stale, built from other pins: it is %d bytes hashing to %s, and pins.json pins %d bytes hashing to %s", path, size, got, pin.Size, pin.Archive)
 	}
 	return nil
 }
