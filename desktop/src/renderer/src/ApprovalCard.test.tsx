@@ -401,7 +401,7 @@ describe('an approval in plain words', () => {
     expect(q).toBeLessThan(line)
     expect(line).toBeLessThan(cmd)
     expect(html).toContain('Why am I asked?')
-    expect(html).toContain('From now on, commands can reach')
+    expect(html).toContain('From now on, commands you allow can reach')
     expect(html).toContain('Reason given')
     // The arguments' JSON isn't what the person reads: each is under its name.
     expect(html).not.toContain('{&quot;command&quot;')
@@ -439,5 +439,20 @@ describe('an approval in plain words', () => {
     expect(lines[0]).toContain('You allowed this once: Rename 6 files in “Holiday”')
     expect(lines[1]).toContain('You rejected this')
     expect(lines[1]).toContain('you said “Only change the notes in the Work folder.”')
+  })
+})
+
+describe('why a tainted session asks', () => {
+  const ask = { id: 'a', kind: 'approval_request', approvalId: 'apr-1', toolCallId: 'c', title: 'Allow omni to run this command?', subject: { type: 'tool', tool: 'bash', command: 'ls' }, options: ['allow_once', 'reject_once'] } as never
+  it('names what was taken in, quoted, and never says the web for a file', () => {
+    const html = renderToStaticMarkup(<ApprovalCard request={ask} tainted taintWhy={'a file from outside the project: /Users/sam/<b>x</b>.txt'} onDecide={() => {}} />)
+    expect(html).toContain('Why am I asked?')
+    expect(html).toContain('/Users/sam/&lt;b&gt;x&lt;/b&gt;.txt')
+    expect(html).not.toContain('web page')
+    expect(html).not.toContain('outside your Mac')
+  })
+  it('says only what is true when the window holds no mark', () => {
+    const html = renderToStaticMarkup(<ApprovalCard request={ask} tainted onDecide={() => {}} />)
+    expect(html).toContain('took in something from outside this task')
   })
 })

@@ -195,7 +195,7 @@ const unknownSubject: Item = {
 const plainAsk = approval('a9', JSON.stringify({ command: 'curl -sS https://example.com/news', escalate: 'network', justification: 'The page has the release notes.' }), {
   subject: { type: 'tool', tool: 'bash', command: JSON.stringify({ command: 'curl -sS https://example.com/news', escalate: 'network', justification: 'The page has the release notes.' }), escalation: 'network', hosts: ['example.com:443'] },
   question: 'Allow omni to run this command with internet access?',
-  summary: 'Read a page from example.com, and let commands reach example.com from now on',
+  summary: 'Read a page from example.com, and let commands you allow reach example.com from now on',
   described: true,
   justification: 'The page has the release notes.',
 })
@@ -239,7 +239,7 @@ const unknownAsk = approval('a11', JSON.stringify({ command: unknownCommand, tim
 const sitesAsk = approval('a12', 'curl -sS https://api.weather.example/today', {
   subject: { type: 'tool', tool: 'bash', command: 'curl -sS https://api.weather.example/today', escalation: 'network', hosts: ['api.weather.example:443'] },
   question: "Allow omni's commands to reach api.weather.example?",
-  summary: 'Let commands reach api.weather.example from now on',
+  summary: 'Let commands you allow reach api.weather.example from now on',
   described: true,
   title: "Let this session's commands connect to api.weather.example:443 from now on. What comes back is outside content, so the session will be marked as tainted",
   justification: null,
@@ -746,6 +746,15 @@ export const scenarios: Scenario[] = [
       { id: 'm1', kind: 'assistant_message', content: [{ type: 'text', text: 'I couldn’t open the repairs page, so your address isn’t changed. You can change it yourself on the page.' }], phase: 'final_answer' },
       note('n2', 'turn_completed'),
     ]),
+  },
+  {
+    id: 'approval-why-file',
+    title: 'Asked because of a file it read',
+    note: 'The “Why am I asked?” line names what was taken in, quoted, from the session’s first taint mark: here a file on this Mac, not a web page.',
+    project: 'notes',
+    session: session({ id: 'approval-why-file', name: 'pdf-forms', state: 'requires_action', tainted: true, approvalRefused: refusal('approval-why-file') }),
+    entries: log([you('u1', 'Fill in the form.'), note('n1', 'turn_started'), { id: 'tn', kind: 'taint', reason: 'a file from outside the project: /Users/sam/Downloads/form-notes.txt', source: 'file:read' }, plainAsk]),
+    pending: [plainAsk],
   },
   {
     id: 'approval-renames',

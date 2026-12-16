@@ -258,6 +258,7 @@ type waitingRequest struct {
 	meta    event.SessionMeta
 	req     event.ApprovalRequest
 	tainted bool
+	why     approvalview.Why
 }
 
 func (c *call) waitingRequest(session event.SessionID, id event.ApprovalID) (waitingRequest, error) {
@@ -283,7 +284,7 @@ func (c *call) waitingRequest(session event.SessionID, id event.ApprovalID) (wai
 			return false
 		}
 		found = true
-		out = waitingRequest{meta, f.pending[i], f.tainted}
+		out = waitingRequest{meta, f.pending[i], f.tainted, approvalview.Why{Reasons: slices.Clone(f.taintWhy), Marks: f.taintMarks}}
 		return false
 	})
 	switch {
@@ -434,7 +435,7 @@ func (c *call) consent(w waitingRequest, p ConfirmParams) (string, error) {
 			name, addr = n, a
 		}
 	}
-	approvalview.Head(&b, w.req, name, addr, w.tainted)
+	approvalview.Head(&b, w.req, name, addr, w.tainted, w.why)
 	if err := approvalview.Body(&b, w.req); err != nil {
 		return "", fmt.Errorf("%w: omni can't show you all of this request, so it can't be allowed", err)
 	}

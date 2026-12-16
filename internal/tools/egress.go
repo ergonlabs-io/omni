@@ -16,8 +16,14 @@ const maxEgressAsks = 4
 
 // TaintEgress marks a session whose commands a person has let reach a host: what
 // comes back from it is outside content. A registry reached before taint doesn't
-// mark it.
-var TaintEgress = event.Taint{Reason: "a person let the session's commands reach a host", Source: "bash:egress", By: event.TaintPeer, Via: event.TaintViaEgress}
+// mark it. The reason names the hosts opened with the mark; the log keeps the first.
+func TaintEgress(hosts ...string) event.Taint {
+	reason := "a person let the session's commands reach a host"
+	if len(hosts) > 0 {
+		reason = "a person let the session's commands reach " + strings.Join(hosts, ", ")
+	}
+	return event.Taint{Reason: reason, Source: "bash:egress", By: event.TaintPeer, Via: event.TaintViaEgress}
+}
 
 // TaintTainting marks a session whose command connected to one of the hosts open
 // before taint that anyone can publish to, such as github.com: see egress.Tainting.
@@ -55,8 +61,12 @@ func askEgress(ctx context.Context, call Call, command string, env Env) (string,
 			// The host is a daemon fact: the proxy checked it is spelled as a host.
 			// Hosts names it as what a yes opens, so the person reads it first.
 			Subject: event.Subject{Type: policy.SubjectTool, Tool: "bash", Command: command, Escalation: EscalateNetwork, Hosts: []string{host}},
-			Title: fmt.Sprintf("Let this session's commands connect to %s from now on. "+
-				"What comes back is outside content, so the session will be marked as tainted", host),
+			// A yes opens the host, but can't let every later command reach it
+			// unasked: a command's own words could carry anything the session has read
+			// there. So the words promise what holds: the commands a person allows.
+			Title: fmt.Sprintf("Let this session's commands you allow connect to %s from now on. "+
+				"What comes back is outside content, so the session will be marked as tainted, "+
+				"and you're asked before each command that can reach the internet or change your files", host),
 			ReasonCode: event.ReasonSandboxEscalation,
 			Options:    []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
 		}
@@ -70,7 +80,7 @@ func askEgress(ctx context.Context, call Call, command string, env Env) (string,
 			said += decision.Said()
 			continue
 		}
-		if err := MarkTaint(env, TaintEgress); err != nil {
+		if err := MarkTaint(env, TaintEgress(host)); err != nil {
 			// Unmarked, it stays shut: what it sends would reach the model unmarked.
 			return fmt.Sprintf("omni couldn't record this session's taint, so %s stays shut: %v", host, err), nil
 		}

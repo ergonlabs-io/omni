@@ -28,11 +28,77 @@ var decisionWords = map[event.ApprovalOption]string{
 // the dialog says how much was.
 const MaxJustification = 300
 
+// Why is what tainted a session, for a person asked because of it: the reasons of its
+// first marks, in the daemon's words with what the mark names in them (a file's path,
+// a host), and how many marks there are in all.
+type Why struct {
+	Reasons []string
+	Marks   int
+}
+
+// MaxWhyShown is how many marks' reasons a dialog names; it counts the rest. The
+// dialog has few rows, and the first mark is what made the session ask.
+const MaxWhyShown = 1
+
+// MaxWhyReason is how long one reason can be in a dialog, quoted. A reason can hold a
+// path, which anything could have named, so the rest is left out and counted, never
+// cut silently.
+const MaxWhyReason = 100
+
+// WhyWords is the line that says why a person is asked, naming what was taken in,
+// each reason quoted as a value. With no reasons, as for a session whose marks came
+// before they were kept, it says only that something from outside the task's folders
+// was taken in, which is true of every mark.
+func WhyWords(why Why) string {
+	var b strings.Builder
+	b.WriteString("Why am I asked? Earlier in this task omni took in something from outside this task's folders")
+	reasons := why.Reasons
+	if len(reasons) > MaxWhyShown {
+		reasons = reasons[:MaxWhyShown]
+	}
+	for i, r := range reasons {
+		if i == 0 {
+			b.WriteString(": ")
+		} else {
+			b.WriteString("; ")
+		}
+		marked, left := markUpTo(r, MaxWhyReason)
+		b.WriteString(marked)
+		if left > 0 {
+			fmt.Fprintf(&b, " and %d characters more", left)
+		}
+	}
+	if more := why.Marks - len(reasons); more > 0 && len(reasons) > 0 {
+		fmt.Fprintf(&b, ", and %d more", more)
+	}
+	b.WriteString(".")
+	return b.String()
+}
+
+// markUpTo is as much of s from its start as Mark shows in at most max bytes, marked,
+// and how many characters of s it leaves out.
+func markUpTo(s string, max int) (string, int) {
+	runes := []rune(s)
+	if m := Mark(s); len(m) <= max {
+		return m, 0
+	}
+	lo, hi := 0, len(runes)
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if len(Mark(string(runes[:mid]))) <= max {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	return Mark(string(runes[:lo])), len(runes) - lo
+}
+
 // Head is the question, one plain line of what a yes does (describe.Step, worked out
 // again here rather than taken from the request), the session by its name and where
-// it is, and why the person is asked, only when it is because the session read
-// something from outside.
-func Head(w io.Writer, r event.ApprovalRequest, name, addr string, tainted bool) {
+// it is, and why the person is asked, only when it is because the session took in
+// something from outside, naming what.
+func Head(w io.Writer, r event.ApprovalRequest, name, addr string, tainted bool, why Why) {
 	fmt.Fprintln(w, describe.Question(r))
 	if summary, _ := describe.Step(r); summary != "" {
 		fmt.Fprintln(w, summary)
@@ -47,7 +113,7 @@ func Head(w io.Writer, r event.ApprovalRequest, name, addr string, tainted bool)
 	}
 	fmt.Fprintln(w, ".")
 	if tainted {
-		fmt.Fprintln(w, "Why am I asked? Earlier in this task omni read something from outside your Mac, such as a web page or an email.")
+		fmt.Fprintln(w, WhyWords(why))
 	}
 	fmt.Fprintln(w)
 }
@@ -78,7 +144,7 @@ func Body(w io.Writer, r event.ApprovalRequest) error {
 		}
 	}
 	for _, h := range s.Hosts {
-		fmt.Fprintf(w, "and from now on, commands can reach %s\n", Mark(h))
+		fmt.Fprintf(w, "and from now on, commands you allow can reach %s\n", Mark(h))
 	}
 	if r.ReasonCode == event.ReasonSchedule && r.Title != "" {
 		// omni's own words for when the task runs and what holds it back.
@@ -109,7 +175,7 @@ func Tail(w io.Writer, r event.ApprovalRequest, decision event.ApprovalOption) {
 		words = "Allow answers " + string(decision) + "."
 	}
 	if len(r.Subject.Hosts) > 0 && decision == event.AllowOnce {
-		words = "Allow lets it do this once, and lets commands reach what is named above from now on."
+		words = "Allow lets it do this once, and lets commands you allow reach what is named above from now on."
 	}
 	fmt.Fprintf(w, "\n%s Choose Allow only if you just pressed Allow in omni.", words)
 }
@@ -118,6 +184,15 @@ func Tail(w io.Writer, r event.ApprovalRequest, decision event.ApprovalOption) {
 // make a request that fits here too long to show, and the dialog then refuses it.
 const longestName = 60
 
+// longestWhy is as long a why as a dialog shows, for Fits.
+var longestWhy = func() Why {
+	w := Why{Marks: 99999}
+	for range MaxWhyShown {
+		w.Reasons = append(w.Reasons, strings.Repeat("W", MaxWhyReason+100000))
+	}
+	return w
+}()
+
 // Fits says whether a request with a command, and no step or document, could be shown
 // whole in the daemon's dialog, with a session name as long as most are.
 func Fits(r event.ApprovalRequest, tainted bool) bool {
@@ -125,7 +200,7 @@ func Fits(r event.ApprovalRequest, tainted bool) bool {
 		return true
 	}
 	var b strings.Builder
-	Head(&b, r, strings.Repeat("W", longestName), "", tainted)
+	Head(&b, r, strings.Repeat("W", longestName), "", tainted, longestWhy)
 	if Body(&b, r) != nil {
 		return false
 	}

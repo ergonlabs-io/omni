@@ -83,7 +83,7 @@ func OpenHosts(env Env, hosts []string) error {
 	if !ok {
 		return nil
 	}
-	if err := MarkTaint(env, TaintEgress); err != nil {
+	if err := MarkTaint(env, TaintEgress(hosts...)); err != nil {
 		return err
 	}
 	for _, h := range hosts {

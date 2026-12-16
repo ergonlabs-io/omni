@@ -54,7 +54,7 @@ func Step(r event.ApprovalRequest) (string, bool) {
 		if !ok {
 			return Unknown, false
 		}
-		return "Let commands reach " + sites + " from now on", true
+		return "Let commands you allow reach " + sites + " from now on", true
 	}
 	switch s.Tool {
 	case "bash":
@@ -105,7 +105,7 @@ func reach(s event.Subject) string {
 	if !ok {
 		sites = "the sites named below"
 	}
-	return ", and let commands reach " + sites + " from now on"
+	return ", and let commands you allow reach " + sites + " from now on"
 }
 
 // onlyHosts says a request's yes would let commands reach its hosts and do nothing

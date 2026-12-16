@@ -196,6 +196,13 @@ function ToolOutput({ detail, verbose, input, output, whole }: { detail: ToolDet
 const textOf = (content: { text?: string | null }[] | null | undefined): string =>
   (content ?? []).map((p) => p.text ?? '').join('')
 
+// firstTaint is the reason of the first taint mark the loaded window holds: what made
+// the session ask, in the daemon's words, naming what was read.
+function firstTaint(log: LogState): string | undefined {
+  for (const r of log.rows) if (isKind(r.item, 'taint')) return r.item.reason
+  return undefined
+}
+
 function ItemRow({ row, log, view, tainted, refusal, state, kind, stops, senders, onDecide, onTellWhy, onTryAgain, mcp, keyFix: fixer, onShowDocument, readCapture, putBack, found }: Props & { row: Row }) {
   const { item } = row
   if (isKind(item, 'tool_call')) return <ToolRow row={row} log={log} view={view} found={item.id === found} />
@@ -217,6 +224,7 @@ function ItemRow({ row, log, view, tainted, refusal, state, kind, stops, senders
         request={item}
         decision={log.decisions.get(item.approvalId)}
         tainted={tainted}
+        taintWhy={tainted ? firstTaint(log) : undefined}
         refusal={refusal}
         onDecide={onDecide}
         onTellWhy={onTellWhy}

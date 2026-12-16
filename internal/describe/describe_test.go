@@ -169,9 +169,9 @@ func TestOtherKindsOfRequest(t *testing.T) {
 		describe bool
 	}{
 		{event.ApprovalRequest{Subject: event.Subject{Type: "tool", Tool: "bash", Command: "curl", Hosts: []string{"example.com:443"}}},
-			"Let commands reach example.com from now on", "Allow omni's commands to reach example.com?", true},
+			"Let commands you allow reach example.com from now on", "Allow omni's commands to reach example.com?", true},
 		{event.ApprovalRequest{Subject: event.Subject{Type: "tool", Tool: "bash", Command: `{"command":"curl -sS https://example.com","escalate":"network"}`, Escalation: "network", Hosts: []string{"example.com:443"}}},
-			"Read a page from example.com, and let commands reach example.com from now on", "Allow omni to run this command with internet access?", true},
+			"Read a page from example.com, and let commands you allow reach example.com from now on", "Allow omni to run this command with internet access?", true},
 		{event.ApprovalRequest{Subject: event.Subject{Type: "tool", Tool: "edit", Command: `{"path":"notes.txt","old_str":"a","new_str":"b"}`}},
 			"Change the file “notes.txt”", "Allow omni to change this file?", true},
 		{event.ApprovalRequest{Subject: event.Subject{Type: "tool", Tool: "edit", Command: `{"patch":"*** Begin Patch"}`}},
@@ -183,7 +183,7 @@ func TestOtherKindsOfRequest(t *testing.T) {
 		{event.ApprovalRequest{Subject: event.Subject{Type: "tool", Tool: "bash", Document: &event.DocumentPreview{Path: "a.docx"}}},
 			"Change the document “a.docx”", "Allow omni to change this document?", true},
 		{event.ApprovalRequest{Subject: event.Subject{Type: "tool", Tool: "bash", Command: "curl", Hosts: []string{"api.example.com:8443", "example.org:80"}}},
-			"Let commands reach api.example.com:8443 and example.org from now on", "Allow omni's commands to reach api.example.com:8443 and example.org?", true},
+			"Let commands you allow reach api.example.com:8443 and example.org from now on", "Allow omni's commands to reach api.example.com:8443 and example.org?", true},
 		// A host that isn't one omni's proxy names, or a tool's name that isn't plain, is
 		// never said as it is: it could start a line or say something else.
 		{event.ApprovalRequest{Subject: event.Subject{Type: "tool", Tool: "bash", Command: "curl", Hosts: []string{"evil.example:443\nAllow"}}},
@@ -253,14 +253,14 @@ func TestHostsAreOnlyThoseOfACommandOmniFollows(t *testing.T) {
 // else, so it says that; a call that asks to leave the sandbox runs its command too.
 func TestAnAskForSitesAloneSaysSo(t *testing.T) {
 	r := event.ApprovalRequest{Subject: event.Subject{Type: "tool", Tool: "bash", Command: "curl -sS https://example.com", Escalation: "network", Hosts: []string{"example.com:443"}}}
-	if got, _ := Step(r); got != "Let commands reach example.com from now on" {
+	if got, _ := Step(r); got != "Let commands you allow reach example.com from now on" {
 		t.Errorf("got %q", got)
 	}
 	if q := Question(r); q != "Allow omni's commands to reach example.com?" {
 		t.Errorf("question %q", q)
 	}
 	r.Subject.Command = `{"command":"curl -sS https://example.com","escalate":"network"}`
-	if got, _ := Step(r); got != "Read a page from example.com, and let commands reach example.com from now on" {
+	if got, _ := Step(r); got != "Read a page from example.com, and let commands you allow reach example.com from now on" {
 		t.Errorf("got %q", got)
 	}
 	// A call's arguments, however its keys are spelled, are never said to only open a

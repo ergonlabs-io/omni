@@ -11,7 +11,7 @@ import {
   optionLabel,
   scopeLabel,
 } from '@ergonlabs/omni-client'
-import { askedFor, callArgs, fullReach, networkReach, sites, WHY_ASKED } from './approvalWords'
+import { askedFor, callArgs, fullReach, networkReach, sites, WHY_ASKED_LEAD, WHY_ASKED_TAIL } from './approvalWords'
 import { AskCard } from './AskCard'
 import { sourceName } from './askForm'
 import { appApproves, AtATerminal, openOptions } from './AtATerminal'
@@ -24,6 +24,7 @@ type Props = {
   request: ApprovalRequest
   decision?: ApprovalDecision
   tainted: boolean
+  taintWhy?: string | undefined // the reason of the session's first taint mark, if the log window has it
   refusal?: ApprovalRefusal | null
   onDecide: Decide
   onTellWhy?: () => void // kept for callers; the card asks why itself
@@ -37,7 +38,7 @@ type Props = {
 // §5 of docs/design.md. Buttons come only from the request's options, nothing here
 // takes focus, and everything the agent wrote is drawn as a quotation. omni's question
 // and its one line for the step lead; what exactly would run follows, whole.
-export function ApprovalCard({ request, decision, tainted, refusal, onDecide, readCapture, whole: given, here = appApproves(), stops = false }: Props) {
+export function ApprovalCard({ request, decision, tainted, taintWhy, refusal, onDecide, readCapture, whole: given, here = appApproves(), stops = false }: Props) {
   const whole = useWholeAddress(request.subject.consequence, !decision && request.subject.type !== 'ask', readCapture, given)
   const [telling, setTelling] = useState(false)
   if (decision?.isAutomatic) {
@@ -101,12 +102,19 @@ export function ApprovalCard({ request, decision, tainted, refusal, onDecide, re
         )}
         {tainted && (
           <div className="why-asked">
-            <span className="why-asked-q">Why am I asked?</span> {WHY_ASKED}
+            <span className="why-asked-q">Why am I asked?</span> {WHY_ASKED_LEAD}
+            {taintWhy ? (
+              <>
+                : <Marked text={taintWhy} />, {WHY_ASKED_TAIL}
+              </>
+            ) : (
+              <>, {WHY_ASKED_TAIL}</>
+            )}
           </div>
         )}
         {hosts.length > 0 && (
           <div className="reach">
-            <div className="label">From now on, commands can reach</div>
+            <div className="label">From now on, commands you allow can reach</div>
             <ul>
               {sites(hosts).map((h) => (
                 <li key={h}>

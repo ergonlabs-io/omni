@@ -52,7 +52,7 @@ export function fullReach(title: string): Reach | undefined {
   }
 }
 
-const SHORT = [/^Run with (?:network|full) access(?=: )/, /^Let this session's commands connect to \S+ from now on(?=\. )/]
+const SHORT = [/^Run with (?:network|full) access(?=: )/, /^Let this session's commands (?:you allow )?connect to \S+ from now on(?=\. )/]
 
 // askedFor is a request's title without the explanation after it.
 export const askedFor = (title: string): string => SHORT.map((p) => p.exec(title)?.[0]).find(Boolean) ?? title
@@ -104,8 +104,11 @@ function topKeys(text: string): string[] | undefined {
   return depth === 0 ? keys : undefined
 }
 
-// Why a tainted session's person is asked, in their words.
-export const WHY_ASKED = 'Earlier in this task omni read something from outside your Mac, such as a web page or an email, so it checks with you before anything that could act on it.'
+// Why a tainted session's person is asked, in their words. What was taken in is named
+// by the card, quoted, from the session's first taint mark, when the window has it:
+// a file on this Mac is not a web page, and the person should be told which it was.
+export const WHY_ASKED_LEAD = "Earlier in this task omni took in something from outside this task's folders"
+export const WHY_ASKED_TAIL = 'so it checks with you before anything that could act on it.'
 
 // sites are the host:port names a yes opens from now on, as a person reads them.
 export const sites = (hosts: string[]): string[] => hosts.map((h) => h.replace(/:(443|80)$/, ''))

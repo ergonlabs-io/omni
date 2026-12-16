@@ -98,7 +98,7 @@ func TestHostsAreOpenedOnlyOnTheYesThatNamesThem(t *testing.T) {
 		}
 		marked := slices.ContainsFunc(sink.items, func(it event.Item) bool {
 			tt, ok := it.Body.(event.Taint)
-			return ok && tt.Source == tools.TaintEgress.Source
+			return ok && tt.Source == tools.TaintEgress().Source
 		})
 		if !marked {
 			t.Fatal("opened a host without marking the session")

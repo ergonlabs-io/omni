@@ -141,7 +141,7 @@ func TestThePromptIsInPlainWords(t *testing.T) {
 	if !strings.HasPrefix(q, "Allow omni to run this command?\nRead a page from example.com\n") {
 		t.Errorf("the prompt doesn't lead with its question and line:\n%s", q)
 	}
-	if !strings.Contains(q, "Why am I asked? Earlier in this task omni read something from outside your Mac") {
+	if !strings.Contains(q, "Why am I asked? Earlier in this task omni took in something from outside this task's folders: «read the web».") {
 		t.Errorf("a tainted session's prompt doesn't say why:\n%s", q)
 	}
 	for _, not := range []string{"ainted", "a person", "bash", "outside content", `\"`, "ses_", "can't tell which program", "title"} {
