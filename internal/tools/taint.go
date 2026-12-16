@@ -35,16 +35,43 @@ var (
 	TaintNetwork = event.Taint{Reason: "a command ran with network access", Source: "bash:network", By: event.TaintPeer, Via: event.TaintViaNetwork}
 )
 
-// TaintOutside is a file from outside the project, by the tool that showed it.
-func TaintOutside(tool string) event.Taint {
-	return event.Taint{Reason: "a file from outside the project", Source: "file:" + tool, By: event.TaintPeer, Via: event.TaintViaFile}
+// TaintOutside is a file from outside the project, by the tool that showed it. The
+// reason names the file, when there is one, so that a person asked later is told what
+// was read rather than a guess at it. The log keeps the first mark of each source, so
+// it is the first such file that is named.
+func TaintOutside(tool, path string) event.Taint {
+	reason := "a file from outside the project"
+	if path != "" {
+		reason += ": " + path
+	}
+	return event.Taint{Reason: reason, Source: "file:" + tool, By: event.TaintPeer, Via: event.TaintViaFile}
+}
+
+// TaintCommandReads is a command that could read folders of a person's outside the
+// project, by the tool that ran it. Omni can't see what it read, so the reason names
+// the folders it could.
+func TaintCommandReads(tool string, reads []string) event.Taint {
+	reason := "a command that could read folders outside the project"
+	if len(reads) > 0 {
+		reason += ": " + strings.Join(reads, ", ")
+	}
+	return event.Taint{Reason: reason, Source: "file:" + tool, By: event.TaintPeer, Via: event.TaintViaFile}
 }
 
 // TaintDownloaded is a file a browser or a mail client saved, which carries the mark
 // they leave (see downloadmark), by the tool that showed it. Where it is doesn't
 // matter: a download in the project is as much outside content as one elsewhere.
 func TaintDownloaded(tool string) event.Taint {
-	return event.Taint{Reason: "a file that was downloaded or came by email", Source: "file:downloaded:" + tool, By: event.TaintPeer, Via: event.TaintViaFile}
+	return TaintDownloadedFile(tool, "")
+}
+
+// TaintDownloadedFile is TaintDownloaded naming the file, when the tool has one.
+func TaintDownloadedFile(tool, path string) event.Taint {
+	reason := "a file that was downloaded or came by email"
+	if path != "" {
+		reason += ": " + path
+	}
+	return event.Taint{Reason: reason, Source: "file:downloaded:" + tool, By: event.TaintPeer, Via: event.TaintViaFile}
 }
 
 // MarkDownloaded marks the session for an open file with a download mark, which a
@@ -59,7 +86,7 @@ func MarkDownloaded(env Env, tool string, f *os.File) error {
 	if !marked {
 		return nil
 	}
-	return MarkTaint(env, TaintDownloaded(tool))
+	return MarkTaint(env, TaintDownloadedFile(tool, f.Name()))
 }
 
 // MarkTaint puts a taint mark on the log before what brought it in reaches the model.
@@ -104,7 +131,7 @@ func MarkOutside(env Env, tool, path string) error {
 	if !out {
 		return nil
 	}
-	return MarkTaint(env, TaintOutside(tool))
+	return MarkTaint(env, TaintOutside(tool, path))
 }
 
 // MarkOutsideRead is MarkOutside for a tool that only reads, read and search, for which
@@ -121,7 +148,7 @@ func MarkOutsideRead(env Env, tool, path string) error {
 	if dep, err := Dependency(env, path); err == nil && dep {
 		return nil
 	}
-	return MarkTaint(env, TaintOutside(tool))
+	return MarkTaint(env, TaintOutside(tool, path))
 }
 
 // MarkCommandReads marks the session for a command that can read folders outside the
@@ -139,7 +166,7 @@ func MarkCommandReads(env Env, reads []string, command string, background bool) 
 	if !background && readsOnlyOwn(env, reads, command) {
 		return nil
 	}
-	return MarkTaint(env, TaintOutside("bash"))
+	return MarkTaint(env, TaintCommandReads("bash", reads))
 }
 
 // readsOnlyOwn reports whether a command reads nothing of reads that it names: it is

@@ -104,6 +104,8 @@ func findCaches(getenv func(string) string, goos string) []string {
 		places = append(places, found...)
 	}
 
+	places = append(places, systemTrees(goos)...)
+
 	var out []string
 	for _, p := range places {
 		if p == "" || !filepath.IsAbs(p) {
@@ -122,6 +124,52 @@ func findCaches(getenv func(string) string, goos string) []string {
 		}
 	}
 	return out
+}
+
+// systemTreesFor are where a system installs its own software and tools, each a tree
+// only the administrator can write: macOS seals most of them, and Linux's packages
+// own the rest. Reading one doesn't taint, as a toolchain's cache doesn't. /usr/local,
+// /opt and Homebrew's prefix aren't here: a person can write them, and so can any
+// command they let run with full access, a package manager's download included.
+var systemTreesFor = map[string][]string{
+	"darwin": {
+		"/System", "/bin", "/sbin",
+		"/usr/bin", "/usr/sbin", "/usr/lib", "/usr/libexec", "/usr/share", "/usr/include", "/usr/standalone",
+		"/Library/Developer/CommandLineTools", "/Library/Apple",
+		"/Applications/Xcode.app/Contents/Developer",
+	},
+	"linux": {
+		"/bin", "/sbin", "/lib", "/lib64",
+		"/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib64", "/usr/libexec", "/usr/share", "/usr/include",
+	},
+}
+
+// systemTrees are the system's trees on this machine that are what they say: owned
+// by root, and writable by nobody else, at the top. One that isn't, such as an Xcode
+// a person dragged in, isn't one.
+func systemTrees(goos string) []string {
+	var out []string
+	for _, t := range systemTreesFor[goos] {
+		if rootOnly(t) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// rootOnly says a folder, as a link leads, is root's, and that neither its group nor
+// anyone else can write it. A variable for tests.
+var rootOnly = func(path string) bool {
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(real)
+	if err != nil || !info.IsDir() || info.Mode().Perm()&0o022 != 0 {
+		return false
+	}
+	uid, ok := ownerOf(info)
+	return ok && uid == 0
 }
 
 func canonicalOr(path string) string {

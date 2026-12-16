@@ -45,7 +45,7 @@ func TestReadingADownloadInTheProjectTaints(t *testing.T) {
 	}
 	markedBeforeOutput(t, sink.snapshot(), "file:downloaded:read")
 	for _, it := range sink.snapshot() {
-		if tt, ok := it.Body.(event.Taint); ok && tt != TaintDownloaded("read") {
+		if tt, ok := it.Body.(event.Taint); ok && (tt.Source != "file:downloaded:read" || !strings.HasSuffix(tt.Reason, "statements/december.csv")) {
 			t.Fatalf("%+v", tt)
 		}
 	}

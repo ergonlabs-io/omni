@@ -69,7 +69,7 @@ func RunCheck(ctx context.Context, c CheckCommand) (CheckResult, error) {
 	var taint *event.Taint
 	env := Env{Workspace: c.Workspace, Sandbox: c.Sandbox}
 	if len(cmd.Reads) > 0 && !readsOnlyOwn(env, cmd.Reads, c.Command) {
-		t := TaintOutside("check")
+		t := TaintCommandReads("check", cmd.Reads)
 		taint = &t
 	} else if NamesDownload(c.Workspace, c.Command, nil) {
 		t := TaintDownloaded("check")

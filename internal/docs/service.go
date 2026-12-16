@@ -403,7 +403,7 @@ func (s *Service) markOrigin(ctx context.Context, env tools.Env, path string) (b
 	}
 	from := outside
 	if outside {
-		if err := tools.MarkTaint(env, tools.TaintOutside("doc")); err != nil {
+		if err := tools.MarkTaint(env, tools.TaintOutside("doc", path)); err != nil {
 			return fail(err)
 		}
 	}

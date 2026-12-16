@@ -394,7 +394,7 @@ func (t *Tool) prepare(env tools.Env, req *request, root string) (*plan, *Failur
 		// So does a file a browser or a mail client saved, wherever it is: its lines
 		// can reach the model in a refusal, in fresh anchors or in the diff.
 		if snap.downloaded() {
-			if err := tools.MarkTaint(env, tools.TaintDownloaded(toolName)); err != nil {
+			if err := tools.MarkTaint(env, tools.TaintDownloadedFile(toolName, held)); err != nil {
 				return nil, fail(CodeDenied, rel, "this session's taint could not be recorded, so nothing was read or written: %v", err)
 			}
 		}

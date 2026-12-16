@@ -31,7 +31,7 @@ func TestFetchedByIsTheFirstNetworkMark(t *testing.T) {
 		return event.Entry{Seq: seq, EmittedAtMs: when.UnixMilli(), Item: event.Item{Body: t}}
 	}
 	log := logEntries{
-		mark(1, at.Add(-2*time.Hour), tools.TaintOutside("read")),
+		mark(1, at.Add(-2*time.Hour), tools.TaintOutside("read", "")),
 		mark(2, at.Add(-time.Hour), event.Taint{Source: "attachment", By: event.TaintFile}),
 		mark(3, at, tools.TaintNetwork),
 		mark(4, at.Add(time.Hour), event.Taint{Source: "mcp:x", By: event.TaintPeer}),

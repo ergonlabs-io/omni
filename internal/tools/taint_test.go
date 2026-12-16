@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -383,5 +384,55 @@ func TestCachesComeFromEachToolsSettings(t *testing.T) {
 		if c == home || c == "/" {
 			t.Errorf("%s would be everything", c)
 		}
+	}
+}
+
+// The system's own trees count as the toolchains' caches do, for reading, but only one
+// that root owns and nobody else can write; /usr/local, /opt and Homebrew never do.
+func TestSystemTreesAreOnlyRootsOwn(t *testing.T) {
+	was := rootOnly
+	t.Cleanup(func() { rootOnly = was })
+	rootOnly = func(p string) bool { return p != "/Applications/Xcode.app/Contents/Developer" }
+	got := systemTrees("darwin")
+	if slices.Contains(got, "/Applications/Xcode.app/Contents/Developer") {
+		t.Error("a tree that isn't root's counted")
+	}
+	if !slices.Contains(got, "/usr/lib") {
+		t.Errorf("/usr/lib missing: %v", got)
+	}
+	for _, goos := range []string{"darwin", "linux"} {
+		for _, tree := range systemTreesFor[goos] {
+			for _, never := range []string{"/usr/local", "/opt", "/opt/homebrew", "/home/linuxbrew", "/nix"} {
+				if within(tree, never) || within(never, tree) {
+					t.Errorf("%s: %s overlaps %s, which a person can write", goos, tree, never)
+				}
+			}
+		}
+	}
+}
+
+// On a real system, a library of the system's doesn't taint a read, and a file in
+// /usr/local or a link out of a system tree still does.
+func TestReadingTheSystemsOwnFilesDoesNotTaint(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("no system trees listed here")
+	}
+	lib := "/usr/lib"
+	if !rootOnly(lib) {
+		t.Skip("/usr/lib isn't root's alone here")
+	}
+	real, err := filepath.EvalSymlinks(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !InCache(Caches(), real) {
+		t.Errorf("%s isn't counted as the system's: %v", real, Caches())
+	}
+	if InCache(Caches(), "/usr/local/share/notes.txt") {
+		t.Error("/usr/local counted as the system's")
+	}
+	dir := t.TempDir()
+	if InCache(Caches(), dir) {
+		t.Errorf("a temp folder counted as the system's: %s", dir)
 	}
 }
