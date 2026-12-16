@@ -58,6 +58,9 @@ type spawn struct {
 	Stdin  io.Reader
 	Stdout io.Writer
 	Stderr io.Writer
+	// Left is told when something the command started outlived it: a process that
+	// couldn't be stopped, or one that left its group and kept its output open.
+	Left func()
 }
 
 // process is a running command in its own session, so it and everything it
@@ -74,6 +77,7 @@ type process struct {
 	alert   func() string
 	alerted atomic.Bool
 	refuse  func() bool
+	left    func()
 	output  meteredReader // the pump's reads of stream
 	drained chan struct{}
 	done    chan struct{} // closed when the group is gone and output is read
@@ -125,6 +129,7 @@ func startProcess(s spawn) (*process, error) {
 		notice:  s.Notice,
 		alert:   s.Alert,
 		refuse:  s.Refused,
+		left:    s.Left,
 		drained: make(chan struct{}),
 		done:    make(chan struct{}),
 	}
@@ -306,6 +311,9 @@ func (p *process) reap() {
 
 	p.drain()
 	p.stream.Close()
+	if (p.leftRunning || p.escaped) && p.left != nil {
+		p.left()
+	}
 }
 
 func (p *process) groupGone(wait time.Duration) bool {

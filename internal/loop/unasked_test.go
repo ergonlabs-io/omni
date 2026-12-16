@@ -4,8 +4,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -264,5 +266,40 @@ func TestAnUnaskedCommandEndsAtItsDeadline(t *testing.T) {
 	}
 	if n := len(s.procs.RunningTasks()); n != 0 {
 		t.Fatalf("%d tasks running", n)
+	}
+}
+
+// Once an approved command leaves something running out of omni's sight, with the
+// network or the yes it had, nothing runs unasked beside it for the rest of the
+// session.
+func TestNothingRunsUnaskedAfterACommandLeftSomethingRunning(t *testing.T) {
+	t.Parallel()
+	// The escapee starts a session of its own, so it leaves the command's group, and
+	// holds the output open; it says its pid so the test can end it.
+	escape := `{"command":"perl -MPOSIX -e 'POSIX::setsid(); open(my $f, \">\", \"escaped\"); print $f $$; close $f; sleep 60' & until [ -s escaped ]; do sleep 0.01; done; echo started","ask_person":true}`
+	b, sb := newLaneBench(t, reply(call("c1", "bash", escape)), reply(call("c2", "bash", touch)), reply(text("done")))
+	t.Cleanup(func() {
+		if pid, err := os.ReadFile(filepath.Join(b.workspace, "escaped")); err == nil {
+			if n, err := strconv.Atoi(strings.TrimSpace(string(pid))); err == nil && n > 1 {
+				_ = syscall.Kill(n, syscall.SIGKILL)
+			}
+		}
+	})
+	s := b.session()
+	s.cfg.Policy = policyOf(t, "tool bash * allow")
+	stop := b.start(s)
+	b.say("go")
+	b.decide(b.waitForRequest().ApprovalID, event.AllowOnce)
+	b.waitFor("the second request", func(entries []event.Entry) bool { return len(requestsOn(entries)) == 2 })
+	if b.ran() {
+		t.Fatal("it ran unasked after a command left something running")
+	}
+	b.decide(requestsOn(b.entries())[1].ApprovalID, event.RejectOnce)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if unasked, _ := sb.held(); unasked != 0 {
+		t.Fatalf("held %d unasked", unasked)
 	}
 }

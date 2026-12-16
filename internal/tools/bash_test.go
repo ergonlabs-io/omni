@@ -381,13 +381,31 @@ func TestBashSurvivesAProcessThatLeftTheGroup(t *testing.T) {
 	// The escapee holds the output pipe for a minute, past any group kill.
 	command := fmt.Sprintf("%s=escape %q & until [ -s escaped ]; do sleep 0.01; done; echo finished", helperEnv, self)
 	start := time.Now()
-	out, res := runBash(t, newBash(t), env, bashInput{Command: command})
+	b := newBash(t)
+	out, res := runBash(t, b, env, bashInput{Command: command})
 	if elapsed := time.Since(start); elapsed > 15*time.Second {
 		t.Errorf("took %v", elapsed)
 	}
 	killAtEnd(t, pidFrom(t, filepath.Join(env.Workspace, "escaped")))
 	if res.IsError || out.Output != "finished\n" {
 		t.Errorf("got %+v", out)
+	}
+	// What may outlive its command is remembered for the run, so nothing runs
+	// without asking beside it.
+	t.Logf("note %q", out.Note)
+	outlived := strings.Contains(out.Note, "may still be running")
+	if b.Processes.LeftBehind() != outlived {
+		t.Errorf("left behind %v, note %q", b.Processes.LeftBehind(), out.Note)
+	}
+}
+
+// A command that ends with everything it started is nothing left behind.
+func TestACommandThatEndsLeavesNothingBehind(t *testing.T) {
+	env, _ := newEnv(t)
+	b := newBash(t)
+	runBash(t, b, env, bashInput{Command: "echo hi; (sleep 30 &)"})
+	if b.Processes.LeftBehind() {
+		t.Error("a command whose stragglers were stopped left something behind")
 	}
 }
 

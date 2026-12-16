@@ -292,13 +292,17 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 	finished := func(p *process, out *capture, started time.Time, env Env) (Result, error) {
 		stopDocs()
 		res, err := finished(p, out, started, env)
+		if !p.ended() {
+			// It couldn't be stopped, and may still be running.
+			b.Processes.leftBehind()
+		}
 		res.Images = append(res.Images, env.Shown.Images()...)
 		return res, err
 	}
 	out := newCapture(maxBashOutput, b.OutputDir)
 	out.redact = env.Secrets.output()
 	started := time.Now()
-	p, err := startProcess(spawn{Command: cmd, TTY: in.TTY, Stdout: out})
+	p, err := startProcess(spawn{Command: cmd, TTY: in.TTY, Stdout: out, Left: b.Processes.leftBehind})
 	if err != nil {
 		out.close()
 		return failure("start command: %v", err)
@@ -423,7 +427,7 @@ func (b *Bash) background(ctx context.Context, call Call, in bashInput, cmd Comm
 	if err != nil {
 		return fail("start command: %v", err)
 	}
-	s := spawn{Command: cmd, TTY: in.TTY, Stdout: tk.log}
+	s := spawn{Command: cmd, TTY: in.TTY, Stdout: tk.log, Left: b.Processes.leftBehind}
 	var stdin io.WriteCloser
 	// An approval covers the command it was shown. Whatever could be typed into an
 	// escalated shell afterwards is something nobody approved, so one gets no stdin.

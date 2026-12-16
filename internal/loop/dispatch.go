@@ -634,7 +634,9 @@ func (s *Session) unasked(ctx context.Context, p *pending, env tools.Env) (tools
 	default:
 		return nil, false, nil
 	}
-	if len(s.procs.RunningTasks()) > 0 {
+	// Nor beside what an earlier command left running, out of sight, with the
+	// network or the yes it had: for the rest of the session.
+	if len(s.procs.RunningTasks()) > 0 || s.procs.LeftBehind() {
 		return nil, false, nil
 	}
 	q := policy.Query{Subject: event.Subject{Type: policy.SubjectTool, Tool: p.call.Name, Command: string(p.call.Input)}}

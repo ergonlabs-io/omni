@@ -67,8 +67,10 @@ type Processes struct {
 	waiting []*TaskEvent
 	closed  bool
 	lost    bool // what's still running goes down as lost
-	temp    string
-	wg      sync.WaitGroup
+	// left says something a command started outlived it, for the rest of the run.
+	left bool
+	temp string
+	wg   sync.WaitGroup
 }
 
 // task is a command in the background.
@@ -523,6 +525,31 @@ func (t *Processes) Running() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return len(t.running)
+}
+
+// leftBehind records that something a command started outlived it. It is never
+// cleared: what outlived its command is out of omni's sight from then on.
+func (t *Processes) leftBehind() {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	t.left = true
+	t.mu.Unlock()
+}
+
+// LeftBehind says something a command started may have outlived it, in this run:
+// a process that couldn't be stopped, one that left its group and kept its output
+// open, or a command that couldn't be stopped at all. What still runs from an
+// approved command has what it was approved with, so nothing may run beside it
+// without asking (see the loop's unasked steps).
+func (t *Processes) LeftBehind() bool {
+	if t == nil {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.left
 }
 
 // RunningTasks names what is running now, in a steady order.
