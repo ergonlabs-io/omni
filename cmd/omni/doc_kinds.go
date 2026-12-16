@@ -1,0 +1,130 @@
+package main
+
+// docKindHelp is `omni doc help <kind>`: one page for one kind of file, short
+// enough to read before the first call on it. A model given the whole help
+// guesses at shapes; given a page of the edits it can make, and a plain list of
+// what can't be done, it neither guesses nor goes looking for another program.
+var docKindHelp = map[string]string{
+	"word": `omni doc help word — a Word document (.docx)
+
+    omni doc read cv.docx                    paragraphs p1, p2..., and the hash
+    omni doc edit cv.docx --hash <hash> --edit '<json>' [--edit '<json>'...]
+    omni doc render cv.docx                  the pages as PNG: the only way to look
+
+EDITS
+    {"op":"replace","at":"p12","find":"old words","with":"new words"}
+        keeps the words' formatting; "with":"" removes them, and a paragraph
+        left with no text goes. "tracked":true makes it a tracked change, and
+        "author":"..." signs it, on replace, insert and comment
+    {"op":"insert","after":"p12","text":"one line\nanother line"}
+        each line a paragraph after p12. It looks like its neighbours: beside
+        a bulleted list it is an item of that list. "like":"p3" gives it p3's
+        look; "style":"Heading 2" a style of the document's. Don't type "•"
+        or "-": a list draws its own bullets
+    {"op":"delete","at":"p12"}               removes the paragraph
+    {"op":"comment","at":"p12","find":"words","text":"..."}
+
+RECIPES
+    a new bullet:     insert after the last item of the list
+    a new section:    insert "Heading" with "like" an existing heading, then
+                      its paragraphs with "like" a body paragraph
+    reword a line:    replace with the whole sentence as "find"
+
+The answer gives the new hash and the new paragraphs' anchors: make the next
+edit with them, without reading again. Don't make backup copies: omni keeps a
+checkpoint of every turn.
+
+CAN'T BE DONE
+    headers, footers, footnotes, text boxes, images, tables' shape, page
+    layout. omni can't do these, and no other tool on this Mac will be used
+    for them: don't install anything or write the file by hand. Tell the
+    person which part wasn't done.
+`,
+	"deck": `omni doc help deck — a PowerPoint deck (.pptx)
+
+    omni doc read deck.pptx                  slides s1, s2... and shapes s1.sp4, and the hash
+    omni doc edit deck.pptx --hash <hash> --edit '<json>' [--edit '<json>'...]
+    omni doc render deck.pptx --pages 2      slides as PNG: the only way to look
+
+EDITS
+    {"op":"set-text","at":"s3.sp5","text":"line\nline"}
+        all of a shape's text, a line a paragraph. In a bulleted placeholder
+        don't type "•" or "-": it draws its own
+    {"op":"replace","at":"s3.sp5","find":"old","with":"new"}   "at":"s3" for any shape on it
+    {"op":"add-slide","after":"s3","layout":"Title and Content"}
+        a slide with its layout's empty placeholders; no layout takes s3's.
+        "after":"start" for first
+    {"op":"delete-slide","at":"s3"}
+    {"op":"move-slide","at":"s1","after":"s5"}
+    {"op":"chart","at":"s3.sp6","categories":["Jul","Aug"],"series":[{"name":"Signups","values":[1,2]}]}
+        a chart's data, every series in order
+
+RECIPES
+    a new slide:  add-slide alone first. Its answer names the new
+                  placeholders (s4.sp2 "Title 1", s4.sp3 ...); set-text them in
+                  the next call. A slide can't be named in the call that adds it.
+                  Its text takes the look of the same placeholder on other slides.
+
+The answer gives the new hash: make the next edit with it, without reading again
+unless slides were added or removed before the ones you name. Don't make backup
+copies: omni keeps a checkpoint of every turn.
+
+CAN'T BE DONE
+    new shapes, pictures, colours or fonts, animations, a new chart, notes.
+    omni can't do these, and no other tool on this Mac will be used for them:
+    don't install anything or write the file by hand. Tell the person which
+    part wasn't done.
+`,
+	"workbook": `omni doc help workbook — an Excel workbook (.xlsx)
+
+    omni doc new book.xlsx                   an empty workbook, Sheet1
+    omni doc read book.xlsx                  rows of cells by address, and the hash
+    omni doc edit book.xlsx --hash <hash> --edit '<json>' [--edit '<json>'...]
+
+EDITS
+    {"op":"set","at":"Sheet1!B2","value":42}
+        also "values":[[1,2],[3,4]] for a range, "formula":"=B2*2",
+        "formulas":[["=A2*2"],["=A3*2"]]. A new column's header takes the
+        header row's look
+    {"op":"format","at":"Sheet1!B2:B9","number":"#,##0.00"}   also "0.0%", "yyyy-mm-dd"
+    {"op":"add-chart","at":"Sheet1!A1:C7","type":"column","title":"Sales"}
+        the first column the labels, the first row the series' names; "type"
+        is column, bar, line or pie. It goes beside the cells
+    {"op":"add-sheet","name":"Summary","after":"Sheet1"}
+    {"op":"insert-rows","at":"Sheet1!5:7"}   {"op":"delete-rows","at":"Sheet1!5"}
+    {"op":"insert-columns","at":"Sheet1!C"}  {"op":"delete-columns","at":"Sheet1!C:D"}
+    {"op":"recalculate"}                     on its own
+
+RECIPES
+    a total column:  set the header cell and the column's formulas in one call
+    a chart:         add-chart over the labels and the values, headers included
+
+A workbook can't be drawn: read shows each formula's value, and is how to check
+it. The workbook is saved with every formula calculated. The answer gives the
+new hash: make the next edit with it, without reading again. Don't make backup
+copies: omni keeps a checkpoint of every turn.
+
+CAN'T BE DONE
+    fills, fonts and borders of their own, conditional formats, pivot tables,
+    macros, changing a chart already there. omni can't do these, and no other
+    tool on this Mac will be used for them: don't install anything or write
+    the file by hand. Tell the person which part wasn't done.
+`,
+	"pdf": `omni doc help pdf — a PDF
+
+    omni doc read form.pdf [--pages 1-5]     the pages' text, its form fields and values
+    omni doc render form.pdf --pages 1       pages as PNG: the only way to look
+    omni doc look scan.pdf --pages 1-4       read a scan's pages, which have no text
+    omni doc check form.pdf                  do the pages as drawn show their text?
+
+omni doc reads a PDF; it can't change one. That includes filling in a form,
+signing, merging, splitting and adding pages.
+
+CAN'T BE DONE
+    any change to a PDF. omni can't do this, and no other tool on this Mac
+    will be used for it: don't install anything, look for other programs, or
+    write a PDF by hand. Tell the person plainly that it wasn't done. To fill
+    in a form, they can open it in Preview and type into its fields: say which
+    values go in which field, read from the form.
+`,
+}

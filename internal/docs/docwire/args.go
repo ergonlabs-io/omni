@@ -15,7 +15,10 @@ import (
 // same words differently.
 type Args struct {
 	Help bool
-	Req  CLIRequest
+	// HelpFor is the kind of file `omni doc help <kind>` asked about: word,
+	// deck, workbook or pdf. Empty for the whole help.
+	HelpFor string
+	Req     CLIRequest
 	// Edits are the --edit values, as typed. From is --edits: a file, or - for stdin.
 	Edits []string
 	From  string
@@ -29,16 +32,23 @@ const MaxEdits = 4 << 20
 func ParseArgs(args []string) (*Args, error) {
 	a := &Args{}
 	if len(args) == 0 {
-		return nil, fmt.Errorf("omni doc needs a verb: new, read, edit, render, look, diff or check")
+		return nil, fmt.Errorf("omni doc needs a verb: new, read, edit, render, look, diff or check. Run omni doc help word, deck, workbook or pdf for what each kind of file takes")
 	}
 	verb := args[0]
 	switch verb {
 	case "--help", "-h", "help":
 		a.Help = true
+		if verb == "help" && len(args) > 1 {
+			kind, ok := helpKinds[strings.ToLower(strings.TrimPrefix(args[1], "."))]
+			if !ok || len(args) > 2 {
+				return nil, fmt.Errorf("omni doc help takes one of word, deck, workbook or pdf, or nothing for the whole help")
+			}
+			a.HelpFor = kind
+		}
 		return a, nil
 	case "new", "read", "edit", "render", "look", "diff", "check":
 	default:
-		return nil, fmt.Errorf("there is no omni doc %q: it makes, reads, edits, renders, looks, diffs and checks", verb)
+		return nil, verbError(verb)
 	}
 	a.Req.Verb = verb
 	takes := map[string][]string{
@@ -207,4 +217,34 @@ func EditsOf(b []byte) ([]json.RawMessage, error) {
 		return nil, fmt.Errorf("isn't a JSON edit such as {\"op\":\"replace\",...}")
 	}
 	return []json.RawMessage{one}, nil
+}
+
+// helpKinds are the names a model gives a kind of file, for omni doc help.
+var helpKinds = map[string]string{
+	"word": "word", "docx": "word", "doc": "word", "document": "word",
+	"deck": "deck", "pptx": "deck", "powerpoint": "deck", "slides": "deck", "presentation": "deck",
+	"workbook": "workbook", "xlsx": "workbook", "excel": "workbook", "spreadsheet": "workbook", "sheet": "workbook",
+	"pdf": "pdf",
+}
+
+// verbSynonyms are the verbs a model reaches for, and the one omni doc has.
+var verbSynonyms = map[string]string{
+	"open": "read", "view": "read", "show": "read", "cat": "read", "extract": "read", "get": "read", "inspect": "read", "info": "read",
+	"write": "edit", "update": "edit", "modify": "edit", "fill": "edit", "set": "edit", "change": "edit", "insert": "edit", "add": "edit", "append": "edit", "replace": "edit", "delete": "edit",
+	"convert": "render", "export": "render", "draw": "render", "preview": "render", "screenshot": "render",
+	"create": "new", "make": "new", "init": "new",
+	"compare": "diff", "verify": "check", "validate": "check",
+}
+
+// verbError says what omni doc takes instead of verb, as the call that would
+// work: a model that gave a file first, or a word omni doc spells another way,
+// gets the command to run rather than a list to guess from.
+func verbError(verb string) error {
+	if want, ok := verbSynonyms[strings.ToLower(verb)]; ok {
+		return fmt.Errorf("there is no omni doc %s: use omni doc %s. The verbs are new, read, edit, render, look, diff and check", strconv.Quote(verb), want)
+	}
+	if strings.ContainsAny(verb, "./") {
+		return fmt.Errorf("omni doc needs a verb before the file. To see it: omni doc read %s", strconv.Quote(verb))
+	}
+	return fmt.Errorf("there is no omni doc %s: the verbs are new, read, edit, render, look, diff and check. Run omni doc help word, deck, workbook or pdf for what each kind of file takes", strconv.Quote(verb))
 }

@@ -346,7 +346,7 @@ func testPDFView(t *testing.T, r *rig, c *docs.Client, client func(*testing.T, d
 			{Verb: "edit", Files: []string{inside}, Hash: "sha256:" + strings.Repeat("0", 64), Edits: nil},
 			{Verb: "diff", Files: []string{inside, inside}},
 		} {
-			if reply := call(t, svc, s, req); reply.Exit == docwire.ExitOK || !strings.Contains(reply.Error, "doesn't take a PDF") {
+			if reply := call(t, svc, s, req); reply.Exit == docwire.ExitOK || !strings.Contains(reply.Error, "doesn't take a PDF") && !strings.Contains(reply.Error, "can't change a PDF") {
 				t.Fatalf("%s: %+v", req.Verb, reply)
 			}
 		}

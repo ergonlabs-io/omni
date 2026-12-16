@@ -3,6 +3,7 @@ package docs
 import (
 	"bytes"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -93,6 +94,19 @@ func (p *wordPara) lockedBy(find string) string {
 // resolveAnchors fills in what the engine needs to find each edit's place, from
 // the package the worker checked. It changes nothing else about an edit.
 func resolveAnchors(format Format, parts *partReader, edits []Edit) ([]Edit, error) {
+	out, err := resolveEach(format, parts, edits)
+	if err != nil && format == PowerPoint && slices.ContainsFunc(edits, func(e Edit) bool { return e.Op == AddSlide }) {
+		// A model names the slide it is adding in the same call; telling it to
+		// read again sends it round the same loop.
+		var de *Error
+		if errors.As(err, &de) && strings.Contains(de.Sentence, "so there is no slide") {
+			return nil, errorf(Invalid, "%s A slide this call adds can't be named in it: run add-slide on its own, and its answer names the new slide's places, such as s4.sp2, to fill in the next call.", strings.TrimSuffix(de.Sentence, " Read it again."))
+		}
+	}
+	return out, err
+}
+
+func resolveEach(format Format, parts *partReader, edits []Edit) ([]Edit, error) {
 	out := append([]Edit(nil), edits...)
 	var paras []*wordPara
 	for i := range out {
@@ -102,8 +116,8 @@ func resolveAnchors(format Format, parts *partReader, edits []Edit) ([]Edit, err
 		}
 		switch format {
 		case Word:
-			if e.Op != ReplaceText && e.Op != InsertParagraph && e.Op != AddComment {
-				return nil, errorf(Invalid, "A Word document's edits are replace, insert and comment.")
+			if e.Op != ReplaceText && e.Op != InsertParagraph && e.Op != AddComment && e.Op != DeleteParagraph {
+				return nil, errorf(Invalid, "A Word document's edits are replace, insert, delete and comment.")
 			}
 			m := wordAnchor.FindStringSubmatch(e.At)
 			if m == nil {
@@ -124,7 +138,25 @@ func resolveAnchors(format Format, parts *partReader, edits []Edit) ([]Edit, err
 				return nil, errorf(Invalid, "%s is in %s, which can't be edited this way.", e.At, p.why)
 			}
 			e.Story, e.Para, e.PlaceText = p.story, p.engine, p.text.String()
-			if e.Op != InsertParagraph {
+			if e.Op == InsertParagraph && e.Style != "" {
+				id, err := paragraphStyle(parts, e.Style)
+				if err != nil {
+					return nil, err
+				}
+				e.Style = id
+			}
+			if e.Like != "" {
+				l := wordAnchor.FindStringSubmatch(e.Like)
+				if l == nil {
+					return nil, errorf(Invalid, "like names a paragraph such as p8, and %s isn't one.", quote(e.Like, 40))
+				}
+				k, _ := strconv.Atoi(l[1])
+				if k > len(paras) {
+					return nil, errorf(Invalid, "The document has %d paragraphs, so there is no %s to look like.", len(paras), e.Like)
+				}
+				e.LikeText, e.LikeIndex = paras[k-1].plain.String(), k
+			}
+			if e.Op != InsertParagraph && e.Op != DeleteParagraph {
 				if err := once(e.Find, p.plain.String(), e.At); err != nil {
 					return nil, err
 				}
@@ -602,3 +634,59 @@ func concatChildren(nodes []*node, name string) []*node {
 	}
 	return out
 }
+
+// paragraphStyle is the id of the paragraph style an insert names, by its id
+// or the name Word shows, in any case and with or without spaces: "List
+// Bullet", "list bullet" and "ListBullet" are one style. A style the document
+// hasn't is refused with the styles its body uses, so the next try is right.
+func paragraphStyle(parts *partReader, want string) (string, error) {
+	const main = "word/document.xml"
+	fold := func(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), "")) }
+	type style struct{ id, name string }
+	var all []style
+	if rel := parts.relOfType(main, "styles"); len(rel) > 0 {
+		n, err := parts.dom(rel[0].Target)
+		if err != nil {
+			return "", err
+		}
+		if n != nil {
+			for _, x := range n.children("style") {
+				if x.attr("type") == "paragraph" {
+					all = append(all, style{x.attr("styleId"), x.path("name").attr("val")})
+				}
+			}
+		}
+	}
+	for _, x := range all {
+		if x.id == want || fold(x.id) == fold(want) || fold(x.name) == fold(want) {
+			return x.id, nil
+		}
+	}
+	// The styles the body uses, as Word names them, then the rest, up to a few.
+	body, err := parts.read(main, MaxInflated)
+	if err != nil {
+		return "", err
+	}
+	used := map[string]bool{}
+	for _, m := range usedStyle.FindAllSubmatch(body, -1) {
+		used[string(m[1])] = true
+	}
+	var names []string
+	for _, pass := range []bool{true, false} {
+		for _, x := range all {
+			if used[x.id] == pass && len(names) < 20 {
+				n := x.name
+				if n == "" {
+					n = x.id
+				}
+				names = append(names, quote(n, 40))
+			}
+		}
+	}
+	if len(names) == 0 {
+		return "", errorf(Invalid, "This document has no paragraph style %s, and no styles of its own: leave \"style\" out, or give \"like\": a paragraph such as p8 whose look the new one takes.", quote(want, 40))
+	}
+	return "", errorf(Invalid, "This document has no paragraph style %s. Its styles: %s. Or give \"like\": a paragraph such as p8 whose look the new one takes.", quote(want, 40), strings.Join(names, ", "))
+}
+
+var usedStyle = regexp.MustCompile(`<w:pStyle w:val="([^"]+)"`)

@@ -11,8 +11,9 @@ related:
 
 `omni doc` makes, reads, edits, draws and checks Word, Excel, PowerPoint and PDF files from
 inside a native session. It runs only in a command an omni session runs, and opens
-every document in omni's sandboxed document worker. `omni doc --help` has the full
-text; this page is the part scripts and models depend on.
+every document in omni's sandboxed document worker. `omni doc help word` (or `deck`,
+`workbook`, `pdf`) has a page for one kind of file, and `omni doc --help` has the
+full text; this page is the part scripts and models depend on.
 
 ## Verbs
 
@@ -36,11 +37,13 @@ are lower case, and `Op` or `FIND` is refused.
 | `op` | Keys | For |
 | --- | --- | --- |
 | `replace` | `at`, `find`, `with`, `tracked`, `author` | Word paragraphs, or deck shapes (`s3.sp5`, or `s3` for whichever shape holds the text) |
-| `insert` | `after`, `text`, `style`, `tracked`, `author` | Word: a paragraph after the one `after` names. With `tracked`, the paragraph is a tracked insertion, signed by `author`: rejecting it removes it whole |
+| `insert` | `after`, `text`, `style`, `like`, `tracked`, `author` | Word: a paragraph after the one `after` names, one for each line of `text`. It looks like its neighbours: beside a bulleted or numbered list it is an item of that list, and a bullet typed at its start is dropped. `like` names a paragraph whose look it takes instead; `style` is one of the document's paragraph styles, by its name as Word shows it. With `tracked`, the paragraph is a tracked insertion, signed by `author`: rejecting it removes it whole |
+| `delete` | `at` | Word: removes the paragraph `at` names |
 | `comment` | `at`, `find`, `text`, `author` | Word: a comment on those words |
 | `set` | `at`, `value`, `values`, `formula`, `formulas` | Workbook cells, such as `Sheet1!B2`, or a range |
 | `format` | `at`, `number` | Workbook cells' number format: `number` is a pattern such as `#,##0.00`, `0.0%`, `yyyy-mm-dd`, or `General`. Values and the rest of each cell's style stay as they are; up to 100,000 cells at a time |
 | `add-sheet` | `name`, `after` | A workbook: an empty sheet named `name`, after the sheet `after` names, first with `"start"`, or last with no `after`. A name the workbook has already (in any case), or one Excel can't keep, is refused, and so is a workbook whose structure is protected. Cells of the new sheet can be set later in the same call |
+| `add-chart` | `at`, `type`, `title` | A workbook: a chart of the cells `at` names, such as `Sheet1!A1:C7`: the first column the labels, the first row the series' names. `type` is `column` (the default), `bar`, `line` or `pie`. It is placed beside the sheet's cells and keeps a copy of the values it shows, as Excel does |
 | `recalculate` | none | A workbook: calculate every formula |
 | `insert-rows` | `at` | A workbook: empty rows that become the rows `at` names, such as `Sheet1!5:7` (or `Sheet1!5` for one), formatted as the row above them. The rows there move down, and what points at them moves too, as in Excel: formulas on every sheet, names, charts, the filter, merges, conditional formats, data validation, comments, drawings and tables. A sheet protected against inserting rows is refused |
 | `delete-rows` | `at` | A workbook: removes the rows `at` names, such as `Sheet1!5:7`. What points at them shrinks or becomes `#REF!`, as in Excel; their comments go with them. Deleting a table's header or totals row, or all of its rows, is refused |
@@ -79,7 +82,7 @@ nothing to say may be left out.
 | --- | --- |
 | `new` | `saved`, `hash` |
 | `read` | `hash`, `offset`, `next`, `total`, `labelled`, `items`, `text`; for a PDF also `pageCount`, `firstPage`, `lastPage`, `nextPages`, `pageFacts` |
-| `edit` | `saved`, `hash`, `applied`: one `op` and `changes` for each edit, with `op` as the edit named it |
+| `edit` | `saved`, `hash`, `applied`: one `op` and `changes` for each edit, with `op` as the edit named it; `added`: the anchors of paragraphs and placeholders the edits made, each `at` and, for a placeholder, its `name` |
 | `render` | `hash`, `pageCount`, `dir`, `pages` |
 | `diff <before> <after>` | `changes`, `total`, `omitted`, `added`, `removed`, `patch` |
 | `diff --turn` | `changes`: one for each file, with `path`, `change`, `oldHash`, `newHash`, `patch`, `added`, `removed`, `omitted` |

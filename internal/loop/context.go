@@ -60,15 +60,18 @@ const trashNote = "To delete the person's files, run `trash <paths>` in bash: th
 // tail with the environment, so it costs the frozen prefix nothing, and it is
 // there only for a session whose commands can reach `omni doc`. Testing caught the
 // python libraries dropping comments, tables and protections, and leaving every
-// formula's cached value empty. It also asks for a second way to the figures: testing
+// formula's cached value empty; naming them primed models to try them, so the note
+// names none and says that what omni doc can't do is not to be done another way. It also asks for a second way to the figures: testing
 // caught a model leave a not-yet-due invoice out of an aging, call the workbook ready
 // and be wrong by its amount, which a total of the open invoices would have shown.
 const documentsNote = documentsToolsNote + " " + documentsCheckNote
 
 const (
-	documentsToolsNote = "Office files (.docx, .xlsx, .pptx): read, edit, render, diff and check them with `omni doc` in bash (see `omni doc --help`). " +
-		"Start a new workbook or Word file with `omni doc new <file>`, never by building one by hand. " +
-		"Don't save them with python-docx, openpyxl or python-pptx: they drop comments, tables and protections and leave formula values empty."
+	documentsToolsNote = "Office files (.docx, .xlsx, .pptx) and PDFs: work on them only with `omni doc` in bash. " +
+		"Before the first call on a kind of file, run `omni doc help word`, `deck`, `workbook` or `pdf`: it lists every edit that kind takes. " +
+		"Start a new workbook or Word file with `omni doc new <file>`. " +
+		"If `omni doc` can't do something, that is the answer: tell the person what couldn't be done and stop. " +
+		"Don't reach for python libraries, other programs or hand-built files; they damage documents."
 	documentsCheckNote = "Before saying a workbook or report is done, check the figures you produced against the source data, worked out a second way, " +
 		"such as a total against the sum of what it summarizes, and say what you checked."
 )

@@ -238,13 +238,17 @@ func TestTheEnvironmentHasTheLocalDate(t *testing.T) {
 func TestEnvironmentSteersOfficeFilesToOmniDoc(t *testing.T) {
 	t.Parallel()
 	with, without := environment("/w", "2026-11-05", "", true, false), environment("/w", "2026-11-05", "", false, false)
-	for _, want := range []string{"omni doc", "omni doc new", "python-docx", "openpyxl", "python-pptx", "worked out a second way"} {
+	for _, want := range []string{"omni doc", "omni doc new", "omni doc help word", "that is the answer", "python libraries", "worked out a second way"} {
 		if !strings.Contains(with, want) {
 			t.Errorf("the environment doesn't say %q: %s", want, with)
 		}
 	}
 	if strings.Contains(without, "omni doc") {
 		t.Errorf("a session with no documents is told of omni doc: %s", without)
+	}
+	// Naming the libraries primed models to reach for them.
+	if strings.Contains(with, "python-docx") || strings.Contains(with, "openpyxl") {
+		t.Errorf("the note names a python library: %s", with)
 	}
 }
 

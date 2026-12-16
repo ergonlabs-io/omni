@@ -222,6 +222,9 @@ func (s *Service) files(req docwire.CLIRequest, env tools.Env, want int) ([]stri
 			switch {
 			case isPDF(p) && (req.Verb == "read" || req.Verb == "render" || req.Verb == "look" || req.Verb == "check"):
 			case isPDF(p):
+				if req.Verb == "edit" {
+					return nil, errorf(Refused, "omni doc can't change a PDF: it reads, renders, looks at and checks one. %s To fill in a PDF form, the person can open it in Preview and type into its fields.", StopSentence)
+				}
 				return nil, errorf(Invalid, "omni doc %s doesn't take a PDF: a PDF can be read, rendered, looked at and checked, not changed or diffed.", req.Verb)
 			default:
 				return nil, errorf(Invalid, "%s isn't a Word, Excel or PowerPoint document (.docx, .xlsx, .pptx, or their macro-enabled forms) or a PDF.", filepath.Base(p))
@@ -489,6 +492,8 @@ type (
 		Saved   string        `json:"saved"`
 		Hash    string        `json:"hash"`
 		Applied []appliedEdit `json:"applied"`
+		// Added is the places the edits made, by anchor (Result.Added).
+		Added []AddedPlace `json:"added,omitempty"`
 	}
 	// appliedEdit is one edit as it was made, named as the command names it.
 	appliedEdit struct {
@@ -523,9 +528,9 @@ type (
 
 // editNames are the worker's edits by the names `omni doc edit` takes them under.
 var editNames = map[EditOp]string{
-	ReplaceText: "replace", InsertParagraph: "insert", AddComment: "comment", SetCells: "set",
+	ReplaceText: "replace", InsertParagraph: "insert", DeleteParagraph: "delete", AddComment: "comment", SetCells: "set",
 	SetNumberFormat: "format", AddSheet: "add-sheet", Recalculate: "recalculate", AddSlide: "add-slide", DeleteSlide: "delete-slide", MoveSlide: "move-slide",
-	SetText: "set-text", SetChart: "chart",
+	SetText: "set-text", SetChart: "chart", AddChart: "add-chart",
 	InsertRows: "insert-rows", DeleteRows: "delete-rows", InsertColumns: "insert-columns", DeleteColumns: "delete-columns",
 }
 
@@ -543,7 +548,8 @@ func editName(op EditOp) string {
 // than passed over, so a misspelt or misplaced one can't look as if it did something.
 var editKeys = map[string][]string{
 	"replace":        {"at", "find", "with", "tracked", "author"},
-	"insert":         {"after", "text", "style", "tracked", "author"},
+	"insert":         {"after", "text", "style", "like", "tracked", "author"},
+	"delete":         {"at"},
 	"comment":        {"at", "find", "text", "author"},
 	"set":            {"at", "value", "values", "formula", "formulas"},
 	"format":         {"at", "number"},
@@ -554,6 +560,7 @@ var editKeys = map[string][]string{
 	"move-slide":     {"at", "after"},
 	"set-text":       {"at", "text"},
 	"chart":          {"at", "categories", "series"},
+	"add-chart":      {"at", "type", "title"},
 	"insert-rows":    {"at"},
 	"delete-rows":    {"at"},
 	"insert-columns": {"at"},
@@ -570,6 +577,16 @@ func EditKeys() map[string][]string {
 	return out
 }
 
+// KindEdits is the edits each kind of file takes, by the name omni doc help
+// gives the kind: word, deck and workbook.
+func KindEdits() map[string][]string {
+	out := map[string][]string{}
+	for f, ops := range formatEdits {
+		out[formatHelp[f]] = slices.Clone(ops)
+	}
+	return out
+}
+
 // cliEdit is an edit as `omni doc edit` takes it, in the words the help uses.
 type cliEdit struct {
 	Op       string          `json:"op"`
@@ -579,9 +596,12 @@ type cliEdit struct {
 	With     *string         `json:"with"`
 	Text     *string         `json:"text"`
 	Style    string          `json:"style"`
+	Like     string          `json:"like"`
 	Tracked  bool            `json:"tracked"`
 	Author   string          `json:"author"`
 	Layout   string          `json:"layout"`
+	Type     string          `json:"type"`
+	Title    *string         `json:"title"`
 	Value    json.RawMessage `json:"value"`
 	Values   [][]any         `json:"values"`
 	Formula  string          `json:"formula"`
@@ -591,6 +611,61 @@ type cliEdit struct {
 	// Categories and Series are a chart's new data.
 	Categories []string      `json:"categories"`
 	Series     []ChartSeries `json:"series"`
+}
+
+// formatEdits are the edits each kind of document takes, in the order its
+// help lists them.
+var formatEdits = map[Format][]string{
+	Word:       {"replace", "insert", "delete", "comment"},
+	Excel:      {"set", "format", "add-sheet", "insert-rows", "delete-rows", "insert-columns", "delete-columns", "add-chart", "recalculate"},
+	PowerPoint: {"set-text", "replace", "add-slide", "delete-slide", "move-slide", "chart"},
+}
+
+var formatNames = map[Format]string{Word: "a Word document", Excel: "a workbook", PowerPoint: "a deck"}
+
+var formatHelp = map[Format]string{Word: "word", Excel: "workbook", PowerPoint: "deck"}
+
+// editsOf lists a kind of document's edits, so a refused edit is followed by
+// the ones that would do instead of a pointer to read the help.
+func editsOf(f Format) string {
+	return fmt.Sprintf("%s takes %s: omni doc help %s shows each one's keys.", upperFirst(formatNames[f]), strings.Join(formatEdits[f], ", "), formatHelp[f])
+}
+
+func upperFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// opSynonym is the edit a model meant by an op omni doc spells another way.
+func opSynonym(f Format, op string) string {
+	op = strings.NewReplacer("_", "-", " ", "-").Replace(strings.ToLower(op))
+	if _, ok := editKeys[op]; ok && slices.Contains(formatEdits[f], op) {
+		return op
+	}
+	common := map[string]string{"remove": "delete", "append": "insert", "add": "insert", "add-paragraph": "insert", "insert-paragraph": "insert",
+		"append-paragraph": "insert", "delete-paragraph": "delete", "remove-paragraph": "delete", "add-comment": "comment",
+		"update": "set", "write": "set", "set-cell": "set", "set-value": "set", "set-values": "set", "set-formula": "set", "number-format": "format",
+		"add-row": "insert-rows", "insert-row": "insert-rows", "append-row": "insert-rows", "add-rows": "insert-rows",
+		"add-column": "insert-columns", "insert-column": "insert-columns", "add-columns": "insert-columns",
+		"delete-row": "delete-rows", "remove-row": "delete-rows", "delete-column": "delete-columns", "remove-column": "delete-columns",
+		"new-sheet": "add-sheet", "insert-sheet": "add-sheet", "create-chart": "add-chart", "insert-chart": "add-chart", "new-chart": "add-chart",
+		"insert-slide": "add-slide", "new-slide": "add-slide", "remove-slide": "delete-slide", "text": "set-text", "settext": "set-text"}
+	want := common[op]
+	if f == PowerPoint && (want == "set" || want == "insert") {
+		want = "set-text"
+	}
+	if f == Excel && want == "insert" {
+		want = "set"
+	}
+	if f == Excel && op == "chart" {
+		want = "add-chart"
+	}
+	if want == "" || !slices.Contains(formatEdits[f], want) {
+		return ""
+	}
+	return want
 }
 
 // toEdits turns what the command gave into the worker's edits.
@@ -614,11 +689,20 @@ func toEdits(format Format, raw []json.RawMessage) ([]Edit, bool, error) {
 		}
 		var op string
 		if raw, ok := keys["op"]; !ok || json.Unmarshal(raw, &op) != nil || op == "" {
-			return nil, false, bad(`an edit says what it does with "op", in lower case: see omni doc --help`)
+			return nil, false, bad(`an edit says what it does with "op", in lower case, such as {"op":"%s",...}. %s`, formatEdits[format][0], editsOf(format))
 		}
 		takes, ok := editKeys[op]
 		if !ok {
-			return nil, false, bad("there is no %s edit: see omni doc --help", quote(op, 40))
+			if want := opSynonym(format, op); want != "" {
+				return nil, false, bad("there is no %s edit: use %s. %s", quote(op, 40), want, editsOf(format))
+			}
+			return nil, false, bad("there is no %s edit. %s", quote(op, 40), editsOf(format))
+		}
+		if !slices.Contains(formatEdits[format], op) {
+			if op == "chart" && format == Excel {
+				return nil, false, bad(`chart changes the data of a chart already on a slide. To draw a workbook's cells as a new chart, use add-chart: {"op":"add-chart","at":"Sheet1!A1:C7","type":"column","title":"..."}`)
+			}
+			return nil, false, bad("%s isn't an edit for %s. %s", op, formatNames[format], editsOf(format))
 		}
 		for _, k := range slices.Sorted(maps.Keys(keys)) {
 			if k != "op" && !slices.Contains(takes, k) {
@@ -631,7 +715,7 @@ func toEdits(format Format, raw []json.RawMessage) ([]Edit, bool, error) {
 		if err := dec.Decode(&c); err != nil {
 			return nil, false, usage("edit %d isn't an edit omni doc knows: %v", i+1, err)
 		}
-		e := Edit{Op: "", At: c.At, Find: c.Find, Tracked: c.Tracked, Author: c.Author, Style: c.Style, Layout: c.Layout}
+		e := Edit{Op: "", At: c.At, Find: c.Find, Tracked: c.Tracked, Author: c.Author, Style: c.Style, Like: c.Like, Layout: c.Layout}
 		// The engine marks a paragraph it inserts as a tracked change with these
 		// two private-use characters, so no edit's text holds them.
 		for _, t := range []*string{c.With, c.Text, &c.Find} {
@@ -659,6 +743,19 @@ func toEdits(format Format, raw []json.RawMessage) ([]Edit, bool, error) {
 			if c.Author != "" && !c.Tracked {
 				return nil, false, bad(`insert takes "author" only with "tracked":true`)
 			}
+			if c.Like != "" && c.Style != "" {
+				return nil, false, bad(`insert takes "style" or "like", not both: "like" gives it a paragraph's style and look`)
+			}
+		case "delete":
+			if format != Word || c.At == "" {
+				return nil, false, bad(`delete removes a paragraph of a Word document, and takes "at": a paragraph such as p12`)
+			}
+			// Deleting p6 doesn't make p7 the new p6: a model that names p6
+			// again for the next line would otherwise make a call for each.
+			if slices.ContainsFunc(out, func(o Edit) bool { return o.Op == DeleteParagraph && o.At == c.At }) {
+				return nil, false, bad("%s is deleted twice. A call's anchors are the view's places before any of its edits, so after deleting p6 the next paragraph is still p7: to delete p6 to p9, give delete at p6, p7, p8 and p9 in one call", quote(c.At, 20))
+			}
+			e.Op = DeleteParagraph
 		case "comment":
 			if format != Word || c.At == "" || c.Find == "" || c.Text == nil {
 				return nil, false, bad(`comment is for a Word document, and takes "at", "find" and "text"`)
@@ -789,6 +886,32 @@ func toEdits(format Format, raw []json.RawMessage) ([]Edit, bool, error) {
 				return nil, false, bad("set-text's text can't hold control characters other than a line break between paragraphs and a tab")
 			}
 			e.Op, e.Text = SetText, *c.Text
+		case "add-chart":
+			if moved(out) {
+				return nil, false, bad("%s", afterLines)
+			}
+			if format != Excel || c.At == "" {
+				return nil, false, bad(`add-chart draws a workbook's cells as a chart, and takes "at": cells such as Sheet1!A1:C7, the first column the labels and the first row the series' names; "type": column, bar, line or pie; and "title"`)
+			}
+			sheet, rng, err := splitCells(c.At)
+			if err != nil {
+				return nil, false, bad("%v", err)
+			}
+			if rows, cols := rangeSize(rng); rows < 2 || cols < 2 || rows > 1001 || cols > 51 {
+				return nil, false, bad("add-chart takes at least 2 rows and 2 columns: a row of names over the values, and a column of labels beside them; at most 1001 rows and 51 columns")
+			}
+			switch c.Type {
+			case "", "column", "bar", "line", "pie":
+			default:
+				return nil, false, bad("there is no %s chart: the types are column, bar, line and pie", quote(c.Type, 40))
+			}
+			if c.Title != nil && (!utf8.ValidString(*c.Title) || strings.ContainsFunc(*c.Title, unicode.IsControl) || utf8.RuneCountInString(*c.Title) > 255) {
+				return nil, false, bad("a chart's title is at most 255 characters, with no control characters")
+			}
+			e.Op, e.Sheet, e.Range, e.At, e.Chart = AddChart, sheet, rng, "", c.Type
+			if c.Title != nil {
+				e.Text = *c.Title
+			}
 		case "chart":
 			if format != PowerPoint || c.At == "" || c.Categories == nil || c.Series == nil {
 				return nil, false, bad(`chart gives a chart on a slide new data, and takes "at": the chart such as s3.sp5, "categories": its labels, and "series": [{"name":"...","values":[...]}], one for each of its series in order`)
@@ -815,7 +938,7 @@ func toEdits(format Format, raw []json.RawMessage) ([]Edit, bool, error) {
 			}
 			e.Op, recalc = Recalculate, true
 		default:
-			return nil, false, bad("there is no %s edit: see omni doc --help", quote(c.Op, 40))
+			return nil, false, bad("there is no %s edit. %s", quote(c.Op, 40), editsOf(format))
 		}
 		out = append(out, e)
 	}
@@ -1037,14 +1160,14 @@ func (s *Service) applyEdit(ctx context.Context, req docwire.CLIRequest, env too
 func (j *editJob) reply() (string, error) {
 	res, edits, target := j.res, j.edits, j.target
 	if j.json {
-		a := editAnswer{Saved: target, Hash: res.SavedHash, Applied: []appliedEdit{}}
+		a := editAnswer{Saved: target, Hash: res.SavedHash, Applied: []appliedEdit{}, Added: res.Added}
 		for _, e := range res.Applied {
 			a.Applied = append(a.Applied, appliedEdit{Op: editName(e.Op), Changes: e.Changes})
 		}
 		return jsonText("edit", a)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Saved %s, which now has the hash %s. Edit it again with that hash, or read it again first.\n", filepath.Base(target), res.SavedHash)
+	fmt.Fprintf(&b, "Saved %s, which now has the hash %s. Edit it again with that hash: there is no need to read it again, unless an edit added or removed paragraphs, rows or slides and the next names places after them.\n", filepath.Base(target), res.SavedHash)
 	if j.recalc {
 		b.WriteString("Every formula was calculated again.\n")
 	}
@@ -1064,6 +1187,18 @@ func (j *editJob) reply() (string, error) {
 			place = " at " + place
 		}
 		fmt.Fprintf(&b, "  %s%s: %d %s\n", editName(a.Op), place, a.Changes, map[bool]string{true: "change", false: "changes"}[a.Changes == 1])
+	}
+	// The new places by their anchors, so the next edit can name them without
+	// reading the document again.
+	if len(res.Added) > 0 {
+		names := make([]string, len(res.Added))
+		for i, a := range res.Added {
+			names[i] = a.At
+			if a.Name != "" {
+				names[i] += " " + quote(a.Name, 40)
+			}
+		}
+		fmt.Fprintf(&b, "New: %s.\n", strings.Join(names, ", "))
 	}
 	return b.String(), nil
 }
@@ -1085,6 +1220,11 @@ func (s *Service) render(ctx context.Context, req docwire.CLIRequest, env tools.
 		return "", err
 	}
 	file := files[0]
+	// The engine draws pages and slides, not sheets. Said before the engine is
+	// asked, so a model looking for a picture is sent to the view, not away.
+	if f, _ := FormatOf(file); f == Excel {
+		return "", errorf(Invalid, "A workbook can't be drawn. omni doc read shows its cells, their values and what each formula gives, and that is how to check it.")
+	}
 	dir := req.Out
 	if dir != "" {
 		if dir, err = s.place(req.Cwd, dir, env); err != nil {

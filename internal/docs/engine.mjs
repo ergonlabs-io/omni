@@ -238,11 +238,37 @@ function write(h, sheetName, range, matrix, kind) {
   const b = corners(range);
   if (b.rows * b.cols > 1024) fail('RANGE_LIMIT');
   if (!Array.isArray(matrix) || matrix.length !== b.rows || matrix.some((r) => !Array.isArray(r) || r.length !== b.cols)) fail('INVALID_MATRIX');
+  extendFormat(h, sheet, b);
   const target = { sheetId: sheet.id, range: { kind: 'a1', a1: range } };
   const step = kind === 'values'
     ? { op: 'setCellValues', target, values: matrix.map((r) => r.map(scalar)) }
     : { op: 'setFormulas', target, formulas: matrix.map((r) => r.map((f) => { plain(f); if (!f.length || f.length > 16000) fail('INVALID_FORMULA'); return f.replace(/^=/, ''); })) };
   return ok(h.applyEdits({ expectVersion: h.version(), source: 'agent', steps: [step] }));
+}
+
+// extendFormat gives cells written just to the right of a sheet's used range
+// the look of the row they extend, as Excel carries a table's formatting into
+// a column typed beside it: a header written in D1 next to a green header row
+// comes out green, not as a plain cell beside it. Only a cell with no format
+// of its own takes one, from the last used column of its row, and not that
+// cell's number format: a new column's numbers are what they are, not the
+// pounds of the column beside them.
+function extendFormat(h, sheet, b) {
+  const used = outline(h)[sheet.index].usedRange;
+  if (!used) return;
+  const span = corners(used);
+  if (b.end.col <= span.end.col || span.start.col === span.end.col && span.start.row === span.end.row) return;
+  const plainCell = JSON.stringify(h.captureFormat(sheet.index, 'XFD1048576').formats[0]);
+  for (let r = Math.max(b.start.row, span.start.row); r <= Math.min(b.end.row, span.end.row); r++) {
+    const from = h.captureFormat(sheet.index, a1(r, span.end.col));
+    const look = from.formats[0];
+    if (!look || JSON.stringify(look) === plainCell) continue;
+    for (let c = Math.max(b.start.col, span.end.col + 1); c <= b.end.col; c++) {
+      const own = h.captureFormat(sheet.index, a1(r, c)).formats[0];
+      if (JSON.stringify(own) !== plainCell) continue;
+      h.applyFormat(sheet.index, a1(r, c), { ...from, formats: [{ ...look, numberFormat: own.numberFormat }] });
+    }
+  }
 }
 
 // numberFormat gives every cell of a range a number format, by its pattern: the
@@ -437,9 +463,14 @@ async function xlsx(req, bytes) {
           } else if (e.op === 'set_number_format') res.applied.push({ op: e.op, changes: numberFormat(h, e.sheet, e.range, e.numberFormat) });
           else if (e.op === 'add_sheet') res.applied.push({ op: e.op, changes: addSheet(h, e.sheet, e.after, e.first) });
           else if (/^(insert|delete)_(rows|columns)$/.test(e.op)) res.applied.push({ op: e.op, changes: lines(h, e) });
+          else if (e.op === 'add_chart') res.applied.push({ op: e.op, changes: 1 });
           else fail('UNSUPPORTED');
         }
-        await writeFile(`${req.out}/document.xlsx`, h.save());
+        // Charts last, from the cells as the batch left them.
+        const charts = (req.edits ?? []).filter((e) => e.op === 'add_chart').map((e) => chartData(h, e));
+        let saved = h.save();
+        if (charts.length) saved = await addCharts(saved, charts);
+        await writeFile(`${req.out}/document.xlsx`, saved);
         res.saved = true;
         break;
       case 'save':
@@ -459,6 +490,134 @@ async function xlsx(req, bytes) {
     h.dispose();
   }
   return res;
+}
+
+// ---- a workbook's new chart: parts the package has no edit for ----
+// add_chart draws the cells of a range: its first column the categories, each
+// other column a series, named by its first row. The chart is a part of its
+// own, anchored in the sheet's drawing to the right of the cells the sheet
+// uses, and keeps a copy of the values it shows, as Excel does, so a viewer
+// that doesn't calculate draws it too. Excel redraws it from the cells.
+const SML = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+const RELS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const CHART_TYPES = { column: 'col', bar: 'bar', line: 'line', pie: 'pie' };
+
+function chartData(h, e) {
+  const sheet = sheetNamed(h, e.sheet);
+  const b = corners(e.range);
+  if (b.rows < 2 || b.cols < 2 || b.rows > 1001 || b.cols > 51) fail('INVALID_RANGE');
+  const kind = e.chart || 'column';
+  if (!CHART_TYPES[kind]) fail('INVALID_ARGUMENT');
+  const grid = Array.from({ length: b.rows }, () => new Array(b.cols).fill(null));
+  for (const c of cellsOf(h, sheet, e.range)) {
+    const m = /^([A-Z]+)(\d+)$/.exec(c.a1);
+    if (m) grid[+m[2] - 1 - b.start.row][colNumber(m[1]) - b.start.col] = c;
+  }
+  const text = (c) => (c ? String(c.displayText ?? c.value?.value ?? '') : '');
+  const num = (c) => (c && c.value?.kind === 'number' ? Number(c.value.value) : null);
+  const used = outline(h)[sheet.index].usedRange;
+  return {
+    sheet: e.sheet, b, kind, title: e.text ?? '',
+    categories: grid.slice(1).map((r) => text(r[0])),
+    series: grid[0].slice(1).map((head, k) => ({ name: text(head), col: b.start.col + k + 1, values: grid.slice(1).map((r) => num(r[k + 1])) })),
+    at: Math.max(used ? corners(used).end.col : 0, b.end.col) + 2,
+  };
+}
+
+function chartXML(c) {
+  const sheet = /^[A-Za-z_][A-Za-z0-9_.]*$/.test(c.sheet) ? c.sheet : `'${c.sheet.replaceAll("'", "''")}'`;
+  const first = c.b.start.row + 2, last = c.b.end.row + 1;
+  const ref = (col, r1, r2) => esc(`${sheet}!$${colName(col)}$${r1}${r2 > r1 ? `:$${colName(col)}$${r2}` : ''}`);
+  const strCache = (vals) => `<c:strCache><c:ptCount val="${vals.length}"/>${vals.map((v, i) => `<c:pt idx="${i}"><c:v>${esc(v)}</c:v></c:pt>`).join('')}</c:strCache>`;
+  const numCache = (vals) => `<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="${vals.length}"/>${vals.map((v, i) => (v == null || !Number.isFinite(v) ? '' : `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`)).join('')}</c:numCache>`;
+  const series = c.series.map((s, i) => `<c:ser><c:idx val="${i}"/><c:order val="${i}"/>` +
+    `<c:tx><c:strRef><c:f>${ref(s.col, c.b.start.row + 1, c.b.start.row + 1)}</c:f>${strCache([s.name])}</c:strRef></c:tx>` +
+    (c.kind === 'line' ? '<c:marker><c:symbol val="none"/></c:marker>' : '') +
+    `<c:cat><c:strRef><c:f>${ref(c.b.start.col, first, last)}</c:f>${strCache(c.categories)}</c:strRef></c:cat>` +
+    `<c:val><c:numRef><c:f>${ref(s.col, first, last)}</c:f>${numCache(s.values)}</c:numRef></c:val>` +
+    (c.kind === 'line' ? '<c:smooth val="0"/>' : '') + '</c:ser>').join('');
+  const axes = '<c:axId val="500000001"/><c:axId val="500000002"/>';
+  let plot;
+  if (c.kind === 'pie') plot = `<c:pieChart><c:varyColors val="1"/>${series}<c:firstSliceAng val="0"/></c:pieChart>`;
+  else if (c.kind === 'line') plot = `<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>${series}<c:marker val="1"/>${axes}</c:lineChart>`;
+  else plot = `<c:barChart><c:barDir val="${CHART_TYPES[c.kind]}"/><c:grouping val="clustered"/><c:varyColors val="0"/>${series}<c:gapWidth val="150"/>${axes}</c:barChart>`;
+  if (c.kind !== 'pie') {
+    const [catPos, valPos] = c.kind === 'bar' ? ['l', 'b'] : ['b', 'l'];
+    plot += `<c:catAx><c:axId val="500000001"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="${catPos}"/><c:numFmt formatCode="General" sourceLinked="1"/><c:tickLblPos val="nextTo"/><c:crossAx val="500000002"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/></c:catAx>` +
+      `<c:valAx><c:axId val="500000002"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="${valPos}"/><c:majorGridlines/><c:numFmt formatCode="General" sourceLinked="1"/><c:tickLblPos val="nextTo"/><c:crossAx val="500000001"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>`;
+  }
+  const title = c.title
+    ? `<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>${esc(c.title)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title><c:autoTitleDeleted val="0"/>`
+    : '<c:autoTitleDeleted val="1"/>';
+  const legend = c.series.length > 1 || c.kind === 'pie' ? '<c:legend><c:legendPos val="r"/><c:overlay val="0"/></c:legend>' : '';
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+    `<c:chartSpace xmlns:c="${CML}" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="${RELS}"><c:roundedCorners val="0"/>` +
+    `<c:chart>${title}<c:plotArea><c:layout/>${plot}</c:plotArea>${legend}<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`;
+}
+
+// The elements a worksheet may hold after its drawing, which comes before them.
+const AFTER_DRAWING = ['legacyDrawing', 'legacyDrawingHF', 'drawingHF', 'picture', 'oleObjects', 'controls', 'webPublishItems', 'tableParts', 'extLst'];
+const EMPTY_RELS = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>';
+
+async function addCharts(bytes, charts) {
+  const z = await zipOf(bytes);
+  const book = await xmlOf(z, 'xl/workbook.xml');
+  const bookRels = await relsOf(z, 'xl/workbook.xml');
+  let types = await z.file('[Content_Types].xml').async('string');
+  const next = (re) => 1 + Math.max(0, ...Object.keys(z.files).map((n) => +(re.exec(n)?.[1] ?? 0)));
+  const relsName = (part) => part.replace(/([^/]+)$/, '_rels/$1.rels');
+  const addRel = async (part, type, target) => {
+    const name = relsName(part);
+    let x = (await z.file(name)?.async('string')) ?? EMPTY_RELS;
+    const id = 'rId' + (1 + Math.max(0, ...[...x.matchAll(/Id="rId(\d+)"/g)].map((m) => +m[1])));
+    x = x.replace('</Relationships>', `<Relationship Id="${id}" Type="${RELS}/${type}" Target="${esc(target)}"/></Relationships>`);
+    z.file(name, x, { createFolders: false });
+    return id;
+  };
+  const override = (part, type) => {
+    if (!types.includes(`PartName="/${part}"`)) types = types.replace('</Types>', `<Override PartName="/${part}" ContentType="application/vnd.openxmlformats-officedocument.${type}"/></Types>`);
+  };
+  for (const c of charts) {
+    const el = [...book.getElementsByTagNameNS(SML, 'sheet')].find((x) => x.getAttribute('name') === c.sheet) ?? fail('UNKNOWN_SHEET');
+    const sheetPart = bookRels.get(el.getAttributeNS(RELS, 'id'))?.target ?? fail('UNKNOWN_SHEET');
+    let sheetXml = await z.file(sheetPart).async('string');
+    const chartPart = `xl/charts/chart${next(/^xl\/charts\/chart(\d+)\.xml$/)}.xml`;
+    z.file(chartPart, chartXML(c), { createFolders: false });
+    override(chartPart, 'drawingml.chart+xml');
+    // The sheet's drawing, or a new one.
+    let drawingPart;
+    const has = /<drawing\s+r:id="([^"]+)"\s*\/>/.exec(sheetXml);
+    if (has) drawingPart = (await relsOf(z, sheetPart)).get(has[1])?.target;
+    if (has && !drawingPart) fail('UNSUPPORTED');
+    if (!drawingPart) {
+      drawingPart = `xl/drawings/drawing${next(/^xl\/drawings\/drawing(\d+)\.xml$/)}.xml`;
+      z.file(drawingPart, '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"></xdr:wsDr>', { createFolders: false });
+      override(drawingPart, 'drawing+xml');
+      const id = await addRel(sheetPart, 'drawing', '../drawings/' + drawingPart.split('/').pop());
+      const open = /<worksheet\b[^>]*>/.exec(sheetXml) ?? fail('UNSUPPORTED');
+      if (!open[0].includes(`xmlns:r="${RELS}"`)) {
+        if (/\sxmlns:r=/.test(open[0])) fail('UNSUPPORTED');
+        sheetXml = sheetXml.replace(/<worksheet\b/, `<worksheet xmlns:r="${RELS}"`);
+      }
+      const before = AFTER_DRAWING.map((t) => sheetXml.search(new RegExp(`<${t}[\\s/>]`))).filter((i) => i >= 0);
+      const at = before.length ? Math.min(...before) : sheetXml.lastIndexOf('</worksheet>');
+      sheetXml = sheetXml.slice(0, at) + `<drawing r:id="${id}"/>` + sheetXml.slice(at);
+      z.file(sheetPart, sheetXml, { createFolders: false });
+    }
+    const chartRel = await addRel(drawingPart, 'chart', '../charts/' + chartPart.split('/').pop());
+    let d = await z.file(drawingPart).async('string');
+    if (!d.includes('</xdr:wsDr>')) fail('UNSUPPORTED');
+    const id = 1 + Math.max(1, ...[...d.matchAll(/<xdr:cNvPr id="(\d+)"/g)].map((m) => +m[1]));
+    const from = `<xdr:from><xdr:col>${c.at}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${c.b.start.row}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>`;
+    const to = `<xdr:to><xdr:col>${c.at + 8}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${c.b.start.row + 16}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>`;
+    const a = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"';
+    const frame = `<xdr:twoCellAnchor>${from}${to}<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${id}" name="Chart ${id - 1}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>` +
+      `<xdr:xfrm><a:off ${a} x="0" y="0"/><a:ext ${a} cx="0" cy="0"/></xdr:xfrm><a:graphic ${a}><a:graphicData uri="${CML}"><c:chart xmlns:c="${CML}" xmlns:r="${RELS}" r:id="${chartRel}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>`;
+    d = d.replace('</xdr:wsDr>', frame + '</xdr:wsDr>');
+    z.file(drawingPart, d, { createFolders: false });
+  }
+  z.file('[Content_Types].xml', types, { createFolders: false });
+  return zipBytes(z);
 }
 
 // Warning is one of our own sentences about an image. Any other failure (a decoder's
@@ -698,8 +857,11 @@ async function betteroffice(req, bytes) {
         out.applied = new Array(edits.length);
         for (const i of applyOrder(edits)) out.applied[i] = charts?.applied.get(i) ?? await editBO(doc, fmt, edits[i]);
         let saved = await doc.export();
+        if (fmt === 'docx' && lookJobs.length) saved = await lookLikeNeighbours(saved);
         if (fmt === 'docx' && trackedInserts.length) saved = await markInsertions(saved);
+        if (fmt === 'pptx' && deckLooks.length) saved = await lookLikeOtherSlides(saved);
         if (fmt === 'pptx' && edits.some((e) => e.op === 'add_slide')) saved = await fillNewSlides(input, saved);
+        if (added.length) out.added = added;
         await writeFile(`${req.out}/document.${fmt}`, saved);
         out.saved = true;
         break;
@@ -840,20 +1002,37 @@ async function anchoredDocx(doc, e) {
   const author = e.author || 'omni';
   if (e.op === 'replace_text') {
     const start = onceIn(p.text, e.find);
+    // A replace that empties a paragraph takes the paragraph out with its
+    // text, as deleting a line in Word does, rather than leaving a blank line.
+    // A tracked one stays a tracked deletion of the text.
+    if (!e.tracked && !(e.replace ?? '') && !letters(p.text.slice(0, start) + p.text.slice(start + e.find.length))) {
+      await removeParagraph(doc, p);
+      return { op: e.op, changes: 1 };
+    }
     const prop = doc.propose({ author, edits: [{ ref: p.ref, revision: p.revision, oldText: e.find, newText: e.replace ?? '', start }] });
     const r = await doc.accept(prop.id, e.tracked ? { tracked: true, date: isoNow() } : undefined);
     return { op: e.op, changes: r.changes };
   }
   if (e.op === 'insert_paragraph') {
     const version = doc.overview({ limit: 1 }).version;
-    let text = e.text ?? '';
-    if (e.tracked) {
-      trackedInserts.push({ author: e.author || 'omni', date: isoNow() });
-      text = insMark(trackedInserts.length - 1) + text;
-    }
-    const para = { text };
-    if (e.style) para.style = e.style;
-    await doc.edit({ version, edits: [{ op: 'insert_paragraphs', after: p.ref, paragraphs: [para], runFormat: e.style ? 'style' : 'anchor' }] });
+    // A line a paragraph, each marked for lookLikeNeighbours to give it the
+    // look of the paragraph it is like once the document is saved.
+    const paras = (e.text ?? '').split(/\r?\n/).map((line) => {
+      lookJobs.push({ like: e.likeText != null && e.likeIndex ? { text: e.likeText, index: e.likeIndex } : null, style: e.style || '' });
+      let text = lookMark(lookJobs.length - 1) + line;
+      if (e.tracked) {
+        trackedInserts.push({ author: e.author || 'omni', date: isoNow() });
+        text = insMark(trackedInserts.length - 1) + text;
+      }
+      // The style is given once the document is saved too: the engine
+      // refuses some of a document's own styles, such as a list's.
+      return { text };
+    });
+    await doc.edit({ version, edits: [{ op: 'insert_paragraphs', after: p.ref, paragraphs: paras, runFormat: 'anchor' }] });
+    return { op: e.op, changes: paras.length };
+  }
+  if (e.op === 'delete_paragraph') {
+    await removeParagraph(doc, p);
     return { op: e.op, changes: 1 };
   }
   if (e.op === 'add_comment') {
@@ -872,6 +1051,19 @@ async function anchoredDocx(doc, e) {
     return { op: e.op, changes: 1 };
   }
   fail('UNSUPPORTED');
+}
+
+// removeParagraph deletes a body paragraph. A table cell's only paragraph
+// can't go (a cell must hold one), so its text is emptied instead.
+async function removeParagraph(doc, p) {
+  const version = doc.overview({ limit: 1 }).version;
+  try {
+    await doc.edit({ version, edits: [{ op: 'delete_paragraph', paragraph: p.ref }] });
+  } catch (err) {
+    if (!p.text) throw err;
+    const prop = doc.propose({ author: 'omni', edits: [{ ref: p.ref, revision: p.revision, oldText: p.text, newText: '', start: 0 }] });
+    await doc.accept(prop.id);
+  }
 }
 
 // resolveSlides names a deck edit's slides by id, and an anchored replace's
@@ -927,8 +1119,12 @@ function slideEdit(doc, e) {
     const text = editedDecks.has(doc) ? shapeText(doc, slide, shape) : e.shapeText;
     if (letters(text) !== letters(e.shapeText)) fail('OVERLAPPING_EDITS');
     if (e.op === 'set_text') {
-      // A line a paragraph, each taking the shape's own formatting.
-      edit = { op: 'set_paragraphs', slide: slide.id, shape: shape.id, paragraphs: (e.text ?? '').split('\n').map((t) => ({ runs: [{ text: t }] })) };
+      // A line a paragraph, each taking the shape's own formatting; the first
+      // marked for lookLikeOtherSlides (an empty placeholder has none of its own).
+      deckLooks.push({ empty: !letters(text) });
+      const lines = (e.text ?? '').split('\n');
+      lines[0] = deckMark(deckLooks.length - 1) + lines[0];
+      edit = { op: 'set_paragraphs', slide: slide.id, shape: shape.id, paragraphs: lines.map((t) => ({ runs: [{ text: t }] })) };
     } else {
       onceIn(text, e.find);
       edit = { op: 'find_replace', query: e.find, replacement: e.replace ?? '', caseSensitive: true, slide: slide.id, shape: shape.id };
@@ -1090,6 +1286,175 @@ async function markInsertions(bytes) {
   return zipBytes(z);
 }
 
+// An inserted paragraph looks like its neighbours, as one typed into Word
+// does: the package gives it a style and, at most, the anchor's run format, so
+// a bullet added under a list's items comes out with no bullet, and text in a
+// list whose look is direct formatting (a font, a colour) comes out plain. Once
+// the document is saved, each new paragraph, marked as lookMark, takes the
+// paragraph properties (its list, indents, spacing) and the run format of the
+// paragraph it is like:
+//   - the one the edit named with "like";
+//   - with a style, the nearest paragraph of that style, a list item first;
+//   - with neither, the paragraph it was inserted after, as before;
+//   - and for text typed as a bullet ("• ", "- "), the nearest list item when
+//     that paragraph isn't one. The typed bullet is dropped once the paragraph
+//     is a list item: the list draws its own.
+const lookJobs = [];
+const lookMark = (k) => `\uE000L${k}\uE001`;
+const BULLET = /^(?:[•◦▪‣●○■□➢►]\s*|[-*–]\s+)/;
+
+// spanEnd is where the element that starts at i, of the given tag, ends,
+// counting elements of the same tag nested inside it.
+function spanEnd(s, i, tag) {
+  const re = new RegExp(`<${tag}(?=[\\s/>])[^>]*?(/?)>|</${tag}>`, 'g');
+  re.lastIndex = i;
+  let depth = 0;
+  for (let m; (m = re.exec(s));) {
+    if (m[0].startsWith('</')) depth--;
+    else if (!m[1]) depth++;
+    if (depth === 0) return re.lastIndex;
+  }
+  fail('ENGINE_FAILED');
+}
+
+// paragraphsOf lists a document part's paragraphs in the order they start,
+// each with its span and whether it holds another (a text box's).
+function paragraphsOf(s) {
+  const out = [];
+  for (const m of s.matchAll(/<w:p(?=[\s/>])/g)) out.push({ start: m.index, end: spanEnd(s, m.index, 'w:p') });
+  for (const p of out) p.leaf = !out.some((q) => q !== p && q.start > p.start && q.start < p.end);
+  return out;
+}
+
+const pPrOf = (x) => {
+  const m = /^<w:p(?:\s[^>]*)?>/.exec(x);
+  if (!m || x.endsWith('/>') && x.length === m[0].length) return null;
+  const at = m[0].length;
+  if (!x.startsWith('<w:pPr', at)) return null;
+  return { start: at, end: spanEnd(x, at, 'w:pPr') };
+};
+const textOfPara = (x) => [...x.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join('');
+// tidy drops what a copied property shouldn't carry: section breaks, and
+// tracked changes and their history, which belong to the paragraph they were on.
+const tidy = (x) => x
+  .replace(/<w:sectPr[\s>][\s\S]*?<\/w:sectPr>|<w:sectPr\/>/g, '')
+  .replace(/<w:(pPrChange|rPrChange)[\s>][\s\S]*?<\/w:\1>/g, '')
+  .replace(/<w:(ins|del|moveFrom|moveTo)(\s[^>]*)?\/>/g, '');
+
+async function lookLikeNeighbours(bytes) {
+  // The tests' stand-in for the package saves JSON, which has no parts.
+  if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) return bytes;
+  const z = await zipOf(bytes);
+  const name = 'word/document.xml';
+  let s = await z.file(name).async('string');
+  const styles = (await z.file('word/styles.xml')?.async('string')) ?? '';
+  const styleLists = new Set([...styles.matchAll(/<w:style\b[^>]*w:styleId="([^"]+)"[^>]*>([\s\S]*?)<\/w:style>/g)].filter((m) => m[2].includes('<w:numPr>')).map((m) => m[1]));
+  const paras = paragraphsOf(s);
+  const xml = (p) => p.bare ?? s.slice(p.start, p.end);
+  const styleOf = (x) => { const r = pPrOf(x); return r ? /<w:pStyle w:val="([^"]*)"/.exec(x.slice(r.start, r.end))?.[1] ?? '' : ''; };
+  // A heading's outline level, from its own properties or its style's; a
+  // title is above every heading. Null for a paragraph that isn't one.
+  const headingStyles = new Map([...styles.matchAll(/<w:style\b[^>]*w:styleId="([^"]+)"[^>]*>([\s\S]*?)<\/w:style>/g)].flatMap((m) => {
+    const lvl = /<w:outlineLvl w:val="(\d+)"/.exec(m[2]);
+    if (lvl) return [[m[1], +lvl[1]]];
+    const name = /<w:name w:val="([^"]*)"/.exec(m[2])?.[1]?.toLowerCase() ?? '';
+    if (name === 'title') return [[m[1], -1]];
+    const h = /^heading (\d)$/.exec(name);
+    return h ? [[m[1], +h[1] - 1]] : [];
+  }));
+  const headingLevel = (x) => {
+    const r = pPrOf(x);
+    const own = r ? /<w:outlineLvl w:val="(\d+)"/.exec(x.slice(r.start, r.end)) : null;
+    if (own && +own[1] < 9) return +own[1];
+    return headingStyles.get(styleOf(x)) ?? null;
+  };
+  const isList = (x) => { const r = pPrOf(x); return !!r && (x.slice(r.start, r.end).includes('<w:numPr>') || styleLists.has(styleOf(x))); };
+  const marked = new Map();
+  for (const p of paras) {
+    const m = /\uE000L(\d+)\uE001/.exec(xml(p));
+    if (m && p.leaf) marked.set(p, +m[1]);
+  }
+  const old = paras.filter((p) => p.leaf && !marked.has(p));
+  // nearest is the old paragraph closest to p that passes test, before it
+  // first. Distance counts old paragraphs only, so lines inserted together
+  // find the same one.
+  const nearest = (p, test) => {
+    const k = old.findIndex((q) => q.start > p.start);
+    const at = k < 0 ? old.length : k;
+    for (let d = 0; d < old.length; d++) {
+      for (const q of [old[at - 1 - d], old[at + d]]) if (q && test(xml(q))) return q;
+    }
+    return null;
+  };
+  const edits = [];
+  for (const [p, k] of marked) {
+    const job = lookJobs[k];
+    const x = xml(p);
+    const text = textOfPara(x).replace(/\uE000[^\uE001]*\uE001/g, '');
+    let donor = null;
+    if (job.like) {
+      // The paragraph named, found by its text, the one nearest its place in the view.
+      const want = letters(job.like.text);
+      const hits = old.filter((q) => letters(textOfPara(xml(q))) === want);
+      const index = (q) => paras.filter((r) => !marked.has(r) && r.start < q.start).length + 1;
+      donor = hits.sort((a, b) => Math.abs(index(a) - job.like.index) - Math.abs(index(b) - job.like.index))[0] ?? null;
+    } else if (job.style) {
+      donor = nearest(p, (y) => styleOf(y) === job.style && isList(y)) ?? nearest(p, (y) => styleOf(y) === job.style);
+      // No paragraph has the style yet: the style alone, in its own font.
+      if (!donor) donor = { bare: `<w:p><w:pPr><w:pStyle w:val="${esc(job.style)}"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>` };
+    } else {
+      const i = paras.indexOf(p);
+      for (let j = i - 1; j >= 0 && !donor; j--) if (paras[j].leaf && !marked.has(paras[j])) donor = paras[j];
+      // After a heading, the lines are the start of its section, not more
+      // headings: each takes the look of the paragraph in that place of the
+      // section as it was, the first a sub-heading if the section opens with
+      // one, the rest its items, as a person copying the block below would.
+      const level = donor ? headingLevel(xml(donor)) : null;
+      if (level != null) {
+        let j = 0;
+        for (let k = i - 1; k >= 0 && paras[k] !== donor; k--) if (marked.has(paras[k])) j++;
+        const section = [];
+        for (const q of old.filter((q) => q.start > donor.start)) {
+          const l = headingLevel(xml(q));
+          if (l != null && l <= level) break;
+          section.push(q);
+        }
+        if (section.length) donor = section[Math.min(j, section.length - 1)];
+      }
+    }
+    const bullet = BULLET.test(text);
+    if (bullet && !job.like && !job.style && !(donor && isList(xml(donor)))) donor = nearest(p, isList) ?? donor;
+    // The donor's XML now: rewriting a paragraph before it moves its span.
+    edits.push({ p, d: donor ? xml(donor) : null, strip: bullet && !!donor && isList(xml(donor)) });
+  }
+  // Rewritten from the last, so the spans before each stay where they are.
+  for (const { p, d, strip } of edits.sort((a, b) => b.p.start - a.p.start)) {
+    let x = xml(p);
+    if (d) {
+      const dp = pPrOf(d);
+      const pPr = dp ? tidy(d.slice(dp.start, dp.end)) : '';
+      const own = pPrOf(x);
+      x = own ? x.slice(0, own.start) + pPr + x.slice(own.end) : x.replace(/^<w:p(?:\s[^>]*)?>/, (open) => open + pPr);
+      const run = [...d.matchAll(/<w:r(?=[\s>])[\s\S]*?<\/w:r>/g)].map((m) => m[0]).find((r) => /<w:t[\s>]/.test(r));
+      const rPr = run ? tidy(/^<w:r(?:\s[^>]*)?>(<w:rPr>[\s\S]*?<\/w:rPr>|<w:rPr\/>)?/.exec(run)[1] ?? '') : '';
+      x = x.replace(/(<w:r(?:\s[^>]*)?>)(<w:rPr>[\s\S]*?<\/w:rPr>|<w:rPr\/>)?/g, (_, open) => open + rPr);
+    }
+    // The tracked mark, when there is one, comes first and stays for markInsertions.
+    x = x.replace(/((?:\uE000\d+\uE001)?)\uE000L\d+\uE001([^<]*)/, (_, ins, rest) => ins + (strip ? rest.replace(BULLET, '') : rest));
+    s = s.slice(0, p.start) + x + s.slice(p.end);
+  }
+  if (/\uE000L/.test(s)) fail('ENGINE_FAILED');
+  // The new paragraphs' anchors, as the view numbers them: every paragraph in
+  // the order it starts. Alternate content holds paragraphs the view counts
+  // once, so a document with any isn't numbered here.
+  if (!s.includes('<mc:AlternateContent')) {
+    const n = [...marked.keys()].map((p) => paras.indexOf(p) + 1).sort((a, b) => a - b);
+    for (const i of n) added.push({ at: `p${i}` });
+  }
+  z.file(name, s, { createFolders: false });
+  return zipBytes(z);
+}
+
 // layoutId is the id the package names a layout by, from the name PowerPoint
 // shows it under.
 function layoutId(doc, name) {
@@ -1127,16 +1492,110 @@ async function fillNewSlides(before, bytes) {
     if (!lay) continue;
     let id = 1;
     const shapes = [];
+    const places = [];
     for (const sp of [...lay.getElementsByTagNameNS(PML, 'sp')]) {
       const ph = sp.getElementsByTagNameNS(PML, 'ph')[0];
       if (!ph || ['dt', 'ftr', 'sldNum', 'hdr'].includes(ph.getAttribute('type'))) continue;
       const attrs = ['type', 'orient', 'sz', 'idx'].filter((a) => ph.getAttribute(a)).map((a) => ` ${a}="${esc(ph.getAttribute(a))}"`).join('');
       const nm = sp.getElementsByTagNameNS(PML, 'cNvPr')[0]?.getAttribute('name') || 'Placeholder';
+      places.push({ id: id + 1, name: nm });
       shapes.push(`<p:sp><p:nvSpPr><p:cNvPr id="${++id}" name="${esc(nm)}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph${attrs}/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr/></a:p></p:txBody></p:sp>`);
     }
     if (!shapes.length) continue;
     if (!s.includes('</p:spTree>') || !s.includes('xmlns:a=')) fail('ENGINE_FAILED');
     s = s.replace('</p:spTree>', shapes.join('') + '</p:spTree>');
+    z.file(name, s, { createFolders: false });
+    filled.push({ name, places });
+  }
+  // Each new slide by its number, with the anchors set-text names its places by.
+  if (filled.length) {
+    const order = await slideOrder(z);
+    for (const f of filled.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name))) {
+      const n = order.indexOf(f.name) + 1;
+      if (n > 0) for (const p of f.places) added.push({ at: `s${n}.sp${p.id}`, name: p.name });
+    }
+  }
+  return zipBytes(z);
+}
+
+// slideOrder is a deck's slide parts in the order it shows them.
+async function slideOrder(z) {
+  const pres = await xmlOf(z, 'ppt/presentation.xml');
+  if (!pres) return [];
+  const rels = await relsOf(z, 'ppt/presentation.xml');
+  return [...pres.getElementsByTagNameNS(PML, 'sldId')].map((x) => rels.get(x.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id'))?.target).filter(Boolean);
+}
+
+// A shape's text set on a slide looks like the same place on the deck's other
+// slides. The package writes each line as a plain run, which takes the shape's
+// own formatting: in a placeholder that was empty, as a slide just added has,
+// there is none, and a deck whose titles are green Georgia by direct
+// formatting got a black title in the theme's font. Such a placeholder takes
+// the first run's format and paragraph properties of the same placeholder on
+// the nearest slide that has text in it, before it first. And a body that
+// draws its own bullets doesn't get typed ones too: when every line of the
+// text set in a body placeholder starts "• " or "- ", those are dropped.
+const deckLooks = [];
+const deckMark = (k) => `\uE000S${k}\uE001`;
+const added = [];
+const filled = [];
+const phFamily = (sp) => {
+  const ph = /<p:ph\b([^>]*)\/?>/.exec(sp);
+  if (!ph) return null;
+  const type = /\btype="([^"]+)"/.exec(ph[1])?.[1] ?? 'obj';
+  const idx = /\bidx="([^"]+)"/.exec(ph[1])?.[1] ?? '';
+  if (type === 'title' || type === 'ctrTitle') return { kind: 'title', idx };
+  if (type === 'body' || type === 'obj') return { kind: 'body', idx };
+  return { kind: type, idx };
+};
+const SHAPE = /<p:sp>[\s\S]*?<\/p:sp>/g;
+const firstRPr = (sp) => /<a:r>(<a:rPr\b[^>]*\/>|<a:rPr\b[^>]*>[\s\S]*?<\/a:rPr>)?<a:t>(?=[^<]*[\p{L}\p{N}])/u.exec(sp);
+const firstPPr = (sp) => /<a:p>(<a:pPr\b[^>]*\/>|<a:pPr\b[^>]*>[\s\S]*?<\/a:pPr>)?(?=(?:(?!<\/a:p>)[\s\S])*?<a:r>)/.exec(sp);
+
+async function lookLikeOtherSlides(bytes) {
+  if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) return bytes;
+  const z = await zipOf(bytes);
+  const order = await slideOrder(z);
+  const xml = new Map();
+  for (const name of order) xml.set(name, (await z.file(name)?.async('string')) ?? '');
+  for (const [i, name] of order.entries()) {
+    let s = xml.get(name);
+    if (!/\uE000S\d+\uE001/.test(s)) continue;
+    s = s.replace(SHAPE, (sp) => {
+      const m = /\uE000S(\d+)\uE001/.exec(sp);
+      if (!m) return sp;
+      const job = deckLooks[+m[1]];
+      sp = sp.replace(m[0], '');
+      const fam = phFamily(sp);
+      if (fam?.kind === 'body') {
+        const lines = [...sp.matchAll(/<a:p>[\s\S]*?<\/a:p>/g)].map((p) => [...p[0].matchAll(/<a:t>([^<]*)<\/a:t>/g)].map((t) => t[1]).join('')).filter((t) => t.trim());
+        if (lines.length && lines.every((t) => BULLET.test(t))) {
+          sp = sp.replace(/(<a:p>(?:(?!<\/a:p>)[\s\S])*?<a:t>)([^<]*)/g, (_, head, t) => head + t.replace(BULLET, ''));
+        }
+      }
+      if (!job.empty || !fam) return sp;
+      // The same place on the nearest slide with text there.
+      for (let d = 1; d < order.length; d++) {
+        for (const j of [i - d, i + d]) {
+          const other = order[j] && xml.get(order[j]);
+          if (!other) continue;
+          for (const o of other.match(SHAPE) ?? []) {
+            const f = phFamily(o);
+            if (!f || f.kind !== fam.kind || (f.kind !== 'title' && f.idx !== fam.idx)) continue;
+            const r = firstRPr(o);
+            if (!r) continue;
+            const rPr = (r[1] ?? '').replace(/\s(?:dirty|err|smtClean|smtId)="[^"]*"/g, '');
+            const pPr = firstPPr(o)?.[1] ?? '';
+            sp = sp.replace(/<a:r>(?:<a:rPr\b[^>]*\/>|<a:rPr\b[^>]*>[\s\S]*?<\/a:rPr>)?/g, `<a:r>${rPr}`);
+            if (pPr) sp = sp.replace(/<a:p>(?:<a:pPr\b[^>]*\/>|<a:pPr\b[^>]*>[\s\S]*?<\/a:pPr>)?/g, `<a:p>${pPr}`);
+            return sp;
+          }
+        }
+      }
+      return sp;
+    });
+    if (/\uE000S/.test(s)) fail('ENGINE_FAILED');
+    xml.set(name, s);
     z.file(name, s, { createFolders: false });
   }
   return zipBytes(z);

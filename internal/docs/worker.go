@@ -81,6 +81,7 @@ type engineReply struct {
 	Pages      []Page         `json:"pages"`
 	PageCount  int            `json:"pageCount"`
 	Applied    []Applied      `json:"applied"`
+	Added      []AddedPlace   `json:"added"`
 	Saved      bool           `json:"saved"`
 	// Truncated names what a read stopped short of: paragraphs, cells or slides.
 	Truncated string `json:"truncated"`
@@ -194,6 +195,7 @@ func work(stdin io.Reader) (*Result, error) {
 	}
 	res.Paragraphs, res.Sheets, res.Cells, res.Slides = reply.Paragraphs, reply.Sheets, reply.Cells, reply.Slides
 	res.PageCount, res.Applied, res.Truncated = reply.PageCount, reply.Applied, reply.Truncated
+	res.Added = addedPlaces(reply.Added)
 	for _, p := range reply.Pages {
 		if !okOutput(out, p.File) {
 			return nil, errorf(Failed, "The document engine wrote a page omni didn't ask for, so the result was discarded.")
@@ -381,3 +383,21 @@ func structureLocked(format Format, parts *partReader, edits []Edit) error {
 	}
 	return nil
 }
+
+// addedPlaces keeps the places an engine says an edit made that are anchors a
+// view gives, at most maxAdded of them: anything else isn't passed on.
+func addedPlaces(in []AddedPlace) []AddedPlace {
+	var out []AddedPlace
+	for _, a := range in {
+		if len(out) == maxAdded {
+			break
+		}
+		if wordAnchor.MatchString(a.At) || shapeAnchor.MatchString(a.At) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// maxAdded bounds the new places an edit's answer names.
+const maxAdded = 50

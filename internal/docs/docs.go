@@ -121,7 +121,12 @@ const (
 	ReplaceText EditOp = "replace_text"
 	// InsertParagraph adds Text, in Style, after the first paragraph holding After.
 	// Tracked makes the new paragraph a tracked insertion, signed by Author.
+	// Each line of Text is a paragraph, and each takes the look of a paragraph
+	// near it: the one Like names, one in the same style, or for text typed as a
+	// bullet, a list item.
 	InsertParagraph EditOp = "insert_paragraph"
+	// DeleteParagraph removes the body paragraph At names (Word).
+	DeleteParagraph EditOp = "delete_paragraph"
 	// SetCells writes Values, or Formulas, to Range on Sheet.
 	SetCells EditOp = "set_cells"
 	// SetNumberFormat gives the cells of Range on Sheet the number format
@@ -143,6 +148,10 @@ const (
 	// SetChart gives the chart At names on a slide new Categories and the
 	// values of each of its Series, in the chart and in its embedded workbook.
 	SetChart EditOp = "set_chart"
+	// AddChart draws Range on Sheet as a chart of kind Chart (column, bar,
+	// line or pie), titled Text: its first column the categories, each other
+	// column a series named by its first row. It goes beside the sheet's cells.
+	AddChart EditOp = "add_chart"
 	// AddSheet adds an empty sheet named Sheet to a workbook: after the sheet
 	// named After, first with First, or last with neither.
 	AddSheet EditOp = "add_sheet"
@@ -191,6 +200,8 @@ type Edit struct {
 	Author string `json:"author,omitempty"`
 	// Layout is the layout an added slide takes, by name.
 	Layout string `json:"layout,omitempty"`
+	// Chart is the kind of chart an AddChart draws.
+	Chart string `json:"chart,omitempty"`
 	// Categories and Series are a chart's new data: a label each, and each
 	// series' values, one a category, with a new name where it has one.
 	Categories []string      `json:"categories,omitempty"`
@@ -205,6 +216,12 @@ type Edit struct {
 	PlaceText string `json:"placeText,omitempty"`
 	// Part is the package part of the chart a SetChart changes.
 	Part string `json:"part,omitempty"`
+	// Like is the paragraph an inserted one takes its look from (Word), by its
+	// anchor. The worker finds it as LikeText, the text it read there, and
+	// LikeIndex, its number in the view.
+	Like      string `json:"like,omitempty"`
+	LikeText  string `json:"likeText,omitempty"`
+	LikeIndex int    `json:"likeIndex,omitempty"`
 }
 
 // ChartSeries is one series of a chart's new data. An empty Name keeps the
@@ -280,6 +297,9 @@ type Result struct {
 	// Drawn is what a cross-check found, a page at a time.
 	Drawn   []DrawnCheck `json:"drawn,omitempty"`
 	Applied []Applied    `json:"applied,omitempty"`
+	// Added is the places an edit made, by the anchors a read of the saved
+	// document gives them: new paragraphs, and a new slide's placeholders.
+	Added []AddedPlace `json:"added,omitempty"`
 	// Inspect is what an OpInspect found.
 	Inspect *Inspection `json:"inspect,omitempty"`
 	// Check is what a Check found.
@@ -370,6 +390,12 @@ type Page struct {
 	Marks []Mark `json:"marks,omitempty"`
 }
 
+// AddedPlace is a place an edit made: its anchor, and a shape's name.
+type AddedPlace struct {
+	At   string `json:"at"`
+	Name string `json:"name,omitempty"`
+}
+
 type Applied struct {
 	Op      EditOp `json:"op"`
 	Changes int    `json:"changes"`
@@ -451,9 +477,9 @@ func engineSentence(op Op, code string) *Error {
 	case strings.HasSuffix(code, "_OUT_OF_RANGE") || strings.HasPrefix(code, "UNKNOWN_"):
 		e.Sentence = "That page, slide, sheet or cell isn't in the document."
 	case code == "UNSUPPORTED_FORMAT":
-		e.Sentence = "That can't be done to this kind of document."
+		e.Sentence = "That can't be done to this kind of document. " + StopSentence
 	case strings.HasPrefix(code, "UNSUPPORTED"):
-		e.Sentence = "The document engine doesn't support that change."
+		e.Sentence = "The document engine doesn't support that change. " + StopSentence
 	case code == "LAST_SLIDE" || code == "LAST_SHEET" || code == "LAST_PARAGRAPH":
 		e.Sentence = "That would leave the document empty, so nothing was changed."
 	case code == "PROTECTED_CONTENT" || code == "LOCKED_SHEET" || code == "LOCKED_TARGET":
@@ -482,6 +508,12 @@ func engineSentence(op Op, code string) *Error {
 	}
 	return e
 }
+
+// StopSentence ends a refusal of something omni doc can't do. A model told only
+// "not supported" goes looking for another way: python libraries, pip, brew,
+// a file built by hand. Each damages documents or the Mac, so the refusal says
+// the search is over and what to do instead.
+const StopSentence = "omni can't do this, and no other tool on this Mac will be used for it. Don't install anything, look for other programs, or write the file by hand. Finish what you can, then tell the person plainly that this part wasn't done."
 
 func verb(op Op) string {
 	switch op {

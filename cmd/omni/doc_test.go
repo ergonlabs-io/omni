@@ -191,3 +191,66 @@ func TestDocFailsInJSONBeforeASession(t *testing.T) {
 		}
 	}
 }
+
+// omni doc help <kind> is a page for one kind of file: every edit that kind
+// takes, with its keys, and what can't be done, short enough to read first.
+func TestDocHelpForAKindOfFile(t *testing.T) {
+	t.Parallel()
+	for kind, ops := range docs.KindEdits() {
+		page := docKindHelp[kind]
+		if page == "" {
+			t.Fatalf("no help for %s", kind)
+		}
+		if len(page) > 2600 {
+			t.Errorf("the %s help is %d bytes", kind, len(page))
+		}
+		for _, op := range ops {
+			if !strings.Contains(page, `{"op":"`+op+`"`) {
+				t.Errorf("the %s help shows no %s edit", kind, op)
+			}
+			for _, key := range docs.EditKeys()[op] {
+				// Only a Word document keeps tracked changes and their authors.
+				if kind != "word" && (key == "tracked" || key == "author") {
+					continue
+				}
+				if !strings.Contains(page, `"`+key+`"`) {
+					t.Errorf("the %s help doesn't name %s's %q", kind, op, key)
+				}
+			}
+		}
+	}
+	for _, page := range docKindHelp {
+		if !strings.Contains(page, "CAN'T BE DONE") || !strings.Contains(page, "don't install anything") {
+			t.Errorf("a help page doesn't say what can't be done: %s", page)
+		}
+	}
+	for args, want := range map[string]string{"help word": "word", "help pptx": "deck", "help Excel": "workbook", "help .pdf": "pdf", "help": ""} {
+		a, err := parseDocArgs(strings.Fields(args))
+		if err != nil || !a.Help || a.HelpFor != want {
+			t.Errorf("%s: %+v %v", args, a, err)
+		}
+	}
+	if _, err := parseDocArgs([]string{"help", "keynote"}); err == nil {
+		t.Error("help took keynote")
+	}
+}
+
+// A verb omni doc doesn't have is answered with the call that would work.
+func TestDocVerbErrorsSayWhatToRun(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"Tamsin CV.docx"}, `omni doc needs a verb before the file. To see it: omni doc read "Tamsin CV.docx"`},
+		{[]string{"open", "cv.docx"}, `there is no omni doc "open": use omni doc read`},
+		{[]string{"update", "deck.pptx"}, `there is no omni doc "update": use omni doc edit`},
+		{[]string{"convert", "a.docx"}, "use omni doc render"},
+		{[]string{"frobnicate", "x"}, "the verbs are new, read, edit, render, look, diff and check"},
+	} {
+		_, err := parseDocArgs(c.args)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%q: %v", c.args, err)
+		}
+	}
+}

@@ -12,7 +12,11 @@ import (
 
 const docHelp = `omni doc — make, read and edit Office files from a session's commands
 
+Before the first call on a kind of file, run omni doc help word, deck, workbook or
+pdf: a page of what that kind takes, with recipes and what can't be done.
+
 USAGE
+    omni doc help word|deck|workbook|pdf
     omni doc new <file.xlsx|file.docx> [--json]
     omni doc read <file> [--offset <n>] [--json]
     omni doc read <file.pdf> [--pages <list>] [--offset <n>] [--json]
@@ -78,14 +82,20 @@ view says "Visibility unchecked" until it is done, so read it again for the resu
 EDITS
     {"op":"replace","at":"p12","find":"old","with":"new"}       Word: keeps the text's formatting
         add "tracked":true to make it a tracked change, and "author" to sign it
-    {"op":"insert","after":"p12","text":"...","style":"Heading2"} Word: a paragraph after p12;
-        with no style it takes p12's; "tracked":true and "author" make it a tracked insertion
+    {"op":"insert","after":"p12","text":"...","style":"Heading 2"} Word: a paragraph after p12,
+        one per line of text, looking like its neighbours: an item of the list beside it,
+        or p12's style. "like":"p8" gives it p8's look instead of a style; "tracked":true
+        and "author" make it a tracked insertion
+    {"op":"delete","at":"p12"}                                   Word: remove a paragraph
     {"op":"comment","at":"p12","find":"words","text":"..."}     Word: a comment on those words
         add "author" to sign it
     {"op":"set","at":"Sheet1!B2","value":42}                     a workbook's cells; also
         "values":[[1,2],[3,4]] for a range, "formula":"=B2*2", "formulas":[["=A1"]]
     {"op":"format","at":"Sheet1!B2:B9","number":"#,##0.00"}      a workbook's number format;
         also "0", "0.0%", "yyyy-mm-dd" or "General". Values and other styling stay
+    {"op":"add-chart","at":"Sheet1!A1:C7","type":"column","title":"..."} a workbook: a chart of
+        the cells, the first column its labels and the first row its series' names;
+        "type" is column, bar, line or pie
     {"op":"add-sheet","name":"Summary","after":"Sheet1"}         a workbook: an empty sheet;
         "after":"start" for first, last with no "after". Set its cells in the same call
     {"op":"recalculate"}                                         a workbook: calculate every formula
@@ -174,10 +184,14 @@ func runDoc(inv *Invocation) int {
 			fmt.Fprint(os.Stdout, docwire.ErrorJSON(args[0], docwire.KindUsage, err.Error()))
 		}
 		errorf("%v", err)
-		hint("see: omni doc --help")
+		hint("see: omni doc help word, deck, workbook or pdf")
 		return exitUsage
 	}
 	if a.Help {
+		if a.HelpFor != "" {
+			fmt.Fprint(os.Stdout, docKindHelp[a.HelpFor])
+			return exitOK
+		}
 		fmt.Fprint(os.Stdout, docHelp)
 		return exitOK
 	}
