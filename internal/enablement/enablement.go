@@ -163,7 +163,9 @@ var (
 			"egress and the proxy, taint, site and typing grants, person-only actions, downloads, captures, injected pages, " +
 			"and the no-ask lane, including launchd from it. Four highs were fixed, and each fix re-checked until it held, before it closed. " +
 			"A model may still choose among a granted site's links without asking, up to 100 for a task, which was accepted. " +
-			"It didn't cover Linux, signed-in profiles or a hosted model.",
+			"It didn't cover Linux, signed-in profiles or a hosted model. " +
+			"The browser the app carries for it (omni Browser, 2026-12-17) was checked only by the project's own reviews, " +
+			"not by an independent one.",
 	}}
 
 	attachReview = Control{What: "a security review of how omni connects to your own Chrome", by: reviewed}
