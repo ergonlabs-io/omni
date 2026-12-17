@@ -401,7 +401,8 @@ function checkLock(dir) {
 
 function launchArgs() {
   const args = [
-    // UDP can't go through the proxy, so WebRTC gets none, and QUIC isn't tried.
+    // UDP can't go through the proxy, so WebRTC gets none (the profile's preference,
+    // quietPrefs, is what holds; this is kept as well), and QUIC isn't tried.
     '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
     '--disable-quic',
     '--dns-prefetch-disable',
@@ -4611,7 +4612,7 @@ function ldbBatch(b, put) {
 // ------------------------------------------------- what Chrome keeps itself --
 //
 // Chrome's password manager and autofill would keep what a person types in the profile,
-// to offer it again: a password, an address, a card. Playwright's defaults leave both
+// to offer it again: a password, an address, a card. WebRTC's UDP is set here too. Playwright's defaults leave both
 // on (chrome://prefs-internals shows them true), and neither has a switch, so each
 // launch turns them off in the profile's preferences first, which Chrome takes as the
 // user's choice. omni keeps a sign-in as the site's own cookies and storage, which
@@ -4622,6 +4623,11 @@ const QUIET_PREFS = {
   'profile.password_manager_leak_detection': false,
   'autofill.profile_enabled': false,
   'autofill.credit_card_enabled': false,
+  // UDP can't go through the egress proxy. The switch in launchArgs reaches only the
+  // browser process, not its renderers, and Chrome 159 gathers and checks candidates
+  // anyway, so a page could send STUN to any address and port and read the reply. As
+  // the profile's preference it holds.
+  'webrtc.ip_handling_policy': 'disable_non_proxied_udp',
 };
 
 function quietPrefs() {
