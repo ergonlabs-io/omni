@@ -725,6 +725,7 @@ func authorizeEscalated(ctx context.Context, call tools.Call, esc tools.Escalate
 	if plain.Decision == policy.Person || escalated.Decision == policy.Person {
 		req.ReasonCode = event.ReasonPersonOnly
 	}
+	req.Subject.Unasked = tools.UnaskedFiles(env.Sandbox)
 	if err := fitsAsk(env, req); err != nil {
 		return tools.EscalationGrant{}, false, err
 	}
@@ -795,6 +796,11 @@ func authorizeCall(ctx context.Context, call tools.Call, tool tools.Tool, env to
 	if preview != nil {
 		doc := preview.Preview()
 		req.Subject.Document = &doc
+	}
+	if name == "bash" {
+		// A command can run what steps nobody was asked about wrote, which its
+		// question can't show: it says how many there are.
+		req.Subject.Unasked = tools.UnaskedFiles(env.Sandbox)
 	}
 	if err := permit(ctx, env, verdict, event.ItemID(call.ID+"-approval-policy"), req, "the "+call.Name+" call"); err != nil {
 		if preview != nil {

@@ -146,6 +146,9 @@ func Body(w io.Writer, r event.ApprovalRequest) error {
 	for _, h := range s.Hosts {
 		fmt.Fprintf(w, "and from now on, commands you allow can reach %s\n", Mark(h))
 	}
+	if s.Unasked > 0 {
+		fmt.Fprintf(w, "and it can run or read %s: what they do isn't shown here\n", UnaskedWords(s.Unasked))
+	}
 	if r.ReasonCode == event.ReasonSchedule && r.Title != "" {
 		// omni's own words for when the task runs and what holds it back.
 		fmt.Fprintf(w, "what you agree to: %s\n", Mark(r.Title))
@@ -165,6 +168,14 @@ func Body(w io.Writer, r event.ApprovalRequest) error {
 		fmt.Fprintf(w, "asked for by: %s\n", Mark(s.Source))
 	}
 	return nil
+}
+
+// UnaskedWords says how many files steps nobody was asked about left, in omni's words.
+func UnaskedWords(n int) string {
+	if n == 1 {
+		return "1 file that steps you weren't asked about left in this session's own folder"
+	}
+	return fmt.Sprintf("%d files that steps you weren't asked about left in this session's own folder", n)
 }
 
 // Tail says what Allow does, and to choose it only after asking for it: any program

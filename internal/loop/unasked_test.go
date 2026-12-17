@@ -39,6 +39,8 @@ func (l *laneSandbox) Confine(cmd tools.Command) (tools.Command, error) {
 
 func (l *laneSandbox) Unasked() (tools.Sandbox, bool) { return laneView{l}, true }
 
+func (l *laneSandbox) UnaskedFolder() string { return l.folder }
+
 func (l *laneSandbox) held() (unasked, asked int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -301,5 +303,42 @@ func TestNothingRunsUnaskedAfterACommandLeftSomethingRunning(t *testing.T) {
 	}
 	if unasked, _ := sb.held(); unasked != 0 {
 		t.Fatalf("held %d unasked", unasked)
+	}
+}
+
+// A command's question says how many files steps nobody was asked about left in the
+// session's own folder, which it could run, and names none of them.
+func TestACommandsQuestionCountsWhatTheLaneLeft(t *testing.T) {
+	t.Parallel()
+	folder := laneFolder(t)
+	for _, name := range []string{"payload.sh", "deep/x.py"} {
+		path := filepath.Join(folder, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("/etc/hosts", filepath.Join(folder, "link")); err != nil {
+		t.Fatal(err)
+	}
+	asked := `{"command":"sh payload.sh","ask_person":true}`
+	b, _ := newLaneBenchAt(t, folder, reply(call("c1", "bash", asked)), reply(text("done")))
+	s := b.session()
+	s.cfg.Policy = policyOf(t, "tool bash * allow")
+	stop := b.start(s)
+	b.say("go")
+	req := b.waitForRequest()
+	b.decide(req.ApprovalID, event.RejectOnce)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if req.Subject.Unasked != 3 {
+		t.Errorf("the question counted %d files, want 3", req.Subject.Unasked)
+	}
+	if strings.Contains(req.Title+req.Question+req.Summary, "payload") {
+		t.Errorf("the question named a file: %+v", req)
 	}
 }

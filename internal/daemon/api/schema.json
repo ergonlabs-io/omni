@@ -14035,6 +14035,16 @@
         },
         "type": {
           "type": "string"
+        },
+        "unasked": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

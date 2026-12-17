@@ -295,6 +295,16 @@ const sitesAsk = approval('a12', 'curl -sS https://api.weather.example/today', {
   justification: null,
 })
 
+const unaskedRunsAsk = approval('a12u', 'python3 report.py > ~/Documents/report.txt', {
+  subject: { type: 'tool', tool: 'bash', command: 'python3 report.py > ~/Documents/report.txt', unasked: 3 },
+  question: 'Allow omni to run this command?',
+  summary: "omni can't say in plain words what this does. The exact command is below.",
+  described: false,
+  title: 'Allow omni to run this command?',
+  reasonCode: 'session_tainted',
+  justification: null,
+})
+
 const trashAsk = (id: string, names: string[], summary: string) => {
   const command = JSON.stringify({ paths: names.map((n) => `/Users/sam/Documents/${n}`) })
   return approval(id, command, {
@@ -858,6 +868,15 @@ export const scenarios: Scenario[] = [
     session: session({ id: 'approval-sites', name: 'weather', state: 'requires_action' }),
     entries: log([you('u1', 'What is the weather today?'), note('n1', 'turn_started'), sitesAsk]),
     pending: [sitesAsk],
+  },
+  {
+    id: 'approval-unasked-files',
+    title: 'A command that can run what nobody was asked about',
+    note: 'Earlier steps ran without asking in the session’s own folder: the card says how many files they left, which this command can run, and names none.',
+    project: 'notes',
+    session: session({ id: 'approval-unasked-files', name: 'report', state: 'requires_action', tainted: true }),
+    entries: log([you('u1', 'Make a report from the page.'), note('n1', 'turn_started'), { id: 'tn', kind: 'taint', reason: 'Fetched a web page', source: 'example.com' }, unaskedRunsAsk]),
+    pending: [unaskedRunsAsk],
   },
   {
     id: 'approval-trash',

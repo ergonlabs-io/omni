@@ -492,6 +492,7 @@ server?: (ServerStart | null)
 source?: (string | null)
 tool?: (string | null)
 type: string
+unasked?: (number | null)
 }
 export interface Consequence {
 browser: string

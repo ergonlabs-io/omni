@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 
@@ -215,6 +217,41 @@ type Sandbox interface {
 // no egress of its own, so nothing it runs asks to open a host.
 type UnaskedSandbox interface {
 	Unasked() (sb Sandbox, ok bool)
+}
+
+// UnaskedFolder is a sandbox with a folder that steps nobody was asked about write in.
+type UnaskedFolder interface {
+	UnaskedFolder() string
+}
+
+// maxUnaskedCount is as far as UnaskedFiles counts.
+const maxUnaskedCount = 10000
+
+// UnaskedFiles counts what steps nobody was asked about have left in sb's unasked
+// folder, if it has one: every entry that isn't a folder, links included, none
+// followed, up to maxUnaskedCount. A folder that can't be read counts as one, so that
+// what can't be counted is never taken for nothing.
+func UnaskedFiles(sb Sandbox) int {
+	u, ok := sb.(UnaskedFolder)
+	if !ok {
+		return 0
+	}
+	n := 0
+	_ = filepath.WalkDir(u.UnaskedFolder(), func(_ string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil && errors.Is(err, fs.ErrNotExist):
+			return nil
+		case err != nil:
+			n++
+		case !d.IsDir():
+			n++
+		}
+		if n >= maxUnaskedCount {
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return n
 }
 
 // NeutralDir is where a command with Neutral starts: the root of the filesystem,

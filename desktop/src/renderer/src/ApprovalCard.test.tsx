@@ -23,6 +23,13 @@ const draw = (id: string, session = fixture(id).session, ask = request(id), here
   renderToStaticMarkup(<ApprovalCard request={ask} tainted={session.tainted} refusal={session.approvalRefused} onDecide={() => {}} onTellWhy={() => {}} here={here} />)
 
 describe('ApprovalCard', () => {
+  it('says how many files steps nobody was asked about left, naming none', () => {
+    const html = draw('approval-unasked-files')
+    expect(html).toContain('This command can run or read 3 files that steps you weren')
+    expect(html).toContain('t shown here.')
+    expect(draw('approval')).not.toContain('steps you weren')
+  })
+
   it('offers everything when the daemon refuses nothing', () => {
     const html = draw('approval')
     expect(html).toContain('Allow once')

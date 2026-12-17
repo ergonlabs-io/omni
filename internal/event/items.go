@@ -424,6 +424,12 @@ type Subject struct {
 	// Hosts are what a yes opens to the session's commands from now on, as host:port,
 	// each spelled and checked by omni's egress proxy. A daemon fact.
 	Hosts []string `json:"hosts,omitempty"`
+	// Unasked is how many files steps nobody was asked about have left in the
+	// session's own unasked folder, set on a command's question when there are any:
+	// a command a person allows can run or read them, and what they do isn't shown.
+	// A daemon fact, counted when the question is asked; it names no file, as the
+	// names were chosen by what the session read.
+	Unasked int `json:"unasked,omitempty"`
 	// Source is who's asking, when that isn't the session: mcp:<server>. It is a
 	// daemon fact as well, so a client can say so in its own voice.
 	Source string `json:"source,omitempty"`

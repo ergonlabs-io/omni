@@ -11,7 +11,7 @@ import {
   optionLabel,
   scopeLabel,
 } from '@ergonlabs/omni-client'
-import { askedFor, callArgs, fullReach, networkReach, sites, WHY_ASKED_LEAD, WHY_ASKED_TAIL } from './approvalWords'
+import { askedFor, callArgs, fullReach, networkReach, sites, unaskedWords, WHY_ASKED_LEAD, WHY_ASKED_TAIL } from './approvalWords'
 import { AskCard } from './AskCard'
 import { sourceName } from './askForm'
 import { appApproves, AtATerminal, openOptions } from './AtATerminal'
@@ -110,6 +110,14 @@ export function ApprovalCard({ request, decision, tainted, taintWhy, refusal, on
             ) : (
               <>, {WHY_ASKED_TAIL}</>
             )}
+          </div>
+        )}
+        {(subject.unasked ?? 0) > 0 && (
+          // The daemon's count, in its words: it names no file, as the names were
+          // chosen by what the session read.
+          <div className="reach">
+            <div className="label">This command can run or read {unaskedWords(subject.unasked ?? 0)}</div>
+            <p>What they do isn't shown here.</p>
           </div>
         )}
         {hosts.length > 0 && (

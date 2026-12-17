@@ -112,3 +112,8 @@ export const WHY_ASKED_TAIL = 'so it checks with you before anything that could 
 
 // sites are the host:port names a yes opens from now on, as a person reads them.
 export const sites = (hosts: string[]): string[] => hosts.map((h) => h.replace(/:(443|80)$/, ''))
+
+// unaskedWords is the daemon's count of files that steps nobody was asked about left
+// in the session's own folder, in omni's words (as its dialog says it).
+export const unaskedWords = (n: number): string =>
+  n === 1 ? "1 file that steps you weren't asked about left in this session's own folder" : `${n} files that steps you weren't asked about left in this session's own folder`
