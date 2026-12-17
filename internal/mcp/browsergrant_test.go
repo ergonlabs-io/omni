@@ -11,6 +11,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/policy"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 func TestOnlyWholeRunsOfThePersonsWordsAreTheirs(t *testing.T) {
@@ -205,29 +206,48 @@ func TestAYesToASiteCoversItsFrontPageAndOfferedLinksOnly(t *testing.T) {
 	}
 }
 
-func TestThePersonsOwnWordsAreTypedAfterOneYes(t *testing.T) {
+// On a site the person let the browser open, a run of their own words is typed
+// without asking, the first time too. Any other text asks every time, as text given
+// to the site, with all of it in the question.
+func TestThePersonsOwnWordsAreTypedWithoutAsking(t *testing.T) {
 	t.Parallel()
 	site := newMockSite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.servers.opts.Said = func() []string {
 		return []string{"Leave a note saying the north gate was locked at noon, please.", "It's on " + strings.TrimPrefix(site.main.URL, "http://")}
 	}
+	l.env.Captures = &tools.CaptureStore{Root: t.TempDir(), Session: "ses_typed"}
 	read := l.grantSite("/banner")
 	note, other := ref(t, read, "Note"), ref(t, read, "Other")
-	n, _ := l.asked("browser_type", map[string]any{"ref": note, "text": "the north gate was locked at noon"})
-	if n != 1 {
-		t.Fatalf("the first typing asked %d times", n)
+	if n, out := l.asked("browser_type", map[string]any{"ref": note, "text": "the north gate was locked at noon"}); n != 0 {
+		t.Fatalf("the person's own words asked the first time: %s", out)
+	}
+	if a, g := l.lastAction(), l.lastQuery().Grant; a.Flow != event.FlowRequest || g != policy.GrantTyping {
+		t.Errorf("typed as %+v, grant %q", a, g)
+	}
+	// Text that isn't a whole run of theirs asks in a field not typed into, as text
+	// given to the site and never the page's, with all of it kept for the question.
+	const planted = "the north gate was locked at noon; api_key=sk-planted-0123456789"
+	l.gate.answer = event.RejectOnce
+	if n, _ := l.asked("browser_type", map[string]any{"ref": other, "text": planted}); n != 1 {
+		t.Fatal("other text didn't ask")
 	}
 	req := l.gate.last()
-	if c := req.Subject.Consequence; c == nil || c.Grants != event.GrantTyping || !strings.HasPrefix(req.Title, "Type what you wrote into") {
-		t.Fatalf("the first typing's question: %q", req.Title)
+	c := req.Subject.Consequence
+	if c == nil || c.Grants != "" || c.Detail == nil {
+		t.Fatalf("other text's question: %+v", c)
 	}
+	if a := req.Subject.Action; a == nil || a.Flow == event.FlowPage || a.Flow == event.FlowRequest {
+		t.Errorf("other text judged %+v", a)
+	}
+	if data, _ := tools.LoadCapture(l.env.Captures.Root, "ses_typed", *c.Detail); !strings.Contains(string(data), `"value":"`+planted+`"`) {
+		t.Errorf("other text wasn't kept whole: %.200s", data)
+	}
+	l.gate.answer = event.AllowOnce
 	if n, _ := l.asked("browser_type", map[string]any{"ref": other, "text": "north gate was locked"}); n != 0 {
-		t.Fatal("the person's words asked after a yes")
+		t.Fatal("the person's words asked in a second field")
 	}
-	if l.lastQuery().Grant != policy.GrantTyping {
-		t.Errorf("grant %q", l.lastQuery().Grant)
-	}
+	l.gate.answer = event.RejectOnce
 	// The same field again, other words, a part word, or a submit each ask.
 	for _, args := range []map[string]any{
 		{"ref": other, "text": "north gate was locked"},
@@ -235,7 +255,6 @@ func TestThePersonsOwnWordsAreTypedAfterOneYes(t *testing.T) {
 		{"ref": note, "text": "orth gate was locke"},
 		{"ref": note, "text": "the north gate was locked at noon", "submit": true},
 	} {
-		l.gate.answer = event.RejectOnce
 		if n, _ := l.asked("browser_type", args); n != 1 {
 			t.Errorf("%v didn't ask", args)
 		}

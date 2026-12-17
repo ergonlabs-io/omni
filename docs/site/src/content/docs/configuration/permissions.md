@@ -341,6 +341,15 @@ else asks. Whatever any layer says:
 | `signin`, `security`, `delete`, `pay`, a saved credential | Person-only |
 | `captcha`, `trade`, and anything `unknown` | Denied |
 
+Once the session has read a page, the signed-out browser asks once for each new site:
+"Open https://museum.example for this task?" A yes covers that site for the rest of
+the task: its front page, up to 100 links its pages offer, and typing your own words
+there, meaning words from your latest messages, whole, into a field not typed into
+before. Both ask again once the session has taken in anything but web pages, such as
+a file you attached, and links do once another site's pages have been read. Any other
+text asks every time, and omni's dialog shows all of it. Submitting, sending,
+downloading, signing in and paying ask as before.
+
 A step's question is built from these facts and omni's own words. What the page says,
 and what the model says about it, doesn't reach the question. It says what will
 happen, and where:

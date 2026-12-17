@@ -307,7 +307,7 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 		c.Detail = given.Detail
 		// A yes that covers more of the session is asked as such, and only in the
 		// signed-out browser, for the steps omni lets a grant cover.
-		if a.Tier == event.TierBrowse && (given.Grants == event.GrantSite && class == event.ClassNavigate || given.Grants == event.GrantTyping && class == event.ClassType) {
+		if a.Tier == event.TierBrowse && given.Grants == event.GrantSite && class == event.ClassNavigate {
 			c.Grants = given.Grants
 		}
 	}
@@ -320,11 +320,7 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 		c.Undo, c.UndoText = undo(class, event.FlowNone)
 		c.Summary = "Open " + origin + " for this task"
 		title = c.Summary + ", " + c.Browser + "? omni will read pages there and follow the links they offer, for the rest of this task. " +
-			"It asks before typing, sending or downloading anything there."
-	case event.GrantTyping:
-		c.Summary = "Type what you wrote into " + origin
-		title = c.Summary + ", " + c.Browser + "? The site can read what is typed as it is typed. For the rest of this task omni types your own words there without asking, " +
-			"and asks before typing anything else, sending or downloading."
+			"It types your own words there without asking, and asks before typing anything else, sending or downloading."
 	}
 	if c.Grants == "" {
 		if c.SendsTo != "" {

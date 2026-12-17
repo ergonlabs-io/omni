@@ -174,21 +174,21 @@ const refusal = (id: string) => ({
 
 // A browser step's question that a yes would answer for more than the step, worded by
 // the daemon (policy.Prompt) as it sends them.
-const browserAsk = (id: string, grants: 'site' | 'typing', site: string, title: string, cls: string, flow: string) =>
+const browserAsk = (id: string, site: string, title: string) =>
   approval(id, '', {
     subject: {
       type: 'tool',
       tool: 'mcp',
-      command: grants === 'site' ? `browser_navigate ${site}/` : 'browser_type',
-      action: { origin: site, tier: 'browse', class: cls, flow },
+      command: `browser_navigate ${site}/`,
+      action: { origin: site, tier: 'browse', class: 'navigate', flow: 'cross_origin' },
       consequence: {
-        summary: grants === 'site' ? `Open ${site} for this task` : `Type what you wrote into ${site}`,
+        summary: `Open ${site} for this task`,
         site,
         browser: 'in the signed-out browser',
-        undo: grants === 'site' ? 'yes' : 'yes',
+        undo: 'yes',
         undoText: '',
-        grants,
-        values: grants === 'site' ? [{ label: 'address', value: `${site}/` }] : [{ label: 'typed', value: '[typed text withheld: 33 characters]' }],
+        grants: 'site',
+        values: [{ label: 'address', value: `${site}/` }],
       },
     },
     title,
@@ -197,19 +197,8 @@ const browserAsk = (id: string, grants: 'site' | 'typing', site: string, title: 
   })
 const siteAsk = browserAsk(
   'a30',
-  'site',
   'https://museum.example',
-  'Open https://museum.example for this task, in the signed-out browser? omni will read pages there and follow the links they offer, for the rest of this task. It asks before typing, sending or downloading anything there.',
-  'navigate',
-  'cross_origin',
-)
-const typingAsk = browserAsk(
-  'a31',
-  'typing',
-  'https://repairs.example',
-  'Type what you wrote into https://repairs.example, in the signed-out browser? The site can read what is typed as it is typed. For the rest of this task omni types your own words there without asking, and asks before typing anything else, sending or downloading.',
-  'type',
-  'request',
+  'Open https://museum.example for this task, in the signed-out browser? omni will read pages there and follow the links they offer, for the rest of this task. It types your own words there without asking, and asks before typing anything else, sending or downloading.',
 )
 // Browser steps as they ran: each row reads the daemon's words for what it did.
 const browsed = [
@@ -786,20 +775,11 @@ export const scenarios: Scenario[] = [
   {
     id: 'approval-site',
     title: 'Asked to open a site for the task',
-    note: 'A tainted session asks once for a site the person named. A yes covers its front page and the links its pages offer for the rest of the task; typing, sending and downloading still ask.',
+    note: 'A tainted session asks once for a site the person named. A yes covers its front page, the links its pages offer and typing the person’s own words there for the rest of the task; other text, sending and downloading still ask.',
     project: 'notes',
     session: session({ id: 'approval-site', name: 'museum-hours', state: 'requires_action', tainted: true, approvalRefused: refusal('approval-site') }),
     entries: log([you('u1', 'Find the opening hours at museum.example and the gallery next door.'), note('n1', 'turn_started'), ...browsed, siteAsk]),
     pending: [siteAsk],
-  },
-  {
-    id: 'approval-typing',
-    title: 'Asked before the first typing on a site',
-    note: 'Typing the person’s own words asks once a site. Other text asks every time, and nothing is sent until a send is asked about.',
-    project: 'notes',
-    session: session({ id: 'approval-typing', name: 'repairs-form', state: 'requires_action', tainted: true, approvalRefused: refusal('approval-typing') }),
-    entries: log([you('u1', 'Report that the north gate was locked at noon on the repairs page.'), note('n1', 'turn_started'), typingAsk]),
-    pending: [typingAsk],
   },
   {
     id: 'browser-steps',

@@ -26,7 +26,7 @@ var openEnums = map[reflect.Type][]string{
 	reflect.TypeFor[ApprovalOption]():   values(AllowOnce, AllowAlways, RejectOnce, RejectAlways),
 	reflect.TypeFor[ApprovalReason]():   values(ReasonSandboxEscalation, ReasonMCPServer, ReasonMCPTool, ReasonMCPSampling, ReasonMCPElicitation, ReasonSchedule, ReasonPolicy, ReasonAction, ReasonPersonOnly, ReasonSessionStopped, ReasonTurnCompleted, ReasonTurnInterrupted, ReasonTurnFailed, ReasonTreeLimit, ReasonPlanExpired, ReasonCutOff, ReasonStopped),
 	reflect.TypeFor[Escalation]():       values(EscalateNetwork, EscalateFull),
-	reflect.TypeFor[ConsequenceGrant](): values(GrantSite, GrantTyping),
+	reflect.TypeFor[ConsequenceGrant](): values(GrantSite),
 	reflect.TypeFor[ActionClass]():      values(ClassRead, ClassNavigate, ClassDismiss, ClassType, ClassDownload, ClassSubmit, ClassSignIn, ClassSecurity, ClassDelete, ClassPay, ClassCaptcha, ClassTrade, ClassUnknown),
 	reflect.TypeFor[ActionTier]():       values(TierBrowse, TierAccounts, TierAsMe, TierFiles, TierPractice, TierUnknown),
 	reflect.TypeFor[ActionFlow]():       values(FlowNone, FlowRequest, FlowPage, FlowCrossOrigin, FlowCredential, FlowUnknown),

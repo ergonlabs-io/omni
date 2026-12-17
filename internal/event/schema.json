@@ -680,8 +680,7 @@
           "anyOf": [
             {
               "examples": [
-                "site",
-                "typing"
+                "site"
               ],
               "type": "string"
             },

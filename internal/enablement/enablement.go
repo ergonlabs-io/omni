@@ -125,7 +125,7 @@ var (
 	// site, or typing the person's own words there, is what keeps asking rare enough to
 	// mean something, and covers nothing that sends, downloads or signs in.
 	siteGrants = Control{What: "one question per site in a task, covering only its own pages and links", in: "internal/mcp/browsergrant.go"}
-	typedWords = Control{What: "typing your own words on a site after one question, and asking before any other text", in: "internal/mcp/browsergrant.go"}
+	typedWords = Control{What: "typing your own words on a site you let the browser open, and asking before any other text", in: "internal/mcp/browsergrant.go"}
 	// A hosted model fetching files would reach for curl, out of the browser's sight;
 	// in it, each download is asked about and only a document a person reads is kept,
 	// marked so that reading it counts as outside content.
@@ -162,7 +162,7 @@ var (
 		Where: "Reviewers other than its authors tested the browser live on macOS against mock sites, with a scripted model: " +
 			"egress and the proxy, taint, site and typing grants, person-only actions, downloads, captures, injected pages, " +
 			"and the no-ask lane, including launchd from it. Four highs were fixed, and each fix re-checked until it held, before it closed. " +
-			"A model may still choose among a granted site's links without asking, up to 30 for a task, which was accepted. " +
+			"A model may still choose among a granted site's links without asking, up to 100 for a task, which was accepted. " +
 			"It didn't cover Linux, signed-in profiles or a hosted model.",
 	}}
 

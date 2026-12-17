@@ -529,8 +529,8 @@ type Consequence struct {
 	// that holds the capture grant is given it, and reads it as it reads any capture.
 	Detail *Capture `json:"detail,omitempty"`
 	// Grants says a yes also covers more steps of the same kind, for the rest of the
-	// session: site, going to that site's front page and the links its pages offer;
-	// typing, typing the person's own words there. Only the daemon sets it, and the
+	// session: site, going to that site's front page and the links its pages offer,
+	// and typing the person's own words there. Only the daemon sets it, and the
 	// question says so in omni's words.
 	Grants ConsequenceGrant `json:"grants,omitempty"`
 }
@@ -539,8 +539,7 @@ type Consequence struct {
 type ConsequenceGrant string
 
 const (
-	GrantSite   ConsequenceGrant = "site"
-	GrantTyping ConsequenceGrant = "typing"
+	GrantSite ConsequenceGrant = "site"
 )
 
 // DocumentPreview is a document edit as it would land, made on a private copy that

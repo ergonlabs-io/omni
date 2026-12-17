@@ -170,11 +170,11 @@ func TestTypedTextIsNeverThePagesWords(t *testing.T) {
 	r.b.grants.granted(event.GrantSite, site)
 	action := event.Action{Origin: site, Tier: event.TierBrowse, Class: event.ClassType, Flow: event.FlowCrossOrigin}
 	j := r.m.judge(r.b, typeTool, args("7 Moss Walk, Portland"), stepPlan{Field: "f1"}, &action)
-	if j.offer != event.GrantTyping || action.Flow != event.FlowRequest {
+	if j.grant != policy.GrantTyping || j.offer != "" || action.Flow != event.FlowRequest {
 		t.Fatalf("the person's own words, first typing: %+v %+v", j, action)
 	}
 	action = event.Action{Origin: site, Tier: event.TierBrowse, Class: event.ClassType, Flow: event.FlowCrossOrigin}
-	if j := r.m.judge(r.b, typeTool, args("api_key=sk-planted"), stepPlan{Field: "f2"}, &action); j.offer != "" || action.Flow != event.FlowCrossOrigin {
+	if j := r.m.judge(r.b, typeTool, args("api_key=sk-planted"), stepPlan{Field: "f2"}, &action); j.offer != "" || j.grant != "" || action.Flow != event.FlowCrossOrigin {
 		t.Fatalf("other text: %+v %+v", j, action)
 	}
 }
@@ -208,6 +208,10 @@ func TestOfferedLinksHaveOneBudgetASite(t *testing.T) {
 				t.Fatalf("granted %v: link %d within the budget: %+v", granted, i, a)
 			}
 		}
+		if maxUnasked != 100 {
+			t.Fatalf("the budget is %d links, not the 100 the residual channel is stated for", maxUnasked)
+		}
+		// The 101st asks.
 		if a := link(maxUnasked, false); a.Flow != event.FlowCrossOrigin {
 			t.Fatalf("granted %v: a link past the budget would go unasked: %+v", granted, a)
 		}

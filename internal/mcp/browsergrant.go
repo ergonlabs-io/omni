@@ -13,18 +13,20 @@ import (
 
 // A session that has read a page asks before nearly every browser step, as anything
 // it does may carry what it read. That is right and far too often for a person, so a
-// yes can cover more than its step, for the rest of the session, in the signed-out
-// browser only:
+// yes to a site covers more than its step, for the rest of the session, in the
+// signed-out browser only. "Open https://museum.example for this task?" After it:
 //
-//   - A site. "Open https://museum.example for this task?" After it, going to that
-//     site's front page, or to a link its own pages offered, doesn't ask: the front
-//     page's address carries nothing but the site, which the person saw, and an
-//     offered address is the page's. Any other address the model writes there asks,
-//     with the address quoted, as today.
-//   - Typing there. "Type what you wrote into https://museum.example?" After it,
-//     typing the person's own words there doesn't ask: a run of one of their latest
-//     messages, whole words, at least minOwn characters, into a field not typed into
-//     before, at most maxFills fields a site. Any other text asks, every time.
+//   - Going to that site's front page, or to a link its own pages offered, doesn't
+//     ask: the front page's address carries nothing but the site, which the person
+//     saw, and an offered address is the page's. Any other address the model writes
+//     there asks, with the address quoted, as today. Offered links go unasked up to
+//     maxUnasked a site for the task, then each asks.
+//   - Typing the person's own words there doesn't ask, the first time included: a
+//     run of one of their latest messages, whole words, at least minOwn characters,
+//     into a field not typed into before, at most maxFills fields a site. The words
+//     are theirs and the site was theirs to open, so a second question would ask
+//     them only whether they meant what they wrote. Any other text asks, every
+//     time, shown whole.
 //
 // Nothing else is covered: a submit, a send, a download, a sign-in or a payment asks
 // as it always did. A yes is a person's answer to a question omni worded, through the
@@ -39,10 +41,10 @@ import (
 
 // The limits of what a grant covers.
 const (
-	minOwn     = 8  // the fewest characters of the person's words typed without asking
-	maxFills   = 5  // fields a site may be typed into without asking
-	maxUnasked = 30 // addresses a site may be gone to without asking, in all, for the task
-	maxDismiss = 2  // notices a site may have closed without asking
+	minOwn     = 8   // the fewest characters of the person's words typed without asking
+	maxFills   = 5   // fields a site may be typed into without asking
+	maxUnasked = 100 // addresses a site may be gone to without asking, in all, for the task
+	maxDismiss = 2   // notices a site may have closed without asking
 	// A site's name is shown whole in its question, so a long one could carry what
 	// the session read in plain sight: past these it is asked about as any address
 	// the model wrote, and grants nothing.
@@ -57,14 +59,13 @@ var dismissNames = []string{"reject all", "no thanks", "close", "dismiss", "not 
 // grants is what the person's yeses cover in one session's browser.
 type grants struct {
 	sites     map[string]bool            // origins they let the browser open
-	typing    map[string]bool            // origins they let it type their words on
 	filled    map[string]map[string]bool // fields typed into without asking, per origin
 	unasked   map[string]int             // addresses gone to without asking, per origin
 	dismissed map[string]int             // notices closed without asking, per origin
 }
 
 func newGrants() grants {
-	return grants{sites: map[string]bool{}, typing: map[string]bool{}, filled: map[string]map[string]bool{}, unasked: map[string]int{}, dismissed: map[string]int{}}
+	return grants{sites: map[string]bool{}, filled: map[string]map[string]bool{}, unasked: map[string]int{}, dismissed: map[string]int{}}
 }
 
 // judged is what judge made of a step: the grant the policy is told it is inside,
@@ -140,15 +141,10 @@ func (m *Servers) judge(b *browsing, tool string, in input, plan stepPlan, actio
 		if !m.pagesOnly() {
 			return j
 		}
+		// The text is the person's own words, going to a site they said yes to.
 		j.field = plan.Field
-		if g.typing[action.Origin] {
-			action.Flow = event.FlowRequest
-			j.grant = policy.GrantTyping
-			return j
-		}
-		// The text is the person's own words, which the question says.
 		action.Flow = event.FlowRequest
-		j.offer = event.GrantTyping
+		j.grant = policy.GrantTyping
 	case clickTool:
 		if !plan.Dismiss || plan.Target != "" || plan.Scripted || !isDismissName(plan.Label) {
 			return j
@@ -176,8 +172,6 @@ func (g *grants) granted(offer event.ConsequenceGrant, origin string) {
 	switch offer {
 	case event.GrantSite:
 		g.sites[origin] = true
-	case event.GrantTyping:
-		g.typing[origin] = true
 	}
 }
 
@@ -199,7 +193,7 @@ func (g *grants) sent(tool string, j judged, action event.Action, asked bool) {
 // site is the person's only by their yes to a question that said so (step), never by
 // having been gone to, however the session got there.
 func (g *grants) ran(j judged, action event.Action) {
-	if j.field != "" && (j.grant == policy.GrantTyping || j.offer == event.GrantTyping) {
+	if j.field != "" && j.grant == policy.GrantTyping {
 		if g.filled[action.Origin] == nil {
 			g.filled[action.Origin] = map[string]bool{}
 		}

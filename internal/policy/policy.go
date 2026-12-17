@@ -130,7 +130,7 @@ type Query struct {
 	// Grant says a browser step is inside what the person said yes to earlier in
 	// this session, through a question omni worded: site, for going to an address on
 	// a site they let the browser open, or typing, for typing their own words on a
-	// site they let it type on. Only omni's browser glue sets it (internal/mcp), only
+	// site they let the browser open. Only omni's browser glue sets it (internal/mcp), only
 	// for a step that meets that grant's conditions, and only omni's floor tests it:
 	// a rule from anywhere else can't name it (see parseLines).
 	Grant Grant
@@ -532,7 +532,7 @@ tool * memory:forget-other:* ask
 // address with no path or query carries nothing but the site, which they saw),
 // closing a notice there by one of the few buttons omni names (class dismiss, which
 // only the daemon gives and only within its limits), and typing their own words on a
-// site they let it type on (flow request, which the daemon gives typed text only
+// site they let the browser open (flow request, which the daemon gives typed text only
 // when it is a run of the person's own message). A link the page offered is flow
 // page, as above.
 // Everything else stays asked: going to another site, typing, clicking, and anything
