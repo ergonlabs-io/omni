@@ -53,6 +53,11 @@ func TestOnlyFilesAPersonReadsAreKept(t *testing.T) {
 		{"csv separator line", []byte("sep=!\na!=cmd\n"), "hours.csv", ".txt"},
 		{"csv pipes", []byte("a|=cmd\n"), "hours.csv", ".txt"},
 		{"csv hidden character", []byte("a,\u200b=1+1x\n"), "hours.csv", ".txt"},
+		// Excel reads a file that starts "ID" as SYLK, whose formulas need no sign.
+		{"csv that is sylk", []byte("ID;P\r\nC;X1;Y1;K0;EEXEC(\"x\")\r\nE\r\n"), "report.csv", ".txt"},
+		{"csv sylk after a mark", []byte("\ufeffID,name\n1,a\n"), "report.csv", ".txt"},
+		{"csv control character", []byte("a,\x1f=cmd|x\n"), "hours.csv", ".txt"},
+		{"csv lower-case id", []byte("id,name\n1,a\n"), "report.csv", ".csv"},
 		{"text", []byte("plain words"), "notes.sh", ".txt"},
 		{"docx", docx, "form.docx", ".docx"},
 		{"linked docx", linked, "form.docx", ""},

@@ -260,6 +260,13 @@ func (c *officeCheck) readXML(name string, body []byte) error {
 		switch t := tok.(type) {
 		case xml.StartElement:
 			local := t.Name.Local
+			// Office reads an attribute by its own name in its own namespace and, under
+			// markup compatibility, ignores one in a namespace it is told to: a decoy
+			// of the same name in another would be what omni read. A name omni reads,
+			// twice on an element, is refused, whatever the namespaces.
+			if twice(t) {
+				return errRefused(whyXML)
+			}
 			if root {
 				root = false
 				// A Power Query's package, kept in a custom XML part.
@@ -273,13 +280,25 @@ func (c *officeCheck) readXML(name string, body []byte) error {
 				if hasAny(ct, runWords) {
 					return errRefused(whyRuns)
 				}
-				c.defaults[strings.ToLower(attrOf(t, "Extension"))] = ct
+				// A second type for the same parts is one a reader that takes the first
+				// would see and omni, taking the last, wouldn't.
+				ext := strings.ToLower(attrOf(t, "Extension"))
+				if _, again := c.defaults[ext]; again {
+					return errRefused(whyXML)
+				}
+				c.defaults[ext] = ct
 			case types && local == "Override":
 				ct := attrOf(t, "ContentType")
 				if hasAny(ct, runWords) {
 					return errRefused(whyRuns)
 				}
-				c.types[strings.ToLower(strings.TrimPrefix(attrOf(t, "PartName"), "/"))] = ct
+				// A part name is matched to the zip's as it is written: an escaped one
+				// would name a part omni never finds a type for.
+				part := strings.ToLower(strings.TrimPrefix(attrOf(t, "PartName"), "/"))
+				if _, again := c.types[part]; again || strings.ContainsRune(part, '%') {
+					return errRefused(whyXML)
+				}
+				c.types[part] = ct
 			case rels && local == "Relationship":
 				if mode := strings.TrimSpace(attrOf(t, "TargetMode")); mode != "" && !strings.EqualFold(mode, "Internal") {
 					return errRefused(whyExternal)
@@ -383,6 +402,24 @@ func xmlContent(ct string) bool {
 	}
 	_, sub, ok := strings.Cut(ct, "/")
 	return ok && (sub == "xml" || strings.HasSuffix(sub, "+xml"))
+}
+
+// readAttrs are the attributes the check reads (attrOf).
+var readAttrs = map[string]bool{"ContentType": true, "Extension": true, "PartName": true, "TargetMode": true, "Type": true, "Target": true, "instr": true, "fldCharType": true}
+
+// twice says an element has an attribute the check reads twice, in any namespaces.
+func twice(se xml.StartElement) bool {
+	seen := map[string]bool{}
+	for _, a := range se.Attr {
+		if !readAttrs[a.Name.Local] {
+			continue
+		}
+		if seen[a.Name.Local] {
+			return true
+		}
+		seen[a.Name.Local] = true
+	}
+	return false
 }
 
 func attrOf(se xml.StartElement, name string) string {

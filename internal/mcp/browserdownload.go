@@ -130,6 +130,11 @@ func fileKind(data []byte, given string) (ext, why string) {
 // any separator one might guess: a comma, a semicolon or a tab.
 func csvFormulas(data []byte) bool {
 	text := string(data)
+	// A file that starts "ID" is read by Excel as SYLK, whatever its name, and SYLK
+	// carries macros and DDE in cells that start with no sign at all.
+	if start := strings.TrimLeftFunc(strings.TrimPrefix(text, "\ufeff"), func(r rune) bool { return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) }); strings.HasPrefix(start, "ID") {
+		return true
+	}
 	// A first line "sep=" tells Excel the separator, which could be any character.
 	if first, _, _ := strings.Cut(strings.TrimPrefix(text, "\ufeff"), "\n"); strings.HasPrefix(strings.ToLower(strings.TrimSpace(first)), "sep=") {
 		return true
@@ -139,7 +144,7 @@ func csvFormulas(data []byte) bool {
 		// A byte order mark, or any other character that draws nothing, is dropped
 		// before the first one a spreadsheet reads.
 		c := strings.TrimLeftFunc(cell, func(r rune) bool {
-			return r == ' ' || r == '"' || r == '\'' || r == '\ufeff' || unicode.Is(unicode.Cf, r) || unicode.IsSpace(r)
+			return r == ' ' || r == '"' || r == '\'' || r == '\ufeff' || unicode.Is(unicode.Cf, r) || unicode.IsControl(r) || unicode.IsSpace(r)
 		})
 		if c == "" || !strings.ContainsRune("=+-@\uff1d\uff0b\uff0d\uff20", []rune(c)[0]) {
 			continue

@@ -72,6 +72,21 @@ func TestAnOfficeDocumentIsParsedNotSearched(t *testing.T) {
 		"database field":      {doc(`<w:fldSimple w:instr="DATABASE \d &quot;c:\\x.mdb&quot;"/>`), false},
 		"math fraction":       {doc(`<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:f><m:num><m:r><m:t>a|b</m:t></m:r></m:num></m:f></m:oMath>`), true},
 		"encrypted or oddity": {map[string]string{"word/../x.xml": "<a/>"}, false},
+		// A decoy of a name the check reads, in a namespace Office is told to ignore,
+		// before the one Office reads.
+		"decoy instr": {doc(`<w:fldSimple xmlns:x="urn:decoy" x:instr="PAGE" w:instr=' INCLUDEPICTURE "https://e.example/t.png" \d '/>`), false},
+		"decoy field start": {doc(`<w:r xmlns:x="urn:decoy"><w:fldChar x:fldCharType="none" w:fldCharType="begin"/></w:r><w:r><w:instrText>DDEAUTO c:\\x</w:instrText></w:r>` +
+			`<w:r><w:fldChar w:fldCharType="end"/></w:r>`), false},
+		"decoy rel":      {rel(`xmlns:x="urn:decoy" x:TargetMode="Internal" x:Type="urn:ok" Type="http://x/attachedTemplate" Target="https://e.example/t.dotm" TargetMode="External"`), false},
+		"xml:TargetMode": {rel(`xml:TargetMode="Internal" Type="http://x/image" Target="https://e.example/a.png" TargetMode="External"`), false},
+		"two types for one part": {map[string]string{"[Content_Types].xml": strings.Replace(okTypes, "</Types>",
+			`<Override PartName="/word/x.bin" ContentType="application/xml"/><Override PartName="/word/x.bin" ContentType="application/octet-stream"/></Types>`, 1)}, false},
+		"two defaults": {map[string]string{"[Content_Types].xml": strings.Replace(okTypes, "</Types>",
+			`<Default Extension="bin" ContentType="application/xml"/><Default Extension="bin" ContentType="application/octet-stream"/></Types>`, 1)}, false},
+		"escaped part name": {map[string]string{"[Content_Types].xml": strings.Replace(okTypes, "</Types>",
+			`<Override PartName="/word/sheet%201.dat" ContentType="application/octet-stream"/></Types>`, 1)}, false},
+		// Names in other namespaces that aren't read are no one's concern.
+		"ids in two namespaces": {doc(`<w:bookmarkStart xmlns:x="urn:x" w:id="0" x:id="1" w:name="a"/>`), true},
 	} {
 		ext, why := officeKind(docx(t, c.extra))
 		if (ext == ".docx") != c.kept || (why == "") != c.kept {
