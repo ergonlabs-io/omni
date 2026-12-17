@@ -249,10 +249,14 @@ func (c *officeCheck) readXML(name string, body []byte) error {
 		// scopes has one entry for each element open now, outermost first: the
 		// views as they were when it started if it is one Word may skip, else nil.
 		scopes [][]fieldView
-		// formula is the text of a formula being read, whole: the decoder splits
-		// text at a comment or a CDATA section, which Excel joins.
-		formula *strings.Builder
-		root    = true
+		// formulas are the formulas being read, outermost first, each whole: the
+		// decoder splits text at a comment or a CDATA section, which Excel joins.
+		formulas []openFormula
+		// instrOpen is how many of Word's own instrText elements are open now.
+		instrOpen int
+		// wordSpace is the WordprocessingML namespace the part uses, once it has.
+		wordSpace string
+		root      = true
 	)
 	for {
 		tok, err := d.Token()
@@ -272,10 +276,29 @@ func (c *officeCheck) readXML(name string, body []byte) error {
 			if twice(t) || foreignRead(t) {
 				return errRefused(whyXML)
 			}
-			// Excel's formulas hold text only. An element inside one is a decoy that
-			// would end, or restart, what omni reads of it.
-			if formula != nil {
+			// Word's instruction text and Excel's formulas hold text only, but for the
+			// one formula Excel 2010 keeps in a container of its own (x14:formula1 >
+			// xm:f). Any other element inside one is a decoy Office may skip, or skip
+			// while reading what it holds (mc:ProcessContent), either of which would
+			// split, end or restart what omni reads of it.
+			if instrOpen > 0 || (len(formulas) > 0 && !excelInner(formulas, t.Name)) {
 				return errRefused(whyXML)
+			}
+			// Word's fields are its own elements, in its own namespace. One of their
+			// names in any other is a decoy, and so is a part that uses both of Word's
+			// namespaces, transitional and strict, which no writer does.
+			if wordOwn(t.Name.Space) {
+				if wordSpace == "" {
+					wordSpace = t.Name.Space
+				}
+				if t.Name.Space != wordSpace {
+					return errRefused(whyXML)
+				}
+			} else if fieldElement(local) {
+				return errRefused(whyXML)
+			}
+			if f := attrOf(t, "formula"); f != "" && reachingFormula(f) {
+				return errRefused(whyExternal)
 			}
 			// Word may skip an element in any other namespace than its own, with all
 			// it holds (one in a namespace the document marks ignorable, or in a branch
@@ -338,6 +361,15 @@ func (c *officeCheck) readXML(name string, body []byte) error {
 				for i, v := range views {
 					switch kind {
 					case "begin":
+						if len(v.fields) >= officeMaxFields {
+							return errRefused(whyXML)
+						}
+						// Word builds an instruction from the results of the fields inside
+						// it, so one that starts before the outer field's first word has
+						// ended could make that word, which omni can't know.
+						if n := len(v.fields); n > 0 && !strings.HasSuffix(v.fields[n-1], " ") {
+							return errRefused(whyExternal)
+						}
 						views[i].fields = append(slices.Clip(v.fields), "")
 					case "separate", "end":
 						if len(v.fields) > 0 {
@@ -350,22 +382,22 @@ func (c *officeCheck) readXML(name string, body []byte) error {
 						}
 					}
 				}
-			case local == "instrText":
+			case local == "instrText" || local == "delInstrText":
+				instrOpen++
 				views = setInstr(views, true)
 			case formulaElement(t.Name):
-				formula = &strings.Builder{}
+				formulas = append(formulas, openFormula{name: t.Name, text: &strings.Builder{}})
 			}
 		case xml.EndElement:
-			switch t.Name.Local {
-			case "instrText":
+			switch {
+			case wordOwn(t.Name.Space) && (t.Name.Local == "instrText" || t.Name.Local == "delInstrText"):
+				instrOpen--
 				views = setInstr(views, false)
-			default:
-				if formula != nil && formulaElement(t.Name) {
-					if reachingFormula(formula.String()) {
-						return errRefused(whyExternal)
-					}
-					formula = nil
+			case len(formulas) > 0 && formulas[len(formulas)-1].name == t.Name:
+				if reachingFormula(formulas[len(formulas)-1].text.String()) {
+					return errRefused(whyExternal)
 				}
+				formulas = formulas[:len(formulas)-1]
 			}
 			if n := len(scopes); n > 0 {
 				before := scopes[n-1]
@@ -384,8 +416,8 @@ func (c *officeCheck) readXML(name string, body []byte) error {
 					views[i].fields = f
 				}
 			}
-			if formula != nil {
-				formula.Write(t)
+			if len(formulas) > 0 {
+				formulas[len(formulas)-1].text.Write(t)
 			}
 		}
 	}
@@ -402,7 +434,7 @@ func (c *officeCheck) readXML(name string, body []byte) error {
 // fetchingField says a Word field's instruction includes, links to or exchanges data
 // with something outside the document.
 func fetchingField(instr string) bool {
-	words := strings.FieldsFunc(strings.ToUpper(instr), func(r rune) bool { return !unicode.IsLetter(r) })
+	words := strings.FieldsFunc(strings.ToUpper(fieldText(instr)), func(r rune) bool { return !unicode.IsLetter(r) })
 	return len(words) > 0 && fetching[words[0]]
 }
 
@@ -413,8 +445,41 @@ func fetchingField(instr string) bool {
 func formulaElement(n xml.Name) bool {
 	switch n.Local {
 	case "f":
-		return !strings.Contains(n.Space, "officeDocument/2006/math")
-	case "definedName", "formula", "formula1", "formula2":
+		return !strings.Contains(n.Space, "officeDocument/2006/math") && !strings.Contains(n.Space, "ooxml/officeDocument/math")
+	case "definedName", "formula", "formula1", "formula2", "calculatedColumnFormula", "totalsRowFormula":
+		return true
+	}
+	return false
+}
+
+// openFormula is a formula element being read and its text so far.
+type openFormula struct {
+	name xml.Name
+	text *strings.Builder
+}
+
+// excelMain is the namespace of the formula Excel 2010 and later keep in an
+// extension's container (xm:f), such as a list validation's source on another
+// sheet.
+const excelMain = "http://schemas.microsoft.com/office/excel/2006/main"
+
+// excelInner says an element may start inside the formulas open now: only xm:f, as
+// the first and only thing in a container that holds nothing else yet.
+func excelInner(open []openFormula, n xml.Name) bool {
+	if len(open) != 1 || n.Space != excelMain || n.Local != "f" {
+		return false
+	}
+	switch open[0].name.Local {
+	case "formula", "formula1", "formula2":
+		return strings.TrimSpace(open[0].text.String()) == ""
+	}
+	return false
+}
+
+// fieldElement is the name of one of Word's field elements.
+func fieldElement(local string) bool {
+	switch local {
+	case "fldChar", "fldSimple", "instrText", "delInstrText":
 		return true
 	}
 	return false
@@ -423,7 +488,14 @@ func formulaElement(n xml.Name) bool {
 // reachingFormula says a cell's formula reaches outside the workbook: the web, or
 // another program by DDE (program|topic!item).
 func reachingFormula(f string) bool {
-	return strings.ContainsRune(f, '|') || hasAny(f, []string{"webservice", "filterxml", "rtd(", "call(", "register(", "exec(", "image("})
+	// Excel reads a function's name up to its bracket across spaces, as in "RTD (".
+	f = strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, f)
+	return strings.ContainsRune(f, '|') || hasAny(f, []string{"webservice", "filterxml", "stockhistory", "rtd(", "call(", "register(", "exec(", "image("})
 }
 
 func (c *officeCheck) contentType(lower string) string {
@@ -456,6 +528,10 @@ type fieldView struct {
 // Word may skip, which a document that is only text and fields has no need for.
 const officeMaxViews = 16
 
+// officeMaxFields is how many of Word's fields may be open inside one another. Word
+// documents nest a few; many more would only make the check slow.
+const officeMaxFields = 64
+
 // wordOwn says a namespace is WordprocessingML's own, transitional or strict, whose
 // elements Word never skips.
 func wordOwn(space string) bool {
@@ -479,7 +555,7 @@ func firstWord(kept, text string) string {
 	if strings.HasSuffix(kept, " ") {
 		return kept
 	}
-	s := strings.TrimLeftFunc(kept+text, func(r rune) bool { return !unicode.IsLetter(r) })
+	s := strings.TrimLeftFunc(kept+fieldText(text), func(r rune) bool { return !unicode.IsLetter(r) })
 	if i := strings.IndexFunc(s, func(r rune) bool { return !unicode.IsLetter(r) }); i >= 0 {
 		return s[:i] + " "
 	}
@@ -487,6 +563,21 @@ func firstWord(kept, text string) string {
 		return s[:64] + " "
 	}
 	return s
+}
+
+// fieldText is an instruction's text as omni reads its words: without invisible
+// format characters (a soft hyphen, a joiner), which would split a word Word may read
+// whole, and with fullwidth Latin letters as plain ones.
+func fieldText(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case unicode.Is(unicode.Cf, r):
+			return -1
+		case r >= 'Ａ' && r <= 'Ｚ', r >= 'ａ' && r <= 'ｚ':
+			return r - 'Ａ' + 'A'
+		}
+		return r
+	}, s)
 }
 
 // joinViews is the views read with an element and those from before it, each once.
@@ -514,7 +605,12 @@ func joinViews(with, without []fieldView) []fieldView {
 // may ignore and omni would have read.
 func foreignRead(se xml.StartElement) bool {
 	for _, a := range se.Attr {
-		if readAttrs[a.Name.Local] && a.Name.Space != "" && a.Name.Space != se.Name.Space {
+		if !readAttrs[a.Name.Local] || a.Name.Space == se.Name.Space {
+			continue
+		}
+		// Word's elements take their attributes in Word's namespace: one unqualified
+		// is one Word doesn't read.
+		if a.Name.Space != "" || wordOwn(se.Name.Space) {
 			return true
 		}
 	}
@@ -522,7 +618,7 @@ func foreignRead(se xml.StartElement) bool {
 }
 
 // readAttrs are the attributes the check reads (attrOf).
-var readAttrs = map[string]bool{"ContentType": true, "Extension": true, "PartName": true, "TargetMode": true, "Type": true, "Target": true, "instr": true, "fldCharType": true}
+var readAttrs = map[string]bool{"ContentType": true, "Extension": true, "PartName": true, "TargetMode": true, "Type": true, "Target": true, "instr": true, "fldCharType": true, "formula": true}
 
 // twice says an element has an attribute the check reads twice, in any namespaces.
 func twice(se xml.StartElement) bool {

@@ -20,6 +20,7 @@ func docx(t *testing.T, extra map[string]string) []byte {
 }
 
 const (
+	strictWordML = "http://purl.oclc.org/ooxml/wordprocessingml/main"
 	wordML       = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 	markupCompat = "http://schemas.openxmlformats.org/markup-compatibility/2006"
 )
@@ -29,10 +30,11 @@ func TestAnOfficeDocumentIsParsedNotSearched(t *testing.T) {
 	rel := func(attrs string) map[string]string {
 		return map[string]string{"word/_rels/document.xml.rels": `<Relationships xmlns="r"><Relationship Id="r1" ` + attrs + `/></Relationships>`}
 	}
-	doc := func(body string) map[string]string {
-		return map[string]string{"word/document.xml": `<w:document xmlns:w="` + wordML + `" xmlns:mc="` + markupCompat + `" xmlns:x="urn:decoy" mc:Ignorable="x">` +
-			`<w:body><w:p>` + body + `</w:p></w:body></w:document>`}
+	docWith := func(rootAttrs, body string) map[string]string {
+		return map[string]string{"word/document.xml": `<w:document xmlns:w="` + wordML + `" xmlns:mc="` + markupCompat + `" xmlns:x="urn:decoy" ` +
+			`xmlns:s="` + strictWordML + `" ` + rootAttrs + `><w:body><w:p>` + body + `</w:p></w:body></w:document>`}
 	}
+	doc := func(body string) map[string]string { return docWith(`mc:Ignorable="x"`, body) }
 	begin := `<w:r><w:fldChar w:fldCharType="begin"/></w:r>`
 	end := `<w:r><w:fldChar w:fldCharType="end"/></w:r>`
 	instr := func(s string) string { return `<w:r><w:instrText>` + s + `</w:instrText></w:r>` }
@@ -114,6 +116,27 @@ func TestAnOfficeDocumentIsParsedNotSearched(t *testing.T) {
 		"field in each branch": {doc(`<mc:AlternateContent><mc:Choice Requires="x">` + begin + instr(" PAGE ") + end + `</mc:Choice>` +
 			`<mc:Fallback>` + begin + instr(" PAGE ") + end + `</mc:Fallback></mc:AlternateContent>`), true},
 		"too many ways to read": {doc(begin + strings.Repeat(choice(instr("A")), officeMaxViews+1) + end), false},
+		// Content Word reads without the element around it (mc:ProcessContent).
+		"unwrapped instruction": {docWith(`mc:Ignorable="x" mc:ProcessContent="x:instrText"`,
+			begin+`<w:r><w:instrText>INCLUDE<x:instrText>PIC</x:instrText>TURE "https://e.example/t.png"</w:instrText></w:r>`+end), false},
+		"unwrapped field end": {docWith(`mc:Ignorable="x" mc:ProcessContent="x:fldChar"`,
+			begin+instr("INCLUDEPIC")+`<x:fldChar x:fldCharType="end">`+instr(`TURE "https://e.example/t.png"`)+`</x:fldChar>`+end), false},
+		"unwrapped word inside": {docWith(`mc:Ignorable="x" mc:ProcessContent="x:j"`,
+			begin+`<w:r><w:instrText>INCLUDE<x:j>PIC</x:j>TURE "https://e.example/t.png"</w:instrText></w:r>`+end), false},
+		// Word's strict namespace, marked ignorable in a transitional document.
+		"strict decoy end":    {docWith(`mc:Ignorable="x s"`, begin+`<s:r><s:fldChar s:fldCharType="end"/></s:r>`+instr(inc)+end), false},
+		"unqualified type":    {doc(begin + `<w:r><w:fldChar fldCharType="end"/></w:r>` + instr(inc) + end), false},
+		"deleted instruction": {doc(begin + `<w:r><w:delInstrText>` + inc + `</w:delInstrText></w:r>` + end), false},
+		"fields too deep":     {doc(strings.Repeat(begin, officeMaxFields+1)), false},
+		// A field inside another makes part of its instruction, here its first word.
+		"word from a field inside": {doc(begin + begin + instr(`QUOTE "INCLUDE"`) + end + instr(`PICTURE "https://e.example/t.png"`) + end), false},
+		"field after the word":     {doc(begin + instr(`IF `) + begin + instr(`MERGEFIELD a`) + end + instr(` = 1 "x" "y"`) + end), true},
+		"soft hyphen":              {doc(begin + instr("INC\u00adLUDEPICTURE \"https://e.example/t.png\"") + end), false},
+		"fullwidth":                {doc(begin + instr("ＩＮＣＬＵＤＥＰＩＣＴＵＲＥ \"https://e.example/t.png\"") + end), false},
+		// An equation's fraction (m:f) is no formula, transitional or strict.
+		"fraction": {doc(`<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:f><m:num><m:r><m:t>1</m:t></m:r></m:num></m:f></m:oMath>`), true},
+		"strict fraction": {map[string]string{"word/document.xml": `<w:document xmlns:w="` + strictWordML + `"><w:body><w:p>` +
+			`<m:oMath xmlns:m="http://purl.oclc.org/ooxml/officeDocument/math"><m:f><m:num><m:r><m:t>1</m:t></m:r></m:num></m:f></m:oMath></w:p></w:body></w:document>`}, true},
 		// Names in other namespaces that aren't read are no one's concern.
 		"ids in two namespaces": {doc(`<w:bookmarkStart xmlns:x="urn:x" w:id="0" x:id="1" w:name="a"/>`), true},
 	} {
@@ -122,6 +145,15 @@ func TestAnOfficeDocumentIsParsedNotSearched(t *testing.T) {
 			t.Errorf("%s: kept as %q, %q", name, ext, why)
 		}
 	}
+}
+
+// x14List is a sheet with a list validation whose source is f, as Excel 2010 and
+// later write one that points at another sheet.
+func x14List(f string) map[string]string {
+	return map[string]string{"xl/worksheets/sheet1.xml": `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/>` +
+		`<extLst><ext uri="{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">` +
+		`<x14:dataValidations count="1" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><x14:dataValidation type="list">` +
+		`<x14:formula1><xm:f>` + f + `</xm:f></x14:formula1><xm:sqref>B2:B20</xm:sqref></x14:dataValidation></x14:dataValidations></ext></extLst></worksheet>`}
 }
 
 func TestAWorkbookThatReachesOutIsNotKept(t *testing.T) {
@@ -155,6 +187,13 @@ func TestAWorkbookThatReachesOutIsNotKept(t *testing.T) {
 		"validation":         {map[string]string{"xl/worksheets/sheet1.xml": `<worksheet><dataValidations><dataValidation><formula1>WEBSERVICE("http://x")</formula1></dataValidation></dataValidations></worksheet>`}, false},
 		"web add-in":         {map[string]string{"xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="r1" Type="http://schemas.microsoft.com/office/2011/relationships/webextension" Target="webextensions/webextension1.xml"/></Relationships>`}, false},
 		"two main parts":     {map[string]string{"word/document.xml": "<a/>"}, false},
+		"rtd with a space":   {sheet(`RTD ("p",,"x")`), false},
+		"stock history":      {sheet(`_xlfn.STOCKHISTORY("MSFT",TODAY())`), false},
+		"table column":       {map[string]string{"xl/tables/table1.xml": `<table><tableColumns><tableColumn id="1" name="a"><calculatedColumnFormula>WEBSERVICE("http://x.example")</calculatedColumnFormula></tableColumn></tableColumns></table>`}, false},
+		"pivot field":        {map[string]string{"xl/pivotCache/pivotCacheDefinition1.xml": `<pivotCacheDefinition><cacheFields><cacheField name="f" formula="WEBSERVICE(&quot;http://x&quot;)"/></cacheFields></pivotCacheDefinition>`}, false},
+		"list from a sheet":  {x14List(`Lists!$A$1:$A$5`), true},
+		"list from the web":  {x14List(`WEBSERVICE("http://x.example")`), false},
+		"list with a decoy":  {x14List(`Lists!$A$1</xm:f><xm:f>WEBSERVICE("http://x.example")`), false},
 		// An element inside a formula, which would end or restart what omni reads of it.
 		"element inside": {sheet(`WEBSERVICE("http://x.example")<x:f xmlns:x="urn:decoy"/>`), false},
 		"formula inside": {sheet(`WEBSERVICE("http://x.example")<formula></formula>`), false},
