@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 )
 
 const okTypes = `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/></Types>`
@@ -223,9 +224,18 @@ func TestAWorkbookThatReachesOutIsNotKept(t *testing.T) {
 		"fullwidth":           {sheet(`ＷＥＢＳＥＲＶＩＣＥ(B1)`), false},
 		"a workbook's csv":    {sheet(`'\\srv\share\[Book.csv]Sheet1'!A1`), false},
 		"a book after a path": {sheet(`'http://x/[Book]Sheet1'!A1`), false},
-		"a sum":               {sheet(`SUM(Sheet2!A1:A3)*2`), true},
-		"rows of a table":     {sheet(`SUM(Table1[[#This Row],[Qty]])`), true},
-		"a column name":       {sheet(`Table1[@Price]*Table1[@Qty]`), true},
+		"a workbook by path":  {sheet(`'http://e.example/Book.xlsx'!Total`), false},
+		"a workbook by name":  {sheet(`Book.xlsx!Total`), false},
+		"image by name":       {sheet(`_xlfn.LET(f,IMAGE,f("http://e.example/i.png"))`), false},
+		"rtd with its prefix": {sheet(`_xlfn.MAP(A1:A3,_xlfn.RTD)`), false},
+		"a long s":            {sheet(`WEBſERVICE("http://e.example")`), false},
+		"a numbered threshold": {map[string]string{"xl/worksheets/sheet1.xml": `<worksheet><conditionalFormatting sqref="A1"><cfRule type="colorScale" priority="1"><colorScale>` +
+			`<cfvo type="num" val="LEN(_xlfn.WEBSERVICE(&quot;http://e.example/&quot;))"/><cfvo type="max"/></colorScale></cfRule></conditionalFormatting></worksheet>`}, false},
+		"a sum":                  {sheet(`SUM(Sheet2!A1:A3)*2`), true},
+		"a range of columns":     {sheet(`SUM(Table1[[#This Row],[Start]:[End]])`), true},
+		"a file's name in words": {sheet(`IF(A1="report.xlsx",1,0)+Sheet2!A1`), true},
+		"rows of a table":        {sheet(`SUM(Table1[[#This Row],[Qty]])`), true},
+		"a column name":          {sheet(`Table1[@Price]*Table1[@Qty]`), true},
 		// An element inside a formula, which would end or restart what omni reads of it.
 		"element inside": {sheet(`WEBSERVICE("http://x.example")<x:f xmlns:x="urn:decoy"/>`), false},
 		"formula inside": {sheet(`WEBSERVICE("http://x.example")<formula></formula>`), false},
@@ -273,5 +283,18 @@ func TestAPartTooCostlyToFollowIsRefused(t *testing.T) {
 	part := `<w:document xmlns:w="` + wordML + `" xmlns:mc="` + markupCompat + `" xmlns:x="urn:decoy" mc:Ignorable="x"><w:body><w:p>` + body + `</w:p></w:body></w:document>`
 	if _, why := officeKind(docx(t, map[string]string{"word/document.xml": part})); why != whyLarge {
 		t.Fatalf("a part with fields too costly to follow: %q, want %q", why, whyLarge)
+	}
+}
+
+// Reading a formula for another workbook costs in step with its length, however
+// many brackets or extensions it holds.
+func TestAFormulaOfBracketsIsReadQuickly(t *testing.T) {
+	t.Parallel()
+	for _, f := range []string{strings.Repeat("[", 400<<10) + "]", strings.Repeat(".xl", 200<<10) + "!"} {
+		start := time.Now()
+		reachingFormula(f)
+		if d := time.Since(start); d > 2*time.Second {
+			t.Fatalf("a %d-byte formula took %v", len(f), d)
+		}
 	}
 }

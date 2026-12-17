@@ -315,7 +315,8 @@ func (c *officeCheck) readXML(name string, body []byte) error {
 						seen[a.Name.Local] = true
 					}
 				}
-				if attrOf(t, "type") == "formula" && reachingFormula(attrOf(t, "val")) {
+				// Any threshold is read: Excel takes a formula in one whatever its type.
+				if reachingFormula(attrOf(t, "val")) {
 					return errRefused(whyExternal)
 				}
 			}
@@ -543,17 +544,19 @@ func reachingFormula(f string) bool {
 // sheet's or a column's name can hold a quote, so omni doesn't try to tell.
 func reachingText(f string) bool {
 	// Excel reads a function's name up to its bracket across spaces, as in "RTD (".
-	f = strings.ToLower(strings.Map(func(r rune) rune {
+	// Case is folded both ways, so letters whose capital is a plain one (ſ, ı) read
+	// as it.
+	f = strings.ToLower(strings.ToUpper(strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) {
 			return -1
 		}
 		return r
-	}, fieldText(f)))
+	}, fieldText(f))))
 	return strings.ContainsRune(f, '|') ||
 		// Functions that reach the web or another program, called or passed by name
 		// (LET, MAP). Newer ones are written with Excel's _xlfn. prefix.
-		hasAny(f, []string{"webservice", "filterxml", "stockhistory", "_xlfn.image", "rtd(", "call(", "register(", "register.id(", "exec(", "image("}) ||
-		slices.ContainsFunc([]string{"rtd", "call", "register", "register.id", "exec"}, func(name string) bool { return namesAlone(f, name) }) ||
+		hasAny(f, []string{"webservice", "filterxml", "stockhistory", "importcsv", "importtext", "_xlfn.image", "rtd(", "call(", "register(", "register.id(", "exec(", "image("}) ||
+		slices.ContainsFunc([]string{"rtd", "call", "register", "register.id", "exec", "image"}, func(name string) bool { return namesAlone(f, name) }) ||
 		otherWorkbook(f)
 }
 
@@ -574,31 +577,51 @@ func namesAlone(f, name string) bool {
 	}
 }
 
+// nameChar is a character that makes a name longer. A dot is not one: a prefix as
+// in _xlfn.RTD leaves the name on its own.
 func nameChar(b byte) bool {
-	return b == '_' || b == '.' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b >= 0x80
+	return b == '_' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b >= 0x80
 }
 
-// otherWorkbook says a formula refers to a workbook by its name in brackets, as in
-// '\\server\share\[Book.xlsx]Sheet1'!A1, which Excel opens to update: a name in
-// brackets with a file's extension or a path in it, or after a path. A table's
-// column with a dot in its name is refused too, which is the safe side.
+// otherWorkbook says a formula refers to another workbook by its file, as in
+// '\\server\share\[Book.xlsx]Sheet1'!A1 or 'http://e.example/Book.xlsx'!Total,
+// which Excel opens to update: a dot or a path anywhere inside brackets, a bracket
+// after a path, or an Excel file's extension before a sheet's "!". A table's column
+// with a dot in its name is refused too, which is the safe side. One pass, so its
+// cost grows only with the formula's length.
 func otherWorkbook(f string) bool {
-	for i := 0; ; {
-		open := strings.IndexByte(f[i:], '[')
-		if open < 0 {
-			return false
+	depth, dotted := 0, false
+	for i := 0; i < len(f); i++ {
+		switch c := f[i]; {
+		case c == '[':
+			if i > 0 && (f[i-1] == '/' || f[i-1] == '\\') {
+				return true
+			}
+			depth++
+		case c == ']' && depth > 0:
+			if dotted {
+				return true
+			}
+			if depth--; depth == 0 {
+				dotted = false
+			}
+		case depth > 0 && (c == '.' || c == '/' || c == '\\'):
+			dotted = true
 		}
-		open += i
-		closing := strings.IndexByte(f[open:], ']')
-		if closing < 0 {
-			return false
-		}
-		closing += open
-		if strings.ContainsAny(f[open:closing], `./\:`) || (open > 0 && strings.ContainsRune(`/\:`, rune(f[open-1]))) {
-			return true
-		}
-		i = open + 1
 	}
+	// An Excel file's extension with no operator between it and a sheet's "!".
+	extension := false
+	for i := 0; i < len(f); i++ {
+		switch c := f[i]; {
+		case c == '.' && strings.HasPrefix(f[i:], ".xl"):
+			extension = true
+		case c == '!' && extension:
+			return true
+		case strings.IndexByte(`(),;&+-*/^=<>"`, c) >= 0:
+			extension = false
+		}
+	}
+	return false
 }
 
 // unescapeXString undoes _xHHHH_ escapes.
