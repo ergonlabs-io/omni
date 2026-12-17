@@ -55,6 +55,7 @@ BudgetLimits?: BudgetLimits
 CancelParams?: CancelParams
 CancelResult?: CancelResult
 Capture?: Capture
+ChallengeResult?: ChallengeResult
 Change?: Change
 ChannelMember?: ChannelMember
 Check?: Check
@@ -817,6 +818,9 @@ sessionId: string
 export interface CancelResult {
 cancelled: (string[] | null)
 }
+export interface ChallengeResult {
+challenge: string
+}
 export interface Change {
 atMs: number
 by: string
@@ -901,8 +905,10 @@ to: number
 }
 export interface ConfirmParams {
 approvalId: string
+challenge?: (string | null)
 clientMsgId: string
 decision: string
+pressed?: (boolean | null)
 requestDigest: string
 response?: unknown
 sessionId?: (string | null)
@@ -2815,6 +2821,7 @@ export interface Methods {
   'agent.link': { params: AgentLinkParams; result: AgentStatus }
   'agent.status': { params: Empty; result: AgentStatusResult }
   'approval.authenticate': { params: Empty; result: AuthenticateResult }
+  'approval.challenge': { params: Empty; result: ChallengeResult }
   'approval.confirm': { params: ConfirmParams; result: SeqResult }
   'approval.decide': { params: DecideParams; result: SeqResult }
   'approval.list': { params: ListApprovalsParams; result: ListApprovalsResult }

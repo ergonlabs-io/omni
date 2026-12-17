@@ -74,7 +74,7 @@ func (p *fakePrompt) questions() []string {
 // confirmHarness has the person's terminal, the app, a process that left a
 // session's tree, and a wrapped agent and its child, with a prompt standing in for
 // the person.
-func confirmHarness(t *testing.T) (*harness, *fakeProcs, *fakePrompt) {
+func confirmHarness(t *testing.T, more ...func(*Server)) (*harness, *fakeProcs, *fakePrompt) {
 	t.Helper()
 	f := newFakeProcs()
 	p := &fakePrompt{}
@@ -84,6 +84,11 @@ func confirmHarness(t *testing.T) (*harness, *fakeProcs, *fakePrompt) {
 		s.now = f.now
 		s.askPerson = p.ask
 		s.cfg.SessionFiles = filepath.Join(h.home, "sessions")
+		// No test runs the real signature check: it would read this test binary.
+		s.signedApp = errNoSignedApp("a test")
+		for _, tune := range more {
+			tune(s)
+		}
 	}
 	h.start()
 	// h.wrap's sessions are held by this test's process, so that is the launch.

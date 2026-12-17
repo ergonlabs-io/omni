@@ -53,6 +53,10 @@ func (kernelProcs) Session(pid int) (int, error)            { return peer.Sessio
 type connPeer struct {
 	pid   int
 	start string
+	// nc is the socket, for asking the kernel who is at its other end later
+	// (onepress.go): an audit token can't be read at accept alone, as exec keeps a
+	// PID but changes the token.
+	nc net.Conn
 }
 
 type connPeerKey struct{}
@@ -60,10 +64,10 @@ type connPeerKey struct{}
 // connContext notes who connected as the connection arrives, which is the only time
 // that can be read: macOS changes its answer as a socket gets used.
 func (s *Server) connContext(ctx context.Context, nc net.Conn) context.Context {
-	var who connPeer
+	who := connPeer{nc: nc}
 	if pid := s.peerOf(nc); pid > 0 {
 		if p, err := s.procs.Get(pid); err == nil {
-			who = connPeer{pid, p.Start}
+			who.pid, who.start = pid, p.Start
 		}
 	}
 	return context.WithValue(ctx, connPeerKey{}, who)

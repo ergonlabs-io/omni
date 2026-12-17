@@ -1316,6 +1316,19 @@ type (
 		RequestDigest string `json:"requestDigest"`
 		// Response answers an "ask". The prompt shows it.
 		Response json.RawMessage `json:"response,omitempty"`
+		// Pressed is the desktop app's word that the person pressed its Allow for this
+		// request, in its window, just now. The daemon takes it, in place of its own
+		// prompt, only from the signed app itself (appsig), on the connection
+		// approval.challenge gave Challenge on, and only for the requests the signed
+		// app's press may answer (onePress). From anything else it changes nothing:
+		// the daemon asks the person in its prompt.
+		Pressed bool `json:"pressed,omitempty"`
+		// Challenge is what approval.challenge gave on this connection.
+		Challenge string `json:"challenge,omitempty"`
+	}
+	// ChallengeResult is one challenge for one approval.confirm on this connection.
+	ChallengeResult struct {
+		Challenge string `json:"challenge"`
 	}
 	// AuthenticateResult is a token for answering a tainted session's approvals. It
 	// works only from the terminal it was given to, and only for a few minutes, so

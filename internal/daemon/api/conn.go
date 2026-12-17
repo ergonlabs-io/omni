@@ -97,12 +97,13 @@ type conn struct {
 
 	later sync.WaitGroup // the calls answering late
 
-	mu      sync.Mutex
-	subs    map[string]*subscription
-	watches map[string]*watcher
-	panes   map[string]*paneWatch
-	nextSub int
-	waiting int // calls answering late, which count towards maxSubscriptions
+	mu        sync.Mutex
+	challenge challenge // for the next approval.confirm (onepress.go)
+	subs      map[string]*subscription
+	watches   map[string]*watcher
+	panes     map[string]*paneWatch
+	nextSub   int
+	waiting   int // calls answering late, which count towards maxSubscriptions
 }
 
 func newConn(s *Server, t FrameConn, ctx context.Context, cancel context.CancelFunc) *conn {

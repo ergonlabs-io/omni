@@ -2038,6 +2038,17 @@
       ],
       "type": "object"
     },
+    "ChallengeResult": {
+      "properties": {
+        "challenge": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "challenge"
+      ],
+      "type": "object"
+    },
     "Change": {
       "properties": {
         "atMs": {
@@ -2476,6 +2487,16 @@
         "approvalId": {
           "type": "string"
         },
+        "challenge": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "clientMsgId": {
           "type": "string"
         },
@@ -2487,6 +2508,16 @@
             "reject_always"
           ],
           "type": "string"
+        },
+        "pressed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "requestDigest": {
           "type": "string"
@@ -15848,6 +15879,15 @@
       },
       "result": {
         "$ref": "#/$defs/AuthenticateResult"
+      },
+      "x-grant": "approval.decide"
+    },
+    "approval.challenge": {
+      "params": {
+        "$ref": "#/$defs/Empty"
+      },
+      "result": {
+        "$ref": "#/$defs/ChallengeResult"
       },
       "x-grant": "approval.decide"
     },

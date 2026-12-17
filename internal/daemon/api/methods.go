@@ -272,6 +272,7 @@ var methodTable = func() map[string]method {
 		shared(def("approval.decide", grantApproval, (*call).approvalDecide)),
 		scopeChecked(def("approval.authenticate", grantApproval, (*call).approvalAuthenticate), (*conn).authenticateRefused),
 		scopeChecked(def("approval.confirm", grantApproval, (*call).approvalConfirm), (*conn).authenticateRefused),
+		scopeChecked(def("approval.challenge", grantApproval, (*call).approvalChallenge), (*conn).authenticateRefused),
 		renounceApp(),
 		def("remote.connect", grantRemoteConnect, (*call).remoteConnect),
 

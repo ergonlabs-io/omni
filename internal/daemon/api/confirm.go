@@ -42,6 +42,10 @@ import (
 // What it doesn't stop: a program running as the person that has been given
 // Accessibility, which can press a button in any window, the system's own dialogs
 // among them. That is the same as such a program typing into the person's terminal.
+//
+// One client is the exception: omni's own signed desktop app, told apart by the
+// kernel and the system's code signing rather than by anything it says, whose press
+// in its own window is the yes for the requests onePress names (onepress.go).
 
 // How often the person can be asked. Between any two prompts there is a gap, so a
 // click meant for one can't land on the next. After a no, a session's requests aren't
@@ -303,6 +307,8 @@ func (c *call) waitingRequest(session event.SessionID, id event.ApprovalID) (wai
 // approvalConfirm asks the person, in the daemon's own prompt, whether to give one
 // answer that only a person may give, and gives it if they say yes.
 func (c *call) approvalConfirm(p ConfirmParams) (SeqResult, error) {
+	// A challenge is for one call, whatever becomes of it.
+	ch := c.takeChallenge()
 	key, err := c.key(p.ClientMsgID)
 	if err != nil {
 		return SeqResult{}, err
@@ -350,6 +356,12 @@ func (c *call) approvalConfirm(p ConfirmParams) (SeqResult, error) {
 	if err != nil {
 		return SeqResult{}, notConfirmed("%s", err)
 	}
+	// The signed app's own press is the yes for the requests onePress names: the card
+	// it was pressed on showed this same request, and the daemon checked it whole
+	// just now, as it would for its prompt. Anything else asks (onepress.go).
+	if c.pressedInApp(p, w, ch) == nil {
+		return c.confirmed(key, p, w)
+	}
 	end, err := c.s.confirms.begin(w.meta.ID, c.s.now())
 	if err != nil {
 		return SeqResult{}, err
@@ -377,6 +389,11 @@ func (c *call) approvalConfirm(p ConfirmParams) (SeqResult, error) {
 	if !yes {
 		return SeqResult{}, notConfirmed("you didn't allow it, so nothing was answered")
 	}
+	return c.confirmed(key, p, w)
+}
+
+// confirmed writes the person's yes, for exactly the request they were shown.
+func (c *call) confirmed(key string, p ConfirmParams, w waitingRequest) (SeqResult, error) {
 	l, err := c.s.hub.use(c.ctx, w.meta.ID)
 	if err != nil {
 		return SeqResult{}, err

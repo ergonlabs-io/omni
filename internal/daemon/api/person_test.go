@@ -239,7 +239,8 @@ var readsOrTakesAway = map[string]string{
 	"remote.connect": "reaches a paired device, whose own daemon judges what it may do",
 
 	"approval.authenticate": tokenGuard, "approval.confirm": tokenGuard, "approval.decide": tokenGuard,
-	"memory.decide": tokenGuard, "memory.forget": tokenGuard, "memory.update": tokenGuard,
+	"approval.challenge": "only names the process on this connection for its next approval.confirm, which has its own check",
+	"memory.decide":      tokenGuard, "memory.forget": tokenGuard, "memory.update": tokenGuard,
 	"skill.accept": tokenGuard, "skill.archive": tokenGuard, "skill.generate": tokenGuard,
 	"skill.generate.prepare": tokenGuard, "skill.list": tokenGuard, "skill.purge": tokenGuard,
 	"skill.record.control": tokenGuard, "skill.record.start": tokenGuard, "skill.record.stop": tokenGuard,

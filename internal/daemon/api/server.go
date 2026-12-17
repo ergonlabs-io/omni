@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/net/websocket"
 
+	"github.com/ergonlabs-io/omni/internal/appsig"
 	"github.com/ergonlabs-io/omni/internal/artifacts"
 	"github.com/ergonlabs-io/omni/internal/breaker"
 	"github.com/ergonlabs-io/omni/internal/bridge"
@@ -397,6 +398,11 @@ type Server struct {
 	// none; confirms keeps those prompts from piling up (confirm.go).
 	askPerson func(context.Context, string) (bool, error)
 	confirms  confirms
+	// peerToken and signedApp are how the signed app's own press is told from
+	// anything else's (onepress.go): the kernel's audit token for a socket's other
+	// end, and whether the process a token names is that app.
+	peerToken func(net.Conn) (appsig.Token, error)
+	signedApp func(appsig.Token) error
 
 	// createMu makes "find it or make it" one step, so that a retry overlapping
 	// the first attempt finds a whole session. Every session.create and
@@ -501,7 +507,9 @@ func New(cfg Config) *Server {
 		tokenKey:      newTokenKey(),
 		now:           time.Now,
 		askPerson:     askPersonFor(),
+		peerToken:     appsig.PeerToken,
 	}
+	s.signedApp = signedAppFor(cfg.Version)
 	if cfg.Now != nil {
 		s.now = cfg.Now
 	}
