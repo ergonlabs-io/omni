@@ -89,7 +89,21 @@ npm run web          # the UI alone in a browser on fixtures, at http://127.0.0.
   provider keys, and never run a login that could replace the person's own
   Claude Code or Codex sign-in.
 - **The app makes no network calls of its own** except the signed updater.
-  Model requests, tools and the browser belong to the daemon.
+  Model requests, tools and the browser belong to the daemon. The app bundle
+  also carries `Contents/MacOS/omni Browser`, a copy of the Electron stub that
+  runs only `src/main/browserHost.ts`: the daemon's browser driver starts it
+  over a pipe, in a profile the daemon chose and wipes, and every request it
+  makes goes through the daemon's egress proxy. It is the daemon's browser, not
+  the app's: the app's main process never starts it, talks to it or loads a
+  page.
+- **Web pages run only in `omni Browser`.** Never load a web page in the app's
+  main process or its window, and never give `omni Browser` a preload, IPC,
+  node, a daemon client or the app's signing identifier: a page that breaks its
+  renderer must find nothing there that reaches the socket or an approval.
+  `entry.ts` picks the host by executable name, and the app's own binary
+  refuses the host switch. `release-verify` checks that its identifier and
+  cdhash differ from the app's, so the daemon's signed-app check never takes it
+  for the app.
 - **The daemon is never forced.** Only an older daemon is restarted, only once
   nothing is working, and one started outside the app only after asking. See
   the README's "The daemon".

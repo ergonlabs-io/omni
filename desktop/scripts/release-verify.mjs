@@ -14,6 +14,7 @@ import { archsFromEnv, hostArch } from './lib/archs.mjs'
 import { KINDS, RESOURCE_DIR, archiveName, mismatch, pinned } from './lib/bundles.mjs'
 import { notBuiltFrom } from './lib/built-from.mjs'
 import { forbiddenIn } from './lib/entitlements.mjs'
+import browserHost from './lib/browser-host.cjs'
 import { wrongFuses } from './lib/fuses.mjs'
 import { why } from './lib/why.mjs'
 
@@ -119,6 +120,18 @@ for (const arch of archs) {
   const feed = join(app, 'Contents/Resources/app-update.yml')
   const feedText = existsSync(feed) ? readFileSync(feed, 'utf8') : ''
   check('the app knows where to look for updates', /provider: github/.test(feedText) && /^repo: omni$/m.test(feedText), feedText.trim())
+  // omni Browser runs web pages. It must be its own program, never mistaken for the app by
+  // the daemon's signed-app check, and the app must claim no web addresses, so the person's
+  // links from other apps never open in it (scripts/lib/browser-host.cjs).
+  const host = join(app, 'Contents/MacOS', browserHost.HOST_EXECUTABLE)
+  check('omni Browser is there, for this architecture', existsSync(host) && tool('/usr/bin/file', ['-b', host]).out.includes(arch === 'arm64' ? 'arm64' : 'x86_64'))
+  const hostSig = existsSync(host) ? describe(host) : ''
+  const hostID = (/^Identifier=(.+)$/m.exec(hostSig) ?? [])[1] ?? ''
+  check('omni Browser is not signed as the app', hostID !== '' && hostID !== browserHost.APP_IDENTIFIER, hostID || 'no identifier')
+  const hash = (text) => (/^CDHash=(\S+)$/m.exec(text) ?? [])[1] ?? ''
+  check('and its code hash is not the app’s', hash(hostSig) !== '' && hash(hostSig) !== hash(describe(exe)))
+  const urls = tool('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleURLTypes', join(app, 'Contents/Info.plist')])
+  check('the app claims no web addresses', !urls.ok || !/\b(https?)\b/.test(urls.out), urls.out.trim())
   const plist = tool('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', join(app, 'Contents/Info.plist')])
   check('the app says it is that version', plist.out.trim() === version, plist.out.trim())
 
@@ -134,7 +147,7 @@ for (const arch of archs) {
     check('and the seal holds, daemon included', tool('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]).ok)
     // The daemon takes this app's own press as the yes for a browser step only from an
     // app no other program can run code in or attach to (scripts/lib/entitlements.mjs).
-    for (const [what, path] of [['the app', app], ['the daemon', sidecar], ...helpers(app)]) {
+    for (const [what, path] of [['the app', app], ['the daemon', sidecar], ['omni Browser', host], ...helpers(app)]) {
       const ents = tool('/bin/sh', ['-c', `/usr/bin/codesign -d --entitlements - --xml "${path}" 2>/dev/null`])
       const found = ents.ok ? forbiddenIn(ents.out) : ['codesign could not read them']
       check(`${what} has no entitlement that lets another program in`, found.length === 0, found.join(', '))

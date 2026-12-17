@@ -27,7 +27,10 @@ it('names each fuse that did not take', async () => {
   const wrong = await wrongFuses(app('stock', '10110011'), want)
   expect(wrong).toContain('runAsNode is on, and should be off')
   expect(wrong).toContain('enableEmbeddedAsarIntegrityValidation is off, and should be on')
-  expect(wrong).toHaveLength(Object.keys(want).length)
+  // Every fuse the build sets differs from stock, except cookie encryption, which comes off
+  // and is held off.
+  expect(wrong).toHaveLength(Object.keys(want).length - 1)
+  expect(want.enableCookieEncryption).toBe(false)
   expect(await wrongFuses(app('one', '00011100'), want)).toEqual(['enableNodeCliInspectArguments is on, and should be off'])
 })
 

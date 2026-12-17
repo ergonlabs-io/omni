@@ -5,6 +5,7 @@ const signed = Boolean(process.env.CSC_LINK || process.env.CSC_NAME)
 const apiKey = Boolean(process.env.APPLE_API_KEY && process.env.APPLE_API_KEY_ID && process.env.APPLE_API_ISSUER)
 const appleId = Boolean(process.env.APPLE_ID && process.env.APPLE_APP_SPECIFIC_PASSWORD && process.env.APPLE_TEAM_ID)
 const notarize = signed && (apiKey || appleId)
+const { addHost } = require('./scripts/lib/browser-host.cjs')
 
 module.exports = {
   appId: 'io.ergonlabs.omni.desktop',
@@ -37,10 +38,17 @@ module.exports = {
     // The page is served from app://omni/ (src/main/appProtocol.ts), so file:// pages need
     // none of Electron's extra privileges.
     grantFileProtocolExtraPrivileges: false,
+    // Off, and checked: with it on, omni Browser (which shares this framework) would key its
+    // cookies with a Keychain item of the app's. Its profile keeps no sign-ins and is
+    // emptied before every launch, so it needs no key and never asks the Keychain.
+    enableCookieEncryption: false,
   },
   // packaging/icon.png is made from packaging/omni_logo.png on Apple's icon grid; the
   // README says how to remake both.
   icon: 'packaging/icon.png',
+  // omni Browser, the Chromium the daemon's browser runs pages in, beside the app's own
+  // binary, before anything is signed (scripts/lib/browser-host.cjs).
+  afterPack: addHost,
   mac: {
     icon: 'packaging/icon.icns',
     category: 'public.app-category.developer-tools',

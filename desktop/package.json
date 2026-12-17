@@ -15,10 +15,10 @@
   "bugs": {
     "url": "https://github.com/ergonlabs-io/omni/issues"
   },
-  "main": "out/main/index.js",
+  "main": "out/main/entry.js",
   "scripts": {
-    "dev": "electron-vite dev",
-    "build": "electron-vite build && node scripts/third-party-notices.mjs",
+    "dev": "electron-vite dev --entry out/main/index.js",
+    "build": "electron-vite build && node scripts/build-entry.mjs && node scripts/third-party-notices.mjs",
     "start": "electron-vite preview",
     "web": "vite --config vite.web.config.ts",
     "typecheck": "tsc --noEmit",
