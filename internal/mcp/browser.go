@@ -238,7 +238,7 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 		// A step that didn't happen opened nothing, so it grants nothing.
 		m.mu.Lock()
 		browsingOf(conn).grants.granted(yes, action.Origin)
-		browsingOf(conn).grants.ran(def.Name, j, action)
+		browsingOf(conn).grants.ran(def.Name, j, action, asked)
 		m.mu.Unlock()
 	}
 	if res.IsError {

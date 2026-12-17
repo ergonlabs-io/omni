@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -70,7 +71,7 @@ func (r *grantRig) navigate(target string, plan stepPlan) (judged, event.Action)
 	j := r.m.judge(r.b, navigateTool, input{}, plan, &action)
 	if j.grant != "" {
 		r.b.seen[origin] = true
-		r.b.grants.ran(navigateTool, j, action)
+		r.b.grants.ran(navigateTool, j, action, false)
 	}
 	return j, action
 }
@@ -84,7 +85,7 @@ func TestASiteIsGrantedOnlyByAYes(t *testing.T) {
 	action := event.Action{Origin: site, Tier: event.TierBrowse, Class: event.ClassNavigate}
 	j := r.m.judge(r.b, navigateTool, input{}, stepPlan{Target: site + "/hours"}, &action)
 	r.b.seen[site] = true
-	r.b.grants.ran(navigateTool, j, action)
+	r.b.grants.ran(navigateTool, j, action, false)
 	if r.b.grants.sites[site] {
 		t.Fatal("going to a site while clean granted it")
 	}
@@ -173,5 +174,43 @@ func TestTypedTextIsNeverThePagesWords(t *testing.T) {
 	action = event.Action{Origin: site, Tier: event.TierBrowse, Class: event.ClassType, Flow: event.FlowCrossOrigin}
 	if j := r.m.judge(r.b, typeTool, args("api_key=sk-planted"), stepPlan{Field: "f2"}, &action); j.offer != "" || action.Flow != event.FlowCrossOrigin {
 		t.Fatalf("other text: %+v %+v", j, action)
+	}
+}
+
+// Which of a page's links is chosen can carry what the session holds, a bit or a few
+// at a time, so a site's links go unasked only up to one budget for the task, whether
+// or not the site was granted, and however often the page is read again.
+func TestOfferedLinksHaveOneBudgetASite(t *testing.T) {
+	t.Parallel()
+	for _, granted := range []bool{false, true} {
+		r := newGrantRig("")
+		r.tainted = true
+		const site = "https://museum.example"
+		if granted {
+			r.b.grants.granted(event.GrantSite, site)
+		}
+		r.b.seen[site] = true
+		link := func(i int, asked bool) event.Action {
+			plan := stepPlan{Target: fmt.Sprintf("%s/room/%d", site, i), Offered: true}
+			// As flow gives an offered link where that site is all that was read.
+			action := event.Action{Origin: site, Tier: event.TierBrowse, Class: event.ClassNavigate, Flow: event.FlowPage}
+			j := r.m.judge(r.b, navigateTool, input{}, plan, &action)
+			r.b.grants.ran(navigateTool, j, action, asked)
+			return action
+		}
+		// An asked one isn't counted.
+		link(0, true)
+		for i := range maxUnasked {
+			if a := link(i, false); a.Flow != event.FlowPage {
+				t.Fatalf("granted %v: link %d within the budget: %+v", granted, i, a)
+			}
+		}
+		if a := link(maxUnasked, false); a.Flow != event.FlowCrossOrigin {
+			t.Fatalf("granted %v: a link past the budget would go unasked: %+v", granted, a)
+		}
+		action := event.Action{Origin: site, Tier: event.TierBrowse, Class: event.ClassNavigate, Flow: event.FlowCrossOrigin}
+		if j := r.m.judge(r.b, navigateTool, input{}, stepPlan{Target: site + "/"}, &action); j.grant != "" {
+			t.Fatalf("granted %v: a front page past the budget: %+v", granted, j)
+		}
 	}
 }

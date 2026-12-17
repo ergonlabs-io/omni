@@ -41,7 +41,7 @@ import (
 const (
 	minOwn     = 8  // the fewest characters of the person's words typed without asking
 	maxFills   = 5  // fields a site may be typed into without asking
-	maxUnasked = 30 // addresses a site may be gone to without asking
+	maxUnasked = 30 // addresses a site may be gone to without asking, in all, for the task
 	maxDismiss = 2  // notices a site may have closed without asking
 	// A site's name is shown whole in its question, so a long one could carry what
 	// the session read in plain sight: past these it is asked about as any address
@@ -92,9 +92,19 @@ func (m *Servers) judge(b *browsing, tool string, in input, plan stepPlan, actio
 			return j
 		}
 		root := frontPage(plan.Target)
+		// Which of a page's links is chosen is the model's choice, so each address gone
+		// to without asking can carry a little of what the session holds, a project
+		// file included, which doesn't taint. However the step would have gone
+		// unasked (a link the last read offered, a granted site's front page or its
+		// links), a site has one budget for the task, and past it every address asks.
+		if g.unasked[action.Origin] >= maxUnasked {
+			if action.Flow == event.FlowPage {
+				action.Flow = event.FlowCrossOrigin
+			}
+			return j
+		}
 		if g.sites[action.Origin] {
 			switch {
-			case g.unasked[action.Origin] >= maxUnasked:
 			case root:
 				action.Flow = event.FlowNone
 				j.grant = policy.GrantSite
@@ -171,14 +181,15 @@ func (g *grants) granted(offer event.ConsequenceGrant, origin string) {
 	}
 }
 
-// ran counts a step that went ahead on what it used of a grant. It grants nothing: a
-// site is the person's only by their yes to a question that said so (step), never by
-// having been gone to, however the session got there.
-func (g *grants) ran(tool string, j judged, action event.Action) {
+// ran counts a step that went ahead on what it used of a grant, or unasked as a
+// page's own link. It grants nothing: a site is the person's only by their yes to a
+// question that said so (step), never by having been gone to, however the session
+// got there.
+func (g *grants) ran(tool string, j judged, action event.Action, asked bool) {
 	switch {
 	case action.Class == event.ClassDismiss:
 		g.dismissed[action.Origin]++
-	case j.grant == policy.GrantSite && tool == navigateTool:
+	case tool == navigateTool && !asked && (j.grant == policy.GrantSite || action.Flow == event.FlowPage):
 		g.unasked[action.Origin]++
 	}
 	if j.field != "" && (j.grant == policy.GrantTyping || j.offer == event.GrantTyping) {
