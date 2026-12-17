@@ -453,6 +453,24 @@ func TestAReleaseHasNoTestPrompt(t *testing.T) {
 	if strings.Contains(string(out), "prompt_contract.go") || !strings.Contains(string(out), "prompt.go") {
 		t.Fatalf("a plain build of personprompt has %s", out)
 	}
+	// Nor the stand-in for the signed app's check, which trusts an app by its folder.
+	out, err = exec.Command("go", "list", "-f", "{{join .GoFiles \" \"}}", "./internal/daemon/api").CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list: %v: %s", err, out)
+	}
+	if strings.Contains(string(out), "onepress_contract.go") || !strings.Contains(string(out), "onepress_app.go") {
+		t.Fatalf("a plain build of the daemon's api has %s", out)
+	}
+	// The app's packaging builds the daemon it ships, so it must not use the tag either.
+	for _, file := range []string{"desktop/scripts/package.mjs", "desktop/electron-builder.config.cjs"} {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "omni_contract") {
+			t.Errorf("%s builds with the omni_contract tag", file)
+		}
+	}
 }
 
 // A release is cut only from a commit that is on main.
