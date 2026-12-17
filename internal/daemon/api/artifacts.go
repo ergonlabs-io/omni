@@ -16,7 +16,7 @@ import (
 // file a person attached, a page omni's browser showed, or a peer's words, which is
 // anything a tainted session wrote, the task a parent gave included.
 const (
-	taintAttachedReason = "a person attached a file"
+	taintAttachedReason = "you attached a file"
 	taintAttachedSource = "attachment"
 
 	taintInheritedReason = "the session that started this one is tainted"
