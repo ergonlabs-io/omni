@@ -71,6 +71,19 @@ npm run web          # the UI alone in a browser on fixtures, at http://127.0.0.
   only just after a real click or key press in the window, one press for one
   yes. Nothing in the renderer or preload may answer an approval, hold a token
   that does, or turn one press into several asks.
+- **One press for a browser step, from the signed app only.** For a step in
+  omni's browser the daemon takes that press itself as the yes, with no dialog,
+  when the main process confirms it (`pressed`, with an `approval.challenge` its
+  own connection got just before) and the daemon finds, by the code signature of
+  the process at the other end of the socket, that it is this bundle signed with
+  omni's Developer ID, launched plainly, with no debugger and none of the
+  entitlements in `scripts/lib/entitlements.mjs`, and holding a window
+  connection. The main process counts a press only for an approval the window
+  was sent before it. Keep the fuses in `electron-builder.config.cjs` that stop
+  another program running code as the app (RunAsNode, NODE_OPTIONS, the
+  inspector switches) off, and add none of those entitlements: either would let
+  a program stand in for the press. The page never asks for a challenge
+  (`personFrame`). Unsigned and development builds get the dialog.
 - **Never touch the real `~/.omni`.** Tests, contracts, `verify:install` and
   `measure` run on a scratch `OMNI_HOME` with a model on loopback. No real
   provider keys, and never run a login that could replace the person's own

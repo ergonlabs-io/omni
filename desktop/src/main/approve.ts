@@ -12,11 +12,17 @@ import { OmniClient, RpcError, type Transport } from '@ergonlabs/omni-client'
 //     (personFrame), as a second line.
 //   - This process reads the approval from the daemon, on a connection of its own, and
 //     asks the daemon to confirm it (approval.confirm), naming the request by the digest
-//     the daemon gave for it.
-//   - The daemon asks the person itself, in a system dialog of its own that shows the
-//     request in omni's words, and says yes only if they choose Allow there, only for
-//     that exact request. Nothing here, or in the window, can answer that dialog, and
-//     nothing here holds anything that could say yes without it.
+//     the daemon gave for it, and saying the person pressed in the window, with a
+//     challenge the daemon gave this connection just before.
+//   - For a browser step, the daemon takes that press as the person's yes, but only from
+//     omni's own signed app: it checks the code signature of the process at the other
+//     end of the socket (Developer ID, omni's team, this bundle, launched plainly, no
+//     debugger), and that the same process holds a window connection. Anything that
+//     can't prove that, an unsigned or development build included, gets the dialog.
+//   - Otherwise the daemon asks the person itself, in a system dialog of its own that
+//     shows the request in omni's words, and says yes only if they choose Allow there,
+//     only for that exact request. Nothing here, or in the window, can answer that
+//     dialog, and nothing here holds anything that could say yes without it.
 //
 // A yes in a clean session is still one click, and a no never asks.
 
@@ -56,6 +62,15 @@ export async function approve(deps: ApproveDeps, input: unknown): Promise<Approv
   let client: OmniClient | undefined
   try {
     client = await OmniClient.connect(await deps.connect(), { client: { name: 'omni-desktop-approve', version: deps.version } })
+    // The challenge ties this connection's yes to this process as it is now. A daemon
+    // that doesn't know it asks the person, as before.
+    const challenge = await client.call('approval.challenge', {}).then(
+      (r) => r.challenge,
+      (error: unknown) => {
+        if (error instanceof RpcError && (error.rpcCode === -32601 || error.code === 'method_not_found')) return undefined
+        throw error
+      },
+    )
     const { approvals } = await client.call('approval.list', { sessionId: p.sessionId })
     const waiting = (approvals ?? []).find((a) => a.request.approvalId === p.approvalId)
     if (!waiting) return { ok: false, problem: 'That approval is no longer waiting.' }
@@ -69,6 +84,7 @@ export async function approve(deps: ApproveDeps, input: unknown): Promise<Approv
         decision: p.decision,
         requestDigest: waiting.digest,
         response: p.response as never,
+        ...(challenge ? { pressed: true, challenge } : {}),
       },
       { timeoutMs: CONFIRM_WAIT },
     )
@@ -89,13 +105,14 @@ export async function approve(deps: ApproveDeps, input: unknown): Promise<Approv
 // sends.
 export const RENOUNCE = JSON.stringify({ jsonrpc: '2.0', method: 'approval.renounceApp' })
 
-// personFrame says whether a frame from the window asks for a person's token or for the
-// daemon to ask the person, which only this process should: its id to refuse, null to
+// personFrame says whether a frame from the window asks for a person's token, for the
+// daemon to ask the person, or for the challenge a press is confirmed with, which only
+// this process should: its id to refuse, null to
 // drop it unanswered, false to pass it on. It looks at the parsed message, method names compared without case as the
 // daemon's decoder matches keys, and a frame it can't read is dropped. The daemon's
 // renounce is the line; this is a second one.
 export function personFrame(frame: string): number | null | false {
-  if (!/authenticate|confirm/i.test(frame) && !/\\u/i.test(frame)) return false
+  if (!/authenticate|confirm|challenge/i.test(frame) && !/\\u/i.test(frame)) return false
   let message: unknown
   try {
     message = JSON.parse(frame)
@@ -105,7 +122,7 @@ export function personFrame(frame: string): number | null | false {
   const asks = (m: unknown) =>
     !!m &&
     typeof m === 'object' &&
-    Object.entries(m as Record<string, unknown>).some(([k, v]) => k.toLowerCase() === 'method' && typeof v === 'string' && /^approval\.(authenticate|confirm)/i.test(v))
+    Object.entries(m as Record<string, unknown>).some(([k, v]) => k.toLowerCase() === 'method' && typeof v === 'string' && /^approval\.(authenticate|confirm|challenge)/i.test(v))
   if (Array.isArray(message)) return message.some(asks) ? null : false
   if (!asks(message)) return false
   const id = (message as { id?: unknown }).id

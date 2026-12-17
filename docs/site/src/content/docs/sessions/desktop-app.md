@@ -100,6 +100,19 @@ dialog's default, and No in the app still takes one click. A request a dialog ca
 show all of is answered in Terminal instead. See
 [Tainted sessions](../../configuration/permissions/#tainted-sessions).
 
+A step in omni's browser takes one press: Allow in the app is the yes, with no dialog
+after it. omni takes that press only from its own app, signed by Ergon Labs and opened
+the usual way, checked by the app's code signature and not by where it is installed:
+the daemon looks at which program is at the other end of its connection, and accepts
+the yes only if that program is the omni app beside it, signed with omni's Developer
+ID, launched with nothing added, with no debugger attached and nothing that lets another
+program run code inside it. The app counts a press only when it comes from a real click
+or key in its window, after the step was shown there, and only once, for that step. A
+page the browser shows can't press for you, and neither can a program a session runs.
+Anything omni can't confirm is its signed app, such as a copy of the app built from
+source or one not signed with a Developer ID, gets the system dialog as well.
+Commands, file changes and everything else still take both.
+
 Where omni can't show that dialog (on Linux, or when the app runs from source), the app
 shows a command for Terminal instead, naming the app's own copy of omni, so it works
 without omni on your `PATH`.

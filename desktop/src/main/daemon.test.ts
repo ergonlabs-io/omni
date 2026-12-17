@@ -92,6 +92,7 @@ beforeEach(async () => {
   world.shown.length = 0
   world.log = '/nowhere/daemon.log'
   world.installs = 0
+  world.approved = 0
   page = new Page()
   const { serveDaemon } = await import('./daemon')
   serveDaemon(() => page as never)
@@ -192,10 +193,11 @@ describe('daemon connections', () => {
       '{"jsonrpc":"2.0","id":3,"method":"approval.c\\u006fnfirm"}',
       '{"jsonrpc":"2.0","id":4,"METHOD":"approval.confirm"}',
       '[{"jsonrpc":"2.0","id":5,"method":"approval.confirm"}]',
+      '{"jsonrpc":"2.0","id":6,"method":"approval.challenge"}',
     ])
       send({ sender: page }, id, frame)
     expect(world.transports[0]!.sent).toEqual([RENOUNCE])
-    expect(page.received.filter(([name]) => name === 'daemon:frame')).toHaveLength(4)
+    expect(page.received.filter(([name]) => name === 'daemon:frame')).toHaveLength(5)
   })
 })
 
@@ -211,8 +213,12 @@ describe('approvals:decide', () => {
 
   // A page's script can make events of its own, but not the system's: without a press
   // just now, it can't have omni's dialog put up.
+  const showApproval = (id = 'apr_1') =>
+    world.transports[0]!.onFrame!(`{"jsonrpc":"2.0","method":"session.event","params":{"item":{"kind":"approval_request","body":{"approvalId":"${id}"}}}}`)
+
   it('asks only just after the person pressed something', async () => {
     await connect()
+    showApproval()
     world.transports.length = 0
     const decide = world.handles.get('approvals:decide')!
     expect(await decide({ sender: page }, input)).toEqual({ ok: false, problem: 'Press Allow to say yes.' })
@@ -243,6 +249,27 @@ describe('approvals:decide', () => {
     const { recentlyTouched } = await import('./daemon')
     page.emit('input-event', {}, { type: 'mouseDown' })
     expect(recentlyTouched(page as never, Date.now() + 5000)).toBe(false)
+  })
+
+  // The page says which approval a press is for. With the signed app the press is the
+  // whole yes for a browser step, so it counts only for one the page was sent before it.
+  it('takes a press only for an approval the page was shown before it', async () => {
+    await connect()
+    const decide = world.handles.get('approvals:decide')!
+    page.emit('input-event', {}, { type: 'mouseDown' })
+    expect(await decide({ sender: page }, input)).toEqual({ ok: false, problem: 'Press Allow to say yes.' })
+    page.emit('input-event', {}, { type: 'mouseDown' })
+    showApproval()
+    expect(await decide({ sender: page }, input)).toEqual({ ok: false, problem: 'Press Allow to say yes.' })
+    expect(world.approved).toBe(0)
+    page.emit('input-event', {}, { type: 'mouseDown' })
+    showApproval('apr_2')
+    expect(await decide({ sender: page }, input)).toEqual({ ok: true })
+    expect(await decide({ sender: page }, { ...input, approvalId: 'apr_2' })).toEqual({ ok: false, problem: 'Press Allow to say yes.' })
+    page.emit('input-event', {}, { type: 'mouseDown' })
+    expect(await decide({ sender: page }, { ...input, approvalId: 'apr_2' })).toEqual({ ok: true })
+    expect(await decide({ sender: new Page() }, input)).toEqual({ ok: false, problem: 'refused' })
+    expect(world.approved).toBe(2)
   })
 })
 

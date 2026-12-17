@@ -63,8 +63,10 @@ You need Chrome or Edge.
    A [native session](../native-sessions/) gets it without a flag, where its model is
    allowed to (see [Levels](#levels)).
 
-When a step needs you, answer in the omni app, where omni confirms it with you in a
-system dialog, or from a terminal of your own:
+When a step needs you, answer in the omni app, or from a terminal of your own. In the
+signed omni app one press on Allow is the yes; anywhere omni can't confirm it's the
+signed app, it confirms the step with you in a system dialog as well (see
+[the desktop app](../desktop-app/#saying-yes-after-a-session-read-something-from-outside)):
 
 ```sh
 omni approve

@@ -20,8 +20,11 @@ let nextId = 1
 // a script in the page can make events of its own, but not these. A yes only a person
 // may give is asked for only just after one, so a page can't put up omni's dialog at
 // will (approvals:decide).
-const touched = new WeakMap<WebContents, number>()
+const touched = new WeakMap<WebContents, { at: number; order: number }>()
 const GESTURE_MS = 3000
+// order counts what this process saw, presses and approvals alike, so which came
+// first is known even within one millisecond.
+let order = 0
 // One press is one event: the press, not its release, and for a key the down event
 // Chromium sends (rawKeyDown, or keyDown where it sends that instead; never both).
 // A key held down repeats its down event, but is still one press: a repeat isn't one.
@@ -33,15 +36,44 @@ const GESTURES = new Set(['mouseDown', 'rawKeyDown', 'keyDown'])
 const repeated = (input: { modifiers?: string[]; isAutoRepeat?: boolean }) =>
   input.isAutoRepeat === true || (input.modifiers ?? []).some((m) => m.toLowerCase() === 'isautorepeat')
 
-export const recentlyTouched = (web: WebContents, now = Date.now()) => now - (touched.get(web) ?? -Infinity) <= GESTURE_MS
+export const recentlyTouched = (web: WebContents, now = Date.now()) => now - (touched.get(web)?.at ?? -Infinity) <= GESTURE_MS
 
-// spendTouch takes the person's last press for one request: a press asks for one yes,
-// so a page can't turn one click into a run of dialogs. Which button was pressed is
-// the page's to say, so it isn't checked here; the dialog shows what is asked.
-export const spendTouch = (web: WebContents, now = Date.now()) => {
-  if (!recentlyTouched(web, now)) return false
+// spendTouch takes the person's last press for one request, and says its order: a
+// press asks for one yes, so a page can't turn one click into a run of dialogs. Which
+// button was pressed is the page's to say, so it isn't checked here beyond pressedFor.
+export const spendTouch = (web: WebContents, now = Date.now()): number | undefined => {
+  if (!recentlyTouched(web, now)) return undefined
+  const press = touched.get(web)
   touched.delete(web)
-  return true
+  return press?.order
+}
+
+// shown is the order in which each approval first reached a page, read from the daemon's own frames
+// as this process passes them on. For a browser step the signed app's press is the
+// person's whole yes (approve.ts), with no dialog of omni's after it, so a press counts
+// only for an approval the page had already been sent when the person pressed: one
+// that turns up after the click can't take it.
+const shown = new WeakMap<WebContents, Map<string, number>>()
+const SHOWN_MAX = 2000
+const APPROVAL_ID = /"approvalId":"([A-Za-z0-9_.:-]{1,200})"/g
+
+export const noteShown = (web: WebContents, frame: string) => {
+  if (!frame.includes('"approvalId"')) return
+  let ids = shown.get(web)
+  if (!ids) shown.set(web, (ids = new Map()))
+  for (const [, id] of frame.matchAll(APPROVAL_ID)) {
+    if (ids.has(id!)) continue
+    // The oldest go first: an approval waits minutes, not thousands of steps.
+    if (ids.size >= SHOWN_MAX) ids.delete(ids.keys().next().value!)
+    ids.set(id!, ++order)
+  }
+}
+
+// pressedFor says whether the press spendTouch took came after the page was sent this
+// approval.
+export const pressedFor = (web: WebContents, approvalId: unknown, at: number) => {
+  const seen = typeof approvalId === 'string' ? shown.get(web)?.get(approvalId) : undefined
+  return seen !== undefined && at > seen
 }
 
 const drop = (webId: number) => {
@@ -107,7 +139,7 @@ export function serveDaemon(trusted: () => WebContents | undefined): void {
     if (!watched.has(webId)) {
       watched.add(webId)
       web.on('input-event', (_e, input) => {
-        if (GESTURES.has(input.type) && !repeated(input)) touched.set(web, Date.now())
+        if (GESTURES.has(input.type) && !repeated(input)) touched.set(web, { at: Date.now(), order: ++order })
       })
       web.once('destroyed', () => {
         watched.delete(webId)
@@ -127,6 +159,7 @@ export function serveDaemon(trusted: () => WebContents | undefined): void {
     const id = nextId++
     connections.set(webId, { id, transport })
     transport.onFrame = (frame) => {
+      noteShown(web, frame)
       if (!web.isDestroyed()) web.send('daemon:frame', id, frame)
     }
     transport.onClose = () => {
@@ -165,11 +198,15 @@ export function serveDaemon(trusted: () => WebContents | undefined): void {
   })
 
   // approvals:decide is the one way the window asks for a yes only a person may give,
-  // just after the person pressed something. This process asks the daemon, which asks
-  // the person in a dialog of its own (approve.ts).
+  // just after the person pressed something, and for an approval the window was shown
+  // before that press. This process asks the daemon, which takes the press as the yes
+  // for a browser step from the signed app, and otherwise asks the person in a dialog
+  // of its own (approve.ts).
   ipcMain.handle('approvals:decide', (e, input: unknown) => {
     if (!fromApp(e.sender)) return { ok: false, problem: 'refused' }
-    if (!spendTouch(e.sender)) return { ok: false, problem: 'Press Allow to say yes.' }
+    const at = spendTouch(e.sender)
+    const approvalId = input && typeof input === 'object' ? (input as { approvalId?: unknown }).approvalId : undefined
+    if (at === undefined || !pressedFor(e.sender, approvalId, at)) return { ok: false, problem: 'Press Allow to say yes.' }
     return approve({ connect: () => connectSocket(daemonSocket()), version: app.getVersion() }, input)
   })
 

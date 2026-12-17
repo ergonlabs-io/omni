@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { archsFromEnv, hostArch } from './lib/archs.mjs'
 import { KINDS, RESOURCE_DIR, archiveName, mismatch, pinned } from './lib/bundles.mjs'
 import { notBuiltFrom } from './lib/built-from.mjs'
+import { forbiddenIn } from './lib/entitlements.mjs'
 import { wrongFuses } from './lib/fuses.mjs'
 import { why } from './lib/why.mjs'
 
@@ -36,6 +37,12 @@ const tool = (cmd, args) => {
   } catch (error) {
     return { ok: false, out: `${error.stdout ?? ''}${error.stderr ?? ''}` }
   }
+}
+// helpers are the app's helper apps, each signed on its own: what the daemon takes a
+// press from must be the main app, but none of them may carry what lets a program in.
+const helpers = (app) => {
+  const dir = join(app, 'Contents/Frameworks')
+  return (existsSync(dir) ? readdirSync(dir) : []).filter((name) => name.endsWith('.app')).map((name) => [name, join(dir, name)])
 }
 // codesign writes what it found to stderr.
 const describe = (path) => {
@@ -125,6 +132,13 @@ for (const arch of archs) {
     check('signed with a Developer ID', /Authority=Developer ID Application:/.test(sig))
     check('with the hardened runtime', /flags=0x[0-9a-f]+\([^)]*runtime/.test(sig))
     check('and the seal holds, daemon included', tool('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]).ok)
+    // The daemon takes this app's own press as the yes for a browser step only from an
+    // app no other program can run code in or attach to (scripts/lib/entitlements.mjs).
+    for (const [what, path] of [['the app', app], ['the daemon', sidecar], ...helpers(app)]) {
+      const ents = tool('/bin/sh', ['-c', `/usr/bin/codesign -d --entitlements - --xml "${path}" 2>/dev/null`])
+      const found = ents.ok ? forbiddenIn(ents.out) : ['codesign could not read them']
+      check(`${what} has no entitlement that lets another program in`, found.length === 0, found.join(', '))
+    }
     check('the daemon has the same team', (/TeamIdentifier=(\S+)/.exec(describe(sidecar)) ?? [])[1] === (/TeamIdentifier=(\S+)/.exec(sig) ?? [])[1])
     check('Gatekeeper accepts it', tool('/usr/sbin/spctl', ['--assess', '--type', 'execute', app]).ok)
     check('the notarization ticket is stapled', tool('/usr/bin/xcrun', ['stapler', 'validate', app]).ok)

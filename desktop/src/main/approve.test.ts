@@ -18,7 +18,7 @@ type Said = { method: string; params: Record<string, unknown> }
 
 // fakeDaemon answers as the daemon would, with refuse[method] as a refusal. Nothing
 // here asks a person: the daemon does that, and this is not the daemon.
-function fakeDaemon(waiting: ApprovalRequest[], refuse: Record<string, string> = {}) {
+function fakeDaemon(waiting: ApprovalRequest[], refuse: Record<string, string> = {}, challenge?: string) {
   const said: Said[] = []
   let closed = false
   const transport: Transport = {
@@ -30,7 +30,8 @@ function fakeDaemon(waiting: ApprovalRequest[], refuse: Record<string, string> =
       else if (m.method === 'daemon.hello') reply = { result: { protocol: 1, daemon: { version: 'test', device: 'test' }, capabilities: [], grants: ['*'] } }
       else if (m.method === 'approval.list') reply = { result: { approvals: waiting.map((r) => ({ sessionId: 'ses_1', request: r, digest: DIGEST })) } }
       else if (m.method === 'approval.confirm') reply = { result: { seq: 9 } }
-      else reply = { error: { code: -32601, message: 'no' } }
+      else if (m.method === 'approval.challenge' && challenge) reply = { result: { challenge } }
+      else reply = { error: { code: -32601, message: 'no', data: { code: 'method_not_found' } } }
       const out = JSON.stringify({ jsonrpc: '2.0', id: m.id, ...reply })
       queueMicrotask(() => transport.onFrame?.(out))
     },
@@ -51,15 +52,30 @@ describe('approve', () => {
     // Whatever else the page sends is never what the person is asked about.
     const answer = await approve({ connect: d.connect, version: '1' }, { ...input, title: 'something harmless', requestDigest: 'b'.repeat(64) })
     expect(answer).toEqual({ ok: true })
-    expect(d.methods()).toEqual(['daemon.hello', 'approval.list', 'approval.confirm'])
-    expect(d.said[2]!.params).toEqual({ sessionId: 'ses_1', approvalId: 'apr_1', decision: 'allow_once', clientMsgId: 'msg_1', requestDigest: DIGEST })
+    expect(d.methods()).toEqual(['daemon.hello', 'approval.challenge', 'approval.list', 'approval.confirm'])
+    expect(d.said[3]!.params).toEqual({ sessionId: 'ses_1', approvalId: 'apr_1', decision: 'allow_once', clientMsgId: 'msg_1', requestDigest: DIGEST })
     expect(d.closed()).toBe(true)
   })
 
   it('carries an answer to a question for the daemon to show', async () => {
     const d = fakeDaemon([request({ subject: { type: 'ask' } as never })])
     await approve({ connect: d.connect, version: '1' }, { ...input, response: { pick: 'b' } })
-    expect(d.said[2]!.params).toMatchObject({ response: { pick: 'b' } })
+    expect(d.said[3]!.params).toMatchObject({ response: { pick: 'b' } })
+  })
+
+  // The daemon takes the signed app's press alone as the yes for a browser step, on the
+  // challenge it gave this connection; for anything else it asks the person as before.
+  it('says the person pressed, with the challenge the daemon gave', async () => {
+    const d = fakeDaemon([request()], {}, 'chal_1')
+    expect(await approve({ connect: d.connect, version: '1' }, { ...input, pressed: false, challenge: 'from the page' })).toEqual({ ok: true })
+    expect(d.methods()).toEqual(['daemon.hello', 'approval.challenge', 'approval.list', 'approval.confirm'])
+    expect(d.said[3]!.params).toEqual({ ...input, requestDigest: DIGEST, pressed: true, challenge: 'chal_1' })
+  })
+
+  it('asks nothing when the daemon won’t give a challenge', async () => {
+    const d = fakeDaemon([request()], { 'approval.challenge': 'this connection carries the app window’s own calls' })
+    expect((await approve({ connect: d.connect, version: '1' }, input)).ok).toBe(false)
+    expect(d.methods()).not.toContain('approval.confirm')
   })
 
   it('takes the person’s Don’t Allow as an answer, not a problem', async () => {
@@ -97,6 +113,8 @@ describe('personFrame', () => {
     expect(personFrame('{"jsonrpc":"2.0","id":5,"METHOD":"Approval.Authenticate"}')).toBe(5)
     expect(personFrame('{"jsonrpc":"2.0","id":6,"method":"approval.\\u0063onfirm"}')).toBe(6)
     expect(personFrame('[{"jsonrpc":"2.0","id":7,"method":"approval.confirm"}]')).toBe(null)
+    expect(personFrame('{"jsonrpc":"2.0","id":8,"method":"approval.challenge"}')).toBe(8)
+    expect(personFrame('{"jsonrpc":"2.0","id":9,"method":"approval.\\u0063hallenge"}')).toBe(9)
   })
   it('passes everything else on', () => {
     expect(personFrame('{"jsonrpc":"2.0","id":1,"method":"approval.decide","params":{"token":""}}')).toBe(false)
