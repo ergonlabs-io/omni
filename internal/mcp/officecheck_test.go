@@ -208,10 +208,24 @@ func TestAWorkbookThatReachesOutIsNotKept(t *testing.T) {
 		"other workbook":       {sheet(`'https://e.example/[Book1.xlsx]Sheet1'!A1`), false},
 		"threshold": {map[string]string{"xl/worksheets/sheet1.xml": `<worksheet><conditionalFormatting sqref="A1"><cfRule type="colorScale" priority="1"><colorScale>` +
 			`<cfvo type="formula" val="LEN(WEBSERVICE(&quot;http://e.example/&quot;))"/><cfvo type="max"/></colorScale></cfRule></conditionalFormatting></worksheet>`}, false},
-		// Words in a string, and a name of the workbook's own, call nothing.
-		"a call in words":    {sheet(`"Call (212) 555-0100"`), true},
-		"a bar in words":     {sheet(`"a|b"`), true},
-		"a name like a call": {sheet(`Recall(A1)`), true},
+		// What Excel takes as a string, a sheet's or a column's name can hold a quote,
+		// so omni reads all of a formula: words that only mention a call are refused
+		// too, which is the safe side.
+		"a call in words":    {sheet(`"Call (212) 555-0100"`), false},
+		"hidden by a quote":  {sheet(`'a"'!A1+_xlfn.WEBSERVICE(B1)+'a"'!A1`), false},
+		"a bar behind quote": {sheet(`'a"'!A1+cmd|'/c calc'!A0+'a"'!A1`), false},
+		"passed by name":     {sheet(`_xlfn.LET(f,_xlfn.WEBSERVICE,f("http://x"))`), false},
+		"rtd by name":        {sheet(`_xlfn.MAP(A1:A3,RTD)`), false},
+		"an escaped quote":   {sheet(`_x0022_&_xlfn.WEBSERVICE(B1)&_x0022_`), false},
+		"a decoy threshold": {map[string]string{"xl/worksheets/sheet1.xml": `<worksheet xmlns:x="urn:decoy"><conditionalFormatting sqref="A1"><cfRule type="colorScale" priority="1"><colorScale>` +
+			`<cfvo x:type="num" type="formula" val="LEN(WEBSERVICE(A1))"/><cfvo type="max"/></colorScale></cfRule></conditionalFormatting></worksheet>`}, false},
+		"call by name":        {sheet(`_xlfn.LET(f,REGISTER.ID,f("k","w"))`), false},
+		"fullwidth":           {sheet(`ＷＥＢＳＥＲＶＩＣＥ(B1)`), false},
+		"a workbook's csv":    {sheet(`'\\srv\share\[Book.csv]Sheet1'!A1`), false},
+		"a book after a path": {sheet(`'http://x/[Book]Sheet1'!A1`), false},
+		"a sum":               {sheet(`SUM(Sheet2!A1:A3)*2`), true},
+		"rows of a table":     {sheet(`SUM(Table1[[#This Row],[Qty]])`), true},
+		"a column name":       {sheet(`Table1[@Price]*Table1[@Qty]`), true},
 		// An element inside a formula, which would end or restart what omni reads of it.
 		"element inside": {sheet(`WEBSERVICE("http://x.example")<x:f xmlns:x="urn:decoy"/>`), false},
 		"formula inside": {sheet(`WEBSERVICE("http://x.example")<formula></formula>`), false},

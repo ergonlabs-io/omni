@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"path"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -305,8 +304,20 @@ func (c *officeCheck) readXML(name string, body []byte) error {
 				return errRefused(whyExternal)
 			}
 			// A conditional format's threshold can be a formula.
-			if local == "cfvo" && attrOf(t, "type") == "formula" && reachingFormula(attrOf(t, "val")) {
-				return errRefused(whyExternal)
+			if local == "cfvo" {
+				// Only one type and one threshold, unqualified, as Excel writes them.
+				seen := map[string]bool{}
+				for _, a := range t.Attr {
+					if a.Name.Local == "type" || a.Name.Local == "val" {
+						if a.Name.Space != "" || seen[a.Name.Local] {
+							return errRefused(whyXML)
+						}
+						seen[a.Name.Local] = true
+					}
+				}
+				if attrOf(t, "type") == "formula" && reachingFormula(attrOf(t, "val")) {
+					return errRefused(whyExternal)
+				}
 			}
 			// Word may skip an element in any other namespace than its own, with all
 			// it holds (one in a namespace the document marks ignorable, or in a branch
@@ -381,6 +392,9 @@ func (c *officeCheck) readXML(name string, body []byte) error {
 						views[i].fields = append(slices.Clip(v.fields), "")
 					case "separate", "end":
 						if len(v.fields) > 0 {
+							if work += viewSize(v); work > officeMaxWork {
+								return errRefused(whyLarge)
+							}
 							if fetchingField(v.fields[len(v.fields)-1]) {
 								return errRefused(whyExternal)
 							}
@@ -433,7 +447,7 @@ func (c *officeCheck) readXML(name string, body []byte) error {
 		case xml.CharData:
 			for _, v := range views {
 				if v.inInstr {
-					work += viewSize(v)
+					work += viewSize(v) + len(t)
 				}
 			}
 			if work += len(views); work > officeMaxWork {
@@ -519,28 +533,90 @@ func fieldElement(local string) bool {
 // another program by DDE (program|topic!item).
 func reachingFormula(f string) bool {
 	// A formula is stored with characters XML can't hold escaped as _xHHHH_, which
-	// Excel reads back.
-	f = xmlEscaped.ReplaceAllStringFunc(f, func(e string) string {
-		r, _ := strconv.ParseUint(e[2:6], 16, 32)
-		return string(rune(r))
-	})
-	// What is in a string is text, not a call or a link; the rest is read for them.
-	f = formulaString.ReplaceAllString(f, `""`)
-	f = strings.NewReplacer("_xlfn.", "", "_xlws.", "", "_XLFN.", "", "_XLWS.", "").Replace(f)
-	return strings.ContainsRune(f, '|') || reachingCall.MatchString(f) || otherWorkbook.MatchString(f)
+	// Excel reads back. It is read both as written and with them undone, so whether
+	// Excel undoes them or not, what it reads is checked.
+	return reachingText(f) || (strings.Contains(f, "_x") && reachingText(unescapeXString(f)))
 }
 
-var (
-	xmlEscaped    = regexp.MustCompile(`_x[0-9A-Fa-f]{4}_`)
-	formulaString = regexp.MustCompile(`"(?:[^"]|"")*"`)
-	// reachingCall is a function that reaches the web or another program, called
-	// (Excel reads its name up to the bracket across spaces, as in "RTD ("), or for
-	// RTD and IMAGE also passed by name to another function.
-	reachingCall = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_.])(?:(?:webservice|filterxml|stockhistory|call|register|register\.id|exec)\s*\(|(?:rtd|image)(?:[^a-z0-9_.]|$))`)
-	// otherWorkbook is a reference to a workbook by its name in brackets, as in
-	// '\\server\share\[Book.xlsx]Sheet1'!A1, which Excel opens to update.
-	otherWorkbook = regexp.MustCompile(`(?i)\[[^\]]*\.xl[a-z]*\]`)
-)
+// reachingText says a formula's text names something that reaches outside the
+// workbook anywhere in it, in a string or not: what Excel takes as a string, a
+// sheet's or a column's name can hold a quote, so omni doesn't try to tell.
+func reachingText(f string) bool {
+	// Excel reads a function's name up to its bracket across spaces, as in "RTD (".
+	f = strings.ToLower(strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, fieldText(f)))
+	return strings.ContainsRune(f, '|') ||
+		// Functions that reach the web or another program, called or passed by name
+		// (LET, MAP). Newer ones are written with Excel's _xlfn. prefix.
+		hasAny(f, []string{"webservice", "filterxml", "stockhistory", "_xlfn.image", "rtd(", "call(", "register(", "register.id(", "exec(", "image("}) ||
+		slices.ContainsFunc([]string{"rtd", "call", "register", "register.id", "exec"}, func(name string) bool { return namesAlone(f, name) }) ||
+		otherWorkbook(f)
+}
+
+// namesAlone says a formula has a name on its own, as a function passed to another
+// (LET, MAP) is. A sheet or a name of the workbook's own called the same is
+// refused too, which is the safe side.
+func namesAlone(f, name string) bool {
+	for i := 0; ; {
+		j := strings.Index(f[i:], name)
+		if j < 0 {
+			return false
+		}
+		j += i
+		if (j == 0 || !nameChar(f[j-1])) && (j+len(name) == len(f) || !nameChar(f[j+len(name)])) {
+			return true
+		}
+		i = j + len(name)
+	}
+}
+
+func nameChar(b byte) bool {
+	return b == '_' || b == '.' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b >= 0x80
+}
+
+// otherWorkbook says a formula refers to a workbook by its name in brackets, as in
+// '\\server\share\[Book.xlsx]Sheet1'!A1, which Excel opens to update: a name in
+// brackets with a file's extension or a path in it, or after a path. A table's
+// column with a dot in its name is refused too, which is the safe side.
+func otherWorkbook(f string) bool {
+	for i := 0; ; {
+		open := strings.IndexByte(f[i:], '[')
+		if open < 0 {
+			return false
+		}
+		open += i
+		closing := strings.IndexByte(f[open:], ']')
+		if closing < 0 {
+			return false
+		}
+		closing += open
+		if strings.ContainsAny(f[open:closing], `./\:`) || (open > 0 && strings.ContainsRune(`/\:`, rune(f[open-1]))) {
+			return true
+		}
+		i = open + 1
+	}
+}
+
+// unescapeXString undoes _xHHHH_ escapes.
+func unescapeXString(f string) string {
+	var b strings.Builder
+	for i := 0; i < len(f); {
+		if i+7 <= len(f) && f[i] == '_' && (f[i+1] == 'x' || f[i+1] == 'X') && f[i+6] == '_' {
+			if r, err := strconv.ParseUint(f[i+2:i+6], 16, 32); err == nil {
+				b.WriteRune(rune(r))
+				i += 7
+				continue
+			}
+		}
+		b.WriteByte(f[i])
+		i++
+	}
+	return b.String()
+}
 
 func (c *officeCheck) contentType(lower string) string {
 	if ct, ok := c.types[lower]; ok {
@@ -624,11 +700,13 @@ func firstWord(kept, text string) string {
 	if strings.HasSuffix(kept, " ") {
 		return kept
 	}
-	s := strings.TrimLeftFunc(kept+fieldText(text), func(r rune) bool { return !unicode.IsLetter(r) && r != '=' })
-	// A formula field ("= 2 + 2", "= { NUMPAGES } - 1") starts with its sign.
-	if strings.HasPrefix(s, "=") {
+	s := kept + fieldText(text)
+	// A formula field ("= 2 + 2", "= { NUMPAGES } - 1") starts with its sign. Only
+	// first: a word after anything else is read as it was before.
+	if kept == "" && strings.HasPrefix(strings.TrimLeftFunc(s, unicode.IsSpace), "=") {
 		return "= "
 	}
+	s = strings.TrimLeftFunc(s, func(r rune) bool { return !unicode.IsLetter(r) })
 	if i := strings.IndexFunc(s, func(r rune) bool { return !unicode.IsLetter(r) }); i >= 0 {
 		return s[:i] + " "
 	}
