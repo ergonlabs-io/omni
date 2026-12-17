@@ -23,8 +23,13 @@ export const openOptions = (request: ApprovalRequest, refusal?: ApprovalRefusal 
 // A yes that has to come from the person. Where the app can ask them, it says it will.
 // Where it can't, it shows the daemon's words and what to run in Terminal: the app
 // can't run it for you, and that's the point of it.
-export function AtATerminal({ refusal, here = false }: { refusal: ApprovalRefusal; here?: boolean }) {
+// A step in omni's browser is the exception: in omni's own signed app, the press is the
+// yes (the daemon checks the app's signature), and only elsewhere does the dialog follow.
+export function AtATerminal({ refusal, here = false, browser = false }: { refusal: ApprovalRefusal; here?: boolean; browser?: boolean }) {
   const command = useCommand(refusal.command)
+  if (here && browser) {
+    return <div className="terminal-only">Choosing Allow here is your yes. If omni can’t confirm this is its own signed app, it asks you once more in a dialog of its own.</div>
+  }
   if (here) {
     return <div className="terminal-only">When you choose Allow, omni asks you once more in a dialog of its own, so it knows the yes is yours.</div>
   }

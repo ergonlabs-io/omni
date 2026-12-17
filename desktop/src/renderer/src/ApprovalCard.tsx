@@ -20,6 +20,9 @@ import { Icon } from './Icon'
 import { CommandLines, Marked, MarkedLines } from './Marked'
 import type { Decide } from './useScenarioLog'
 
+// The browser's tiers, the steps the daemon takes one press for from the signed app.
+const BROWSER_TIERS = new Set(['0', '1', '2', 'practice'])
+
 type Props = {
   request: ApprovalRequest
   decision?: ApprovalDecision
@@ -194,7 +197,7 @@ export function ApprovalCard({ request, decision, tainted, taintWhy, refusal, on
             </div>
           </blockquote>
         )}
-        {refusal && <AtATerminal refusal={refusal} here={here} />}
+        {refusal && <AtATerminal refusal={refusal} here={here} browser={BROWSER_TIERS.has(subject.action?.tier ?? '')} />}
         {gate === 'wait' && <div className="label">Allowing waits until the whole address has been read.</div>}
         <div className="acts">
           {options.map((o) => {
