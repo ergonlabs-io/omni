@@ -129,9 +129,18 @@ func fileKind(data []byte, given string) (ext, why string) {
 // csvFormulas says a CSV has a cell a spreadsheet would read as a formula, split on
 // any separator one might guess: a comma, a semicolon or a tab.
 func csvFormulas(data []byte) bool {
-	cells := strings.FieldsFunc(string(data), func(r rune) bool { return r == ',' || r == ';' || r == '\t' || r == '\n' || r == '\r' })
+	text := string(data)
+	// A first line "sep=" tells Excel the separator, which could be any character.
+	if first, _, _ := strings.Cut(strings.TrimPrefix(text, "\ufeff"), "\n"); strings.HasPrefix(strings.ToLower(strings.TrimSpace(first)), "sep=") {
+		return true
+	}
+	cells := strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ';' || r == '\t' || r == '\n' || r == '\r' || r == '|' })
 	for _, cell := range cells {
-		c := strings.TrimLeft(cell, " \"'")
+		// A byte order mark, or any other character that draws nothing, is dropped
+		// before the first one a spreadsheet reads.
+		c := strings.TrimLeftFunc(cell, func(r rune) bool {
+			return r == ' ' || r == '"' || r == '\'' || r == '\ufeff' || unicode.Is(unicode.Cf, r) || unicode.IsSpace(r)
+		})
 		if c == "" || !strings.ContainsRune("=+-@\uff1d\uff0b\uff0d\uff20", []rune(c)[0]) {
 			continue
 		}

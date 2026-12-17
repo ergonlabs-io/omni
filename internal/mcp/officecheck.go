@@ -142,7 +142,7 @@ type officeCheck struct {
 }
 
 // runWords are in content types and relationship types of what runs or is pulled in.
-var runWords = []string{"macroenabled", "vba", "activex", "oleobject", "macrosheet", "externallink", "connections", "querytable", "x-msdownload"}
+var runWords = []string{"macroenabled", "vba", "activex", "oleobject", "macrosheet", "externallink", "connections", "querytable", "x-msdownload", "webextension", "taskpane"}
 
 // pulledIn are relationship types, by their last segment, lower case, whose target
 // Office runs, embeds from another program, or pulls content from.
@@ -151,11 +151,12 @@ var pulledIn = map[string]bool{
 	"afchunk": true, "subdocument": true, "attachedtemplate": true, "externallink": true,
 	"externallinkpath": true, "connections": true, "querytable": true, "vbaproject": true,
 	"wordvbadata": true, "xlmacrosheet": true, "xlintlmacrosheet": true, "frame": true,
+	"webextension": true, "webextensiontaskpanes": true, "taskpanes": true,
 }
 
 // fetching are Word field codes that include, link to or exchange data with
 // something outside the document.
-var fetching = map[string]bool{"INCLUDEPICTURE": true, "INCLUDETEXT": true, "INCLUDE": true, "DDE": true, "DDEAUTO": true, "LINK": true, "IMPORT": true}
+var fetching = map[string]bool{"INCLUDEPICTURE": true, "INCLUDETEXT": true, "INCLUDE": true, "DDE": true, "DDEAUTO": true, "LINK": true, "IMPORT": true, "DATABASE": true}
 
 func hasAny(s string, words []string) bool {
 	s = strings.ToLower(s)
@@ -240,11 +241,12 @@ func (c *officeCheck) readXML(name string, body []byte) error {
 	d := xml.NewDecoder(bytes.NewReader(body))
 	types := name == "[content_types].xml"
 	rels := strings.HasSuffix(name, ".rels")
-	sheet := strings.HasPrefix(name, "xl/")
 	var (
 		fields  []*strings.Builder // Word's complex fields, open now, innermost last
 		inInstr bool
-		inF     bool
+		// formula is the text of a formula being read, whole: the decoder splits
+		// text at a comment or a CDATA section, which Excel joins.
+		formula *strings.Builder
 		root    = true
 	)
 	for {
@@ -307,22 +309,27 @@ func (c *officeCheck) readXML(name string, body []byte) error {
 				}
 			case local == "instrText":
 				inInstr = true
-			case sheet && local == "f":
-				inF = true
+			case formulaElement(t.Name):
+				formula = &strings.Builder{}
 			}
 		case xml.EndElement:
 			switch t.Name.Local {
 			case "instrText":
 				inInstr = false
-			case "f":
-				inF = false
+			default:
+				if formula != nil && formulaElement(t.Name) {
+					if reachingFormula(formula.String()) {
+						return errRefused(whyExternal)
+					}
+					formula = nil
+				}
 			}
 		case xml.CharData:
 			if inInstr && len(fields) > 0 {
 				fields[len(fields)-1].Write(t)
 			}
-			if inF && reachingFormula(string(t)) {
-				return errRefused(whyExternal)
+			if formula != nil {
+				formula.Write(t)
 			}
 		}
 	}
@@ -341,10 +348,24 @@ func fetchingField(instr string) bool {
 	return len(words) > 0 && fetching[words[0]]
 }
 
+// formulaElement is an element that holds a formula, in any part: Office finds a
+// worksheet by its relationships, not its name, so where it is says nothing. A cell's
+// formula, a defined name, and a conditional format's or a validation's formulas.
+// Office Math's fraction (m:f) is no formula.
+func formulaElement(n xml.Name) bool {
+	switch n.Local {
+	case "f":
+		return !strings.Contains(n.Space, "officeDocument/2006/math")
+	case "definedName", "formula", "formula1", "formula2":
+		return true
+	}
+	return false
+}
+
 // reachingFormula says a cell's formula reaches outside the workbook: the web, or
 // another program by DDE (program|topic!item).
 func reachingFormula(f string) bool {
-	return strings.ContainsRune(f, '|') || hasAny(f, []string{"webservice", "filterxml", "rtd(", "call(", "register(", "exec("})
+	return strings.ContainsRune(f, '|') || hasAny(f, []string{"webservice", "filterxml", "rtd(", "call(", "register(", "exec(", "image("})
 }
 
 func (c *officeCheck) contentType(lower string) string {
