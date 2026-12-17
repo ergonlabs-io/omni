@@ -71,7 +71,7 @@ func TestClassAboveDeclaredStopsAndAsks(t *testing.T) {
 	})
 }
 
-// The questions a practice run asks: typing a page's words, and the GET form's button,
+// The questions a practice run asks: typing, and the GET form's button,
 // which is worded as what the interceptor does rather than as a send that can't be
 // taken back.
 func TestPracticePromptWording(t *testing.T) {
@@ -105,7 +105,8 @@ func TestPracticePromptWording(t *testing.T) {
 	if !strings.Contains(submit.Title, "The practice browser blocks it before it is sent, unless it is a GET.") || strings.Contains(submit.Title, "may not be possible to take back") {
 		t.Errorf("submit worded %q", submit.Title)
 	}
-	if !strings.Contains(submit.Title, "in the practice browser") || typed.Subject.Action.Flow != event.FlowPage {
+	// The model's typed words are never the page's: they could carry a file it read.
+	if !strings.Contains(submit.Title, "in the practice browser") || typed.Subject.Action.Flow != event.FlowCrossOrigin {
 		t.Errorf("typed %+v", typed.Subject.Action)
 	}
 }

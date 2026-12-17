@@ -452,7 +452,11 @@ func (c *call) consent(w waitingRequest, p ConfirmParams) (string, error) {
 		if !approvalview.Addresses(&b, "", *con, read, true) {
 			return "", errNotWhole
 		}
-		approvalview.Withheld(&b, "", *con)
+		// The dialog is the person's own, at this computer: what is typed is shown in
+		// it, as the site gets it as it is typed.
+		if !approvalview.Typed(&b, "", *con, read) {
+			return "", errNotWhole
+		}
 	}
 	if d := s.Document; d != nil && !approvalview.Document(&b, "", *d) {
 		return "", errNotWhole

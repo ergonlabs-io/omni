@@ -128,7 +128,7 @@ const (
 	ClassRead     ActionClass = "read"     // reading or scrolling a page
 	ClassNavigate ActionClass = "navigate" // going to a URL
 	ClassDismiss  ActionClass = "dismiss"  // closing a cookie banner or a notice, by a button omni names
-	ClassType     ActionClass = "type"     // putting text into a page, without sending it
+	ClassType     ActionClass = "type"     // putting text into a page, which its script can read as it is typed
 	ClassDownload ActionClass = "download"
 	ClassSubmit   ActionClass = "submit"   // submitting, sending or publishing
 	ClassSignIn   ActionClass = "signin"   // signing in, a password or a second factor

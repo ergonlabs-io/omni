@@ -136,6 +136,8 @@ func (m *Servers) judge(b *browsing, tool string, in input, plan stepPlan, actio
 			j.grant = policy.GrantTyping
 			return j
 		}
+		// The text is the person's own words, which the question says.
+		action.Flow = event.FlowRequest
 		j.offer = event.GrantTyping
 	case clickTool:
 		if !plan.Dismiss || plan.Target != "" || plan.Scripted || !isDismissName(plan.Label) {

@@ -170,7 +170,7 @@ func TestAPersonIsAskedAboutTheConsequenceAndNothingThePageSays(t *testing.T) {
 	}{
 		{navigateTool, event.StepDone, "Went to " + origin + "."},
 		{"browser_read", event.StepDone, "Read a page on " + origin + "."},
-		{typeTool, event.StepDone, "Typed into a page on " + origin + ", without sending it. You said yes first."},
+		{typeTool, event.StepDone, "Typed into a page on " + origin + ". You said yes first."},
 		{clickTool, event.StepRejected, "Didn't pay on " + origin + ": nobody said yes."},
 	}
 	got := l.steps()

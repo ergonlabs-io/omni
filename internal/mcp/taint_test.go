@@ -42,8 +42,17 @@ func TestAStepsWordsArePagesOnlyWhenPagesAloneTainted(t *testing.T) {
 				seen["http://127.0.0.1:8081"] = true
 			}
 			conn := &connection{browsing: &browsing{seen: seen, typed: map[string]event.ActionFlow{}}}
-			if got := m.flow(conn, typeTool, typed, origin, stepPlan{}); got != c.want {
+			// An option chosen on a page is words as the session has them; typed
+			// text, which the model wrote, is never the page's.
+			if got := m.flow(conn, selectTool, typed, origin, stepPlan{}); got != c.want {
 				t.Errorf("flow %q, want %q", got, c.want)
+			}
+			want := c.want
+			if want == event.FlowPage {
+				want = event.FlowCrossOrigin
+			}
+			if got := m.flow(conn, typeTool, typed, origin, stepPlan{}); got != want {
+				t.Errorf("typing: flow %q, want %q", got, want)
 			}
 		})
 	}

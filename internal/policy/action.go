@@ -198,7 +198,7 @@ var (
 		event.ClassRead:     "Read a page on %s",
 		event.ClassNavigate: "Go to %s",
 		event.ClassDismiss:  "Close a notice on %s",
-		event.ClassType:     "Type into a page on %s, without sending it",
+		event.ClassType:     "Type into a page on %s",
 		event.ClassDownload: "Download a file from %s",
 		event.ClassSubmit:   "Submit, send or publish something on %s",
 		event.ClassSignIn:   "Sign in on %s, or give it a password or a code",
@@ -236,7 +236,9 @@ var undoWords = map[event.ActionClass]struct {
 	event.ClassRead:     {event.UndoYes, "Nothing on the site changes."},
 	event.ClassNavigate: {event.UndoYes, "You can go back."},
 	event.ClassDismiss:  {event.UndoYes, "It only closes a notice."},
-	event.ClassType:     {event.UndoYes, "Nothing is sent yet."},
+	// A page's script can read a field as it is typed and send it on at once, so
+	// typing is giving the text to the site, whether or not anything is submitted.
+	event.ClassType:     {event.UndoMaybeNot, "The site can read what is typed as it is typed, before anything is submitted, so it may not be possible to take back."},
 	event.ClassDownload: {event.UndoYes, "You can delete the file afterwards."},
 	event.ClassSubmit:   {event.UndoMaybeNot, "Once sent, it may not be possible to take back."},
 	event.ClassSignIn:   {event.UndoMaybeNot, "Once signed in, the site knows it is you, and that may not be possible to take back."},
@@ -321,7 +323,7 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 			"It asks before typing, sending or downloading anything there."
 	case event.GrantTyping:
 		c.Summary = "Type what you wrote into " + origin
-		title = c.Summary + ", " + c.Browser + "? Nothing is sent yet. For the rest of this task omni types your own words there without asking, " +
+		title = c.Summary + ", " + c.Browser + "? The site can read what is typed as it is typed. For the rest of this task omni types your own words there without asking, " +
 			"and asks before typing anything else, sending or downloading."
 	}
 	if c.Grants == "" {
@@ -449,7 +451,7 @@ var (
 		event.ClassRead:     "Read a page on %s",
 		event.ClassNavigate: "Went to %s",
 		event.ClassDismiss:  "Closed a notice on %s",
-		event.ClassType:     "Typed into a page on %s, without sending it",
+		event.ClassType:     "Typed into a page on %s",
 		event.ClassDownload: "Downloaded a file from %s",
 		event.ClassSubmit:   "Submitted, sent or published something on %s",
 		event.ClassSignIn:   "Signed in on %s",

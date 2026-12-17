@@ -199,3 +199,42 @@ func TestBodySaysWhatUnaskedStepsLeft(t *testing.T) {
 		t.Errorf("said so with none:\n%s", b.String())
 	}
 }
+
+// A typed text, withheld from the log, is shown whole from the capture, quoted, with
+// what was typed before that a submit may send; one that can't be read isn't whole.
+func TestTypedShowsWhatIsTypedWhole(t *testing.T) {
+	kept, err := json.Marshal(map[string]any{"values": []event.ConsequenceValue{
+		{Label: event.ValueTyped, Value: "PROJECT-FILE ‮secret"},
+		{Label: event.ValueTypedBefore, Value: "7 Moss Walk"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := event.Consequence{Values: []event.ConsequenceValue{
+		{Label: event.ValueTyped, Value: event.Withheld("PROJECT-FILE ‮secret")},
+		{Label: event.ValueTypedBefore, Value: event.Withheld("7 Moss Walk")},
+	}, Detail: &event.Capture{SHA256: "abc", Session: "ses_1"}}
+	read := func(event.SessionID, event.Capture) ([]byte, bool, error) { return kept, false, nil }
+	var b strings.Builder
+	if !Typed(&b, "", c, read) {
+		t.Fatalf("not whole: %s", b.String())
+	}
+	for _, want := range []string{"what it types, whole: \"PROJECT-FILE \\u202esecret\"", `typed there before, whole, which this may send: "7 Moss Walk"`} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, b.String())
+		}
+	}
+	if Typed(&b, "", event.Consequence{Values: c.Values}, nil) {
+		t.Error("a typed text with no capture was said to be shown")
+	}
+	if Typed(&b, "", c, func(event.SessionID, event.Capture) ([]byte, bool, error) { return nil, true, nil }) {
+		t.Error("a typed text no longer kept was said to be shown")
+	}
+	short, _ := json.Marshal(map[string]any{"values": kept[:0]})
+	if Typed(&b, "", c, func(event.SessionID, event.Capture) ([]byte, bool, error) { return short, false, nil }) {
+		t.Error("a capture missing the typed text was said to show it")
+	}
+	if !Typed(&b, "", event.Consequence{Values: []event.ConsequenceValue{{Label: event.ValueTyped, Value: "shown already"}}}, nil) {
+		t.Error("a text already among the values needs no capture")
+	}
+}

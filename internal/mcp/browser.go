@@ -331,7 +331,8 @@ func goesTo(tool string) bool {
 // whatever its flow. A submit carries what was typed on that origin, and anything sent
 // to another origin is cross-origin.
 //
-// An address is the page's only if the page offered it as a link. One the model wrote
+// An address is the page's only if the page offered it as a link, and typed text is
+// never the page's. One the model wrote
 // can carry anything the session holds in its path or query, a project file it read
 // included, as files in the project don't taint: so it is cross-origin data, which is
 // asked about with the address shown.
@@ -369,9 +370,16 @@ func (m *Servers) flow(conn *connection, tool string, in input, origin string, p
 			sent = event.FlowCrossOrigin
 		}
 	case typeTool:
+		// Text the model wrote, as an address it wrote, can carry anything the session
+		// holds, a project file included, and the page has it as it is typed: it is
+		// asked about as data from elsewhere, unless judge finds it is the person's own
+		// words (flow request).
 		sent = words
+		if words == event.FlowPage {
+			sent = event.FlowCrossOrigin
+		}
 		if args.Submit {
-			sent = policy.HighestFlow(words, typed)
+			sent = policy.HighestFlow(sent, typed)
 		}
 	case clickTool, downloadTool:
 		sent = typed

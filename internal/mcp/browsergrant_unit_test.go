@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -142,5 +143,35 @@ func TestANoticeClosesWithoutAskingOnlyWherePagesAloneWereRead(t *testing.T) {
 	r.by = []event.TaintKind{event.TaintPage, event.TaintFile}
 	if j := dismiss(); j.grant != "" {
 		t.Errorf("a notice closed without asking after a file was read: %+v", j)
+	}
+}
+
+// Text the model types is never the page's words, even where that page is all the
+// session read: it could carry a project file, which doesn't taint, and the page has
+// it as it is typed. Only the person's own words are flow request.
+func TestTypedTextIsNeverThePagesWords(t *testing.T) {
+	t.Parallel()
+	r := newGrantRig("my address is 7 Moss Walk, Portland")
+	r.tainted = true
+	const site = "https://repairs.example"
+	conn := &connection{}
+	conn.browsing = r.b
+	r.b.seen[site] = true
+	args := func(text string) input {
+		raw, _ := json.Marshal(map[string]any{"ref": "e1", "text": text})
+		return input{Arguments: raw}
+	}
+	if got := r.m.flow(conn, typeTool, args("api_key=sk-planted"), site, stepPlan{Field: "f1"}); got != event.FlowCrossOrigin {
+		t.Fatalf("the model's text typed on the only site read: %s", got)
+	}
+	r.b.grants.granted(event.GrantSite, site)
+	action := event.Action{Origin: site, Tier: event.TierBrowse, Class: event.ClassType, Flow: event.FlowCrossOrigin}
+	j := r.m.judge(r.b, typeTool, args("7 Moss Walk, Portland"), stepPlan{Field: "f1"}, &action)
+	if j.offer != event.GrantTyping || action.Flow != event.FlowRequest {
+		t.Fatalf("the person's own words, first typing: %+v %+v", j, action)
+	}
+	action = event.Action{Origin: site, Tier: event.TierBrowse, Class: event.ClassType, Flow: event.FlowCrossOrigin}
+	if j := r.m.judge(r.b, typeTool, args("api_key=sk-planted"), stepPlan{Field: "f2"}, &action); j.offer != "" || action.Flow != event.FlowCrossOrigin {
+		t.Fatalf("other text: %+v %+v", j, action)
 	}
 }

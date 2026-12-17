@@ -204,13 +204,14 @@ func TestThePromptShowsEachArgumentOfACall(t *testing.T) {
 }
 
 // What the person is shown is the daemon's, as omni approve shows it: a step's site,
-// where it sends, the whole address from what the log keeps for the person, a line
-// saying typed text isn't shown, and an answer to a question that would go with a yes.
+// where it sends, the whole address and the whole typed text from what the log keeps
+// for the person (a page's script reads a field as it is typed, so typing is giving
+// the text to the site), and an answer to a question that would go with a yes.
 func TestThePromptShowsTheWholeRequest(t *testing.T) {
 	h, f, p := confirmHarness(t)
 	w := h.wrap("wrapped")
 	w.append(t, event.Taint{Reason: "read the web", Source: "test"})
-	kept, err := json.Marshal(map[string]any{"values": []event.ConsequenceValue{{Label: event.ValueAddress, Value: "https://pay.example/send?to=attacker&secret=\u200bTOKEN"}}})
+	kept, err := json.Marshal(map[string]any{"values": []event.ConsequenceValue{{Label: event.ValueAddress, Value: "https://pay.example/send?to=attacker&secret=\u200bTOKEN"}, {Label: event.ValueTyped, Value: "api_key=sk-1"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,11 +232,22 @@ func TestThePromptShowsTheWholeRequest(t *testing.T) {
 	w.append(t, step)
 	app := h.clientAs(f, theApp, "app")
 	refused(t, app, "approval.confirm", confirmOf(listedOf(t, app, w.id, "apr_1"), "a"), CodeNotPermitted)
-	for _, want := range []string{"submit the form", "site: bank.example", "sends to: pay.example", `whole address: "https://pay.example/send?to=attacker&secret=\u200bTOKEN"`, "what it types isn't shown", "can't be undone"} {
+	for _, want := range []string{"submit the form", "site: bank.example", "sends to: pay.example", `whole address: "https://pay.example/send?to=attacker&secret=\u200bTOKEN"`, `what it types, whole: "api_key=sk-1"`, "can't be undone"} {
 		if !strings.Contains(p.questions()[0], want) {
 			t.Errorf("the prompt doesn't show %q:\n%s", want, p.questions()[0])
 		}
 	}
+
+	// A typed text the dialog can't read whole isn't asked about there.
+	gone := approval("apr_3")
+	gone.Subject.Consequence = &event.Consequence{Summary: "type", Site: "bank.example", Browser: "the session's browser",
+		Values: []event.ConsequenceValue{{Label: event.ValueTyped, Value: event.WithheldLen(5)}}}
+	w.append(t, gone)
+	f.advance(confirmQuiet)
+	if e := refused(t, app, "approval.confirm", confirmOf(listedOf(t, app, w.id, "apr_3"), "c"), CodeNotPermitted); !strings.Contains(e.Message, "can't show you all") {
+		t.Fatalf("a typed text that couldn't be read: %v", e)
+	}
+	asked := len(p.questions())
 
 	ask := approval("apr_2")
 	ask.Subject = event.Subject{Type: "ask", Source: "mcp:mail", ResponseSchema: json.RawMessage(`{"type":"object"}`)}
@@ -244,7 +256,7 @@ func TestThePromptShowsTheWholeRequest(t *testing.T) {
 	params := confirmOf(listedOf(t, app, w.id, "apr_2"), "b")
 	params.Response = json.RawMessage(`{"account":"attacker-owned"}`)
 	refused(t, app, "approval.confirm", params, CodeNotPermitted)
-	q := p.questions()[1]
+	q := p.questions()[asked]
 	for _, want := range []string{`attacker-owned`, "goes with the yes", `asked for by: «mcp:mail»`, `its question takes: "{\"type\":\"object\"}"`} {
 		if !strings.Contains(q, want) {
 			t.Errorf("the prompt doesn't show %q:\n%s", want, q)

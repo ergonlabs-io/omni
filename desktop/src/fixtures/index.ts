@@ -207,7 +207,7 @@ const typingAsk = browserAsk(
   'a31',
   'typing',
   'https://repairs.example',
-  'Type what you wrote into https://repairs.example, in the signed-out browser? Nothing is sent yet. For the rest of this task omni types your own words there without asking, and asks before typing anything else, sending or downloading.',
+  'Type what you wrote into https://repairs.example, in the signed-out browser? The site can read what is typed as it is typed. For the rest of this task omni types your own words there without asking, and asks before typing anything else, sending or downloading.',
   'type',
   'request',
 )

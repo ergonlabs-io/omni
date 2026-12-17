@@ -505,7 +505,7 @@ func TestAPageReadTaintsTheLiveSessionAndTypingAsks(t *testing.T) {
 	if !strings.Contains(out, "not approved") || l.gate.count() != 1 {
 		t.Fatalf("typing after a page read: %s; asked %d times", out, l.gate.count())
 	}
-	if asked := l.gate.last(); asked.Subject.Action == nil || asked.Subject.Action.Class != event.ClassType || asked.Subject.Action.Flow != event.FlowPage {
+	if asked := l.gate.last(); asked.Subject.Action == nil || asked.Subject.Action.Class != event.ClassType || asked.Subject.Action.Flow != event.FlowCrossOrigin {
 		t.Errorf("asked %+v", asked)
 	}
 }
@@ -738,7 +738,7 @@ func TestEveryStepIsJudgedAsAnAction(t *testing.T) {
 	if out := l.text("browser_type", map[string]any{"ref": email, "text": "person@example.invalid"}); !strings.Contains(out, "Now at") {
 		t.Fatalf("type: %s", out)
 	}
-	if a := l.lastAction(); a.Class != event.ClassType || a.Flow != event.FlowPage {
+	if a := l.lastAction(); a.Class != event.ClassType || a.Flow != event.FlowCrossOrigin {
 		t.Errorf("type: %+v", a)
 	}
 	asked := l.gate.last()

@@ -116,6 +116,66 @@ func Withheld(w io.Writer, indent string, c event.Consequence) {
 	}
 }
 
+// Typed shows the text a step types, and what was typed on the site before that a
+// submit may send, whole and quoted, from the approval's capture. A page's script can
+// read a field as it is typed, so typing is giving the text to the site, and a person
+// can't judge that without reading it. It is for the daemon's own dialog, which only
+// the person at this computer sees; a terminal keeps what it is shown, so omni
+// approve says the text is withheld instead (Withheld).
+// whole says whether every typed text the consequence names was shown.
+func Typed(w io.Writer, indent string, c event.Consequence, read ReadCapture) (whole bool) {
+	typed := func(l event.ValueLabel) bool { return l == event.ValueTyped || l == event.ValueTypedBefore }
+	// A text already among the values is shown with them; one withheld there is in the
+	// capture.
+	withheld := func(v event.ConsequenceValue) bool { return typed(v.Label) && event.IsWithheld(v.Value) }
+	expects := slices.ContainsFunc(c.Values, withheld)
+	if !expects {
+		return true
+	}
+	if c.Detail == nil || read == nil || c.Detail.Session == "" {
+		fmt.Fprintf(w, "%swhat it types: isn't available here, so it isn't shown\n", indent)
+		return false
+	}
+	data, gone, err := read(c.Detail.Session, *c.Detail)
+	var kept struct {
+		Values []event.ConsequenceValue `json:"values"`
+	}
+	switch {
+	case err != nil:
+		fmt.Fprintf(w, "%swhat it types: couldn't be read: %s\n", indent, one(err.Error()))
+		return false
+	case gone:
+		fmt.Fprintf(w, "%swhat it types: no longer kept, so it isn't shown\n", indent)
+		return false
+	case json.Unmarshal(data, &kept) != nil:
+		fmt.Fprintf(w, "%swhat it types: what is kept isn't omni's list of values\n", indent)
+		return false
+	}
+	want := 0
+	for _, v := range c.Values {
+		if withheld(v) {
+			want++
+		}
+	}
+	shown := 0
+	for _, v := range kept.Values {
+		if !typed(v.Label) {
+			continue
+		}
+		shown++
+		label := "what it types, whole"
+		if v.Label == event.ValueTypedBefore {
+			label = "typed there before, whole, which this may send"
+		}
+		fmt.Fprintf(w, "%s%s: %s\n", indent, label, strconv.QuoteToASCII(strings.ToValidUTF8(v.Value, string(utf8.RuneError))))
+	}
+	if shown != want {
+		fmt.Fprintf(w, "%swhat it types: what is kept doesn't match the request\n", indent)
+		return false
+	}
+	return true
+}
+
 // Document shows what a document edit would change. The path, its source and each
 // line of the patch are the document's own words, so each is quoted (Quote), whole,
 // behind omni's "| ", where none can pass for a line of omni's or hide a character.
