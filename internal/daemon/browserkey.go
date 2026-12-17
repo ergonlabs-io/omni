@@ -22,6 +22,16 @@ import (
 // practice sites under the fixed key, refuses to start instead of being read with a
 // key that can't. There is no migration: that would mean reading the person's Chrome
 // key, which is what this avoids. Linux is unaffected.
+//
+// A browser that keeps no sign-ins, which is omni's below the signed-in level, is
+// Chrome for Testing too on real websites, but under Chromium's fixed key: its
+// profile is emptied before every launch, so nothing in it is worth a key the Mac
+// holds, and it never looks in the login Keychain. Its marker says "signed_out".
+// Real websites never run in the person's own Chrome or Edge: macOS hands links,
+// Dock clicks and Apple Events for an app's bundle id to whichever copy of it is
+// running, so while omni drove the person's Chrome a link they clicked elsewhere,
+// token and all, would open in the agent's browser. Chrome for Testing has a bundle
+// id of its own.
 
 // keyMarker is the file in a profile that says which key its cookies are under.
 const keyMarker = "omni-key.json"
@@ -31,7 +41,8 @@ const keyMarker = "omni-key.json"
 // omni's. A profile's marker says the same.
 const keychainClaim = "chrome-keychain.json"
 
-// profileKey is a profile's marker. Store is "keychain" or "mock".
+// profileKey is a profile's marker. Store is "keychain", "mock" (practice sites) or
+// "signed_out" (real websites, keeping no sign-ins).
 type profileKey struct {
 	Store   string `json:"store"`
 	Item    string `json:"item,omitempty"`
@@ -67,9 +78,10 @@ var (
 	errMockKey error = driver.KeyRefusal("This project's browser was made for practice sites, under Chromium's fixed key, so it can't keep " +
 		"real sign-ins. Clear the project's browser and start it again")
 	// errSharedItem is a Keychain item omni would key with that something else made.
-	errSharedItem error = driver.KeyRefusal(fmt.Sprintf("Your login Keychain already has an item named %q, and omni didn't make it: a Chromium you run, "+
-		"or a test tool, did. omni's Chrome for Testing would key its cookies with it, sharing that key, so the browser won't "+
-		"start for real websites. If nothing you use needs that item, delete it in Keychain Access and start the browser again",
+	// It never asks the person to remove the item: another app may need it.
+	errSharedItem error = driver.KeyRefusal(fmt.Sprintf("omni's browser can't keep sign-ins on this Mac: another app already keeps "+
+		"its own key in your login Keychain under the name omni's browser would use (%q), and omni won't share another app's key. "+
+		"Below the level where it keeps sign-ins, omni's browser doesn't use that key, so it still works there",
 		driver.KeychainItem))
 )
 
@@ -79,6 +91,15 @@ var (
 // it didn't make.
 func keyProfile(home, profile, version string) error {
 	m, err := readKey(profile)
+	if err == nil && m.Store == "signed_out" {
+		// A browser that kept no sign-ins, and whose profile it emptied as it started:
+		// nothing in it is worth keeping, and nothing in it is under a key the Mac
+		// holds, so it starts again empty and is checked as a new profile is.
+		if err := os.RemoveAll(profile); err != nil {
+			return fmt.Errorf("the browser's profile couldn't be emptied, so it won't start: %w", err)
+		}
+		err = os.ErrNotExist
+	}
 	switch {
 	case err == nil:
 		if m.Store == "mock" {
@@ -116,6 +137,37 @@ func markMock(profile string) error {
 	}
 	return writeKey(profile, profileKey{Store: "mock"})
 }
+
+// markSignedOut writes the marker of a browser that keeps no sign-ins on real
+// websites, in a profile it has just emptied.
+func markSignedOut(profile string) error {
+	return writeKey(profile, profileKey{Store: "signed_out", Browser: "cft"})
+}
+
+// notReady is a launch refused because omni's Chrome for Testing isn't there, or
+// isn't what was installed, in words an agent can pass on as they are. It names no
+// command: the app offers to download Chrome for Testing, and nothing a session runs
+// should try to. It is still driver.ErrNoCfT or driver.ErrCfTChanged, so the app can
+// tell which.
+func notReady(err error) error {
+	switch {
+	case errors.Is(err, driver.ErrNoCfT):
+		return browserNotReady{err, "omni's browser isn't ready yet: Chrome for Testing, the browser it runs on this Mac, isn't installed. " +
+			"The omni app can download it; it isn't something to install from a session. Try again once it's ready"}
+	case errors.Is(err, driver.ErrCfTChanged):
+		return browserNotReady{err, "omni's browser can't start: its copy of Chrome for Testing isn't what omni installed, so omni won't run it. " +
+			"The omni app can download it again; it isn't something to install from a session"}
+	}
+	return err
+}
+
+type browserNotReady struct {
+	err   error
+	words string
+}
+
+func (e browserNotReady) Error() string { return e.words }
+func (e browserNotReady) Unwrap() error { return e.err }
 
 func readKey(profile string) (profileKey, error) {
 	var m profileKey

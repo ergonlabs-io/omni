@@ -75,8 +75,21 @@ func prepareBrowser(home string, headed func() bool) func(firstparty.Definition,
 			// container with no keyring, so its cookies keep Chromium's fixed key.
 			keys, noKey = nil, nil
 		}
+		signedOut := def.KeepsSignIns() != nil
+		if goos == "darwin" && signedOut {
+			// A browser that keeps no sign-ins starts from an empty profile every time,
+			// headless, and nobody can take it over to sign in, so it needs no key the
+			// Mac holds: its cookies keep Chromium's fixed key, as practice sites' do.
+			// It never asks the login Keychain, so an item another Chromium made there
+			// is no reason for it not to start.
+			keys, noKey = nil, nil
+		}
 		own := ownKey(keys)
-		if def.KeepsSignIns() != nil || (own && cftStopped()) {
+		// On macOS real websites get only omni's own Chrome for Testing, which this
+		// omni pins, signed out or not. Practice sites, and a bench build's browser,
+		// get the Chrome or Edge this computer has.
+		cft := goos == "darwin" && def.Level > enablement.Mock && !benchProfiles
+		if signedOut || (own && cftStopped()) {
 			if err := os.RemoveAll(profile); err != nil {
 				return nil, fmt.Errorf("the browser's profile couldn't be emptied, so it won't start: %w", err)
 			}
@@ -85,14 +98,20 @@ func prepareBrowser(home string, headed func() bool) func(firstparty.Definition,
 			return nil, noKey
 		}
 		var chrome driver.Chrome
-		if own {
+		switch {
+		case own || cft:
 			if chrome, err = findCfT(filepath.Join(home, shippedServers)); err != nil {
+				return nil, notReady(err)
+			}
+			if own {
+				err = keyProfile(home, profile, chrome.Version)
+			} else {
+				err = markSignedOut(profile)
+			}
+			if err != nil {
 				return nil, err
 			}
-			if err := keyProfile(home, profile, chrome.Version); err != nil {
-				return nil, err
-			}
-		} else {
+		default:
 			if chrome, err = driver.FindChrome(); err != nil {
 				return nil, err
 			}

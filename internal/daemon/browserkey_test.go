@@ -81,12 +81,13 @@ func TestOnAMacRealSitesGetOnlyChromeForTesting(t *testing.T) {
 		t.Errorf("omni didn't record that the item is its own: %v", err)
 	}
 
-	// Without it installed, the refusal names the command, and nothing else is tried.
+	// Without it installed, the refusal is words an agent passes on, with no command
+	// in them for it to run, and nothing else is tried.
 	findCfT = func(string) (driver.Chrome, error) {
 		return driver.CfT{Root: home, Version: "158.0.8127.107", Archive: driver.Archive{Size: 200_359_156}}.Find()
 	}
 	_, err = prepare(keptAt(enablement.PublicSites), firstparty.Scope{Project: "prj_OTHER1"})
-	if !errors.Is(err, driver.ErrNoCfT) || !strings.Contains(err.Error(), "omni setup chrome") || !strings.Contains(err.Error(), "not your Chrome") {
+	if !errors.Is(err, driver.ErrNoCfT) || strings.Contains(err.Error(), "omni setup") || !strings.Contains(err.Error(), "The omni app can download it") {
 		t.Fatalf("not installed: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(home, "browser", "prj_OTHER1", keyMarker)); err == nil {
@@ -178,8 +179,14 @@ func TestAKeychainItemOmniDidntMakeIsRefused(t *testing.T) {
 	home := t.TempDir()
 	prepare := prepareBrowser(home, func() bool { return false })
 	_, err := prepare(keptAt(enablement.PublicSites), firstparty.Scope{Project: "prj_ABC234"})
-	if !errors.Is(err, errSharedItem) || !strings.Contains(err.Error(), `"Chromium Safe Storage"`) || !strings.Contains(err.Error(), "Keychain Access") {
+	if !errors.Is(err, errSharedItem) || !strings.Contains(err.Error(), `"Chromium Safe Storage"`) || !strings.Contains(err.Error(), "won't share") {
 		t.Fatalf("shared: %v", err)
+	}
+	// Another app may need that item: the person is never told to remove it.
+	for _, w := range []string{"delete", "Delete", "remove", "Keychain Access"} {
+		if strings.Contains(err.Error(), w) {
+			t.Errorf("the refusal says %q: %v", w, err)
+		}
 	}
 	if !isKeyRefusal(err) {
 		t.Error("a shared item isn't called another key")
@@ -269,5 +276,83 @@ func TestABrowserThatKeepsNoSignInsIsNeverHeaded(t *testing.T) {
 		if !slices.Contains(args, c.mode) {
 			t.Errorf("%s: want %s in %v", name, c.mode, args)
 		}
+	}
+}
+
+// The browser as it ships keeps no sign-ins, so on a Mac it runs omni's Chrome for
+// Testing under Chromium's fixed key, never asks the login Keychain, and starts when
+// another Chromium already made the item omni's would use.
+func TestASignedOutBrowserStartsBesideAnotherChromiumsKeychainItem(t *testing.T) {
+	item := true // made by something else, and not claimed
+	cft, keychain := onMac(t, &item)
+	home := t.TempDir()
+	def := firstparty.Catalog()[0]
+	if def.KeepsSignIns() == nil {
+		t.Skip("the shipped browser keeps sign-ins now: TestAKeychainItemOmniDidntMakeIsRefused covers it")
+	}
+	profile := filepath.Join(home, "browser", "prj_ABC234")
+	os.MkdirAll(profile, 0o700)
+	os.WriteFile(filepath.Join(profile, "left"), []byte("a cookie"), 0o600)
+	prepare := prepareBrowser(home, func() bool { return true })
+	args, err := prepare(def, firstparty.Scope{Project: "prj_ABC234"})
+	if err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	at := slices.Index(args, "--chrome")
+	if at < 0 || args[at+1] != fakeCfT || slices.Contains(args, "--os-keys") || !slices.Contains(args, "--headless") {
+		t.Fatalf("args %v", args)
+	}
+	if *cft != 1 || *keychain != 0 {
+		t.Errorf("Chrome for Testing asked %d times, the Keychain %d", *cft, *keychain)
+	}
+	if !gone(t, filepath.Join(profile, "left")) {
+		t.Error("the profile wasn't emptied")
+	}
+	if m, err := readKey(profile); err != nil || m.Store != "signed_out" {
+		t.Errorf("marker %+v %v", m, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, keychainClaim)); err == nil {
+		t.Error("omni claimed an item it never asked about")
+	}
+
+	// Without Chrome for Testing it doesn't fall back to this computer's Chrome: it
+	// says, in words to pass on, that the browser isn't ready.
+	findCfT = func(string) (driver.Chrome, error) {
+		return driver.CfT{Root: home, Version: "158.0.8127.107", Archive: driver.Archive{Size: 200_359_156}}.Find()
+	}
+	_, err = prepare(def, firstparty.Scope{Project: "prj_OTHER1"})
+	if !errors.Is(err, driver.ErrNoCfT) || strings.Contains(err.Error(), "omni setup") || strings.Contains(err.Error(), "Keychain") {
+		t.Fatalf("not installed: %v", err)
+	}
+}
+
+// A profile a signed-out browser left is emptied and keyed afresh once the browser
+// keeps sign-ins, after the same check of the Keychain as a new one gets.
+func TestASignedOutProfileIsKeyedAfreshLater(t *testing.T) {
+	item := false
+	_, keychain := onMac(t, &item)
+	home := t.TempDir()
+	profile := filepath.Join(home, "browser", "prj_ABC234")
+	if err := markSignedOut(profile); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(profile, "left"), []byte("a cookie"), 0o600)
+	prepare := prepareBrowser(home, func() bool { return false })
+	if _, err := prepare(keptAt(enablement.SignedIn), firstparty.Scope{Project: "prj_ABC234"}); err != nil {
+		t.Fatal(err)
+	}
+	if !gone(t, filepath.Join(profile, "left")) || *keychain != 1 {
+		t.Errorf("emptied %v, Keychain asked %d times", gone(t, filepath.Join(profile, "left")), *keychain)
+	}
+	if m, err := readKey(profile); err != nil || m.Store != "keychain" || m.Item != driver.KeychainItem {
+		t.Errorf("marker %+v %v", m, err)
+	}
+	// An item something else made still refuses it, as it would a new profile.
+	item = true
+	home = t.TempDir()
+	profile = filepath.Join(home, "browser", "prj_ABC234")
+	markSignedOut(profile)
+	if _, err := prepareBrowser(home, func() bool { return false })(keptAt(enablement.SignedIn), firstparty.Scope{Project: "prj_ABC234"}); !errors.Is(err, errSharedItem) {
+		t.Fatalf("shared: %v", err)
 	}
 }

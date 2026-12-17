@@ -134,6 +134,12 @@ func checkSite(raw string) (string, error) {
 // signed-in level up. On macOS, age is how many days old omni's Chrome for Testing is
 // (driver.CfTAge); elsewhere it is ignored.
 func atRestSentence(osKeyed, kept bool, fixedKey, age int) string {
+	if !osKeyed && !kept && fixedKey == 0 {
+		// Practice sites, or real websites below the signed-in level: on macOS that
+		// browser asks for no key the Mac holds (internal/daemon/browserkey.go).
+		return "This browser keeps no sign-ins: its profile is emptied each time it starts, and nobody can sign in to it. " +
+			"Until then its cookies are kept under Chromium's fixed key, which anything that can read the profile can undo."
+	}
 	if fixedKey > 0 {
 		return "Some of this browser's cookies are kept under Chromium's fixed key, not your keyring, which anything that can read " +
 			"the profile can undo. It won't start again until you clear the project's browser."
