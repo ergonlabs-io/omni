@@ -54,7 +54,7 @@ func allBodies() []Body {
 			Subject: Subject{
 				Type: "tool", Tool: "bash", Command: "go test ./...", Escalation: EscalateNetwork,
 				ResponseSchema: json.RawMessage(`{"type":"object"}`), FieldOrder: []string{"name"}, Source: "mcp:docs",
-				Hosts:  []string{"example.com:443"},
+				Hosts: []string{"example.com:443"}, Unasked: 3,
 				Action: &Action{Origin: "https://shop.example", Tier: TierBrowse, Class: ClassRead, Flow: FlowNone},
 				Consequence: &Consequence{
 					Summary: "Pay on https://shop.example", Site: "https://shop.example", SendsTo: "https://pay.example",
