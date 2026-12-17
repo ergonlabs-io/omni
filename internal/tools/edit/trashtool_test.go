@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/tools"
+	"github.com/ergonlabs-io/omni/internal/trash"
 )
 
 func (b *bench) trash(paths ...string) (trashOutcome, tools.Result) {
@@ -72,4 +75,30 @@ func TestTheTrashToolWithoutATrashDeletesNothing(t *testing.T) {
 		t.Errorf("%+v", out)
 	}
 	b.wantContent("mine.txt", "m")
+}
+
+// A file that can't go to the Trash stays where it was, and the agent is told so, and
+// not to put it in the Trash folder itself.
+func TestTheTrashToolSaysAFileThatCouldntGoIsStillThere(t *testing.T) {
+	b := newBench(t)
+	b.write("groceries.txt", "milk")
+	// A Trash that is a file can take nothing: a stand-in for one the sandbox hides.
+	notADir := filepath.Join(t.TempDir(), "Trash")
+	if err := os.WriteFile(notADir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.bin = trash.New(notADir, runtime.GOOS == "linux")
+	out, res := b.trash("groceries.txt")
+	if !res.IsError || out.Status != StatusRejected || len(out.Failed) != 1 || len(out.Trashed) != 0 {
+		t.Fatalf("%+v", out)
+	}
+	for _, want := range []string{"still where it was", "never into the Trash folder yourself"} {
+		if !strings.Contains(out.Message, want) {
+			t.Errorf("%q isn't in %q", want, out.Message)
+		}
+	}
+	if strings.Contains(out.Message, "take") {
+		t.Errorf("says it can be taken back: %q", out.Message)
+	}
+	b.wantContent("groceries.txt", "milk")
 }

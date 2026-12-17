@@ -324,6 +324,10 @@ func (s *Session) resolve(turn event.TurnID, c provider.ToolCall) *pending {
 				// carries: the model is told of the command, in the turn's context.
 				call.Name, call.Input = tools.TrashToolName, paths
 				tool = edit.NewTrash(s.cfg.Trash)
+			} else if why, refused := tools.TrashMisuse(in.Command); refused {
+				// Nothing of it runs and nobody is asked: the agent is told to send
+				// trash on its own, which is asked about as the trash tool.
+				tool = unavailable{name: call.Name, why: why}
 			}
 		}
 	}

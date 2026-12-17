@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -147,7 +148,8 @@ func commandDeletes(name string, args []string, at *shellPlace, d *Deletion, dep
 		at.cd(args)
 	case "xargs", "parallel":
 		for _, a := range args {
-			if b := path.Base(a); b == "rm" || b == "unlink" || b == "shred" {
+			if b := path.Base(a); b == "rm" || b == "unlink" || b == "shred" || b == TrashToolName {
+				d.Trash = d.Trash || b == TrashToolName
 				d.Unsure = append(d.Unsure, base+" "+b)
 				return
 			}
@@ -167,6 +169,11 @@ func commandDeletes(name string, args []string, at *shellPlace, d *Deletion, dep
 		d.Trash = true
 		for _, a := range operands(args) {
 			at.target(a, d)
+		}
+	case "osascript":
+		if finderDeletes.MatchString(strings.Join(args, " ")) {
+			d.Trash = true
+			d.Unsure = append(d.Unsure, "osascript")
 		}
 	case "rm", "unlink", "shred", "srm":
 		for _, a := range operands(args) {
@@ -188,6 +195,10 @@ func commandDeletes(name string, args []string, at *shellPlace, d *Deletion, dep
 		}
 	}
 }
+
+// finderDeletes says an osascript asks the Finder to delete something, which moves it
+// to the Trash.
+var finderDeletes = regexp.MustCompile(`(?is)\bFinder\b.*\bdelete\b`)
 
 func looksLikeDuration(w string) bool {
 	return w != "" && strings.Trim(w, "0123456789.smhd") == ""
@@ -298,8 +309,9 @@ func findDeletes(args []string, at *shellPlace, d *Deletion) {
 			deletes = true
 		}
 		if (a == "-exec" || a == "-execdir" || a == "-ok" || a == "-okdir") && i+1 < len(args) {
-			if b := path.Base(args[i+1]); b == "rm" || b == "unlink" || b == "shred" || b == "mv" {
+			if b := path.Base(args[i+1]); b == "rm" || b == "unlink" || b == "shred" || b == "mv" || b == TrashToolName {
 				deletes = true
+				d.Trash = d.Trash || b == TrashToolName
 			}
 		}
 	}
@@ -443,3 +455,56 @@ func InterceptTrash(command, dir string) (json.RawMessage, bool) {
 	}{paths})
 	return raw, err == nil
 }
+
+// TrashMisuse says why a bash command that isn't a plain, lone `trash <paths>` (see
+// InterceptTrash) is refused before anything runs, and whether it is.
+//
+// A command that runs trash with anything else, or through something else (a chain,
+// xargs, find -exec, sh -c, the Finder), is refused rather than taken apart: splitting
+// it would make calls the agent never made, each with an ask of its own, and change
+// what the chain meant (a cd before it, an && after it). Refused, the agent sends
+// trash alone, which is the trash tool's ask that names the files. In bash the Trash
+// can't be reached anyway (the sandbox hides it), so a refusal only stops a step that
+// would fail, and the person's ask is never skipped: it is still asked.
+//
+// A command that names the Trash folder (~/.Trash, or a volume's .Trashes) is refused
+// too: it is the person's, and the agent has no business making, reading or writing in
+// it. Testing caught an agent whose trash failed make ~/.Trash and mv a file into it.
+//
+// Like Deletes this is a reading of the text, not a boundary: a command that spells
+// either some other way gets past it. In the sandbox the Trash is hidden, so that
+// fails; a command run outside the sandbox is one the person was asked about whole.
+func TrashMisuse(command string) (string, bool) {
+	if trashFolder.MatchString(command) {
+		return TrashFolderRefused, true
+	}
+	var d Deletion
+	shellDeletes(command, &shellPlace{}, &d, 0)
+	if d.Trash {
+		return TrashNotAloneRefused, true
+	}
+	// A substitution inside quotes isn't split into commands: its text is read for
+	// trash where a command starts.
+	if _, opaque := lexShell(command); opaque && trashCommand.MatchString(command) {
+		return TrashNotAloneRefused, true
+	}
+	return "", false
+}
+
+// trashCommand is trash where a command starts, after a separator or a substitution's
+// opening.
+var trashCommand = regexp.MustCompile("(^|[;&|(`{]|\\$\\()\\s*(\\S*/)?trash(\\s|$|[;&|)`}])")
+
+// trashFolder is a path with the Trash folder in it, in any case: the disk ignores case.
+var trashFolder = regexp.MustCompile(`(?i)(^|[/\s'"=:(])\.trash(es)?($|[/\s'";&|)])`)
+
+// What the agent reads of a refused command. They name nothing from the command:
+// they are omni's words only.
+const (
+	TrashNotAloneRefused = "omni didn't run this command, and nothing in it ran: it moves files to the Trash together with other commands, or through another program. " +
+		"To move the person's files to the Trash, run `trash <paths>` as a bash call of its own, with nothing before or after it (no cd, &&, ;, | or flags), " +
+		"with paths from the working directory. The person is asked first."
+	TrashFolderRefused = "omni didn't run this command, and nothing in it ran: it names the Trash folder, which is the person's. " +
+		"Never create, read or write in the Trash folder, or move files into it yourself. " +
+		"To move the person's files to the Trash, run `trash <paths>` as a bash call of its own; if that fails, tell the person what happened."
+)

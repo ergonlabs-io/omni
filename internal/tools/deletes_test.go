@@ -138,3 +138,59 @@ func TestInterceptTrash(t *testing.T) {
 		}
 	}
 }
+
+func TestTrashMisuse(t *testing.T) {
+	for cmd, want := range map[string]string{
+		`cd /x && ls -la && trash "groceries.txt" && echo done`: TrashNotAloneRefused,
+		`trash a; ls`:                            TrashNotAloneRefused,
+		`trash -v a.txt`:                         TrashNotAloneRefused,
+		`ls | xargs trash`:                       TrashNotAloneRefused,
+		`find . -name '*.log' -exec trash {} \;`: TrashNotAloneRefused,
+		`sh -c 'trash a.txt'`:                    TrashNotAloneRefused,
+		`sudo /usr/bin/trash a.txt 2>&1`:         TrashNotAloneRefused,
+		`env FOO=1 trash a.txt > out`:            TrashNotAloneRefused,
+		`echo "$(trash a.txt)"`:                  TrashNotAloneRefused,
+		`osascript -e 'tell application "Finder" to delete POSIX file "/x/a"'`: TrashNotAloneRefused,
+		`mkdir -p "$HOME/.Trash"`:           TrashFolderRefused,
+		`mv groceries.txt ~/.Trash/`:        TrashFolderRefused,
+		`ls -la ${HOME}/.trash`:             TrashFolderRefused,
+		`cd ~ && cp a .Trash`:               TrashFolderRefused,
+		`rm -rf /Volumes/Disk/.Trashes/501`: TrashFolderRefused,
+		`python3 -c "import os; os.rename('a', os.path.expanduser('~/.Trash/a'))"`: TrashFolderRefused,
+		// Words that only mention it are left alone.
+		`grep -r trash notes/`:            "",
+		`git commit -m "empty the trash"`: "",
+		`ls trash/ trash.txt my-trash`:    "",
+		`cat notes.trash .trash-old`:      "",
+		`echo ok && ls`:                   "",
+		`osascript -e 'tell application "Finder" to open POSIX file "/x/a"'`: "",
+	} {
+		got, refused := TrashMisuse(cmd)
+		if got != want || refused != (want != "") {
+			t.Errorf("%s: %v %q", cmd, refused, got)
+		}
+	}
+}
+
+// Every bash command the delete check reads as going to the Trash is refused, unless
+// it is the lone trash the trash tool takes. So the delete check's Trash question is
+// only ever asked about the trash and edit tools, whose moves really go there.
+func TestEveryBashTrashIsTheTrashToolOrRefused(t *testing.T) {
+	for _, cmd := range []string{
+		"trash a", "trash a b && ls", "cd x; trash a", "ls | xargs trash", "parallel trash ::: a",
+		"find . -exec trash {} +", "bash -lc 'trash a'", "nohup trash a", "timeout 5 trash a",
+		"command trash a", "exec /usr/bin/trash a", "if true; then trash a; fi",
+		`osascript -e 'tell app "Finder" to delete (POSIX file "/a")'`,
+	} {
+		input, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Deletes("bash", input, "/w", "/h").Trash {
+			t.Errorf("%s: not read as a Trash", cmd)
+			continue
+		}
+		_, lone := InterceptTrash(cmd, "/w")
+		_, refused := TrashMisuse(cmd)
+		if !lone && !refused {
+			t.Errorf("%s: taken %v, refused %v", cmd, lone, refused)
+		}
+	}
+}

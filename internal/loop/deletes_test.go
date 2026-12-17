@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/tools"
 	"github.com/ergonlabs-io/omni/internal/trash"
 )
 
@@ -171,6 +173,10 @@ func TestATrashCommandMovesFilesToTheTrash(t *testing.T) {
 	if req.Subject.Tool != "trash" || !strings.Contains(req.Title, "Move to the Trash 2 of your files?") || !strings.Contains(req.Title, `"Old/a.txt"`) {
 		t.Fatalf("%+v", req)
 	}
+	// Taking them back is said once they are in the Trash, not before.
+	if strings.Contains(req.Title, "back") {
+		t.Errorf("the question promises what hasn't happened: %q", req.Title)
+	}
 	b.decide(req.ApprovalID, event.AllowOnce)
 	b.waitTurns(1)
 	if err := stop(); err != nil {
@@ -190,6 +196,9 @@ func TestATrashCommandMovesFilesToTheTrash(t *testing.T) {
 	}
 	if !slices.Equal(got, []string{"a.txt", "notes.txt"}) {
 		t.Errorf("Trash holds %v", got)
+	}
+	if out := finalCall(t, b.entries(), "c1"); !strings.Contains(string(out.RawOutput), "take them back from the Trash") {
+		t.Errorf("not told they can be taken back: %s", out.RawOutput)
 	}
 }
 
@@ -211,5 +220,67 @@ func TestATaintedDeleteIsAskedOnce(t *testing.T) {
 	}
 	if n := len(requestsOn(b.entries())); n != 1 || b.exists("notes.txt") {
 		t.Fatalf("%d asks, exists %v", n, b.exists("notes.txt"))
+	}
+}
+
+// A trash run with other commands is refused before any of it runs, and nobody is
+// asked: the agent is told to send trash on its own, which is the plain Trash ask.
+// So is a command that names the Trash folder. Nothing reaches any Trash here.
+func TestATrashInAChainOrTheTrashFolderIsRefusedBeforeItRuns(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ command, want string }{
+		"a chain":          {`cd . && ls -la && trash "notes.txt" && echo ok > ran`, tools.TrashNotAloneRefused},
+		"through sh":       {`sh -c 'trash notes.txt' && echo ok > ran`, tools.TrashNotAloneRefused},
+		"a flag":           {`trash -v notes.txt`, tools.TrashNotAloneRefused},
+		"the Trash itself": {`mkdir -p "$HOME/.Trash" && mv notes.txt ~/.Trash/ && echo ok > ran`, tools.TrashFolderRefused},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := newBench(t, reply(bashCall("c1", c.command)), reply(text("done")))
+			b.gate = true
+			b.keepCheckpoints()
+			b.bin = trash.New(filepath.Join(t.TempDir(), "Trash"), runtime.GOOS == "linux")
+			b.file("notes.txt", "mine\n")
+			b.say("delete notes.txt")
+			b.complete(1)
+			if reqs := requestsOn(b.entries()); len(reqs) != 0 {
+				t.Fatalf("asked: %+v", reqs)
+			}
+			if !b.exists("notes.txt") || b.exists("ran") {
+				t.Fatal("something of it ran")
+			}
+			out := finalCall(t, b.entries(), "c1")
+			if out.Status != event.ToolFailed || !strings.Contains(string(out.RawOutput), "nothing in it ran") || !strings.Contains(string(out.RawOutput), c.want[len(c.want)-40:]) {
+				t.Errorf("%s: %s", out.Status, out.RawOutput)
+			}
+		})
+	}
+}
+
+// A no to a delete step reaches the agent as a no to that step, with the person's own
+// words: "you declined the deletion" is not what they said.
+func TestANoToADeleteCarriesThePersonsWords(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, reply(bashCall("c1", "rm notes.txt")), reply(text("done")))
+	b.gate = true
+	b.keepCheckpoints()
+	b.file("notes.txt", "mine\n")
+	stop := b.start(b.session())
+	b.say("tidy up")
+	req := b.waitForRequest()
+	item := event.Item{ID: event.ItemID("answer:" + randomID()), Version: event.Version, Body: event.ApprovalDecision{
+		ApprovalID: req.ApprovalID, Decision: event.RejectOnce, By: "phone", Message: "Don't change my Trash folder."}}
+	if _, err := b.log.Append(context.Background(), b.lease.Epoch(), item); err != nil {
+		t.Fatal(err)
+	}
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	out := string(finalCall(t, b.entries(), "c1").RawOutput)
+	for _, want := range []string{"said no to this step", `deleting \"notes.txt\"`, "Don't change my Trash folder.", "don't look for another way"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q isn't in %s", want, out)
+		}
 	}
 }

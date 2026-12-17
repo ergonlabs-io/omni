@@ -193,10 +193,10 @@ func (t *TrashTool) run(ctx context.Context, input json.RawMessage, env tools.En
 		out.Message = fmt.Sprintf("Moved %d %s to the Trash. The person can take them back from the Trash, or by putting this turn back.", len(out.Trashed), plural(len(out.Trashed), "file", "files"))
 	case len(out.Trashed) == 0:
 		out.Status = StatusRejected
-		out.Message = "Nothing was moved to the Trash."
+		out.Message = "Nothing was moved to the Trash: every file is still where it was. " + trashFailedNote
 	default:
 		out.Status = "partial"
-		out.Message = fmt.Sprintf("Moved %d %s to the Trash; %d couldn't go and are where they were.", len(out.Trashed), plural(len(out.Trashed), "file", "files"), len(out.Failed))
+		out.Message = fmt.Sprintf("Moved %d %s to the Trash; %d couldn't go and are still where they were. ", len(out.Trashed), plural(len(out.Trashed), "file", "files"), len(out.Failed)) + trashFailedNote
 	}
 	raw, err := json.Marshal(out)
 	if err != nil {
@@ -206,6 +206,10 @@ func (t *TrashTool) run(ctx context.Context, input json.RawMessage, env tools.En
 }
 
 var errTooMany = errors.New("too many files")
+
+// trashFailedNote is what the agent is told to do when a file couldn't go. Testing
+// caught an agent whose Trash failed make ~/.Trash itself and mv the file into it.
+const trashFailedNote = "Don't move them to the Trash another way, and never into the Trash folder yourself: tell the person which files couldn't go, and why."
 
 // move takes one file to the Trash through its folder, held open and checked with
 // the sandbox, so a link swapped in on the way leads nowhere it may not go.

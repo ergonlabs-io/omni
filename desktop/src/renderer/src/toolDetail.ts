@@ -26,6 +26,7 @@ const KNOWN: Record<string, string[]> = {
   todo: ['steps'],
   message: ['id', 'to', 'urgent', 'waiting', 'topic', 'paths', 'dropped', 'expires_at', 'cancelled', 'pending', 'superseded', 'refused', 'channel', 'queued', 'unnamed'],
   spawn: ['session', 'status', 'summary', 'artifacts'],
+  trash: ['status', 'message', 'trashed', 'failed'],
 }
 
 // stopped ends a sentence the daemon wrote the way an error is written, with no full stop.
@@ -61,6 +62,7 @@ export function toolDetail(input: unknown, output: unknown, title: string, tool 
     if (typeof out.exitCode === 'number') detail.facts.push(`Exit ${out.exitCode}`)
     if (typeof out.wallMs === 'number') detail.facts.push(`${(out.wallMs / 1000).toFixed(1)}s`)
     if (tool === 'edit') editFacts(out, detail)
+    if (tool === 'trash') trashFacts(out, detail)
     if (tool === 'search' && out.truncated === true) detail.facts.push('Cut short')
     if (tool === 'read' && typeof out.startLine === 'number' && typeof out.endLine === 'number' && out.endLine > 0) {
       detail.facts.push(`Lines ${out.startLine}–${out.endLine}${typeof out.totalLines === 'number' ? ` of ${out.totalLines}` : ''}`)
@@ -78,6 +80,26 @@ export function toolDetail(input: unknown, output: unknown, title: string, tool 
   // How long it took isn't worth opening a row for, on its own.
   const empty = !detail.command && !detail.problem && !detail.text && !detail.note && detail.rest === undefined && (tool !== 'edit' || detail.facts.length === 0)
   return empty ? undefined : detail
+}
+
+// trashFacts says what a step that moves files to the Trash did, from what it reports
+// moved and what it reports couldn't go: that a file can be taken back from the Trash
+// is said only of a file that is there. Why a file couldn't go is quoted as it came.
+function trashFacts(out: Record<string, unknown>, detail: ToolDetail): void {
+  const paths = (list: unknown): Record<string, unknown>[] => (Array.isArray(list) ? list.map(record).filter((f): f is Record<string, unknown> => typeof f?.path === 'string') : [])
+  const trashed = paths(out.trashed)
+  const failed = paths(out.failed)
+  if (trashed.length > 0) {
+    const them = trashed.length === 1 ? 'it' : 'them'
+    detail.note = `Moved ${trashed.length === 1 ? `“${trashed[0]!.path as string}”` : `${trashed.length} files`} to the Trash. You can take ${them} back from the Trash, or by putting this turn back.`
+  }
+  if (failed.length > 0) {
+    const lines = failed.map((f) => `“${f.path as string}”${typeof f.why === 'string' && f.why ? `: ${f.why}` : ''}`)
+    detail.problem = `${failed.length === 1 ? 'This file' : 'These files'} couldn’t be moved to the Trash, and ${failed.length === 1 ? 'is' : 'are'} still where ${failed.length === 1 ? 'it was' : 'they were'}: ${lines.join('; ')}`
+  } else if (trashed.length === 0 && typeof out.message === 'string' && out.message) {
+    // Refused before anything moved, such as a path it may not touch.
+    detail.problem = out.message
+  }
 }
 
 function editFacts(out: Record<string, unknown>, detail: ToolDetail): void {

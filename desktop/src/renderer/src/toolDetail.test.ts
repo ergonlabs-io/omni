@@ -42,6 +42,22 @@ describe('toolDetail', () => {
     expect(toolDetail({}, { matches: 'x', ranked: true }, 'search', 'search')!.rest).toContain('ranked')
   })
 
+  it('says a file can be taken back from the Trash only once it is there', () => {
+    const moved = toolDetail({ paths: ['groceries.txt'] }, { status: 'applied', message: 'Moved 1 file to the Trash.', trashed: [{ path: 'groceries.txt', trash: '/x' }] }, 'groceries.txt', 'trash')!
+    expect(moved.note).toBe('Moved “groceries.txt” to the Trash. You can take it back from the Trash, or by putting this turn back.')
+    expect(moved.problem).toBeUndefined()
+    expect(moved.rest).toBeUndefined()
+    const failed = toolDetail({ paths: ['groceries.txt'] }, { status: 'rejected', message: 'Nothing was moved to the Trash.', failed: [{ path: 'groceries.txt', why: 'not permitted' }] }, 'groceries.txt', 'trash')!
+    expect(failed.note).toBeUndefined()
+    expect(failed.problem).toBe('This file couldn’t be moved to the Trash, and is still where it was: “groceries.txt”: not permitted')
+    const some = toolDetail({}, { status: 'partial', trashed: [{ path: 'a' }, { path: 'b' }], failed: [{ path: 'c', why: 'busy' }, { path: 'd', why: '' }] }, 'a and 3 more', 'trash')!
+    expect(some.note).toContain('Moved 2 files to the Trash. You can take them back')
+    expect(some.problem).toBe('These files couldn’t be moved to the Trash, and are still where they were: “c”: busy; “d”')
+    const refused = toolDetail({}, { status: 'rejected', message: 'missing.txt: no such file. Nothing was moved to the Trash.' }, 'missing.txt', 'trash')!
+    expect(refused.problem).toBe('missing.txt: no such file. Nothing was moved to the Trash.')
+    expect(refused.note).toBeUndefined()
+  })
+
   it('keeps JSON for a tool it doesn’t know', () => {
     expect(toolDetail({}, { content: [1] }, 'mcp', 'mcp')!.rest).toContain('content')
     expect(toolDetail({}, { error: { code: 7 } }, 'x', 'toString')!.rest).toContain('code')

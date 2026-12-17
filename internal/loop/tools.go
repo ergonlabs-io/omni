@@ -73,8 +73,9 @@ const (
 	messageSchema      = `{"type":"object","properties":{"to":{"type":"string"},"type":{"type":"string"},"text":{"type":"string"},"reply_to":{"type":"string"},"topic":{"type":"string","description":"Stable contract question key for ask/answer; notify invalidates stored answers."},"paths":{"type":"array","items":{"type":"string"}},"channel":{"type":"string"},"cancel":{"type":"boolean"},"force_fresh":{"type":"boolean","description":"For ask: bypass stored answers and reach the session."},"refs":{"type":"array","items":{"type":"string"}},"status":{"type":"string"},"urgent":{"type":"boolean"}},"required":["to"]}`
 )
 
-// unavailable is a tool a model made up. A call is still a call, so it is logged,
-// and the model reads why it failed.
+// unavailable is a call that can't run: a tool a model made up, or a command omni
+// refuses before anything of it runs (tools.TrashMisuse). A call is still a call, so it
+// is logged, and the model reads why it failed. why is omni's own words.
 type unavailable struct {
 	name, why string
 }

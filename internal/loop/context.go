@@ -53,7 +53,8 @@ const scratchNote = "Scratch folder: %s (TMPDIR in bash). Put temporary files th
 // documentsNote does, so it costs the frozen prefix nothing. A file removed with rm
 // never reaches the person's Trash, where they would look for it, and a deletion
 // isn't permanent while its turn can be put back.
-const trashNote = "To delete the person's files, run `trash <paths>` in bash: they go to the person's Trash, and the person is asked first. " +
+const trashNote = "To delete the person's files, run `trash <paths>` in bash as a call of its own, with nothing before or after it: they go to the person's Trash, and the person is asked first. " +
+	"Never create, read or write in the Trash folder (~/.Trash) or move files into it yourself; if trash fails, tell the person. " +
 	"Use rm only for files you made yourself in the scratch folder. Every turn can be put back, so never call a deletion permanent."
 
 // documentsNote steers the model to `omni doc` for Office files. It sits in the

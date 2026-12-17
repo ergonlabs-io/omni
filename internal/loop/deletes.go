@@ -59,6 +59,9 @@ func (s *Session) askBeforeDeleting(ctx context.Context, call tools.Call, env to
 		return nil
 	}
 	what := "deleting " + ask.summary()
+	if ask.trash {
+		what = "moving " + ask.summary() + " to the Trash"
+	}
 	if env.Gate == nil {
 		return fmt.Errorf("%s needs the person's yes, and this session has nobody to ask, so it did not happen. Leave their files as they are", what)
 	}
@@ -75,7 +78,15 @@ func (s *Session) askBeforeDeleting(ctx context.Context, call tools.Call, env to
 		return err
 	}
 	if decision.Decision != event.AllowOnce {
-		return fmt.Errorf("the person said no to %s, so nothing ran and their files are as they were", what)
+		// The no is to this step, as the person saw it: what it would do is named, and
+		// so are their own words when they gave any. Testing caught an agent told only
+		// "the person said no to deleting" a file, whose step also made the Trash
+		// folder, tell them they had declined the deletion, and try again the way they
+		// had just said not to.
+		if decision.IsAutomatic {
+			return fmt.Errorf("this step, %s, was not approved, so nothing ran and their files are as they were", what)
+		}
+		return fmt.Errorf("the person said no to this step, %s, so nothing of it ran and their files are as they were.%s", what, decision.Said())
 	}
 	return nil
 }
@@ -259,13 +270,14 @@ func (a deleteAsk) title() string {
 	for _, u := range a.unsure {
 		fmt.Fprintf(&b, "\nIt runs %q, which may delete files it doesn't name.", u)
 	}
-	them := "them"
-	if len(a.files) == 1 && !a.more && len(a.unsure) == 0 {
-		them = "it"
-	}
-	if a.trash {
-		fmt.Fprintf(&b, "\nYou can take %s back from the Trash, or by putting this turn back.", them)
-	} else {
+	// That a file can be taken back from the Trash is said once it is there (the
+	// trash tool's result), not here: the move can still fail, and the person's answer
+	// stays on the log as this question.
+	if !a.trash {
+		them := "them"
+		if len(a.files) == 1 && !a.more && len(a.unsure) == 0 {
+			them = "it"
+		}
 		fmt.Fprintf(&b, "\nPutting this turn back can bring %s back.", them)
 	}
 	return b.String()
