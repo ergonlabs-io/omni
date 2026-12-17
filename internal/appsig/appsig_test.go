@@ -83,6 +83,20 @@ func TestAnythingElseIsNotTheApp(t *testing.T) {
 		"a helper inside": func(p *Process, _ *Want) {
 			p.Path = bundle + "/Contents/Frameworks/omni Helper.app/Contents/MacOS/omni Helper"
 		},
+		// omni Browser, the copy of the app's stub the daemon's browser runs pages in, sits
+		// beside the app's binary, so its path names this bundle. Its signature is its own,
+		// so its cdhash is never the bundle's main executable's, and the requirement fails
+		// even if a page that broke it rewrote its own argv and environment to look plain.
+		"omni Browser, scrubbed": func(p *Process, _ *Want) {
+			p.Path = bundle + "/Contents/MacOS/omni Browser"
+			p.Args = []string{p.Path}
+			p.CDHash = "0b4e5f6a7c8d9e0f1a2b3c4d5e6f708192a3b4c5"
+		},
+		"omni Browser, as the driver starts it": func(p *Process, _ *Want) {
+			p.Path = bundle + "/Contents/MacOS/omni Browser"
+			p.Args = []string{p.Path, "--omni-browser-host", "--user-data-dir=/Users/p/.omni/browser/x", "--remote-debugging-pipe"}
+			p.CDHash = "0b4e5f6a7c8d9e0f1a2b3c4d5e6f708192a3b4c5"
+		},
 		"a binary not in an app":       func(p *Process, _ *Want) { p.Path = "/usr/local/bin/omni" },
 		"a signature the tool refuses": func(p *Process, _ *Want) { p.CDHash = strings.Repeat("0", 40) },
 	}
@@ -139,6 +153,15 @@ func TestTheDaemonsBundle(t *testing.T) {
 		if got := BundleOfDaemon(exe); got != want {
 			t.Errorf("%s: got %q", exe, got)
 		}
+	}
+}
+
+func TestTheAppsBrowser(t *testing.T) {
+	if got := BrowserHostOf("/Applications/omni.app/Contents/Resources/bin/omni"); got != "/Applications/omni.app/Contents/MacOS/omni Browser" {
+		t.Errorf("got %q", got)
+	}
+	if got := BrowserHostOf("/opt/homebrew/bin/omni"); got != "" {
+		t.Errorf("a daemon not in the app has no app browser, got %q", got)
 	}
 }
 

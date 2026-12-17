@@ -249,3 +249,18 @@ func BundleOfDaemon(exe string) string {
 	}
 	return b
 }
+
+// BrowserHost is the name of the browser the app carries beside its own binary, for
+// the daemon's browser to run pages in. It is a copy of the app's stub, signed apart,
+// so its code directory hash is never the app's and Judge never takes it for the app.
+const BrowserHost = "omni Browser"
+
+// BrowserHostOf is where the app a daemon at exe is inside keeps BrowserHost, or "" if
+// the daemon isn't in an app. It says where to look, not that the file is there.
+func BrowserHostOf(exe string) string {
+	b := BundleOfDaemon(exe)
+	if b == "" {
+		return ""
+	}
+	return b + "/Contents/MacOS/" + BrowserHost
+}

@@ -76,6 +76,12 @@ describe('omni Browser, the app’s Chromium for the daemon’s browser', () => 
     expect(entry).not.toMatch(/^import .* from '\.\//m)
   })
 
+  it('has one name in the packaging, here and in the daemon that looks for it', () => {
+    const root = join(__dirname, '../../..')
+    expect(require(join(root, 'desktop/scripts/lib/browser-host.cjs')).HOST_EXECUTABLE).toBe(HOST_EXECUTABLE)
+    expect(readFileSync(join(root, 'internal/appsig/appsig.go'), 'utf8')).toContain(`const BrowserHost = "${HOST_EXECUTABLE}"`)
+  })
+
   it('loads nothing of the app: no daemon client, preload, window or approvals', () => {
     const host = code('browserHost.ts')
     const imports = [...host.matchAll(/^import .* from '([^']+)'/gm)].map((m) => m[1])
