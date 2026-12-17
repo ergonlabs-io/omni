@@ -82,13 +82,13 @@ safeguard it needs, and no setting changes that: the safeguards come with update
 |---|---|---|
 | `mock` | Practice sites on this computer | Nothing |
 | `public_sites` | Real websites | Your rules, taint tracking and its gate, rules for each browser step, limits on addresses, and captures and old sessions removed on time. All in place |
-| `signed_in` | Websites you've signed in to | A way to take the browser over, sign-ins kept under a key your computer holds (measured by a person), approvals only you can give, and a security review of the browser by someone other than its authors, which hasn't been done |
-| `real_model` | A hosted model driving the browser in a native session | A review of the sandbox by someone other than its author (done 2026-11-02: tested live on macOS, and on Linux with bubblewrap, without independent probing of system calls), and the browser review above |
+| `signed_in` | Websites you've signed in to | A way to take the browser over, sign-ins kept under a key your computer holds (measured by a person), approvals only you can give, and a security review of the browser by someone other than its authors (done 2026-12-17, below). Waiting for the sign-ins to be measured |
+| `real_model` | A hosted model driving the browser in a native session | A review of the sandbox by someone other than its author (done 2026-11-02: tested live on macOS, and on Linux with bubblewrap, without independent probing of system calls), and a review of the browser by someone other than its authors (done 2026-12-17: tested live on macOS against practice sites, without Linux or signed-in profiles). All in place |
 | `real_chrome`, `computer_use` | Your own Chrome, and your other apps | Not offered |
 
 Claude Code and Codex with `--browser` don't need `real_model`: they use the browser on
-your own plan. Until a version allows `real_model`, a native session drives the browser
-only with a model on your computer. A provider's API on a key you added with
+your own plan. A native session drives the browser with a hosted model as well as one on
+your computer, signed out while `signed_in` waits. A provider's API on a key you added with
 `omni key add` is a hosted model, as is any gateway, and a backend that sets headers.
 omni takes any other backend on your computer that needs no key for a local model, but
 can't tell where it sends what it gets: a local proxy may pass it on to a hosted model.

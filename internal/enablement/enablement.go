@@ -157,9 +157,14 @@ var (
 		Where: "A reviewer other than its author tested the sandbox live on macOS, and on Linux with bubblewrap, from a fake home " +
 			"with planted fake secrets. It didn't reach independent probing of system calls, which was accepted when it closed.",
 	}}
-	// browserReview is recorded here, with what it covered, when the person who owns
-	// omni accepts it.
-	browserReview = Control{What: "an independent security review of omni's browser", by: reviewed}
+	browserReview = Control{What: "an independent security review of omni's browser", by: reviewed, checked: Record{
+		On: "2026-12-17",
+		Where: "Reviewers other than its authors tested the browser live on macOS against mock sites, with a scripted model: " +
+			"egress and the proxy, taint, site and typing grants, person-only actions, downloads, captures, injected pages, " +
+			"and the no-ask lane, including launchd from it. Four highs were fixed, and each fix re-checked until it held, before it closed. " +
+			"A model may still choose among a granted site's links without asking, up to 30 for a task, which was accepted. " +
+			"It didn't cover Linux, signed-in profiles or a hosted model.",
+	}}
 
 	attachReview = Control{What: "a security review of how omni connects to your own Chrome", by: reviewed}
 

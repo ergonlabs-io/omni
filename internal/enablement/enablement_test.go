@@ -25,11 +25,16 @@ func controls() []*Control {
 	return out
 }
 
-// Practice sites and real websites are allowed now; every level above waits.
-func TestPracticeSitesAndRealWebsitesAreAllowedNow(t *testing.T) {
+// allowedNow are the levels the code allows today: practice sites, real websites, and
+// a hosted model driving the browser now that the browser review is recorded.
+var allowedNow = []Level{Mock, PublicSites, RealModel}
+
+// Practice sites, real websites and a hosted model are allowed now; every other level
+// waits.
+func TestPracticeSitesRealWebsitesAndAHostedModelAreAllowedNow(t *testing.T) {
 	for _, l := range Levels {
 		err := Check(l)
-		if l == Mock || l == PublicSites {
+		if slices.Contains(allowedNow, l) {
 			if err != nil || len(Missing(l)) != 0 {
 				t.Errorf("%s refused: %v", l, err)
 			}
@@ -51,8 +56,8 @@ func TestPracticeSitesAndRealWebsitesAreAllowedNow(t *testing.T) {
 }
 
 // Real websites rest on captures and retention, and each points at the code that is
-// it. Signed-in sites still wait for keyed sign-ins and the browser review, and a real
-// model for the browser review, and nothing else.
+// it. A real model rested on the browser review, which is recorded, so it's allowed.
+// Signed-in sites still wait for keyed sign-ins, and nothing else.
 func TestRealWebsitesAreAllowedAndTheLevelsAboveWaitForWhatTheyNeed(t *testing.T) {
 	if captures.in != "internal/daemon/api/captures.go" || retention.in != "internal/daemon/api/retention.go" {
 		t.Fatalf("captures in %q, retention in %q", captures.in, retention.in)
@@ -60,9 +65,14 @@ func TestRealWebsitesAreAllowedAndTheLevelsAboveWaitForWhatTheyNeed(t *testing.T
 	if err := Check(PublicSites); err != nil {
 		t.Fatal(err)
 	}
+	if !browserReview.Exists() || !sandboxReview.Exists() {
+		t.Fatal("a review a real model needs isn't recorded")
+	}
+	if err := Check(RealModel); err != nil || len(Missing(RealModel)) != 0 {
+		t.Fatalf("a real model refused: %v, missing %+v", err, Missing(RealModel))
+	}
 	for l, want := range map[Level][]Control{
-		SignedIn:  {keyedSignIns, browserReview},
-		RealModel: {browserReview},
+		SignedIn: {keyedSignIns},
 	} {
 		got := Missing(l)
 		if len(got) != len(want) {
@@ -90,19 +100,27 @@ func TestALevelThatDoesntSayIsRefused(t *testing.T) {
 }
 
 // A hosted model's level is the one a person setting native.allow_real_credentials
-// might expect to have lifted, so it says it hasn't.
+// might expect to have lifted, so while it's refused it says the override hasn't. The
+// browser review is recorded now, so this clears it to see the refusal.
 func TestTheRealModelLevelSaysTheOverrideDoesntApply(t *testing.T) {
+	saved := browserReview
+	t.Cleanup(func() { browserReview = saved })
+	browserReview.checked = Record{}
 	if err := Check(RealModel); err == nil || !strings.Contains(err.Error(), "native.allow_real_credentials in omni.conf doesn't change this") {
 		t.Fatal(err)
 	}
 }
 
 // Building a control is what lifts a level: no level is lifted by anything else, and
-// each is lifted once all it builds on and needs is there.
+// each is lifted once all it builds on and needs is there. It starts from before any
+// person's check was recorded, so the reviews that have closed are part of the climb.
 func TestBuildingTheControlsLiftsALevel(t *testing.T) {
 	saved := map[*Control]Control{}
 	for _, c := range controls() {
 		saved[c] = *c
+		if c.by != built {
+			c.checked = Record{}
+		}
 	}
 	t.Cleanup(func() {
 		for c, was := range saved {
@@ -135,7 +153,12 @@ func TestBuildingTheControlsLiftsALevel(t *testing.T) {
 	if err := Check(SignedIn); err != nil {
 		t.Fatal(err)
 	}
-	// Signed-in sites wait for the browser review, which is all a real model waited for.
+	// Signed-in sites wait for the browser review; a real model waits for the sandbox
+	// review as well, and so does your own Chrome, which builds on it.
+	if Check(RealModel) == nil || Check(RealChrome) == nil {
+		t.Fatal("a real model allowed before the sandbox review")
+	}
+	build(RealModel)
 	if err := Check(RealModel); err != nil {
 		t.Fatal(err)
 	}
@@ -154,6 +177,7 @@ func TestBuildingTheControlsLiftsALevel(t *testing.T) {
 // A site's cookies are real credentials in all but name, so a profile signed in to one
 // waits for the independent review of omni's browser, as a real model does. With every
 // other control signed-in sites rely on built, they're refused until the review closes.
+// The review is recorded now, so this clears it to see them wait.
 func TestSignedInSitesWaitForTheBrowserReview(t *testing.T) {
 	saved := map[*Control]Control{}
 	for _, c := range controls() {
@@ -167,9 +191,7 @@ func TestSignedInSitesWaitForTheBrowserReview(t *testing.T) {
 	if !slices.Contains(rules[SignedIn].needs, &browserReview) {
 		t.Fatal("signed-in sites don't name the browser review")
 	}
-	if browserReview.Exists() {
-		t.Fatal("the browser review has closed: this test no longer shows signed-in sites waiting for it")
-	}
+	browserReview.checked = Record{}
 	for _, l := range []Level{PublicSites, SignedIn} {
 		for _, c := range rules[l].needs {
 			if c != &browserReview && !c.Exists() {
@@ -187,6 +209,33 @@ func TestSignedInSitesWaitForTheBrowserReview(t *testing.T) {
 	browserReview.checked = Record{On: "2026-12-07", Where: "a review in this test"}
 	if err := Check(SignedIn); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The browser review being recorded lifts nothing but what waited on it alone: signed-in
+// sites still wait for sign-ins kept under a key, and say so, and nothing a person
+// sets lifts them.
+func TestSignedInSitesStillWaitForKeyedSignIns(t *testing.T) {
+	if !browserReview.Exists() {
+		t.Fatal("the browser review isn't recorded")
+	}
+	if keyedSignIns.Exists() {
+		t.Fatal("keyed sign-ins are measured: this test no longer shows signed-in sites waiting for them")
+	}
+	err := Check(SignedIn)
+	if err == nil {
+		t.Fatal("signed-in sites allowed without keyed sign-ins")
+	}
+	if missing := Missing(SignedIn); len(missing) != 1 || missing[0].What != keyedSignIns.What {
+		t.Fatalf("missing %+v", missing)
+	}
+	for _, want := range []string{keyedSignIns.What, "no setting turns this on"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("doesn't say %q: %s", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), browserReview.What) {
+		t.Errorf("still says it waits for the browser review: %s", err)
 	}
 }
 
@@ -230,6 +279,7 @@ func TestKeyedSignInsAndTheBrowserReviewNeedARecordedCheck(t *testing.T) {
 	}
 	// Code alone doesn't make a review: in isn't read for one.
 	review := browserReview
+	review.checked = Record{}
 	review.in = "internal/enablement"
 	if review.Exists() {
 		t.Error("a review exists on a path to code")

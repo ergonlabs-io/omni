@@ -521,9 +521,11 @@ func TestOnlyWhatsTurnedOnStarts(t *testing.T) {
 
 // A server is on offer only at a level enablement allows, whatever omni.conf turns on,
 // and on a hosted model it needs that level too. A refusal says why in the person's
-// words, and nothing runs.
+// words, and nothing runs. A hosted model is allowed now, so this refuses it while it
+// shows a view on one asking for it, then shows it allowed.
 func TestOnlyWhatEnablementAllowsStarts(t *testing.T) {
 	r := newRig(t)
+	allowRealModel := firstparty.RefuseForTest(t, enablement.RealModel)
 	started := filepath.Join(r.home, "started")
 	mock := firstpartytest.Install(t, r.root, name, "started="+started)
 	on := func() []string { return []string{name} }
@@ -570,6 +572,23 @@ func TestOnlyWhatEnablementAllowsStarts(t *testing.T) {
 		t.Fatalf("mock: %v", got)
 	}
 	r.launch(t, l).Stop()
+
+	// With the real model level allowed, as it is, a view on a real model is offered
+	// what its level allows and starts it, and still not a level that is refused.
+	allowRealModel()
+	for _, level := range []enablement.Level{enablement.Mock, enablement.PublicSites} {
+		def := mock
+		def.Level = level
+		if got := r.launcher(t, def).OnRealModel().Enabled(); !slices.Equal(got, []string{name}) {
+			t.Errorf("%s on a real model: %v", level, got)
+		}
+	}
+	r.launch(t, r.launcher(t, mock).OnRealModel()).Stop()
+	signedIn := mock
+	signedIn.Level = enablement.SignedIn
+	if _, err := r.launcher(t, signedIn).OnRealModel().Launch(context.Background(), name); err == nil || !strings.Contains(err.Error(), "no setting") {
+		t.Errorf("signed-in sites on a real model: %v", err)
+	}
 	var none *firstparty.Launcher
 	if none.OnRealModel() != nil {
 		t.Error("nil isn't nil on a real model")

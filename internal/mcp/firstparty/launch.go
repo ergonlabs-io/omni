@@ -230,14 +230,19 @@ func (l *Launcher) refused(d Definition) error {
 	if d.Tier != "" && l.noBrowser != "" {
 		return browserOffError(l.noBrowser)
 	}
-	if err := enablement.Check(d.Level); err != nil {
+	if err := checkLevel(d.Level); err != nil {
 		return err
 	}
 	if l.realModel {
-		return enablement.Check(enablement.RealModel)
+		return checkLevel(enablement.RealModel)
 	}
 	return nil
 }
+
+// checkLevel is enablement.Check. It is a variable only so this package's tests can
+// refuse a level enablement now allows, and see a view still asks for it; only a test
+// file assigns it, which TestOnlyTestsChangeTheLevelCheck holds to.
+var checkLevel = enablement.Check
 
 // SignIns says why a browser keeps no sign-ins, or nil if it keeps what a person
 // signs in to in it: see Definition.KeepsSignIns. A server this view doesn't know, or

@@ -5,12 +5,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/enablement"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/firstpartytest"
@@ -286,8 +288,11 @@ func TestAPaneStartsTheBrowserAndHearsItStop(t *testing.T) {
 	eventually(t, "it says it stopped", func() bool { st := v.Status(); return !st.Running && st.Failure != nil })
 }
 
+// A pane is its session's view: what the session is refused, the pane is. A hosted
+// model is allowed now, so this refuses it here to see the pane carry the refusal.
 func TestAPaneIsRefusedWhatItsSessionIs(t *testing.T) {
 	r := newBrowserRig(t, time.Hour)
+	firstparty.RefuseForTest(t, enablement.RealModel)
 	v, err := r.l.ForSession("prj_A", "ses_1").OnRealModel().View(name)
 	if err != nil {
 		t.Fatal(err)
@@ -342,10 +347,12 @@ func TestAViewWithNoBrowserIsRefusedEveryWay(t *testing.T) {
 }
 
 // A browser a local model's session left running in the project is no way past the
-// real-model level: a session on a hosted model is refused it on lease as it is on
-// launch, and the browser stays the other session's.
+// real-model level: while that level is refused, a session on a hosted model is refused
+// it on lease as it is on launch, and the browser stays the other session's. The level
+// is allowed now, so this refuses it here.
 func TestAHostedModelCantLeaseARunningBrowser(t *testing.T) {
 	r := newBrowserRig(t, time.Hour)
+	firstparty.RefuseForTest(t, enablement.RealModel)
 	held := r.must(t, "prj_a", "ses_local")
 	held.Close()
 	hosted := r.l.ForSession("prj_a", "ses_hosted").OnRealModel()
@@ -359,4 +366,36 @@ func TestAHostedModelCantLeaseARunningBrowser(t *testing.T) {
 		t.Errorf("offered to a hosted model: %v", got)
 	}
 	r.must(t, "prj_a", "ses_local")
+}
+
+// With the browser review recorded, a hosted model's session is offered the browser,
+// gets a pane that starts it, and takes its turn with what the pane started.
+func TestAHostedModelsSessionIsOfferedTheBrowserAndGetsAPane(t *testing.T) {
+	r := newBrowserRig(t, time.Hour)
+	hosted := r.l.ForSession("prj_A", "ses_1").OnRealModel()
+	if got := hosted.Enabled(); !slices.Equal(got, []string{name}) {
+		t.Fatalf("offered to a hosted model: %v", got)
+	}
+	v, err := hosted.View(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	if err := v.Refused(); err != nil {
+		t.Fatalf("a pane on a hosted model's session: %v", err)
+	}
+	if err := v.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if st := v.Status(); !st.Running {
+		t.Fatalf("started: %+v", st)
+	}
+	c, err := hosted.Open(context.Background(), name)
+	if err != nil {
+		t.Fatalf("a hosted model's session leasing its own browser: %v", err)
+	}
+	if running, holder := r.l.Browsing("prj_A"); !running || holder != "ses_1" {
+		t.Fatalf("browsing: %v %q", running, holder)
+	}
+	c.Close()
 }

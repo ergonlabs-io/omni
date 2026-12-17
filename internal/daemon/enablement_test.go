@@ -22,8 +22,9 @@ func browserCatalog() []firstparty.Definition {
 	return []firstparty.Definition{{Name: browserServer, Program: "browser-test", SHA256: strings.Repeat("0", 64), Level: enablement.Mock}}
 }
 
-// allowedNow are the levels the code allows today: practice sites and real websites.
-var allowedNow = map[string]bool{enablement.Mock.String(): true, enablement.PublicSites.String(): true}
+// allowedNow are the levels the code allows today: practice sites, real websites, and a
+// hosted model driving the browser now that the browser review is recorded.
+var allowedNow = map[string]bool{enablement.Mock.String(): true, enablement.PublicSites.String(): true, enablement.RealModel.String(): true}
 
 func TestStatusListsEveryBrowserLevel(t *testing.T) {
 	got := readiness(t, usingLocal).Status()
@@ -67,10 +68,13 @@ func TestStatusListsLevelsWithoutConfig(t *testing.T) {
 }
 
 // native.allow_real_credentials lifts the hold on provider keys, and nothing else. With
-// it on, a session on a hosted model runs, and the browser is just as refused: in
-// daemon.status, in what a run is offered, and in a launch.
+// it on, a session on a hosted model runs, and the browser levels are what the code
+// says: daemon.status doesn't change, a hosted model's run is offered the browser
+// because the browser review is recorded, the same as a local model's, and a level
+// still refused stays refused in what a run is offered and in a launch.
 func TestAllowRealCredentialsDoesntLiftTheBrowser(t *testing.T) {
-	base := "[native]\nmodel = \"gpt-test\"\nfirst_party_servers = [\"" + browserServer + "\"]\n"
+	const signedIn = firstparty.Prefix + "browser-signed-in"
+	base := "[native]\nmodel = \"gpt-test\"\nfirst_party_servers = [\"" + browserServer + "\", \"" + signedIn + "\"]\n"
 	held := readiness(t, base)
 	lifted := readiness(t, base+allowReal)
 	t.Setenv(provider.OpenAIKeyEnv, fakeKey)
@@ -87,50 +91,55 @@ func TestAllowRealCredentialsDoesntLiftTheBrowser(t *testing.T) {
 		}
 	}
 
-	// The run the override lets start is on a real model, and is offered no server,
-	// though omni.conf turns one on and the same server is offered to a local model.
+	// The run the override lets start is on a real model. It's offered the practice-site
+	// browser, as a local model's run is, and not the signed-in one, though omni.conf
+	// turns both on: the override lifted neither.
 	_, reach, err := lifted.Models.Provider(event.SessionMeta{Model: "gpt-test"})
 	if err != nil || !reach.Overridden || !reach.Hosted {
 		t.Fatalf("%v %v", reach, err)
 	}
-	launcher := firstparty.New(firstparty.Options{Catalog: browserCatalog(), Enabled: lifted.Models.FirstParty})
+	catalog := append(browserCatalog(), firstparty.Definition{Name: signedIn, Program: "browser-test", SHA256: strings.Repeat("0", 64), Level: enablement.SignedIn})
+	launcher := firstparty.New(firstparty.Options{Catalog: catalog, Enabled: lifted.Models.FirstParty})
 	if got := launcher.Enabled(); !slices.Equal(got, []string{browserServer}) {
-		t.Fatalf("not turned on: %v", got)
+		t.Fatalf("turned on: %v", got)
 	}
 	n := &Native{FirstParty: launcher, Capacity: capacity.New(capacity.Options{})}
-	run := n.config(api.NativeSession{}, familyOnly{}, reach, nil, nil, nil, "").FirstParty
-	if got := run.Enabled(); len(got) != 0 {
-		t.Fatalf("offered on a real model: %v", got)
-	}
-	_, err = run.Launch(t.Context(), browserServer)
-	if err == nil || !strings.Contains(err.Error(), "native.allow_real_credentials in omni.conf doesn't change this") {
-		t.Fatalf("%v", err)
-	}
-	if got := n.config(api.NativeSession{}, familyOnly{}, Reach{}, nil, nil, nil, "").FirstParty.Enabled(); !slices.Equal(got, []string{browserServer}) {
-		t.Fatalf("a local model's run: %v", got)
+	for what, r := range map[string]Reach{"a real model's run": reach, "a local model's run": {}} {
+		run := n.config(api.NativeSession{}, familyOnly{}, r, nil, nil, nil, "").FirstParty
+		if got := run.Enabled(); !slices.Equal(got, []string{browserServer}) {
+			t.Errorf("%s is offered %v", what, got)
+		}
+		_, err = run.Launch(t.Context(), signedIn)
+		if err == nil || !strings.Contains(err.Error(), "no setting turns this on") {
+			t.Errorf("%s launched signed-in sites: %v", what, err)
+		}
 	}
 }
 
 // The first launch needs real websites, signed-in sites and a real model. daemon.status
 // says real websites are allowed, now that captures go on time and records are removed
-// on a schedule. Signed-in sites and a real model are refused, each saying what it
-// waits for: signed-in sites for keyed sign-ins and the independent review of omni's
-// browser, and a real model for that review.
+// on a schedule, and a real model, now that the independent review of omni's browser
+// is recorded. Signed-in sites are refused, saying they wait for keyed sign-ins, and
+// no longer for the review.
 func TestStatusSaysWhatTheLaunchLevelsWaitFor(t *testing.T) {
 	got := map[string]api.LevelStatus{}
 	for _, l := range readiness(t, usingLocal).Status().Browser {
 		got[l.Level] = l
 	}
-	if l := got[enablement.PublicSites.String()]; !l.Allowed || l.ReasonCode != "" || l.Problem != "" || len(l.Missing) != 0 {
-		t.Errorf("public sites: %+v", l)
+	for _, level := range []enablement.Level{enablement.PublicSites, enablement.RealModel} {
+		if l := got[level.String()]; !l.Allowed || l.ReasonCode != "" || l.Problem != "" || len(l.Missing) != 0 {
+			t.Errorf("%s: %+v", level, l)
+		}
 	}
 	const (
 		keyed  = "sign-ins kept under a key your computer holds, listed and removed site by site"
 		review = "an independent security review of omni's browser"
 	)
+	if strings.Contains(got[enablement.SignedIn.String()].Problem, review) {
+		t.Errorf("signed-in sites still wait for the review: %q", got[enablement.SignedIn.String()].Problem)
+	}
 	for level, want := range map[enablement.Level][]string{
-		enablement.SignedIn:  {keyed, review},
-		enablement.RealModel: {review},
+		enablement.SignedIn: {keyed},
 	} {
 		l, ok := got[level.String()]
 		if !ok || l.Allowed || l.ReasonCode != api.LevelControlsMissing {

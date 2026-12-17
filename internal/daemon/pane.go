@@ -32,7 +32,7 @@ const lsofTimeout = 3 * time.Second
 
 // Panes are the desktop app's browser panes, as the daemon serves them. A
 // pane watches its session's project browser, under the same enablement as that
-// session's runs: one on a hosted model is refused it, as its agent is.
+// session's runs: one on a hosted model needs the real-model level, as its agent does.
 type Panes struct {
 	launcher *firstparty.Launcher
 	native   *Native

@@ -147,9 +147,9 @@ omni session           # what is running, and what ran
   and read PDFs, with `omni doc`. After a turn that changes an Office file, omni
   checks that it still opens and that nothing outside the edit changed.
 - **A browser.** `--browser` lets a wrapped agent drive omni's browser on public
-  websites, signed out, with the steps that matter asked of you. Signing agents
-  in to sites, and the browser in native sessions on hosted models, are not
-  enabled in this build.
+  websites, signed out, with the steps that matter asked of you. A native
+  session gets it too, on a hosted model or one on your computer. Signing agents
+  in to sites is not enabled in this build.
 - **Costs and limits.** `omni report` shows spend and prompt cache misses.
   Spending caps you set, and loop detection, stop a session that runs away.
 - **The wire, if you want it.** Record every request and response byte for byte,

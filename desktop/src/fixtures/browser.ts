@@ -140,11 +140,11 @@ export const browserFixtures: BrowserFixture[] = [
   {
     id: 'refused',
     title: 'Refused by the rule',
-    note: 'This session runs on a hosted model, which the browser isn’t enabled for. The daemon’s sentence.',
+    note: 'A peer’s wake started this session, and such a session has no browser. The daemon’s sentence.',
     state: {
       ...off,
       status: 'refused',
-      text: "omni can't offer a hosted AI model driving the browser yet. It needs these first: an independent security review of omni's browser. They come with updates to omni, and no setting turns this on. Until then only a model running on this computer, or a scripted one, can use omni's browser. native.allow_real_credentials in omni.conf doesn't change this.",
+      text: "a browser isn't available to this session: a session started by a wake has no browser",
     },
   },
   {

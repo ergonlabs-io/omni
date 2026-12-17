@@ -323,8 +323,9 @@ variable and a client can't set it. Each run it lets through logs a
 `real_credentials_allowed` notice in the session first. A key in the environment
 can reach more than omni: use `omni key add` unless you're testing.
 
-It lifts this hold and nothing else. In particular it never lets a hosted model use
-omni's browser: see [Servers omni ships](../../sessions/mcp-servers/#servers-omni-ships).
+It lifts this hold and nothing else. In particular it never changes what omni's browser
+may be used for, on a hosted model or any other: see
+[Servers omni ships](../../sessions/mcp-servers/#servers-omni-ships).
 
 With it on and no key added for the provider, the key comes from `ANTHROPIC_API_KEY`
 or `OPENAI_API_KEY`, in the daemon's environment or in `~/.omni/credentials`. A key you
