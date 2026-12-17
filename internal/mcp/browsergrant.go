@@ -181,17 +181,24 @@ func (g *grants) granted(offer event.ConsequenceGrant, origin string) {
 	}
 }
 
-// ran counts a step that went ahead on what it used of a grant, or unasked as a
-// page's own link. It grants nothing: a site is the person's only by their yes to a
-// question that said so (step), never by having been gone to, however the session
-// got there.
-func (g *grants) ran(tool string, j judged, action event.Action, asked bool) {
+// sent counts a step that goes to the driver unasked as a page's own link, or as a
+// dismissal, when it is sent rather than when it succeeds. The site answers the
+// request, so it decides whether the step fails: a link that comes back as an error
+// or a download, or never answers, has still told the site which link the model
+// chose.
+func (g *grants) sent(tool string, j judged, action event.Action, asked bool) {
 	switch {
 	case action.Class == event.ClassDismiss:
 		g.dismissed[action.Origin]++
 	case tool == navigateTool && !asked && (j.grant == policy.GrantSite || action.Flow == event.FlowPage):
 		g.unasked[action.Origin]++
 	}
+}
+
+// ran records what a step that went ahead used of a grant. It grants nothing: a
+// site is the person's only by their yes to a question that said so (step), never by
+// having been gone to, however the session got there.
+func (g *grants) ran(j judged, action event.Action) {
 	if j.field != "" && (j.grant == policy.GrantTyping || j.offer == event.GrantTyping) {
 		if g.filled[action.Origin] == nil {
 			g.filled[action.Origin] = map[string]bool{}

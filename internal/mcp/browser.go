@@ -211,6 +211,9 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 	}
 
 	report(firstparty.StepRunning)
+	m.mu.Lock()
+	browsingOf(conn).grants.sent(def.Name, j, action, asked)
+	m.mu.Unlock()
 	callCtx, stop := m.current(s).timed(s.callLimit())
 	defer stop()
 	res, err := conn.client.callToolWith(callCtx, def.Name, in.Arguments, string(call.ID), map[string]any{planMeta: plan.Plan})
@@ -238,7 +241,7 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 		// A step that didn't happen opened nothing, so it grants nothing.
 		m.mu.Lock()
 		browsingOf(conn).grants.granted(yes, action.Origin)
-		browsingOf(conn).grants.ran(def.Name, j, action, asked)
+		browsingOf(conn).grants.ran(j, action)
 		m.mu.Unlock()
 	}
 	if res.IsError {

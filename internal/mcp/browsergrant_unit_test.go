@@ -71,7 +71,8 @@ func (r *grantRig) navigate(target string, plan stepPlan) (judged, event.Action)
 	j := r.m.judge(r.b, navigateTool, input{}, plan, &action)
 	if j.grant != "" {
 		r.b.seen[origin] = true
-		r.b.grants.ran(navigateTool, j, action, false)
+		r.b.grants.sent(navigateTool, j, action, false)
+		r.b.grants.ran(j, action)
 	}
 	return j, action
 }
@@ -85,7 +86,8 @@ func TestASiteIsGrantedOnlyByAYes(t *testing.T) {
 	action := event.Action{Origin: site, Tier: event.TierBrowse, Class: event.ClassNavigate}
 	j := r.m.judge(r.b, navigateTool, input{}, stepPlan{Target: site + "/hours"}, &action)
 	r.b.seen[site] = true
-	r.b.grants.ran(navigateTool, j, action, false)
+	r.b.grants.sent(navigateTool, j, action, false)
+	r.b.grants.ran(j, action)
 	if r.b.grants.sites[site] {
 		t.Fatal("going to a site while clean granted it")
 	}
@@ -195,7 +197,8 @@ func TestOfferedLinksHaveOneBudgetASite(t *testing.T) {
 			// As flow gives an offered link where that site is all that was read.
 			action := event.Action{Origin: site, Tier: event.TierBrowse, Class: event.ClassNavigate, Flow: event.FlowPage}
 			j := r.m.judge(r.b, navigateTool, input{}, plan, &action)
-			r.b.grants.ran(navigateTool, j, action, asked)
+			r.b.grants.sent(navigateTool, j, action, asked)
+			r.b.grants.ran(j, action)
 			return action
 		}
 		// An asked one isn't counted.
