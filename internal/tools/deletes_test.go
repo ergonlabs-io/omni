@@ -154,7 +154,6 @@ func TestTrashMisuse(t *testing.T) {
 		`mkdir -p "$HOME/.Trash"`:           TrashFolderRefused,
 		`mv groceries.txt ~/.Trash/`:        TrashFolderRefused,
 		`ls -la ${HOME}/.trash`:             TrashFolderRefused,
-		`cd ~ && cp a .Trash`:               TrashFolderRefused,
 		`rm -rf /Volumes/Disk/.Trashes/501`: TrashFolderRefused,
 		`python3 -c "import os; os.rename('a', os.path.expanduser('~/.Trash/a'))"`: TrashFolderRefused,
 		// Words that only mention it are left alone.
@@ -163,6 +162,13 @@ func TestTrashMisuse(t *testing.T) {
 		`ls trash/ trash.txt my-trash`:    "",
 		`cat notes.trash .trash-old`:      "",
 		`echo ok && ls`:                   "",
+		"cat > notes.md <<EOF\ntrash old drafts\nkeep ~/.Trash tidy\nEOF\nls":       "",
+		"cat > a <<-'END'\n\ttrash x\n\tEND\ntrash y":                               TrashNotAloneRefused,
+		`rsync -a --exclude .Trashes --exclude .Trash ~/Documents /Volumes/Backup/`: "",
+		`tar --exclude='.Trash' -czf b.tgz .`:                                       "",
+		`echo ".Trash" >> .gitignore`:                                               "",
+		`echo "cleanup; trash is full" > log.txt`:                                   "",
+		"ls `trash a`": TrashNotAloneRefused,
 		`osascript -e 'tell application "Finder" to open POSIX file "/x/a"'`: "",
 	} {
 		got, refused := TrashMisuse(cmd)

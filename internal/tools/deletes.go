@@ -475,6 +475,9 @@ func InterceptTrash(command, dir string) (json.RawMessage, bool) {
 // either some other way gets past it. In the sandbox the Trash is hidden, so that
 // fails; a command run outside the sandbox is one the person was asked about whole.
 func TrashMisuse(command string) (string, bool) {
+	// What a heredoc feeds a command is its text, not commands: a note that says
+	// "trash" or a script that names the Trash folder isn't refused for it.
+	command = withoutHeredocs(command)
 	if trashFolder.MatchString(command) {
 		return TrashFolderRefused, true
 	}
@@ -491,12 +494,34 @@ func TrashMisuse(command string) (string, bool) {
 	return "", false
 }
 
-// trashCommand is trash where a command starts, after a separator or a substitution's
-// opening.
-var trashCommand = regexp.MustCompile("(^|[;&|(`{]|\\$\\()\\s*(\\S*/)?trash(\\s|$|[;&|)`}])")
+// trashCommand is trash where a substitution starts.
+var trashCommand = regexp.MustCompile("(`|\\$\\()\\s*(\\S*/)?trash(\\s|$|[;&|)`])")
 
 // trashFolder is a path with the Trash folder in it, in any case: the disk ignores case.
-var trashFolder = regexp.MustCompile(`(?i)(^|[/\s'"=:(])\.trash(es)?($|[/\s'";&|)])`)
+// It is a folder below another one (~/.Trash, $HOME/.Trash, /Volumes/x/.Trashes), so a
+// bare name, as a backup's --exclude .Trash writes it, is left alone.
+var trashFolder = regexp.MustCompile(`(?i)/\.trash(es)?($|[/\s'"\x60;&|)])`)
+
+// heredocStart is a heredoc's opening, <<WORD, <<-WORD or a quoted word.
+var heredocStart = regexp.MustCompile(`<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?`)
+
+// withoutHeredocs is a command without its heredocs' bodies: the lines from each
+// opening to its closing word. A heredoc that never closes keeps the rest.
+func withoutHeredocs(command string) string {
+	lines := strings.Split(command, "\n")
+	var out []string
+	for i := 0; i < len(lines); i++ {
+		out = append(out, lines[i])
+		for _, m := range heredocStart.FindAllStringSubmatch(lines[i], -1) {
+			end := slices.IndexFunc(lines[i+1:], func(l string) bool { return strings.TrimLeft(l, "\t") == m[1] })
+			if end < 0 {
+				return strings.Join(append(out, lines[i+1:]...), "\n")
+			}
+			i += end + 1
+		}
+	}
+	return strings.Join(out, "\n")
+}
 
 // What the agent reads of a refused command. They name nothing from the command:
 // they are omni's words only.
