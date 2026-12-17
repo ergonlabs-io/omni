@@ -82,11 +82,19 @@ export function hostRules(o: { version: string }) {
       return { url: String(n.url).slice(0, 4096), opener: Number(n.opener) | 0, post: Boolean(n.post) }
     },
     // push is the script that puts a note on the control page's list. The note is JSON
-    // inside a JSON string, so nothing a page wrote runs as code there, and the list is
-    // capped.
+    // inside a JSON string, so nothing a page wrote runs as code there. A page's windows
+    // are capped, so a page that opens them in a loop grows nothing; the driver's own tabs
+    // are not, so such a page can't make the driver lose count of them.
     push(n: Note): string {
       const line = JSON.stringify(JSON.stringify(this.note(n)))
-      return `(() => { const q = (window.__omniNotes ||= []); if (q.length < ${QUEUE_MAX}) q.push(${line}); return 0 })()`
+      const room = 'tab' in n ? 'true' : `q.filter((s) => !s.startsWith('{"tab"')).length < ${QUEUE_MAX}`
+      return `(() => { const q = (window.__omniNotes ||= []); if (${room}) q.push(${line}); return 0 })()`
+    },
+    // egressReady says the driver started the browser the way the egress rules need: a
+    // proxy for everything, loopback included (Chromium otherwise sends loopback straight
+    // out, and a name rule can't stop an address). Without both, the browser doesn't start.
+    egressReady(proxyServer: string, bypassList: string): boolean {
+      return proxyServer.trim() !== '' && bypassList.split(/[;,]/).some((b) => b.trim() === '<-loopback>')
     },
   }
 }

@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { app, BrowserWindow, session } from 'electron'
 import type { Session, WebContents } from 'electron'
 import { HOST_SWITCH, hostRules } from './browserHostRules'
@@ -20,10 +21,13 @@ import type { Note } from './browserHostRules'
 const rules = hostRules({ version: app.getVersion() })
 
 const profile = app.commandLine.getSwitchValue('user-data-dir')
-if (!profile || !app.commandLine.hasSwitch(HOST_SWITCH.slice(2))) {
-  process.stderr.write("omni Browser: it runs only for omni's browser driver, which gives it a profile\n")
+const egress = rules.egressReady(app.commandLine.getSwitchValue('proxy-server'), app.commandLine.getSwitchValue('proxy-bypass-list'))
+if (!profile || !app.commandLine.hasSwitch(HOST_SWITCH.slice(2)) || !egress) {
+  process.stderr.write("omni Browser: it runs only for omni's browser driver, which gives it a profile and the daemon's proxy\n")
   app.exit(2)
 } else {
+  // QUIC is UDP, which the proxy can't carry; set here as well as by the driver.
+  app.commandLine.appendSwitch('disable-quic')
   // Everything Electron would write goes under the driver's profile, which the daemon
   // empties before each launch, never under the app's own folder.
   app.setPath('userData', profile)
@@ -107,6 +111,13 @@ function lockDown(s: Session): void {
   s.setDevicePermissionHandler(() => false)
   s.setDisplayMediaRequestHandler((_req, callback) => callback({}))
   s.setSpellCheckerEnabled(false)
+  // A download goes where the driver's DevTools download rules put it. If they haven't
+  // claimed one, Electron would ask the person where to save it: instead it lands in the
+  // profile, which the daemon empties, under a name the page didn't choose.
+  let downloads = 0
+  s.on('will-download', (_e, item) => {
+    if (item.getSavePath() === '') item.setSavePath(join(profile, 'downloads', `download-${++downloads}`))
+  })
   s.on('select-hid-device', (e, _d, callback) => {
     e.preventDefault()
     callback()

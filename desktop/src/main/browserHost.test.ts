@@ -53,13 +53,30 @@ describe('omni Browser, the app’s Chromium for the daemon’s browser', () => 
     // The note is JSON inside a JSON string: what the page wrote is a string's contents.
     const line = /q\.push\((".*")\)/.exec(script)![1]!
     expect(JSON.parse(JSON.parse(line))).toEqual({ url: evil, opener: 3, post: true })
-    expect(script).toContain(`q.length < ${QUEUE_MAX}`)
+    expect(script).toContain(`.length < ${QUEUE_MAX}`)
     expect(rules.note({ url: 'x'.repeat(10000), opener: 1.5, post: false })).toMatchObject({ opener: 1 })
     expect((rules.note({ url: 'x'.repeat(10000), opener: 1, post: false }) as { url: string }).url).toHaveLength(4096)
     // A queue the host fills and only the driver drains: run the script on a stand-in window.
+    // A page's windows are capped; the driver's tabs still get through after them.
     const window = {} as { __omniNotes?: string[] }
-    for (let i = 0; i < QUEUE_MAX + 5; i++) new Function('window', `return ${rules.push({ tab: i })}`)(window)
+    const run = (n: Parameters<typeof rules.push>[0]) => new Function('window', `return ${rules.push(n)}`)(window)
+    for (let i = 0; i < QUEUE_MAX + 5; i++) run({ url: `https://a.example/${i}`, opener: 1, post: false })
     expect(window.__omniNotes).toHaveLength(QUEUE_MAX)
+    run({ tab: 2 })
+    expect(window.__omniNotes!.at(-1)).toBe('{"tab":2}')
+  })
+
+  it('starts only with the proxy taking everything, loopback included', () => {
+    expect(rules.egressReady('http://127.0.0.1:5000', '<-loopback>')).toBe(true)
+    expect(rules.egressReady('http://127.0.0.1:5000', 'a.example;<-loopback>')).toBe(true)
+    expect(rules.egressReady('', '<-loopback>')).toBe(false)
+    expect(rules.egressReady('http://127.0.0.1:5000', '')).toBe(false)
+    expect(rules.egressReady('http://127.0.0.1:5000', '<-loopback>x')).toBe(false)
+    const host = src('browserHost.ts')
+    expect(host).toMatch(/!profile \|\| [^\n]*\|\| !egress\)/)
+    expect(host).toContain("appendSwitch('disable-quic')")
+    // No download ever asks the person where to save it.
+    expect(host).toMatch(/will-download[\s\S]*setSavePath\(join\(profile, 'downloads'/)
   })
 
   it('names its version on the control page, for the driver to check', () => {
@@ -72,7 +89,7 @@ describe('omni Browser, the app’s Chromium for the daemon’s browser', () => 
     expect(entry).toContain(`const HOST_EXECUTABLE = '${HOST_EXECUTABLE}'`)
     expect(entry).toContain(`const HOST_SWITCH = '${HOST_SWITCH}'`)
     expect(entry).toMatch(/basename\(process\.execPath\) === HOST_EXECUTABLE/)
-    expect(entry).toMatch(/!isHost && process\.argv\.includes\(HOST_SWITCH\)[\s\S]*process\.exit\(2\)/)
+    expect(entry).toMatch(/!isHost && process\.argv\.some\(\(a\) => a === HOST_SWITCH \|\| a\.startsWith\(`\$\{HOST_SWITCH\}=`\)\)\)[\s\S]*process\.exit\(2\)/)
     expect(entry).not.toMatch(/^import .* from '\.\//m)
   })
 
@@ -85,7 +102,7 @@ describe('omni Browser, the app’s Chromium for the daemon’s browser', () => 
   it('loads nothing of the app: no daemon client, preload, window or approvals', () => {
     const host = code('browserHost.ts')
     const imports = [...host.matchAll(/^import .* from '([^']+)'/gm)].map((m) => m[1])
-    expect(imports.sort()).toEqual(['./browserHostRules', './browserHostRules', 'electron', 'electron'])
+    expect(imports.sort()).toEqual(['./browserHostRules', './browserHostRules', 'electron', 'electron', 'node:path'])
     expect(src('browserHostRules.ts')).not.toMatch(/^import (?!type )/m)
     expect(host).not.toMatch(/ipcMain|preload|safeStorage|setAsDefaultProtocolClient|registerSchemesAsPrivileged|autoUpdater|crashReporter\.start|openExternal/)
   })

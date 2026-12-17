@@ -19,7 +19,7 @@ const HOST_EXECUTABLE = 'omni Browser'
 const HOST_SWITCH = '--omni-browser-host'
 
 const isHost = basename(process.execPath) === HOST_EXECUTABLE
-if (!isHost && process.argv.includes(HOST_SWITCH)) {
+if (!isHost && process.argv.some((a) => a === HOST_SWITCH || a.startsWith(`${HOST_SWITCH}=`))) {
   process.stderr.write('omni: the app is not a browser; only omni Browser runs pages\n')
   process.exit(2)
 }
