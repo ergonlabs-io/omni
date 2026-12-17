@@ -59,6 +59,9 @@ func builtinDefaults(agent string) *Effective {
 	e.Env = Value[map[string]string]{map[string]string{}, builtinSource}
 
 	e.NativeMaxInflight = Value[int]{defaultMaxInflight, builtinSource}
+	// omni's browser is on for native sessions unless omni.conf turns it off, with
+	// first_party_servers = []. See Effective.NativeFirstParty.
+	e.NativeFirstParty = Value[[]string]{[]string{"omni.browser"}, builtinSource}
 	e.NativeProviderMaxInflight = Value[map[string]int]{map[string]int{}, builtinSource}
 	e.NativeMaxDepth = Value[int]{defaultMaxDepth, builtinSource}
 	e.NativeTreeMaxTokens = Value[int64]{defaultTreeMaxTokens, builtinSource}

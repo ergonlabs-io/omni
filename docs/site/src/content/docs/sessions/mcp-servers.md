@@ -370,13 +370,13 @@ kind, and this is how they differ:
 |---|---|---|
 | Named by | `.mcp.json` or `~/.claude.json` | omni's build |
 | Runs | In the sandbox, or elsewhere | Outside the sandbox, started by the daemon |
-| Starting one | Approved each time | Turned on by you, in `~/.omni/omni.conf` |
+| Starting one | Approved each time | On by default; turned off by you, in `~/.omni/omni.conf` |
 | Reached over | Pipes, or HTTP | A Unix socket under `~/.omni/run` |
 | A call | Approved | Approved |
 
 ```toml
 [native]
-first_party_servers = ["omni.browser"]  # off by default
+first_party_servers = []  # the browser is on by default; this turns it off
 ```
 
 That setting can only go in `~/.omni/omni.conf`. A repo's `.omni.conf`, an environment

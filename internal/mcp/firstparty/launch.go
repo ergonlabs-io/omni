@@ -278,7 +278,7 @@ func (l *Launcher) Launch(ctx context.Context, name string) (*Process, error) {
 		if i >= 0 && l.refused(l.opts.Catalog[i]) != nil {
 			return nil, l.refused(l.opts.Catalog[i])
 		}
-		return nil, fmt.Errorf("%s isn't turned on in omni.conf", name)
+		return nil, fmt.Errorf("%s is turned off in omni.conf (native.first_party_servers)", name)
 	}
 	def := l.opts.Catalog[i]
 

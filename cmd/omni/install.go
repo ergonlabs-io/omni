@@ -46,9 +46,11 @@ install them with --archive, once for each. The same checks apply to a file from
 anywhere.
 
 chrome, on macOS, installs omni's own Chrome for Testing, Google's build of Chrome
-for automated use. For real websites omni keeps the browser's cookies only in it,
-under its own Keychain item ("Chromium Safe Storage"), so a browser an agent drives
-never holds the key to your own Chrome's cookies. It comes from Google's
+for automated use. Real websites run only in it, never in your own Chrome, which has
+your links: macOS would open a link you click elsewhere in whichever Chrome is
+running. Signed out, its profile is emptied every time it starts and it never
+touches your Keychain; a browser that keeps sign-ins does so under its own Keychain
+item ("Chromium Safe Storage"), never your Chrome's. It comes from Google's
 chrome-for-testing-public storage at the URL this omni pins, about 200 MB, and is
 kept only if its size and SHA-256 are the pinned ones. It doesn't update itself:
 omni warns once it is 30 days old and stops keeping sign-ins in it at 90, until a
@@ -338,7 +340,7 @@ func setupChrome(ctx context.Context, in io.Reader, out, errOut io.Writer, c dri
 	}
 	fmt.Fprintf(out, "omni setup chrome downloads Chrome for Testing %s, Google's build of Chrome for automated use, %s, from %s\n",
 		c.Version, bundles.SizeText(c.Archive.Size), url)
-	fmt.Fprintln(out, "For real websites on macOS omni keeps the browser's cookies only in it, under its own Keychain item, never your Chrome's.")
+	fmt.Fprintln(out, "omni runs real websites on this Mac only in it, never in your own Chrome, and never uses your Chrome's Keychain item.")
 	if !o.yes {
 		if !atTerminal(in) {
 			fmt.Fprintln(errOut, "omni: nothing was downloaded. Run this at a terminal to be asked, or with --yes once you've read the above.")
@@ -348,7 +350,7 @@ func setupChrome(ctx context.Context, in io.Reader, out, errOut io.Writer, c dri
 			return exitOK
 		}
 	}
-	if err := bundles.Download(ctx, o.client, url, c); err != nil {
+	if err := bundles.Download(ctx, o.client, url, progressInstaller{c, out, c.Archive.Size}); err != nil {
 		if errors.Is(err, bundles.ErrUnreachable) {
 			fmt.Fprintf(errOut, "omni: %s. Nothing was installed. On a machine that can reach it, download %s, bring the file here, and run omni setup chrome --archive <file>.\n",
 				capitalize(err.Error()), url)
@@ -377,4 +379,36 @@ func chromeStatus(out io.Writer, c driver.CfT, now time.Time) {
 	if old := driver.CfTAgeSentence(driver.CfTAge(now)); old != "" {
 		fmt.Fprintln(out, capitalize(old))
 	}
+}
+
+// progressInstaller says how much of a download has come, a line at each tenth, in
+// words the desktop app shows as they are while it installs Chrome for Testing.
+type progressInstaller struct {
+	bundles.Installer
+	out  io.Writer
+	size int64
+}
+
+func (p progressInstaller) InstallArchive(r io.Reader) error {
+	return p.Installer.InstallArchive(&progressReader{r: r, out: p.out, size: p.size})
+}
+
+type progressReader struct {
+	r      io.Reader
+	out    io.Writer
+	size   int64
+	read   int64
+	tenths int64
+}
+
+func (p *progressReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	p.read += int64(n)
+	if p.size > 0 {
+		if t := min(p.read*10/p.size, 10); t > p.tenths {
+			p.tenths = t
+			fmt.Fprintf(p.out, "Downloaded %d of %s.\n", (p.read+500_000)/1_000_000, bundles.SizeText(p.size))
+		}
+	}
+	return n, err
 }

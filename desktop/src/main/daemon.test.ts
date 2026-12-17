@@ -16,6 +16,7 @@ const world = vi.hoisted(() => ({
   log: '/nowhere/daemon.log',
   installs: 0,
   approved: 0,
+  setup: undefined as undefined | { on: boolean; chrome?: string },
 }))
 
 // The person's own answer, in the daemon's dialog, is approve.ts's to get: here it only
@@ -59,6 +60,7 @@ vi.mock('@ergonlabs/omni-client/node', () => ({
 }))
 vi.mock('./sidecar', () => ({
   checkDaemon: async () => ({ state: 'answering' }), daemonSocket: () => '/nowhere.sock', daemonLog: () => world.log, cliPath: () => undefined,
+  browserSetup: async () => world.setup,
   installChrome: async (onLine: (line: string) => void) => {
     world.installs++
     onLine('Downloading Chrome for Testing.')
@@ -93,6 +95,7 @@ beforeEach(async () => {
   world.log = '/nowhere/daemon.log'
   world.installs = 0
   world.approved = 0
+  world.setup = undefined
   page = new Page()
   const { serveDaemon } = await import('./daemon')
   serveDaemon(() => page as never)
@@ -113,6 +116,37 @@ describe('Chrome install IPC', () => {
     page.destroy()
     await world.handles.get('chrome:install')!({ sender: page })
     expect(page.received).toEqual([])
+  })
+})
+
+// On a Mac, when the daemon answers and says real websites have no browser to run in,
+// the app's page is offered Chrome for Testing, and only a press from that page
+// downloads it.
+describe('Chrome for Testing offered', () => {
+  it.runIf(process.platform === 'darwin')('offers once, downloads on the page’s press only, and tells only the app’s page', async () => {
+    world.setup = { on: true, chrome: 'missing' }
+    const check = world.handles.get('daemon:check')!
+    await expect(async () => check({ sender: new Page() })).rejects.toThrow('refused')
+    await check({ sender: page })
+    await vi.waitFor(() => expect(page.received.at(-1)).toEqual(['chrome:ready', { state: 'offer', want: 'missing' }]))
+    await check({ sender: page })
+    await new Promise((done) => setTimeout(done, 10)) // sleep: let a second ensure run, if one would
+    expect(world.installs).toBe(0)
+    expect(() => world.handles.get('chrome:download')!({ sender: new Page() })).toThrow('refused')
+    expect(world.installs).toBe(0)
+    await world.handles.get('chrome:download')!({ sender: page })
+    await vi.waitFor(() => expect(page.received.at(-1)).toEqual(['chrome:ready', { state: 'ready' }]))
+    expect(world.installs).toBe(1)
+    expect(await world.handles.get('chrome:ready')!({ sender: page })).toEqual({ state: 'ready' })
+    expect(() => world.handles.get('chrome:ready')!({ sender: new Page() })).toThrow('refused')
+  })
+
+  it('offers nothing when the browser is off', async () => {
+    world.setup = { on: false }
+    await world.handles.get('daemon:check')!({ sender: page })
+    await new Promise((done) => setTimeout(done, 10)) // sleep: let an offer come, if one would
+    expect(page.received.filter(([name]) => name === 'chrome:ready')).toEqual([])
+    expect(world.installs).toBe(0)
   })
 })
 

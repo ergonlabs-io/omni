@@ -56,7 +56,7 @@ func TestSetupChromeNamesSizeAndSourceFirst(t *testing.T) {
 		t.Fatalf("without a yes: code %d, fetched %d", code, *fetched)
 	}
 	if !strings.Contains(out, "omni setup chrome downloads Chrome for Testing 158.0.8127.107, Google's build of Chrome for automated use, "+
-		bundles.SizeText(it.Chrome.Archive.Size)+", from "+srv.URL+"/chrome-mac-arm64.zip") || !strings.Contains(out, "never your Chrome's") {
+		bundles.SizeText(it.Chrome.Archive.Size)+", from "+srv.URL+"/chrome-mac-arm64.zip") || !strings.Contains(out, "never in your own Chrome") {
 		t.Errorf("doesn't say what it downloads: %q", out)
 	}
 	if !strings.Contains(errOut, "nothing was downloaded") {
@@ -67,6 +67,10 @@ func TestSetupChromeNamesSizeAndSourceFirst(t *testing.T) {
 	code, out, errOut = setupRun(t, it, o)
 	if code != exitOK || *fetched != 1 || it.Chrome.Verify() != nil {
 		t.Fatalf("with --yes: code %d, out %q, err %q, verify %v", code, out, errOut, it.Chrome.Verify())
+	}
+	// The app shows these lines as the download comes, and the last at the whole size.
+	if !strings.Contains(out, "of "+bundles.SizeText(it.Chrome.Archive.Size)+".\n") || strings.Count(out, "Downloaded ") > 10 {
+		t.Errorf("no progress: %q", out)
 	}
 	code, out, _ = setupRun(t, it, o)
 	if code != exitOK || *fetched != 1 || !strings.Contains(out, "already installed") {

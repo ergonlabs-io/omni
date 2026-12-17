@@ -93,7 +93,9 @@ type Native struct {
 }
 
 // nativeConfig is the omni.conf of a run. A backend at loopback with no key is
-// the only way a native session can run at all until the sandbox is reviewed.
+// the only way a native session can run at all until the sandbox is reviewed. omni's
+// browser is on by default, so a run that isn't the browser's turns it off, as the
+// runs were before it was.
 const nativeConfig = `[backends.bench]
 base_url = %q
 api_style = "anthropic"
@@ -101,6 +103,7 @@ model = %q
 
 [native]
 backend = "bench"
+first_party_servers = []
 `
 
 func (n Native) Name() string    { return "omni-native" }

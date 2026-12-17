@@ -51,8 +51,7 @@ const (
 )
 
 // ErrNoCfT is a Mac with no Chrome for Testing installed, where one is needed.
-var ErrNoCfT = errors.New("omni keeps sign-ins on macOS with its own Chrome for Testing, not your Chrome, " +
-	"so that they aren't under your Chrome's key. It isn't installed")
+var ErrNoCfT = errors.New("omni's Chrome for Testing, the browser it runs real websites in on macOS, isn't installed")
 
 // ErrCfTChanged is an installed Chrome for Testing that isn't what omni installed.
 var ErrCfTChanged = errors.New("omni's Chrome for Testing isn't what omni setup chrome installed")
@@ -110,6 +109,9 @@ func (c CfT) Present() bool {
 	info, err := os.Lstat(c.Dir())
 	return err == nil && info.IsDir()
 }
+
+// NotInstalled is the refusal for a Mac without it, naming the command.
+func (c CfT) NotInstalled() error { return c.notInstalled() }
 
 // notInstalled is the refusal for a Mac without it, naming the command.
 func (c CfT) notInstalled() error {

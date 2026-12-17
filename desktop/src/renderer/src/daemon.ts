@@ -2,6 +2,7 @@ import { OmniClient, PROTOCOL_VERSION, RpcError, type Transport } from '@ergonla
 import type { ApproveAnswer, ApproveInput } from '../../main/approve'
 import type { UnlockAnswer, UnlockInput } from '../../main/documentPassword'
 import type { ChromeInstallResult } from '../../main/chromeInstall'
+import type { ChromeReady } from '../../main/chromeReady'
 import type { KeyAddAnswer, KeyAddInput } from '../../main/keyAdd'
 import type { Prefs } from '../../main/prefs'
 import type { DaemonStatus, Outcome } from '../../main/refresh'
@@ -30,6 +31,9 @@ declare global {
         available: boolean
         install(): Promise<ChromeInstallResult>
         onOutput(listener: (line: string) => void): () => void
+        ready?(): Promise<ChromeReady>
+        onReady?(listener: (state: ChromeReady) => void): () => void
+        download?(): Promise<void>
       }
       openExternal(url: string): Promise<void>
       openDocument?(sessionId: string, path: string): Promise<string | undefined>

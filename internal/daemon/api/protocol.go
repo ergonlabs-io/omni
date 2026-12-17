@@ -308,6 +308,10 @@ type StatusResult struct {
 	// whether omni allows it. It's the same whatever config says, and it has no part
 	// in Ready.
 	Browser []LevelStatus `json:"browser"`
+	// BrowserSetup says whether omni's browser is on for native sessions, which
+	// omni.conf decides, and on macOS whether the Chrome for Testing it runs is
+	// installed. It has no part in Ready. An older daemon doesn't send it.
+	BrowserSetup *BrowserSetup `json:"browserSetup,omitempty"`
 	// Relays is each relay in relay.urls, in order, and how this daemon's connection
 	// to it stands. It's absent when none is configured, and it has no part in Ready.
 	Relays []RelayStatus `json:"relays,omitempty"`
@@ -393,6 +397,30 @@ type LevelStatus struct {
 	// Missing names each control the level waits for, in a person's words.
 	Missing []string `json:"missing,omitempty"`
 }
+
+// BrowserSetup is whether omni's browser is on, and ready to start.
+type BrowserSetup struct {
+	// On says native sessions have omni's browser. It is on unless omni.conf turns it
+	// off; whether each level is allowed is StatusResult.Browser.
+	On bool `json:"on"`
+	// Off says, when it is off, what turned it off and how to turn it back on.
+	Off string `json:"off,omitempty"`
+	// Chrome is omni's own Chrome for Testing, which real websites need on macOS:
+	// ChromeInstalled, ChromeMissing or ChromeChanged. It is empty where none is
+	// needed: on other systems, or when the browser is off.
+	Chrome string `json:"chrome,omitempty"`
+	// Problem is what Chrome being missing or changed means, in the daemon's words.
+	Problem string `json:"problem,omitempty"`
+}
+
+// What BrowserSetup.Chrome can be.
+const (
+	ChromeInstalled = "installed"
+	ChromeMissing   = "missing"
+	// ChromeChanged is a Chrome for Testing whose files aren't what was installed,
+	// which omni won't run; installing it again replaces it.
+	ChromeChanged = "changed"
+)
 
 // ModelStatus is the model a session that names none gets, and whether it can run.
 type ModelStatus struct {

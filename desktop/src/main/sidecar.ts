@@ -80,6 +80,23 @@ async function daemonEnv(home: string): Promise<NodeJS.ProcessEnv> {
   return { ...env, OMNI_HOME: home, PATH: await loginPath() }
 }
 
+// browserSetup is what the daemon says of its browser: on or off, and whether the
+// Chrome for Testing it runs on a Mac is installed. A daemon that can't be asked, or
+// is too old to say, says nothing.
+export async function browserSetup(): Promise<{ on: boolean; chrome?: string } | undefined> {
+  let client: OmniClient | undefined
+  try {
+    const transport = await connectSocket(daemonSocket(), { timeoutMs: PROBE_MS })
+    client = await OmniClient.connect(transport, { client: { name: 'omni-desktop-check', version: app.getVersion() } })
+    const status = await client.call('daemon.status', {})
+    return status.browserSetup ? { on: status.browserSetup.on, chrome: status.browserSetup.chrome ?? undefined } : undefined
+  } catch {
+    return undefined
+  } finally {
+    client?.close()
+  }
+}
+
 export const installChrome = chromeInstaller({
   platform: process.platform,
   bundledPath,

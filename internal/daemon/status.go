@@ -1,8 +1,10 @@
 package daemon
 
 import (
+	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -10,6 +12,8 @@ import (
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
 	"github.com/ergonlabs-io/omni/internal/enablement"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/tools/sandbox"
 )
@@ -31,6 +35,11 @@ type Readiness struct {
 	mu      sync.Mutex
 	asked   time.Time
 	refused error
+
+	// chrome is the last check of an installed Chrome for Testing, which hashes
+	// nothing but looks at every file, so it stands for a while as the sandbox's does.
+	chromeAsked time.Time
+	chromeErr   error
 }
 
 // sandboxProbe builds and proves a sandbox, the way a run does, and closes it. It
@@ -51,7 +60,7 @@ func sandboxProbe(home string) func() error {
 // Status reads config afresh, because that's what a run does, and a person who has
 // just set a model should see it take effect.
 func (r *Readiness) Status() api.StatusResult {
-	got := api.StatusResult{Providers: []api.ProviderStatus{}, Sandbox: r.sandbox(), Browser: browser()}
+	got := api.StatusResult{Providers: []api.ProviderStatus{}, Sandbox: r.sandbox(), Browser: browser(), BrowserSetup: r.browserSetup()}
 	if r.Relays != nil {
 		got.Relays, got.PeerInbound = r.Relays()
 	}
@@ -141,6 +150,47 @@ func browser() []api.LevelStatus {
 		list = append(list, status)
 	}
 	return list
+}
+
+// browserOffWords is what status says of a browser omni.conf turned off.
+const browserOffWords = "native.first_party_servers in ~/.omni/omni.conf leaves omni's browser out, so native sessions don't have it. " +
+	"Take that line out, or add \"omni.browser\" to it, to turn it back on."
+
+// browserSetup says whether omni's browser is on and, on macOS, whether its Chrome
+// for Testing is installed. A config that can't be read turns it off, as it does for
+// a session (Models.FirstParty).
+func (r *Readiness) browserSetup() *api.BrowserSetup {
+	if !slices.Contains(r.Models.FirstParty(), firstparty.BrowserName) {
+		return &api.BrowserSetup{Off: browserOffWords}
+	}
+	setup := &api.BrowserSetup{On: true}
+	if goos != "darwin" || r.Models.Home == "" {
+		return setup
+	}
+	c, err := driver.ChromeForTestingIn(filepath.Join(r.Models.Home, shippedServers))
+	if err != nil {
+		return setup
+	}
+	if !c.Present() {
+		setup.Chrome, setup.Problem = api.ChromeMissing, notReady(c.NotInstalled()).Error()
+		return setup
+	}
+	r.mu.Lock()
+	if r.chromeAsked.IsZero() || time.Since(r.chromeAsked) > sandboxFreshFor {
+		_, r.chromeErr = c.Find()
+		r.chromeAsked = time.Now()
+	}
+	err = r.chromeErr
+	r.mu.Unlock()
+	switch {
+	case err == nil:
+		setup.Chrome = api.ChromeInstalled
+	case errors.Is(err, driver.ErrNoCfT):
+		setup.Chrome, setup.Problem = api.ChromeMissing, notReady(err).Error()
+	default:
+		setup.Chrome, setup.Problem = api.ChromeChanged, notReady(err).Error()
+	}
+	return setup
 }
 
 // activeProvider names what a session of this model calls, if anything does.

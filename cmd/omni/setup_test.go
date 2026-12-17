@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -139,10 +140,25 @@ func TestStatusCommand(t *testing.T) {
 		t.Fatalf("%v %s", err, stderr)
 	}
 	for _, want := range []string{"not ready", "no default model", "sandbox", "recording off", "0 sessions",
-		"browser   the browser on practice sites on this computer: allowed", "the browser on real websites: allowed", "the browser on websites you're signed in to: not yet", "No setting turns them on"} {
+		"browser   on", "levels    the browser on practice sites on this computer: allowed", "the browser on real websites: allowed", "the browser on websites you're signed in to: not yet", "No setting turns them on"} {
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("%q missing from %q", want, stdout)
 		}
+	}
+	// On a Mac this home has no Chrome for Testing, and status says so without a
+	// command for an agent to run, then how a person at a terminal installs it.
+	if runtime.GOOS == "darwin" && (!strings.Contains(stdout, "browser   on, not ready") || !strings.Contains(stdout, "The omni app can download it")) {
+		t.Fatalf("no Chrome for Testing isn't said: %q", stdout)
+	}
+
+	// A browser omni.conf turns off is allowed nothing, so no level is listed.
+	off := setupHome(t, "[native]\nfirst_party_servers = []\n")
+	stdout, stderr, err = omni(t, off, "status")
+	if err != nil {
+		t.Fatalf("%v %s", err, stderr)
+	}
+	if !strings.Contains(stdout, "browser   off") || !strings.Contains(stdout, "Take that line out") || strings.Contains(stdout, "allowed") {
+		t.Fatalf("a browser that's off: %q", stdout)
 	}
 	stdout, _, err = omni(t, env, "status", "--json")
 	if err != nil {

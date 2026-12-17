@@ -4,7 +4,8 @@ import { type Scenario, scenarios } from '../../fixtures'
 import { firstRuns, projects, roster } from '../../fixtures/app'
 import { agentFixtures, fixtureModels } from '../../fixtures/settings'
 import { type Alert, alertText } from '../../main/notifications'
-import { browserFixtures, fixtureBrowser } from '../../fixtures/browser'
+import { browserFixtures, chromeReadyFixtures, fixtureBrowser } from '../../fixtures/browser'
+import { ChromeNote } from './ChromeNote'
 import { BrowserPane } from './BrowserPane'
 import { DocumentPane } from './DocumentPane'
 import { EXAMPLES } from './examples'
@@ -91,6 +92,16 @@ export function Gallery({ onClose, footer }: { onClose: () => void; footer: Reac
             <div className="frame gallery-browser-frame">
               <BrowserPane api={fixtureBrowser(b)} offline={b.offline} width={420} onWidth={nothing} onClose={nothing} canStop={b.id === 'agent-step'} onStop={async () => {}} onShowApproval={nothing} />
             </div>
+          </div>
+        ))}
+      </div>
+      <h2>omni’s browser made ready</h2>
+      <p className="gallery-note">On a Mac real websites run only in omni’s Chrome for Testing. The app offers it, and downloads it only on a press: the offers, downloading, done, and failed. Lines are omni setup chrome’s own.</p>
+      <div className="gallery-browsers">
+        {chromeReadyFixtures.map((c) => (
+          <div key={c.id} className="gallery-browser">
+            <h3>{c.title}</h3>
+            <ChromeNote preview={c.state} />
           </div>
         ))}
       </div>

@@ -135,6 +135,12 @@ func TestFirstPartyServersAreReadFromConfigEveryTime(t *testing.T) {
 	if err := os.WriteFile(conf, []byte("[native]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if got := m.FirstParty(); !slices.Equal(got, []string{"omni.browser"}) {
+		t.Fatalf("after taking the line out: %v", got)
+	}
+	if err := os.WriteFile(conf, []byte("[native]\nfirst_party_servers = []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if got := m.FirstParty(); len(got) != 0 {
 		t.Fatalf("after turning it off: %v", got)
 	}

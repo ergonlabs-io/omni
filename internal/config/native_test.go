@@ -95,8 +95,11 @@ func TestARepoCannotSetNativeKeys(t *testing.T) {
 // These run outside the sandbox, so turning one on is the person's alone: what
 // allow_real_credentials is to a key, this is to a server.
 func TestFirstPartyServersComeFromOmniConfAlone(t *testing.T) {
-	if e := loadNative(t, ""); len(e.NativeFirstParty.V) != 0 {
-		t.Fatalf("on by default: %v", e.NativeFirstParty.V)
+	if e := loadNative(t, ""); !slices.Equal(e.NativeFirstParty.V, []string{"omni.browser"}) {
+		t.Fatalf("the browser isn't on by default: %v", e.NativeFirstParty.V)
+	}
+	if e := loadNative(t, "[native]\nfirst_party_servers = []\n"); e.NativeFirstParty.V == nil || len(e.NativeFirstParty.V) != 0 || !strings.Contains(e.NativeFirstParty.Source, "omni.conf") {
+		t.Fatalf("[] in omni.conf doesn't turn it off: %+v", e.NativeFirstParty)
 	}
 	e := loadNative(t, "[native]\nfirst_party_servers = [\"omni.browser\"]\n")
 	if !slices.Equal(e.NativeFirstParty.V, []string{"omni.browser"}) || !strings.Contains(e.NativeFirstParty.Source, "omni.conf") {
@@ -108,21 +111,21 @@ func TestFirstPartyServersComeFromOmniConfAlone(t *testing.T) {
 
 	home, dir := t.TempDir(), t.TempDir()
 	t.Chdir(dir)
-	writeTestFile(t, dir+"/.omni.conf", "[native]\nfirst_party_servers = [\"omni.browser\"]\n")
-	writeTestFile(t, AppConfigPath(home), "[native]\nfirst_party_servers = [\"omni.browser\"]\n")
-	t.Setenv("OMNI_NATIVE_FIRST_PARTY_SERVERS", "omni.browser")
-	t.Setenv("OMNI_FIRST_PARTY_SERVERS", "omni.browser")
+	writeTestFile(t, dir+"/.omni.conf", "[native]\nfirst_party_servers = [\"omni.other\"]\n")
+	writeTestFile(t, AppConfigPath(home), "[native]\nfirst_party_servers = [\"omni.other\"]\n")
+	t.Setenv("OMNI_NATIVE_FIRST_PARTY_SERVERS", "omni.other")
+	t.Setenv("OMNI_FIRST_PARTY_SERVERS", "omni.other")
 	from, err := LoadFrom(home, "native", AgentDefaults{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(from.NativeFirstParty.V) != 0 {
+	if !slices.Equal(from.NativeFirstParty.V, []string{"omni.browser"}) {
 		t.Fatalf("set from outside omni.conf: %+v", from.NativeFirstParty)
 	}
-	if err := from.Override(map[string]string{"native.first_party_servers": "omni.browser"}, OverrideSource); err == nil {
+	if err := from.Override(map[string]string{"native.first_party_servers": "omni.other"}, OverrideSource); err == nil {
 		t.Fatal("-c set it")
 	}
-	if len(from.NativeFirstParty.V) != 0 {
+	if !slices.Equal(from.NativeFirstParty.V, []string{"omni.browser"}) {
 		t.Fatalf("-c set it: %+v", from.NativeFirstParty)
 	}
 }

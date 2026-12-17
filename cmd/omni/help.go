@@ -122,8 +122,8 @@ FLAGS
                                 provider as tool results, under your own plan.
                                 Steps that need you are asked in omni, and only
                                 you can say yes, in the app or a terminal.
-                                Refused as --bridge is; needs omni.browser in
-                                native.first_party_servers, and no recording
+                                Refused as --bridge is, when omni.conf turns
+                                the browser off, and with a recording
     --nudge                     when a message is waiting for an idle agent, type
                                 a short reminder into its terminal, as well as
                                 telling you. Only while you aren't typing and no

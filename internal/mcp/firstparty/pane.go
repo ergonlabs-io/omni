@@ -180,7 +180,7 @@ func (v *Viewer) Refused() error {
 			return nil
 		}
 	}
-	return fmt.Errorf("omni's browser isn't turned on: add %q to first_party_servers in omni.conf", v.key.name)
+	return fmt.Errorf("omni's browser is turned off: native.first_party_servers in ~/.omni/omni.conf leaves it out. Take that line out, or add %q to it, to turn it back on", v.key.name)
 }
 
 // Start launches the browser if it isn't running. It doesn't take a session's turn,

@@ -37,6 +37,7 @@ BrowserInputParams?: BrowserInputParams
 BrowserOpenParams?: BrowserOpenParams
 BrowserRef?: BrowserRef
 BrowserResizeParams?: BrowserResizeParams
+BrowserSetup?: BrowserSetup
 BrowserSignIns?: BrowserSignIns
 BrowserSignOutParams?: BrowserSignOutParams
 BrowserSignOutResult?: BrowserSignOutResult
@@ -707,6 +708,12 @@ export interface BrowserResizeParams {
 height: number
 sessionId: string
 width: number
+}
+export interface BrowserSetup {
+chrome?: (string | null)
+off?: (string | null)
+on: boolean
+problem?: (string | null)
 }
 export interface BrowserSignIns {
 atRest: string
@@ -2607,6 +2614,7 @@ versions: (ScrubVersion[] | null)
 }
 export interface StatusResult {
 browser: (LevelStatus[] | null)
+browserSetup?: (BrowserSetup | null)
 destination?: (Destination | null)
 model: ModelStatus
 peerInbound?: (PeerInboundStatus | null)

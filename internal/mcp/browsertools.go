@@ -57,7 +57,8 @@ var browserSpecs = []browserSpec{
 
 // BrowserLine is what the model is told once its session has omni's browser.
 const BrowserLine = "For anything on the web, use the browser tools (browser_navigate, browser_read and the rest). " +
-	"The person sees the page in omni's pane. Don't use curl or other commands for web pages."
+	"The person sees the page in omni's pane. Don't use curl or other commands for web pages. " +
+	"If the browser says it isn't ready, tell the person what it said: never install browser parts or run omni setup yourself."
 
 // BrowserTools are omni's browser's tools for the model, or none if the session has no
 // browser it may use. A practice browser is a recorded skill's alone, and never offered.

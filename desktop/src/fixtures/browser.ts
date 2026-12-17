@@ -2,6 +2,7 @@
 // mock app in scripts/mock-app, on loopback: never a real site.
 import type { BrowserFrameParams, BrowserSignIns, BrowserState, BrowserStep } from '@ergonlabs/omni-client'
 import { RpcError } from '@ergonlabs/omni-client'
+import type { ChromeReady } from '../main/chromeReady'
 import ordersFrame from './browser/orders.jpg?inline'
 import signinFrame from './browser/signin.jpg?inline'
 import type { BrowserApi } from '../renderer/src/browser'
@@ -203,3 +204,17 @@ export function fixtureBrowser(f: BrowserFixture): BrowserApi {
     showSignIns: !!f.signIns,
   }
 }
+
+// omni's browser made ready (main/chromeReady.ts), each state its note shows.
+export const chromeReadyFixtures: { id: string; title: string; state: ChromeReady }[] = [
+  { id: 'chrome-offer-missing', title: 'Not downloaded', state: { state: 'offer', want: 'missing' } },
+  { id: 'chrome-offer-changed', title: 'Chrome for Testing changed', state: { state: 'offer', want: 'changed' } },
+  { id: 'chrome-starting', title: 'Starting the download', state: { state: 'installing' } },
+  { id: 'chrome-downloading', title: 'Downloading', state: { state: 'installing', line: 'Downloaded 80 of 200 MB.' } },
+  { id: 'chrome-ready', title: 'Ready', state: { state: 'ready' } },
+  {
+    id: 'chrome-failed',
+    title: 'Failed',
+    state: { state: 'failed', output: 'omni: storage.googleapis.com can’t be reached: dial tcp: lookup storage.googleapis.com: no such host. Nothing was installed.' },
+  },
+]

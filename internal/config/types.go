@@ -167,9 +167,11 @@ type Effective struct {
 	// credentials, which they are otherwise refused. It is read from omni.conf
 	// and nowhere else: no repo, environment variable or client can set it.
 	NativeRealCredentials Value[bool]
-	// NativeFirstParty names the servers omni ships that a person has turned on. Like
-	// NativeRealCredentials it is read from omni.conf and nowhere else, as these run
-	// outside the sandbox: a repo can narrow what one does, and never turn one on.
+	// NativeFirstParty names the servers omni ships that are turned on. omni's browser
+	// is on by default; first_party_servers in omni.conf replaces the list, so [] turns
+	// it off. Like NativeRealCredentials it is read from omni.conf and nowhere else, as
+	// these run outside the sandbox: a repo can narrow what one does, and never turn one
+	// on.
 	NativeFirstParty Value[[]string]
 	// NativeBrowserHeaded shows omni's own browser in a window, where a person can see
 	// it and take it over, rather than running it with none. A browser that keeps no

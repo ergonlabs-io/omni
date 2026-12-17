@@ -212,7 +212,7 @@ func (s *Server) wrappedBrowserFor(ctx context.Context, id event.SessionID) (*wr
 	}
 	if name == "" {
 		s.hub.done(l)
-		return nil, errors.New("omni's browser isn't turned on: add it to native.first_party_servers in ~/.omni/omni.conf")
+		return nil, errors.New("omni's browser is turned off: native.first_party_servers in ~/.omni/omni.conf leaves it out")
 	}
 	b := &wrappedBrowser{s: s, id: id, l: l, line: line, name: name, launcher: launcher}
 	b.servers = mcp.New(mcp.Options{

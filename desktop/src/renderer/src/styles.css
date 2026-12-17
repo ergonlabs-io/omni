@@ -1115,6 +1115,11 @@ button.rail-head:hover .rail-title { color: var(--text); }
 .image-note strong { color: var(--text); font-weight: 500; }
 .image-note p { margin: 0; }
 .image-how { color: var(--text-3); font: var(--type-sm); }
+.chrome-note { position: fixed; z-index: 30; left: var(--s4); bottom: var(--s4); width: min(380px, calc(100vw - 2 * var(--s4))); display: grid; gap: var(--s2); justify-items: start; padding: var(--s3) var(--s4); border-radius: var(--r-lg); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong), var(--shadow-3); color: var(--text-2); font: var(--type-ui); }
+.chrome-note.preview { position: static; }
+.chrome-note strong { color: var(--text); font-weight: 500; }
+.chrome-note p { margin: 0; overflow-wrap: anywhere; }
+.chrome-note-actions { display: flex; gap: var(--s2); }
 .restart-wait { position: fixed; z-index: 29; right: var(--s4); bottom: var(--s4); width: min(380px, calc(100vw - 2 * var(--s4))); display: grid; gap: var(--s1); padding: var(--s3) var(--s4); border-radius: var(--r-lg); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong), var(--shadow-3); color: var(--text-2); font: var(--type-sm); }
 .restart-wait strong { color: var(--text); font: var(--type-ui); font-weight: 500; }
 .restart-wait p { margin: 0; }

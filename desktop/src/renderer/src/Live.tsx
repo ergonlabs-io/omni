@@ -22,6 +22,7 @@ import { Connection, type ConnectionState } from './Connection'
 import { behind, FAR, loadsBack, type Target } from './found'
 import { RestartWait } from './DaemonVersions'
 import { DiskImageNote } from './DiskImageNote'
+import { ChromeNote } from './ChromeNote'
 import { type Connected, keepConnected } from './daemon'
 import { Home } from './Home'
 import { keepWarm, numberNeeds } from './lists'
@@ -331,6 +332,7 @@ export function Live({ footer, onGallery, theme, onTheme }: { footer: ReactNode;
         return item && <LiveSession key={id} client={client} item={item} spent={treeSpend(item.session, roster.sessions.values())} active={!blocked && !scheduling && id === selected} inspector={panes.rail} panes={panes} status={status} mcp={setup?.mcp} names={names} onAddKey={addKeyFor} target={target?.id === id ? target : undefined} />
       })}
       {trouble?.id !== 'diskimage' && <DiskImageNote />}
+      {client && <ChromeNote />}
       {client && <RestartWait />}
       {sheet === 'palette' && <Palette sessions={items} commands={commands} onOpen={open} onClose={closeSheet} search={search} />}
       {sheet === 'shortcuts' && <Shortcuts onClose={closeSheet} />}

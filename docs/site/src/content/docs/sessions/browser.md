@@ -2,7 +2,7 @@
 title: The browser
 summary: Set up omni's browser, what an agent may do with it, its levels, and
   signing in to sites.
-last_updated: 2026-12-07
+last_updated: 2026-12-17
 related:
   - ../../configuration/permissions/
   - ../mcp-servers/
@@ -13,48 +13,47 @@ related:
 
 omni has a browser of its own for agents. It drives the Chrome or Edge you have
 installed (on macOS, real sites use omni's own Chrome for Testing), in a profile of
-omni's under `~/.omni/browser`, so it has none of your own browser's sign-ins. It reaches public websites on ports 80 and 443. It never reaches your
+omni's under `~/.omni/browser`, so it has none of your own browser's sign-ins. It is on
+for native sessions unless you turn it off. It reaches public websites on ports 80 and 443. It never reaches your
 own computer, a private network or a cloud's metadata address. Steps that matter, such as
 signing in, deleting and paying, wait for you.
 
 ## Set it up
 
-You need Chrome or Edge.
+You need Chrome or Edge. In the desktop app there is almost nothing to set up: it
+installs the browser driver itself, and on a Mac it offers Chrome for Testing.
 
-1. Install the browser driver. omni says what it will download and asks first. The
-   desktop app does this for you.
+1. Install the browser driver. omni says what it will download and asks first.
 
    ```sh
    omni setup browser
    ```
 
-   On macOS, also install omni's Chrome for Testing, which real sites need (about
-   200 MB from Google's storage, checked against a pinned hash; it asks first):
+   On macOS, real sites run only in omni's own Chrome for Testing: about 200 MB
+   from Google's storage, checked against a pinned hash. The desktop app offers it
+   and downloads it only when you press Download; at a terminal it asks first:
 
    ```sh
    omni setup chrome
    ```
 
-2. Turn the browser on in `~/.omni/omni.conf`. Only that file can: a repository, an
-   environment variable and a client can't.
-
-   ```toml
-   [native]
-   first_party_servers = ["omni.browser"]
-   browser_headed = true   # show it in a window; off by default, and only with signed_in
-   ```
-
-3. Restart the daemon, then see which levels your version allows:
-
-   ```sh
-   omni daemon restart
-   ```
+2. See whether the browser is on and ready, and which levels your version allows:
 
    ```sh
    omni status
    ```
 
-4. Use it. With Claude Code or Codex, add `--browser` to one launch:
+   The browser is on by default. To turn it off, or to show it in a window, set this in `~/.omni/omni.conf`, and
+   restart the daemon (`omni daemon restart`). Only that file can: a repository, an
+   environment variable and a client can't.
+
+   ```toml
+   [native]
+   first_party_servers = []   # turns the browser off
+   browser_headed = true      # or: show it in a window; off by default, and only with signed_in
+   ```
+
+3. Use it. With Claude Code or Codex, add `--browser` to one launch:
 
    ```sh
    omni --browser claude
@@ -172,20 +171,25 @@ Which steps ask you, and the rules you can write about them, are in
   It refuses your own computer (`localhost`, `127.0.0.1` and names such as
   `.local` or `.internal`), private networks, cloud metadata addresses, a name that
   resolves to any of those even once, and any port but 80 and 443.
-- **Its cookies are kept under your computer's key, and not for long.** A real
-  website sets cookies, so the profile's are encrypted with a key your computer
-  holds. On macOS, real sites run in omni's own Chrome for Testing, so the key is the
-  login Keychain item "Chromium Safe Storage", never your Chrome's "Chrome Safe
-  Storage": a browser an agent drives never holds the key to your own Chrome's
-  cookies. If that item is already there and omni didn't make it, as a Chromium you
-  run would, the browser doesn't start rather than share it. Chrome for Testing
+- **Its cookies don't last, and never touch your Keychain.** Until the signed-in
+  level, the browser keeps no sign-ins: its profile is emptied every time it starts,
+  it never shows a window, and its cookies go the next time the browser or omni
+  starts. On macOS real sites run in omni's own Chrome for Testing, never in your own
+  Chrome: macOS hands a link you click elsewhere to whichever copy of Chrome is
+  running, so it could open in the agent's browser. Signed out, it uses Chromium's
+  fixed key (a mock keychain), so it never reads or makes a login Keychain item, and
+  a Chromium-based app that keeps "Chromium Safe Storage" is no reason for it not to
+  start. Until its profile is emptied, anything that can read `~/.omni` can read
+  those cookies. A browser that keeps sign-ins does so under Chrome for Testing's own
+  Keychain item "Chromium Safe Storage", never your Chrome's "Chrome Safe Storage".
+  If that item is already there and omni didn't make it, it doesn't start rather than
+  share another app's key. A project browser an older omni kept under your Chrome's
+  key doesn't start: clear the project's browser and sign in again. Practice sites still use your own Chrome, with a mock
+  keychain. Chrome for Testing
   doesn't update itself: omni warns once it is 30 days old and stops keeping sign-ins
-  in it at 90, until a newer omni pins a newer one. A project browser an older omni
-  kept under your Chrome's key doesn't start: clear the project's browser and sign in
-  again. Practice sites still use your own Chrome, with a mock keychain. On Linux the
-  key is in your keyring (Secret Service), and if no keyring answers on the session
-  bus, the browser doesn't start. Until the signed-in level,
-  they go the next time the browser or omni starts. Only cookies are encrypted: what
+  in it at 90, until a newer omni pins a newer one. On Linux the key is in your
+  keyring (Secret Service), and if no keyring answers on the session bus, the browser
+  doesn't start. Only cookies are encrypted: what
   sites keep in localStorage, IndexedDB and Cache Storage, where many keep their
   sign-in, is not. `omni browser signins` lists both by site, and `omni browser
   signout` removes both, for the site and every name under it. Chrome's password
@@ -230,8 +234,8 @@ omni --browser codex
 The agent keeps its own browser tools, if it has any, and gets omni's as an MCP server
 beside them. It's off unless you type `--browser`: no project setting, config file,
 environment variable, repository file or model can turn it on, and a session a client
-or another session starts never has it. `omni.browser` has to be in
-`native.first_party_servers`, as in [Set it up](#set-it-up).
+or another session starts never has it. It's refused when `omni.conf` turns the
+browser off, as in [Set it up](#set-it-up).
 
 - **What pages show goes to the agent's provider.** What the browser reads, finds and
   screenshots comes back to the agent as tool results, so it's sent to Anthropic or

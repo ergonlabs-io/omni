@@ -6,7 +6,8 @@ import { approve, personFrame, personRefusal, RENOUNCE } from './approve'
 import { unlock, passwordFrame, passwordRefusal } from './documentPassword'
 import { addKey, keyFrame, refusal } from './keyAdd'
 import { daemonStatus, restartNow, settled } from './keepCurrent'
-import { checkDaemon, cliPath, daemonLog, daemonSocket, installChrome } from './sidecar'
+import { browserSetup, checkDaemon, cliPath, daemonLog, daemonSocket, installChrome } from './sidecar'
+import { chromeKeeper } from './chromeReady'
 import { checkForUpdates } from './updater'
 
 // This process holds the daemon's socket, and the renderer sends frames through it.
@@ -92,10 +93,34 @@ export function serveDaemon(trusted: () => WebContents | undefined): void {
     })
   })
 
+  // omni's browser made ready: once the daemon answers, and only when it says real
+  // websites have no browser to run in, the page offers Chrome for Testing, and a
+  // person's Download starts it.
+  const chrome = chromeKeeper({
+    platform: process.platform,
+    setup: browserSetup,
+    install: installChrome,
+    publish: (state) => {
+      const web = trusted()
+      if (web && !web.isDestroyed()) web.send('chrome:ready', state)
+    },
+  })
+  ipcMain.handle('chrome:ready', (e) => {
+    if (!fromApp(e.sender)) throw new Error('refused')
+    return chrome.state()
+  })
+  ipcMain.handle('chrome:download', (e) => {
+    if (!fromApp(e.sender)) throw new Error('refused')
+    void chrome.download()
+  })
+
   ipcMain.handle('daemon:check', async (e, retry: unknown) => {
     if (!fromApp(e.sender)) throw new Error('refused')
     const check = await checkDaemon(retry === true)
-    if (check.state === 'answering') await settled()
+    if (check.state === 'answering') {
+      await settled()
+      void chrome.ensure()
+    }
     return check
   })
 

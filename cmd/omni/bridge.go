@@ -187,7 +187,7 @@ func browserRefused(eff *config.Effective, headless bool) error {
 	case headless:
 		return errors.New("omni's browser is turned on only by a person launching a session at a terminal, with --browser")
 	case !slices.Contains(eff.NativeFirstParty.V, firstparty.BrowserName):
-		return fmt.Errorf("omni's browser isn't turned on: add %q to native.first_party_servers in ~/.omni/omni.conf", firstparty.BrowserName)
+		return fmt.Errorf("omni's browser is turned off: native.first_party_servers in ~/.omni/omni.conf leaves it out. Take that line out, or add %q to it, to turn it back on", firstparty.BrowserName)
 	case eff.Mode.V != config.ModeOff && eff.RecordEnabled.V:
 		// A recording holds everything the agent sends its provider, page text
 		// included, for as long as sessions are kept, which is longer than a

@@ -119,6 +119,8 @@ func (e *Effective) Rows() []Row {
 	}
 	if len(e.NativeFirstParty.V) > 0 {
 		add("native.first_party_servers", strings.Join(e.NativeFirstParty.V, ", "), e.NativeFirstParty.Source)
+	} else {
+		add("native.first_party_servers", "[] (omni's browser is off)", e.NativeFirstParty.Source)
 	}
 	if e.NativeBrowserHeaded.V {
 		add("native.browser_headed", "true", e.NativeBrowserHeaded.Source)

@@ -183,7 +183,7 @@ func TestBrowserRefusesWhatTheBridgeRefuses(t *testing.T) {
 		{"codex yolo", "omni's browser can't be used with this launch", false, []string{"codex", "--yolo"}},
 		{"codex full access", "omni's browser can't be used with this launch", false, []string{"codex", "--sandbox", "danger-full-access"}},
 		{"codex search", "omni's browser can't be used with this launch", false, []string{"codex", "--search"}},
-		{"not turned on", "native.first_party_servers", true, []string{"claude"}},
+		{"turned off", "native.first_party_servers", true, []string{"claude"}},
 		{"recorded", "--no-record", false, []string{"--record", "claude"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -191,6 +191,7 @@ func TestBrowserRefusesWhatTheBridgeRefuses(t *testing.T) {
 			var dir, userHome string
 			if tc.off {
 				dir, userHome = agentHome(t, home)
+				turnOff(t, home)
 			} else {
 				dir, userHome = browserHome(t, home)
 			}
@@ -324,5 +325,18 @@ func TestADryRunMakesNoProject(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(home, made)); !os.IsNotExist(err) {
 			t.Errorf("the dry run made %s: %v", made, err)
 		}
+	}
+}
+
+// turnOff turns omni's browser off in home's omni.conf, which is on by default.
+func turnOff(t *testing.T, home string) {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(home, "omni.conf"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString("\n[native]\nfirst_party_servers = []\n"); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -1421,6 +1421,47 @@
       ],
       "type": "object"
     },
+    "BrowserSetup": {
+      "properties": {
+        "chrome": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "off": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "on": {
+          "type": "boolean"
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "on"
+      ],
+      "type": "object"
+    },
     "BrowserSignIns": {
       "properties": {
         "atRest": {
@@ -13659,6 +13700,16 @@
                 "$ref": "#/$defs/LevelStatus"
               },
               "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "browserSetup": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BrowserSetup"
             },
             {
               "type": "null"

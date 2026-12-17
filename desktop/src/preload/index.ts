@@ -13,6 +13,15 @@ contextBridge.exposeInMainWorld('omni', {
       ipcRenderer.on('chrome:output', receive)
       return () => ipcRenderer.removeListener('chrome:output', receive)
     },
+    // omni's browser made ready: watched, and downloaded only on a person's press
+    // when the app offers it.
+    ready: (): Promise<unknown> => ipcRenderer.invoke('chrome:ready'),
+    onReady: (listener: (state: unknown) => void) => {
+      const receive = (_e: Electron.IpcRendererEvent, state: unknown) => listener(state)
+      ipcRenderer.on('chrome:ready', receive)
+      return () => ipcRenderer.removeListener('chrome:ready', receive)
+    },
+    download: (): Promise<unknown> => ipcRenderer.invoke('chrome:download'),
   },
   openExternal: (url: string) => ipcRenderer.invoke('open-external', url),
   // Opens a file a session's turn changed in the person's own app for it. The main

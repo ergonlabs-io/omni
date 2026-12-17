@@ -178,19 +178,35 @@ func printStatus(st api.StatusResult, set api.SettingsResult) {
 	}
 	fmt.Fprintf(os.Stdout, "\ndata      %s: %d sessions, %s\n", set.Data.Home, set.Data.Sessions, size)
 	fmt.Fprintf(os.Stdout, "recording %s\n", onOff(set.Data.Recording))
-	printBrowser(st.Browser)
+	printBrowser(st.BrowserSetup, st.Browser)
 }
 
-// printBrowser says which levels of browser and computer use omni allows. A refused
-// one waits on omni itself, so the list of what it waits for is the whole answer.
-func printBrowser(levels []api.LevelStatus) {
-	if len(levels) > 0 {
-		fmt.Fprintln(os.Stdout)
+// printBrowser says whether omni's browser is on, and which levels of browser and
+// computer use omni allows. A refused one waits on omni itself, so the list of what
+// it waits for is the whole answer. A browser that's off is allowed nothing, so then
+// no level is listed.
+func printBrowser(setup *api.BrowserSetup, levels []api.LevelStatus) {
+	fmt.Fprintln(os.Stdout)
+	switch {
+	case setup == nil:
+		// An older daemon, which doesn't say whether its browser is on.
+	case !setup.On:
+		fmt.Fprintf(os.Stdout, "browser   off\n")
+		if setup.Off != "" {
+			fmt.Fprintf(os.Stdout, "          %s\n", cell(setup.Off))
+		}
+		return
+	case setup.Chrome == "" || setup.Chrome == api.ChromeInstalled:
+		fmt.Fprintf(os.Stdout, "browser   on\n")
+	default:
+		fmt.Fprintf(os.Stdout, "browser   on, not ready\n")
+		fmt.Fprintf(os.Stdout, "          %s\n", cell(setup.Problem))
+		fmt.Fprintf(os.Stdout, "          At a terminal, omni setup chrome installs it.\n")
 	}
 	for i, l := range levels {
 		label := ""
 		if i == 0 {
-			label = "browser"
+			label = "levels"
 		}
 		state := "not yet"
 		if l.Allowed {
