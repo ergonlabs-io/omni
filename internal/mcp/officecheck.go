@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"path"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -242,8 +244,11 @@ func (c *officeCheck) readXML(name string, body []byte) error {
 	types := name == "[content_types].xml"
 	rels := strings.HasSuffix(name, ".rels")
 	var (
-		fields  []*strings.Builder // Word's complex fields, open now, innermost last
-		inInstr bool
+		// views are the ways Word may have read the fields so far. See wordOwn.
+		views = []fieldView{{}}
+		// scopes has one entry for each element open now, outermost first: the
+		// views as they were when it started if it is one Word may skip, else nil.
+		scopes [][]fieldView
 		// formula is the text of a formula being read, whole: the decoder splits
 		// text at a comment or a CDATA section, which Excel joins.
 		formula *strings.Builder
@@ -264,9 +269,25 @@ func (c *officeCheck) readXML(name string, body []byte) error {
 			// markup compatibility, ignores one in a namespace it is told to: a decoy
 			// of the same name in another would be what omni read. A name omni reads,
 			// twice on an element, is refused, whatever the namespaces.
-			if twice(t) {
+			if twice(t) || foreignRead(t) {
 				return errRefused(whyXML)
 			}
+			// Excel's formulas hold text only. An element inside one is a decoy that
+			// would end, or restart, what omni reads of it.
+			if formula != nil {
+				return errRefused(whyXML)
+			}
+			// Word may skip an element in any other namespace than its own, with all
+			// it holds (one in a namespace the document marks ignorable, or in a branch
+			// of an mc:AlternateContent it doesn't take), or read it. omni follows both:
+			// once such an element ends, the fields are read on as they are with it and
+			// as they were without it. A decoy that ends a field, or puts a harmless word
+			// first, can then only add to what is refused.
+			var before []fieldView
+			if !wordOwn(t.Name.Space) {
+				before = slices.Clone(views)
+			}
+			scopes = append(scopes, before)
 			if root {
 				root = false
 				// A Power Query's package, kept in a custom XML part.
@@ -313,28 +334,31 @@ func (c *officeCheck) readXML(name string, body []byte) error {
 					return errRefused(whyExternal)
 				}
 			case local == "fldChar":
-				switch attrOf(t, "fldCharType") {
-				case "begin":
-					fields = append(fields, &strings.Builder{})
-				case "separate", "end":
-					if len(fields) > 0 {
-						if fetchingField(fields[len(fields)-1].String()) {
-							return errRefused(whyExternal)
-						}
-						if attrOf(t, "fldCharType") == "end" {
-							fields = fields[:len(fields)-1]
+				kind := attrOf(t, "fldCharType")
+				for i, v := range views {
+					switch kind {
+					case "begin":
+						views[i].fields = append(slices.Clip(v.fields), "")
+					case "separate", "end":
+						if len(v.fields) > 0 {
+							if fetchingField(v.fields[len(v.fields)-1]) {
+								return errRefused(whyExternal)
+							}
+							if kind == "end" {
+								views[i].fields = slices.Clip(v.fields[:len(v.fields)-1])
+							}
 						}
 					}
 				}
 			case local == "instrText":
-				inInstr = true
+				views = setInstr(views, true)
 			case formulaElement(t.Name):
 				formula = &strings.Builder{}
 			}
 		case xml.EndElement:
 			switch t.Name.Local {
 			case "instrText":
-				inInstr = false
+				views = setInstr(views, false)
 			default:
 				if formula != nil && formulaElement(t.Name) {
 					if reachingFormula(formula.String()) {
@@ -343,18 +367,33 @@ func (c *officeCheck) readXML(name string, body []byte) error {
 					formula = nil
 				}
 			}
+			if n := len(scopes); n > 0 {
+				before := scopes[n-1]
+				scopes = scopes[:n-1]
+				if before != nil {
+					if views = joinViews(views, before); len(views) > officeMaxViews {
+						return errRefused(whyXML)
+					}
+				}
+			}
 		case xml.CharData:
-			if inInstr && len(fields) > 0 {
-				fields[len(fields)-1].Write(t)
+			for i, v := range views {
+				if v.inInstr && len(v.fields) > 0 {
+					f := slices.Clone(v.fields)
+					f[len(f)-1] = firstWord(f[len(f)-1], string(t))
+					views[i].fields = f
+				}
 			}
 			if formula != nil {
 				formula.Write(t)
 			}
 		}
 	}
-	for _, f := range fields {
-		if fetchingField(f.String()) {
-			return errRefused(whyExternal)
+	for _, v := range views {
+		for _, f := range v.fields {
+			if fetchingField(f) {
+				return errRefused(whyExternal)
+			}
 		}
 	}
 	return nil
@@ -402,6 +441,84 @@ func xmlContent(ct string) bool {
 	}
 	_, sub, ok := strings.Cut(ct, "/")
 	return ok && (sub == "xml" || strings.HasSuffix(sub, "+xml"))
+}
+
+// fieldView is one way Word may have read a part's fields so far: the
+// instructions of the fields open, innermost last, and whether an instruction's text
+// is being read. Its slices are never written in place, as views share them.
+type fieldView struct {
+	fields  []string
+	inInstr bool
+}
+
+// officeMaxViews is how many ways of reading a part's fields omni follows at once. A
+// document only has more than one where a field's instruction runs across an element
+// Word may skip, which a document that is only text and fields has no need for.
+const officeMaxViews = 16
+
+// wordOwn says a namespace is WordprocessingML's own, transitional or strict, whose
+// elements Word never skips.
+func wordOwn(space string) bool {
+	return space == "http://schemas.openxmlformats.org/wordprocessingml/2006/main" ||
+		space == "http://purl.oclc.org/ooxml/wordprocessingml/main"
+}
+
+func setInstr(views []fieldView, on bool) []fieldView {
+	out := make([]fieldView, len(views))
+	for i, v := range views {
+		out[i] = fieldView{fields: v.fields, inInstr: on}
+	}
+	return out
+}
+
+// firstWord adds text to what is kept of a field's instruction: only what decides
+// its first word, as fetchingField reads it, and no more, so a long instruction in
+// many pieces costs nothing to follow. A word once ended is kept with a space after
+// it; one longer than any word that fetches is cut there.
+func firstWord(kept, text string) string {
+	if strings.HasSuffix(kept, " ") {
+		return kept
+	}
+	s := strings.TrimLeftFunc(kept+text, func(r rune) bool { return !unicode.IsLetter(r) })
+	if i := strings.IndexFunc(s, func(r rune) bool { return !unicode.IsLetter(r) }); i >= 0 {
+		return s[:i] + " "
+	}
+	if len(s) > 64 {
+		return s[:64] + " "
+	}
+	return s
+}
+
+// joinViews is the views read with an element and those from before it, each once.
+func joinViews(with, without []fieldView) []fieldView {
+	if len(with) == len(without) && slices.EqualFunc(with, without, func(a, b fieldView) bool {
+		return a.inInstr == b.inInstr && slices.Equal(a.fields, b.fields)
+	}) {
+		return with
+	}
+	seen := map[string]bool{}
+	var out []fieldView
+	for _, v := range append(slices.Clip(with), without...) {
+		key := fmt.Sprintf("%v %q", v.inInstr, v.fields)
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// foreignRead says an element has an attribute the check reads in another namespace
+// than its own. Office reads w:fldCharType on w:fldChar, and an unqualified
+// Target on a Relationship; one of the same name in another namespace is one Office
+// may ignore and omni would have read.
+func foreignRead(se xml.StartElement) bool {
+	for _, a := range se.Attr {
+		if readAttrs[a.Name.Local] && a.Name.Space != "" && a.Name.Space != se.Name.Space {
+			return true
+		}
+	}
+	return false
 }
 
 // readAttrs are the attributes the check reads (attrOf).

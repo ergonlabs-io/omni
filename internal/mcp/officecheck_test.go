@@ -19,13 +19,27 @@ func docx(t *testing.T, extra map[string]string) []byte {
 	return office(t, parts)
 }
 
+const (
+	wordML       = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+	markupCompat = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+)
+
 func TestAnOfficeDocumentIsParsedNotSearched(t *testing.T) {
 	t.Parallel()
 	rel := func(attrs string) map[string]string {
 		return map[string]string{"word/_rels/document.xml.rels": `<Relationships xmlns="r"><Relationship Id="r1" ` + attrs + `/></Relationships>`}
 	}
 	doc := func(body string) map[string]string {
-		return map[string]string{"word/document.xml": `<w:document xmlns:w="w"><w:body><w:p>` + body + `</w:p></w:body></w:document>`}
+		return map[string]string{"word/document.xml": `<w:document xmlns:w="` + wordML + `" xmlns:mc="` + markupCompat + `" xmlns:x="urn:decoy" mc:Ignorable="x">` +
+			`<w:body><w:p>` + body + `</w:p></w:body></w:document>`}
+	}
+	begin := `<w:r><w:fldChar w:fldCharType="begin"/></w:r>`
+	end := `<w:r><w:fldChar w:fldCharType="end"/></w:r>`
+	instr := func(s string) string { return `<w:r><w:instrText>` + s + `</w:instrText></w:r>` }
+	inc := `INCLUDEPICTURE "https://e.example/t.png" \d`
+	// A branch Word takes only if it knows a namespace, which for urn:decoy it doesn't.
+	choice := func(s string) string {
+		return `<mc:AlternateContent><mc:Choice Requires="x">` + s + `</mc:Choice><mc:Fallback/></mc:AlternateContent>`
 	}
 	utf16 := func(s string) string {
 		var b strings.Builder
@@ -85,6 +99,21 @@ func TestAnOfficeDocumentIsParsedNotSearched(t *testing.T) {
 			`<Default Extension="bin" ContentType="application/xml"/><Default Extension="bin" ContentType="application/octet-stream"/></Types>`, 1)}, false},
 		"escaped part name": {map[string]string{"[Content_Types].xml": strings.Replace(okTypes, "</Types>",
 			`<Override PartName="/word/sheet%201.dat" ContentType="application/octet-stream"/></Types>`, 1)}, false},
+		// Content Word skips, in a namespace the document marks ignorable or a branch it
+		// doesn't take, that would end the field or put a harmless word first.
+		"ignored field end":     {doc(begin + `<w:r><x:fldChar w:fldCharType="end"/></w:r>` + instr(inc) + end), false},
+		"ignored instruction":   {doc(begin + `<w:r><x:instrText>PAGE </x:instrText><w:instrText>` + inc + `</w:instrText></w:r>` + end), false},
+		"ignored word inside":   {doc(begin + `<w:r><w:instrText><x:j>PAGE </x:j>` + inc + `</w:instrText></w:r>` + end), false},
+		"ignored wrapper's end": {doc(begin + `<x:wrap><w:r><w:fldChar w:fldCharType="end"/></w:r></x:wrap>` + instr(inc) + end), false},
+		"branch's first word":   {doc(begin + choice(instr("PAGE ")) + instr(inc) + end), false},
+		"branch's end":          {doc(begin + choice(end) + instr(inc) + end), false},
+		"lone decoy type":       {doc(begin + `<w:r><w:fldChar x:fldCharType="end"/></w:r>` + instr(inc) + end), false},
+		// A branch Word does take can hold half of the instruction.
+		"half in a branch": {doc(begin + choice(instr("INCLUDEPIC")) + instr(`TURE "https://e.example/t.png"`) + end), false},
+		// A page number in a text box, written once for each branch, is kept.
+		"field in each branch": {doc(`<mc:AlternateContent><mc:Choice Requires="x">` + begin + instr(" PAGE ") + end + `</mc:Choice>` +
+			`<mc:Fallback>` + begin + instr(" PAGE ") + end + `</mc:Fallback></mc:AlternateContent>`), true},
+		"too many ways to read": {doc(begin + strings.Repeat(choice(instr("A")), officeMaxViews+1) + end), false},
 		// Names in other namespaces that aren't read are no one's concern.
 		"ids in two namespaces": {doc(`<w:bookmarkStart xmlns:x="urn:x" w:id="0" x:id="1" w:name="a"/>`), true},
 	} {
@@ -126,6 +155,9 @@ func TestAWorkbookThatReachesOutIsNotKept(t *testing.T) {
 		"validation":         {map[string]string{"xl/worksheets/sheet1.xml": `<worksheet><dataValidations><dataValidation><formula1>WEBSERVICE("http://x")</formula1></dataValidation></dataValidations></worksheet>`}, false},
 		"web add-in":         {map[string]string{"xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="r1" Type="http://schemas.microsoft.com/office/2011/relationships/webextension" Target="webextensions/webextension1.xml"/></Relationships>`}, false},
 		"two main parts":     {map[string]string{"word/document.xml": "<a/>"}, false},
+		// An element inside a formula, which would end or restart what omni reads of it.
+		"element inside": {sheet(`WEBSERVICE("http://x.example")<x:f xmlns:x="urn:decoy"/>`), false},
+		"formula inside": {sheet(`WEBSERVICE("http://x.example")<formula></formula>`), false},
 	} {
 		ext, why := officeKind(book(c.extra))
 		if (ext == ".xlsx") != c.kept || (why == "") != c.kept {
