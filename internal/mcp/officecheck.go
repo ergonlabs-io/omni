@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -158,7 +160,7 @@ var pulledIn = map[string]bool{
 
 // fetching are Word field codes that include, link to or exchange data with
 // something outside the document.
-var fetching = map[string]bool{"INCLUDEPICTURE": true, "INCLUDETEXT": true, "INCLUDE": true, "DDE": true, "DDEAUTO": true, "LINK": true, "IMPORT": true, "DATABASE": true}
+var fetching = map[string]bool{"INCLUDEPICTURE": true, "INCLUDETEXT": true, "INCLUDE": true, "DDE": true, "DDEAUTO": true, "LINK": true, "IMPORT": true, "DATABASE": true, "RD": true}
 
 func hasAny(s string, words []string) bool {
 	s = strings.ToLower(s)
@@ -256,7 +258,9 @@ func (c *officeCheck) readXML(name string, body []byte) error {
 		instrOpen int
 		// wordSpace is the WordprocessingML namespace the part uses, once it has.
 		wordSpace string
-		root      = true
+		// work is what following the fields has cost the part so far.
+		work int
+		root = true
 	)
 	for {
 		tok, err := d.Token()
@@ -298,6 +302,10 @@ func (c *officeCheck) readXML(name string, body []byte) error {
 				return errRefused(whyXML)
 			}
 			if f := attrOf(t, "formula"); f != "" && reachingFormula(f) {
+				return errRefused(whyExternal)
+			}
+			// A conditional format's threshold can be a formula.
+			if local == "cfvo" && attrOf(t, "type") == "formula" && reachingFormula(attrOf(t, "val")) {
 				return errRefused(whyExternal)
 			}
 			// Word may skip an element in any other namespace than its own, with all
@@ -353,7 +361,7 @@ func (c *officeCheck) readXML(name string, body []byte) error {
 			case local == "ddeLink" || local == "altChunk" || local == "oleObject" || local == "OLEObject" || local == "oleObj":
 				return errRefused(whyRuns)
 			case local == "fldSimple":
-				if fetchingField(attrOf(t, "instr")) {
+				if fetchingField(attrOf(t, "instr")) || anyUnsettled(views) {
 					return errRefused(whyExternal)
 				}
 			case local == "fldChar":
@@ -367,7 +375,7 @@ func (c *officeCheck) readXML(name string, body []byte) error {
 						// Word builds an instruction from the results of the fields inside
 						// it, so one that starts before the outer field's first word has
 						// ended could make that word, which omni can't know.
-						if n := len(v.fields); n > 0 && !strings.HasSuffix(v.fields[n-1], " ") {
+						if unsettled(v) {
 							return errRefused(whyExternal)
 						}
 						views[i].fields = append(slices.Clip(v.fields), "")
@@ -378,6 +386,11 @@ func (c *officeCheck) readXML(name string, body []byte) error {
 							}
 							if kind == "end" {
 								views[i].fields = slices.Clip(v.fields[:len(v.fields)-1])
+							} else if top := v.fields[len(v.fields)-1]; !strings.HasSuffix(top, " ") {
+								// What follows is the field's result, not its instruction.
+								f := slices.Clone(v.fields)
+								f[len(f)-1] = top + " "
+								views[i].fields = f
 							}
 						}
 					}
@@ -403,12 +416,29 @@ func (c *officeCheck) readXML(name string, body []byte) error {
 				before := scopes[n-1]
 				scopes = scopes[:n-1]
 				if before != nil {
+					// Following every way Word may read the fields costs a part a
+					// little for each view each time; past a budget the part is refused
+					// as too large to check, whatever its shape.
+					for _, v := range append(slices.Clip(views), before...) {
+						work += 2 * viewSize(v)
+					}
+					if work > officeMaxWork {
+						return errRefused(whyLarge)
+					}
 					if views = joinViews(views, before); len(views) > officeMaxViews {
 						return errRefused(whyXML)
 					}
 				}
 			}
 		case xml.CharData:
+			for _, v := range views {
+				if v.inInstr {
+					work += viewSize(v)
+				}
+			}
+			if work += len(views); work > officeMaxWork {
+				return errRefused(whyLarge)
+			}
 			for i, v := range views {
 				if v.inInstr && len(v.fields) > 0 {
 					f := slices.Clone(v.fields)
@@ -488,15 +518,29 @@ func fieldElement(local string) bool {
 // reachingFormula says a cell's formula reaches outside the workbook: the web, or
 // another program by DDE (program|topic!item).
 func reachingFormula(f string) bool {
-	// Excel reads a function's name up to its bracket across spaces, as in "RTD (".
-	f = strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) {
-			return -1
-		}
-		return r
-	}, f)
-	return strings.ContainsRune(f, '|') || hasAny(f, []string{"webservice", "filterxml", "stockhistory", "rtd(", "call(", "register(", "exec(", "image("})
+	// A formula is stored with characters XML can't hold escaped as _xHHHH_, which
+	// Excel reads back.
+	f = xmlEscaped.ReplaceAllStringFunc(f, func(e string) string {
+		r, _ := strconv.ParseUint(e[2:6], 16, 32)
+		return string(rune(r))
+	})
+	// What is in a string is text, not a call or a link; the rest is read for them.
+	f = formulaString.ReplaceAllString(f, `""`)
+	f = strings.NewReplacer("_xlfn.", "", "_xlws.", "", "_XLFN.", "", "_XLWS.", "").Replace(f)
+	return strings.ContainsRune(f, '|') || reachingCall.MatchString(f) || otherWorkbook.MatchString(f)
 }
+
+var (
+	xmlEscaped    = regexp.MustCompile(`_x[0-9A-Fa-f]{4}_`)
+	formulaString = regexp.MustCompile(`"(?:[^"]|"")*"`)
+	// reachingCall is a function that reaches the web or another program, called
+	// (Excel reads its name up to the bracket across spaces, as in "RTD ("), or for
+	// RTD and IMAGE also passed by name to another function.
+	reachingCall = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_.])(?:(?:webservice|filterxml|stockhistory|call|register|register\.id|exec)\s*\(|(?:rtd|image)(?:[^a-z0-9_.]|$))`)
+	// otherWorkbook is a reference to a workbook by its name in brackets, as in
+	// '\\server\share\[Book.xlsx]Sheet1'!A1, which Excel opens to update.
+	otherWorkbook = regexp.MustCompile(`(?i)\[[^\]]*\.xl[a-z]*\]`)
+)
 
 func (c *officeCheck) contentType(lower string) string {
 	if ct, ok := c.types[lower]; ok {
@@ -530,7 +574,32 @@ const officeMaxViews = 16
 
 // officeMaxFields is how many of Word's fields may be open inside one another. Word
 // documents nest a few; many more would only make the check slow.
-const officeMaxFields = 64
+const officeMaxFields = 16
+
+// officeMaxWork is what following a part's fields may cost, in bytes of the views
+// copied and compared, before the part is refused as too large to check: well under a second, and far
+// more than any document a person writes needs.
+const officeMaxWork = 64 << 20
+
+// unsettled says a view's innermost field is still reading the first word of its
+// instruction, and that word could yet become one that fetches.
+func unsettled(v fieldView) bool {
+	n := len(v.fields)
+	if n == 0 || strings.HasSuffix(v.fields[n-1], " ") {
+		return false
+	}
+	word := strings.ToUpper(v.fields[n-1])
+	for f := range fetching {
+		if strings.HasPrefix(f, word) {
+			return true
+		}
+	}
+	return false
+}
+
+func anyUnsettled(views []fieldView) bool {
+	return slices.ContainsFunc(views, unsettled)
+}
 
 // wordOwn says a namespace is WordprocessingML's own, transitional or strict, whose
 // elements Word never skips.
@@ -555,7 +624,11 @@ func firstWord(kept, text string) string {
 	if strings.HasSuffix(kept, " ") {
 		return kept
 	}
-	s := strings.TrimLeftFunc(kept+fieldText(text), func(r rune) bool { return !unicode.IsLetter(r) })
+	s := strings.TrimLeftFunc(kept+fieldText(text), func(r rune) bool { return !unicode.IsLetter(r) && r != '=' })
+	// A formula field ("= 2 + 2", "= { NUMPAGES } - 1") starts with its sign.
+	if strings.HasPrefix(s, "=") {
+		return "= "
+	}
 	if i := strings.IndexFunc(s, func(r rune) bool { return !unicode.IsLetter(r) }); i >= 0 {
 		return s[:i] + " "
 	}
@@ -580,6 +653,20 @@ func fieldText(s string) string {
 	}, s)
 }
 
+// viewKey says what a view holds, the same for two views only when they are.
+func viewKey(v fieldView) string {
+	return fmt.Sprint(v.inInstr, len(v.fields)) + "\x00" + strings.Join(v.fields, "\x00")
+}
+
+// viewSize is what a view holds, in bytes: what it costs to copy or compare.
+func viewSize(v fieldView) int {
+	n := len(v.fields) + 1
+	for _, f := range v.fields {
+		n += len(f)
+	}
+	return n
+}
+
 // joinViews is the views read with an element and those from before it, each once.
 func joinViews(with, without []fieldView) []fieldView {
 	if len(with) == len(without) && slices.EqualFunc(with, without, func(a, b fieldView) bool {
@@ -590,7 +677,7 @@ func joinViews(with, without []fieldView) []fieldView {
 	seen := map[string]bool{}
 	var out []fieldView
 	for _, v := range append(slices.Clip(with), without...) {
-		key := fmt.Sprintf("%v %q", v.inInstr, v.fields)
+		key := viewKey(v)
 		if !seen[key] {
 			seen[key] = true
 			out = append(out, v)
