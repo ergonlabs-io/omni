@@ -74,6 +74,20 @@ func TaintDownloadedFile(tool, path string) event.Taint {
 	return event.Taint{Reason: reason, Source: "file:downloaded:" + tool, By: event.TaintPeer, Via: event.TaintViaFile}
 }
 
+// TaintUncheckedDownloads is a command that counts as reading a download because omni
+// couldn't check all it names: what says what was left unchecked, such as a folder with
+// too many files or a pattern too deep to follow. It is the same mark as
+// TaintDownloaded, in other words, so that a person is told what omni didn't check
+// rather than that a file was downloaded.
+func TaintUncheckedDownloads(tool, what string) event.Taint {
+	t := TaintDownloaded(tool)
+	t.Reason = "a command omni couldn't check for downloaded files"
+	if what != "" {
+		t.Reason += ": " + what
+	}
+	return t
+}
+
 // MarkDownloaded marks the session for an open file with a download mark, which a
 // tool is about to show the model. It asks of the file in hand, not of its name, so
 // nothing swapped in under the name changes the answer. A file that can't be asked

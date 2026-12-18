@@ -32,8 +32,8 @@ var (
 	maxJoined = 4096
 )
 
-// NamesDownload reports whether a shell command's text names a file with a download
-// mark, before it runs. It is a best effort, made to catch the common cases and to
+// namesDownload reports whether a shell command's text names a file with a download
+// mark, before it runs, and the namer that says which. It is a best effort, made to catch the common cases and to
 // taint rarely when nothing was downloaded: a command can always build a name this
 // can't see. dir is the folder the command runs in, and own says whether a path
 // leads into the session's folders: a glob is expanded, and a folder's names listed,
@@ -56,17 +56,17 @@ var (
 // command made only of programs that show no file's content (see showsNoContent)
 // doesn't count, unless it takes download marks off files: that counts whatever it
 // names (removesMarks).
-func NamesDownload(dir, command string, own func(path string) bool) bool {
+func namesDownload(dir, command string, own func(path string) bool) (bool, *namer) {
 	if dir != "" {
 		dir = filepath.Clean(dir)
 	}
 	text := strings.ReplaceAll(command, "\\\n", "")
 	commands, _ := lexShell(text)
 	if removesMarks(commands) {
-		return true
+		return true, &namer{what: "it takes the download marks off files", over: true}
 	}
 	if plain, opaque := lexShell(withoutPlumbing(text)); !opaque && showsNoContent(plain) {
-		return false
+		return false, nil
 	}
 	if own == nil {
 		own = func(string) bool { return true }
@@ -99,7 +99,7 @@ func NamesDownload(dir, command string, own func(path string) bool) bool {
 			if !n.tried[v] && !strings.ContainsAny(v, "*?[") {
 				n.tried[v] = true
 				if n.file(v) {
-					return true
+					return true, &n
 				}
 			}
 		}
@@ -113,7 +113,7 @@ func NamesDownload(dir, command string, own func(path string) bool) bool {
 			}
 			n.tried[v] = true
 			if n.literal(v) {
-				return true
+				return true, &n
 			}
 			if strings.ContainsAny(v, "*?[") {
 				globs = append(globs, v)
@@ -131,7 +131,7 @@ func NamesDownload(dir, command string, own func(path string) bool) bool {
 	}
 	for _, g := range globs {
 		if n.glob(g) {
-			return true
+			return true, &n
 		}
 	}
 	// A path can still hide a newline in an expansion that gives nothing, as in
@@ -146,17 +146,24 @@ func NamesDownload(dir, command string, own func(path string) bool) bool {
 			}
 			n.tried[v] = true
 			if n.literal(v) {
-				return true
+				return true, &n
 			}
 			if strings.ContainsAny(v, "*?[") && wildDepth(v) <= maxGlobDepth && n.glob(v) {
-				return true
+				return true, &n
 			}
 		}
 	}
 	if n.joined(relative) {
-		return true
+		return true, &n
 	}
-	return n.mentioned(text)
+	return n.mentioned(text), &n
+}
+
+// NamesDownload reports whether a shell command's text names a file with a download
+// mark, before it runs: see namesDownload.
+func NamesDownload(dir, command string, own func(path string) bool) bool {
+	named, _ := namesDownload(dir, command, own)
+	return named
 }
 
 // heredoc is the start of a heredoc: <<WORD, <<-WORD, <<'WORD' or <<"WORD". A
@@ -207,12 +214,31 @@ type namer struct {
 	joins    int
 	folders  []string                 // folders inside the roots that the text names
 	listings map[string][]os.DirEntry // each folder read once, against maxListedNames
+	what     string                   // what made the answer yes: a file, or what passed a bound
+	over     bool                     // what passed a bound, rather than a marked file
+}
+
+// marked says a file carries a download mark, or can't be asked, and keeps the
+// first such file to name in the session's mark.
+func (n *namer) marked(path string) bool {
+	if !marked(path) {
+		return false
+	}
+	n.what, n.over = path, false
+	return true
+}
+
+// unchecked is the answer for what went past a bound, which counts as a download,
+// keeping what it was to name in the session's mark. It is always true.
+func (n *namer) unchecked(what string) bool {
+	n.what, n.over = what, true
+	return true
 }
 
 // file checks a path as it is, if it is a file.
 func (n *namer) file(path string) bool {
 	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular() && marked(path)
+	return err == nil && info.Mode().IsRegular() && n.marked(path)
 }
 
 // literal checks a path as it is. A folder inside the roots is kept, for mentioned
@@ -228,7 +254,7 @@ func (n *namer) literal(path string) bool {
 		}
 		return false
 	}
-	return info.Mode().IsRegular() && marked(path)
+	return info.Mode().IsRegular() && n.marked(path)
 }
 
 // listing is a folder's entries, read once a call, counted against maxListedNames.
@@ -266,7 +292,11 @@ func (n *namer) glob(pattern string) bool {
 	}
 	depth := wildDepth(pattern)
 	if depth > maxGlobDepth {
-		return true
+		// Too deep to expand here, so it counts as a download, unless nothing in the
+		// folder it starts in could begin its first wildcard part: a regular
+		// expression with a / in brackets, such as grep's '20[0-9]{2}[-:/][0-9]{2}',
+		// reads as a deep glob, and the shell expands it to nothing.
+		return n.couldMatch(globRoot(pattern), firstWild(pattern))
 	}
 	var matches []string
 	if folder, base := filepath.Split(pattern); depth == 1 && strings.ContainsAny(base, "*?[") {
@@ -274,12 +304,16 @@ func (n *namer) glob(pattern string) bool {
 		folder = filepath.Clean(folder)
 		entries, over := n.listing(folder)
 		if over {
-			return true
+			return n.unchecked(folder)
 		}
 		for _, e := range entries {
-			if ok, err := filepath.Match(base, e.Name()); err != nil {
-				return false // a malformed pattern matches nothing, for the shell too
-			} else if ok {
+			ok, err := filepath.Match(base, e.Name())
+			if err != nil {
+				// Go refuses some patterns the shell takes, such as []a] or [a-]:
+				// any name the shell could match is taken as matched.
+				ok = strings.HasPrefix(e.Name(), literalPrefix(base))
+			}
+			if ok {
 				matches = append(matches, filepath.Join(folder, e.Name()))
 			}
 		}
@@ -299,9 +333,9 @@ func (n *namer) glob(pattern string) bool {
 			continue
 		}
 		if n.globbed++; n.globbed > maxGlobFiles {
-			return true
+			return n.unchecked(pattern)
 		}
-		if marked(m) {
+		if n.marked(m) {
 			return true
 		}
 	}
@@ -322,7 +356,7 @@ func (n *namer) joined(relative []string) bool {
 			}
 			n.tried[path] = true
 			if n.joins++; n.joins > maxJoined {
-				return true
+				return n.unchecked(folder)
 			}
 			if strings.ContainsAny(r, "*?[") {
 				if n.glob(path) {
@@ -346,7 +380,7 @@ func (n *namer) mentioned(text string) bool {
 	for _, folder := range folders {
 		entries, over := n.listing(folder)
 		if over {
-			return true
+			return n.unchecked(folder)
 		}
 		for _, e := range entries {
 			if e.IsDir() || !mentions(text, e.Name()) {
@@ -357,7 +391,7 @@ func (n *namer) mentioned(text string) bool {
 				continue
 			}
 			n.tried[path] = true
-			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && marked(path) {
+			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && n.marked(path) {
 				return true
 			}
 		}
@@ -397,6 +431,50 @@ func wildDepth(pattern string) int {
 		}
 	}
 	return depth
+}
+
+// couldMatch says whether any entry of folder could be matched by part, a glob's
+// path element, as the shell reads it, or whether that can't be told: folder can't
+// be listed, has more names than the bound, or part has no letters before its first
+// wildcard. Only the part's letters before its first wildcard, brace, $ or backslash
+// are relied on, which every reading of the rest leaves as they are.
+func (n *namer) couldMatch(folder, part string) bool {
+	prefix := literalPrefix(part)
+	if prefix == "" || strings.ContainsAny(folder, "{$\\") {
+		return n.unchecked(folder + string(filepath.Separator) + part)
+	}
+	if info, err := os.Stat(folder); err != nil || !info.IsDir() {
+		return !errors.Is(err, fs.ErrNotExist) && n.unchecked(folder)
+	}
+	entries, over := n.listing(folder)
+	if over {
+		return n.unchecked(folder)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), prefix) {
+			return n.unchecked(folder + string(filepath.Separator) + part)
+		}
+	}
+	return false
+}
+
+// literalPrefix is a glob element's letters before the first that the shell could
+// read as anything but itself.
+func literalPrefix(part string) string {
+	if i := strings.IndexAny(part, "*?[{$\\"); i >= 0 {
+		return part[:i]
+	}
+	return part
+}
+
+// firstWild is a glob's first path element that holds a wildcard.
+func firstWild(pattern string) string {
+	for _, part := range strings.Split(pattern, string(filepath.Separator)) {
+		if strings.ContainsAny(part, "*?[") {
+			return part
+		}
+	}
+	return ""
 }
 
 // globRoot is the folder a glob starts in: everything before the path element that
@@ -736,8 +814,12 @@ func MarkCommandDownloads(env Env, command string, everywhere bool) error {
 	if everywhere {
 		own = nil
 	}
-	if !NamesDownload(env.Workspace, command, own) {
+	named, n := namesDownload(env.Workspace, command, own)
+	if !named {
 		return nil
 	}
-	return MarkTaint(env, TaintDownloaded("bash"))
+	if n.over {
+		return MarkTaint(env, TaintUncheckedDownloads("bash", n.what))
+	}
+	return MarkTaint(env, TaintDownloadedFile("bash", n.what))
 }
