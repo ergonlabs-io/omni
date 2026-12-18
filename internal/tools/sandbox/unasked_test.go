@@ -263,7 +263,12 @@ func TestUnaskedRefusesWhatWidens(t *testing.T) {
 	// and to ask, never that the folder is writable or to escalate, which led an agent
 	// to ask for full access to rename one photo.
 	hint := lane.Explain("mv: rename IMG_2201.jpg to 2026-07-14_IMG_2201.jpg: Operation not permitted\n")
-	if strings.Contains(hint, "can write to") || strings.Contains(hint, `"escalate"`) || !strings.Contains(hint, "ask_person: true, not escalate") {
+	if strings.Contains(hint, "can write to") || strings.Contains(hint, `"escalate"`) || !strings.Contains(hint, `"ask_person": true beside its command, not with escalate`) {
 		t.Errorf("the hint misleads: %s", hint)
+	}
+	// ask_person isn't in the tool's schema, and a model that didn't find it there asked
+	// for full access to make a spreadsheet: the hint says the tool takes it anyway.
+	if !strings.Contains(hint, "this tool takes ask_person though its list of inputs leaves it out") {
+		t.Errorf("the hint doesn't say the tool takes ask_person: %s", hint)
 	}
 }

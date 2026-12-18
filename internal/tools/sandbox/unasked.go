@@ -73,11 +73,15 @@ func (u unasked) CheckWrite(path string) error {
 // omni's own words, the same every time: nothing of the command's output is in it.
 func (u unasked) Explain(output string) string {
 	hint := "This ran without asking the person, as this session has read outside content: it had no network, and could write only in " +
-		u.s.UnaskedFolder() + ". If it needs more, such as writing in the person's folders, run the same step again with ask_person: true, " +
-		"not escalate, and the person will be asked. Don't try other steps or test files to find out what is allowed."
+		u.s.UnaskedFolder() + `. If it needs more, such as writing in the person's folders, run the same step again with "ask_person": true ` +
+		"beside its command, not with escalate: this tool takes ask_person though its list of inputs leaves it out. The person " +
+		"will be asked, and it can then write in their folders. Don't try other steps or test files to find out what is allowed."
 	// The sandbox's own hint is about the session's usual bounds: that it can write in
 	// the person's folders, or to escalate. Here both mislead, and an agent that read
 	// them asked for full access to rename a file. A protected path is still named.
+	// ask_person is left out of the tool's schema, and a model that looked for it
+	// there and didn't find it asked for full access instead, which marks the session
+	// for the network and for every folder: so the hint says where it goes.
 	if h := u.s.Explain(output); h != "" && !strings.Contains(h, "can write to") && !strings.Contains(h, "escalate") {
 		return h + "; " + hint
 	}
