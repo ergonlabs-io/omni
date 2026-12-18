@@ -433,9 +433,10 @@ var argWords = map[string]string{
 
 // Command shows what a call would run, all of it: a command a line at a time, each
 // line marked (Mark) behind omni's "| ", where no line of it can pass for omni's, and
-// each other argument of a call on a line of its own under omni's label for it. A call
-// that names an argument twice is refused (ErrUnclearCall), as Call refuses it.
-func Command(w io.Writer, indent, command string) error {
+// each other argument of a call on a line of its own under omni's label for it, but
+// for a text argument skip says is shown elsewhere in the same dialog. A call that
+// names an argument twice is refused (ErrUnclearCall), as Call refuses it.
+func Command(w io.Writer, indent, command string, skip func(key, value string) bool) error {
 	args, err := callArgs(command)
 	if err != nil {
 		return err
@@ -453,6 +454,9 @@ func Command(w io.Writer, indent, command string) error {
 		s, isText := a.str()
 		if a.key == "command" && isText {
 			lines(s)
+			continue
+		}
+		if isText && skip != nil && skip(a.key, s) {
 			continue
 		}
 		label, ok := argWords[a.key]

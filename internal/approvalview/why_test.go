@@ -63,8 +63,8 @@ func TestFitsLeavesRoomForTheLongestWhy(t *testing.T) {
 		t.Skip("this command doesn't fit at all")
 	}
 	var b strings.Builder
-	Head(&b, r, strings.Repeat("W", longestName), "", true, Why{Reasons: []string{strings.Repeat("😀", 400)}, Marks: 5000})
-	if err := Body(&b, r); err != nil {
+	Head(&b, r, strings.Repeat("W", longestName), "", true, Why{Reasons: []string{strings.Repeat("😀", 400)}, Marks: 5000}, false)
+	if err := Body(&b, r, false); err != nil {
 		t.Fatal(err)
 	}
 	Tail(&b, r, event.AllowOnce)

@@ -3,6 +3,7 @@ package sandbox
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/tools"
@@ -72,8 +73,12 @@ func (u unasked) CheckWrite(path string) error {
 // omni's own words, the same every time: nothing of the command's output is in it.
 func (u unasked) Explain(output string) string {
 	hint := "This ran without asking the person, as this session has read outside content: it had no network, and could write only in " +
-		u.s.UnaskedFolder() + ". If it needs more, run it again with ask_person: true, and the person will be asked."
-	if h := u.s.Explain(output); h != "" {
+		u.s.UnaskedFolder() + ". If it needs more, such as writing in the person's folders, run the same step again with ask_person: true, " +
+		"not escalate, and the person will be asked. Don't try other steps or test files to find out what is allowed."
+	// The sandbox's own hint is about the session's usual bounds: that it can write in
+	// the person's folders, or to escalate. Here both mislead, and an agent that read
+	// them asked for full access to rename a file. A protected path is still named.
+	if h := u.s.Explain(output); h != "" && !strings.Contains(h, "can write to") && !strings.Contains(h, "escalate") {
 		return h + "; " + hint
 	}
 	return hint

@@ -259,4 +259,11 @@ func TestUnaskedRefusesWhatWidens(t *testing.T) {
 	if hint := lane.Explain(""); !strings.Contains(hint, b.sb.UnaskedFolder()) || !strings.Contains(hint, "ask_person") {
 		t.Errorf("the hint doesn't say where it can write or how to ask: %s", hint)
 	}
+	// A rename in the person's folder, refused: the hint says only the unasked folder,
+	// and to ask, never that the folder is writable or to escalate, which led an agent
+	// to ask for full access to rename one photo.
+	hint := lane.Explain("mv: rename IMG_2201.jpg to 2026-07-14_IMG_2201.jpg: Operation not permitted\n")
+	if strings.Contains(hint, "can write to") || strings.Contains(hint, `"escalate"`) || !strings.Contains(hint, "ask_person: true, not escalate") {
+		t.Errorf("the hint misleads: %s", hint)
+	}
 }

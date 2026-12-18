@@ -25,8 +25,12 @@ var decisionWords = map[event.ApprovalOption]string{
 
 // MaxJustification is how much of the agent's own reason a dialog shows. It is the
 // agent's words about the request, not the request, so the rest can be left out, and
-// the dialog says how much was.
-const MaxJustification = 300
+// the dialog says how much was. ShortJustification is how many bytes of it, as shown
+// (Mark), a short dialog shows.
+const (
+	MaxJustification   = 300
+	ShortJustification = 60
+)
 
 // Why is what tainted a session, for a person asked because of it: the reasons of its
 // first marks, in the daemon's words with what the mark names in them (a file's path,
@@ -35,6 +39,10 @@ type Why struct {
 	Reasons []string
 	Marks   int
 }
+
+// shortWhy is why a person is asked in a short dialog: the task names what was
+// taken in.
+const shortWhy = "Why am I asked? This task took in something from outside its folders."
 
 // MaxWhyShown is how many marks' reasons a dialog names; it counts the rest. The
 // dialog has few rows, and the first mark is what made the session ask.
@@ -97,8 +105,9 @@ func markUpTo(s string, max int) (string, int) {
 // Head is the question, one plain line of what a yes does (describe.Step, worked out
 // again here rather than taken from the request), the session by its name and where
 // it is, and why the person is asked, only when it is because the session took in
-// something from outside, naming what.
-func Head(w io.Writer, r event.ApprovalRequest, name, addr string, tainted bool, why Why) {
+// something from outside, naming what. A short dialog names nothing of what was
+// taken in: the task shows that.
+func Head(w io.Writer, r event.ApprovalRequest, name, addr string, tainted bool, why Why, short bool) {
 	fmt.Fprintln(w, describe.Question(r))
 	if summary, _ := describe.Step(r); summary != "" {
 		fmt.Fprintln(w, summary)
@@ -112,7 +121,9 @@ func Head(w io.Writer, r event.ApprovalRequest, name, addr string, tainted bool,
 		fmt.Fprintf(w, " on %s", Mark(addr))
 	}
 	fmt.Fprintln(w, ".")
-	if tainted {
+	if tainted && short {
+		fmt.Fprintln(w, shortWhy)
+	} else if tainted {
 		fmt.Fprintln(w, WhyWords(why))
 	}
 	fmt.Fprintln(w)
@@ -120,7 +131,12 @@ func Head(w io.Writer, r event.ApprovalRequest, name, addr string, tainted bool,
 
 // Body is all of a request's command, the sites a yes opens, omni's words for what
 // full access opens, and what the agent says of it, each value marked as a value.
-func Body(w io.Writer, r event.ApprovalRequest) error {
+//
+// A short Body is for a dialog the whole one doesn't fit, and is shorter only in what
+// isn't the request: omni's own words (the unasked files, what full access opens,
+// when omni has a short form of it) and how much of the agent's reason is shown. The
+// command, the sites and who asked are all there, as in the whole one.
+func Body(w io.Writer, r event.ApprovalRequest, short bool) error {
 	s := r.Subject
 	switch s.Tool {
 	case "", "bash", "edit", "trash", "document", "mcp", "mcp_script":
@@ -139,14 +155,17 @@ func Body(w io.Writer, r event.ApprovalRequest) error {
 			label = "Exactly what it sends:"
 		}
 		fmt.Fprintln(w, label)
-		if err := Command(w, "", s.Command); err != nil {
+		if err := Command(w, "", s.Command, shownElsewhere(r, short)); err != nil {
 			return err
 		}
 	}
 	for _, h := range s.Hosts {
 		fmt.Fprintf(w, "and from now on, commands you allow can reach %s\n", Mark(h))
 	}
-	if s.Unasked > 0 {
+	switch {
+	case s.Unasked > 0 && short:
+		fmt.Fprintf(w, "and it can run or read %d %s that unasked steps left\n", s.Unasked, plural(s.Unasked, "file", "files"))
+	case s.Unasked > 0:
 		fmt.Fprintf(w, "and it can run or read %s: what they do isn't shown here\n", UnaskedWords(s.Unasked))
 	}
 	if r.ReasonCode == event.ReasonSchedule && r.Title != "" {
@@ -154,12 +173,22 @@ func Body(w io.Writer, r event.ApprovalRequest) error {
 		fmt.Fprintf(w, "what you agree to: %s\n", Mark(r.Title))
 	}
 	if s.Escalation == "full" && r.Title != "" {
-		// omni's own words for what full access opens, which no summary says.
-		fmt.Fprintf(w, "full access opens: %s\n", Mark(r.Title))
+		// omni's own words for what full access opens, which no summary says. Only a
+		// title omni wrote has a short form, and that is said as omni's.
+		if brief := describe.FullBrief(r.Title); short && brief != "" {
+			fmt.Fprintf(w, "full access opens %s\n", brief)
+		} else {
+			fmt.Fprintf(w, "full access opens: %s\n", Mark(r.Title))
+		}
 	}
 	if j := []rune(r.Justification); len(j) > 0 && s.Consequence == nil {
 		said := Mark(string(j))
-		if len(j) > MaxJustification {
+		if short {
+			// Measured as shown, as a why is: an emoji is ten characters there.
+			if marked, left := markUpTo(string(j), ShortJustification); left > 0 {
+				said = marked + fmt.Sprintf(" and %d characters more", left)
+			}
+		} else if len(j) > MaxJustification {
 			said = Mark(string(j[:MaxJustification])) + fmt.Sprintf(" and %d characters more", len(j)-MaxJustification)
 		}
 		fmt.Fprintf(w, "the agent says: %s\n", said)
@@ -168,6 +197,33 @@ func Body(w io.Writer, r event.ApprovalRequest) error {
 		fmt.Fprintf(w, "asked for by: %s\n", Mark(s.Source))
 	}
 	return nil
+}
+
+// shownElsewhere is which of a bash call's arguments the dialog shows on a line of its
+// own, so the command's lines needn't again: the agent's reason, when it is the
+// request's, which is shown once, counted when it is long; and in a short dialog the
+// access asked for, when it is the request's, which the question already says. Only
+// a bash call's: an argument of another tool's call is what it sends.
+func shownElsewhere(r event.ApprovalRequest, short bool) func(key, value string) bool {
+	return func(key, value string) bool {
+		if r.Subject.Tool != "bash" || r.Subject.Consequence != nil {
+			return false
+		}
+		switch key {
+		case "justification":
+			return value == r.Justification
+		case "escalate":
+			return short && value == string(r.Subject.Escalation) && value != ""
+		}
+		return false
+	}
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
 
 // UnaskedWords says how many files steps nobody was asked about left, in omni's words.
@@ -205,16 +261,22 @@ var longestWhy = func() Why {
 }()
 
 // Fits says whether a request with a command, and no step or document, could be shown
-// whole in the daemon's dialog, with a session name as long as most are.
+// whole in the daemon's dialog, with a session name as long as most are: as it is, or
+// short (see Body), which the dialog falls back to as Fits does.
 func Fits(r event.ApprovalRequest, tainted bool) bool {
 	if r.Subject.Consequence != nil || r.Subject.Document != nil || r.Subject.Type == "ask" {
 		return true
 	}
-	var b strings.Builder
-	Head(&b, r, strings.Repeat("W", longestName), "", tainted, longestWhy)
-	if Body(&b, r) != nil {
-		return false
+	for _, short := range []bool{false, true} {
+		var b strings.Builder
+		Head(&b, r, strings.Repeat("W", longestName), "", tainted, longestWhy, short)
+		if Body(&b, r, short) != nil {
+			return false
+		}
+		Tail(&b, r, event.AllowOnce)
+		if personprompt.Check(Visible(b.String())) == nil {
+			return true
+		}
 	}
-	Tail(&b, r, event.AllowOnce)
-	return personprompt.Check(Visible(b.String())) == nil
+	return false
 }

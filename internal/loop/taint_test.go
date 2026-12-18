@@ -604,3 +604,29 @@ func TestAStepTooLongForTheDialogGoesBackToTheAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// In a session that has read outside content, a one-line step that asks for full
+// access, with a reason of a few letters, is put to the person: every such step was
+// refused as too long to ask, whatever the command.
+func TestAOneLineFullAccessStepIsAskedWhenTainted(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, reply(call("c1", "bash", `{"command":"touch x","escalate":"full","justification":"test"}`)), reply(text("done")))
+	b.gate = true
+	b.taint()
+	stop := b.start(b.session())
+	b.say("go")
+	req := b.waitForRequest()
+	if req.Subject.Escalation != "full" {
+		t.Fatalf("%+v", req)
+	}
+	b.decide(req.ApprovalID, event.RejectOnce)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range b.entries() {
+		if n, ok := e.Item.Body.(event.Notice); ok && n.Code == NoticeTooLongToAsk {
+			t.Fatal("refused as too long")
+		}
+	}
+}

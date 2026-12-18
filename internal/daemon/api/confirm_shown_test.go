@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/describe"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/peer"
 	"github.com/ergonlabs-io/omni/internal/personprompt"
@@ -519,5 +520,33 @@ func TestAValueCutShortIsntAsked(t *testing.T) {
 	e := refused(t, app, "approval.confirm", confirmOf(taintedWaiting(t, h, app, "s", step), "m"), CodeNotPermitted)
 	if !strings.Contains(e.Message, "can't show you all of this request") || len(p.questions()) != 0 {
 		t.Fatalf("got %v, asked %d", e, len(p.questions()))
+	}
+}
+
+// A marked session's one-line step with full access, a rename a session asked for, is
+// put to the person: its whole dialog is too long, so omni's own words are shortened,
+// and the command is shown whole.
+func TestAOneLineFullAccessStepIsAsked(t *testing.T) {
+	h, f, p := confirmHarness(t)
+	app := h.clientAs(f, theApp, "app")
+	command := "mv Photos/IMG_2201.jpg Photos/2026-07-14_10-22-01_IMG_2201.jpg"
+	req := approval("apr_mv")
+	req.Subject = event.Subject{Type: "tool", Tool: "bash", Escalation: "full", Unasked: 74,
+		Command: `{"command":"` + command + `","escalate":"full","justification":"Rename photo 2201 with its date first"}`}
+	req.ReasonCode = event.ReasonSandboxEscalation
+	req.Justification = "Rename photo 2201 with its date first"
+	req.Title = describe.EscalationTitle("full", describe.EscalationReach("darwin", "full", false, true))
+	refused(t, app, "approval.confirm", confirmOf(taintedWaiting(t, h, app, "s", req), "m"), CodeNotPermitted)
+	if len(p.questions()) != 1 {
+		t.Fatal("the step wasn't asked about")
+	}
+	q := p.questions()[0]
+	for _, want := range []string{"| «" + command + "»", "full access opens the network", "the agent says: «Rename photo 2201 with its date first»"} {
+		if !strings.Contains(q, want) {
+			t.Errorf("the prompt doesn't show %q:\n%s", want, q)
+		}
+	}
+	if strings.Count(q, "the agent says") != 1 {
+		t.Errorf("the agent's reason is shown twice:\n%s", q)
 	}
 }

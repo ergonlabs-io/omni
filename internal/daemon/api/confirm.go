@@ -349,9 +349,15 @@ func (c *call) approvalConfirm(p ConfirmParams) (SeqResult, error) {
 	case !showable(w.req):
 		return SeqResult{}, notConfirmed("this request doesn't say enough for omni to show you what it would do, so it can't be allowed here")
 	}
-	text, err := c.consent(w, p)
+	text, err := c.consent(w, p, false)
 	if err == nil {
 		err = personprompt.Check(text)
+	}
+	if errors.Is(err, personprompt.ErrTooLong) {
+		// Too long as it is: shorter in omni's own words, as Fits allows for.
+		if text, err = c.consent(w, p, true); err == nil {
+			err = personprompt.Check(text)
+		}
 	}
 	if err != nil {
 		return SeqResult{}, notConfirmed("%s", err)
@@ -444,7 +450,11 @@ func containsOption(options []event.ApprovalOption, o event.ApprovalOption) bool
 //
 // Any program running as the person can have omni ask, so the last line says to allow
 // only what they just asked for themselves.
-func (c *call) consent(w waitingRequest, p ConfirmParams) (string, error) {
+//
+// short is a dialog for when the whole one wouldn't fit, shorter only in omni's own
+// words and in how much of the agent's reason it shows (approvalview.Body): what a yes
+// allows is all there.
+func (c *call) consent(w waitingRequest, p ConfirmParams, short bool) (string, error) {
 	var b strings.Builder
 	name, addr := w.meta.Name, ""
 	if c.s.cfg.Names != nil {
@@ -452,8 +462,8 @@ func (c *call) consent(w waitingRequest, p ConfirmParams) (string, error) {
 			name, addr = n, a
 		}
 	}
-	approvalview.Head(&b, w.req, name, addr, w.tainted, w.why)
-	if err := approvalview.Body(&b, w.req); err != nil {
+	approvalview.Head(&b, w.req, name, addr, w.tainted, w.why, short)
+	if err := approvalview.Body(&b, w.req, short); err != nil {
 		return "", fmt.Errorf("%w: omni can't show you all of this request, so it can't be allowed", err)
 	}
 	s := w.req.Subject

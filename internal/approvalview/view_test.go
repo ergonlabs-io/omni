@@ -186,7 +186,7 @@ func TestAgentWordsQuoteTheAgent(t *testing.T) {
 func TestBodySaysWhatUnaskedStepsLeft(t *testing.T) {
 	r := event.ApprovalRequest{Subject: event.Subject{Type: "tool", Tool: "bash", Command: `{"command":"sh x"}`, Unasked: 2}}
 	var b strings.Builder
-	if err := Body(&b, r); err != nil {
+	if err := Body(&b, r, false); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(b.String(), "and it can run or read 2 files that steps you weren't asked about left in this session's own folder") {
@@ -194,7 +194,7 @@ func TestBodySaysWhatUnaskedStepsLeft(t *testing.T) {
 	}
 	r.Subject.Unasked = 0
 	b.Reset()
-	_ = Body(&b, r)
+	_ = Body(&b, r, false)
 	if strings.Contains(b.String(), "weren't asked") {
 		t.Errorf("said so with none:\n%s", b.String())
 	}

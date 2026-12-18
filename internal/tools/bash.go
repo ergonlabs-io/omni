@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ergonlabs-io/omni/internal/describe"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/policy"
 	"github.com/ergonlabs-io/omni/internal/sessionbus"
@@ -628,54 +629,9 @@ func SandboxOff(sb Sandbox) bool {
 const externalReach = "no limits from omni: its sandbox is turned off on this machine (sandbox.external), so the command " +
 	"can reach and change whatever the machine lets it, and nothing omni protects stays closed."
 
-// fullFloor is what full access leaves of the floor. The locks in a folder, git
-// hooks among them, go only in the folders the session can write: full opens the
-// rest of the machine with none, so the person approving is told.
-const fullFloor = "Protected paths such as SSH keys, omni's own data and your shell startup files stay closed. " +
-	"Git hooks and folders such as .vscode and .claude are protected only in this session's folders, " +
-	"so the command can change them in other projects."
-
-// egressReach is what network is short of full: see sandbox.Egress.
-const egressReach = "network for this command, through omni's egress proxy, with the same folders: the package registries " +
-	"while the session isn't tainted, and github.com, which taints the session, and any other host only once a person opens it. "
-
-// escalationReach says what a level opens on goos. It is what an approver reads,
-// so it has to be what the sandbox does there. Linux binds / under full, which
-// brings every Unix socket on the machine with it but the session bus, which the
-// sandbox covers, since the keychain answers there. busOpen says the bus has an
-// address no mount can cover. macOS keeps every socket shut. Full has no egress
-// proxy, so it reaches what this computer does: its own services on loopback, the
-// local network, and a cloud machine's metadata address. portsShut says omni's own
-// ports, the model proxy's among them, are shut to it, which Seatbelt does (see
-// ownports) as the command starts: a server or a background command that runs on
-// can reach one omni starts later. On Linux nothing a command runs under can tell one
-// port from another, so they stay open.
+// escalationReach says what a level opens on goos: see describe.EscalationReach.
 func escalationReach(goos string, esc Escalation, busOpen, portsShut bool) string {
-	const floor = "Protected paths stay closed."
-	network := "network to anything this computer can reach, including services running on it " +
-		"(such as omni's model proxy, databases and dev servers), your local network and cloud metadata addresses, "
-	if portsShut {
-		network = "network to anything this computer can reach, including services running on it " +
-			"(such as databases and dev servers), your local network and cloud metadata addresses, " +
-			"but not omni's own services that are running when it starts, such as its model proxy, "
-	}
-	switch {
-	case esc == EscalateNetwork && goos == "linux":
-		return egressReach + "Unix sockets outside the session's folders stay closed. " + floor
-	case esc == EscalateNetwork:
-		return egressReach + "Unix sockets stay closed. " + floor
-	case esc == EscalateFull && goos == "linux" && busOpen:
-		return network + "write access to the whole machine, and every Unix socket, " +
-			"such as docker.sock, which can mean root, and the session bus, " +
-			"which can read the keychain and MCP sign-ins. " + fullFloor
-	case esc == EscalateFull && goos == "linux":
-		return network + "write access to the whole machine, and every Unix socket, " +
-			"such as docker.sock, which can mean root. The session bus, where the keychain answers, " +
-			"stays closed. " + fullFloor
-	case esc == EscalateFull:
-		return network + "and write access to the whole machine. Unix sockets stay closed. " + fullFloor
-	}
-	return ""
+	return describe.EscalationReach(goos, string(esc), busOpen, portsShut)
 }
 
 // approveEscalation asks the session's gate to let one command out of its usual

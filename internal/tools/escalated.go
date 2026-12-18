@@ -5,10 +5,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"fmt"
 	"io"
 	"reflect"
 	"strings"
+
+	"github.com/ergonlabs-io/omni/internal/describe"
 )
 
 // A bash call that asks to leave the sandbox is asked about once, where every call is
@@ -82,7 +83,7 @@ func UnaskedBash(input json.RawMessage) bool {
 
 // EscalationTitle is what an escalation's question says it opens.
 func EscalationTitle(access Escalation, sb Sandbox) string {
-	return fmt.Sprintf("Run with %s access: %s", access, EscalationReach(access, sb))
+	return describe.EscalationTitle(string(access), EscalationReach(access, sb))
 }
 
 // OpenHosts opens hosts a person said yes to, marking the session first, as askEgress
