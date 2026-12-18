@@ -3021,8 +3021,10 @@ const typedBy = new WeakMap();
 // notTypedByAnother refuses a step that may send a document another session typed
 // into: since a session lets the browser go at each turn's end, the next session in
 // the folder finds the page as it was left.
-function notTypedByAnother(p, tool, f, args) {
-  const sends = (tool === 'browser_click' && (f.linked || f.submits || f.unsure || f.inControl)) || (tool === 'browser_type' && args.submit === true);
+// Any click, choice or download can run the page's own handlers, and a script button
+// or an onchange can send the form, so all of them count; only plain typing doesn't.
+function notTypedByAnother(p, tool, args) {
+  const sends = tool === 'browser_click' || tool === 'browser_select' || tool === 'browser_check' || tool === 'browser_download' || (tool === 'browser_type' && args.submit === true);
   if (!sends || typedDocs.get(p) !== navCount(p)) return;
   const by = typedBy.get(p);
   if (by === undefined || by === state.lease || String(by).startsWith('pane-')) return;
@@ -3457,6 +3459,7 @@ async function plan(tool, args) {
     const { handle, f } = await facts(p, args.ref);
     if (!f.href || !f.linked) refuse(`${args.ref} isn't a link, so it can't be downloaded. Use browser_download on the link to the file.`);
     usable('browser_click', f, args);
+    notTypedByAnother(p, 'browser_download', args);
     out.handle = handle;
     out.element = describe(p, args.ref);
     out.class = highest('download', classify('browser_click', f, args));
@@ -3465,7 +3468,7 @@ async function plan(tool, args) {
   if (tool === 'browser_click' || tool === 'browser_type' || tool === 'browser_select' || tool === 'browser_check') {
     const { handle, f } = await facts(p, args.ref);
     usable(tool, f, args);
-    notTypedByAnother(p, tool, f, args);
+    notTypedByAnother(p, tool, args);
     out.handle = handle;
     out.element = describe(p, args.ref);
     // Where on the frame the step acts, for the pane to show. It's a place, not words.
