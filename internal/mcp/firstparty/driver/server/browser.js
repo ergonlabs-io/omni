@@ -202,7 +202,7 @@ class Refusal extends Error {}
 const refuse = (text) => { throw new Refusal(text); };
 
 function options(argv) {
-  const out = { profile: '', chrome: '', headed: false, loopbackOnly: false, egress: '', noGUI: false, osKeys: false, practice: false, allow: [], intercept: 'block' };
+  const out = { profile: '', chrome: '', headed: false, loopbackOnly: false, egress: '', noGUI: false, osKeys: false, practice: false, allow: [], intercept: 'block', app: null };
   for (let i = 0; i < argv.length; i++) {
     switch (argv[i]) {
       // The practice browser (TEACH-01): its own ops, the interceptor, and only the
@@ -223,6 +223,9 @@ function options(argv) {
       // Cookies at rest are encrypted with a key the OS keeps (BR-12): the macOS
       // Keychain, or a Secret Service keyring on Linux, rather than Chromium's fixed one.
       case '--os-keys': out.osKeys = true; break;
+      // The browser the omni app carries (omni Browser), at the app's version, rather
+      // than a Chrome: see APP_HOST below.
+      case '--app-browser': out.app = argv[++i] || ''; break; // '' is refused below
       default: fatal(`unknown argument ${JSON.stringify(argv[i])}`);
     }
   }
@@ -233,6 +236,14 @@ function options(argv) {
   if (out.osKeys && process.platform === 'darwin') {
     const why = notCfT(out.chrome);
     if (why) fatal(`--os-keys on macOS takes only omni's Chrome for Testing, and --chrome ${why}`);
+  }
+  if (out.app !== null) {
+    if (process.platform !== 'darwin') fatal('--app-browser is the macOS app\'s');
+    if (!/^\d+\.\d+\.\d+([-+][0-9A-Za-z.-]+)?$/.test(out.app)) fatal('--app-browser takes the app\'s version');
+    if (path.basename(out.chrome) !== APP_HOST.program) fatal(`--app-browser runs only ${APP_HOST.program}`);
+    // omni Browser keeps no key at all: its profile is emptied before every launch.
+    if (out.osKeys) fatal('--app-browser keeps no sign-ins, so it takes no --os-keys');
+    if (out.practice || out.headed) fatal('--app-browser is for real websites, headless');
   }
   // Every connection the browser makes goes through the daemon's egress proxy, which
   // holds it to its level at the network layer. A browser with none doesn't start.
@@ -252,6 +263,21 @@ function options(argv) {
 // Keychain item it keys cookies with (driver.CfTBundleID and driver.KeychainItem).
 const CFT_ID = 'com.google.chrome.for.testing';
 const CFT_ITEM = 'Chromium Safe Storage';
+
+// APP_HOST is the omni app's own browser, omni Browser: a copy of the app's Electron
+// program beside it in Contents/MacOS, which runs only a host for pages
+// (desktop/src/main/browserHost.ts). It differs from a Chrome in three ways this server
+// minds. It has no window of its own for a page, so it keeps a control page, an
+// about:blank window whose title names its version, which no step, read or pane ever
+// sees. DevTools can't make a tab there, so a tab is a window.open from the control
+// page, with no opener. And it opens no window a page asks for: it notes each one on
+// the control page, with the tab that asked, and this server opens at most one per step
+// a person or the agent took, as Chrome's popup blocker lets through one per click.
+const APP_HOST = {
+  program: 'omni Browser',
+  switch: '--omni-browser-host',
+  title: 'omni-browser-host',
+};
 
 // notCfT says why a program isn't Chrome for Testing's own, or '' if it is: the
 // program an app's Info.plist names, in Contents/MacOS of an app that is Chrome for
@@ -413,7 +439,13 @@ function launchArgs() {
     // A second wall behind the proxy: Chrome itself resolves nothing but loopback.
     // The rules hold IP addresses too, so loopback's are named.
     args.push('--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE *.localhost, EXCLUDE 127.0.0.1');
+  } else if (opts.app) {
+    // Electron doesn't know --dns-prefetch-disable, so omni Browser resolves nothing
+    // itself, at any level: every name goes to the proxy, which resolves it, and only
+    // the proxy's own address is reached.
+    args.push('--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1');
   }
+  if (opts.app) args.push(APP_HOST.switch);
   return args;
 }
 
@@ -439,6 +471,16 @@ function commandLine(profile) {
   return lines.length === 1 ? lines[0].trim() : null;
 }
 
+// profileInUse says some process already runs a browser on profile, however many.
+function profileInUse(profile) {
+  const out = execFileSync('/bin/ps', ['-ww', '-ax', '-o', 'pid=,command='], { encoding: 'utf8', maxBuffer: 64 << 20 });
+  const flag = `--user-data-dir=${profile}`;
+  return out.split('\n').some((l) => {
+    const i = l.indexOf(flag);
+    return i >= 0 && (l.length === i + flag.length || l[i + flag.length] === ' ');
+  });
+}
+
 // checkPipe refuses a browser that could be reached by anything but this process: one
 // with a debugging port, or none of the pipe, or no sandbox of its own. It also
 // refuses one that could go around the daemon's egress proxy.
@@ -462,6 +504,14 @@ function checkPipe(profile) {
   const proxied = new RegExp(` --proxy-server=http://${opts.egress.replace(/\./g, '\\.')}( |$)`);
   if (!proxied.test(line) || line.split(' --proxy-server=').length !== 2) return 'it isn\'t going through omni\'s egress proxy';
   if (!/ --proxy-bypass-list=<-loopback>( |$)/.test(line)) return 'it sends some sites around omni\'s egress proxy';
+  if (opts.app) {
+    const program = line.replace(/^\d+\s+/, '').split(' --')[0];
+    if (program !== opts.chrome) return 'it isn\'t the omni app\'s browser it was given';
+    if (!line.includes(` ${APP_HOST.switch} `)) return 'it isn\'t running as omni Browser';
+    // The resolver rules launchArgs gave it, as given: no name is resolved but the proxy's.
+    const rules = launchArgs().find((a) => a.startsWith('--host-resolver-rules='));
+    if (!rules || !line.includes(` ${rules} `) || line.split(' --host-resolver-rules=').length !== 2) return 'it would resolve names itself';
+  }
   return '';
 }
 
@@ -469,6 +519,9 @@ async function browser() {
   if (state.ctx) return state.ctx;
   fs.mkdirSync(opts.profile, { recursive: true, mode: 0o700 });
   checkLock(opts.profile);
+  // Electron takes no lock on a profile, so a host another session started on it is
+  // looked for by its command line.
+  if (opts.app && profileInUse(opts.profile)) throw busy('another session is using it');
   // A Chrome that fell back to the fixed key once would have its cookies readable by
   // anything that can read the profile: it isn't keyed, so it doesn't start.
   if (opts.osKeys && fixedKeyCookies() > 0) {
@@ -510,6 +563,23 @@ async function browser() {
   if (wrong) {
     await ctx.close().catch(() => {});
     fatal(`refusing the browser: ${wrong}`);
+  }
+  if (opts.app) {
+    const why = await hostControl(ctx);
+    if (why) {
+      await ctx.close().catch(() => {});
+      fatal(`refusing the browser: ${why}`);
+    }
+    // Electron answers window.print() with the system's print panel, on the person's
+    // screen, where a headless Chrome does nothing. Every document gets one that does
+    // nothing, before its own scripts run.
+    await ctx.addInitScript(() => {
+      try {
+        Object.defineProperty(window, 'print', { value: () => {}, writable: false, configurable: false });
+      } catch {
+        // A document that already has its own: nothing more to do here.
+      }
+    });
   }
   ctx.setDefaultTimeout(ACTION_TIMEOUT);
   ctx.setDefaultNavigationTimeout(NAV_TIMEOUT);
@@ -1788,6 +1858,7 @@ function leftWindow() {
 
 // guiMissing refuses a window where there can be none.
 function popOutRefusal() {
+  if (opts.app) return 'The omni app\'s browser doesn\'t open a window of its own. Its pages show in the app\'s pane.';
   if (opts.noGUI) return 'This computer has no screen to show Chrome on from here, for example over SSH. Pop-out needs a desktop session.';
   return '';
 }
@@ -1807,8 +1878,115 @@ function navCount(p) {
   return navs.get(p) || 0;
 }
 
+// host is omni Browser's control page, once found, and the number the host gave each
+// tab it opened from there, counted here in the same order (APP_HOST).
+const host = { control: null, tabs: new WeakMap(), opened: 0 };
+
+// hostControl finds omni Browser's control page and takes it out of every list of the
+// context's pages, so no step, read, tab number or pane frame ever has it. It says why
+// the browser isn't the omni Browser the daemon named, or ''.
+async function hostControl(ctx) {
+  const want = `${APP_HOST.title} ${opts.app}`;
+  const titled = async () => {
+    for (const p of ctx.pages()) if ((await p.title().catch(() => '')).startsWith(APP_HOST.title)) return p;
+    return null;
+  };
+  let control = null;
+  for (const until = Date.now() + 5000; Date.now() < until; await new Promise((r) => setTimeout(r, 50))) {
+    control = await titled();
+    if (control) break;
+  }
+  if (!control) return 'it has no control page, so it isn\'t omni Browser';
+  const title = await control.title().catch(() => '');
+  if (title !== want) return `it says it is ${JSON.stringify(title)}, not ${JSON.stringify(want)}`;
+  if (ctx.pages().length !== 1) return 'it started with pages of its own';
+  host.control = control;
+  host.tabs = new WeakMap();
+  host.opened = 0;
+  const all = ctx.pages.bind(ctx);
+  ctx.pages = () => all().filter((p) => p !== control);
+  return '';
+}
+
+// hostTab opens a tab in omni Browser: an empty window, with no opener, from the
+// control page, which the host numbers in the order they open.
+async function hostTab(ctx) {
+  // The tab's number is the host's, from its {tab} note, not a count kept here: a
+  // window.open that made no window must not shift every later number by one.
+  await hostNotes();
+  const [p] = await Promise.all([
+    ctx.waitForEvent('page', { timeout: ACTION_TIMEOUT }),
+    host.control.evaluate(() => { window.open('about:blank', '_blank', 'noopener'); }),
+  ]);
+  // The host tells the control page as the window is made, which can land just after
+  // the page event.
+  let made = [];
+  for (let i = 0; i < 20 && made.length === 0; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 25));
+    made = (await hostNotes()).filter((n) => Number.isSafeInteger(n.tab) && n.tab > host.opened);
+  }
+  if (made.length !== 1) {
+    await p.close().catch(() => {});
+    throw new Error('omni Browser didn\'t say which tab it made');
+  }
+  host.opened = made[0].tab;
+  host.tabs.set(p, made[0].tab);
+  return p;
+}
+
+// hostNotes takes the notes waiting on the control page: the tabs the host opened, and
+// the windows pages asked for, as {url, opener, post}. They are a page's words, so each
+// is only data, and at most a page's share of them is kept (browserHostRules.ts).
+async function hostNotes() {
+  if (!opts.app || !host.control || host.control.isClosed()) return [];
+  const raw = await host.control.evaluate(() => {
+    const q = window.__omniNotes || [];
+    window.__omniNotes = [];
+    return q;
+  }).catch(() => []);
+  const out = [];
+  for (const line of Array.isArray(raw) ? raw.slice(0, 64) : []) {
+    try {
+      const n = JSON.parse(String(line));
+      if (n && typeof n === 'object') out.push(n);
+    } catch {
+      // Not a note the host wrote: dropped.
+    }
+  }
+  return out;
+}
+
+// hostPopup is Chrome's popup blocker for omni Browser, after a step a person or the
+// agent took on pg: the first window pg asked for during it opens, in a tab of its own
+// that steps leave alone (newTabs tells the agent), as one click's popup does in Chrome.
+// Every other note is dropped, as Chrome blocks a popup no click made. The address is
+// the page's, so it is held to what any address omni opens is (checkURL): http(s), and
+// the level's reach. A window a form is sent to isn't opened, as only a GET can be
+// repeated here. Notes before the step were taken off by hostNotes as it started.
+async function hostPopup(pg) {
+  if (!opts.app || !state.ctx) return;
+  const from = host.tabs.get(pg);
+  let notes = [];
+  // The host notes a window as the page asks for it; the note reaches the control page
+  // a moment later.
+  for (let i = 0; i < 4 && !notes.length; i++) {
+    await new Promise((r) => setTimeout(r, 75));
+    notes = await hostNotes();
+  }
+  const want = notes.find((n) => typeof n.url === 'string' && n.post === false && from !== undefined && n.opener === from);
+  if (!want) return;
+  let url;
+  try {
+    url = checkURL(want.url);
+  } catch {
+    return;
+  }
+  const p = await hostTab(state.ctx);
+  await p.goto(url, { waitUntil: 'commit', timeout: NAV_TIMEOUT }).catch(() => {});
+}
+
 async function ownPage(ctx) {
-  const p = await ctx.newPage();
+  const p = opts.app ? await hostTab(ctx) : await ctx.newPage();
   mine.add(p);
   strangers.delete(p);
   return p;
@@ -1915,6 +2093,10 @@ function watch(page) {
   if (opts.practice) page.on('worker', (w) => seen('worker', 'GET', w.url()));
   // A dialog would hold every later step up. Nothing a page asks this way is answered.
   page.on('dialog', (d) => d.dismiss().catch(() => {}));
+  // omni Browser would show a real file panel on the person's screen. With a listener
+  // Playwright takes the chooser over DevTools instead, and nothing answers it, so no
+  // file is ever given to a page.
+  if (opts.app) page.on('filechooser', () => {});
   page.on('close', () => {
     if (state.relaunching) return;
     // A window closing closes its tabs one after another: wait out the rest.
@@ -3605,16 +3787,19 @@ async function act(tool, args, p) {
       return takeDownload(pg, args.ref);
     case 'browser_click': {
       const before = pg.url();
+      await hostNotes();
       try {
         await pg.locator(`aria-ref=${args.ref}`).click({ timeout: ACTION_TIMEOUT });
       } catch (e) {
         return text(`It wasn't clicked: ${clickError(e)}`, true);
       }
+      await hostPopup(pg);
       await settle(state.page || pg);
       return text(await where(pg, before));
     }
     case 'browser_type': {
       const before = pg.url();
+      await hostNotes();
       const loc = pg.locator(`aria-ref=${args.ref}`);
       noteTyped(pg, args.submit === true);
       try {
@@ -3640,7 +3825,10 @@ async function act(tool, args, p) {
           return text(`The text was typed, but Enter wasn't pressed: ${clickError(e)}`, true);
         }
       }
-      if (args.submit) await settle(state.page || pg);
+      if (args.submit) {
+        await hostPopup(pg);
+        await settle(state.page || pg);
+      }
       return text(await where(pg, before));
     }
     case 'browser_switch_tab': {
@@ -4215,7 +4403,11 @@ async function pane(args, lease) {
       case 'input':
         if (!state.held) refuse('Input goes to the browser only while you have taken it over.');
         heard(Array.isArray(args.events) ? args.events.slice(0, MAX_EVENTS) : []);
+        await hostNotes();
         await input(Array.isArray(args.events) ? args.events : []);
+        // Electron has no popup blocker, so only what Chrome would count as the person's
+        // activation, a release or a key, may open the window a page asked for.
+        if (state.page && args.events.some((e) => e && (e.type === 'up' || e.type === 'keydown'))) await hostPopup(state.page);
         return json({ ok: true });
       case 'signins': {
         // What the profile is signed in to, by cookie domain and by the origins that
@@ -4336,8 +4528,14 @@ function noteOrigin(raw) {
 }
 
 // storedOrigins is each origin the profile keeps storage for, with the kinds it keeps.
+// siteData is the folder that holds what sites store: Chrome's profile keeps it in
+// Default, and omni Browser, whose one session's data is the profile, at its top.
+function siteData() {
+  return opts.app ? opts.profile : path.join(opts.profile, 'Default');
+}
+
 function storedOrigins() {
-  const dir = path.join(opts.profile, 'Default');
+  const dir = siteData();
   const out = new Map();
   const add = (raw, kind) => {
     const o = originOf(raw);
@@ -4631,7 +4829,7 @@ const QUIET_PREFS = {
 };
 
 function quietPrefs() {
-  const dir = path.join(opts.profile, 'Default');
+  const dir = siteData();
   const file = path.join(dir, 'Preferences');
   let prefs = {};
   try {
@@ -4663,7 +4861,7 @@ function quietPrefs() {
 function fixedKeyCookies() {
   if (process.platform !== 'linux' && process.platform !== 'darwin') return 0;
   let n = 0;
-  for (const file of [path.join(opts.profile, 'Default', 'Network', 'Cookies'), path.join(opts.profile, 'Default', 'Cookies')]) {
+  for (const file of [path.join(siteData(), 'Network', 'Cookies'), path.join(siteData(), 'Cookies')]) {
     const db = openSQLite(file);
     if (!db) continue;
     try {

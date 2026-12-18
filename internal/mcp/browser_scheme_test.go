@@ -16,6 +16,14 @@ func TestAStepOnAPageThatIsNotWebIsRefused(t *testing.T) {
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/blob")})
+	if _, _, ok := testAppBrowser(); ok {
+		// omni Browser refuses to take a tab off the web at all, so the tab stays on the
+		// page that tried.
+		if out := l.text("browser_read", map[string]any{}); !strings.Contains(out, strings.TrimSuffix(site.url("/"), "/")) || strings.Contains(out, "BLOB-BAIT") {
+			t.Fatalf("read: %s", out)
+		}
+		return
+	}
 	// The scheme check says which page it is on. A blob: address has no origin, so
 	// without that check plan's own "No page is open yet" would still stop a step, and
 	// this would pass for the wrong reason: the step must be refused by the scheme.

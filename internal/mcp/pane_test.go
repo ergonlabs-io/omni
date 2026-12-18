@@ -241,6 +241,11 @@ func TestPopOutIsRefusedWithoutAScreen(t *testing.T) {
 	t.Parallel()
 	site := newMockSite(t)
 	l := newLiveWith(t, site, filepath.Join(shortDir(t), "profile"), false, "--no-gui")
+	refusal := "no screen"
+	if _, _, ok := testAppBrowser(); ok {
+		// omni Browser never has a window, screen or not.
+		refusal = "doesn't open a window of its own"
+	}
 	if out := l.text("browser_navigate", map[string]any{"url": site.url("/form")}); !strings.Contains(out, "Now at") {
 		t.Fatalf("navigate: %s", out)
 	}
@@ -250,10 +255,10 @@ func TestPopOutIsRefusedWithoutAScreen(t *testing.T) {
 	}
 	defer v.Close()
 	raw, err := v.Do(context.Background(), map[string]any{"op": "tabs"})
-	if err != nil || !strings.Contains(string(raw), "no screen") {
+	if err != nil || !strings.Contains(string(raw), refusal) {
 		t.Errorf("the pane isn't told before it asks: %s %v", raw, err)
 	}
-	if _, err := paneDo(t, v, map[string]any{"op": "popout"}); err == nil || !strings.Contains(err.Error(), "no screen") {
+	if _, err := paneDo(t, v, map[string]any{"op": "popout"}); err == nil || !strings.Contains(err.Error(), refusal) {
 		t.Errorf("pop out with no screen: %v", err)
 	}
 	tabs, err := paneDo(t, v, map[string]any{"op": "tabs"})

@@ -244,6 +244,15 @@ func takeBrowserSlot(t *testing.T) {
 	})
 }
 
+// testAppBrowser is OMNI_TEST_APP_BROWSER: omni Browser's path and the app's version,
+// tab-separated, as desktop/scripts/host-app.mjs prints them. With it set, the live
+// browser tests drive the browser the omni app carries rather than this computer's
+// Chrome.
+func testAppBrowser() (host, version string, ok bool) {
+	host, version, ok = strings.Cut(strings.TrimSpace(os.Getenv("OMNI_TEST_APP_BROWSER")), "\t")
+	return host, version, ok && host != "" && version != ""
+}
+
 func newLive(t *testing.T, site *mockSite, profile string, headed bool) *live {
 	t.Helper()
 	return newLiveWith(t, site, profile, headed)
@@ -260,6 +269,14 @@ func newLiveWith(t *testing.T, site *mockSite, profile string, headed bool, extr
 		livePrerequisiteMissing(t, err)
 	}
 	chrome, err := driver.FindChrome()
+	if host, version, ok := testAppBrowser(); ok {
+		// The same tests, on the browser the omni app carries.
+		chrome, err = driver.Chrome{Path: host}, nil
+		if headed {
+			t.Skip("the app's browser has no window of its own")
+		}
+		extra = append([]string{"--app-browser", version}, extra...)
+	}
 	if err != nil {
 		livePrerequisiteMissing(t, err)
 	}
@@ -936,6 +953,9 @@ func TestTheBrowserReachesOnlyThisComputer(t *testing.T) {
 
 func TestAServiceWorkerGoesThroughTheProxyToo(t *testing.T) {
 	t.Parallel()
+	if _, _, ok := testAppBrowser(); ok {
+		t.Skip("a worker kept in a Chrome profile: omni Browser's profile is emptied at every launch")
+	}
 	site := newMockSite(t)
 	profile := filepath.Join(shortDir(t), "profile")
 	l := newLive(t, site, profile, false)

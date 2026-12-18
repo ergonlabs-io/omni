@@ -214,6 +214,9 @@ func TestTheAgentSwitchesToATabOnlyByItsOwnStep(t *testing.T) {
 // starts, so the refusal is the switch's.
 func TestABrowserWithPopupBlockingOffIsRefused(t *testing.T) {
 	t.Parallel()
+	if _, _, ok := testAppBrowser(); ok {
+		t.Skip("a Chrome switch: omni Browser has no popup blocker, and the driver opens what it allows itself")
+	}
 	chrome, err := driver.FindChrome()
 	if err != nil {
 		livePrerequisiteMissing(t, err)
@@ -297,6 +300,13 @@ func TestATypedFormsNewTabGetsNoScreenshot(t *testing.T) {
 	l.text("browser_navigate", map[string]any{"url": site.url("/blank-submit")})
 	read := l.text("browser_read", map[string]any{})
 	out := l.text("browser_type", map[string]any{"ref": ref(t, read, "textbox", "Name"), "text": "some words", "submit": true})
+	if _, _, ok := testAppBrowser(); ok {
+		// omni Browser opens no window a page posts into: the post is not sent.
+		if strings.Contains(out, "opened by itself") {
+			t.Fatalf("a posted form opened a tab: %s", out)
+		}
+		return
+	}
 	n := waitTab(t, l, out)
 	tab := l.text("browser_switch_tab", map[string]any{"tab": n})
 	// The tab may still be on its way: wait until it has landed.
@@ -339,6 +349,9 @@ func TestASwitchToATabThatMovedIsRefused(t *testing.T) {
 // one, as navigating is.
 func TestASwitchLeavesATabThatIsNotAWebPage(t *testing.T) {
 	t.Parallel()
+	if _, _, ok := testAppBrowser(); ok {
+		t.Skip("omni Browser never takes a tab off the web (TestAStepOnAPageThatIsNotWebIsRefused)")
+	}
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/popup")})

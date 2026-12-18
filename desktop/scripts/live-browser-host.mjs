@@ -8,21 +8,20 @@
 // is assembled and its profile made under a scratch folder, and both are removed after.
 // Run `npm run build` first, and `make browser-driver` in omni for Playwright.
 //   node scripts/live-browser-host.mjs <browser-driver-dir>
-import { execFileSync, spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createSocket } from 'node:dgram'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
+import { assembleHostApp } from './lib/host-app.mjs'
 import { removeScratch, scratchRoot, sleep } from './lib/scratch.mjs'
 
 const [driverDir] = process.argv.slice(2)
 if (!driverDir) throw new Error('usage: live-browser-host.mjs <browser-driver-dir>')
 const repo = resolve(import.meta.dirname, '..')
 const { chromium } = createRequire(join(resolve(driverDir), 'package.json'))('playwright-core')
-const { HOST_EXECUTABLE } = createRequire(import.meta.url)('./lib/browser-host.cjs')
 const version = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).version
-if (!existsSync(join(repo, 'out/main/browserHost.js'))) throw new Error('run `npm run build` first')
 
 let failed = 0
 const check = (ok, what, detail = '') => {
@@ -31,19 +30,7 @@ const check = (ok, what, detail = '') => {
 }
 
 const root = scratchRoot('omni-host-')
-// The app as packaging lays it out: Electron's bundle, the app in Resources/app, and the
-// host beside the app's binary, each signed ad hoc, the host under its own identifier.
-const app = join(root, 'omni.app')
-execFileSync('/usr/bin/ditto', [join(repo, 'node_modules/electron/dist/Electron.app'), app])
-const res = join(app, 'Contents/Resources/app')
-mkdirSync(join(res, 'out'), { recursive: true })
-cpSync(join(repo, 'out/main'), join(res, 'out/main'), { recursive: true })
-writeFileSync(join(res, 'package.json'), JSON.stringify({ name: 'omni', version, main: 'out/main/entry.js' }))
-const main = join(app, 'Contents/MacOS/Electron')
-const host = join(app, 'Contents/MacOS', HOST_EXECUTABLE)
-cpSync(main, host)
-execFileSync('/usr/bin/codesign', ['--force', '-s', '-', '-i', HOST_EXECUTABLE, host], { stdio: 'ignore' })
-execFileSync('/usr/bin/codesign', ['--force', '-s', '-', app], { stdio: 'ignore' })
+const { main, host } = assembleHostApp(root)
 
 const direct = []
 const viaProxy = []

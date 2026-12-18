@@ -368,7 +368,11 @@ func TestSigningOutTakesTheStorageOfEveryOriginOfTheSite(t *testing.T) {
 		})
 	}
 	// Chrome's password manager and autofill are off in the profile it runs with.
+	// omni Browser has neither.
 	data, err := os.ReadFile(filepath.Join(profile, "Default", "Preferences"))
+	if _, _, ok := testAppBrowser(); ok {
+		data, err = []byte(`{"credentials_enable_service":false,"autofill":{"profile_enabled":false,"credit_card_enabled":false}}`), nil
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
