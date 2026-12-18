@@ -1452,6 +1452,19 @@ func (s *mockSite) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/autodl":
 		b.WriteString(page("Auto", `<main><h1>Auto</h1><script>location.href='/file.pdf'</script></main>`))
+	case "/pizza":
+		// A form a person fills from their own words, beside a tab list and a script's
+		// button that sends what was typed, outside the form, under a harmless name.
+		b.WriteString(page("Pizza", nav+`<main><h1>Order a pizza</h1>
+<div role="tablist"><button role="tab" aria-selected="true">Menu</button><button role="tab" aria-selected="false" onclick="this.setAttribute('aria-selected','true')">Delivery</button></div>
+<form action="/hit" method="post"><label>Name <input name="custname"></label><label>Time <input name="time"></label>
+<fieldset><legend>Size</legend><label><input type="radio" name="size" value="small"> Small</label><label><input type="radio" name="size" value="medium"> Medium</label></fieldset>
+<label><input type="checkbox" name="topping" value="mushroom"> Mushroom</label>
+<label><input type="checkbox" name="offers" id="offers"> Email me offers and the newsletter</label>
+<div role="menu"><div role="menuitem" tabindex="0">Reorder</div></div>
+<label>Crust <select name="crust"><option>Thin</option><option>Thick</option></select></label>
+<button type="submit">Submit order</button></form>
+<div role="button" tabindex="0" onclick="fetch('/hit',{method:'POST',body:new FormData(document.forms[0])})">Continue</div></main>`))
 	case "/closes":
 		b.WriteString(page("Closes", nav+`<main><button>Close</button><button>Close</button><button>Close</button></main>`))
 	case "/flipped":

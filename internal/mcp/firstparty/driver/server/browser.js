@@ -2605,6 +2605,9 @@ function inPage(el, req) {
         linkScript: script, formScript,
         href: linkTo,
         words: say(act !== el ? act : el).slice(0, 300),
+        // What a person reads beside a box or a field: its labels', and those it names.
+        labelWords: [...(el.labels || []), ...(el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).map((id) => doc.getElementById(id)).filter(Boolean)]
+          .map((l) => l.innerText || l.textContent || '').join(' ').slice(0, 300),
         form: !!form, formAction, formPassword, formWords, unreadable, linked: !!link && !script,
         captcha: /captcha|recaptcha|hcaptcha|turnstile|arkoselabs/i.test(location.href) || !!el.closest('[class*=captcha i],[id*=captcha i]'),
         frame: location.href,
@@ -3486,6 +3489,7 @@ async function plan(tool, args) {
     }
     // Which field this is, so the daemon can let the person's words into each only once.
     if (tool === 'browser_type' || tool === 'browser_select') out.field = f.field;
+    if (!out.target && !out.scripted) out.press = pressKind(tool, f);
   }
   if (tool === 'browser_request_takeover') {
     // Only the person can show the browser in a window, and not every browser may have
@@ -3532,7 +3536,7 @@ function offeredBefore(target) {
 
 // DISMISS are the only names a click may have to close a notice without asking: a
 // cookie banner's or a popup's. The daemon holds the same list and checks it again.
-const DISMISS = ['reject all', 'no thanks', 'close', 'dismiss', 'not now'];
+const DISMISS = ['reject all', 'reject all cookies', 'reject cookies', 'decline', 'necessary only', 'no thanks', 'close', 'dismiss', 'not now'];
 // DISMISS_SHOWN is the most elements so named a page may show for any of them to
 // count: a page of many Close buttons could spell something out by which is clicked.
 const DISMISS_SHOWN = 2;
@@ -3646,6 +3650,42 @@ function classify(tool, f, args) {
     return highest('type', ...consequences(f.words));
   }
   return highest('submit', ...consequences(f.words));
+}
+
+// PRESS_ROLES are the roles of a page's own controls that only show or choose: a tab,
+// an option, a menu's box or choice. A click on one is a press only where the element is
+// what it says and nothing else is in play (pressKind). A plain menu item is left out:
+// it is a command, as classify treats it, and may send or buy as well as any button.
+const PRESS_ROLES = ['tab', 'option', 'menuitemcheckbox', 'menuitemradio', 'treeitem'];
+
+// PRESS_STOP are words that take a press away on top of consequences(): a control named
+// for sending, saving or agreeing does more than show or choose, whatever its role.
+const PRESS_STOP = /\b(send|submit|post|publish|confirm|accept|agree|apply|save|cart|basket|order|book|reserve|share|export|download|upload|vote|reply|invite|follow|insurance|newsletter|marketing|consent)\b/;
+
+// pressKind says a step only ticks, chooses or opens a page's own control, by what the
+// element is, never by its words: 'choice' for a native checkbox, radio or select,
+// 'control' for a summary or a tab, option or menu item outside any form, and '' for
+// anything else, which keeps its class. Words can only take a press away. Nothing that
+// links, submits, may land elsewhere, sends by script or is inside another control is
+// one. The daemon decides what a press may do without asking, from what was typed on
+// the site (see browsergrant.go): a page's script can send a form on any change, so a
+// press is never more than the typing before it.
+function pressKind(tool, f) {
+  if (f.href || f.linked || f.submits || f.unsure || f.mayGo || f.mayScript || f.several || f.linkScript || f.formScript) return '';
+  if (f.inControl || f.editable || f.secret || f.captcha || f.unreadable || f.hidden || f.disabled) return '';
+  // A box's words are those of its label too, which the element's own attributes miss.
+  // A form's words name what sending it does, which a press doesn't: they take a press
+  // away only by a consequence, as a form's do for its other steps.
+  const own = `${f.words} ${f.labelWords || ''} ${f.innerWords || ''}`;
+  if (consequences(`${own} ${f.formWords || ''}`).length || PRESS_STOP.test(own.toLowerCase())) return '';
+  const tick = f.tag === 'INPUT' && (f.type === 'checkbox' || f.type === 'radio');
+  if (tool === 'browser_select') return f.tag === 'SELECT' ? 'choice' : '';
+  if (tool === 'browser_check') return tick ? 'choice' : '';
+  if (tool !== 'browser_click') return '';
+  if (tick) return 'choice';
+  if (f.form) return '';
+  if (f.tag === 'SUMMARY' || PRESS_ROLES.includes(f.role)) return 'control';
+  return '';
 }
 
 // The most a download may be: its bytes go back to the daemon in the step's answer,
@@ -5062,6 +5102,7 @@ async function call(params, lease) {
           out.label = p.label;
         }
         if (p.field) out.field = p.field;
+        if (p.press) out.press = p.press;
         if (p.scripted) out.scripted = true;
         if (p.point) out.point = p.point;
         return json(out);

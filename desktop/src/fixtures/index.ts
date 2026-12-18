@@ -182,7 +182,7 @@ const browserAsk = (id: string, site: string, title: string) =>
       command: `browser_navigate ${site}/`,
       action: { origin: site, tier: 'browse', class: 'navigate', flow: 'cross_origin' },
       consequence: {
-        summary: `Open ${site} for this task`,
+        summary: `Let omni use ${site} for this task`,
         site,
         browser: 'in the signed-out browser',
         undo: 'yes',
@@ -198,7 +198,7 @@ const browserAsk = (id: string, site: string, title: string) =>
 const siteAsk = browserAsk(
   'a30',
   'https://museum.example',
-  'Open https://museum.example for this task, in the signed-out browser? omni will read pages there and follow the links they offer, for the rest of this task. It types your own words there without asking, and asks before typing anything else, sending or downloading.',
+  'Let omni use https://museum.example for this task, in the signed-out browser? It can open pages there, follow their links, tick boxes, choose options and type your own words, for the rest of this task. It asks before it types anything else, sends a form, downloads a file or goes to another site.',
 )
 // Browser steps as they ran: each row reads the daemon's words for what it did.
 const browsed = [
@@ -209,6 +209,8 @@ const browsed = [
   { id: 'tn', kind: 'taint', reason: 'Read a web page', source: 'https://museum.example' },
   tool('b3', 'browser_click', 'Clicking'),
   { id: 'b3-step', kind: 'activity', toolCallId: 'b3', tool: 'browser_click', action: { origin: 'https://museum.example', tier: 'browse', class: 'dismiss', flow: 'none' }, outcome: 'done', text: 'Closed a notice on https://museum.example' },
+  tool('b4', 'browser_check', 'Ticking a box'),
+  { id: 'b4-step', kind: 'activity', toolCallId: 'b4', tool: 'browser_check', action: { origin: 'https://museum.example', tier: 'browse', class: 'press', flow: 'none' }, outcome: 'done', text: 'Ticked a box or chose an option on https://museum.example' },
 ] as Item[]
 
 const needsYou = approval('a1', 'go test ./api/... -run TestInvalidOrder -tags integration')

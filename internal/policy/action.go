@@ -19,7 +19,7 @@ import (
 // treated as the worst it could be.
 var (
 	classes = []event.ActionClass{
-		event.ClassRead, event.ClassNavigate, event.ClassDismiss, event.ClassType, event.ClassDownload, event.ClassSubmit,
+		event.ClassRead, event.ClassNavigate, event.ClassDismiss, event.ClassPress, event.ClassType, event.ClassDownload, event.ClassSubmit,
 		event.ClassSignIn, event.ClassSecurity, event.ClassDelete, event.ClassPay,
 		event.ClassCaptcha, event.ClassTrade,
 	}
@@ -198,6 +198,7 @@ var (
 		event.ClassRead:     "Read a page on %s",
 		event.ClassNavigate: "Go to %s",
 		event.ClassDismiss:  "Close a notice on %s",
+		event.ClassPress:    "Tick a box, choose an option or open a menu on %s",
 		event.ClassType:     "Type into a page on %s",
 		event.ClassDownload: "Download a file from %s",
 		event.ClassSubmit:   "Submit, send or publish something on %s",
@@ -236,6 +237,9 @@ var undoWords = map[event.ActionClass]struct {
 	event.ClassRead:     {event.UndoYes, "Nothing on the site changes."},
 	event.ClassNavigate: {event.UndoYes, "You can go back."},
 	event.ClassDismiss:  {event.UndoYes, "It only closes a notice."},
+	// A box ticked or an option chosen is on the page until something is sent, and a
+	// send asks on its own.
+	event.ClassPress: {event.UndoYes, "Nothing is sent until a form is, which omni asks about."},
 	// A page's script can read a field as it is typed and send it on at once, so
 	// typing is giving the text to the site, whether or not anything is submitted.
 	event.ClassType:     {event.UndoMaybeNot, "The site can read what is typed as it is typed, before anything is submitted, so it may not be possible to take back."},
@@ -307,20 +311,30 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 		c.Detail = given.Detail
 		// A yes that covers more of the session is asked as such, and only in the
 		// signed-out browser, for the steps omni lets a grant cover.
-		if a.Tier == event.TierBrowse && given.Grants == event.GrantSite && class == event.ClassNavigate {
+		if a.Tier == event.TierBrowse && given.Grants == event.GrantSite && Grantable(class) {
 			c.Grants = given.Grants
 		}
 	}
 	title := c.Summary + ", " + c.Browser + "."
 	switch c.Grants {
 	case event.GrantSite:
-		// Only a front page or a link a page offered is asked about this way: its address
-		// is the site's or the page's, not words the session chose.
-		c.Data = ""
-		c.Undo, c.UndoText = undo(class, event.FlowNone)
-		c.Summary = "Open " + origin + " for this task"
-		title = c.Summary + ", " + c.Browser + "? omni will read pages there and follow the links they offer, for the rest of this task. " +
-			"It types your own words there without asking, and asks before typing anything else, sending or downloading."
+		// The step asked about is quoted below the question, its exact values (the address
+		// it goes to, the words it types) as for any step: so the question is about the
+		// site, and says what a yes covers there. A step that carries only the site's
+		// words or the person's says nothing more; one that may carry more (an address
+		// the model wrote) says so, as it would asked alone.
+		c.Summary = "Let omni use " + origin + " for this task"
+		title = c.Summary + ", " + c.Browser + "? It can open pages there, follow their links, tick boxes, choose options and type your own words, " +
+			"for the rest of this task. It asks before it types anything else, sends a form, downloads a file or goes to another site."
+		switch flow {
+		case event.FlowNone, event.FlowPage, event.FlowRequest:
+			c.Data = ""
+			if class == event.ClassNavigate {
+				c.Undo, c.UndoText = undo(class, event.FlowNone)
+			}
+		default:
+			title += " The address it goes to first is the model's: " + c.UndoText + flowWords[flow]
+		}
 	}
 	if c.Grants == "" {
 		if c.SendsTo != "" {
@@ -339,6 +353,17 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 	req.Options = []event.ApprovalOption{event.AllowOnce, event.RejectOnce}
 	req.Subject.Consequence = &c
 	return req, true
+}
+
+// Grantable says a yes to a step of class can be asked as a yes to its site: the steps
+// a site's grant covers, and only those, so the question never stands in for a send,
+// a download or anything else that asks on its own.
+func Grantable(class event.ActionClass) bool {
+	switch class {
+	case event.ClassNavigate, event.ClassPress, event.ClassDismiss, event.ClassType:
+		return true
+	}
+	return false
 }
 
 // summary is what a step would do, in a prompt's words. A document step reads a
@@ -416,6 +441,7 @@ var doingWords = map[event.ActionClass]string{
 	event.ClassRead:     "Reading a page on %s",
 	event.ClassNavigate: "Going to %s",
 	event.ClassDismiss:  "Closing a notice on %s",
+	event.ClassPress:    "Choosing on a page on %s",
 	event.ClassType:     "Typing into a page on %s",
 	event.ClassDownload: "Downloading a file from %s",
 	event.ClassSubmit:   "Submitting something on %s",
@@ -447,6 +473,7 @@ var (
 		event.ClassRead:     "Read a page on %s",
 		event.ClassNavigate: "Went to %s",
 		event.ClassDismiss:  "Closed a notice on %s",
+		event.ClassPress:    "Ticked a box or chose an option on %s",
 		event.ClassType:     "Typed into a page on %s",
 		event.ClassDownload: "Downloaded a file from %s",
 		event.ClassSubmit:   "Submitted, sent or published something on %s",
@@ -462,6 +489,7 @@ var (
 		event.ClassRead:     "read a page on %s",
 		event.ClassNavigate: "go to %s",
 		event.ClassDismiss:  "close a notice on %s",
+		event.ClassPress:    "tick a box or choose an option on %s",
 		event.ClassType:     "type into a page on %s",
 		event.ClassDownload: "download a file from %s",
 		event.ClassSubmit:   "submit, send or publish something on %s",

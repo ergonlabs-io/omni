@@ -295,8 +295,8 @@ describe('a navigation’s whole address', () => {
   it('says what a yes covers beyond the step', () => {
     const base = navigate()
     const grant = (grants: string) => renderToStaticMarkup(<ApprovalCard request={{ ...base, subject: { ...base.subject, consequence: { ...base.subject.consequence!, grants } } }} tainted onDecide={() => {}} onTellWhy={() => {}} />)
-    expect(grant('site')).toContain('the links its pages offer, and typing your own words there, for the rest of this task')
-    expect(grant('site')).toContain('Other text, sending and downloading still ask')
+    expect(grant('site')).toContain('ticking boxes and choosing options there, and typing your own words there, for the rest of this task')
+    expect(grant('site')).toContain('Other text, sending a form and downloading still ask')
     // A grant omni no longer offers claims nothing.
     expect(grant('typing')).not.toContain('Covers')
     expect(card()).not.toContain('Covers')

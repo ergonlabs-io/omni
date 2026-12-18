@@ -7,6 +7,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/policy"
 )
@@ -14,53 +16,69 @@ import (
 // A session that has read a page asks before nearly every browser step, as anything
 // it does may carry what it read. That is right and far too often for a person, so a
 // yes to a site covers more than its step, for the rest of the session, in the
-// signed-out browser only. "Open https://museum.example for this task?" After it:
+// signed-out browser only. "Let omni use https://museum.example for this task?" It is
+// asked of the first step on a site that a grant would cover, whatever step that is:
+// going there (its address quoted), typing the person's own words there, ticking a box
+// or closing a notice. After it, on that site:
 //
-//   - Going to that site's front page, or to a link its own pages offered, doesn't
-//     ask: the front page's address carries nothing but the site, which the person
-//     saw, and an offered address is the page's. Any other address the model writes
-//     there asks, with the address quoted, as today. Offered links go unasked up to
-//     maxUnasked a site for the task, then each asks.
-//   - Typing the person's own words there doesn't ask, the first time included: a
-//     run of one of their latest messages, whole words, at least minOwn characters,
-//     into a field not typed into before, at most maxFills fields a site. The words
-//     are theirs and the site was theirs to open, so a second question would ask
-//     them only whether they meant what they wrote. Any other text asks, every
-//     time, shown whole.
+//   - Going to an address doesn't ask when it carries nothing the session chose: the
+//     front page, a link its own pages offered, or an address whose every word, path
+//     only, is one that site's pages showed or the person wrote. Any other address
+//     the model writes asks, quoted, as today.
+//   - Ticking a box, choosing an option of a select, or opening a tab, a menu or a
+//     summary doesn't ask (class press), while nothing but the person's own words has
+//     been typed on the site; a tab or a menu, only while nothing has.
+//   - Typing the person's own words doesn't ask: a run of one of their latest
+//     messages, whole words, at least minOwn characters, into a field not typed into
+//     before, at most maxFills fields a site. Any other text asks, every time.
+//   - Closing a cookie banner or a popup by one of a few fixed names doesn't ask.
+//
+// Addresses, presses and notices share one budget, maxUnasked a site for the task:
+// which of a page's links or controls is chosen is the model's choice, and can carry a
+// little of what the session holds, so past it each asks. Every covered step but the
+// front page also needs pages to be all that marked the session (pagesOnly): with a
+// file or a peer's words in it, the model's choices could carry those.
 //
 // Nothing else is covered: a submit, a send, a download, a sign-in or a payment asks
-// as it always did. A yes is a person's answer to a question omni worded, through the
-// same gate as any other, two presses in a tainted session; no rule, model, page,
-// message or program can give one. The policy floor lets a covered step through by
-// its grant fact (policy.Query.Grant), which only judge sets.
-//
-// Closing a cookie banner or a popup is the one click that needn't ask: a plain
-// button named one of a few fixed words, on a page that shows at most two such
-// buttons, at most maxDismiss times a site, on a site the person let the browser
-// open, where nothing has been typed.
+// as it always did, and a question about one of those never offers the site. A yes is
+// a person's answer to a question omni worded, through the same gate as any other;
+// no rule, model, page, message or program can give one. The policy floor lets a
+// covered step through by its grant fact (policy.Query.Grant), which only judge sets.
 
 // The limits of what a grant covers.
 const (
-	minOwn     = 8   // the fewest characters of the person's words typed without asking
+	minOwn     = 3   // the fewest characters of the person's words typed without asking
 	maxFills   = 5   // fields a site may be typed into without asking
-	maxUnasked = 100 // addresses a site may be gone to without asking, in all, for the task
+	maxUnasked = 100 // links, presses and an address's words a site may have without asking, in all, for the task
 	maxDismiss = 2   // notices a site may have closed without asking
 	// A site's name is shown whole in its question, so a long one could carry what
 	// the session read in plain sight: past these it is asked about as any address
 	// the model wrote, and grants nothing.
 	maxGrantHost  = 40
 	maxGrantLabel = 24
+	// An address of the site's own words is at most this long and this many words. Each
+	// word is the model's choice among at most maxVocab, as a link is among a page's,
+	// so each counts against maxUnasked as a link does.
+	maxWordsPath = 80
+	maxPathWords = 4
+	// The longest address a site is asked about by: under the 300 characters a
+	// question shows of a value (policy.Prompt), so that it is shown whole.
+	maxWholeAddress = 200
+	// The most words kept of an origin's pages, and origins kept.
+	maxVocab        = 20000
+	maxVocabOrigins = 50
 )
 
 // dismissNames are the only names a notice's close button may have. The browser
-// holds the same list (DISMISS in browser.js) and a test keeps them alike.
-var dismissNames = []string{"reject all", "no thanks", "close", "dismiss", "not now"}
+// holds the same list (DISMISS in browser.js) and a test keeps them alike. None of
+// them agrees to anything: accepting cookies is the person's to do.
+var dismissNames = []string{"reject all", "reject all cookies", "reject cookies", "decline", "necessary only", "no thanks", "close", "dismiss", "not now"}
 
 // grants is what the person's yeses cover in one session's browser.
 type grants struct {
-	sites     map[string]bool            // origins they let the browser open
+	sites     map[string]bool            // origins they let the browser use
 	filled    map[string]map[string]bool // fields typed into without asking, per origin
-	unasked   map[string]int             // addresses gone to without asking, per origin
+	unasked   map[string]int             // links, presses and address words taken without asking, per origin
 	dismissed map[string]int             // notices closed without asking, per origin
 }
 
@@ -76,10 +94,25 @@ type judged struct {
 	field string
 }
 
+// spend counts n of a site's steps without asking, at judge: steps judged side by side
+// must not each find the budget free. A step counted that is asked after all (a rule
+// of the person's, say) is left counted, which only asks sooner.
+func (g *grants) spend(origin string, n int) bool {
+	if g.unasked[origin]+n > maxUnasked {
+		return false
+	}
+	if g.unasked == nil {
+		g.unasked = map[string]int{}
+	}
+	g.unasked[origin] += n
+	return true
+}
+
 // judge says whether a step is inside what the person said yes to, or would give a
-// grant if they said yes to it, and changes its action to what it then is: a front
-// page's address carries nothing, so its flow is none; an offered link's is the
-// page's; a notice's close button is class dismiss. Called under m.mu.
+// grant if they said yes to it, and changes its action to what it then is: an address
+// that carries nothing the session chose has flow none; an offered link's is the
+// page's; a notice's close button is class dismiss; a tick or a choice is class press,
+// whose flow stays what was typed on the site. Called under m.mu.
 func (m *Servers) judge(b *browsing, tool string, in input, plan stepPlan, action *event.Action) judged {
 	tainted := m.opts.Tainted == nil || m.opts.Tainted()
 	var j judged
@@ -87,50 +120,76 @@ func (m *Servers) judge(b *browsing, tool string, in input, plan stepPlan, actio
 		return j
 	}
 	g := &b.grants
+	granted := g.sites[action.Origin]
+	// offer marks a covered step on a site not yet granted: a yes to it is a yes to the
+	// site, asked as such, only where the site's name is short enough to read.
+	offer := func() {
+		if !granted && shortHost(action.Origin) {
+			j.offer = event.GrantSite
+		}
+	}
 	switch tool {
 	case navigateTool:
 		if !tainted {
 			return j
 		}
 		root := frontPage(plan.Target)
-		// Which of a page's links is chosen is the model's choice, so each address gone
-		// to without asking can carry a little of what the session holds, a project
-		// file included, which doesn't taint. However the step would have gone
-		// unasked (a link the last read offered, a granted site's front page or its
-		// links), a site has one budget for the task, and past it every address asks.
+		// However the step would have gone unasked, a site has one budget for the task,
+		// and past it every address asks.
 		if g.unasked[action.Origin] >= maxUnasked {
 			if action.Flow == event.FlowPage {
 				action.Flow = event.FlowCrossOrigin
 			}
 			return j
 		}
-		if g.sites[action.Origin] {
-			switch {
-			case root:
-				action.Flow = event.FlowNone
-				j.grant = policy.GrantSite
-			case (plan.Offered || plan.OfferedBefore) && m.pagesOnly() && onlySeen(b, action.Origin):
-				// A link is the page's own words only while that site's pages are all
-				// the browser has shown: with another site's read, which of the offered
-				// links is chosen could carry what that site said, a little at a time.
-				action.Flow = event.FlowPage
-				j.grant = policy.GrantSite
+		pages := m.pagesOnly()
+		// What a grant of the site would let through, and what it costs the budget.
+		flow, cost := event.ActionFlow(""), 0
+		switch {
+		case root:
+			flow, cost = event.FlowNone, 1
+		case !pages:
+		case plan.Offered || plan.OfferedBefore:
+			// A link is the page's own words.
+			flow, cost = event.FlowPage, 1
+		default:
+			// Every word of it is the site's own or the person's: it says only which of
+			// those the model chose, as a link does, and each word is counted as one.
+			if n := siteWords(plan.Target, b.vocab[action.Origin], m.said()); n > 0 {
+				flow, cost = event.FlowNone, n
+			}
+		}
+		if cost == 0 {
+			// Not a step a grant covers. On a site not yet granted, while pages alone are
+			// read, an address shown whole (no query, fragment or user, which the question
+			// would cut) may still be the one the site is asked about by: the question
+			// quotes it and says what it may carry, and the yes covers only what a grant
+			// covers. Otherwise it is asked on its own, and its yes grants nothing.
+			if !granted && pages && wholeAddress(plan.Target) {
+				offer()
 			}
 			return j
 		}
-		// A site is offered for the task only where the person or a page chose it: an
-		// address the model wrote to another site keeps its own question, which quotes
-		// it and grants nothing, as it could be chosen to carry what was read.
-		if (root || plan.Offered) && shortHost(action.Origin) && (plan.Offered || m.namedByPerson(action.Origin)) {
-			j.offer = event.GrantSite
+		if !granted {
+			// The address is quoted in the question, and the yes is to the site.
+			offer()
+			return j
 		}
+		if !g.spend(action.Origin, cost) {
+			if action.Flow == event.FlowPage {
+				action.Flow = event.FlowCrossOrigin
+			}
+			return j
+		}
+		action.Flow = flow
+		j.grant = policy.GrantSite
 	case typeTool:
 		var args struct {
 			Text   string `json:"text"`
 			Submit bool   `json:"submit"`
 		}
 		_ = decodeArgs(in, &args)
-		if args.Submit || !tainted || !g.sites[action.Origin] || plan.Field == "" {
+		if args.Submit || !tainted || plan.Field == "" {
 			return j
 		}
 		if g.filled[action.Origin][plan.Field] || len(g.filled[action.Origin]) >= maxFills || !ownWords(args.Text, m.said()) {
@@ -141,30 +200,86 @@ func (m *Servers) judge(b *browsing, tool string, in input, plan stepPlan, actio
 		if !m.pagesOnly() {
 			return j
 		}
-		// The text is the person's own words, going to a site they said yes to.
+		// The text is the person's own words.
 		j.field = plan.Field
 		action.Flow = event.FlowRequest
+		if !granted {
+			offer()
+			return j
+		}
+		// Counted now, not once typed: steps judged side by side must not each find
+		// the field or the site's count free.
+		g.fill(action.Origin, plan.Field)
 		j.grant = policy.GrantTyping
-	case clickTool:
-		if !plan.Dismiss || plan.Target != "" || plan.Scripted || !isDismissName(plan.Label) {
+	case clickTool, checkTool, selectTool:
+		if tool == clickTool && plan.Dismiss {
+			m.judgeDismiss(b, plan, action, &j, tainted, offer)
 			return j
 		}
-		if b.typed[action.Origin] != "" || g.dismissed[action.Origin] >= maxDismiss || action.Class != event.ClassSubmit {
+		// The driver classes a box, an option or a tab as typing or a submit; anything
+		// it classed otherwise (a sign-in, a payment) keeps that class.
+		if !tainted || plan.Press == "" || plan.Target != "" || plan.Scripted || !m.pagesOnly() ||
+			(action.Class != event.ClassType && action.Class != event.ClassSubmit) {
 			return j
 		}
-		// In a session that has read something, only on a site the person let the
-		// browser open, and only where pages are all it read: a click gives the page a
-		// person's activation, which is no place for anything else read to steer.
-		if tainted && (!g.sites[action.Origin] || !m.pagesOnly()) {
+		if g.unasked[action.Origin] >= maxUnasked {
 			return j
 		}
-		action.Class = event.ClassDismiss
-		action.Flow = event.FlowNone
-		if tainted {
-			j.grant = policy.GrantSite
+		// A page's script may send its form on any change, with whatever was typed on
+		// the site: so a press carries what was typed there, and goes unasked only when
+		// that was nothing, or, for a box or an option, the person's own words.
+		typed := b.typed[action.Origin]
+		if typed == "" {
+			typed = event.FlowNone
 		}
+		switch {
+		case typed == event.FlowNone:
+		case typed == event.FlowRequest && plan.Press == "choice":
+		default:
+			return j
+		}
+		action.Class = event.ClassPress
+		// A select's option is one of the page's own, which the browser holds it to: what
+		// it sends is the page's words and what was typed.
+		action.Flow = typed
+		if !granted {
+			offer()
+			return j
+		}
+		if !g.spend(action.Origin, 1) {
+			return j
+		}
+		j.grant = policy.GrantSite
 	}
 	return j
+}
+
+// judgeDismiss is judge for a click on a notice's close button.
+func (m *Servers) judgeDismiss(b *browsing, plan stepPlan, action *event.Action, j *judged, tainted bool, offer func()) {
+	g := &b.grants
+	if plan.Target != "" || plan.Scripted || !isDismissName(plan.Label) {
+		return
+	}
+	if b.typed[action.Origin] != "" || g.dismissed[action.Origin] >= maxDismiss || action.Class != event.ClassSubmit {
+		return
+	}
+	// In a session that has read something, only where pages are all it read: a click
+	// gives the page a person's activation, which is no place for anything else read
+	// to steer; and only on a site the person let the browser use, or as the question
+	// that lets it.
+	if tainted && !m.pagesOnly() {
+		return
+	}
+	action.Class = event.ClassDismiss
+	action.Flow = event.FlowNone
+	if !tainted {
+		return
+	}
+	if !g.sites[action.Origin] {
+		offer()
+		return
+	}
+	j.grant = policy.GrantSite
 }
 
 // granted puts what a yes covers on the session's grants.
@@ -175,30 +290,129 @@ func (g *grants) granted(offer event.ConsequenceGrant, origin string) {
 	}
 }
 
-// sent counts a step that goes to the driver unasked as a page's own link, or as a
-// dismissal, when it is sent rather than when it succeeds. The site answers the
-// request, so it decides whether the step fails: a link that comes back as an error
-// or a download, or never answers, has still told the site which link the model
-// chose.
+// fill counts a field typed into on a grant.
+func (g *grants) fill(origin, field string) {
+	if g.filled[origin] == nil {
+		g.filled[origin] = map[string]bool{}
+	}
+	g.filled[origin][field] = true
+}
+
+// sent counts a step that goes to the driver unasked as a page's own link, a press or
+// a dismissal, and the field a yes to its site types into, when it is sent rather than
+// when it succeeds. The site answers the request, so it decides whether the step
+// fails: a link that comes back as an error or a download, or never answers, has still
+// told the site which link the model chose.
 func (g *grants) sent(tool string, j judged, action event.Action, asked bool) {
+	if j.field != "" {
+		g.fill(action.Origin, j.field)
+	}
 	switch {
 	case action.Class == event.ClassDismiss:
 		g.dismissed[action.Origin]++
-	case tool == navigateTool && !asked && (j.grant == policy.GrantSite || action.Flow == event.FlowPage):
+	case j.grant == policy.GrantSite:
+		// Counted at judge (spend).
+	case tool == navigateTool && !asked && action.Flow == event.FlowPage:
 		g.unasked[action.Origin]++
 	}
 }
 
-// ran records what a step that went ahead used of a grant. It grants nothing: a
-// site is the person's only by their yes to a question that said so (step), never by
-// having been gone to, however the session got there.
-func (g *grants) ran(j judged, action event.Action) {
-	if j.field != "" && j.grant == policy.GrantTyping {
-		if g.filled[action.Origin] == nil {
-			g.filled[action.Origin] = map[string]bool{}
-		}
-		g.filled[action.Origin][j.field] = true
+// learn keeps the words a read of a page on origin showed, so that an address made of
+// them is known for the site's own. Only a read's: other steps' answers can repeat
+// what the model wrote, as a find's does its text.
+func (b *browsing) learn(tool, origin string, res toolResult) {
+	if tool != readTool || origin == "" {
+		return
 	}
+	if b.vocab == nil {
+		b.vocab = map[string]map[string]bool{}
+	}
+	words := b.vocab[origin]
+	if words == nil {
+		if len(b.vocab) >= maxVocabOrigins {
+			return
+		}
+		words = map[string]bool{}
+		b.vocab[origin] = words
+	}
+	for _, c := range res.Content {
+		text, ok := c.(*sdk.TextContent)
+		if !ok {
+			continue
+		}
+		for _, w := range wordsOf(text.Text) {
+			if len(words) >= maxVocab {
+				return
+			}
+			words[w] = true
+		}
+	}
+}
+
+// wordsOf is text's words, in lower case: its runs of letters and digits.
+func wordsOf(text string) []string {
+	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !wordRune(r) })
+}
+
+// siteWords says how many words an address is, if it carries nothing but words of the
+// site's own pages or the person's, written one way only, and 0 if not. One way only, so
+// that nothing but the choice of words can carry anything: no query, fragment, user or
+// escape; lower-case ASCII letters and digits; one "/" between segments and one "-"
+// between a segment's words; and every word in vocab or said. Which words are chosen is
+// still the model's choice, as which link is, and each is counted against the budget.
+func siteWords(raw string, vocab map[string]bool, said []string) int {
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" ||
+		u.RawPath != "" || strings.Contains(raw, "%") {
+		return 0
+	}
+	path := u.Path
+	if len(path) < 2 || len(path) > maxWordsPath || path[0] != '/' {
+		return 0
+	}
+	for _, r := range path {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '/' || r == '-') {
+			return 0
+		}
+	}
+	trimmed := strings.TrimSuffix(path[1:], "/")
+	var words []string
+	for _, seg := range strings.Split(trimmed, "/") {
+		for _, w := range strings.Split(seg, "-") {
+			if w == "" {
+				return 0
+			}
+			words = append(words, w)
+		}
+	}
+	if len(words) == 0 || len(words) > maxPathWords {
+		return 0
+	}
+	var person map[string]bool
+	for _, w := range words {
+		if vocab[w] {
+			continue
+		}
+		if person == nil {
+			person = map[string]bool{}
+			for _, s := range said {
+				for _, x := range wordsOf(s) {
+					person[x] = true
+				}
+			}
+		}
+		if !person[w] {
+			return 0
+		}
+	}
+	return len(words)
+}
+
+// wholeAddress says an address has nothing a question would cut from it: no query,
+// fragment or user, and short enough to be shown whole.
+func wholeAddress(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && len(raw) <= maxWholeAddress && u.User == nil && u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" && u.Opaque == ""
 }
 
 // frontPage says an address is a site's front page, and nothing more: no path, no
@@ -220,92 +434,6 @@ func shortHost(origin string) bool {
 	}
 	for _, label := range strings.Split(host, ".") {
 		if len(label) > maxGrantLabel {
-			return false
-		}
-	}
-	return true
-}
-
-// namedByPerson says the person's own latest messages name an origin's host, as a
-// host: on its own, not inside a longer name ("t.co" isn't named by "internet.com",
-// "t.co.uk", "t.co:8080" or "bob@t.co").
-func (m *Servers) namedByPerson(origin string) bool {
-	u, err := url.Parse(origin)
-	if err != nil {
-		return false
-	}
-	// The host with its port, if it has one, so one site on a machine isn't another.
-	host := strings.ToLower(strings.TrimPrefix(u.Host, "www."))
-	if host == "" {
-		return false
-	}
-	for _, said := range m.said() {
-		if namesHost(strings.ToLower(said), host) {
-			return true
-		}
-	}
-	return false
-}
-
-// namesHost says text has host in it at a host's edges: nothing before it that a
-// longer name, a user or a subdomain would have, and nothing after it that a longer
-// name or a port would. A full stop or a colon that ends a sentence is an edge.
-func namesHost(text, host string) bool {
-	for from := 0; from <= len(text)-len(host); {
-		i := strings.Index(text[from:], host)
-		if i < 0 {
-			return false
-		}
-		i += from
-		end := i + len(host)
-		if hostStart(text, i) && hostEnd(text, end) {
-			return true
-		}
-		from = i + 1
-	}
-	return false
-}
-
-func hostStart(s string, i int) bool {
-	if i == 0 {
-		return true
-	}
-	r, _ := utf8.DecodeLastRuneInString(s[:i])
-	if r == '.' {
-		// "www." before the host is the same site; any other label is another.
-		return strings.HasSuffix(s[:i], "www.") && hostStart(s, i-len("www."))
-	}
-	return !hostRune(r) && r != '@'
-}
-
-func hostEnd(s string, i int) bool {
-	if i >= len(s) {
-		return true
-	}
-	r, size := utf8.DecodeRuneInString(s[i:])
-	switch {
-	case r == '.' || r == ':':
-		// The end of a sentence, or a longer name or a port.
-		next, _ := utf8.DecodeRuneInString(s[i+size:])
-		return i+size >= len(s) || !hostRune(next)
-	case hostRune(r):
-		return false
-	}
-	return true
-}
-
-// hostRune is a character a host name can have, besides its dots: an international
-// name's letters included.
-func hostRune(r rune) bool { return wordRune(r) || r == '-' || r == '_' }
-
-// onlySeen says the browser has shown pages of origin and of nowhere else. With none
-// shown on this connection, what tainted the session was seen elsewhere.
-func onlySeen(b *browsing, origin string) bool {
-	if len(b.seen) == 0 {
-		return false
-	}
-	for o := range b.seen {
-		if o != origin {
 			return false
 		}
 	}

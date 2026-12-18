@@ -128,6 +128,7 @@ const (
 	ClassRead     ActionClass = "read"     // reading or scrolling a page
 	ClassNavigate ActionClass = "navigate" // going to a URL
 	ClassDismiss  ActionClass = "dismiss"  // closing a cookie banner or a notice, by a button omni names
+	ClassPress    ActionClass = "press"    // ticking a box, choosing an option, or opening a tab or a menu: the page's own controls, which send nothing of their own
 	ClassType     ActionClass = "type"     // putting text into a page, which its script can read as it is typed
 	ClassDownload ActionClass = "download"
 	ClassSubmit   ActionClass = "submit"   // submitting, sending or publishing

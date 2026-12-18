@@ -488,6 +488,7 @@ var defaults = mustParse(sourceOmni, `
 tool * class:read                  allow
 tool * class:navigate tier:0       allow
 tool * class:dismiss  tier:0       allow
+tool * class:press    tier:0       allow
 tool * class:type     flow:request allow
 tool read    * allow
 tool search  * allow
@@ -526,18 +527,24 @@ tool * memory:forget-other:* ask
 // its path or query, a project file included, so it is cross-origin and asked about.
 // Only the daemon gives a call an action, and only to omni's browser's steps, so no
 // other call can match these, as with the defaults' class rules.
-// Three more are let past for a step inside what the person said yes to, through a
+// Four more are let past for a step inside what the person said yes to, through a
 // question omni worded, earlier in this session (Query.Grant), in the signed-out
-// browser only: going to the front page of a site they let the browser open (an
-// address with no path or query carries nothing but the site, which they saw),
-// closing a notice there by one of the few buttons omni names (class dismiss, which
-// only the daemon gives and only within its limits), and typing their own words on a
-// site they let the browser open (flow request, which the daemon gives typed text only
-// when it is a run of the person's own message). A link the page offered is flow
-// page, as above.
-// Everything else stays asked: going to another site, typing, clicking, and anything
-// actionFloor or the rules ask about, which this lowers nothing of. The layer takes
-// its first match, so these come before the gate they pass.
+// browser only, on a site they let the browser use:
+//   - going to an address there that carries nothing the session chose (flow none):
+//     its front page, or one whose every word is that site's own, from pages it
+//     showed, or the person's;
+//   - closing a notice there by one of the few buttons omni names (class dismiss);
+//   - ticking a box, choosing an option or opening a tab or a menu there (class press),
+//     with nothing typed on the site (flow none), or, for a box or an option, only
+//     the person's own words (flow request);
+//   - typing their own words there (flow request, which the daemon gives typed text
+//     only when it is a run of the person's own message).
+//
+// Only the daemon gives a step these classes and flows, and only within its limits
+// (see internal/mcp/browsergrant.go). A link the page offered is flow page, as above.
+// Everything else stays asked: going to another site, other typing, any other click,
+// and anything actionFloor or the rules ask about, which this lowers nothing of. The
+// layer takes its first match, so these come before the gate they pass.
 var floor = mustParse(sourceOmni, `
 tool *     escalate:* ask
 tool bash  tainted    ask
@@ -550,6 +557,8 @@ tool *     tainted class:read     flow:none allow
 tool *     tainted class:navigate flow:page allow
 tool *     tainted class:navigate tier:0 flow:none    grant:site   allow
 tool *     tainted class:dismiss  tier:0 flow:none    grant:site   allow
+tool *     tainted class:press    tier:0 flow:none    grant:site   allow
+tool *     tainted class:press    tier:0 flow:request grant:site   allow
 tool *     tainted class:type     tier:0 flow:request grant:typing allow
 tool mcp:* tainted    ask
 `)

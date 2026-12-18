@@ -329,7 +329,7 @@ function ConsequenceFacts({ consequence: c, whole }: { consequence: Consequence;
   if (c.data) facts.push(['Data', c.data])
   facts.push(['Undo', c.undoText])
   // A yes that covers more than this step says so, in omni's words.
-  if (c.grants === 'site') facts.push(['Covers', 'This site’s front page, the links its pages offer, and typing your own words there, for the rest of this task. Other text, sending and downloading still ask.'])
+  if (c.grants === 'site') facts.push(['Covers', 'This site’s pages and links, ticking boxes and choosing options there, and typing your own words there, for the rest of this task. Other text, sending a form and downloading still ask.'])
   return (
     <div className="consequence">
       {facts.map(([label, text]) => (

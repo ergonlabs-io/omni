@@ -3,48 +3,16 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/policy"
 )
 
-func TestAHostIsNamedOnlyAsAHost(t *testing.T) {
-	t.Parallel()
-	for _, c := range []struct {
-		said, origin string
-		want         bool
-	}{
-		{"look at t.co please", "https://t.co", true},
-		{"open https://t.co/abc", "https://t.co", true},
-		{"is it on t.co?", "https://t.co", true},
-		{"try t.co.", "https://t.co", true},
-		{"see www.t.co", "https://t.co", true},
-		{"Check T.CO", "https://t.co", true},
-		{"read internet.com", "https://t.co", false},
-		{"read t.co.uk", "https://t.co", false},
-		{"read t.com", "https://t.co", false},
-		{"go to t.co:8080", "https://t.co", false},
-		{"mail bob@t.co", "https://t.co", false},
-		{"see at.co", "https://t.co", false},
-		{"see my-t.co", "https://t.co", false},
-		{"see xwww.t.co", "https://t.co", false},
-		{"open 127.0.0.1:5284/banner", "http://127.0.0.1:5284", true},
-		{"open 127.0.0.1:52845", "http://127.0.0.1:5284", false},
-		{"open 10.0.0.1", "http://110.0.0.1", false},
-		{"open localhost:8080", "http://localhost", false},
-		{"open localhost: the first one", "http://localhost", true},
-		{"musée.example has it", "https://musée.example", true},
-		{"amusée.example has it", "https://musée.example", false},
-	} {
-		m := &Servers{opts: Options{Said: func() []string { return []string{c.said} }}}
-		if got := m.namedByPerson(c.origin); got != c.want {
-			t.Errorf("namedByPerson(%q) in %q = %v, want %v", c.origin, c.said, got, c.want)
-		}
-	}
-}
-
-// grantRig is judge and ran on their own, in a session that has read pages.
+// grantRig is judge and sent on their own, in a session that has read pages.
 type grantRig struct {
 	m       *Servers
 	b       *browsing
@@ -72,7 +40,6 @@ func (r *grantRig) navigate(target string, plan stepPlan) (judged, event.Action)
 	if j.grant != "" {
 		r.b.seen[origin] = true
 		r.b.grants.sent(navigateTool, j, action, false)
-		r.b.grants.ran(j, action)
 	}
 	return j, action
 }
@@ -87,7 +54,6 @@ func TestASiteIsGrantedOnlyByAYes(t *testing.T) {
 	j := r.m.judge(r.b, navigateTool, input{}, stepPlan{Target: site + "/hours"}, &action)
 	r.b.seen[site] = true
 	r.b.grants.sent(navigateTool, j, action, false)
-	r.b.grants.ran(j, action)
 	if r.b.grants.sites[site] {
 		t.Fatal("going to a site while clean granted it")
 	}
@@ -102,9 +68,10 @@ func TestASiteIsGrantedOnlyByAYes(t *testing.T) {
 	}
 }
 
-// An offered link goes without asking only while that site's pages are all the browser
-// has shown: with another site read, which link is chosen could carry what it said.
-func TestOfferedLinksPassOnlyWhileOneSiteWasRead(t *testing.T) {
+// An offered link goes without asking on a granted site whatever other sites were
+// read, but only while pages are all that marked the session: with a file in it,
+// which link is chosen could carry the file.
+func TestOfferedLinksPassWhilePagesAloneWereRead(t *testing.T) {
 	t.Parallel()
 	r := newGrantRig("museum.example and tickets.example")
 	r.tainted = true
@@ -112,20 +79,161 @@ func TestOfferedLinksPassOnlyWhileOneSiteWasRead(t *testing.T) {
 	r.b.grants.granted(event.GrantSite, museum)
 	r.b.grants.granted(event.GrantSite, tickets)
 	r.b.seen[museum] = true
-	j, action := r.navigate(museum+"/hours", stepPlan{Offered: true})
-	if j.grant != policy.GrantSite || action.Flow != event.FlowPage {
-		t.Fatalf("an offered link with one site read: %+v %+v", j, action)
-	}
 	r.b.seen[tickets] = true
 	for _, plan := range []stepPlan{{Offered: true}, {OfferedBefore: true}} {
-		j, action = r.navigate(museum+"/hours", plan)
-		if j.grant != "" || action.Flow != event.FlowCrossOrigin {
-			t.Errorf("an offered link (%+v) after another site was read: %+v %+v", plan, j, action)
+		if j, action := r.navigate(museum+"/hours", plan); j.grant != policy.GrantSite || action.Flow != event.FlowPage {
+			t.Errorf("an offered link (%+v) with two sites read: %+v %+v", plan, j, action)
 		}
 	}
+	r.by = []event.TaintKind{event.TaintPage, event.TaintFile}
+	if j, action := r.navigate(museum+"/hours", stepPlan{Offered: true}); j.grant != "" || action.Flow != event.FlowCrossOrigin {
+		t.Errorf("an offered link after a file was read: %+v %+v", j, action)
+	}
 	// A front page still carries nothing.
-	if j, _ = r.navigate(museum+"/", stepPlan{}); j.grant != policy.GrantSite {
+	if j, _ := r.navigate(museum+"/", stepPlan{}); j.grant != policy.GrantSite {
 		t.Errorf("a granted front page asked: %+v", j)
+	}
+}
+
+// A site is asked about only by a step its grant would cover, quoted in the question:
+// an address the model wrote is one only when every word of it is the site's own or
+// the person's, written one way, so that nothing but the choice of words carries
+// anything. Any other address asks in its own words, and grants nothing.
+func TestAWrittenAddressPassesOnlyInTheSitesOwnWords(t *testing.T) {
+	t.Parallel()
+	r := newGrantRig("find the opening hours")
+	r.tainted = true
+	const site = "https://museum.example"
+	// An address the question would cut asks on its own, and offers nothing.
+	for _, target := range []string{"/c?d=secret", "/c#secret", "/" + strings.Repeat("x", maxWholeAddress)} {
+		if j, action := r.navigate(site+target, stepPlan{}); j.offer != "" || j.grant != "" || action.Flow != event.FlowCrossOrigin {
+			t.Fatalf("%s on a new site: %+v %+v, want its own question", target, j, action)
+		}
+	}
+	// One shown whole may be the site's question, its flow still the model's, which
+	// the question says.
+	if j, action := r.navigate(site+"/zq/plan", stepPlan{}); j.offer != event.GrantSite || j.grant != "" || action.Flow != event.FlowCrossOrigin {
+		t.Fatalf("a whole address on a new site: %+v %+v, want the site's question", j, action)
+	}
+	r.b.learn(readTool, site, toolResult{Content: []sdk.Content{&sdk.TextContent{Text: "- link \"Plan your visit\" -> /visit/plan.html\n- heading \"Exhibitions 2026\""}}})
+	r.b.grants.granted(event.GrantSite, site)
+	for target, want := range map[string]bool{
+		"/visit/plan":                 true,
+		"/visit/plan/":                true,
+		"/visit/opening-hours":        true, // "opening" and "hours" are the person's
+		"/exhibitions/2026":           true,
+		"/visit/plan.html":            false, // a link the page offered goes as a link, not as words
+		"/VISIT/Plan":                 false, // case is a choice too
+		"/visit//plan":                false,
+		"/visit--plan":                false,
+		"/visit_plan":                 false,
+		"/visit/plan-":                false,
+		"/visit/sk-planted":           false,
+		"/visit?plan=1":               false,
+		"/visit#plan":                 false,
+		"/visit/plan%2Fsecret":        false,
+		"/visit/plan%20hours":         false,
+		"/%76isit/plan":               false,
+		"/visit/pl@n":                 false,
+		"/visit/plan/hours/2026/your": false, // past maxPathWords
+		"/4111-1111-1111-1111":        false,
+	} {
+		j, action := r.navigate(site+target, stepPlan{})
+		if got := j.grant == policy.GrantSite && action.Flow == event.FlowNone; got != want {
+			t.Errorf("%s: %+v %+v, want unasked %v", target, j, action, want)
+		}
+		if j.offer != "" {
+			t.Errorf("%s offered a granted site again", target)
+		}
+	}
+	// Another site's words are not this one's.
+	other := r.b.vocab
+	if other["https://other.example"] != nil {
+		t.Fatal("words learned for a site never read")
+	}
+	// Only a read teaches words: a find's answer repeats what the model wrote.
+	r.b.learn("browser_find", site, toolResult{Content: []sdk.Content{&sdk.TextContent{Text: "no match for zzplanted"}}})
+	if j, _ := r.navigate(site+"/zzplanted", stepPlan{}); j.grant != "" {
+		t.Error("a find's answer taught a word")
+	}
+}
+
+// A press goes unasked on a granted site while nothing has been typed there, and a box
+// or an option while only the person's own words have; its flow is what was typed.
+// On a site not yet granted it is a question about the site.
+func TestAPressCarriesWhatWasTyped(t *testing.T) {
+	t.Parallel()
+	r := newGrantRig("")
+	r.tainted = true
+	const site = "https://pizza.example"
+	press := func(tool, kind string) (judged, event.Action) {
+		action := event.Action{Origin: site, Tier: event.TierBrowse, Class: event.ClassSubmit, Flow: event.FlowCrossOrigin}
+		j := r.m.judge(r.b, tool, input{}, stepPlan{Press: kind}, &action)
+		return j, action
+	}
+	if j, a := press(clickTool, "choice"); j.offer != event.GrantSite || j.grant != "" || a.Class != event.ClassPress {
+		t.Fatalf("a press on a new site: %+v %+v", j, a)
+	}
+	r.b.grants.granted(event.GrantSite, site)
+	for _, tool := range []string{clickTool, checkTool, selectTool} {
+		for _, kind := range []string{"choice", "control"} {
+			if j, a := press(tool, kind); j.grant != policy.GrantSite || a.Class != event.ClassPress || a.Flow != event.FlowNone {
+				t.Errorf("%s %s, nothing typed: %+v %+v", tool, kind, j, a)
+			}
+		}
+	}
+	if j, _ := press(clickTool, ""); j.grant != "" {
+		t.Error("a click that isn't a press passed")
+	}
+	r.b.typed[site] = event.FlowRequest
+	if j, a := press(clickTool, "choice"); j.grant != policy.GrantSite || a.Flow != event.FlowRequest {
+		t.Errorf("a box after the person's words: %+v %+v", j, a)
+	}
+	if j, a := press(clickTool, "control"); j.grant != "" || a.Class == event.ClassPress {
+		t.Errorf("a tab after typing: %+v %+v", j, a)
+	}
+	r.b.typed[site] = event.FlowCrossOrigin
+	if j, _ := press(selectTool, "choice"); j.grant != "" {
+		t.Errorf("an option after other text was typed: %+v", j)
+	}
+	r.b.typed[site] = ""
+	r.by = []event.TaintKind{event.TaintPage, event.TaintFile}
+	if j, _ := press(clickTool, "choice"); j.grant != "" || j.offer != "" {
+		t.Errorf("a press after a file was read: %+v", j)
+	}
+}
+
+// The person's own words on a site not yet granted are the site's question, and the
+// field counts as soon as it is judged on a grant, so steps judged side by side can't
+// each find it free.
+func TestOwnWordsAskTheSiteOnceAndCountAtOnce(t *testing.T) {
+	t.Parallel()
+	r := newGrantRig("my name is Test Person, at 19:30")
+	r.tainted = true
+	const site = "https://pizza.example"
+	typeIn := func(field, text string) (judged, event.Action) {
+		raw, _ := json.Marshal(map[string]any{"ref": "e1", "text": text})
+		action := event.Action{Origin: site, Tier: event.TierBrowse, Class: event.ClassType, Flow: event.FlowCrossOrigin}
+		j := r.m.judge(r.b, typeTool, input{Arguments: raw}, stepPlan{Field: field}, &action)
+		return j, action
+	}
+	j, a := typeIn("name", "Test Person")
+	if j.offer != event.GrantSite || j.grant != "" || a.Flow != event.FlowRequest || j.field != "name" {
+		t.Fatalf("own words on a new site: %+v %+v", j, a)
+	}
+	r.b.grants.sent(typeTool, j, a, true)
+	r.b.grants.granted(j.offer, site)
+	if j, _ = typeIn("name", "Test Person"); j.grant != "" {
+		t.Error("the field typed by the site's yes was free again")
+	}
+	if j, _ = typeIn("time", "19:30"); j.grant != policy.GrantTyping {
+		t.Errorf("a short run of the person's words: %+v", j)
+	}
+	if j, _ = typeIn("time", "19:30"); j.grant != "" {
+		t.Error("a field judged twice side by side was free twice")
+	}
+	if j, _ = typeIn("other", "planted"); j.grant != "" || j.offer != "" {
+		t.Errorf("other words: %+v", j)
 	}
 }
 
@@ -198,11 +306,13 @@ func TestOfferedLinksHaveOneBudgetASite(t *testing.T) {
 			action := event.Action{Origin: site, Tier: event.TierBrowse, Class: event.ClassNavigate, Flow: event.FlowPage}
 			j := r.m.judge(r.b, navigateTool, input{}, plan, &action)
 			r.b.grants.sent(navigateTool, j, action, asked)
-			r.b.grants.ran(j, action)
 			return action
 		}
-		// An asked one isn't counted.
-		link(0, true)
+		// An asked one isn't counted (on a granted site, one judged unasked is counted
+		// at judge, whatever comes after).
+		if !granted {
+			link(0, true)
+		}
 		for i := range maxUnasked {
 			if a := link(i, false); a.Flow != event.FlowPage {
 				t.Fatalf("granted %v: link %d within the budget: %+v", granted, i, a)

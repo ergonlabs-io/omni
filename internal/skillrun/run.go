@@ -472,6 +472,7 @@ var classWords = map[event.ActionClass]string{
 	event.ClassRead:     "read the page",
 	event.ClassNavigate: "go to another page",
 	event.ClassDismiss:  "close a notice on the page",
+	event.ClassPress:    "tick a box or choose an option on the page",
 	event.ClassType:     "type into the page",
 	event.ClassDownload: "download a file",
 	event.ClassSubmit:   "submit, send or publish something",

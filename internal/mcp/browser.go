@@ -43,6 +43,7 @@ const (
 	maxPlan    = 8 << 10
 
 	navigateTool = "browser_navigate"
+	readTool     = "browser_read"
 	typeTool     = "browser_type"
 	clickTool    = "browser_click"
 	downloadTool = "browser_download"
@@ -85,7 +86,11 @@ type stepPlan struct {
 	Label   string `json:"label,omitempty"`
 	// Field names the field a typing step types into, for typing the person's words
 	// into each field once.
-	Field   string `json:"field,omitempty"`
+	Field string `json:"field,omitempty"`
+	// Press says a step only ticks, chooses or opens one of the page's own controls, by
+	// what the element is: "choice" for a native checkbox, radio or select, "control"
+	// for a tab, an option, a menu's item or a summary outside any form.
+	Press   string `json:"press,omitempty"`
 	Refusal string `json:"refusal"`
 	// Point is where on the viewport the element is, for a pane to show. It is a
 	// place, never words, and the model doesn't get it.
@@ -103,6 +108,9 @@ type browsing struct {
 	words map[string][]string
 	// grants are what the person's yeses cover (see browsergrant.go).
 	grants grants
+	// vocab is the words each origin's own pages have shown, for telling an address the
+	// model wrote from the site's own words (see browsergrant.go).
+	vocab map[string]map[string]bool
 }
 
 // maxWords is how many typed texts a connection keeps for each origin.
@@ -182,7 +190,7 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 		}
 		// The question says what else a yes covers (policy.Prompt words it), so the
 		// person knows what they are giving.
-		if j.offer != "" && req.Subject.Consequence != nil {
+		if j.offer != "" && req.Subject.Consequence != nil && policy.Grantable(action.Class) {
 			req.Subject.Consequence.Grants = j.offer
 		}
 		asked = true
@@ -241,7 +249,7 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 		// A step that didn't happen opened nothing, so it grants nothing.
 		m.mu.Lock()
 		browsingOf(conn).grants.granted(yes, action.Origin)
-		browsingOf(conn).grants.ran(j, action)
+		browsingOf(conn).learn(def.Name, action.Origin, res)
 		m.mu.Unlock()
 	}
 	if res.IsError {

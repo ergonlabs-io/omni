@@ -342,13 +342,23 @@ else asks. Whatever any layer says:
 | `captcha`, `trade`, and anything `unknown` | Denied |
 
 Once the session has read a page, the signed-out browser asks once for each new site:
-"Open https://museum.example for this task?" A yes covers that site for the rest of
-the task: its front page, up to 100 links its pages offer, and typing your own words
-there, meaning words from your latest messages, whole, into a field not typed into
-before. Both ask again once the session has taken in anything but web pages, such as
-a file you attached, and links do once another site's pages have been read. Any other
-text asks every time, and omni's dialog shows all of it. Submitting, sending,
-downloading, signing in and paying ask as before.
+"Let omni use https://museum.example for this task?", with the first address it wants
+there, or the words it wants to type, shown below. A yes covers that site for the rest
+of the task, up to 100 steps without asking:
+
+- its front page, the links its pages offer, and addresses made only of words its own
+  pages showed or you wrote (no query, no long codes);
+- ticking boxes, choosing options, and opening tabs and menus, while nothing but your
+  own words has been typed there (tabs and menus, while nothing has);
+- closing a cookie banner or a popup by "Reject all", "Decline" or "Close", never by
+  accepting;
+- typing your own words, meaning words from your latest messages, whole, into a field
+  not typed into before.
+
+All of it asks again once the session has taken in anything but web pages, such as a
+file you attached. Any other address or text asks every time, and omni's dialog shows
+all of it. Submitting a form, any other button, downloading, signing in and paying ask
+as before.
 
 A step's question is built from these facts and omni's own words. What the page says,
 and what the model says about it, doesn't reach the question. It says what will

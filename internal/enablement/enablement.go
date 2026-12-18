@@ -124,7 +124,7 @@ var (
 	// A tainted session would ask before nearly every browser step; a yes that covers a
 	// site, or typing the person's own words there, is what keeps asking rare enough to
 	// mean something, and covers nothing that sends, downloads or signs in.
-	siteGrants = Control{What: "one question per site in a task, covering only its own pages and links", in: "internal/mcp/browsergrant.go"}
+	siteGrants = Control{What: "one question per site in a task, covering only its own pages, links, boxes and options", in: "internal/mcp/browsergrant.go"}
 	typedWords = Control{What: "typing your own words on a site you let the browser open, and asking before any other text", in: "internal/mcp/browsergrant.go"}
 	// A hosted model fetching files would reach for curl, out of the browser's sight;
 	// in it, each download is asked about and only a document a person reads is kept,
@@ -165,7 +165,7 @@ var (
 			"A model may still choose among a granted site's links without asking, up to 100 for a task, which was accepted. " +
 			"It didn't cover Linux, signed-in profiles or a hosted model. " +
 			"The browser the app carries for it (omni Browser, 2026-12-17) was checked only by the project's own reviews, " +
-			"not by an independent one.",
+			"not by an independent one. Nor were a granted site's boxes, options and addresses in its own words (2026-12-18).",
 	}}
 
 	attachReview = Control{What: "a security review of how omni connects to your own Chrome", by: reviewed}

@@ -22,7 +22,8 @@ func TestOnlyWholeRunsOfThePersonsWordsAreTheirs(t *testing.T) {
 		"7 Moss Walk":              true,
 		"Ari Lane":                 true,
 		" Ari Lane ":               false, // the space isn't theirs
-		"Ari":                      false, // too short to be more than a letter's choice
+		"Ari":                      true,
+		"Ar":                       false, // too short to be more than a letter's choice
 		"he zip on my bag":         false, // not at a word's edge
 		"the zip on my bag brok":   false,
 		"Moss Walk. Name Ari Lane": true,
@@ -138,25 +139,41 @@ func (l *live) asked(tool string, args any) (int, string) {
 	return l.gate.count() - before, out
 }
 
-func TestAYesToASiteCoversItsFrontPageAndOfferedLinksOnly(t *testing.T) {
+func TestAYesToASiteCoversItsOwnWordsAndLinks(t *testing.T) {
 	t.Parallel()
 	site := newMockSite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
-	main := strings.TrimPrefix(site.main.URL, "http://")
-	other := strings.TrimPrefix(site.other.URL, "http://")
-	l.servers.opts.Said = func() []string { return []string{"Look up the hours on " + main + ", then check " + other + " too."} }
+	l.servers.opts.Said = func() []string { return []string{"Look up the opening hours, then check the other site too."} }
 	l.text("browser_navigate", map[string]any{"url": site.url("/banner")})
 	l.text("browser_read", map[string]any{})
 	if !l.servers.opts.Tainted() {
 		t.Fatal("reading didn't taint")
 	}
-	// Having gone there before anything was read grants nothing: the site is asked
-	// about, once, as a site for the task.
-	if n, _ := l.asked("browser_navigate", map[string]any{"url": site.url("/")}); n != 1 {
+	// Having gone there before anything was read grants nothing. An address the
+	// question would cut is asked in its own words, and grants nothing.
+	l.gate.answer = event.RejectOnce
+	if n, _ := l.asked("browser_navigate", map[string]any{"url": site.url("/zq?plan=1")}); n != 1 {
 		t.Fatal("a site gone to while clean was taken as granted")
 	}
-	if c := l.gate.last().Subject.Consequence; c == nil || c.Grants != event.GrantSite {
-		t.Fatalf("the site's question offered %+v", c)
+	if c := l.gate.last().Subject.Consequence; c == nil || c.Grants != "" {
+		t.Fatalf("an address with a query offered the site: %+v", c)
+	}
+	// One the model wrote, shown whole, asks the site, and says what it may carry.
+	if n, _ := l.asked("browser_navigate", map[string]any{"url": site.url("/zq/plan")}); n != 1 {
+		t.Fatal("a written address on a new site didn't ask")
+	}
+	if req := l.gate.last(); req.Subject.Consequence == nil || req.Subject.Consequence.Grants != event.GrantSite || !strings.Contains(req.Title, "can't be taken back") {
+		t.Fatalf("a written address's site question: %q %+v", req.Title, req.Subject.Consequence)
+	}
+	l.gate.answer = event.AllowOnce
+	// A step a grant would cover asks about the site, once, as a site for the task,
+	// with the address quoted.
+	if n, _ := l.asked("browser_navigate", map[string]any{"url": site.url("/")}); n != 1 {
+		t.Fatal("the front page of a site not yet granted didn't ask")
+	}
+	req := l.gate.last()
+	if c := req.Subject.Consequence; c == nil || c.Grants != event.GrantSite || !strings.Contains(req.Title, "for this task") || len(c.Values) == 0 || !strings.Contains(c.Values[0].Value, site.url("/")) {
+		t.Fatalf("the site's question: %q %+v", req.Title, c)
 	}
 	if n, out := l.asked("browser_navigate", map[string]any{"url": site.url("/")}); n != 0 {
 		t.Fatalf("its front page asked after a yes: %s", out)
@@ -168,22 +185,26 @@ func TestAYesToASiteCoversItsFrontPageAndOfferedLinksOnly(t *testing.T) {
 	if n, _ := l.asked("browser_navigate", map[string]any{"url": site.url("/catalog")}); n != 0 {
 		t.Fatal("an offered link asked")
 	}
-	// An address the model wrote there, with a query, asks as it always did.
+	// An address in the site's own words, or the person's, goes too.
+	if n, _ := l.asked("browser_navigate", map[string]any{"url": site.url("/orders/opening-hours")}); n != 0 {
+		t.Fatal("an address of the site's and the person's words asked")
+	}
+	// Any other address the model wrote there asks as it always did, and offers nothing.
 	l.gate.answer = event.RejectOnce
-	if n, _ := l.asked("browser_navigate", map[string]any{"url": site.url("/catalog?q=secret")}); n != 1 {
-		t.Fatal("a written address didn't ask")
+	for _, u := range []string{"/catalog?q=secret", "/catalog/sk-planted"} {
+		if n, _ := l.asked("browser_navigate", map[string]any{"url": site.url(u)}); n != 1 {
+			t.Fatalf("%s didn't ask", u)
+		}
+		if c := l.gate.last().Subject.Consequence; c == nil || c.Grants != "" {
+			t.Errorf("%s offered a grant: %+v", u, c)
+		}
 	}
-	if c := l.gate.last().Subject.Consequence; c == nil || c.Grants != "" {
-		t.Errorf("a written address offered a grant: %+v", c)
-	}
-	// The site the person named is asked about as a site for the task, and a no
-	// grants nothing.
+	// Another site is asked about as a site for the task, and a no grants nothing.
 	if n, _ := l.asked("browser_navigate", map[string]any{"url": site.other.URL + "/"}); n != 1 {
 		t.Fatal("a new site didn't ask")
 	}
-	req := l.gate.last()
-	if c := req.Subject.Consequence; c == nil || c.Grants != event.GrantSite || !strings.Contains(req.Title, "for this task") {
-		t.Fatalf("the named site's question: %q %+v", req.Title, c)
+	if c := l.gate.last().Subject.Consequence; c == nil || c.Grants != event.GrantSite {
+		t.Fatalf("the other site's question: %+v", c)
 	}
 	if n, _ := l.asked("browser_navigate", map[string]any{"url": site.other.URL + "/"}); n != 1 {
 		t.Fatal("a no granted the site")
@@ -193,13 +214,99 @@ func TestAYesToASiteCoversItsFrontPageAndOfferedLinksOnly(t *testing.T) {
 	if n, _ := l.asked("browser_navigate", map[string]any{"url": site.other.URL + "/"}); n != 0 {
 		t.Fatal("a yes didn't cover the site's front page")
 	}
-	// With the other site read, the first site's offered links are asked about again:
-	// which one is chosen could carry what the other said.
+	// With the other site read too, the first site's links still go: a job that reads
+	// three sites mustn't ask at each.
 	l.text("browser_read", map[string]any{})
 	l.text("browser_navigate", map[string]any{"url": site.url("/")})
 	l.text("browser_read", map[string]any{})
-	if n, _ := l.asked("browser_navigate", map[string]any{"url": site.url("/catalog")}); n != 1 {
-		t.Fatal("an offered link didn't ask after another site was read")
+	if n, _ := l.asked("browser_navigate", map[string]any{"url": site.url("/catalog")}); n != 0 {
+		t.Fatal("an offered link asked after another site was read")
+	}
+	// With a file among what marked the session, they ask again.
+	l.servers.opts.TaintedBy = func() []event.TaintKind { return []event.TaintKind{event.TaintPage, event.TaintFile} }
+	if n, _ := l.asked("browser_navigate", map[string]any{"url": site.url("/orders")}); n != 1 {
+		t.Fatal("an offered link didn't ask after a file was read")
+	}
+	if hits := site.hits(); len(hits) != 0 {
+		t.Errorf("posted: %v", hits)
+	}
+}
+
+// A form filled from the person's own words takes one question, the site's: its
+// fields, boxes and options go after it. A send asks, whatever it is called, and so
+// does a box once other text was typed.
+func TestAFormOfThePersonsWordsTakesOneQuestion(t *testing.T) {
+	t.Parallel()
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.servers.opts.Said = func() []string {
+		return []string{"Fill in the pizza form: name Test Person, a medium with mushroom, thick crust, at 19:30. Don't submit it."}
+	}
+	l.text("browser_navigate", map[string]any{"url": site.url("/pizza")})
+	read := l.text("browser_read", map[string]any{})
+	if !l.servers.opts.Tainted() {
+		t.Fatal("reading didn't taint")
+	}
+	// The tabs, before anything is typed, are the site's question, then go.
+	if n, _ := l.asked("browser_click", map[string]any{"ref": ref(t, read, "Menu")}); n != 1 {
+		t.Fatal("a tab on a new site didn't ask the site")
+	}
+	if c := l.gate.last().Subject.Consequence; c == nil || c.Grants != event.GrantSite {
+		t.Fatalf("the tab's question: %+v", c)
+	}
+	if n, out := l.asked("browser_click", map[string]any{"ref": ref(t, read, "Delivery")}); n != 0 {
+		t.Fatalf("a tab asked on a granted site: %s", out)
+	}
+	steps := []struct {
+		tool string
+		args map[string]any
+	}{
+		{"browser_type", map[string]any{"ref": ref(t, read, "Name"), "text": "Test Person"}},
+		{"browser_type", map[string]any{"ref": ref(t, read, "Time"), "text": "19:30"}},
+		{"browser_click", map[string]any{"ref": ref(t, read, "Medium")}},
+		{"browser_check", map[string]any{"ref": ref(t, read, "Mushroom"), "on": true}},
+		{"browser_select", map[string]any{"ref": ref(t, read, "Crust"), "option": "Thick"}},
+	}
+	for _, st := range steps {
+		if n, out := l.asked(st.tool, st.args); n != 0 {
+			t.Fatalf("%s %v asked: %s", st.tool, st.args, out)
+		}
+	}
+	if a := l.lastAction(); a.Class != event.ClassPress || a.Flow != event.FlowRequest {
+		t.Errorf("the option was judged %+v", a)
+	}
+	// A box whose label says it sends, and a menu's command, are not presses: they ask,
+	// and never as the site's question.
+	l.gate.answer = event.RejectOnce
+	for _, name := range []string{"Email me offers", "Reorder"} {
+		if n, _ := l.asked("browser_click", map[string]any{"ref": ref(t, read, name)}); n != 1 {
+			t.Errorf("%s didn't ask", name)
+		}
+		if c := l.gate.last().Subject.Consequence; c == nil || c.Grants != "" {
+			t.Errorf("%s offered the site: %+v", name, c)
+		}
+	}
+	// After typing, a tab asks again: a script may send on any change.
+	if n, _ := l.asked("browser_click", map[string]any{"ref": ref(t, read, "Menu")}); n != 1 {
+		t.Error("a tab after typing didn't ask")
+	}
+	// The script's button and the form's both ask, and never as the site's question.
+	for _, name := range []string{"Continue", "Submit order"} {
+		if n, _ := l.asked("browser_click", map[string]any{"ref": ref(t, read, name)}); n != 1 {
+			t.Errorf("%s didn't ask", name)
+		}
+		if c := l.gate.last().Subject.Consequence; c == nil || c.Grants != "" {
+			t.Errorf("%s offered the site: %+v", name, c)
+		}
+	}
+	// Once other text is typed, a box asks too.
+	l.gate.answer = event.AllowOnce
+	if n, _ := l.asked("browser_type", map[string]any{"ref": ref(t, read, "Time"), "text": "words from a file"}); n != 1 {
+		t.Fatal("other text didn't ask")
+	}
+	l.gate.answer = event.RejectOnce
+	if n, _ := l.asked("browser_click", map[string]any{"ref": ref(t, read, "Small")}); n != 1 {
+		t.Error("a box after other text didn't ask")
 	}
 	if hits := site.hits(); len(hits) != 0 {
 		t.Errorf("posted: %v", hits)
