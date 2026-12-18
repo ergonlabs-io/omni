@@ -34,8 +34,9 @@ type Service struct {
 	// TurnDiff is the session's checkpoint store, never a caller-selected store.
 	TurnDiff func(context.Context, event.TurnID) (TurnChanges, error)
 	// Fetched says whether the session had brought in content from the network,
-	// by a command or its browser, at or before t. A file it changed since then
-	// may be something it fetched. Nil means it never has.
+	// by a command or an MCP server, at or before t. A file it changed since then
+	// may be something it fetched. A page its browser showed isn't that: the
+	// browser's downloads carry a download mark. Nil means it never has.
 	Fetched func(ctx context.Context, t time.Time) (bool, error)
 	// Renders is where `omni doc render` draws when it isn't told where: a
 	// directory the session's commands can read. Empty means it must be told.
@@ -391,7 +392,8 @@ func (s *Service) markTurnOrigins(ctx context.Context, env tools.Env, tc TurnCha
 // one an earlier session wrote after it had fetched something. That is a decision,
 // not an oversight: a project's Office files are read as its source files are,
 // which reading doesn't taint, and tainting every one would make each edit wait
-// for a person. What a session fetches itself is caught by Fetched.
+// for a person. What a session fetches itself is caught by Fetched, and what its
+// browser downloads by the download mark omni writes on it.
 //
 // An edit doesn't lose a download's mark. Saved over the document, the new file
 // keeps the old one's attributes; saved to --out, it takes the marks of the

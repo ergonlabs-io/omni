@@ -357,8 +357,8 @@ func (n *Native) tesseract() []string {
 
 // fetchedBy says whether a session had brought in content from the network by
 // a given time: the first mark its log has from a command with network, a host a
-// command reached, its browser or an MCP server. Marks never clear, so once it
-// has found one it reads no further.
+// command reached or an MCP server. Marks never clear, so once it has found one
+// it reads no further.
 func fetchedBy(log sandbox.LogReader) func(context.Context, time.Time) (bool, error) {
 	var (
 		mu    sync.Mutex
@@ -385,13 +385,25 @@ func fetchedBy(log sandbox.LogReader) func(context.Context, time.Time) (bool, er
 	}
 }
 
-// fetching is a taint mark for content a session fetched over the network.
+// fetching is a taint mark for content a session fetched over the network, which
+// may have reached a file without a download's mark.
+//
+// A page omni's browser showed isn't one. The browser puts nothing on disk: a
+// download is written by omni, with a download's mark, before a byte of it lands
+// (internal/mcp/browserdownload.go), and reading that file marks the session by
+// that mark. Any other way a page's words reach a file is the session, or a script
+// it runs, writing them, which the page's own mark already covers. Counting pages here made the
+// person's own spreadsheet, written from pages, a peer's document the moment it was
+// read back, and that ended every site's grant for the rest of the task.
 func fetching(t event.Taint) bool {
+	if t.By == event.TaintPage {
+		return false
+	}
 	switch t.Way() {
 	case event.TaintViaNetwork, event.TaintViaEgress, event.TaintViaMCP, event.TaintViaBrowser:
 		return true
 	}
-	return t.By == event.TaintPage
+	return false
 }
 
 // egressRules are a session's rules for its commands' hosts, made on first use.

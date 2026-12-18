@@ -32,9 +32,11 @@ func (m *Servers) render(blocks []sdk.Content, store *tools.ImageStore) ([]strin
 	return m.renderAs(blocks, store, true)
 }
 
-// renderAs is render, where spill says whether an image that can't be shown goes to a
-// file in the session's output folder. A browser's don't: a picture of a page is a
-// capture, and captures stay in the omni home, where no command can read them.
+// renderAs is render, where spill says whether an image that can't be shown, a sound
+// or a resource's bytes go to a file in the session's output folder. A browser's
+// don't: a picture of a page is a capture, and captures stay in the omni home, where
+// no command can read them, and no other bytes of a browser's land without a
+// download's mark.
 func (m *Servers) renderAs(blocks []sdk.Content, store *tools.ImageStore, spill bool) ([]string, []event.Image) {
 	var out []string
 	var images []event.Image
@@ -56,10 +58,21 @@ func (m *Servers) renderAs(blocks []sdk.Content, store *tools.ImageStore, spill 
 			}
 			out = append(out, m.keep("image", b.MIMEType, b.Data))
 		case *sdk.AudioContent:
+			if !spill {
+				out = append(out, fmt.Sprintf("[audio, %d bytes: not saved, as omni keeps what a browser brings out of the session's folders]", len(b.Data)))
+				continue
+			}
 			out = append(out, m.keep("audio", b.MIMEType, b.Data))
 		case *sdk.ResourceLink:
 			out = append(out, fmt.Sprintf("[resource link: %s %s %s]", b.URI, b.Name, cut(b.Description, maxDescription)))
 		case *sdk.EmbeddedResource:
+			// A browser's bytes reach a file only as a download, which omni writes
+			// with a download's mark; a file saved here would carry none, and a page
+			// doesn't count as a fetch for the documents a session writes.
+			if b.Resource != nil && b.Resource.Blob != nil && !spill {
+				out = append(out, fmt.Sprintf("[resource %s, %d bytes: not saved, as omni keeps what a browser brings out of the session's folders]", b.Resource.URI, len(b.Resource.Blob)))
+				continue
+			}
 			if b.Resource != nil {
 				out = append(out, m.resource(b.Resource))
 			}
