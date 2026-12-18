@@ -165,6 +165,15 @@ type server struct {
 	updated    map[string]bool // subscribed resources it says have changed
 	subscribed map[string]bool
 	signIn     string // what to say until a person has signed in
+	// left is a browser's connection this session let go of between turns
+	// (LetGoOfBrowser). The next connection carries on what it knew.
+	left *connection
+	// calls counts the calls in flight. active holds only the latest, for what
+	// the server asks, so it can't say whether a browser is idle.
+	calls int
+	// letGo says the turn has ended with a call still in flight (a stopped
+	// turn): the browser is let go of when the last call ends.
+	letGo bool
 }
 
 // inCall is a request to a server in progress. A server can only act for a client
@@ -352,6 +361,46 @@ func (m *Servers) Close() {
 		stopping.Go(c.close)
 	}
 	stopping.Wait()
+}
+
+// LetGoOfBrowser gives up this session's hold on its project's browser, as a turn
+// ends. A project has one browser, and a session holding it between turns (until it
+// is unloaded, which takes minutes) kept every other session in the folder out of
+// it. The browser stays up, with its pages, and the session's next step takes it
+// back, then carrying on what this connection knew (see server.left). A browser
+// with a call in flight is left alone.
+func (m *Servers) LetGoOfBrowser() {
+	m.mu.Lock()
+	var closing []*client
+	for _, s := range m.all {
+		if !s.browser() {
+			continue
+		}
+		if s.calls > 0 {
+			s.letGo = true
+			continue
+		}
+		if c := s.release(); c != nil {
+			closing = append(closing, c)
+		}
+	}
+	m.mu.Unlock()
+	for _, c := range closing {
+		c.close()
+	}
+}
+
+// release puts a browser's connection aside for the next one (server.left) and
+// gives the client to close, or nil when there is none. Called with the lock held.
+func (s *server) release() *client {
+	s.letGo = false
+	if s.conn == nil {
+		return nil
+	}
+	s.left = s.conn
+	c := s.conn.client
+	s.conn = nil
+	return c
 }
 
 // input is a call of the mcp tool. How much of it is set says what is being asked.
@@ -552,6 +601,10 @@ func (m *Servers) run(ctx context.Context, call tools.Call, in input, env tools.
 	if in.Tool != "" && !s.offers(in.Tool) {
 		return tools.Result{}, refused("the user has turned off %s's tool %q", in.Server, in.Tool)
 	}
+	// Busy from before it connects, so a turn's end can't let go of a browser
+	// between this call taking it and using it.
+	end := m.begin(s, ctx, call, env)
+	defer end()
 	conn, err := m.connection(ctx, call, s, in, env)
 	if err != nil {
 		return tools.Result{}, err
@@ -559,8 +612,6 @@ func (m *Servers) run(ctx context.Context, call tools.Call, in input, env tools.
 	if err := m.reportUsage(conn, env); err != nil {
 		return tools.Result{}, err
 	}
-	end := m.begin(s, ctx, call, env)
-	defer end()
 	switch {
 	case in.Complete != "":
 		return m.complete(ctx, call, s, conn, in, env)
@@ -646,15 +697,29 @@ func (s *server) browser() bool {
 }
 
 // begin marks a server as busy for a call, until the function it returns is called.
+// A call that begins is a turn using the server again, so a let-go still waiting
+// on an earlier turn's call is dropped: this turn's end lets go of it instead.
 func (m *Servers) begin(s *server, ctx context.Context, call tools.Call, env tools.Env) func() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	s.active = &inCall{ctx: ctx, call: call, env: env}
-	s.recent = s.active
+	mine := &inCall{ctx: ctx, call: call, env: env}
+	s.active, s.recent = mine, mine
+	s.calls++
+	s.letGo = false
 	return func() {
 		m.mu.Lock()
-		defer m.mu.Unlock()
-		s.active = nil
+		if s.active == mine {
+			s.active = nil
+		}
+		s.calls--
+		var c *client
+		if s.calls == 0 && s.letGo {
+			c = s.release()
+		}
+		m.mu.Unlock()
+		if c != nil {
+			c.close()
+		}
 	}
 }
 
@@ -842,6 +907,14 @@ func (m *Servers) connection(ctx context.Context, call tools.Call, s *server, in
 	closed := m.closed
 	if !closed {
 		s.conn, s.failure = conn, ""
+		if left := s.left; left != nil {
+			// The same session on the same server: what its steps typed and saw, and
+			// what the person's yeses cover, carry on, so no question asks for less
+			// for the session having let go between turns. Its schema cost was
+			// counted once already.
+			s.left = nil
+			conn.browsing, conn.usageID, conn.usage, conn.reported, conn.logged = left.browsing, left.usageID, left.usage, left.reported, left.logged
+		}
 	}
 	m.mu.Unlock()
 	if closed {

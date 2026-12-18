@@ -667,7 +667,7 @@ func TestAWrappedAgentHearsWhyTheBrowserDidntStartAndWhenItDoes(t *testing.T) {
 		if err != nil || r.Error != nil {
 			t.Fatalf("browser_unavailable isn't callable: %v %+v", err, r.Error)
 		}
-		if !r.Result.IsError || !strings.Contains(r.text(), "couldn't start") || !strings.Contains(r.text(), "in use by session "+string(first.id)) {
+		if !r.Result.IsError || !strings.Contains(r.text(), "couldn't start") || !strings.Contains(r.text(), "Another session in this folder") || strings.Contains(r.text(), string(first.id)) {
 			t.Fatalf("the reason didn't come: %q", r.text())
 		}
 	}

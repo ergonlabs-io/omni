@@ -111,6 +111,7 @@ function lockDown(s: Session): void {
   s.setDevicePermissionHandler(() => false)
   s.setDisplayMediaRequestHandler((_req, callback) => callback({}))
   s.setSpellCheckerEnabled(false)
+  s.webRequest.onHeadersReceived((d, callback) => callback({ responseHeaders: rules.asFile(d.resourceType, d.responseHeaders) }))
   // A download goes where the driver's DevTools download rules put it. If they haven't
   // claimed one, Electron would ask the person where to save it: instead it lands in the
   // profile, which the daemon empties, under a name the page didn't choose.

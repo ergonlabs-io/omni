@@ -90,6 +90,28 @@ export function hostRules(o: { version: string }) {
       const room = 'tab' in n ? 'true' : `q.filter((s) => !s.startsWith('{"tab"')).length < ${QUEUE_MAX}`
       return `(() => { const q = (window.__omniNotes ||= []); if (${room}) q.push(${line}); return 0 })()`
     },
+    // asFile is a top-level page's response headers, with a PDF made a download. Chrome
+    // shows a PDF in its viewer unless the profile says to save it (the driver sets that
+    // for Chrome), and Electron has no such setting, so a PDF here is an attachment
+    // instead: the driver then keeps it if a person said yes to that download, and
+    // cancels it otherwise. Only a tab's own document is changed: a PDF in a frame or
+    // an embed still opens Electron's viewer there. Anything else is left as the site
+    // sent it.
+    asFile(resourceType: string, headers: Record<string, string[]> | undefined): Record<string, string[]> | undefined {
+      if (resourceType !== 'mainFrame' || !headers) return headers
+      const type = Object.entries(headers).find(([k]) => k.toLowerCase() === 'content-type')?.[1]?.[0] ?? ''
+      if ((type.split(';')[0] ?? '').trim().toLowerCase() !== 'application/pdf') return headers
+      const out: Record<string, string[]> = {}
+      let disposition = ''
+      for (const [k, v] of Object.entries(headers)) {
+        if (k.toLowerCase() === 'content-disposition') disposition = v[0] ?? ''
+        else out[k] = v
+      }
+      // The site's file name stays, if it gave one; only how it is shown changes.
+      const rest = disposition.replace(/^\s*(inline|attachment)\s*(;|$)/i, '').trim()
+      out['Content-Disposition'] = [rest ? `attachment; ${rest}` : 'attachment']
+      return out
+    },
     // egressReady says the driver started the browser the way the egress rules need: a
     // proxy for everything, loopback included (Chromium otherwise sends loopback straight
     // out, and a name rule can't stop an address). Without both, the browser doesn't start.

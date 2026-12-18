@@ -3,7 +3,6 @@ package firstparty
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"slices"
 	"sync"
@@ -39,7 +38,10 @@ type shared struct {
 	holder event.SessionID
 	holds  int
 	// token is the holder's, on every request it sends. A new holder gets a new one.
+	// last is the session the token is for, which keeps it while it takes the browser
+	// back between its turns and nobody else has had it.
 	token string
+	last  event.SessionID
 	// starting is closed once a launch in progress has finished, either way.
 	starting chan struct{}
 	// idle stops it once it has been free for long enough.
@@ -130,9 +132,12 @@ type busyError string
 func (e busyError) Error() string        { return string(e) }
 func (e busyError) Is(target error) bool { return target == ErrBrowserBusy }
 
-// busy is the sentence a second session in a project hears.
-func busy(holder event.SessionID) error {
-	return busyError(fmt.Sprintf("This project's browser is in use by session %s. A project has one browser, and one session at a time can use it: try again once that session has stopped.", holder))
+// busy is the sentence a second session in a project hears, which a person may read
+// too: it names no session, as an ID means nothing to a person. A session holds the
+// browser only while one of its turns is running (Servers.LetGoOfBrowser), so it is
+// free again once that turn ends.
+func busy() error {
+	return busyError("Another session in this folder is using this project's browser right now. It is free again as soon as that session's turn ends, or once the person stops it there. Don't wait and try again: tell the person.")
 }
 
 func (l *Launcher) lease(ctx context.Context, name string) (*Lease, error) {
@@ -159,7 +164,7 @@ func (l *Launcher) lease(ctx context.Context, name string) (*Lease, error) {
 		}
 		if b.holds > 0 && b.holder != me {
 			l.mu.Unlock()
-			return nil, busy(b.holder)
+			return nil, busy()
 		}
 		if b.starting != nil {
 			// The same session, opening twice at once: wait for the first.
@@ -173,10 +178,10 @@ func (l *Launcher) lease(ctx context.Context, name string) (*Lease, error) {
 			l.mu.Lock()
 			continue
 		}
-		if b.holds == 0 {
+		if b.holds == 0 && (b.last != me || b.token == "") {
 			b.token = fresh
 		}
-		b.holder = me
+		b.holder, b.last = me, me
 		b.holds++
 		token := b.token
 		if b.idle != nil {
@@ -376,7 +381,7 @@ func (l *Launcher) Retire(project event.ProjectID, clear func() error) error {
 	for key, b := range l.browsers {
 		if key.project == project && (b.holds > 0 || b.starting != nil) {
 			l.mu.Unlock()
-			return busy(b.holder)
+			return busy()
 		}
 	}
 	l.retiring[project] = true

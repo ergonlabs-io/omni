@@ -72,7 +72,8 @@ func TestAProjectHasOneBrowserAndOneSessionAtATime(t *testing.T) {
 
 	// Another session in the project is told, in a sentence, and nothing starts.
 	_, err := r.open(t, "prj_A", "ses_2")
-	if !errors.Is(err, firstparty.ErrBrowserBusy) || !strings.Contains(err.Error(), "in use by session ses_1") {
+	// It names no session: an ID means nothing to a person, who may read it.
+	if !errors.Is(err, firstparty.ErrBrowserBusy) || !strings.Contains(err.Error(), "Another session in this folder") || strings.Contains(err.Error(), "ses_") {
 		t.Fatalf("a second session: %v", err)
 	}
 	// The same session can hold it twice, and another project has a browser of its own.
@@ -95,6 +96,13 @@ func TestAProjectHasOneBrowserAndOneSessionAtATime(t *testing.T) {
 		t.Fatalf("free while a lease is still open: %v", err)
 	}
 	again.Close()
+	// Between its turns a session lets go, and takes it back with the token it had, so
+	// what it read stays its own; nobody else had the browser meanwhile.
+	back := r.must(t, "prj_A", "ses_1")
+	if back.Headers()[firstparty.LeaseHeader] != first.Headers()[firstparty.LeaseHeader] {
+		t.Error("the same session, back between turns, got a new token")
+	}
+	back.Close()
 	next := r.must(t, "prj_A", "ses_2")
 	if firstparty.ProcessOf(next) != firstparty.ProcessOf(first) {
 		t.Error("the browser didn't outlive the session")
@@ -106,6 +114,13 @@ func TestAProjectHasOneBrowserAndOneSessionAtATime(t *testing.T) {
 	if running, holder := r.l.Browsing("prj_A"); !running || holder != "ses_2" {
 		t.Errorf("browsing: %v %q", running, holder)
 	}
+	// The first session coming back after another had it starts afresh.
+	next.Close()
+	later := r.must(t, "prj_A", "ses_1")
+	if tok := later.Headers()[firstparty.LeaseHeader]; tok == first.Headers()[firstparty.LeaseHeader] || tok == next.Headers()[firstparty.LeaseHeader] {
+		t.Error("a session that came back after another kept an old token")
+	}
+	later.Close()
 
 	r.mu.Lock()
 	defer r.mu.Unlock()

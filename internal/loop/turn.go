@@ -80,6 +80,10 @@ func (s *Session) runTurn(ctx context.Context, resumed *startedTurn) error {
 	if err := s.endRequests(id, event.ApprovalReason(end.code)); err != nil {
 		return err
 	}
+	// The turn is over however it ended, so the project's browser is free for another
+	// session in the folder before anyone hears so. This session's next step takes it
+	// back.
+	s.mcp.LetGoOfBrowser()
 	// A stopped turn takes its children with it, or a stopped parent would leave work
 	// waiting that nobody can see. spawnTool.abandon does this for the child it was
 	// waiting on, and this for those that were waiting on it.

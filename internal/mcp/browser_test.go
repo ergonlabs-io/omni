@@ -704,7 +704,7 @@ func TestTheNextSessionGetsTheBrowserAndNotTheLastOnesRefs(t *testing.T) {
 	running := chromes(t, l.profile)
 
 	waiting := l.next(t, "ses_2")
-	if out := waiting.text("browser_read", map[string]any{}); !strings.Contains(out, "in use by session") {
+	if out := waiting.text("browser_read", map[string]any{}); !strings.Contains(out, "Another session in this folder") {
 		t.Fatalf("a second session wasn't refused: %s", out)
 	}
 
@@ -722,6 +722,115 @@ func TestTheNextSessionGetsTheBrowserAndNotTheLastOnesRefs(t *testing.T) {
 	}
 	if now := chromes(t, l.profile); !maps.Equal(now, running) {
 		t.Errorf("a second browser: %v, was %v", now, running)
+	}
+}
+
+// A session holds its project's browser only while a turn of its runs: as one ends,
+// the next session in the folder can have it, and the first takes it back for its
+// next turn knowing what it typed, with its refs if nobody had it in between.
+func TestATurnsEndFreesTheBrowserForTheNextSession(t *testing.T) {
+	t.Parallel()
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	origin := strings.TrimSuffix(site.url("/"), "/")
+	if out := l.text("browser_navigate", map[string]any{"url": site.url("/form")}); !strings.Contains(out, "Now at") {
+		t.Fatalf("navigate: %s", out)
+	}
+	email := ref(t, l.text("browser_read", map[string]any{}), "textbox", "Email")
+	if out := l.text("browser_type", map[string]any{"ref": email, "text": "person@example.invalid"}); !strings.Contains(out, "Now at") {
+		t.Fatalf("type: %s", out)
+	}
+	typed := func() []string {
+		l.servers.mu.Lock()
+		defer l.servers.mu.Unlock()
+		s := l.servers.all[browserName]
+		if s.conn == nil || s.conn.browsing == nil {
+			return nil
+		}
+		return slices.Clone(s.conn.browsing.words[origin])
+	}
+	waiting := l.next(t, "ses_2")
+	if out := waiting.text("browser_read", map[string]any{}); !strings.Contains(out, "Another session in this folder") || strings.Contains(out, "ses_") {
+		t.Fatalf("a second session wasn't refused plainly: %s", out)
+	}
+
+	// Between its own turns, with nobody else in, its refs are still its own.
+	l.servers.LetGoOfBrowser()
+	if out := l.text("browser_type", map[string]any{"ref": email, "text": "again@example.invalid"}); !strings.Contains(out, "Now at") {
+		t.Fatalf("the same session's ref after its turn ended: %s", out)
+	}
+	l.servers.LetGoOfBrowser()
+	read := waiting.text("browser_read", map[string]any{})
+	if !strings.Contains(read, "Email") {
+		t.Fatalf("the next session didn't get the browser once the turn ended: %s", read)
+	}
+	// It finds the page as the last session left it, typed into. It can't send that,
+	// even having typed a little more itself, until it opens the page afresh.
+	if out := waiting.text("browser_type", map[string]any{"ref": ref(t, read, "textbox", "Email"), "text": "mine@example.invalid"}); strings.Contains(out, "Another session typed") {
+		t.Fatalf("typing (no send) into a page another session typed into was refused: %s", out)
+	}
+	if out := waiting.text("browser_click", map[string]any{"ref": ref(t, read, "button", "Continue")}); !strings.Contains(out, "Another session typed into this page") {
+		t.Fatalf("the next session could send what the last one typed: %s", out)
+	}
+	if out := waiting.text("browser_type", map[string]any{"ref": ref(t, read, "textbox", "Email"), "text": "x", "submit": true}); !strings.Contains(out, "Another session typed into this page") {
+		t.Fatalf("the next session could submit what the last one typed: %s", out)
+	}
+	waiting.text("browser_navigate", map[string]any{"url": site.url("/form")})
+	fresh := waiting.text("browser_read", map[string]any{})
+	waiting.text("browser_type", map[string]any{"ref": ref(t, fresh, "textbox", "Email"), "text": "mine@example.invalid"})
+	if out := waiting.text("browser_click", map[string]any{"ref": ref(t, fresh, "button", "Continue")}); strings.Contains(out, "Another session typed") {
+		t.Fatalf("a page opened afresh was still refused: %s", out)
+	}
+	waiting.text("browser_navigate", map[string]any{"url": site.url("/form")})
+	if out := l.text("browser_read", map[string]any{}); !strings.Contains(out, "Another session in this folder") {
+		t.Fatalf("both sessions had the browser at once: %s", out)
+	}
+	waiting.servers.LetGoOfBrowser()
+	if out := l.text("browser_read", map[string]any{}); !strings.Contains(out, "Email") {
+		t.Fatalf("the first session didn't get it back: %s", out)
+	}
+	if got := typed(); !slices.Contains(got, "person@example.invalid") || !slices.Contains(got, "again@example.invalid") {
+		t.Errorf("what the session typed was forgotten across turns: %q", got)
+	}
+}
+
+// A turn that ends with a browser call still in flight (a stopped turn) lets go of
+// the browser when that call ends, not before and not never.
+func TestATurnStoppedMidCallLetsGoWhenTheCallEnds(t *testing.T) {
+	t.Parallel()
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	if out := l.text("browser_navigate", map[string]any{"url": site.url("/form")}); !strings.Contains(out, "Now at") {
+		t.Fatalf("navigate: %s", out)
+	}
+	l.servers.mu.Lock()
+	s := l.servers.all[browserName]
+	l.servers.mu.Unlock()
+	held := func() bool {
+		l.servers.mu.Lock()
+		defer l.servers.mu.Unlock()
+		return s.conn != nil
+	}
+	end := l.servers.begin(s, t.Context(), tools.Call{}, tools.Env{})
+	l.servers.LetGoOfBrowser()
+	if !held() {
+		t.Fatal("the browser was let go of under a call in flight")
+	}
+	end()
+	if held() {
+		t.Fatal("the browser was still held once the stopped turn's call ended")
+	}
+	// A new turn's call drops the old let-go: that turn's end lets go instead.
+	end = l.servers.begin(s, t.Context(), tools.Call{}, tools.Env{})
+	l.servers.LetGoOfBrowser()
+	again := l.servers.begin(s, t.Context(), tools.Call{}, tools.Env{})
+	end()
+	if out := l.text("browser_read", map[string]any{}); !strings.Contains(out, "Email") {
+		t.Fatalf("read: %s", out)
+	}
+	again()
+	if !held() {
+		t.Fatal("an earlier turn's let-go took the browser from the next turn")
 	}
 }
 
@@ -1330,6 +1439,14 @@ func (s *mockSite) serve(w http.ResponseWriter, r *http.Request) {
 			io.WriteString(w, "\x7fELF\x00binary")
 		}
 		return
+	case "/pdfs":
+		// A museum's map, as most sites serve one: a PDF shown in the browser, not an
+		// attachment, from a link in the same tab and from one that opens a new tab.
+		b.WriteString(page("Map", nav+`<main><h1>Museum map</h1><a href="/map.pdf">Get the map</a> <a href="/map.pdf" target="_blank" rel="noopener">Map in a new tab</a></main>`))
+	case "/map.pdf":
+		w.Header().Set("Content-Type", "application/pdf")
+		io.WriteString(w, mapPDF)
+		return
 	case "/bounce.pdf":
 		http.Redirect(w, r, s.other.URL+"/file.pdf", http.StatusFound)
 		return
@@ -1443,3 +1560,28 @@ func (s *mockSite) write(w http.ResponseWriter, body string) {
 	}
 	io.WriteString(w, body)
 }
+
+// mapPDF is a one-page PDF that says MUSEUM-MAP, for a browser to show.
+var mapPDF = func() string {
+	objs := []string{
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+		"<< /Length 44 >>\nstream\nBT /F1 24 Tf 40 60 Td (MUSEUM-MAP) Tj ET\nendstream",
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+	}
+	var b strings.Builder
+	b.WriteString("%PDF-1.4\n")
+	offs := make([]int, len(objs))
+	for i, o := range objs {
+		offs[i] = b.Len()
+		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, o)
+	}
+	xref := b.Len()
+	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(objs)+1)
+	for _, o := range offs {
+		fmt.Fprintf(&b, "%010d 00000 n \n", o)
+	}
+	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objs)+1, xref)
+	return b.String()
+}()

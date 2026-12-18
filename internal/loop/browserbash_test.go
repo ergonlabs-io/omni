@@ -102,3 +102,24 @@ func TestAPageReadThenBashAsksAPerson(t *testing.T) {
 		t.Fatal("reading the page didn't taint the session by page")
 	}
 }
+
+// A session holds its project's browser only while a turn of its runs: once the turn
+// is over, another session in the folder can have it, though this one is still open.
+func TestATurnsEndLetsGoOfTheBrowser(t *testing.T) {
+	t.Parallel()
+	b := newBench(t,
+		reply(call("c1", "mcp", `{"server":"omni.fake","tool":"browser_navigate","arguments":{"url":"`+firstpartytest.SiteOrigin+`/news"}}`)),
+		reply(text("done")),
+	)
+	b.firstParty = fakeBrowser(t).ForSession("prj_A", "ses_A")
+	stop := b.start(b.session())
+	b.say("go")
+	b.waitTurns(1)
+	running, holder := b.firstParty.Browsing("prj_A")
+	if !running || holder != "" {
+		t.Errorf("after the turn: running %v, held by %q", running, holder)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}

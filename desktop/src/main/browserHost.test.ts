@@ -47,6 +47,16 @@ describe('omni Browser, the app’s Chromium for the daemon’s browser', () => 
     expect(rules.mayNavigate('file:///etc/hosts', false, false)).toBe(false)
   })
 
+  it('makes a tab’s PDF a download, keeping its name, and leaves everything else', () => {
+    const pdf = { 'Content-Type': ['application/pdf; charset=binary'], 'content-disposition': ['inline; filename="map.pdf"'], 'X-Other': ['1'] }
+    expect(rules.asFile('mainFrame', pdf)).toEqual({ 'Content-Type': ['application/pdf; charset=binary'], 'X-Other': ['1'], 'Content-Disposition': ['attachment; filename="map.pdf"'] })
+    expect(rules.asFile('mainFrame', { 'content-type': ['Application/PDF'] })).toEqual({ 'content-type': ['Application/PDF'], 'Content-Disposition': ['attachment'] })
+    expect(rules.asFile('subFrame', pdf)).toBe(pdf)
+    const page = { 'content-type': ['text/html'] }
+    expect(rules.asFile('mainFrame', page)).toBe(page)
+    expect(rules.asFile('mainFrame', undefined)).toBeUndefined()
+  })
+
   it('puts notes on the control page as data, never as code, and caps the list', () => {
     const evil = 'https://a.example/"); alert(1); ("'
     const script = rules.push({ url: evil, opener: 3, post: true })

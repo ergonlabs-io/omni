@@ -164,3 +164,37 @@ func TestADownloadAsksAndKeepsOnlyADocumentFromTheSiteAskedAbout(t *testing.T) {
 		t.Errorf("kept %d files", len(entries))
 	}
 }
+
+// A PDF a site shows in the browser, rather than sends as an attachment, is saved
+// when the person says yes to downloading it, from a link in the same tab or one
+// that opens a new tab.
+func TestAPDFTheBrowserWouldShowIsSaved(t *testing.T) {
+	t.Parallel()
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	project := t.TempDir()
+	l.env.Workspace = project
+	for i, link := range []string{"Get the map", "Map in a new tab"} {
+		l.text("browser_navigate", map[string]any{"url": site.url("/pdfs")})
+		read := l.text("browser_read", map[string]any{})
+		out := l.text("browser_download", map[string]any{"ref": ref(t, read, link)})
+		want := "Saved Downloads/map.pdf"
+		if i > 0 {
+			want = "Saved Downloads/map (2).pdf"
+		}
+		if !strings.Contains(out, want) {
+			t.Fatalf("%s: %s", link, out)
+		}
+	}
+	got, err := os.ReadFile(filepath.Join(project, DownloadsFolder, "map.pdf"))
+	if err != nil || string(got) != mapPDF {
+		t.Fatalf("saved %q, %v", got, err)
+	}
+	if marked, err := downloadmark.Path(filepath.Join(project, DownloadsFolder, "map (2).pdf")); err != nil || !marked {
+		t.Errorf("a PDF from a new tab wasn't marked as downloaded: %v %v", marked, err)
+	}
+	// Going to the PDF itself saves nothing: the agent is told it's a file.
+	if out := l.text("browser_navigate", map[string]any{"url": site.url("/map.pdf")}); !strings.Contains(out, "a file to save, not a page. Use browser_download") {
+		t.Errorf("navigate to a PDF: %s", out)
+	}
+}

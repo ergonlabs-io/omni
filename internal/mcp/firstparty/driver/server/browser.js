@@ -1963,7 +1963,9 @@ async function hostNotes() {
 // the page's, so it is held to what any address omni opens is (checkURL): http(s), and
 // the level's reach. A window a form is sent to isn't opened, as only a GET can be
 // repeated here. Notes before the step were taken off by hostNotes as it started.
-async function hostPopup(pg) {
+// With only, it opens nothing but that address, and before going there it calls
+// opening with the tab, so a download step can take the file the tab brings.
+async function hostPopup(pg, only, opening) {
   if (!opts.app || !state.ctx) return;
   const from = host.tabs.get(pg);
   let notes = [];
@@ -1974,7 +1976,7 @@ async function hostPopup(pg) {
     notes = await hostNotes();
   }
   const want = notes.find((n) => typeof n.url === 'string' && n.post === false && from !== undefined && n.opener === from);
-  if (!want) return;
+  if (!want || (only !== undefined && want.url !== only)) return;
   let url;
   try {
     url = checkURL(want.url);
@@ -1982,6 +1984,7 @@ async function hostPopup(pg) {
     return;
   }
   const p = await hostTab(state.ctx);
+  if (opening) opening(p);
   await p.goto(url, { waitUntil: 'commit', timeout: NAV_TIMEOUT }).catch(() => {});
 }
 
@@ -3009,6 +3012,31 @@ const typedPages = new WeakMap();
 // the page off that document (a click's submit, a script, a timer) or opens a tab
 // from it may send what was typed, as Enter would.
 const typedDocs = new WeakMap();
+// typedBy is whose lease typed into that document. The daemon knows what each session
+// typed, to show a person asked about a send; a session can't send what another
+// typed without it being shown, so it can't send from that document at all
+// (notTypedByAnother). The pane's typing is the person's own.
+const typedBy = new WeakMap();
+
+// notTypedByAnother refuses a step that may send a document another session typed
+// into: since a session lets the browser go at each turn's end, the next session in
+// the folder finds the page as it was left.
+function notTypedByAnother(p, tool, f, args) {
+  const sends = (tool === 'browser_click' && (f.linked || f.submits || f.unsure || f.inControl)) || (tool === 'browser_type' && args.submit === true);
+  if (!sends || typedDocs.get(p) !== navCount(p)) return;
+  const by = typedBy.get(p);
+  if (by === undefined || by === state.lease || String(by).startsWith('pane-')) return;
+  refuse('Another session typed into this page, so omni won\'t send anything from it for this one. Open the page again with browser_navigate, and type what is needed.');
+}
+
+// notOpened says why browser_navigate didn't open an address. An address that is a
+// file (a PDF, now that the browser saves those rather than showing them) starts a
+// download, which omni cancels unless asked for: the agent is told what to use.
+function notOpened(e) {
+  const why = firstLine(e).replace(/^page\.goto: /, '');
+  if (/download is starting/i.test(why)) return 'It didn\'t open: that address is a file to save, not a page. Use browser_download on a link to it.';
+  return `It didn't open: ${why}`;
+}
 
 // TYPED_WINDOW is how long after a submit the sites a tab goes to count as typed on.
 const TYPED_WINDOW = 10000;
@@ -3182,6 +3210,10 @@ function saveTypedSites() {
 // redirect). A navigation omni itself started (browser_navigate, the pane's) isn't one.
 function noteTyped(p, submit) {
   if (!p) return;
+  // A document another session typed into stays theirs: typing a little more into it
+  // must not make what they typed sendable.
+  const by = typedDocs.get(p) === navCount(p) ? typedBy.get(p) : undefined;
+  if (by === undefined || String(by).startsWith('pane-')) typedBy.set(p, state.lease);
   typedDocs.set(p, navCount(p));
   // Only a submit (Enter, or submit: true) arms the window for the redirects after it.
   if (submit) typedPages.set(p, Date.now());
@@ -3433,6 +3465,7 @@ async function plan(tool, args) {
   if (tool === 'browser_click' || tool === 'browser_type' || tool === 'browser_select' || tool === 'browser_check') {
     const { handle, f } = await facts(p, args.ref);
     usable(tool, f, args);
+    notTypedByAnother(p, tool, f, args);
     out.handle = handle;
     out.element = describe(p, args.ref);
     // Where on the frame the step acts, for the pane to show. It's a place, not words.
@@ -3618,12 +3651,14 @@ const DOWNLOAD_MAX = 10 << 20;
 const DOWNLOAD_WAIT = 20000;
 
 // armed is the one download a browser_download step the person said yes to waits
-// for, on its own page. Every other download is cancelled as it starts: a page can
-// start one at any time, and nothing it saves should land anywhere.
+// for, on its own page, or in the tab omni Browser opened for the link (hostPopup).
+// Chrome reports a download from a link's new tab on the page that has the link.
+// Every other download is cancelled as it starts: a page can start one at any time,
+// and nothing it saves should land anywhere.
 let armed = null;
 
 function onDownload(page, d) {
-  if (armed && armed.page === page) {
+  if (armed && armed.pages.has(page)) {
     const take = armed.take;
     armed = null;
     take(d);
@@ -3633,23 +3668,38 @@ function onDownload(page, d) {
 }
 
 // takeDownload clicks a link with one download armed, and reads what came, whole, up
-// to DOWNLOAD_MAX. Nothing is kept on disk past the read.
-async function takeDownload(pg, ref) {
+// to DOWNLOAD_MAX. Nothing is kept on disk past the read. A PDF counts: the browser
+// saves one rather than showing it (QUIET_PREFS for Chrome, the host for omni
+// Browser). href is the link's address, as the person was asked about it: a link
+// that opens a new tab in omni Browser opens one only for that address.
+async function takeDownload(pg, ref, href) {
   let timer;
+  let tab = null;
   const came = new Promise((resolve) => {
-    armed = { page: pg, take: resolve };
+    armed = { pages: new Set([pg]), take: resolve };
     timer = setTimeout(() => resolve(null), DOWNLOAD_WAIT);
   });
+  let d;
   try {
-    await pg.locator(`aria-ref=${ref}`).click({ timeout: ACTION_TIMEOUT });
-  } catch (e) {
-    armed = null;
+    await hostNotes();
+    try {
+      await pg.locator(`aria-ref=${ref}`).click({ timeout: ACTION_TIMEOUT });
+    } catch (e) {
+      return text(`It wasn't clicked: ${clickError(e)}`, true);
+    }
+    // A tab that couldn't be opened brings no file: that is the answer below.
+    await hostPopup(pg, href, (p) => {
+      tab = p;
+      if (armed) armed.pages.add(p);
+    }).catch(() => {});
+    d = await came;
+  } finally {
+    // Nothing stays armed past this step, whatever happened in it.
     clearTimeout(timer);
-    return text(`It wasn't clicked: ${clickError(e)}`, true);
+    armed = null;
   }
-  const d = await came;
-  clearTimeout(timer);
-  armed = null;
+  // The tab opened only to bring the file, which is all it held.
+  if (tab && !tab.isClosed() && !isWeb(tab)) await tab.close().catch(() => {});
   if (!d) return text('No file came from that link. Read the page again: it may have opened a page instead.', true);
   const chunks = [];
   let size = 0;
@@ -3748,7 +3798,7 @@ async function act(tool, args, p) {
         const res = await ownGoto(pg, p.target, () => pg.goto(p.target, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT }));
         status = res ? res.status() : 0;
       } catch (e) {
-        return text(`It didn't open: ${firstLine(e).replace(/^page\.goto: /, '')}`, true);
+        return text(notOpened(e), true);
       }
       return text(`${await where(pg)}${status ? ` Status ${status}.` : ''} Use browser_read to see it.`);
     }
@@ -3784,7 +3834,7 @@ async function act(tool, args, p) {
       return text(`${header(pg)}\n${cap(body, READ_CAP)}`);
     }
     case 'browser_download':
-      return takeDownload(pg, args.ref);
+      return takeDownload(pg, args.ref, p.target);
     case 'browser_click': {
       const before = pg.url();
       await hostNotes();
@@ -4046,7 +4096,7 @@ async function practiceAct(tool, args, p) {
         const res = await ownGoto(pg, p.target, () => pg.goto(p.target, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT }));
         return moved({ status: res ? res.status() : 0 });
       } catch (e) {
-        return moved({ error: `It didn't open: ${firstLine(e).replace(/^page\.goto: /, '')}` }, true);
+        return moved({ error: notOpened(e) }, true);
       }
     }
     case 'browser_click':
@@ -4826,6 +4876,10 @@ const QUIET_PREFS = {
   // anyway, so a page could send STUN to any address and port and read the reply. As
   // the profile's preference it holds.
   'webrtc.ip_handling_policy': 'disable_non_proxied_udp',
+  // A PDF is a file to save, not a page: in Chrome's viewer no download event comes, so
+  // browser_download got nothing from a link to one. With this the link downloads, and
+  // the driver keeps it only when a person said yes to that download.
+  'plugins.always_open_pdf_externally': true,
 };
 
 function quietPrefs() {
