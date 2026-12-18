@@ -298,8 +298,15 @@ func (n *namer) glob(pattern string) bool {
 		// reads as a deep glob, and the shell expands it to nothing.
 		return n.couldMatch(globRoot(pattern), firstWild(pattern))
 	}
+	folder, base := filepath.Split(pattern)
+	if strings.Contains(folder, "[") {
+		// Go's matcher reads brackets differently from bash ([!a], [[:alpha:]], []a]),
+		// so a folder named by brackets is not expanded here: it counts unless nothing
+		// in the folder it starts in could begin its name.
+		return n.couldMatch(globRoot(pattern), firstWild(pattern))
+	}
 	var matches []string
-	if folder, base := filepath.Split(pattern); depth == 1 && strings.ContainsAny(base, "*?[") {
+	if depth == 1 && strings.ContainsAny(base, "*?[") {
 		// One folder's names: read it once for every glob of this command.
 		folder = filepath.Clean(folder)
 		entries, over := n.listing(folder)
@@ -307,11 +314,12 @@ func (n *namer) glob(pattern string) bool {
 			return n.unchecked(folder)
 		}
 		for _, e := range entries {
-			ok, err := filepath.Match(base, e.Name())
-			if err != nil {
-				// Go refuses some patterns the shell takes, such as []a] or [a-]:
-				// any name the shell could match is taken as matched.
-				ok = strings.HasPrefix(e.Name(), literalPrefix(base))
+			// Go reads brackets differently from bash, and refuses some it takes,
+			// such as []a] or [a-]: with brackets, any name the shell could match
+			// is taken as matched.
+			ok := strings.HasPrefix(e.Name(), literalPrefix(base))
+			if !strings.Contains(base, "[") {
+				ok, _ = filepath.Match(base, e.Name())
 			}
 			if ok {
 				matches = append(matches, filepath.Join(folder, e.Name()))
@@ -320,7 +328,7 @@ func (n *namer) glob(pattern string) bool {
 	} else {
 		var err error
 		if matches, err = filepath.Glob(pattern); err != nil {
-			return false
+			return n.couldMatch(globRoot(pattern), firstWild(pattern))
 		}
 	}
 	for _, m := range matches {

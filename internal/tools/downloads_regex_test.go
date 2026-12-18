@@ -54,7 +54,11 @@ func TestAPatternGoRefusesStillFindsADownload(t *testing.T) {
 	env, _ := newEnv(t)
 	statements(t, env)
 	own := func(path string) bool { out, err := Outside(env, path); return err == nil && !out }
-	for _, command := range []string{"cat statements/[]d]ecember.csv", "cat statements/dec[e-]mber.csv"} {
+	// Bash's own bracket forms, which Go reads differently or refuses, in the file's
+	// name and in a folder's.
+	for _, command := range []string{"cat statements/[]d]ecember.csv", "cat statements/dec[e-]mber.csv",
+		"cat statements/d[!z]cember.csv", "cat statements/d[[:alpha:]]cember.csv",
+		"cat statemen[!z]s/december.csv", "cat statemen[[:alpha:]]s/*.csv", "cat []s]tatements/december.csv"} {
 		if !NamesDownload(env.Workspace, command, own) {
 			t.Errorf("%q: not seen", command)
 		}
