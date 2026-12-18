@@ -13,7 +13,7 @@ import {
   wordsOf,
 } from '@ergonlabs/omni-client'
 import { ApprovalCard } from './ApprovalCard'
-import type { ReadCapture } from './consequence'
+import { decode, type ReadCapture } from './consequence'
 import { SentFiles } from './Chips'
 import { Copy } from './Copy'
 import { baseName, checkWords } from './document'
@@ -58,7 +58,7 @@ type Props = {
 
 export function DisplayRow(props: Props) {
   const { display: d } = props
-  if (d.type === 'activity') return <ActivityGroup rows={d.rows} label={d.label} log={props.log} view={props.view} found={props.found} />
+  if (d.type === 'activity') return <ActivityGroup rows={d.rows} label={d.label} log={props.log} view={props.view} found={props.found} readCapture={props.readCapture} />
   return <ItemRow {...props} row={d.row} />
 }
 
@@ -70,7 +70,7 @@ function Caret({ open }: { open: boolean }) {
   )
 }
 
-function ActivityGroup({ rows, label, log, view, found }: { rows: Row[]; label: string; log: LogState; view: TranscriptView; found?: string | undefined }) {
+function ActivityGroup({ rows, label, log, view, found, readCapture }: { rows: Row[]; label: string; log: LogState; view: TranscriptView; found?: string | undefined; readCapture?: ReadCapture | undefined }) {
   const [open, setOpen] = useState(() => rows.some((r) => r.item.id === found))
   // Failed steps folded away stay closed once the line is opened: it lists what was
   // tried, and each says why when asked.
@@ -84,7 +84,7 @@ function ActivityGroup({ rows, label, log, view, found }: { rows: Row[]; label: 
       {open && (
         <div className="tool-nest">
           {rows.map((r) => (
-            <ToolRow key={r.item.id} row={r} log={log} view={view} found={r.item.id === found} folded={folded} />
+            <ToolRow key={r.item.id} row={r} log={log} view={view} found={r.item.id === found} folded={folded} readCapture={readCapture} />
           ))}
         </div>
       )}
@@ -122,16 +122,43 @@ function statusWord(status: string, notFinished: boolean): string | undefined {
   }
 }
 
-function ToolRow({ row, log, view, found, folded }: { row: Row; log: LogState; view: TranscriptView; found?: boolean; folded?: boolean }) {
+// keptOutput is what a capture holds, as the call's output: a browser step's result
+// is kept apart from the log, and the log only says how big it is.
+function keptOutput(data: string): unknown {
+  const text = decode(data)
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    return text
+  }
+}
+
+function ToolRow({ row, log, view, found, folded, readCapture }: { row: Row; log: LogState; view: TranscriptView; found?: boolean; folded?: boolean; readCapture?: ReadCapture | undefined }) {
   const { item } = row
   const [chosen, setChosen] = useState<boolean | undefined>(found || undefined)
+  // A failed browser step's reason is in its capture. It is read once the row is
+  // open, so the person sees why the step failed rather than the capture's size.
+  const [kept, setKept] = useState<unknown>(undefined)
+  const capture = isKind(item, 'tool_call') && item.status === 'failed' ? item.capture : undefined
   const detail = useMemo(
-    () => (isKind(item, 'tool_call') ? toolDetail(item.rawInput, item.rawOutput, item.title, item.tool) : undefined),
-    [item],
+    () => (isKind(item, 'tool_call') ? toolDetail(item.rawInput, kept ?? item.rawOutput, item.title, item.tool) : undefined),
+    [item, kept],
   )
+  const failed = isKind(item, 'tool_call') && item.status === 'failed'
+  const open = !!detail && (chosen ?? ((failed && !folded) || view === 'verbose'))
+  useEffect(() => {
+    if (!open || !capture?.session || !readCapture || kept !== undefined) return
+    let live = true
+    readCapture(capture.sha256, capture.session).then(
+      (got) => live && got.data && setKept(keptOutput(got.data)),
+      () => {},
+    )
+    return () => {
+      live = false
+    }
+  }, [open, capture, readCapture, kept])
   if (!isKind(item, 'tool_call')) return null
   const notFinished = unfinished(log, item.status)
-  const failed = item.status === 'failed'
   const running = !notFinished && (item.status === 'in_progress' || item.status === 'pending')
   const sent = notFinished ? undefined : sendWord(item)
   const word = sent?.word ?? statusWord(item.status, notFinished)
@@ -142,7 +169,6 @@ function ToolRow({ row, log, view, found, folded }: { row: Row; log: LogState; v
   const did = log.rows.find((r) => isKind(r.item, 'activity') && r.item.toolCallId === item.toolCallId)
   const title = did && isKind(did.item, 'activity') && did.item.text ? did.item.text : item.title
   const hasDetail = !!detail
-  const open = hasDetail && (chosen ?? ((failed && !folded) || view === 'verbose'))
   return (
     <div className="tool-block" data-item={item.id}>
       <button className={failed ? 'tool-row bad' : 'tool-row'} aria-expanded={hasDetail ? open : undefined} onClick={() => setChosen(!open)}>
@@ -209,7 +235,7 @@ function firstTaint(log: LogState): string | undefined {
 
 function ItemRow({ row, log, view, tainted, refusal, state, kind, stops, senders, onDecide, onTellWhy, onTryAgain, mcp, keyFix: fixer, onShowDocument, readCapture, putBack, found }: Props & { row: Row }) {
   const { item } = row
-  if (isKind(item, 'tool_call')) return <ToolRow row={row} log={log} view={view} found={item.id === found} />
+  if (isKind(item, 'tool_call')) return <ToolRow row={row} log={log} view={view} found={item.id === found} readCapture={readCapture} />
   if (isDelivery(item, log) && view !== 'verbose') return null
   if (isKind(item, 'user_message')) return <UserMessage item={item} />
   if (isKind(item, 'peer_message')) return <PeerCard item={item} row={row} log={log} sender={senders?.get(item.from)} state={state} />

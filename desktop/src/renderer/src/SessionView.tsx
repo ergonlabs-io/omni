@@ -17,7 +17,7 @@ import {
   wordsOf,
 } from '@ergonlabs/omni-client'
 import { askedFor } from './approvalWords'
-import type { BrowserApi } from './browser'
+import type { BrowserApi, OtherSession } from './browser'
 import { BrowserPane } from './BrowserPane'
 import { type ModelApi, ModelMenu } from './ModelMenu'
 import { canStop, Composer } from './Composer'
@@ -68,6 +68,9 @@ export type Actions = {
   models?: ModelApi // the composer's model menu
   readCapture?: ReadCapture // a capture the session's log names, such as a browser step's exact values
   putBack?: PutBackApi // putting back what a turn changed, for a native session
+  // Another session by its ID, as the person knows it: its name, and a way to open it.
+  // For the browser pane, whose browser another session in the project may hold.
+  otherSession?: (id: string) => OtherSession | undefined
 }
 
 type Props = {
@@ -414,6 +417,7 @@ export function SessionView({ model, log, streaming, actions, files, diffPath, o
             onStop={actions.stop}
             canStop={canStop(session) && !offline}
             onShowApproval={jump}
+            holder={actions.otherSession}
           />
         ) : panes?.document && actions.document && active ? (
           <DocumentPane

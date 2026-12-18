@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { BrowserFrameParams, BrowserInput, BrowserSignIns, BrowserState, BrowserTab } from '@ergonlabs/omni-client'
 import { RpcError } from '@ergonlabs/omni-client'
-import { addressParts, type BrowserApi, browserAgeNotice, buttonOf, chromeNotInstalled, clampWidth, fit, keptUntil, keyName, showStep, takeoverWords, toPage, typed } from './browser'
+import { addressParts, type BrowserApi, type OtherSession, browserAgeNotice, buttonOf, chromeNotInstalled, clampWidth, fit, keptUntil, keyName, showStep, takeoverWords, toPage, typed } from './browser'
 import { Icon, type IconName, Spinner } from './Icon'
 import { sentence } from './sentence'
 
@@ -16,6 +16,9 @@ type Props = {
   onStop?: () => Promise<void>
   canStop?: boolean
   onShowApproval?: () => void
+  // The session holding the browser, by the ID the daemon gives, named as the person
+  // knows it. Never shown as an ID.
+  holder?: (id: string) => OtherSession | undefined
 }
 
 const said = (e: unknown) => sentence(e instanceof RpcError || e instanceof Error ? e.message : String(e))
@@ -23,7 +26,7 @@ const said = (e: unknown) => sentence(e instanceof RpcError || e instanceof Erro
 // BrowserPane shows the session's browser, which is the daemon's Chrome. It
 // draws frames, sends input only while the person has taken over, and shows the
 // daemon's state and sentences. Nothing here decides anything about the browser.
-export function BrowserPane({ api, offline, over, width, onWidth, onClose, onStop, canStop, onShowApproval }: Props) {
+export function BrowserPane({ api, offline, over, width, onWidth, onClose, onStop, canStop, onShowApproval, holder }: Props) {
   const [state, setState] = useState<BrowserState>()
   const [note, setNote] = useState<string | undefined>(api?.shownNote) // the daemon's no to the last thing asked
   const [stepping, setBusy] = useState(false)
@@ -321,14 +324,7 @@ export function BrowserPane({ api, offline, over, width, onWidth, onClose, onSto
               )}
             </div>
           )}
-          {open && state?.holder && !held && (
-            <div className="browser-strip">
-              <Icon name="session" size={14} />
-              <span className="strip-text">
-                Another session in this project, <span className="mono">{state.holder}</span>, is using this browser.
-              </span>
-            </div>
-          )}
+          {open && state?.holder && !held && <HolderStrip other={holder?.(state.holder)} />}
           {working && step && (
             <div className={step.phase === 'asking' ? 'browser-step asking' : 'browser-step'} role="status">
               <StepMark phase={step.phase} />
@@ -696,5 +692,23 @@ export function Grip({ width, onWidth, label = 'Resize the browser' }: { width: 
         e.preventDefault()
       }}
     />
+  )
+}
+
+// HolderStrip says another session in the project is using the browser: it is
+// that session's until its turn ends, and the person can open it to stop it there.
+function HolderStrip({ other }: { other: OtherSession | undefined }) {
+  return (
+    <div className="browser-strip" role="status">
+      <Icon name="session" size={14} />
+      <span className="strip-text">
+        {other ? <>“{other.label}” is using this browser until its turn ends.</> : <>Another session in this project is using this browser until its turn ends.</>}
+      </span>
+      {other && (
+        <button className="btn small ghost" onClick={other.open}>
+          Open it
+        </button>
+      )}
+    </div>
   )
 }

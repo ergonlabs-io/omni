@@ -32,7 +32,7 @@ export type ReadCapture = (sha256: string, session: string) => Promise<ReadCaptu
 export const expectsAddress = (c: Consequence | null | undefined): boolean => (c?.values ?? []).some((v) => v.label === 'address')
 
 // A capture's bytes come as base64, and the values are UTF-8 JSON.
-const decode = (data: string): string => new TextDecoder().decode(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)))
+export const decode = (data: string): string => new TextDecoder().decode(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)))
 
 // wholeAddresses is the addresses a step's capture keeps. Anything else in it, typed
 // text included, is left out. It throws on bytes that aren't the values omni keeps,

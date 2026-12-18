@@ -90,7 +90,7 @@ export function Gallery({ onClose, footer }: { onClose: () => void; footer: Reac
             <h3>{b.title}</h3>
             <p className="gallery-note">{b.note}</p>
             <div className="frame gallery-browser-frame">
-              <BrowserPane api={fixtureBrowser(b)} offline={b.offline} width={420} onWidth={nothing} onClose={nothing} canStop={b.id === 'agent-step'} onStop={async () => {}} onShowApproval={nothing} />
+              <BrowserPane api={fixtureBrowser(b)} offline={b.offline} width={420} onWidth={nothing} onClose={nothing} canStop={b.id === 'agent-step'} onStop={async () => {}} onShowApproval={nothing} holder={b.holderLabel ? () => ({ label: b.holderLabel!, open: nothing }) : undefined} />
             </div>
           </div>
         ))}

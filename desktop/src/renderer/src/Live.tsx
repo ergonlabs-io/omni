@@ -14,6 +14,7 @@ import {
   type Project,
   RpcError,
   type Roster,
+  sessionLabel,
   type StatusResult,
   turnFailed,
   uploadArtifact,
@@ -37,6 +38,7 @@ import { SessionFrame } from './SessionFrame'
 import { type ScheduleApi, Schedules } from './Schedules'
 import { useLoaded } from './ui'
 import type { Actions } from './SessionView'
+import type { OtherSession } from './browser'
 import type { KeyFixApi } from './KeyFix'
 import { passwordApi } from './passwordApi'
 import type { Focus } from './Providers'
@@ -215,6 +217,15 @@ export function Live({ footer, onGallery, theme, onTheme }: { footer: ReactNode;
     [roster, projects],
   )
   const current = items.find((i) => i.id === selected)
+  // otherSession names the session holding a project's browser by its title, never
+  // its ID, with a way to go to it and stop it there.
+  const otherSession = useCallback(
+    (id: string): OtherSession | undefined => {
+      const s = roster.sessions.get(id)
+      return s && { label: sessionLabel(s), open: () => open(id) }
+    },
+    [roster, open],
+  )
   const names = useMemo(() => [...roster.sessions.values()].map((s) => `${s.id} ${s.address} ${s.name}`).join('\n'), [roster])
   numbers.current = numberNeeds(numbers.current, items.filter(needsYou).map((i) => i.id))
 
@@ -329,7 +340,7 @@ export function Live({ footer, onGallery, theme, onTheme }: { footer: ReactNode;
       {!blocked && !scheduling && !current && <Home items={items} onOpen={open} onNew={keys.newSession} onExample={startFrom} panes={panes} status={status} setup={setup} onModels={openModels} schedules={scheduleList.value?.schedules ?? undefined} onSchedules={() => setScheduling(true)} />}
       {warm.map((id) => {
         const item = items.find((i) => i.id === id)
-        return item && <LiveSession key={id} client={client} item={item} spent={treeSpend(item.session, roster.sessions.values())} active={!blocked && !scheduling && id === selected} inspector={panes.rail} panes={panes} status={status} mcp={setup?.mcp} names={names} onAddKey={addKeyFor} target={target?.id === id ? target : undefined} />
+        return item && <LiveSession key={id} client={client} item={item} spent={treeSpend(item.session, roster.sessions.values())} active={!blocked && !scheduling && id === selected} inspector={panes.rail} panes={panes} status={status} mcp={setup?.mcp} names={names} onAddKey={addKeyFor} otherSession={otherSession} target={target?.id === id ? target : undefined} />
       })}
       {trouble?.id !== 'diskimage' && <DiskImageNote />}
       {client && <ChromeNote />}
@@ -345,7 +356,7 @@ export function Live({ footer, onGallery, theme, onTheme }: { footer: ReactNode;
 // A warm session stays mounted behind the open one, with its subscription, scroll and
 // draft, so that coming back to it is instant. Past the limit it unmounts, which
 // unsubscribes it.
-function LiveSession({ client, item, spent, active, inspector, panes, status, mcp, names, onAddKey, target }: { target: Target | undefined; client: OmniClient | undefined; item: SessionListItem; spent: number | undefined; active: boolean; inspector: boolean; panes: Panes; status: StatusResult | undefined; mcp: McpApi | undefined; names: string; onAddKey: (provider: string, project?: string, gateway?: string) => void }) {
+function LiveSession({ client, item, spent, active, inspector, panes, status, mcp, names, onAddKey, otherSession, target }: { target: Target | undefined; otherSession: (id: string) => OtherSession | undefined; client: OmniClient | undefined; item: SessionListItem; spent: number | undefined; active: boolean; inspector: boolean; panes: Panes; status: StatusResult | undefined; mcp: McpApi | undefined; names: string; onAddKey: (provider: string, project?: string, gateway?: string) => void }) {
   const id = item.id
   const [log, setLog] = useState<LogState>(() => initial(item.session))
   const held = useRef<LogState>(undefined) // survives a reconnect, so catch-up starts at the cursor
@@ -453,6 +464,7 @@ function LiveSession({ client, item, spent, active, inspector, panes, status, mc
   )
   const actions: Actions = {
     readCapture,
+    otherSession,
     models,
     mcp,
     passwords,

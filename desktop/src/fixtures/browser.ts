@@ -46,7 +46,7 @@ const step = (over: Partial<BrowserStep>): BrowserStep => ({
   ...over,
 })
 
-export type BrowserFixture = { id: string; title: string; note: string; state: BrowserState; frame?: string; offline?: boolean; startNote?: string; signIns?: boolean | BrowserSignIns; missingChrome?: boolean }
+export type BrowserFixture = { id: string; title: string; note: string; state: BrowserState; frame?: string; offline?: boolean; startNote?: string; signIns?: boolean | BrowserSignIns; missingChrome?: boolean; holderLabel?: string }
 
 // A practice profile's sign-ins: loopback only, kept under Chromium's fixed key.
 const practiceSignIns: BrowserSignIns = {
@@ -134,7 +134,15 @@ export const browserFixtures: BrowserFixture[] = [
   {
     id: 'busy',
     title: 'Another session’s turn',
-    note: 'A project has one browser. This pane watches it while another session’s agent acts.',
+    note: 'A project has one browser. This pane watches it while another session’s agent acts, named by its title, never its ID, until its turn ends.',
+    state: { ...open, holder: 'ses_7Hk2pQ', step: step({ text: `Going to ${app}`, class: 'navigate' }) },
+    frame: ordersFrame,
+    holderLabel: 'Find the museum map',
+  },
+  {
+    id: 'busy-unknown',
+    title: 'Another session’s turn, not listed',
+    note: 'The session holding the browser isn’t in this window’s list, so the pane says only that another session has it.',
     state: { ...open, holder: 'ses_7Hk2pQ', step: step({ text: `Going to ${app}`, class: 'navigate' }) },
     frame: ordersFrame,
   },

@@ -31,6 +31,10 @@ export type BrowserApi = {
   showSignIns?: boolean
 }
 
+// OtherSession is another session as the person knows it: its name, and a way to open
+// it. The pane names the one holding the project's browser this way, never by its ID.
+export type OtherSession = { label: string; open: () => void }
+
 export const chromeNotInstalled = (e: unknown): boolean => e instanceof RpcError && e.code === 'chrome_not_installed'
 
 export function browserAgeNotice(age: BrowserSignIns['browserAge']): string | undefined {
