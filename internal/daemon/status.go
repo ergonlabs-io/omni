@@ -167,6 +167,12 @@ func (r *Readiness) browserSetup() *api.BrowserSetup {
 	if goos != "darwin" || r.Models.Home == "" {
 		return setup
 	}
+	// The app's browser is used only where prepareBrowser uses it: for a browser that
+	// keeps no sign-ins. One that keeps them still needs Chrome for Testing.
+	if _, ok := appBrowser(); ok && !keepsSignIns(firstparty.Catalog()) {
+		setup.Chrome = api.ChromeApp
+		return setup
+	}
 	c, err := driver.ChromeForTestingIn(filepath.Join(r.Models.Home, shippedServers))
 	if err != nil {
 		return setup

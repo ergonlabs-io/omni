@@ -27,10 +27,12 @@ const fakeCfT = "/fake/Google Chrome for Testing.app/Contents/MacOS/Google Chrom
 func onMac(t *testing.T, item *bool) (cft, keychain *int) {
 	t.Helper()
 	cft, keychain = new(int), new(int)
-	wasGOOS, wasFind, wasItem, wasKeyring, wasApps, wasNow := goos, findCfT, keychainItemExists, keyring, appsReachable, browserNow
+	wasGOOS, wasFind, wasItem, wasKeyring, wasApps, wasNow, wasApp := goos, findCfT, keychainItemExists, keyring, appsReachable, browserNow, appBrowser
 	t.Cleanup(func() {
-		goos, findCfT, keychainItemExists, keyring, appsReachable, browserNow = wasGOOS, wasFind, wasItem, wasKeyring, wasApps, wasNow
+		goos, findCfT, keychainItemExists, keyring, appsReachable, browserNow, appBrowser = wasGOOS, wasFind, wasItem, wasKeyring, wasApps, wasNow, wasApp
 	})
+	// A daemon that isn't the app's own, unless a test says it is.
+	appBrowser = func() (hostApp, bool) { return hostApp{}, false }
 	goos = "darwin"
 	findCfT = func(string) (driver.Chrome, error) {
 		*cft++

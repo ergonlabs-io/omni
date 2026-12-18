@@ -406,8 +406,10 @@ type BrowserSetup struct {
 	// Off says, when it is off, what turned it off and how to turn it back on.
 	Off string `json:"off,omitempty"`
 	// Chrome is omni's own Chrome for Testing, which real websites need on macOS:
-	// ChromeInstalled, ChromeMissing or ChromeChanged. It is empty where none is
-	// needed: on other systems, or when the browser is off.
+	// ChromeInstalled, ChromeMissing or ChromeChanged. It is ChromeApp for the omni
+	// app's own daemon, which runs real websites in the browser the app carries and
+	// needs none. It is empty where none is needed: on other systems, or when the
+	// browser is off.
 	Chrome string `json:"chrome,omitempty"`
 	// Problem is what Chrome being missing or changed means, in the daemon's words.
 	Problem string `json:"problem,omitempty"`
@@ -420,6 +422,9 @@ const (
 	// ChromeChanged is a Chrome for Testing whose files aren't what was installed,
 	// which omni won't run; installing it again replaces it.
 	ChromeChanged = "changed"
+	// ChromeApp is the omni app's own daemon, whose browser runs in the app's own
+	// browser, omni Browser, so nothing is to be installed.
+	ChromeApp = "app"
 )
 
 // ModelStatus is the model a session that names none gets, and whether it can run.

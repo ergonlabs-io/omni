@@ -198,6 +198,8 @@ func printBrowser(setup *api.BrowserSetup, levels []api.LevelStatus) {
 		return
 	case setup.Chrome == "" || setup.Chrome == api.ChromeInstalled:
 		fmt.Fprintf(os.Stdout, "browser   on\n")
+	case setup.Chrome == api.ChromeApp:
+		fmt.Fprintf(os.Stdout, "browser   on, in the omni app's own browser\n")
 	default:
 		fmt.Fprintf(os.Stdout, "browser   on, not ready\n")
 		fmt.Fprintf(os.Stdout, "          %s\n", cell(setup.Problem))

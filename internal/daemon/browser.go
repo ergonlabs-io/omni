@@ -86,8 +86,9 @@ func prepareBrowser(home string, headed func() bool) func(firstparty.Definition,
 		}
 		own := ownKey(keys)
 		// On macOS real websites get only omni's own Chrome for Testing, which this
-		// omni pins, signed out or not. Practice sites, and a bench build's browser,
-		// get the Chrome or Edge this computer has.
+		// omni pins, signed out or not, or, signed out from the app's own daemon, the
+		// browser the app carries (appBrowser). Practice sites, and a bench build's
+		// browser, get the Chrome or Edge this computer has.
 		cft := goos == "darwin" && def.Level > enablement.Mock && !benchProfiles
 		if signedOut || (own && cftStopped()) {
 			if err := os.RemoveAll(profile); err != nil {
@@ -98,7 +99,16 @@ func prepareBrowser(home string, headed func() bool) func(firstparty.Definition,
 			return nil, noKey
 		}
 		var chrome driver.Chrome
+		var app []string
+		host, inApp := appBrowser()
 		switch {
+		case cft && signedOut && !own && inApp:
+			// The app's own daemon runs real websites in the browser the app carries,
+			// which keeps no sign-ins either, so it needs no Chrome for Testing.
+			chrome.Path, app = host.Path, []string{"--app-browser", host.Version}
+			if err := markSignedOutIn(profile, "app"); err != nil {
+				return nil, err
+			}
 		case own || cft:
 			if chrome, err = findCfT(filepath.Join(home, shippedServers)); err != nil {
 				return nil, notReady(err)
@@ -134,7 +144,7 @@ func prepareBrowser(home string, headed func() bool) func(firstparty.Definition,
 		if headed() && def.KeepsSignIns() == nil {
 			mode = "--headed"
 		}
-		args := []string{"--profile", profile, "--chrome", chrome.Path, mode}
+		args := append([]string{"--profile", profile, "--chrome", chrome.Path, mode}, app...)
 		if !hasGUI() {
 			args = append(args, "--no-gui")
 		}

@@ -140,8 +140,12 @@ func markMock(profile string) error {
 
 // markSignedOut writes the marker of a browser that keeps no sign-ins on real
 // websites, in a profile it has just emptied.
-func markSignedOut(profile string) error {
-	return writeKey(profile, profileKey{Store: "signed_out", Browser: "cft"})
+func markSignedOut(profile string) error { return markSignedOutIn(profile, "cft") }
+
+// markSignedOutIn is markSignedOut for a browser other than Chrome for Testing: "app",
+// the browser the omni app carries.
+func markSignedOutIn(profile, browser string) error {
+	return writeKey(profile, profileKey{Store: "signed_out", Browser: browser})
 }
 
 // notReady is a launch refused because omni's Chrome for Testing isn't there, or
