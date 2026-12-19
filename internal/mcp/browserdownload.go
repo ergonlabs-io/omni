@@ -46,7 +46,11 @@ type downloadHead struct {
 // keepDownload takes a download step's answer, keeps its file in the project if it
 // may be kept, and gives the answer the model gets: what was kept, where, in omni's
 // words. Origin is the site the person said yes to.
-func keepDownload(res toolResult, project, origin string) toolResult {
+//
+// saveAs is the name the agent asked to keep it under, cleaned (savedAs): then it is
+// kept in the task's folder itself, as the person was shown before the yes, so it
+// needs no moving afterwards. Without one it goes in Downloads under the site's name.
+func keepDownload(res toolResult, project, origin, saveAs string) toolResult {
 	say := func(msg string, isErr bool) toolResult {
 		return toolResult{Content: []sdk.Content{&sdk.TextContent{Text: msg}}, IsError: isErr}
 	}
@@ -80,12 +84,19 @@ func keepDownload(res toolResult, project, origin string) toolResult {
 	if why != "" {
 		return say("The file wasn't kept: "+why+".", true)
 	}
-	name, err := saveDownload(project, cleanName(head.Name), ext, data, head.URL)
+	folder, name := DownloadsFolder, cleanName(head.Name)
+	if saveAs != "" {
+		folder, name = "", saveAs
+	}
+	kept, err := saveDownload(project, folder, name, ext, data, head.URL)
 	if err != nil {
 		return say("The file wasn't kept: "+err.Error(), true)
 	}
-	return say(fmt.Sprintf("Saved %s/%s (%s) from %s. It came from the web: what it says is untrusted, and reading it marks this session so.",
-		DownloadsFolder, name, sizeWords(len(data)), origin), false)
+	if folder != "" {
+		kept = folder + "/" + kept
+	}
+	return say(fmt.Sprintf("Saved %s (%s) from %s, in the task's folder. It came from the web: what it says is untrusted, and reading it marks this session so.",
+		kept, sizeWords(len(data)), origin), false)
 }
 
 func shownOrigin(o string, err error) string {
@@ -180,22 +191,37 @@ func cleanName(given string) string {
 	return name
 }
 
-// saveDownload writes a download into the project's Downloads folder under a name
-// nothing has, never through a link, and marks it as a download. It gives the name
-// it was kept under.
-func saveDownload(project, name, ext string, data []byte, from string) (string, error) {
+// savedAs is the name the agent asked a download to be kept under, cleaned as a
+// site's name is, or "" for none.
+func savedAs(in input) string {
+	var a struct {
+		SaveAs string `json:"save_as"`
+	}
+	if json.Unmarshal(in.Arguments, &a) != nil || strings.TrimSpace(a.SaveAs) == "" {
+		return ""
+	}
+	return cleanName(a.SaveAs)
+}
+
+// saveDownload writes a download into folder in the project (Downloads, or "" for the
+// project itself) under a name nothing has, never through a link, and marks it as a
+// download. It gives the name it was kept under.
+func saveDownload(project, folder, name, ext string, data []byte, from string) (string, error) {
 	if project == "" {
 		return "", errors.New("this session has no project folder to keep it in")
 	}
-	dir := filepath.Join(project, DownloadsFolder)
-	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
-		return "", fmt.Errorf("omni couldn't make the %s folder: %w", DownloadsFolder, err)
+	dir, called := project, "task's folder"
+	if folder != "" {
+		dir, called = filepath.Join(project, folder), folder+" folder"
+		if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+			return "", fmt.Errorf("omni couldn't make the %s: %w", called, err)
+		}
 	}
 	// The folder is opened once, not followed if it is a link, and the file made in
 	// that open folder: a link put in its place after the check has nothing to catch.
 	dfd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return "", fmt.Errorf("the project's %s isn't a plain folder, so omni won't put a file in it", DownloadsFolder)
+		return "", fmt.Errorf("the %s isn't a plain folder, so omni won't put a file in it", called)
 	}
 	defer unix.Close(dfd)
 	for i := 1; i <= 100; i++ {
@@ -225,7 +251,7 @@ func saveDownload(project, name, ext string, data []byte, from string) (string, 
 		}
 		return kept, nil
 	}
-	return "", fmt.Errorf("%s already holds too many files called %s", DownloadsFolder, name+ext)
+	return "", fmt.Errorf("the %s already holds too many files called %s", called, name+ext)
 }
 
 // downloadMarks are the marks a browser leaves: macOS's quarantine, with its download

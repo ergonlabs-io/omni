@@ -165,6 +165,7 @@ var valueWords = map[ValueLabel]string{
 	ValueAddress:     "address",
 	ValueTypedBefore: "typed on this site before, which this may send",
 	ValueControl:     "the page calls it",
+	ValueSavedAs:     "saved in the task's folder (omni adds the file type) as",
 }
 
 // text is a step's question, a line for each part. omni's sentences come first and

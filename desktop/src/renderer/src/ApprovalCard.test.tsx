@@ -473,3 +473,84 @@ describe('why a tainted session asks', () => {
     expect(html).toContain('took in something from outside this task')
   })
 })
+
+describe('what a site’s yes covers, and what a send carries', () => {
+  const kept = (values: { label: string; value: string }[]) => Buffer.from(JSON.stringify({ salt: '00', values })).toString('base64')
+  const ask = (consequence: Record<string, unknown>, action = { origin: 'https://form.example', tier: 'browse', class: 'submit', flow: 'request' }): ApprovalRequest => {
+    const base = request('approval')
+    return {
+      ...base,
+      title: 'Submit, send or publish something on https://form.example',
+      reasonCode: 'browser_step',
+      options: ['allow_once', 'reject_once'],
+      subject: {
+        type: 'tool',
+        tool: 'mcp',
+        action,
+        consequence: { summary: 'Submit', site: 'https://form.example', browser: 'in the signed-out browser', undo: 'maybe_not', undoText: 'Once sent…', detail: { sha256: 'abc', size: 10, session: 'ses_kept' }, ...consequence },
+      },
+    } as ApprovalRequest
+  }
+  const buttons = (html: string) => [...html.matchAll(/<button([^>]*)>([^<]*)<\/button>/g)].map((m) => m[2])
+
+  it('offers a site’s yes as one for the task, and says so after', () => {
+    const grant = ask({ grants: 'site', values: [] }, { origin: 'https://form.example', tier: 'browse', class: 'navigate', flow: 'none' })
+    expect(buttons(renderToStaticMarkup(<ApprovalCard request={grant} tainted onDecide={() => {}} onTellWhy={() => {}} />))[0]).toBe('Allow for this task')
+    const done = renderToStaticMarkup(<ApprovalCard request={grant} decision={{ decision: 'allow_once', by: 'user', confirmed: true } as never} tainted onDecide={() => {}} />)
+    expect(done).toContain('You allowed this for the rest of the task')
+    // Any other step's yes is once.
+    const once = ask({ values: [] }, { origin: 'https://form.example', tier: 'browse', class: 'navigate', flow: 'none' })
+    expect(buttons(renderToStaticMarkup(<ApprovalCard request={once} tainted onDecide={() => {}} onTellWhy={() => {}} />))[0]).toBe('Allow once')
+  })
+
+  const typedValues = [
+    { label: 'address', value: 'https://form.example/post' },
+    { label: 'typed_before', value: '[typed text withheld: 10 characters]' },
+    { label: 'typed_before', value: '[typed text withheld: 12 characters]' },
+    { label: 'control', value: 'button "Send"' },
+  ]
+
+  it('reads every typed text whole, in order, and shows each against its line', async () => {
+    const read: ReadCapture = async () => ({
+      data: kept([
+        { label: 'address', value: 'https://form.example/post' },
+        { label: 'typed_before', value: 'Jo Example' },
+        { label: 'typed_before', value: '07700 900123' },
+      ]),
+    })
+    const found = await readWholeAddresses(read, { sha256: 'abc', session: 'ses_kept' }, { address: true, typed: 2 })
+    const html = renderToStaticMarkup(<ApprovalCard request={ask({ values: typedValues })} whole={found as WholeAddresses} tainted onDecide={() => {}} onTellWhy={() => {}} />)
+    expect(html.indexOf('Jo Example')).toBeGreaterThan(0)
+    expect(html.indexOf('07700 900123')).toBeGreaterThan(html.indexOf('Jo Example'))
+    expect(html).not.toContain('typed text withheld')
+    expect(html).toContain('which this may send, whole')
+    // A kept list that doesn't match the question shows none of it.
+    const off = await readWholeAddresses(read, { sha256: 'abc', session: 'ses_kept' }, { address: true, typed: 3 })
+    expect(off).toEqual({ state: 'mismatch' })
+    // Nor does one whose lines are in another order, though as many.
+    const swapped = await readWholeAddresses(read, { sha256: 'abc', session: 'ses_kept' }, { address: true, typed: 2, labels: ['typed', 'typed_before'] })
+    expect(swapped).toEqual({ state: 'mismatch' })
+    // And a mismatch offers no yes at all, not a blind one.
+    const closed = renderToStaticMarkup(<ApprovalCard request={ask({ values: typedValues })} whole={off as WholeAddresses} tainted onDecide={() => {}} onTellWhy={() => {}} />)
+    expect(buttons(closed).some((b) => b?.startsWith('Allow'))).toBe(false)
+    expect(closed).toContain('can’t be allowed')
+  })
+
+  it('keeps typed text withheld on a sign-in, a payment or a saved password', () => {
+    for (const action of [
+      { origin: 'https://form.example', tier: 'browse', class: 'signin', flow: 'request' },
+      { origin: 'https://form.example', tier: 'browse', class: 'pay', flow: 'request' },
+      { origin: 'https://form.example', tier: 'browse', class: 'submit', flow: 'credential' },
+    ]) {
+      const html = renderToStaticMarkup(<ApprovalCard request={ask({ values: typedValues.slice(1, 3) }, action)} tainted onDecide={() => {}} onTellWhy={() => {}} readCapture={async () => ({ gone: true })} />)
+      expect(html).toContain('typed text withheld')
+      expect(html).not.toContain('Reading what it types')
+    }
+  })
+
+  it('says when what it types can’t be read', () => {
+    const html = renderToStaticMarkup(<ApprovalCard request={ask({ values: typedValues.slice(1, 3) })} whole={{ state: 'gone' }} tainted onDecide={() => {}} onTellWhy={() => {}} />)
+    expect(html).toContain('The typed text is no longer kept, so what it types isn’t shown.')
+    expect(buttons(html)[0]).toBe('Allow once without seeing what it types')
+  })
+})

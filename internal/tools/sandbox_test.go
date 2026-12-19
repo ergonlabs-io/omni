@@ -4,6 +4,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -463,5 +464,35 @@ func TestApprovalSaysOmnisPortsAreShutOnlyWhereTheyAre(t *testing.T) {
 	}
 	if got := EscalationReach(EscalateFull, shuttingSandbox{}); !strings.Contains(got, shut) {
 		t.Errorf("a sandbox that shuts them: %q", got)
+	}
+}
+
+// plainSandbox is a sandbox whose hint is for the agent alone.
+type plainSandbox struct{ stubSandbox }
+
+func (plainSandbox) Explain(string) string {
+	return `write only in /scratch/unasked, or run again with "ask_person": true`
+}
+func (plainSandbox) ForPerson() string { return "It couldn't change your files." }
+
+func TestAFailedStepTellsThePersonPlainlyAndTheAgentItsHint(t *testing.T) {
+	env, _ := newEnv(t)
+	env.Sandbox = plainSandbox{}
+	res, err := newBash(t).Run(context.Background(), newCall(t, "bash", bashInput{Command: "exit 1"}), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bashOutput
+	if err := json.Unmarshal([]byte(res.Output), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Note != "It couldn't change your files." {
+		t.Errorf("note %q", out.Note)
+	}
+	if !strings.Contains(out.ForAgent, "ask_person") {
+		t.Errorf("for_agent %q", out.ForAgent)
+	}
+	if strings.Contains(out.Note, "/scratch") || strings.Contains(out.Note, "ask_person") {
+		t.Errorf("the person's note names what isn't theirs: %q", out.Note)
 	}
 }

@@ -63,3 +63,18 @@ describe('toolDetail', () => {
     expect(toolDetail({}, { error: { code: 7 } }, 'x', 'toString')!.rest).toContain('code')
   })
 })
+
+describe('what a no told the agent', () => {
+  it('leaves omni’s words to the agent out of the row, and keeps the rest', () => {
+    const said = 'The person said no.'
+    const out = `${said} A no is about what you were trying to do, not only this step: don't look for another way to do it. If the person said what to do instead, do that; if not, stop and tell them plainly what you couldn't do.`
+    expect(toolDetail(undefined, out, 'browser_click')?.text).toBe(said)
+    expect(toolDetail(undefined, { error: `${said} The person asked you to stop: don't try anything else, and don't look for another way to do this.` }, 'x')?.text).toBe(said)
+    expect(toolDetail(undefined, 'A no is about it, from a page.', 'x')?.text).toBe('A no is about it, from a page.')
+  })
+  it('keeps the agent’s hint out of a bash row', () => {
+    const d = toolDetail({ command: 'mv a b' }, { output: '', exitCode: 1, wallMs: 5, outputBytes: 0, note: 'It couldn’t change your files.', for_agent: 'write only in /scratch' }, 'mv a b', 'bash')
+    expect(d?.note).toBe('It couldn’t change your files.')
+    expect(d?.rest).toBeUndefined()
+  })
+})

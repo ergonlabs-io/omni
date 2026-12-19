@@ -148,6 +148,63 @@ func TestARuleCanStopAShippedServerStarting(t *testing.T) {
 	}
 }
 
+// omni's own browser starts in a marked session past the floor's ask alone: its pages
+// and steps are asked about on their own. A rule that asks still asks, in plain words,
+// and any other shipped server is still asked about.
+func TestOmnisBrowserStartsInAMarkedSessionUnlessARuleAsks(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name    string
+		browser bool
+		user    string
+		asked   bool
+	}{
+		{"browser, no rules", true, "", false},
+		{"browser, a rule asks", true, "tool mcp:omni.fake/:start * ask\n", true},
+		{"not a browser", false, "", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			shop := newShop(t)
+			if c.browser {
+				shop.def.Tier = event.TierBrowse
+				shop.launcher = firstparty.New(firstparty.Options{Dir: shop.dir, Root: shop.root, Catalog: []firstparty.Definition{shop.def},
+					Enabled: func() []string { return []string{shippedName} }})
+				t.Cleanup(shop.launcher.Close)
+			}
+			b := newBench(t, Shipped(shop.launcher)...)
+			gate := &tally{answer: event.RejectOnce}
+			b.env.Gate = gate
+			var layers policy.Layers
+			if c.user != "" {
+				rules, err := policy.Parse("test", c.user)
+				if err != nil {
+					t.Fatal(err)
+				}
+				layers.User = rules
+			}
+			engine := policy.New(layers)
+			b.env.Policy = func(ctx context.Context, q policy.Query) (policy.Verdict, error) {
+				q.Tainted, q.TaintedBy = true, []event.TaintKind{event.TaintPage}
+				return engine.Check(ctx, q)
+			}
+			res := b.run(`{"server":"omni.fake"}`)
+			if c.asked {
+				if !res.IsError || len(gate.asked) != 1 || shop.ran() {
+					t.Fatalf("not asked, or ran on a no: %s %+v", res.Output, gate.asked)
+				}
+				title := gate.asked[0].Title
+				if c.browser != strings.HasPrefix(title, "Open omni's browser") {
+					t.Errorf("title %q", title)
+				}
+				return
+			}
+			if res.IsError || len(gate.asked) != 0 || !shop.ran() {
+				t.Fatalf("got %s, asked %+v", res.Output, gate.asked)
+			}
+		})
+	}
+}
+
 // Nothing in a rule can stand in for omni.conf: a server that's off isn't there.
 func TestNoRuleTurnsOnAServer(t *testing.T) {
 	t.Parallel()
@@ -402,5 +459,24 @@ func TestOnlyShippedSetsTheLauncher(t *testing.T) {
 	s := fileServer{Command: "/bin/sh"}.server("mine")
 	if s.launcher != nil {
 		t.Errorf("got %+v", s)
+	}
+}
+
+// An own server of the daemon's has no launcher: in a marked session the floor's ask
+// is put to the person, and nothing reads a launcher that isn't there.
+func TestAnOwnServerWithoutALauncherIsAskedInAMarkedSession(t *testing.T) {
+	t.Parallel()
+	gate := &tally{answer: event.RejectOnce}
+	engine := policy.New(policy.Layers{})
+	env := tools.Env{Gate: gate, Sink: &log{}, Policy: func(ctx context.Context, q policy.Query) (policy.Verdict, error) {
+		q.Tainted, q.TaintedBy = true, []event.TaintKind{event.TaintPage}
+		return engine.Check(ctx, q)
+	}}
+	err := approveShipped(context.Background(), tools.Call{ID: "c1"}, Server{Name: "omni.schedule", own: &Own{}}, input{}, env)
+	if err == nil || len(gate.asked) != 1 {
+		t.Fatalf("err %v, asked %+v", err, gate.asked)
+	}
+	if strings.Contains(gate.asked[0].Title, "browser") {
+		t.Errorf("title %q", gate.asked[0].Title)
 	}
 }

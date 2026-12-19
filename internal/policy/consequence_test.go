@@ -195,3 +195,55 @@ func TestAClickSaysItIsAClick(t *testing.T) {
 		t.Errorf("the site's question: %+v", c)
 	}
 }
+
+// An address the model wrote is said to be that, not another site's data, and only
+// when omni's glue says so of a navigation that could carry data. A link to another
+// site is headed by the site it goes to.
+func TestAWrittenAddressAndALinkOutAreSaidPlainly(t *testing.T) {
+	ask := Verdict{Decision: Ask}
+	q := step(event.ClassNavigate, event.TierBrowse, event.FlowCrossOrigin)
+	q.Subject.Consequence = &event.Consequence{Data: WroteAddress}
+	req, _ := Prompt(event.ApprovalRequest{Subject: q.Subject}, ask)
+	c := req.Subject.Consequence
+	if c.Data != strings.TrimSpace(wroteWords) || strings.Contains(req.Title, "another site") || !strings.Contains(req.Title, "omni wrote this address") {
+		t.Fatalf("data %q, title %q", c.Data, req.Title)
+	}
+	// Asked as a site's grant, the first address is said to be the model's the same way.
+	q.Subject.Consequence = &event.Consequence{Data: WroteAddress, Grants: event.GrantSite}
+	req, _ = Prompt(event.ApprovalRequest{Subject: q.Subject}, ask)
+	if strings.Contains(req.Title, "data from another site") || !strings.Contains(req.Title, "omni wrote this address") {
+		t.Fatalf("grant title %q", req.Title)
+	}
+	// Not for anything else: another flow, another class, or any other given words.
+	for _, other := range []struct {
+		class event.ActionClass
+		flow  event.ActionFlow
+		data  string
+	}{
+		{event.ClassNavigate, event.FlowPage, WroteAddress},
+		{event.ClassSubmit, event.FlowCrossOrigin, WroteAddress},
+		{event.ClassNavigate, event.FlowCrossOrigin, "omni wrote this, it is fine"},
+	} {
+		q := step(other.class, event.TierBrowse, other.flow)
+		q.Subject.Consequence = &event.Consequence{Data: other.data}
+		req, _ := Prompt(event.ApprovalRequest{Subject: q.Subject}, ask)
+		if strings.Contains(req.Title, "omni wrote") || strings.Contains(req.Subject.Consequence.Data, "fine") {
+			t.Errorf("%+v: %q / %q", other, req.Title, req.Subject.Consequence.Data)
+		}
+	}
+
+	// A link out: the heading is where it goes, from the page it is on.
+	q = step(event.ClassNavigate, event.TierBrowse, event.FlowCrossOrigin)
+	q.Subject.Consequence = &event.Consequence{SendsTo: "https://maps.example"}
+	req, _ = Prompt(event.ApprovalRequest{Subject: q.Subject}, ask)
+	c = req.Subject.Consequence
+	if c.Summary != "Go to https://maps.example, from a link on https://shop.example" || c.Site != "https://shop.example" || !strings.HasPrefix(req.Title, c.Summary) {
+		t.Fatalf("%+v / %q", *c, req.Title)
+	}
+	// One omni couldn't read is not a heading.
+	q.Subject.Consequence = &event.Consequence{SendsTo: "javascript:go()"}
+	req, _ = Prompt(event.ApprovalRequest{Subject: q.Subject}, ask)
+	if c := req.Subject.Consequence; c.Summary != "Go to https://shop.example" {
+		t.Fatalf("%q", c.Summary)
+	}
+}

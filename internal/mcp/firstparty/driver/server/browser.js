@@ -112,8 +112,16 @@ const TOOLS = [
   },
   {
     name: 'browser_download',
-    description: 'Download the file a link points to, into the project\'s Downloads folder. Documents, spreadsheets, slides, PDFs, pictures and text only, up to 10 MB. The person is asked every time.',
-    inputSchema: { type: 'object', properties: { ref: { type: 'string', description: 'Ref of the link to the file.' } }, required: ['ref'], additionalProperties: false },
+    description: 'Download the file a link points to. Documents, spreadsheets, slides, PDFs, pictures and text only, up to 10 MB. The person is asked every time. With save_as it is kept in the task\'s folder under that name, so it needs no moving afterwards; without, in the Downloads folder under the site\'s name.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ref: { type: 'string', description: 'Ref of the link to the file.' },
+        save_as: { type: 'string', maxLength: 120, description: 'The name to keep it under in the task\'s folder, without an extension, such as "National Gallery floor plan". omni picks the extension from what the file is, and never writes over a file.' },
+      },
+      required: ['ref'],
+      additionalProperties: false,
+    },
   },
   {
     name: 'browser_switch_tab',
@@ -127,7 +135,7 @@ const TOOLS = [
   },
   {
     name: 'browser_request_takeover',
-    description: 'Ask the person to act in the browser, for a sign-in, a CAPTCHA or a payment, and wait until they hand it back.',
+    description: 'Ask the person to act in the browser, for a sign-in, a CAPTCHA or a payment, and wait until they hand it back. Where they can\'t take over, it says so: then give them the page\'s address to open in their own browser, with what to fill there.',
     inputSchema: { type: 'object', properties: { reason: { type: 'string', description: 'What the person needs to do, in plain words.' } }, required: ['reason'], additionalProperties: false },
   },
 ];
@@ -3442,6 +3450,7 @@ function describe(p, ref) {
   return s ? `${s.role}${s.name ? ` ${quote(s.name)}` : ''}` : ref;
 }
 
+
 // plan says what a step would do, without doing it. Only the daemon asks.
 async function plan(tool, args) {
   if (state.held) refuse(HELD);
@@ -3476,6 +3485,9 @@ async function plan(tool, args) {
     notCovered(f, args.ref);
     notTypedByAnother(p, 'browser_download', args);
     out.handle = handle;
+    // Its words as the page has them now: a page that renames it while the person is
+    // asked has changed the step (see approved).
+    out.words = String(f.words || '');
     out.element = describe(p, args.ref);
     out.class = highest('download', classify('browser_click', f, args));
     out.target = String(f.href);
@@ -3486,6 +3498,9 @@ async function plan(tool, args) {
     if (tool === 'browser_click' || tool === 'browser_check') notCovered(f, args.ref);
     notTypedByAnother(p, tool, args);
     out.handle = handle;
+    // Its words as the page has them now: a page that renames it while the person is
+    // asked has changed the step (see approved).
+    out.words = String(f.words || '');
     out.element = describe(p, args.ref);
     // Where on the frame the step acts, for the pane to show. It's a place, not words.
     const box = await handle.boundingBox().catch(() => null);
@@ -3507,7 +3522,7 @@ async function plan(tool, args) {
   if (tool === 'browser_request_takeover') {
     // Only the person can show the browser in a window, and not every browser may have
     // one: the agent is told what it can do instead, never to show one.
-    if (!state.windowed) refuse('The person can\'t take over: this browser has no window for them to use, and only they can give it one. Say what you need them to do instead.');
+    if (!state.windowed) refuse('The person can\'t take over: this browser has no window for them to use, and only they can give it one. Instead, give them this page\'s address to open in their own browser, and say in plain words what to fill or press there.');
     out.takeover = true;
   }
   return out;
@@ -3829,6 +3844,11 @@ async function approved(id, tool, args) {
   }
   if (p.handle) {
     const { handle, f } = await facts(now, args.ref);
+    // What the question called it is what is clicked: a page that renames it while the
+    // person is asked has changed the step.
+    if (String(f.words || '') !== (p.words || '')) {
+      refuse('The element changed after this step was approved, so it wasn\'t taken. Read the page again.');
+    }
     const same = await handle.evaluate((a, b) => a === b, p.handle).catch(() => false);
     // A download is a link's click, judged as one (see plan).
     const as = tool === 'browser_download' ? 'browser_click' : tool;
@@ -4292,6 +4312,7 @@ function check(def, args) {
   for (const key of ['url', 'ref', 'text', 'role', 'reason', 'label', 'name', 'option', 'kind']) {
     if (typeof args[key] === 'string' && args[key].length > 8192) refuse(`${key} is too long.`);
   }
+  if (typeof args.save_as === 'string' && args.save_as.length > 120) refuse('save_as is up to 120 characters.');
 }
 
 // ------------------------------------------------------------------ the pane --

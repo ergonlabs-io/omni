@@ -199,6 +199,15 @@ func WithheldLen(n int) string {
 	return fmt.Sprintf("[typed text withheld: %d characters]", n)
 }
 
+// EarlierTexts says how many texts typed on a site earlier omni no longer keeps, so
+// a question about a send that may carry them doesn't list fewer without saying so.
+func EarlierTexts(n int) string {
+	if n == 1 {
+		return "[1 text typed here earlier isn't kept, so it isn't shown]"
+	}
+	return fmt.Sprintf("[%d texts typed here earlier aren't kept, so they aren't shown]", n)
+}
+
 // withheldPrefix starts every placeholder Withheld makes.
 const withheldPrefix = "[typed text withheld: "
 

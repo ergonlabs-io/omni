@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  type Action,
   type ApprovalDecision,
   type Consequence,
   type ApprovalRefusal,
@@ -15,7 +16,7 @@ import { askedFor, callArgs, fullReach, networkReach, sites, unaskedWords, WHY_A
 import { AskCard } from './AskCard'
 import { sourceName } from './askForm'
 import { appApproves, AtATerminal, openOptions } from './AtATerminal'
-import { allowGate, ends, expectsAddress, followWholeAddress, type ReadCapture, valueLabel, type WholeAddresses, type WholeState } from './consequence'
+import { allowGate, ends, expectsAddress, expectsTyped, followWholeAddress, type ReadCapture, valueLabel, type WholeAddresses, type WholeState, withheldTyped } from './consequence'
 import { Icon } from './Icon'
 import { CommandLines, Marked, MarkedLines } from './Marked'
 import type { Decide } from './useScenarioLog'
@@ -42,7 +43,7 @@ type Props = {
 // takes focus, and everything the agent wrote is drawn as a quotation. omni's question
 // and its one line for the step lead; what exactly would run follows, whole.
 export function ApprovalCard({ request, decision, tainted, taintWhy, refusal, onDecide, readCapture, whole: given, here = appApproves(), stops = false }: Props) {
-  const whole = useWholeAddress(request.subject.consequence, !decision && request.subject.type !== 'ask', readCapture, given)
+  const whole = useWholeAddress(request.subject.consequence, request.subject.action, !decision && request.subject.type !== 'ask', readCapture, given)
   const [telling, setTelling] = useState(false)
   if (decision?.isAutomatic) {
     return (
@@ -198,14 +199,16 @@ export function ApprovalCard({ request, decision, tainted, taintWhy, refusal, on
           </blockquote>
         )}
         {refusal && <AtATerminal refusal={refusal} here={here} browser={BROWSER_TIERS.has(subject.action?.tier ?? '')} />}
-        {gate === 'wait' && <div className="label">Allowing waits until the whole address has been read.</div>}
+        {gate === 'closed' && <div className="label">What omni kept for this step doesn’t match what it asks, so it can’t be allowed. Reject it, and the agent can try again.</div>}
+        {gate === 'wait' && <div className="label">Allowing waits until {expectsAddress(subject.consequence) ? 'the whole address' : 'what it types'} has been read.</div>}
         <div className="acts">
           {options.map((o) => {
             const allows = o.startsWith('allow')
+            if (allows && gate === 'closed') return null
             return (
               <button key={o} className="btn" disabled={allows && gate === 'wait'} onClick={() => onDecide(request.approvalId, o)}>
-                {optionLabel(o)}
-                {allows && gate === 'blind' && ' without seeing the whole address'}
+                {o === 'allow_once' && grantsSite(subject.consequence) ? 'Allow for this task' : optionLabel(o)}
+                {allows && gate === 'blind' && (expectsAddress(subject.consequence) ? ' without seeing the whole address' : ' without seeing what it types')}
               </button>
             )
           })}
@@ -273,6 +276,10 @@ const DECIDED_BY_YOU: Record<string, string> = {
   reject_always: 'You rejected this from now on',
 }
 
+// grantsSite says a yes covers the site for the rest of the task, as the question says,
+// rather than this step alone.
+const grantsSite = (c: Consequence | null | undefined): boolean => c?.grants === 'site'
+
 // Decided is the line an answered request leaves. One the person gave, in omni's
 // dialog or in this app, says so; what they said with a no is shown, as theirs.
 function Decided({ request, decision }: { request: ApprovalRequest; decision: ApprovalDecision }) {
@@ -289,7 +296,14 @@ function Decided({ request, decision }: { request: ApprovalRequest; decision: Ap
           </>
         ) : (
           <>
-            {mine && decision.stop && !allowed ? 'You stopped this' : mine && DECIDED_BY_YOU[decision.decision] ? DECIDED_BY_YOU[decision.decision] : `${decisionLabel(decision.decision)} by ${deciderName(decision.by)}`}:{' '}
+            {mine && decision.stop && !allowed
+              ? 'You stopped this'
+              : mine && decision.decision === 'allow_once' && grantsSite(subject.consequence)
+                ? 'You allowed this for the rest of the task'
+                : mine && DECIDED_BY_YOU[decision.decision]
+                  ? DECIDED_BY_YOU[decision.decision]
+                  : `${decisionLabel(decision.decision)} by ${deciderName(decision.by)}`}
+            :{' '}
             <Marked text={whatItWas(request)} />
           </>
         )}
@@ -305,15 +319,21 @@ function Decided({ request, decision }: { request: ApprovalRequest; decision: Ap
 }
 
 // useWholeAddress reads the whole address a step goes to, while its card is open.
-function useWholeAddress(c: Consequence | null | undefined, open: boolean, read: ReadCapture | undefined, given: WholeAddresses | undefined): WholeState {
-  const expects = expectsAddress(c)
+// It reads the typed texts the log withholds the same way, for a step that shows them.
+function useWholeAddress(c: Consequence | null | undefined, action: Action | null | undefined, open: boolean, read: ReadCapture | undefined, given: WholeAddresses | undefined): WholeState {
+  const address = expectsAddress(c)
+  const typed = expectsTyped(c, action)
+  // The labels of the withheld texts, in order, as one key, so the effect below reruns
+  // only when they change.
+  const labels = typed > 0 ? (c?.values ?? []).filter(withheldTyped).map((v) => v.label).join('\n') : ''
+  const expects = address || typed > 0
   const sha256 = c?.detail?.sha256
   const session = c?.detail?.session ?? undefined
   const [found, setFound] = useState<WholeAddresses>({ state: 'reading' })
   useEffect(() => {
     if (given || !open || !expects || !sha256 || !read) return
-    return followWholeAddress(read, { sha256, session }, setFound)
-  }, [given, open, expects, sha256, session, read])
+    return followWholeAddress(read, { sha256, session }, setFound, { address, typed, labels: labels ? labels.split('\n') : [] })
+  }, [given, open, expects, address, typed, labels, sha256, session, read])
   if (!expects) return { state: 'none' }
   if (given) return given
   if (!sha256 || !read) return { state: 'unavailable' }
@@ -323,6 +343,8 @@ function useWholeAddress(c: Consequence | null | undefined, open: boolean, read:
 // ConsequenceFacts is what a browser step does, in omni's words, with its exact values
 // drawn as values: a model wrote them, and a page may have.
 function ConsequenceFacts({ consequence: c, whole }: { consequence: Consequence; whole: WholeState }) {
+  const wholeTexts = whole.state === 'shown' ? (whole.typed ?? []) : []
+  const typedWithheld = (c.values ?? []).filter(withheldTyped).length
   const facts: [string, string][] = [['Site', c.site]]
   if (c.sendsTo) facts.push(['Sends to', c.sendsTo])
   facts.push(['Browser', c.browser])
@@ -338,15 +360,22 @@ function ConsequenceFacts({ consequence: c, whole }: { consequence: Consequence;
           <Marked text={text} />
         </div>
       ))}
-      {(c.values ?? []).map((v, i) => (
-        <div key={`v${i}`}>
-          <div className="label">{valueLabel(v.label)}</div>
-          <div className="cmd">
-            <Marked text={v.value} />
+      {(c.values ?? []).map((v, i) => {
+        // A text the log withholds, shown whole from what omni kept for the person.
+        const typed = withheldTyped(v) ? wholeTexts[(c.values ?? []).slice(0, i).filter(withheldTyped).length] : undefined
+        return (
+          <div key={`v${i}`}>
+            <div className="label">
+              {valueLabel(v.label)}
+              {typed && ', whole'}
+            </div>
+            <div className="cmd">
+              <Marked text={typed ? typed.value : v.value} />
+            </div>
           </div>
-        </div>
-      ))}
-      <WholeAddressView found={whole} />
+        )
+      })}
+      <WholeAddressView found={whole} typed={typedWithheld > 0 && wholeTexts.length === 0} />
     </div>
   )
 }
@@ -357,20 +386,26 @@ const count = (n: number) => n.toLocaleString('en')
 // text: React escapes it, and Marked shows a control or hidden character as a mark. A
 // long one shows its two ends, with the rest a click away; where none can be shown,
 // it says so, so the address above is never taken for all of it.
-export function WholeAddressView({ found }: { found: WholeState }) {
+//
+// typed says the step's typed text is read the same way and isn't shown yet: what
+// can't be read is said of it too.
+export function WholeAddressView({ found, typed = false }: { found: WholeState; typed?: boolean }) {
+  const what = typed ? 'what it types' : 'what its query sends'
   switch (found.state) {
     case 'none':
       return null
     case 'reading':
-      return <div className="label">Reading the whole address…</div>
+      return <div className="label">{typed ? 'Reading what it types…' : 'Reading the whole address…'}</div>
     case 'unavailable':
-      return <div className="label">The whole address isn’t available to this client, so what its query sends isn’t shown.</div>
+      return <div className="label">{typed ? 'The typed text' : 'The whole address'} isn’t available to this client, so {what} isn’t shown.</div>
     case 'gone':
-      return <div className="label">The whole address is no longer kept, so what its query sends isn’t shown.</div>
+      return <div className="label">{typed ? 'The typed text' : 'The whole address'} is no longer kept, so {what} isn’t shown.</div>
+    case 'mismatch':
+      return <div className="label">{typed ? 'The typed text' : 'The whole address'} omni kept doesn’t match this request, so {what} isn’t shown.</div>
     case 'failed':
       return (
         <div className="label">
-          The whole address couldn’t be read (<Marked text={found.why} />), so what its query sends isn’t shown.
+          {typed ? 'The typed text' : 'The whole address'} couldn’t be read (<Marked text={found.why} />), so {what} isn’t shown.
         </div>
       )
     case 'shown':

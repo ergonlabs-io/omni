@@ -220,7 +220,10 @@ var (
 		event.TierPractice: "in the practice browser, on practice sites omni started",
 		event.TierUnknown:  "in a browser omni couldn't name",
 	}
-	flowWords = map[event.ActionFlow]string{
+	// wroteWords are what an address the model wrote may carry, in place of the
+	// cross-origin flow's words: it is no site's data, but it could hold any of it.
+	wroteWords = " omni wrote this address itself, so it could carry words from what this task has read."
+	flowWords  = map[event.ActionFlow]string{
 		event.FlowNone:        "",
 		event.FlowRequest:     " It uses words from your own request.",
 		event.FlowPage:        " It uses words from that site's own pages.",
@@ -257,10 +260,22 @@ var undoWords = map[event.ActionClass]struct {
 }
 
 // Limits on a consequence's values: enough to see what is sent, never a page's worth.
+// Each label has its own budget, so a value of one kind never pushes out another: a
+// submit's question lists every text typed on the site that it may send, up to
+// MaxTypedBefore, which is as many as omni's browser glue keeps.
 const (
-	maxValues    = 6
-	maxValueRune = 300
+	MaxTypedBefore = 32
+	maxValueRune   = 300
 )
+
+// valueBudget is how many values of each label a question keeps.
+var valueBudget = map[event.ValueLabel]int{
+	event.ValueAddress:     1,
+	event.ValueTyped:       1,
+	event.ValueControl:     1,
+	event.ValueSavedAs:     1,
+	event.ValueTypedBefore: MaxTypedBefore + 1, // and one that says how many more there were
+}
 
 // undo is whether a step can be taken back. Going somewhere sends what the address
 // carries, which can't be called back once it has, so only an empty one is undoable.
@@ -304,8 +319,22 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 		// what is said, rather than that it may not be undone.
 		c.UndoText = "The practice browser blocks it before it is sent, unless it is a GET."
 	}
+	data := flowWords[flow]
 	if given := req.Subject.Consequence; given != nil {
 		c.SendsTo = sendsTo(given.SendsTo, origin)
+		// Going to an address the model wrote, on a session whose data could be in it:
+		// said as that, which is what it is, rather than as another site's data. Only
+		// omni's browser glue gives this, and only this exact word changes anything:
+		// whatever else a given Data says is not read.
+		if given.Data == WroteAddress && class == event.ClassNavigate && flow == event.FlowCrossOrigin {
+			data = wroteWords
+			c.Data = strings.TrimSpace(wroteWords)
+		}
+		// A link that goes to another site is headed by where it goes: that site is the
+		// one that gets what the address carries. The page it is on is the Site below.
+		if class == event.ClassNavigate && c.SendsTo != "" && c.SendsTo != unreadable {
+			c.Summary = fmt.Sprintf("Go to %s, from a link on %s", c.SendsTo, origin)
+		}
 		c.Values = shownValues(given.Values)
 		// A click classed as typing (on a field, or a box once other text was typed) is
 		// still a click, and says so: the control value is what it lands on.
@@ -343,14 +372,18 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 				c.Undo, c.UndoText = undo(class, event.FlowNone)
 			}
 		default:
-			title += " The address it goes to first is the model's: " + c.UndoText + flowWords[flow]
+			if data == wroteWords {
+				title += " " + c.UndoText + data
+			} else {
+				title += " The address it goes to first is the model's: " + c.UndoText + data
+			}
 		}
 	}
 	if c.Grants == "" {
 		if c.SendsTo != "" {
 			title += " What it sends goes to " + c.SendsTo + "."
 		}
-		title += " " + c.UndoText + flowWords[flow]
+		title += " " + c.UndoText + data
 	}
 	req.ReasonCode = event.ReasonAction
 	if v.Decision == Person {
@@ -364,6 +397,11 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 	req.Subject.Consequence = &c
 	return req, true
 }
+
+// WroteAddress is the only Data a request's own Consequence may give Prompt: that a
+// navigation goes to an address the model wrote, rather than one a page offered. Only
+// omni's browser glue sets it.
+const WroteAddress = "wrote-address"
 
 // Grantable says a yes to a step of class can be asked as a yes to its site: the steps
 // a site's grant covers, and only those, so the question never stands in for a send,
@@ -421,15 +459,12 @@ func sendsTo(raw, origin string) string {
 // so a character that wouldn't show is shown as a code, not dropped.
 func shownValues(vs []event.ConsequenceValue) []event.ConsequenceValue {
 	var out []event.ConsequenceValue
+	kept := map[event.ValueLabel]int{}
 	for _, v := range vs {
-		switch v.Label {
-		case event.ValueTyped, event.ValueAddress, event.ValueTypedBefore, event.ValueControl:
-		default:
+		if kept[v.Label] >= valueBudget[v.Label] {
 			continue
 		}
-		if len(out) == maxValues {
-			break
-		}
+		kept[v.Label]++
 		value, cut := cutValue(v.Value)
 		out = append(out, event.ConsequenceValue{Label: v.Label, Value: value, Cut: cut + max(v.Cut, 0)})
 	}

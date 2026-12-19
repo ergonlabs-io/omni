@@ -219,6 +219,13 @@ type UnaskedSandbox interface {
 	Unasked() (sb Sandbox, ok bool)
 }
 
+// PlainExplainer is a sandbox whose explanation is for the agent alone: it names
+// folders and inputs the person never sees. ForPerson is what the person is told
+// instead, one plain sentence, the same every time.
+type PlainExplainer interface {
+	ForPerson() string
+}
+
 // UnaskedFolder is a sandbox with a folder that steps nobody was asked about write in.
 type UnaskedFolder interface {
 	UnaskedFolder() string

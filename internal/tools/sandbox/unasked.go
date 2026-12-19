@@ -30,8 +30,9 @@ func (s *Sandbox) UnaskedFolder() string { return filepath.Join(s.scratch, Unask
 type unasked struct{ s *Sandbox }
 
 var (
-	_ tools.Sandbox = unasked{}
-	_ tools.Origins = unasked{}
+	_ tools.Sandbox        = unasked{}
+	_ tools.Origins        = unasked{}
+	_ tools.PlainExplainer = unasked{}
 )
 
 // Confine runs every command as unasked, and refuses one the sandbox didn't hold so.
@@ -86,6 +87,12 @@ func (u unasked) Explain(output string) string {
 		return h + "; " + hint
 	}
 	return hint
+}
+
+// ForPerson is what the person reads where a step the person wasn't asked about
+// failed: the agent's hint names a scratch folder and an input, neither of them theirs.
+func (u unasked) ForPerson() string {
+	return "This step ran without asking you, as the task has read things from outside, so it couldn't change anything in your folders or use the internet."
 }
 
 func (u unasked) Outside(path string) (bool, error)    { return u.s.Outside(path) }

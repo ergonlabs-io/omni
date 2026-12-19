@@ -5,10 +5,12 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/downloadmark"
+	"github.com/ergonlabs-io/omni/internal/event"
 )
 
 func office(t *testing.T, parts map[string]string) []byte {
@@ -90,7 +92,7 @@ func TestANameIsCleanedAndNothingIsOverwritten(t *testing.T) {
 	}
 	project := t.TempDir()
 	for i, want := range []string{"hours.pdf", "hours (2).pdf"} {
-		name, err := saveDownload(project, "hours", ".pdf", []byte("%PDF-1"), "https://museum.example/hours.pdf?k=1")
+		name, err := saveDownload(project, DownloadsFolder, "hours", ".pdf", []byte("%PDF-1"), "https://museum.example/hours.pdf?k=1")
 		if err != nil || name != want {
 			t.Fatalf("save %d: %q %v", i, name, err)
 		}
@@ -105,7 +107,7 @@ func TestANameIsCleanedAndNothingIsOverwritten(t *testing.T) {
 	if err := os.Symlink(other, filepath.Join(linked, DownloadsFolder)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := saveDownload(linked, "x", ".pdf", []byte("%PDF-1"), "https://a.example/x"); err == nil {
+	if _, err := saveDownload(linked, DownloadsFolder, "x", ".pdf", []byte("%PDF-1"), "https://a.example/x"); err == nil {
 		t.Error("saved through a linked Downloads")
 	}
 	if entries, _ := os.ReadDir(other); len(entries) != 0 {
@@ -116,7 +118,7 @@ func TestANameIsCleanedAndNothingIsOverwritten(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(project, DownloadsFolder, "trap.pdf")); err != nil {
 		t.Fatal(err)
 	}
-	if name, err := saveDownload(project, "trap", ".pdf", []byte("%PDF-1"), "https://a.example/x"); err != nil || name != "trap (2).pdf" {
+	if name, err := saveDownload(project, DownloadsFolder, "trap", ".pdf", []byte("%PDF-1"), "https://a.example/x"); err != nil || name != "trap (2).pdf" {
 		t.Errorf("saved as %q, %v", name, err)
 	}
 	if _, err := os.Lstat(target); err == nil {
@@ -192,6 +194,24 @@ func TestAPDFTheBrowserWouldShowIsSaved(t *testing.T) {
 	}
 	if marked, err := downloadmark.Path(filepath.Join(project, DownloadsFolder, "map (2).pdf")); err != nil || !marked {
 		t.Errorf("a PDF from a new tab wasn't marked as downloaded: %v %v", marked, err)
+	}
+	// Named by the agent, it is kept in the task's folder under that name, cleaned,
+	// which the question shows before the yes.
+	l.text("browser_navigate", map[string]any{"url": site.url("/pdfs")})
+	read := l.text("browser_read", map[string]any{})
+	asked := l.gate.count()
+	out := l.text("browser_download", map[string]any{"ref": ref(t, read, "Get the map"), "save_as": "../Museum floor plan.exe"})
+	if !strings.Contains(out, "Saved Museum floor plan.pdf") || l.gate.count() != asked+1 {
+		t.Fatalf("named download: %s", out)
+	}
+	if c := l.gate.last().Subject.Consequence; c == nil || !slices.Contains(c.Values, event.ConsequenceValue{Label: event.ValueSavedAs, Value: "Museum floor plan"}) {
+		t.Errorf("the name wasn't in the question: %+v", c)
+	}
+	if got, err := os.ReadFile(filepath.Join(project, "Museum floor plan.pdf")); err != nil || string(got) != mapPDF {
+		t.Fatalf("saved %q, %v", got, err)
+	}
+	if marked, err := downloadmark.Path(filepath.Join(project, "Museum floor plan.pdf")); err != nil || !marked {
+		t.Errorf("not marked: %v %v", marked, err)
 	}
 	// Going to the PDF itself saves nothing: the agent is told it's a file.
 	if out := l.text("browser_navigate", map[string]any{"url": site.url("/map.pdf")}); !strings.Contains(out, "a file to save, not a page. Use browser_download") {

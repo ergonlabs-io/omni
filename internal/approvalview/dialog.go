@@ -252,6 +252,10 @@ func Tail(w io.Writer, r event.ApprovalRequest, decision event.ApprovalOption) {
 	if len(r.Subject.Hosts) > 0 && decision == event.AllowOnce {
 		words = "Allow lets it do this once, and lets commands you allow reach what is named above from now on."
 	}
+	// A yes to a site's question covers the site for the task, as the question says.
+	if c := r.Subject.Consequence; c != nil && c.Grants == event.GrantSite && decision == event.AllowOnce {
+		words = "Allow lets omni use this site for the rest of this task, as above."
+	}
 	fmt.Fprintf(w, "\n%s Choose Allow only if you just pressed Allow in omni.", words)
 }
 

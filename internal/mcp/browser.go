@@ -106,6 +106,8 @@ type browsing struct {
 	// person asked about a submit can see what it may send. They are in memory only:
 	// the approval's log entry has their lengths, and the texts are a capture.
 	words map[string][]string
+	// dropped is how many typed texts of each origin words no longer holds.
+	dropped map[string]int
 	// grants are what the person's yeses cover (see browsergrant.go).
 	grants grants
 	// vocab is the words each origin's own pages have shown, for telling an address the
@@ -113,8 +115,10 @@ type browsing struct {
 	vocab map[string]map[string]bool
 }
 
-// maxWords is how many typed texts a connection keeps for each origin.
-const maxWords = 4
+// maxWords is how many typed texts a connection keeps for each origin: as many as a
+// submit's question lists. One typed past that pushes out the oldest, and the
+// question says how many it no longer has (browsing.dropped).
+const maxWords = policy.MaxTypedBefore
 
 // step runs one call of a browser server's tool, once it has been planned and judged.
 func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *connection, def toolDef, in input, env tools.Env, tier event.ActionTier) (tools.Result, error) {
@@ -242,7 +246,7 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 		return result, encodeErr
 	}
 	if def.Name == downloadTool {
-		res = keepDownload(res, env.Workspace, action.Origin)
+		res = keepDownload(res, env.Workspace, action.Origin, savedAs(in))
 	}
 	m.took(conn, def.Name, in, action)
 	if !res.IsError {
@@ -440,7 +444,14 @@ func (m *Servers) took(conn *connection, tool string, in input, action event.Act
 		b.typed[action.Origin] = policy.HighestFlow(before, action.Flow)
 		if text := typedText(in); text != "" {
 			words := append(b.words[action.Origin], text)
-			b.words[action.Origin] = words[max(0, len(words)-maxWords):]
+			if over := len(words) - maxWords; over > 0 {
+				if b.dropped == nil {
+					b.dropped = map[string]int{}
+				}
+				b.dropped[action.Origin] += over
+				words = words[over:]
+			}
+			b.words[action.Origin] = words
 		}
 	}
 }
@@ -479,6 +490,7 @@ const scriptedAddress = "wherever the page's script sends it"
 func (m *Servers) consequence(conn *connection, tool string, in input, plan stepPlan, action event.Action, env tools.Env) *event.Consequence {
 	c := &event.Consequence{}
 	var exact []event.ConsequenceValue
+	var control *event.ConsequenceValue
 	if !goesTo(tool) && plan.Target != "" {
 		if to, err := policy.Origin(plan.Target); err != nil {
 			c.SendsTo = event.ScrubAddress(plan.Target) // unreadable to policy, but never shown with its query
@@ -499,6 +511,11 @@ func (m *Servers) consequence(conn *connection, tool string, in input, plan step
 			c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueAddress, Value: event.ScrubAddress(plan.Target)})
 		}
 	}
+	// An address the model wrote, not a link the page showed: the question says so,
+	// rather than that it carries another site's data (policy.Prompt words it).
+	if tool == navigateTool && !plan.Offered {
+		c.Data = policy.WroteAddress
+	}
 	if plan.Target == "" && plan.Scripted {
 		c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueAddress, Value: scriptedAddress})
 	}
@@ -517,12 +534,19 @@ func (m *Servers) consequence(conn *connection, tool string, in input, plan step
 		}
 		_ = json.Unmarshal(in.Arguments, &a)
 		el := strings.Join(strings.Fields(plan.Element), " ")
+		// It goes after what was typed before, so the texts a submit may send come first.
 		if el != "" && el != a.Ref && policy.ClassRank(action.Class) <= policy.ClassRank(event.ClassSubmit) {
 			v := event.ConsequenceValue{Label: event.ValueControl, Value: el}
 			if r := []rune(el); len(r) > maxControlRune {
 				v.Value, v.Cut = string(r[:maxControlRune]), len(r)-maxControlRune
 			}
-			c.Values = append(c.Values, v)
+			control = &v
+		}
+	case downloadTool:
+		// Where it will be kept, when the agent named it: in the person's own folder,
+		// which they see before the yes.
+		if name := savedAs(in); name != "" {
+			c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueSavedAs, Value: name})
 		}
 	case typeTool:
 		exact = append(exact, event.ConsequenceValue{Label: event.ValueTyped, Value: typedText(in)})
@@ -537,14 +561,23 @@ func (m *Servers) consequence(conn *connection, tool string, in input, plan step
 	if policy.ClassRank(action.Class) >= policy.ClassRank(event.ClassSubmit) {
 		m.mu.Lock()
 		var before []string
+		dropped := 0
 		if b := conn.browsing; b != nil {
 			before = slices.Clone(b.words[action.Origin])
+			dropped = b.dropped[action.Origin]
 		}
 		m.mu.Unlock()
 		for _, w := range before {
 			exact = append(exact, event.ConsequenceValue{Label: event.ValueTypedBefore, Value: w})
 			c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueTypedBefore, Value: event.Withheld(w)})
 		}
+		// Never silently fewer than were typed: omni says how many it no longer has.
+		if dropped > 0 {
+			c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueTypedBefore, Value: event.EarlierTexts(dropped)})
+		}
+	}
+	if control != nil {
+		c.Values = append(c.Values, *control)
 	}
 	if len(exact) > 0 {
 		// Salted, so that the capture's digest, which names it, can't be used to check a

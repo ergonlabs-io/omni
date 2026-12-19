@@ -119,7 +119,7 @@ export function SessionView({ model, log, streaming, actions, files, diffPath, o
   const loading = log.rows.length === 0 && session.lastSeq > 0 && !model.problem
   const blank = log.rows.length === 0 && session.lastSeq === 0 && !problem
 
-  useBrowserOpensItself(log, active, panes, !!actions.browser)
+  useBrowserOpensItself(log, active, panes, !!actions.browser, log.cursor >= session.lastSeq)
 
   const shownDocuments = actions.document?.shownDocuments
   const documents = useMemo(() => shownDocuments ?? documentsIn(log), [log, shownDocuments])
@@ -792,11 +792,19 @@ function useFollow(rows: unknown, streaming: unknown, pending: LogState['rows'][
 // so the person sees the page it works on, as they would beside them. Steps already
 // in the log when the session is opened don't, and once the person closes the pane
 // it stays closed for this session until they open it again.
-function useBrowserOpensItself(log: LogState, active: boolean, panes: Panes | undefined, has: boolean) {
+//
+// The pane is the app's, not a session's, so opening a session whose whole history has
+// no browser step closes it: a page from another task beside it says this task has a
+// browser it never used. Only once per opening, after the log has caught up.
+function useBrowserOpensItself(log: LogState, active: boolean, panes: Panes | undefined, has: boolean, caught: boolean) {
   const seen = useRef<Set<string> | undefined>(undefined)
+  const judged = useRef(false)
   const closed = useRef(false)
+  const byUs = useRef(false)
   const was = useRef(panes?.browser)
-  if (was.current && panes && !panes.browser) closed.current = true
+  // Only the person's close keeps it closed: this hook's own leaves a later step free to open it.
+  if (was.current && panes && !panes.browser) closed.current = !byUs.current
+  if (was.current !== panes?.browser) byUs.current = false
   if (panes?.browser) closed.current = false
   was.current = panes?.browser
   const show = panes?.showBrowser
@@ -811,4 +819,17 @@ function useBrowserOpensItself(log: LogState, active: boolean, panes: Panes | un
     for (const id of fresh) seen.current.add(id)
     if (fresh.length > 0 && active && has && show && !shown && !closed.current) show(true)
   }, [log, active, has, show, shown])
+  useEffect(() => {
+    if (!active) {
+      judged.current = false
+      return
+    }
+    if (judged.current || !caught) return
+    judged.current = true
+    const used = log.rows.some((r) => isKind(r.item, 'tool_call') && r.item.tool.startsWith('browser_'))
+    if (!used && log.windowStart === 0 && shown && show) {
+      byUs.current = true
+      show(false)
+    }
+  }, [log, active, caught, show, shown])
 }

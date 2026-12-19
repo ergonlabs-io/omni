@@ -224,6 +224,30 @@ const clickAsk = approval('a31', '', {
   reasonCode: 'action',
   justification: undefined,
 })
+// A download asked about with the name it is saved under in the task's folder, so no
+// step after it has to move the file.
+const downloadAsk = approval('a32', '', {
+  subject: {
+    type: 'tool',
+    tool: 'mcp',
+    command: 'browser_download {"ref":"e88","save_as":"Museum floor plan"}',
+    action: { origin: 'https://museum.example', tier: 'browse', class: 'download', flow: 'none' },
+    consequence: {
+      summary: 'Download a file from https://museum.example',
+      site: 'https://museum.example',
+      browser: 'in the signed-out browser',
+      undo: 'yes',
+      undoText: '',
+      values: [
+        { label: 'control', value: 'link "Floor plan (PDF)"' },
+        { label: 'saved_as', value: 'Museum floor plan' },
+      ],
+    },
+  },
+  title: 'Download a file from https://museum.example, in the signed-out browser.',
+  reasonCode: 'action',
+  justification: undefined,
+})
 // Browser steps as they ran: each row reads the daemon's words for what it did.
 const browsed = [
   tool('b1', 'browser_navigate', 'Opening a page'),
@@ -815,6 +839,15 @@ export const scenarios: Scenario[] = [
     session: session({ id: 'approval-click', name: 'museum-hours', state: 'requires_action', tainted: true, approvalRefused: refusal('approval-click') }),
     entries: log([you('u1', 'Find the nearest station to museum.example.'), note('n1', 'turn_started'), ...browsed, clickAsk]),
     pending: [clickAsk],
+  },
+  {
+    id: 'approval-download',
+    title: 'Asked about a download',
+    note: 'A download says what it clicks and the name it is saved under in the task’s folder.',
+    project: 'notes',
+    session: session({ id: 'approval-download', name: 'museum-hours', state: 'requires_action', tainted: true, approvalRefused: refusal('approval-download') }),
+    entries: log([you('u1', 'Save the museum’s floor plan here.'), note('n1', 'turn_started'), ...browsed, downloadAsk]),
+    pending: [downloadAsk],
   },
   {
     id: 'browser-steps',

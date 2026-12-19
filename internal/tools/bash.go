@@ -108,6 +108,9 @@ type bashOutput struct {
 	OutputBytes int64        `json:"outputBytes"` // as redacted, so the size of OutputFile
 	OutputFile  string       `json:"outputFile,omitempty"`
 	Note        string       `json:"note,omitempty"`
+	// ForAgent is omni's fixed advice to the agent, kept out of Note where it names
+	// what the person has no use for (see tools.PlainExplainer).
+	ForAgent string `json:"for_agent,omitempty"`
 }
 
 // taskOutput is what the model gets for a call with task.
@@ -732,7 +735,12 @@ func finished(p *process, out *capture, started time.Time, env Env) (Result, err
 	failed := !end.Finished || end.Signal != "" || end.Code != 0 || p.refused()
 	if (failed || gitLeftFiles(snap.text)) && env.Sandbox != nil {
 		if hint := env.Sandbox.Explain(snap.text); hint != "" {
-			res.Note = strings.TrimPrefix(res.Note+"; "+hint, "; ")
+			if plain, ok := env.Sandbox.(PlainExplainer); ok {
+				res.Note = strings.TrimPrefix(res.Note+"; "+plain.ForPerson(), "; ")
+				res.ForAgent = hint
+			} else {
+				res.Note = strings.TrimPrefix(res.Note+"; "+hint, "; ")
+			}
 		}
 	}
 	result, err := success(res)

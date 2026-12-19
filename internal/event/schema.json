@@ -783,7 +783,8 @@
             "typed",
             "address",
             "typed_before",
-            "control"
+            "control",
+            "saved_as"
           ],
           "type": "string"
         },

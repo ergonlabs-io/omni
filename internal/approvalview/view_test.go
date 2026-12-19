@@ -238,3 +238,19 @@ func TestTypedShowsWhatIsTypedWhole(t *testing.T) {
 		t.Error("a text already among the values needs no capture")
 	}
 }
+
+// A yes to a site's question says it covers the site for the task, as the question
+// does; any other step's yes is once.
+func TestASiteGrantsYesSaysItLastsTheTask(t *testing.T) {
+	var b strings.Builder
+	grant := event.ApprovalRequest{Subject: event.Subject{Consequence: &event.Consequence{Grants: event.GrantSite}}}
+	Tail(&b, grant, event.AllowOnce)
+	if !strings.Contains(b.String(), "Allow lets omni use this site for the rest of this task") || strings.Contains(b.String(), "once") {
+		t.Fatalf("%q", b.String())
+	}
+	b.Reset()
+	Tail(&b, event.ApprovalRequest{Subject: event.Subject{Consequence: &event.Consequence{}}}, event.AllowOnce)
+	if !strings.Contains(b.String(), "Allow lets it do this once.") {
+		t.Fatalf("%q", b.String())
+	}
+}

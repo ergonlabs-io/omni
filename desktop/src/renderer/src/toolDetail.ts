@@ -16,10 +16,23 @@ export const record = (value: unknown): Record<string, unknown> | undefined =>
 
 const SHOWN = ['output', 'error', 'exitCode', 'wallMs', 'outputBytes', 'note']
 
+// What omni tells the agent after a person's no (event.RefusedText, event.StoppedText):
+// the person gave the no and has no use for reading it back. Only the exact text at the
+// end of the result goes; Verbose still has it.
+const FOR_AGENT = [
+  "A no is about what you were trying to do, not only this step: don't look for another way to do it. " +
+    "If the person said what to do instead, do that; if not, stop and tell them plainly what you couldn't do.",
+  "The person asked you to stop: don't try anything else, and don't look for another way to do this.",
+]
+export const withoutAgentAdvice = (text: string): string => {
+  for (const said of FOR_AGENT) if (text.endsWith(` ${said}`)) return text.slice(0, -said.length - 1)
+  return text
+}
+
 // The fields of omni's own tools that this app has read, shown or left out on purpose.
 // A field one of them grows later still shows, as JSON, and Verbose has everything.
 const KNOWN: Record<string, string[]> = {
-  bash: ['signal', 'taskId', 'state', 'outputFile', 'offset', 'nextOffset'],
+  bash: ['signal', 'taskId', 'state', 'outputFile', 'offset', 'nextOffset', 'for_agent'],
   read: ['path', 'content', 'startLine', 'endLine', 'totalLines', 'nextOffset'],
   search: ['matches', 'truncated'],
   edit: ['status', 'message', 'files', 'anchors'],
@@ -52,12 +65,12 @@ export function toolDetail(input: unknown, output: unknown, title: string, tool 
   const out = record(output)
   const known = Object.hasOwn(KNOWN, tool) ? KNOWN[tool] : undefined
   if (typeof output === 'string') {
-    detail.text = stripAnsi(output)
+    detail.text = withoutAgentAdvice(stripAnsi(output))
   } else if (out) {
     const error = record(out.error)
     if (error) detail.problem = refusal(error, title)
     const text = [out.output, known && (out.content ?? out.matches ?? out.summary), out.error].find((v) => typeof v === 'string' && v)
-    if (typeof text === 'string') detail.text = stripAnsi(text).trimEnd()
+    if (typeof text === 'string') detail.text = withoutAgentAdvice(stripAnsi(text).trimEnd())
     if (typeof out.note === 'string') detail.note = out.note
     if (typeof out.exitCode === 'number') detail.facts.push(`Exit ${out.exitCode}`)
     if (typeof out.wallMs === 'number') detail.facts.push(`${(out.wallMs / 1000).toFixed(1)}s`)

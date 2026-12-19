@@ -47,6 +47,15 @@ func approveShipped(ctx context.Context, call tools.Call, s Server, in input, en
 	switch {
 	case verdict.Decision == policy.Allow, verdict.Decision == policy.Ask && verdict.Rule == "":
 		return nil
+	case shippedBrowser(s) && verdict.FloorAsks(floorServers):
+		// omni's own browser, held back only by the floor's ask before anything of an
+		// MCP server's in a marked session. Starting it carries nothing out of the session
+		// and grants nothing: every step it takes is judged on its own, by site and by
+		// what it sends, as the floor and the browser's grants have it. So it starts as
+		// it would in a clean session, and the person isn't asked on every new turn
+		// about something they can't judge. A rule anyone wrote speaks ahead of the
+		// floor on a tie (policy.Strictest), so a rule that asks still asks.
+		return nil
 	case !verdict.Decision.Asks():
 		return refused("local policy does not allow starting %s (%s)", s.Name, verdict.Source)
 	}
@@ -54,7 +63,7 @@ func approveShipped(ctx context.Context, call tools.Call, s Server, in input, en
 		ApprovalID:    event.ApprovalID("apr-" + call.ID + "-server"),
 		ToolCallID:    call.ID,
 		Subject:       event.Subject{Type: "tool", Tool: "mcp", Command: s.Name},
-		Title:         fmt.Sprintf("Start MCP server %s, which is part of omni and runs outside the sandbox.", s.Name),
+		Title:         shippedTitle(s),
 		ReasonCode:    event.ReasonMCPServer,
 		Justification: in.Justification,
 		Options:       []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
@@ -70,6 +79,33 @@ func approveShipped(ctx context.Context, call tools.Call, s Server, in input, en
 		return refused("starting %s was not approved, so it is not running.%s", s.Name, decision.Said())
 	}
 	return nil
+}
+
+// floorServers is the tool pattern of the floor's ask before an MCP server's steps
+// in a marked session, `tool mcp:* tainted ask`.
+const floorServers = "mcp:*"
+
+// shippedBrowser says s is one of omni's own browsers: the signed-out one or the
+// practice one. An own server of the daemon's has no launcher, and no other tier is
+// let past the floor here.
+func shippedBrowser(s Server) bool {
+	if s.launcher == nil {
+		return false
+	}
+	switch s.launcher.Tier(s.Name) {
+	case event.TierBrowse, event.TierPractice:
+		return true
+	}
+	return false
+}
+
+// shippedTitle is what a person is asked when a rule asks before one of omni's own
+// servers starts. A browser is named as the person knows it.
+func shippedTitle(s Server) string {
+	if shippedBrowser(s) {
+		return "Open omni's browser for this task? It is part of omni, and each page and step in it is asked about as usual."
+	}
+	return fmt.Sprintf("Start MCP server %s, which is part of omni and runs outside the sandbox.", s.Name)
 }
 
 // connectShipped opens a server and connects to it, and closing the connection gives

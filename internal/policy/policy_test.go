@@ -605,4 +605,31 @@ func TestFloorAsksIsOnlyTheFloor(t *testing.T) {
 	if v.FloorAsks("edit") {
 		t.Error("bash's floor counted for edit")
 	}
+	// Starting one of omni's own servers in a marked session: the floor's MCP ask, and
+	// only while no rule anyone wrote asks too (internal/mcp lets omni's browser start
+	// past that ask alone).
+	start := tool("mcp:omni.browser/:start")
+	for _, c := range []struct {
+		name   string
+		layers Layers
+		want   bool
+	}{
+		{"no rules", Layers{}, true},
+		{"the owner asks", Layers{User: rules(t, "tool mcp:omni.browser/:start * ask\n")}, false},
+		{"the org asks of taint", Layers{Org: rules(t, "tool mcp:* tainted ask\n")}, false},
+		{"a repo asks", Layers{Repo: [][]Rule{rules(t, "tool mcp:* * ask\n")}}, false},
+	} {
+		for _, k := range []event.TaintKind{event.TaintPage, event.TaintFile, event.TaintPeer} {
+			v, err := New(c.layers).Check(ctx, taintedBy(start, k))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := v.FloorAsks("mcp:*"); got != c.want {
+				t.Errorf("%s, %s: FloorAsks(mcp:*) = %v (%+v)", c.name, k, got, v)
+			}
+		}
+	}
+	if v, _ := New(Layers{}).Check(ctx, taintedBy(start, event.TaintPage)); v.FloorAsks("bash") {
+		t.Error("the MCP floor counted for bash")
+	}
 }
