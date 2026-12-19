@@ -83,7 +83,7 @@ func FitImage(data []byte, longEdge int, scratch string) ([]byte, string, error)
 	}
 	// A format made for drawings and screens may be better kept as a PNG.
 	lossless := format == "BMP" || format == "ICO" || format == "PSD"
-	return fitDecodable(converted, "PNG", longEdge, lossless)
+	return fitDecodable(converted, PictureFormat(converted), longEdge, lossless)
 }
 
 // fitDecodable is fitImage for what Go can decode. Lossless says the picture may
@@ -343,19 +343,71 @@ func convertImage(data []byte, format string, longEdge int, scratch string) ([]b
 	if tooLarge(w, h, color.RGBAModel) {
 		return nil, fmt.Errorf("it is too large, at %dx%d", w, h)
 	}
-	out := filepath.Join(dir, "out.png")
-	args := []string{"-s", "format", "png"}
+	// A tiled or HDR photo can come out of one route as a black picture with no error,
+	// which a model then describes as black. So what comes out is looked at, and the
+	// next way of asking tried: first scaled by the system, then at full size and
+	// scaled here, then as a JPEG with its colours matched to sRGB.
+	type route struct {
+		name string
+		args []string
+	}
+	scaled := []string{"-s", "format", "png"}
 	if max(w, h) > longEdge { // -Z would also make a small picture larger
-		args = append(args, "-Z", strconv.Itoa(longEdge))
+		scaled = append(scaled, "-Z", strconv.Itoa(longEdge))
 	}
-	if _, err := sips(append(args, in, "--out", out)...); err != nil {
-		return nil, errUnreadable
+	routes := []route{
+		{"out.png", scaled},
+		{"out.png", []string{"-s", "format", "png"}},
+		{"out.jpg", []string{"-s", "format", "jpeg", "-m", "/System/Library/ColorSync/Profiles/sRGB Profile.icc"}},
 	}
-	converted, err := os.ReadFile(out)
+	var failed error = errUnreadable
+	for i, r := range routes {
+		if i == 1 && len(scaled) == 3 { // the first route was already full size
+			continue
+		}
+		out := filepath.Join(dir, r.name)
+		_ = os.Remove(out)
+		if _, err := sips(append(append([]string(nil), r.args...), in, "--out", out)...); err != nil {
+			continue
+		}
+		converted, err := os.ReadFile(out)
+		if err != nil {
+			continue
+		}
+		if blank(converted) {
+			failed = errBlack
+			continue
+		}
+		return converted, nil
+	}
+	return nil, failed
+}
+
+// errBlack is a conversion that came out as one flat black picture on every way tried.
+var errBlack = errors.New("the Mac turned it into an all-black picture, so omni can't show it as it looks")
+
+// blank says a converted picture is all black, or all clear: nothing of a photo. It
+// samples a grid of its pixels, so a large one costs a decode and no more.
+func blank(data []byte) bool {
+	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, errUnreadable
+		return false // fitDecodable says what is wrong with it
 	}
-	return converted, nil
+	b := img.Bounds()
+	if b.Dx() <= 0 || b.Dy() <= 0 {
+		return false
+	}
+	const grid = 48
+	for gy := range grid {
+		for gx := range grid {
+			x, y := b.Min.X+(2*gx+1)*b.Dx()/(2*grid), b.Min.Y+(2*gy+1)*b.Dy()/(2*grid)
+			r, g, bl, a := img.At(x, y).RGBA()
+			if a>>8 > 8 && (r>>8 > 3 || g>>8 > 3 || bl>>8 > 3) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // sipsExtension is the file name ending macOS knows a format by.

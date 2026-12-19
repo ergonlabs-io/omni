@@ -433,3 +433,38 @@ func TestTextIsNotAPicture(t *testing.T) {
 		}
 	}
 }
+
+func TestABlackConversionIsNotShown(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 200, 300))
+	for i := 3; i < len(img.Pix); i += 4 {
+		img.Pix[i] = 255 // opaque black
+	}
+	encode := func() []byte {
+		var b bytes.Buffer
+		if err := png.Encode(&b, img); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	if !blank(encode()) {
+		t.Error("a black picture was not called blank")
+	}
+	for y := 100; y < 300; y++ { // blue water below a pale sky
+		for x := 0; x < 200; x++ {
+			img.SetRGBA(x, y, color.RGBA{30, 100, 220, 255})
+		}
+	}
+	if blank(encode()) {
+		t.Error("a picture of blue water was called blank")
+	}
+}
+
+func TestAHEICKeepsItsColoursThroughTheConversion(t *testing.T) {
+	data, _, err := FitImage(heicOf(t, cameraJPEG(t, 3024, 4032, 1)), 0, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if blank(data) {
+		t.Fatal("a HEIC came out blank")
+	}
+}
