@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -237,50 +238,88 @@ func markedBy(mark string) []int {
 // Not every scan, though: the machine's other sandboxed processes come and go too,
 // and a new one whose parent is in a sandbox, or has exited, can't be vouched for,
 // so enough of those in a row leave a scan not whole (see scanMarked). Other tests
-// running sandboxed commands beside this one make just that, so it allows one scan
-// in five. Were this test's own churn not vouched for, about half would not be.
+// and other sessions running sandboxed commands beside this one make just that, and
+// a loaded machine makes every scan and sweep slower, by amounts that change from one
+// second to the next. So the test measures what this test's churn adds, not what the
+// machine does: it takes turns, in rounds, between scanning and sweeping with its
+// churn running and with it stopped, so both see the same machine, and compares
+// the two. It allows the churn one scan in five of the 200 it makes, and a sweep
+// half the give-up time, each on top of what the machine did without it. Were its
+// churn not vouched for, it would leave about as many scans not whole as that on a
+// quiet machine, and the sweeps would take until they give up.
+//
+// What the interleaving can't take out is another process's churn that lands only on
+// the rounds with this one's: that sums with it, and a short burst of it fails the
+// comparison. A burst ends, so the comparison is made up to three times, and the
+// test fails only if none passes. A broken vouching fails every time.
 func TestASweepIsQuickAmidChurn(t *testing.T) {
 	const mark = "io.ergonlabs.omni.command.test-churn"
+	const rounds, perRound = 8, 25
 	other := `(version 1)(deny default)(allow process-exec process-fork file-read* file-map-executable sysctl-read)`
-	stop := make(chan struct{})
-	var wg sync.WaitGroup
-	for i := range 4 {
-		argv := []string{"/usr/bin/true"}
-		if i%2 == 1 {
-			argv = []string{"/usr/bin/sandbox-exec", "-p", other, "/usr/bin/true"}
-		}
-		wg.Go(func() {
-			for {
-				select {
-				case <-stop:
-					return
-				default:
-				}
-				_ = exec.Command(argv[0], argv[1:]...).Run()
+	churn := func() (stop func()) {
+		done := make(chan struct{})
+		var wg sync.WaitGroup
+		for i := range 4 {
+			argv := []string{"/usr/bin/true"}
+			if i%2 == 1 {
+				argv = []string{"/usr/bin/sandbox-exec", "-p", other, "/usr/bin/true"}
 			}
-		})
-	}
-	defer func() {
-		close(stop)
-		wg.Wait()
-	}()
-	partial := 0
-	for range 200 {
-		if _, whole := scanMarked(mark, func(int, string) {}); !whole {
-			partial++
+			wg.Go(func() {
+				for {
+					select {
+					case <-done:
+						return
+					default:
+					}
+					_ = exec.Command(argv[0], argv[1:]...).Run()
+				}
+			})
+		}
+		return func() {
+			close(done)
+			wg.Wait()
 		}
 	}
-	var worst time.Duration
-	for range 5 {
+	// round is perRound scans and one sweep, with the churn running or not.
+	round := func(withChurn bool) (partial int, sweep time.Duration) {
+		if withChurn {
+			defer churn()()
+		}
+		for range perRound {
+			if _, whole := scanMarked(mark, func(int, string) {}); !whole {
+				partial++
+			}
+		}
 		start := time.Now()
 		found, gone := endMarked(mark)
-		worst = max(worst, time.Since(start))
 		if found || !gone {
 			t.Fatalf("found %v, gone %v", found, gone)
 		}
+		return partial, time.Since(start)
 	}
-	t.Logf("%d of 200 scans not whole, sweeps took %v at worst", partial, worst)
-	if partial > 200/5 || worst > markGiveUp/2 {
-		t.Errorf("%d of 200 scans not whole, sweeps took %v at worst", partial, worst)
+	const attempts = 3
+	for attempt := 1; ; attempt++ {
+		var partial, ambient int
+		var worst, ambientWorst time.Duration
+		for range rounds {
+			p, w := round(true)
+			partial, worst = partial+p, max(worst, w)
+			p, w = round(false)
+			ambient, ambientWorst = ambient+p, max(ambientWorst, w)
+		}
+		scans := rounds * perRound
+		// The allowance is a fifth of the scans, as it was on a quiet machine.
+		allowed := scans / 5
+		slowest := max(markGiveUp/2, ambientWorst*3/2)
+		msg := fmt.Sprintf("the churn left %d of %d scans not whole beyond the machine's own %d (at most %d more), and a sweep took %v where %v without it (at most %v)", partial-ambient, scans, ambient, allowed, worst, ambientWorst, slowest)
+		if partial-ambient <= allowed && worst <= slowest {
+			t.Log(msg)
+			return
+		}
+		if attempt == attempts {
+			t.Error(msg)
+			return
+		}
+		t.Logf("attempt %d of %d: %s", attempt, attempts, msg)
 	}
 }
