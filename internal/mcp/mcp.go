@@ -601,6 +601,12 @@ func (m *Servers) run(ctx context.Context, call tools.Call, in input, env tools.
 	if in.Tool != "" && !s.offers(in.Tool) {
 		return tools.Result{}, refused("the user has turned off %s's tool %q", in.Server, in.Tool)
 	}
+	// omni's browser offers tools only. Its prompts and resources would come back
+	// through paths that save what they carry to disk, where a page's bytes must
+	// never land, so they are refused whatever a later driver offers.
+	if s.browser() && (in.Complete != "" || in.Prompt != "" || in.Resource != "") {
+		return tools.Result{}, refused("%s offers tools only", in.Server)
+	}
 	// Busy from before it connects, so a turn's end can't let go of a browser
 	// between this call taking it and using it.
 	end := m.begin(s, ctx, call, env)
@@ -904,6 +910,13 @@ func (m *Servers) connection(ctx context.Context, call tools.Call, s *server, in
 	}
 	conn.trap = trap
 	m.mu.Lock()
+	if won := s.conn; won != nil && !m.closed {
+		// Another call started the server meanwhile: keep the one connection, so its
+		// lease, its browsing and what it was told stay one, and let this one go.
+		m.mu.Unlock()
+		conn.client.close()
+		return won, nil
+	}
 	closed := m.closed
 	if !closed {
 		s.conn, s.failure = conn, ""

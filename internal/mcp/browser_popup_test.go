@@ -385,3 +385,17 @@ func TestOnlyTheToldSessionSwitches(t *testing.T) {
 		t.Errorf("another session switched: %s", out)
 	}
 }
+
+// omni's browser offers tools only: a prompt, a resource or a completion asked of it
+// is refused before the browser starts, whatever a driver offers.
+func TestTheBrowserOffersToolsOnly(t *testing.T) {
+	t.Parallel()
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	for _, ask := range []string{`"prompt":"p"`, `"resource":"file:///etc/hosts"`, `"complete":"x"`} {
+		l.refused(`{"server":"`+browserName+`",`+ask+`}`, "offers tools only")
+	}
+	if running, _ := l.launcher.Browsing(""); running {
+		t.Error("a refused call started the browser")
+	}
+}
