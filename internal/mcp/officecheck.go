@@ -609,6 +609,34 @@ func otherWorkbook(f string) bool {
 			dotted = true
 		}
 	}
+	// A quoted sheet name holding a path's characters: a sheet's own name can't hold
+	// \ / or :, so '\\srv\share\Book'!A1, 'http://e.example/Book.csv'!A1 or
+	// 'C:\x\Book.ods'!A1 names a file whatever its extension. A string in double
+	// quotes is skipped: it is text, not a reference.
+	for i := 0; i < len(f); i++ {
+		switch f[i] {
+		case '"':
+			for i++; i < len(f) && f[i] != '"'; i++ {
+			}
+		case '\'':
+			path := false
+			for i++; i < len(f); i++ {
+				if f[i] == '\'' {
+					if i+1 < len(f) && f[i+1] == '\'' {
+						i++
+						continue
+					}
+					break
+				}
+				if c := f[i]; c == '\\' || c == '/' || c == ':' {
+					path = true
+				}
+			}
+			if path && i+1 < len(f) && f[i+1] == '!' {
+				return true
+			}
+		}
+	}
 	// An Excel file's extension with no operator between it and a sheet's "!".
 	extension := false
 	for i := 0; i < len(f); i++ {
