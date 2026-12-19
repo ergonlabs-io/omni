@@ -483,6 +483,14 @@ func TestTheListSaysTypedTextIsntShown(t *testing.T) {
 	if text := listed(t, typed, nil, false); !strings.Contains(text, "  what it types isn't shown: omni keeps typed text out of view\n") {
 		t.Errorf("%s", text)
 	}
+	// Nor is it allowed here, where the person can't read it: only a no is.
+	for _, d := range []event.ApprovalOption{event.AllowOnce} {
+		var f *failure
+		err := decide(context.Background(), nil, &approveArgs{id: "apr-1", decision: d}, "ses_1", typed)
+		if !errors.As(err, &f) || f.code != exitUsage || !strings.Contains(f.msg, "can't be allowed here") {
+			t.Errorf("%s of withheld typing: %v", d, err)
+		}
+	}
 }
 
 // The list shows a call's every argument, and the start of each request's digest,

@@ -206,6 +206,29 @@ func TestATaintedApprovalNeedsAToken(t *testing.T) {
 	}
 }
 
+// A terminal's token can't allow typing whose text the terminal withholds: the person
+// would say yes to words they never read. A no still goes through.
+func TestATokenCantAllowTypingItWasntShown(t *testing.T) {
+	h, _ := terminalHarness(t)
+	req := approval("apr_1")
+	req.Subject = event.Subject{Type: "tool", Tool: "browser_type", Consequence: &event.Consequence{
+		Summary: "Type into the form", Site: "https://bank.example",
+		Values: []event.ConsequenceValue{{Label: event.ValueTyped, Value: event.WithheldLen(12)}},
+	}}
+	w, _ := waitingFor(t, h, req)
+	c := h.client("anyone")
+	token := tokenOf(t, c)
+	if e := refused(t, c, "approval.decide", decideParams(w.id, "yes", token), CodeNotPermitted); !strings.Contains(e.Message, "isn't shown here") {
+		t.Fatalf("refused with %q", e.Message)
+	}
+	stillWaiting(t, c, w.id)
+	no := decideParams(w.id, "no", token)
+	no.Decision = event.RejectOnce
+	if rpc[SeqResult](t, c, "approval.decide", no).Seq == 0 {
+		t.Fatal("no seq")
+	}
+}
+
 // A client is told before it asks, in the words it would be refused with, and only
 // what it's told is left open goes through.
 func TestATaintedSessionSaysWhatItRefuses(t *testing.T) {

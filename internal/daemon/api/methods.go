@@ -2174,6 +2174,12 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 		hash = requestHash(*waiting)
 	}
 	person := p.Token != "" && c.holdsToken(p.Token)
+	// A token's yes is a person's, at a terminal, where typed text is withheld from
+	// view: a yes to typing they can't read would be given unseen. omni's own dialog
+	// (approval.confirm) shows the text whole, so that yes is given there.
+	if person && strings.HasPrefix(string(p.Decision), "allow") && waiting != nil && typesWithheld(*waiting) {
+		return SeqResult{}, fail(rpcServerError, CodeNotPermitted, "this step types text that isn't shown here: allow it in omni's app, which shows the text whole, or reject it")
+	}
 	g := decisionGuard(person, hash)
 	if !person {
 		// A child only hears of a parent's taint when it looks, so look.
@@ -2330,4 +2336,13 @@ func (c *call) taskReadOutput(p ReadOutputParams) (ReadOutputResult, error) {
 // reservedClientName reports whether name would read as the daemon itself.
 func reservedClientName(name string) bool {
 	return strings.EqualFold(strings.TrimSpace(name), event.DecidedByOmni)
+}
+
+// typesWithheld says a request types text, or may send text typed before, that its
+// consequence withholds from view.
+func typesWithheld(r event.ApprovalRequest) bool {
+	c := r.Subject.Consequence
+	return c != nil && slices.ContainsFunc(c.Values, func(v event.ConsequenceValue) bool {
+		return (v.Label == event.ValueTyped || v.Label == event.ValueTypedBefore) && event.IsWithheld(v.Value)
+	})
 }

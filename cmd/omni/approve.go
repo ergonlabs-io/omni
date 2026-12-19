@@ -292,6 +292,14 @@ func decide(ctx context.Context, d *daemonConn, a *approveArgs, session event.Se
 			return &failure{code: exitUsage, msg: fmt.Sprintf("approval %s doesn't offer %s", a.id, a.decision),
 				hints: []string{"it offers: " + joinOptions(offered)}}
 		}
+		// A yes to typing that a terminal doesn't show would be a yes to text the person
+		// never read: the list withholds it, as a terminal keeps what it shows. omni's
+		// own dialog and the app show it whole, so the yes is given there.
+		if c := pending[i].Request.Subject.Consequence; c != nil && strings.HasPrefix(string(a.decision), "allow") &&
+			slices.ContainsFunc(c.Values, func(v event.ConsequenceValue) bool { return event.IsWithheld(v.Value) }) {
+			return &failure{code: exitUsage, msg: fmt.Sprintf("approval %s types text this terminal doesn't show, so it can't be allowed here", a.id),
+				hints: []string{"allow it in the omni app, which shows the text whole, or reject it here with --reject"}}
+		}
 		if pending[i].Request.Subject.Type == "ask" && a.decision != event.RejectOnce && a.response == nil {
 			return &failure{code: exitUsage, msg: fmt.Sprintf("approval %s is a question: answer it with --response", a.id),
 				hints: []string{"omni approve shows what it takes"}}
