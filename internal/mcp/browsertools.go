@@ -98,6 +98,7 @@ type browserTool struct {
 var (
 	_ tools.Tool        = (*browserTool)(nil)
 	_ tools.InputLogger = (*browserTool)(nil)
+	_ tools.Doer        = (*browserTool)(nil)
 	_ tools.PolicyNamer = (*browserTool)(nil)
 )
 
@@ -127,6 +128,9 @@ func (t *browserTool) LogInput(raw json.RawMessage) json.RawMessage {
 	}
 	return event.ScrubJSON(raw)
 }
+
+// Doing is the call's words, as its row says once it runs.
+func (t *browserTool) Doing() string { return t.spec.doing }
 
 func (t *browserTool) Run(ctx context.Context, call tools.Call, env tools.Env) (tools.Result, error) {
 	args := call.Input

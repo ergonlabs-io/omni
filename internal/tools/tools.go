@@ -36,6 +36,21 @@ type InputLogger interface {
 	LogInput(input json.RawMessage) json.RawMessage
 }
 
+// Doer is a tool that says in words what a call of it does, as its row's title while
+// the call waits to run, so a row asked about reads the same as once it runs.
+type Doer interface {
+	Doing() string
+}
+
+// PendingTitle is a call's row title before it runs: the tool's words where it has
+// them, else its name.
+func PendingTitle(t Tool, name string) string {
+	if d, ok := t.(Doer); ok && d.Doing() != "" {
+		return d.Doing()
+	}
+	return name
+}
+
 // LoggedInput is input as the log may hold it for a call of t.
 func LoggedInput(t Tool, input json.RawMessage) json.RawMessage {
 	if l, ok := t.(InputLogger); ok {
