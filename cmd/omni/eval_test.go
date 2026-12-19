@@ -145,11 +145,18 @@ func (w *evalWorld) requests() int {
 	return n
 }
 
+// evalLimit only bounds a hang. An experiment is ten native sessions run one after
+// another, each starting a process, a scratch folder and a few turns: about two minutes
+// by itself under race, which a machine with a load average of 200 stretches past the
+// four minutes this once had. Nothing in it waits on the clock, so the time is not a
+// property; the daemon, which has its own limits, is what ends a run that is stuck.
+const evalLimit = 15 * time.Minute
+
 // eval runs omni eval with a time long enough for real turns, and a temp directory
 // of its own to find scratch folders left behind in.
 func (w *evalWorld) eval(t *testing.T, tmp string, args ...string) (stdout, stderr string, code int) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), evalLimit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], append([]string{"eval"}, args...)...)
 	cmd.Env = append(os.Environ(), leashEnv(t), config.HomeEnvVar+"="+w.home, "TMPDIR="+tmp)
