@@ -181,12 +181,26 @@ func main() {
 		fmt.Fprintf(os.Stderr, "not in any Go package: %s\n", strings.Join(p.Ignored, " "))
 	}
 	var cmds [][]string
-	if len(p.Packages) > 0 {
-		test := []string{"go", "test", "-race", "-count=1", "-timeout=30m"}
-		for _, e := range p.Packages {
+	// internal/docs under race is its own command, with a longer limit. Its worker is
+	// the test binary, so the race build compiles the PDF engine about ten times slower,
+	// and the whole package takes 24 to 29 minutes alone: no room under 30 minutes
+	// once other sessions load the machine, and each of its tests is already short. The
+	// gate leaves most of these tests to its plain run for the same reason
+	// (DOCS_RACE_TESTS in scripts/gate.sh); here the whole package runs, with the time
+	// it needs. A hang still ends the run, at an hour.
+	var test, docs []string
+	for _, e := range p.Packages {
+		if e.ImportPath == module+"/internal/docs" {
+			docs = append(docs, e.ImportPath)
+		} else {
 			test = append(test, e.ImportPath)
 		}
-		cmds = append(cmds, test)
+	}
+	if len(test) > 0 {
+		cmds = append(cmds, append([]string{"go", "test", "-race", "-count=1", "-timeout=30m"}, test...))
+	}
+	if len(docs) > 0 {
+		cmds = append(cmds, append([]string{"go", "test", "-race", "-count=1", "-timeout=60m"}, docs...))
 	}
 	if p.Guards {
 		// The root package is in the set already when it is affected; its guards look
