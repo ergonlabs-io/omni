@@ -61,7 +61,9 @@ it('lets exactly the tag UNSIGNED_RELEASE names out unsigned, and only a publish
   expect(signing.run).toContain('[ "$PUBLISH" = true ] && [ "$UNSIGNED_RELEASE" = "$TAG" ]')
 })
 
-it('tells a commit on main from one that is not', () => {
+// It runs a dozen git commands on real repositories, which takes several seconds on a busy
+// Mac: more room than vitest's default 5 s.
+it('tells a commit on main from one that is not', { timeout: 30_000 }, () => {
   const root = mkdtempSync(join(tmpdir(), 'on-main-'))
   try {
     const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }

@@ -51,7 +51,9 @@ module.exports = {
   afterPack: addHost,
   mac: {
     icon: 'packaging/icon.icns',
-    category: 'public.app-category.developer-tools',
+    // Productivity, not developer tools: the app is for people working on their own
+    // documents, and Finder and Launchpad file it by this.
+    category: 'public.app-category.productivity',
     // The dmg is what a person installs from. The zip is what the updater downloads.
     target: ['dmg', 'zip'],
     artifactName: 'omni-${version}-${arch}.${ext}',
