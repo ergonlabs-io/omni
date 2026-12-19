@@ -693,7 +693,7 @@ func TestSettingsSayWhatOmniKeeps(t *testing.T) {
 		t.Fatalf("%+v", got.Sandbox)
 	}
 	joined := strings.Join(got.Sandbox.Rules, "\n")
-	if !strings.Contains(joined, "real provider key") || !strings.Contains(joined, "own permission rules") {
+	if !strings.Contains(joined, "AI key") || !strings.Contains(joined, "own safety rules") {
 		t.Fatalf("%q", joined)
 	}
 }

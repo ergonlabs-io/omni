@@ -171,10 +171,9 @@ func (s *Settings) RefreshGateway(ctx context.Context, p api.GatewayRef) (api.Ga
 
 // listHold is why a provider wasn't asked for its models while the hold is on.
 func listHold(name string) string {
-	return fmt.Sprintf("omni didn't ask %s for its models, because that sends a real credential, and omni isn't using real "+
-		"provider keys yet: native sessions can't reach anything that takes one until their sandbox has had an independent "+
-		"review. It offers the models config names meanwhile. Listing works once you set native.allow_real_credentials in "+
-		"omni.conf yourself.", name)
+	return fmt.Sprintf("omni didn't ask %s for its models, because that would send your key, and omni isn't using AI keys yet: "+
+		"it waits for an independent safety review. It offers the models you named meanwhile. Setting "+
+		"native.allow_real_credentials in omni.conf yourself turns the list on.", name)
 }
 
 // familyListHold is why a provider's own API wasn't asked for its models: no key
@@ -294,7 +293,7 @@ func (s *Settings) list(ctx context.Context, name, origin string, prov provider.
 	case !r.Listed:
 		return s.catalog.note(name, listing{
 			origin: origin, code: api.ListNoList,
-			problem: fmt.Sprintf("%s doesn't list its models, so omni offers the ones config names.", b.Name),
+			problem: fmt.Sprintf("%s doesn't share a list of its models, so omni offers the ones you named.", b.Name),
 		})
 	}
 	models := []string{}

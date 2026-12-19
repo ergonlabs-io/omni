@@ -45,8 +45,12 @@ const SECTIONS: { id: SectionId; label: string; icon: IconName }[] = [
   { id: 'notifications', label: 'Notifications', icon: 'bell' },
   { id: 'models', label: 'AI models', icon: 'model' },
   { id: 'providers', label: 'AI services', icon: 'globe' },
-  { id: 'mcp', label: 'Connected tools', icon: 'plug' },
   { id: 'sandbox', label: 'Safety & privacy', icon: 'shield' },
+]
+
+// What most people never need, folded away under a closed heading until asked for.
+const ADVANCED: { id: SectionId; label: string; icon: IconName }[] = [
+  { id: 'mcp', label: 'Connected tools', icon: 'plug' },
   { id: 'project', label: 'This folder', icon: 'project' },
 ]
 
@@ -64,6 +68,7 @@ type Props = {
 
 export function Settings({ api, theme, onTheme, onClose, start = 'general', preview, project, focus, onNewSession }: Props) {
   const [section, setSection] = useState<SectionId>(start)
+  const [advanced, setAdvanced] = useState(() => ADVANCED.some((s) => s.id === start))
   const dialog = useRef<HTMLDivElement>(null)
   useDialog(dialog, onClose, preview)
 
@@ -78,6 +83,17 @@ export function Settings({ api, theme, onTheme, onClose, start = 'general', prev
               <span>{s.label}</span>
             </button>
           ))}
+          <button className="set-tab set-advanced" aria-expanded={advanced || ADVANCED.some((s) => s.id === section)} onClick={() => setAdvanced((on) => !on)}>
+            <Icon name={advanced || ADVANCED.some((s) => s.id === section) ? 'chevronDown' : 'chevronRight'} size={15} />
+            <span>Advanced</span>
+          </button>
+          {(advanced || ADVANCED.some((s) => s.id === section)) &&
+            ADVANCED.map((s) => (
+              <button key={s.id} className={s.id === section ? 'set-tab set-sub-tab on' : 'set-tab set-sub-tab'} aria-current={s.id === section ? 'page' : undefined} onClick={() => setSection(s.id)}>
+                <Icon name={s.icon} size={15} />
+                <span>{s.label}</span>
+              </button>
+            ))}
         </nav>
         <div className="set-body">
           <button className="icon-btn set-close" aria-label="Close settings" title="Close  Esc" onClick={onClose}>
@@ -128,8 +144,8 @@ function usePrefs(): [Prefs, (change: Partial<Prefs>) => void] {
 
 const VIEW_OPTIONS = [
   { value: 'normal', label: 'Normal' },
-  { value: 'thinking', label: 'Thinking' },
-  { value: 'verbose', label: 'Verbose' },
+  { value: 'thinking', label: 'With its thinking' },
+  { value: 'verbose', label: 'Everything' },
 ]
 
 function General({ theme, onTheme }: { theme: ThemeChoice; onTheme: (next: ThemeChoice) => void }) {
@@ -169,7 +185,7 @@ function General({ theme, onTheme }: { theme: ThemeChoice; onTheme: (next: Theme
       <Row label="On battery too">
         <Switch label="Keep awake on battery" on={prefs.keepAwake && prefs.keepAwakeOnBattery} onChange={(keepAwakeOnBattery) => change({ keepAwakeOnBattery })} />
       </Row>
-      <Row label="Version" note="omni’s command line has a copy of its own, and either may have started the daemon.">
+      <Row label="Version" note="Which copy of omni is running behind this app.">
         <DaemonVersions />
       </Row>
     </>
@@ -277,7 +293,7 @@ function Models({ api, onGateways }: { api: SetupApi | undefined; onGateways: ()
       <Head title="AI models" />
       <Row
         label="Default model"
-        note={list?.locked ? 'Set in omni.conf, which wins over this app. Change it there.' : 'What a new session uses. Running sessions keep theirs.'}
+        note={list?.locked ? 'Set in your own settings file, which wins over this app. Change it there.' : 'What a new session uses. Running sessions keep theirs.'}
       >
         {offered.length > 0 ? (
           <span className="select">
@@ -394,7 +410,7 @@ function McpServers({ api }: { api: SetupApi | undefined }) {
   const list = servers.value
   return (
     <>
-      <Head title="Connected tools">Sign-ins for the online tools omni can use. They’re kept safely in your Mac’s keychain, each tied to one web address, and a session never sees them.</Head>
+      <Head title="Connected tools">Online tools omni can use, such as a calendar or notes app. Your sign-ins are kept safely on this Mac, and a session never sees them.</Head>
       {(problem || servers.problem) && <Bad>{problem ?? servers.problem}</Bad>}
 
       {prompt ? (
@@ -407,21 +423,21 @@ function McpServers({ api }: { api: SetupApi | undefined }) {
             if (url.trim()) void begin(url.trim())
           }}
         >
-          <input aria-label="Server URL" placeholder="https://mcp.example.com" value={url} spellCheck={false} onChange={(e) => setUrl(e.target.value)} />
+          <input aria-label="Tool address" placeholder="https://tools.example.com" value={url} spellCheck={false} onChange={(e) => setUrl(e.target.value)} />
           <button className="btn" type="submit" disabled={busy || !url.trim()}>
             Sign in
           </button>
         </form>
       )}
 
-      {list && list.length === 0 && <p className="set-note mcp-empty">No servers yet.</p>}
+      {list && list.length === 0 && <p className="set-note mcp-empty">No tools connected yet.</p>}
       {list && list.length > 0 && (
         <div className="mcp-list">
           {list.map((b) => (
             <div key={b.url} className="set-row">
               <div className="set-label">
                 <span className="mcp-url">{b.url}</span>
-                <p>{[SERVER_STATE[b.state] ?? b.state, b.kind === 'token' ? 'token' : b.authorizationHost].filter(Boolean).join(' · ')}</p>
+                <p>{[SERVER_STATE[b.state] ?? b.state, b.kind === 'token' ? 'access code' : b.authorizationHost].filter(Boolean).join(' · ')}</p>
               </div>
               <div className="set-control mcp-actions">
                 {b.state === 'needs-sign-in' && b.kind !== 'token' && (
@@ -438,8 +454,8 @@ function McpServers({ api }: { api: SetupApi | undefined }) {
         </div>
       )}
 
-      <h4 className="set-sub">A server without sign-in</h4>
-      <p className="set-note">A token stays out of this app. Add it in your own terminal, and it never shows on a screen or a command line.</p>
+      <h4 className="set-sub">A tool that uses an access code</h4>
+      <p className="set-note">The code stays out of this app. Add it in Terminal with this command, so it never shows on a screen.</p>
       <div className="agent-cmd mcp-cmd">
         <code>{tokenCommand}&lt;url&gt;</code>
         <Copy text={tokenCommand} label="Copy the command" />
@@ -461,7 +477,7 @@ function Sandbox({ api }: { api: SetupApi | undefined }) {
   if (!api) return <Offline />
   return (
     <>
-      <Head title="Safety & privacy">Set by omni, so there’s nothing to change here.</Head>
+      <Head title="Safety & privacy">omni sets these for you, so there’s nothing to change here.</Head>
       {problem && <Bad>{problem}</Bad>}
       {value && (
         <>
@@ -483,14 +499,18 @@ function Sandbox({ api }: { api: SetupApi | undefined }) {
               {size(value.data.bytes)}
             </span>
           </Row>
-          <Row label="Recording" note="Full model traffic from agents you run through omni. Native sessions always keep their own log.">
+          <Row label="Recording" note="Whether omni saves everything an agent sends and gets back. It’s off unless you turn it on yourself.">
             <span className="set-value">{yesNo(value.data.recording)}</span>
           </Row>
           {value.data.recording && (
-            <Row label="Keys removed from recordings">
+            <Row label="Keys left out of recordings">
               <span className="set-value">{yesNo(value.data.redact)}</span>
             </Row>
           )}
+          <details className="set-more">
+            <summary>More detail, for developers</summary>
+            <p className="set-note">Claude Code and Codex run under their own permission rules, not omni’s sandbox. Native sessions use a provider key from your environment or omni.conf only after their sandbox has had an independent review. Recording is the proxy’s Interception: Record mode, and native sessions always keep their own log.</p>
+          </details>
         </>
       )}
     </>

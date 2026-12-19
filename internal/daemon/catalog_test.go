@@ -272,7 +272,7 @@ func TestAFailedRefreshKeepsTheList(t *testing.T) {
 	local.fail("404", "")
 	got = refresh(t, s, "local", false)
 	p = group(t, got, "local")
-	if p.List != api.ModelsConfig || p.ReasonCode != api.ListNoList || !strings.Contains(p.Problem, "doesn't list") {
+	if p.List != api.ModelsConfig || p.ReasonCode != api.ListNoList || !strings.Contains(p.Problem, "doesn't share a list") {
 		t.Fatalf("%+v", p)
 	}
 	if strings.Join(offered(got, "local"), ",") != "typed" {
@@ -374,7 +374,7 @@ func TestAGatewayRefreshesWithNoTestCall(t *testing.T) {
 
 	gw.fail("404", "")
 	got, _ = s.RefreshGateway(context.Background(), api.GatewayRef{Name: "acme"})
-	if got.Listed || got.ReasonCode != api.ListNoList || !strings.Contains(got.Problem, "doesn't list") {
+	if got.Listed || got.ReasonCode != api.ListNoList || !strings.Contains(got.Problem, "doesn't share a list") {
 		t.Fatalf("%+v", got)
 	}
 

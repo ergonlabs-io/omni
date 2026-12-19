@@ -675,6 +675,9 @@ button.rail-head:hover .rail-title { color: var(--text); }
 .set-nav h2 { padding: 0 var(--s2) var(--s3); color: var(--text); font: var(--type-lead); }
 .set-tab { display: flex; align-items: center; gap: var(--s2); height: 32px; padding: 0 var(--s2); border: 0; border-radius: var(--r-md); background: none; color: var(--text-2); font: var(--type-ui); text-align: left; transition: background var(--fast), color var(--fast); }
 .set-tab:hover { background: var(--hover); color: var(--text); }
+.set-sub-tab { margin-left: var(--s3); }
+.set-more { margin-top: var(--s3); font: var(--type-sm); color: var(--text-3); }
+.set-more summary { cursor: pointer; }
 .set-tab.on { background: var(--selected); color: var(--text); }
 .set-tab span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .set-tab .icon { flex: none; color: var(--text-3); }
@@ -921,6 +924,7 @@ button.rail-head:hover .rail-title { color: var(--text); }
 .browser-address input:disabled + .browser-address-shown { opacity: .55; }
 .btn.take { flex: none; min-width: 92px; }
 .btn.take.primary { min-width: 72px; }
+.browser-refusal-why { display: block; margin-top: var(--s1); }
 .browser-refusal { flex: none; margin: 0; padding: 0 var(--s3) var(--s2); font: var(--type-sm); color: var(--text-3); }
 
 .browser-step, .browser-held, .browser-note, .browser-strip {

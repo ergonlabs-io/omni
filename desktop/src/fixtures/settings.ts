@@ -119,8 +119,8 @@ export const settingsFixture: SettingsResult = {
       'Commands can read the session’s folders and the system, and write only the folders it was given.',
       'Commands have no network unless you grant it.',
       'Keys, SSH and cloud credentials, and omni’s own files stay hidden, whatever a session is granted.',
-      'Claude Code and Codex run under their own permission rules, not this sandbox.',
-      'Native sessions can’t use real provider keys until their sandbox has had an independent review.',
+      'If you use Claude Code or Codex here, they follow their own safety rules instead.',
+      'omni uses an AI key only if you added it here. Keys it finds elsewhere on your computer aren’t used yet.',
     ],
   },
   data: { home: '/Users/v/.omni', sessions: 42, bytes: 318_000_000, partial: false, recording: false, redact: true },
@@ -206,6 +206,8 @@ const openRouter = () => usable({ name: 'openrouter', url: 'https://openrouter.a
 export const gatewayFixtures: Record<string, GatewayListResult> = {
   none: heldList([]),
   'openrouter-choose': lifted([openRouter()]),
+  // A key is saved but the list of models didn't come: the box says saved, and offers to try again.
+  'openrouter-saved': lifted([{ ...openRouter(), listed: [], state: 'ready' }]),
   held: heldList([acme()]),
   'needs-key': lifted([acme({ keySaved: false, state: 'no_credential' })]),
   ready: lifted([usable(), local]),

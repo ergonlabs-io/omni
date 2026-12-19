@@ -227,7 +227,7 @@ const STATE: Record<string, string> = { ready: 'Ready', held: 'Waiting for real 
 // no key here.
 export function ConfigRow({ row }: { row: Extract<ProviderRow, { kind: 'config' }> }) {
   const p = row.provider
-  const what = p.kind === 'family' ? 'omni can’t keep a key for it yet' : 'Set up in omni.conf, so it’s changed there'
+  const what = p.kind === 'family' ? 'omni can’t keep a key for it yet' : 'Set up in your own settings file, so it’s changed there'
   return (
     <section className="prov-row" role="listitem" aria-label={row.label}>
       <div className="prov-top">

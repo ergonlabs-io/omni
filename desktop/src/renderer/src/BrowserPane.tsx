@@ -126,6 +126,7 @@ export function BrowserPane({ api, offline, over, width, onWidth, onClose, onSto
   // The daemon says beforehand when a takeover would be refused, such as for a browser
   // that keeps no sign-ins. Handing back is never refused.
   const cantTake = !held ? state?.takeoverRefusal || undefined : undefined
+  const [whyNot, setWhyNot] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const step = state?.step
   useEffect(() => {
@@ -219,7 +220,11 @@ export function BrowserPane({ api, offline, over, width, onWidth, onClose, onSto
       )}
       {open && cantTake && (
         <p className="browser-refusal" id="browser-take-refusal">
-          {cantTake}
+          You can’t take over this browser.{' '}
+          <button className="link" type="button" aria-expanded={whyNot} onClick={() => setWhyNot((on) => !on)}>
+            {whyNot ? 'Hide why' : 'Why?'}
+          </button>
+          {whyNot && <span className="browser-refusal-why">{cantTake}</span>}
         </p>
       )}
 
@@ -405,7 +410,7 @@ function Address({ url, disabled, onGo, onDone }: { url: string; disabled?: bool
         aria-label="Address"
         spellCheck={false}
         autoComplete="off"
-        placeholder="localhost:3000"
+        placeholder="example.com"
         disabled={disabled}
         value={editing ?? url}
         onFocus={() => {
@@ -435,7 +440,7 @@ function Address({ url, disabled, onGo, onDone }: { url: string; disabled?: bool
 }
 
 const EMPTY: Record<string, { icon: IconName; title: string; body?: string }> = {
-  off: { icon: 'globe', title: 'This session’s browser', body: 'The agent uses it to check pages on this computer. Open your app here to watch, or take over when it needs you.' },
+  off: { icon: 'globe', title: 'This session’s browser', body: 'The agent uses it to look at web pages for you. You can watch here, or take over when it needs you.' },
   stopped: { icon: 'alert', title: 'The browser stopped' },
   starting: { icon: 'globe', title: 'Starting the browser' },
   refused: { icon: 'shieldOff', title: 'The browser is off for this session' },
@@ -469,7 +474,7 @@ function Empty({ status, state, busy, onOpen }: { status: string; state?: Browse
           Start it again
         </button>
       )}
-      {status === 'off' && servers.length === 0 && <p className="browser-empty-hint">Type an address above, such as localhost:3000.</p>}
+      {status === 'off' && servers.length === 0 && <p className="browser-empty-hint">Type a web address above, such as example.com.</p>}
     </div>
   )
 }

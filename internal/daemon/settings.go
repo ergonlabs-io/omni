@@ -35,16 +35,16 @@ var sandboxRules = []string{
 	"Commands can read the session's folders and the system, and write only the folders it was given.",
 	"Commands have no network unless you grant it.",
 	"Keys, SSH and cloud credentials, and omni's own files stay hidden, whatever a session is granted.",
-	"Claude Code and Codex run under their own permission rules, not this sandbox.",
+	"If you use Claude Code or Codex here, they follow their own safety rules instead.",
 }
 
 // externalRules are sandboxRules under sandbox.external, which leaves out what only
 // the sandbox does.
 var externalRules = []string{
-	"omni doesn't sandbox new native sessions' commands: sandbox.external in omni.conf says this machine is already isolated, and only that holds them.",
+	"omni doesn't sandbox commands here: your settings say this computer is already isolated, and only that holds them.",
 	"Reading and editing files through omni keep to the session's folders, and keys, SSH and cloud credentials, and omni's own files stay out of their reach.",
-	"Commands get a short list of environment variables, so keys in omni's own environment don't reach them.",
-	"Claude Code and Codex run under their own permission rules.",
+	"Commands see only a short list of settings from your computer, so keys omni itself holds don't reach them.",
+	"If you use Claude Code or Codex here, they follow their own safety rules.",
 }
 
 // Settings is what a client can see and change about this machine's setup. Choices
@@ -331,7 +331,7 @@ func (s *Settings) Settings() api.SettingsResult {
 	}
 	got.Sandbox.RealCredentials = eff.NativeRealCredentials.V
 	if !eff.NativeRealCredentials.V {
-		got.Sandbox.Rules = append(got.Sandbox.Rules, "Native sessions use a real provider key only if you added it to omni or saved it for a gateway. Keys from your environment or omni.conf wait for an independent review of their sandbox.")
+		got.Sandbox.Rules = append(got.Sandbox.Rules, "omni uses an AI key only if you added it here. Keys it finds elsewhere on your computer aren't used yet.")
 	}
 	got.Data.Recording = eff.RecordEnabled.V && eff.Mode.V != config.ModeOff
 	got.Data.Redact = eff.Redact.V

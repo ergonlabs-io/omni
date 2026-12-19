@@ -163,6 +163,8 @@ const opening: Item[] = [
   diff('t5', 'api/orders.go', 'modify', 41, 6),
   tool('t6', 'edit', 'Create api/errors.go'),
   diff('t6', 'api/errors.go', 'add', 12, 0),
+  // A command step reads as what it does; the command stays under Details.
+  tool('t7doc', 'bash', "cd /Users/v/Documents && omni doc edit 'Tamsin Rook CV.docx' --hash", 'completed', { rawInput: { command: "cd /Users/v/Documents && omni doc edit 'Tamsin Rook CV.docx' --hash" }, rawOutput: { output: 'ok', exitCode: 0 } }),
 ]
 
 // What the daemon says of any tainted session.

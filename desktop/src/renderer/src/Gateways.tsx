@@ -124,7 +124,7 @@ export function Gateways({ api, embedded, onList, replaceKeyOf }: { api: Gateway
       ) : (
         <header className="set-head">
           <h3>Company or custom services</h3>
-          <p>Send omni’s own sessions to your company’s gateway or API, and use its models.</p>
+          <p>Send omni’s own sessions to your company’s AI service, and use its models.</p>
         </header>
       )}
       <WhereTo text={list.destination?.text} remote={list.destination?.kind === 'gateway' || list.destination?.kind === 'backend'} />
@@ -141,7 +141,7 @@ export function Gateways({ api, embedded, onList, replaceKeyOf }: { api: Gateway
           <Icon name="globe" size={20} />
           <p>Nothing added yet. Sessions use each model maker’s own service.</p>
           <button className="btn primary" onClick={() => setForm('new')}>
-            Add a gateway
+            Add a service
           </button>
         </div>
       )}
@@ -194,7 +194,7 @@ export function Gateways({ api, embedded, onList, replaceKeyOf }: { api: Gateway
       )}
       {gateways.length > 0 && !form && (
         <button className="btn gw-add" onClick={() => setForm('new')}>
-          <Icon name="plus" size={14} /> Add a gateway
+          <Icon name="plus" size={14} /> Add a service
         </button>
       )}
 
@@ -293,6 +293,8 @@ function ConnectOpenRouter({ api, existing, locked, onChanged, onDone }: { api: 
 
   const listed = existing?.keySaved ? (existing.listed ?? []) : []
   const choosing = listed.length > 0 && !rekey
+  // A key that's saved but whose model list didn't come is shown as saved, not asked for again.
+  const keyKept = !!existing?.keySaved && listed.length === 0 && !rekey
   const found = listed.filter((m) => m.toLowerCase().includes(search.trim().toLowerCase())).sort()
   const searching = !!search.trim()
   const picks = searching ? [] : RECOMMENDED.filter((m) => listed.includes(m))
@@ -371,6 +373,21 @@ function ConnectOpenRouter({ api, existing, locked, onChanged, onDone }: { api: 
           <div className="gw-line">
             <button className="btn primary" type="submit" disabled={!!busy || !chosen || !!locked}>
               {busy ?? 'Use this model'}
+            </button>
+            <button className="link" type="button" disabled={!!busy} onClick={() => setRekey(true)}>
+              Use a different key
+            </button>
+          </div>
+        </>
+      ) : keyKept ? (
+        <>
+          <p className="agent-note">Your key is saved on this Mac. The list of models didn’t come yet.</p>
+          <div className="gw-line">
+            <button className="btn primary" type="button" disabled={!!busy || !!locked} onClick={() => void run('Getting models…', async () => {
+              const result = await api.refresh(OPENROUTER.name)
+              return result.listed && result.models?.length ? undefined : (result.problem ?? 'OpenRouter listed no models. Try again in a moment.')
+            })}>
+              {busy ?? 'Get the models'}
             </button>
             <button className="link" type="button" disabled={!!busy} onClick={() => setRekey(true)}>
               Use a different key
@@ -713,8 +730,8 @@ function GatewayForm({ api, editing, onCancel, onDone }: { api: GatewayApi; edit
   }
 
   return (
-    <form className="agent-card gw-form" onSubmit={(e) => void submit(e)} aria-label={editing ? `Change ${editing.name}` : 'Add a gateway'}>
-      <h4>{editing ? `Change ${editing.name}` : 'Add a gateway'}</h4>
+    <form className="agent-card gw-form" onSubmit={(e) => void submit(e)} aria-label={editing ? `Change ${editing.name}` : 'Add a service'}>
+      <h4>{editing ? `Change ${editing.name}` : 'Add a service'}</h4>
       <div className="sheet-row">
         <label>
           Name
@@ -728,9 +745,9 @@ function GatewayForm({ api, editing, onCancel, onDone }: { api: GatewayApi; edit
       </div>
 
       <div className="gw-field">
-        <span>Default API style</span>
-        <Segments label="Default API style" value={style} options={STYLES} onChange={setStyle} />
-        {style === 'openai' && <span className="gw-hint">omni calls /v1/responses. A gateway with only /v1/chat/completions won’t work.</span>}
+        <span>Kind of service</span>
+        <Segments label="Kind of service" value={style} options={STYLES} onChange={setStyle} />
+        {style === 'openai' && <span className="gw-hint">omni calls /v1/responses. A service with only /v1/chat/completions won’t work.</span>}
       </div>
 
       <div className="gw-field">
@@ -761,8 +778,8 @@ function GatewayForm({ api, editing, onCancel, onDone }: { api: GatewayApi; edit
 
       {style === 'anthropic' && credential !== 'none' && (
         <div className="gw-field">
-          <span>How the gateway wants the key</span>
-          <Segments label="How the gateway wants the key" value={auth} options={AUTH} onChange={setAuth} />
+          <span>How the service wants the key</span>
+          <Segments label="How the service wants the key" value={auth} options={AUTH} onChange={setAuth} />
         </div>
       )}
 
@@ -770,7 +787,7 @@ function GatewayForm({ api, editing, onCancel, onDone }: { api: GatewayApi; edit
         <label>
           Models, one per line
           <textarea rows={3} value={models} spellCheck={false} placeholder="claude-sonnet-5" onChange={(e) => setModels(e.target.value)} />
-          <span className="gw-hint">Only if the gateway can’t list its own.</span>
+          <span className="gw-hint">Only if the service can’t list its own.</span>
         </label>
         <label>
           Routing headers, one per line

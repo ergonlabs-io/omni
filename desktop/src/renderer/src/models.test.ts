@@ -36,7 +36,7 @@ describe('model picker', () => {
     expect(lines[0]).toBeUndefined()
     expect(lines[1]).toBeUndefined()
     expect(lines[2]).toMatch(/^acme: acme refused the key\. Listed /)
-    expect(lines[3]).toMatch(/hasn’t been asked/)
+    expect(lines[3]).toMatch(/hasn’t shared its models/)
     expect(heldLine(list)).toMatch(/OpenAI/)
     expect(heldLine({ ...list, providers: [] })).toBeUndefined()
   })

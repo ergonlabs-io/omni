@@ -175,7 +175,7 @@ describe('a row', () => {
 
   it('shows a provider omni.conf sets up, with nothing to change', () => {
     const html = renderToStaticMarkup(<ConfigRow row={{ kind: 'config', name: 'ollama', label: 'ollama', provider: { name: 'ollama', kind: 'backend', label: 'ollama', state: 'ready', list: 'listed' } }} />)
-    expect(html).toContain('Set up in omni.conf')
+    expect(html).toContain('Set up in your own settings file')
     expect(html).not.toContain('<button')
   })
 })

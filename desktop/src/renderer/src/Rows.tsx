@@ -30,6 +30,7 @@ import type { PutBackApi } from './putBackApi'
 import { SANDBOX_NOTE, SandboxNote } from './SandboxNote'
 import { sentence } from './sentence'
 import { isDelivery, type Senders, sendWord } from './peerMessage'
+import { plainStep } from './plainStep'
 import { toolDetail, type ToolDetail } from './toolDetail'
 import type { Decide } from './useScenarioLog'
 
@@ -141,7 +142,7 @@ function ToolRow({ row, log, view, found, folded, readCapture }: { row: Row; log
   const [kept, setKept] = useState<unknown>(undefined)
   const capture = isKind(item, 'tool_call') && item.status === 'failed' ? item.capture : undefined
   const detail = useMemo(
-    () => (isKind(item, 'tool_call') ? toolDetail(item.rawInput, kept ?? item.rawOutput, item.title, item.tool) : undefined),
+    () => (isKind(item, 'tool_call') ? toolDetail(item.rawInput, kept ?? item.rawOutput, plainStep(item.title) ? '' : item.title, item.tool) : undefined),
     [item, kept],
   )
   const failed = isKind(item, 'tool_call') && item.status === 'failed'
@@ -167,7 +168,9 @@ function ToolRow({ row, log, view, found, folded, readCapture }: { row: Row; log
   // A browser step that ended says what it did in omni's words ("Opened …"), so its
   // row reads that rather than what it was doing.
   const did = log.rows.find((r) => isKind(r.item, 'activity') && r.item.toolCallId === item.toolCallId)
-  const title = did && isKind(did.item, 'activity') && did.item.text ? did.item.text : item.title
+  const asked = (item.rawInput as { command?: unknown } | null | undefined)?.command
+  const plain = typeof asked === 'string' && asked === item.title ? plainStep(asked) : undefined
+  const title = did && isKind(did.item, 'activity') && did.item.text ? did.item.text : (plain ?? item.title)
   const hasDetail = !!detail
   return (
     <div className="tool-block" data-item={item.id}>

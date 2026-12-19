@@ -60,6 +60,13 @@ describe('connecting OpenRouter from a key', () => {
     expect(html).not.toContain('.omni')
   })
 
+  it('shows a saved key as saved when its list of models is still to come', () => {
+    const html = page('openrouter-saved')
+    expect(html).toContain('Your key is saved on this Mac')
+    expect(html).toContain('Get the models')
+    expect(html).not.toContain('type="password"')
+  })
+
   it('offers the listed models once the key is saved, with none picked for the person', () => {
     const html = page('openrouter-choose')
     expect(html).toContain('Search 5 models')

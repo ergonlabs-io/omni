@@ -45,7 +45,7 @@ export function listLine(p: ModelProvider): string | undefined {
     case 'stale':
       return `${p.label}: ${p.problem ?? 'this list may be out of date.'}${when ? ` Listed ${when}.` : ''}`
   }
-  if (p.reasonCode === 'not_refreshed') return `${p.label} hasn’t been asked for its models yet, so this shows the models you’ve set up.`
+  if (p.reasonCode === 'not_refreshed') return `${p.label} hasn’t shared its models yet. Choose Refresh model lists to see them. Until then you see the models you’ve set up.`
   if (p.problem) return `${p.label}: ${p.problem}`
   return undefined
 }
