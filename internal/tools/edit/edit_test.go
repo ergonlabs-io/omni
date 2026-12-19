@@ -417,6 +417,18 @@ func TestRetryOfDeleteAndMove(t *testing.T) {
 	b.wantContent("dest", "y\n")
 }
 
+// A file an edit deletes is in the Trash, and the result says it can be taken back,
+// as the trash tool's does.
+func TestAnEditDeleteSaysTheFileCanBeTakenBack(t *testing.T) {
+	b := newBench(t)
+	b.file("gone", "x\n")
+	out := b.patch("*** Begin Patch\n*** Delete File: gone\n*** End Patch")
+	wantApplied(t, out)
+	if len(out.Files) != 1 || out.Files[0].Trash == "" || !strings.Contains(out.Message, "Moved 1 deleted file to the Trash. The person can take it back from the Trash") {
+		t.Errorf("%+v", out)
+	}
+}
+
 func TestRetrySpelledDifferentlyIsStillARetry(t *testing.T) {
 	b := newBench(t)
 	b.file("f", "a\n")

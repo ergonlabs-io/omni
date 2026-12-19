@@ -79,17 +79,22 @@ func (s *Session) askBeforeDeleting(ctx context.Context, call tools.Call, env to
 		return err
 	}
 	if decision.Decision != event.AllowOnce {
-		// The no is to this step, as the person saw it: what it would do is named, and
-		// so are their own words when they gave any. Testing caught an agent told only
-		// "the person said no to deleting" a file, whose step also made the Trash
-		// folder, tell them they had declined the deletion, and try again the way they
-		// had just said not to.
-		if decision.IsAutomatic {
-			return fmt.Errorf("this step, %s, was not approved, so nothing ran and their files are as they were", what)
-		}
-		return fmt.Errorf("the person said no to this step, %s, so nothing of it ran and their files are as they were.%s", what, decision.Said())
+		return deleteRefused(decision, what)
 	}
 	return nil
+}
+
+// deleteRefused is what the agent hears of a no to a delete. The no is to this step,
+// as the person saw it: what it would do is named, and so are their own words when
+// they gave any. Testing caught an agent told only "the person said no to deleting" a
+// file, whose step also made the Trash folder, tell them they had declined the
+// deletion, and try again the way they had just said not to. A no nobody gave (the
+// session stopped, the ask expired) isn't called the person's.
+func deleteRefused(decision event.ApprovalDecision, what string) error {
+	if decision.IsAutomatic {
+		return fmt.Errorf("this step, %s, was not approved, so nothing ran and their files are as they were", what)
+	}
+	return fmt.Errorf("the person said no to this step, %s, so nothing of it ran and their files are as they were.%s", what, decision.Said())
 }
 
 // deletion is what of d is the person's to be asked about.

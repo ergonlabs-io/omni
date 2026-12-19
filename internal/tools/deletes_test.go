@@ -142,8 +142,26 @@ func TestInterceptTrash(t *testing.T) {
 func TestTrashMisuse(t *testing.T) {
 	for cmd, want := range map[string]string{
 		`cd /x && ls -la && trash "groceries.txt" && echo done`: TrashNotAloneRefused,
-		`trash a; ls`:                            TrashNotAloneRefused,
-		`trash -v a.txt`:                         TrashNotAloneRefused,
+		`trash a; ls`:             TrashNotAloneRefused,
+		`trash -v a.txt`:          TrashLoneRefused,
+		`trash "$f"`:              TrashLoneRefused,
+		`trash a.txt 2>/dev/null`: TrashLoneRefused,
+		// Questions about trash move nothing.
+		`command -v trash`: "",
+		`which trash`:      "",
+		`type trash`:       "",
+		`trash --help`:     "",
+		`trash`:            "",
+		// The Trash folder however it is spelt.
+		`ls ~/\.Trash`:                           TrashFolderRefused,
+		`ls ~/.Tras?/`:                           TrashFolderRefused,
+		`ls ~/.T""rash/`:                         TrashFolderRefused,
+		`ls ~/.[Tt]rash`:                         TrashFolderRefused,
+		`cd ~ && ls .Trash`:                      TrashFolderRefused,
+		`cd && mv a .trash/`:                     TrashFolderRefused,
+		`cd $HOME; ls -a .Trash`:                 TrashFolderRefused,
+		`ls ~/*`:                                 "",
+		`cd Docs && ls .Trash`:                   "",
 		`ls | xargs trash`:                       TrashNotAloneRefused,
 		`find . -name '*.log' -exec trash {} \;`: TrashNotAloneRefused,
 		`sh -c 'trash a.txt'`:                    TrashNotAloneRefused,
@@ -214,5 +232,23 @@ func TestDeletesReadsAnEditAsTheEditToolDoes(t *testing.T) {
 	d := Deletes("edit", in, "/w", "/h")
 	if d.Trash || len(d.Paths) != 0 || !slices.Equal(d.Moves, []Move{{From: "/w/notes.txt", Word: "notes.txt", To: "/elsewhere/notes.txt"}}) {
 		t.Errorf("a move: %+v", d)
+	}
+}
+
+// Every way of running trash that omni can see is either the lone trash the trash tool
+// takes or refused, whether or not the delete check reads it as a Trash: nothing runs
+// trash in bash where it would reach the Trash unasked.
+func TestEveryWayOfRunningTrashIsTakenOrRefused(t *testing.T) {
+	for _, cmd := range []string{
+		"trash a", "trash a b && ls", "ls; trash a", "trash a | cat", "trash -v a", `trash "$f"`, "trash a 2>/dev/null",
+		"sudo trash a", "env X=1 trash a", "/usr/bin/trash a", `echo "$(trash a)"`, "ls `trash a`", "x=$(trash a)",
+		"xargs trash < list", "find . -exec trash {} ;", "sh -c 'trash a'", "zsh -c \"trash a\"",
+		"ls ~/.Trash", `ls ~/.T""rash`, "cd ~ && ls .Trash",
+	} {
+		_, lone := InterceptTrash(cmd, "/w")
+		_, refused := TrashMisuse(cmd)
+		if !lone && !refused {
+			t.Errorf("%s: neither taken nor refused", cmd)
+		}
 	}
 }

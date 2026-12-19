@@ -184,9 +184,15 @@ func commandDeletes(name string, args []string, at *shellPlace, d *Deletion, dep
 			commandDeletes(rest[0], rest[1:], at, d, depth)
 		}
 	case TrashToolName:
-		// /usr/bin/trash: the files go to the Trash, but they go all the same.
+		// /usr/bin/trash: the files go to the Trash, but they go all the same. With
+		// nothing to move it is a question about trash ("trash --help", "command -v
+		// trash"), which moves nothing.
+		ops := operands(args)
+		if len(ops) == 0 {
+			return
+		}
 		d.Trash = true
-		for _, a := range operands(args) {
+		for _, a := range ops {
 			at.target(a, d)
 		}
 	case "osascript":
@@ -497,12 +503,17 @@ func TrashMisuse(command string) (string, bool) {
 	// What a heredoc feeds a command is its text, not commands: a note that says
 	// "trash" or a script that names the Trash folder isn't refused for it.
 	command = withoutHeredocs(command)
-	if trashFolder.MatchString(command) {
+	if namesTrashFolder(command) {
 		return TrashFolderRefused, true
 	}
 	var d Deletion
 	shellDeletes(command, &shellPlace{}, &d, 0)
 	if d.Trash {
+		// A trash on its own that InterceptTrash still couldn't take has flags, a
+		// variable or a redirect: the agent is told that, not that it chained.
+		if commands, _ := lexShell(command); len(commands) == 1 && len(commands[0].words) > 0 && path.Base(commands[0].words[0]) == TrashToolName {
+			return TrashLoneRefused, true
+		}
 		return TrashNotAloneRefused, true
 	}
 	// A substitution inside quotes isn't split into commands: its text is read for
@@ -516,10 +527,44 @@ func TrashMisuse(command string) (string, bool) {
 // trashCommand is trash where a substitution starts.
 var trashCommand = regexp.MustCompile("(`|\\$\\()\\s*(\\S*/)?trash(\\s|$|[;&|)`])")
 
-// trashFolder is a path with the Trash folder in it, in any case: the disk ignores case.
-// It is a folder below another one (~/.Trash, $HOME/.Trash, /Volumes/x/.Trashes), so a
-// bare name, as a backup's --exclude .Trash writes it, is left alone.
-var trashFolder = regexp.MustCompile(`(?i)/\.trash(es)?($|[/\s'"\x60;&|)])`)
+// namesTrashFolder says a command names the Trash folder: ~/.Trash, $HOME/.Trash, a
+// volume's .Trashes, in any case (the disk ignores case), however it is quoted or
+// escaped, and as a pattern that could match it (~/.Tras?). It is a folder below
+// another one, so a bare name, as a backup's --exclude .Trash writes it, is left
+// alone, unless the command has gone home first (cd ~), where a bare .Trash is the
+// person's. A pattern has to start with the dot, as the shell's do, so ~/* isn't it.
+func namesTrashFolder(command string) bool {
+	plain := strings.NewReplacer(`"`, "", `'`, "", `\`, "").Replace(command)
+	home := cdHome.MatchString(plain)
+	for _, word := range shellWordSplit.Split(plain, -1) {
+		for i, seg := range strings.Split(word, "/") {
+			if (i > 0 || home) && trashSegment(seg) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// trashSegment says one part of a path is, or as a pattern could be, the Trash folder.
+func trashSegment(seg string) bool {
+	seg = strings.ToLower(seg)
+	if !strings.HasPrefix(seg, ".") {
+		return false
+	}
+	for _, name := range []string{".trash", ".trashes"} {
+		if ok, err := path.Match(seg, name); err == nil && ok {
+			return true
+		}
+	}
+	return false
+}
+
+// shellWordSplit splits a command where a path can't go on.
+var shellWordSplit = regexp.MustCompile("[\\s;&|()<>`=]+")
+
+// cdHome is a cd to the home folder.
+var cdHome = regexp.MustCompile(`(^|[;&|(\s])cd(\s+(~|\$HOME|\$\{HOME\})/?)?\s*($|[;&|)])`)
 
 // heredocStart is a heredoc's opening, <<WORD, <<-WORD or a quoted word.
 var heredocStart = regexp.MustCompile(`<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?`)
@@ -548,6 +593,8 @@ const (
 	TrashNotAloneRefused = "omni didn't run this command, and nothing in it ran: it moves files to the Trash together with other commands, or through another program. " +
 		"To move the person's files to the Trash, run `trash <paths>` as a bash call of its own, with nothing before or after it (no cd, &&, ;, | or flags), " +
 		"with paths from the working directory. The person is asked first."
+	TrashLoneRefused = "omni didn't run this command, and nothing in it ran: trash takes only plain paths here, with no flags, variables (such as $f), patterns it can't match, or redirects (such as 2>/dev/null). " +
+		"Run `trash <paths>` with each path written out, from the working directory. The person is asked first."
 	TrashFolderRefused = "omni didn't run this command, and nothing in it ran: it names the Trash folder, which is the person's. " +
 		"Never create, read or write in the Trash folder, or move files into it yourself. " +
 		"To move the person's files to the Trash, run `trash <paths>` as a bash call of its own; if that fails, tell the person what happened."

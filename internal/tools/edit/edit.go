@@ -345,6 +345,18 @@ func (t *Tool) run(ctx context.Context, call tools.Call, env tools.Env) (tools.R
 		out.Anchors = changedAnchors(plan.changes[0].new, plan.changes[0].splices, env.Secrets.FileLines(plan.changes[0].abs, plan.changes[0].source(), plan.changes[0].old.at))
 		out.Message = "Line numbers below an edit have moved; use these anchors, not older ones."
 	}
+	// A file the edit deleted is in the Trash: said once it is there, as the trash
+	// tool says it, so the person hears they can take it back.
+	trashed := 0
+	for _, f := range files {
+		if f.Trash != "" {
+			trashed++
+		}
+	}
+	if trashed > 0 {
+		out.Message = strings.TrimSpace(out.Message + " " + fmt.Sprintf("Moved %d deleted %s to the Trash. The person can take %s back from the Trash, or by putting this turn back.",
+			trashed, plural(trashed, "file", "files"), plural(trashed, "it", "them")))
+	}
 	return result(out)
 }
 

@@ -58,6 +58,13 @@ describe('toolDetail', () => {
     expect(refused.note).toBeUndefined()
   })
 
+  it('says a file an edit deleted can be taken back from the Trash', () => {
+    const one = toolDetail({ patch: '*** Delete File: old.txt' }, { status: 'applied', files: [{ path: 'old.txt', change: 'delete', trash: '/T/old.txt' }] }, 'old.txt', 'edit')!
+    expect(one.note).toBe('Moved “old.txt” to the Trash. You can take it back from the Trash, or by putting this turn back.')
+    const none = toolDetail({ patch: '*** Delete File: old.txt' }, { status: 'applied', files: [{ path: 'old.txt', change: 'delete' }] }, 'old.txt', 'edit')
+    expect(none?.note ?? '').not.toContain('Trash')
+  })
+
   it('keeps JSON for a tool it doesn’t know', () => {
     expect(toolDetail({}, { content: [1] }, 'mcp', 'mcp')!.rest).toContain('content')
     expect(toolDetail({}, { error: { code: 7 } }, 'x', 'toString')!.rest).toContain('code')

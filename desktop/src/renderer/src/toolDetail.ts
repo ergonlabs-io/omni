@@ -116,9 +116,16 @@ function trashFacts(out: Record<string, unknown>, detail: ToolDetail): void {
 }
 
 function editFacts(out: Record<string, unknown>, detail: ToolDetail): void {
+  const files = Array.isArray(out.files) ? out.files.map(record) : []
+  // A file an edit deleted went to the Trash, as one the trash step moves: said from
+  // the files the edit reports are there, not from its message.
+  const trashed = files.filter((f) => typeof f?.path === 'string' && typeof f?.trash === 'string' && f.trash)
+  if (trashed.length > 0) {
+    const them = trashed.length === 1 ? 'it' : 'them'
+    detail.note = `Moved ${trashed.length === 1 ? `“${trashed[0]!.path as string}”` : `${trashed.length} files`} to the Trash. You can take ${them} back from the Trash, or by putting this turn back.`
+  }
   if (typeof out.message === 'string' && out.message) detail.note ??= out.message
   if (out.status === 'rejected' && !detail.problem && !detail.text) detail.problem = 'The edit was rejected, and nothing was changed.'
-  const files = Array.isArray(out.files) ? out.files.map(record) : []
   // One file is named in the title and counted on the row. More are listed here.
   if (files.length < 2) return
   for (const f of files) {

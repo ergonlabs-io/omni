@@ -336,6 +336,19 @@ func TestAnEditMovingAFileOutIsAskedAbout(t *testing.T) {
 	}
 }
 
+// A no nobody gave is "not approved", never "the person said no".
+func TestADeleteNoNobodyGaveIsNotThePersons(t *testing.T) {
+	t.Parallel()
+	err := deleteRefused(event.Expired("a1", event.ReasonSessionStopped), `moving "a.txt" to the Trash`)
+	if err == nil || !strings.Contains(err.Error(), "was not approved") || strings.Contains(err.Error(), "person said no") {
+		t.Errorf("%v", err)
+	}
+	err = deleteRefused(event.ApprovalDecision{ApprovalID: "a1", Decision: event.RejectOnce, By: "7:omni-app:x"}, `moving "a.txt" to the Trash`)
+	if err == nil || !strings.Contains(err.Error(), "the person said no to this step, moving \"a.txt\" to the Trash") {
+		t.Errorf("%v", err)
+	}
+}
+
 // After omni doc says it can't do something, looking for another program for it is
 // refused before it runs, in that turn; the same command is not refused before it.
 func TestAfterOmniDocRefusesAHuntForAnotherProgramIsRefused(t *testing.T) {

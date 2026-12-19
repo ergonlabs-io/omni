@@ -866,3 +866,18 @@ func TestAFrozenRepositoryTakesAShareInItsPlace(t *testing.T) {
 		t.Fatalf("asked %v, held %v", asked, held)
 	}
 }
+
+// A sandboxed command can't send Apple events, so it can't have the Finder move a
+// file to the Trash (osascript ... move POSIX file ... to trash, delete, and the like)
+// however the script is written: tools.TrashMisuse needn't read every way of saying
+// it. Apple events go through the appleeventsd service, which no profile names.
+func TestSeatbeltSendsNoAppleEvents(t *testing.T) {
+	t.Parallel()
+	for name, profile := range map[string]string{"base": seatbeltBase, "library": seatbeltLibrary, "network": seatbeltNetwork, "egress": seatbeltEgress, "gpu": seatbeltGPU} {
+		for _, banned := range []string{"appleevent", "coreservices", "(allow mach-lookup)", "(allow appleevent-send"} {
+			if strings.Contains(strings.ToLower(profile), strings.ToLower(banned)) {
+				t.Errorf("the %s profile names %s", name, banned)
+			}
+		}
+	}
+}
