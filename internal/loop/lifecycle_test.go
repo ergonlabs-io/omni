@@ -399,11 +399,8 @@ func crashWithCommand(t *testing.T, b *bench) int {
 	child.Wait()
 
 	ctx := context.Background()
-	lease, err := b.store.Acquire(ctx, sessionID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b.lease = lease
+	b.lease = reacquire(t, b.store, sessionID)
+	var err error
 	if b.log, err = b.store.Open(ctx, sessionID); err != nil {
 		t.Fatal(err)
 	}

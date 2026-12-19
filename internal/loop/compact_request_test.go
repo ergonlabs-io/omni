@@ -466,10 +466,7 @@ func TestACrashDuringARequestLeavesTheSessionAsItWas(t *testing.T) {
 			if err := b.lease.Release(); err != nil {
 				t.Fatal(err)
 			}
-			var err error
-			if b.lease, err = b.store.Acquire(context.Background(), sessionID); err != nil {
-				t.Fatal(err)
-			}
+			b.lease = reacquire(t, b.store, sessionID)
 
 			asked := len(b.backend.Requests())
 			if err := b.session().Settle(context.Background()); err != nil {

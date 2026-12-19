@@ -345,6 +345,28 @@ func poll(limit time.Duration, cond func() bool) bool {
 	}
 }
 
+// reacquire takes the session's lease again after Release. Release closes the lock's
+// descriptor before it returns, but a flock goes only when every copy of that open
+// file is closed, and a command another test is starting in the meantime holds one
+// until its exec, which on a busy machine is long enough to be seen: the lock is then
+// still held for a moment, and Acquire says so. That moment is the only thing waited
+// out. Any other error, or a lease that is never freed, fails the test.
+func reacquire(t *testing.T, store sessionlog.Store, id event.SessionID) sessionlog.Lease {
+	t.Helper()
+	var lease sessionlog.Lease
+	var err error
+	if !poll(testTimeout, func() bool {
+		lease, err = store.Acquire(context.Background(), id)
+		return !errors.Is(err, sessionlog.ErrLeaseHeld)
+	}) {
+		t.Fatalf("the lease stayed held after it was released: %v", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lease
+}
+
 // waitFollowed returns once the running session has observed everything on the log so
 // far, which is when anything a message or command there does at once has been done.
 // It is what a "nothing happened" check waits for, in place of a sleep.
