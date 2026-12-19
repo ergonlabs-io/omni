@@ -182,6 +182,13 @@ describe('the screen', () => {
     expect(html).toMatch(/>Delete</)
   })
 
+  it('leads with a schedule’s title where it has one, and keeps its prompt whole under it', () => {
+    const html = draw()
+    expect(html).toContain('<strong>“Weekly invoices”</strong>')
+    expect(html).toContain('<p class="sched-prompt">Summarise last week’s invoices in this folder</p>')
+    expect(html).toContain('<strong>List the files added since yesterday</strong>')
+  })
+
   it('shows every run and what happened in it', () => {
     const html = draw('runs')
     for (const word of ['Done', 'Didn’t run (2 times)', 'A safety check blocked a step', 'Timed out', 'Needs your input']) expect(html).toContain(word)

@@ -67,13 +67,58 @@ describe('ApprovalCard', () => {
 
   it('names what goes to the Trash, and lists a long list under Details', () => {
     const one = draw('approval-trash')
-    expect(one).toContain('Move “groceries.txt” to the Trash')
+    expect(one).toContain('Move “groceries.txt” from “Documents” to the Trash')
     expect(one).toContain('Exactly what it moves')
     expect(one).not.toContain('Details:')
     const many = draw('approval-trash-many')
     expect(many).toContain('and 4 more')
-    expect(many).toContain('Details: all 7 files')
+    expect(many).toContain('Details: all 7 items')
     expect(many).toContain('/Users/sam/Documents/IMG_2042.jpg')
+  })
+
+  it('draws an edit omni could say as its exact pieces, with the call as sent under Details', () => {
+    const html = draw('approval-edit')
+    expect(html).toContain('Change “party.txt” in every place')
+    expect(html).toContain('The file')
+    expect(html).toContain('/Users/sam/Documents/party.txt')
+    expect(html).toContain('Takes out, in every place it appears')
+    expect(html).toContain('Saturday at 7')
+    expect(html).toContain('Puts in')
+    expect(html).toContain('Sunday at 6')
+    expect(html).toContain('Details: the exact call')
+    const patch = draw('approval-patch')
+    expect(patch).toContain('In the folder')
+    expect(patch).toContain('The change, exactly as written')
+    expect(patch).toContain('+call the plumber on Monday')
+  })
+
+  it('keeps an edit’s JSON open where omni couldn’t say it or the form isn’t drawn', () => {
+    const ask = request('approval-edit')
+    const unsaid = draw('approval-edit', undefined, { ...ask, described: false })
+    expect(unsaid).not.toContain('Details: the exact call')
+    expect(unsaid).not.toContain('Takes out')
+    const odd = JSON.stringify({ path: '/Users/sam/a.txt', old_str: 'a', new_str: 'b', create: 'x' })
+    const other = draw('approval-edit', undefined, { ...ask, subject: { ...ask.subject, command: odd } })
+    expect(other).not.toContain('Details: the exact call')
+    expect(other).toContain('create')
+    const wrapped = draw('approval-edit', undefined, { ...ask, subject: { ...ask.subject, wrapped: true } })
+    expect(wrapped).not.toContain('Takes out')
+  })
+
+  it('says when a schedule runs in words, calls its title the agent’s, and shows its prompt and check exactly', () => {
+    const html = draw('approval-schedule')
+    expect(html).toContain('Set up a task to run every Monday at 9:00')
+    expect(html).toContain('The agent calls it')
+    expect(html).toContain('Monday inbox tidy')
+    expect(html).toContain('Look in Downloads for new invoices and move them to Documents/Invoices.')
+    expect(html).toContain('ls ~/Downloads | grep -i invoice')
+    expect(html).toContain('0 9 * * 1')
+    expect(html).toContain('Details: the exact call')
+    // In a tainted session too, the prompt and check are drawn open, outside Details.
+    const tainted = renderToStaticMarkup(<ApprovalCard request={request('approval-schedule')} tainted onDecide={() => {}} here={false} />)
+    const open = tainted.slice(0, tainted.indexOf('Details: the exact call'))
+    expect(open).toContain('Look in Downloads for new invoices')
+    expect(open).toContain('ls ~/Downloads | grep -i invoice')
   })
 
   it('keeps Allow once in the same place on every card', () => {

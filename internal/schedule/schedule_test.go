@@ -158,6 +158,14 @@ func TestPlanRefuses(t *testing.T) {
 		{Spec{Prompt: "p", In: "10m", OnMissed: "maybe"}, "onMissed"},
 		{Spec{Prompt: "p", In: "10m", MaxTokensTotal: -1}, "negative"},
 		{Spec{Prompt: strings.Repeat("p", MaxPromptBytes+1), In: "10m"}, "over the limit"},
+		{Spec{Prompt: "p", In: "10m", Title: strings.Repeat("t", MaxTitleRunes+1)}, "short name"},
+		{Spec{Prompt: "p", In: "10m", Title: " padded"}, "short name"},
+		{Spec{Prompt: "p", In: "10m", Title: "two\nlines"}, "one line"},
+		{Spec{Prompt: "p", In: "10m", Title: "hidden\u202eeman"}, "one line"},
+		{Spec{Prompt: "p", In: "10m", Title: "בדיקה"}, "one line"},
+		{Spec{Prompt: "p", In: "10m", Title: "𞤀𞤁"}, "one line"},
+		{Spec{Prompt: "p", In: "10m", Title: "Tidy” Runs: once, today “ok"}, "quote marks"},
+		{Spec{Prompt: "p", In: "10m", Title: "Sam's files"}, "quote marks"},
 	}
 	for _, c := range cases {
 		_, err := Plan(c.spec, now)
@@ -420,5 +428,13 @@ func TestTheTermsSayTheSpendCaps(t *testing.T) {
 		if got := count(n); got != want {
 			t.Errorf("count(%d) = %q, want %q", n, got, want)
 		}
+	}
+}
+
+// A schedule keeps the short name it was given, which the person's list shows.
+func TestAScheduleKeepsItsTitle(t *testing.T) {
+	sch, err := Plan(Spec{Prompt: "p", Cron: "0 9 * * 1", Title: "Monday check of Desktop mess"}, now)
+	if err != nil || sch.Title != "Monday check of Desktop mess" {
+		t.Fatalf("%q, %v", sch.Title, err)
 	}
 }

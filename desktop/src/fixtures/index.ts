@@ -355,12 +355,49 @@ const trashAsk = (id: string, names: string[], summary: string) => {
     justification: null,
   })
 }
-const trashOne = trashAsk('a13', ['groceries.txt'], 'Move “groceries.txt” to the Trash')
+const trashOne = trashAsk('a13', ['groceries.txt'], 'Move “groceries.txt” from “Documents” to the Trash')
 const trashMany = trashAsk(
   'a14',
   ['groceries.txt', 'Tom\'s photo (1).jpg', 'old taxes.pdf', 'notes.txt', 'draft.docx', 'IMG_2041.jpg', 'IMG_2042.jpg'],
-  'Move 7 files to the Trash: “groceries.txt”, “Tom\'s photo (1).jpg”, “old taxes.pdf” and 4 more',
+  'Move 7 items from “Documents” to the Trash: “groceries.txt”, “Tom\'s photo (1).jpg”, “old taxes.pdf” and 4 more',
 )
+
+// An edit omni could say: its line, then the call's exact pieces under their names, and
+// the call as sent one press away.
+const editCommand = JSON.stringify({ path: '/Users/sam/Documents/party.txt', old_str: 'Saturday at 7', new_str: 'Sunday at 6', replace_all: true })
+const editAsk = approval('a15', editCommand, {
+  subject: { type: 'tool', tool: 'edit', command: editCommand },
+  question: 'Allow omni to change this file?',
+  summary: 'Change “party.txt” in every place “Saturday at 7” appears',
+  described: true,
+  title: 'Allow omni to change this file?',
+  reasonCode: 'session_tainted',
+  justification: null,
+})
+const patchText = '*** Begin Patch\n*** Add File: notes/shopping.txt\n+milk\n+bread\n*** Update File: notes/todo.txt\n@@\n-call the plumber\n+call the plumber on Monday\n*** End Patch'
+const patchCommand = JSON.stringify({ patch: patchText, workdir: '/Users/sam/Documents' })
+const patchAsk = approval('a16', patchCommand, {
+  subject: { type: 'tool', tool: 'edit', command: patchCommand },
+  question: 'Allow omni to change these files?',
+  summary: 'Make the file “shopping.txt” with 2 lines and change the file “todo.txt”',
+  described: true,
+  title: 'Allow omni to change these files?',
+  reasonCode: 'session_tainted',
+  justification: null,
+})
+// A schedule: when it runs in words, its title as the agent's, its prompt and check
+// exactly, and the call as sent one press away.
+const scheduleTerms = { when: 'every Monday at 9:00, until Monday 18 January 2027', title: 'Monday inbox tidy', prompt: 'Look in Downloads for new invoices and move them to Documents/Invoices.', check: 'ls ~/Downloads | grep -i invoice', cron: '0 9 * * 1' }
+const scheduleCommand = `title "Monday inbox tidy" then timetable "0 9 * * 1" then check "ls ~/Downloads | grep -i invoice" then prompt "Look in Downloads for new invoices and move them to Documents/Invoices."`
+const scheduleAsk = approval('a17', scheduleCommand, {
+  subject: { type: 'tool', tool: 'mcp', source: 'mcp:omni', command: scheduleCommand, schedule: scheduleTerms },
+  question: 'Allow omni to set up this schedule?',
+  summary: 'Set up a task to run every Monday at 9:00, until Monday 18 January 2027, first running a command the agent wrote to see whether to go on',
+  described: true,
+  title: 'every Monday at 9:00 until 18 January 2027',
+  reasonCode: 'schedule',
+  justification: null,
+})
 
 const askRequest = (id: string, responseSchema: unknown): Item & ApprovalRequest => ({
   id,
@@ -934,6 +971,33 @@ export const scenarios: Scenario[] = [
     session: session({ id: 'approval-trash', name: 'tidy-documents', state: 'requires_action' }),
     entries: log([you('u1', 'Please delete groceries.txt.'), note('n1', 'turn_started'), trashOne]),
     pending: [trashOne],
+  },
+  {
+    id: 'approval-edit',
+    title: 'Change a file',
+    note: 'omni says the change in a line; the whole path, what it takes out and what it puts in follow exactly, and the call as sent is under Details.',
+    project: 'photos',
+    session: session({ id: 'approval-edit', name: 'party-plans', state: 'requires_action' }),
+    entries: log([you('u1', 'Move the party to Sunday at 6.'), note('n1', 'turn_started'), editAsk]),
+    pending: [editAsk],
+  },
+  {
+    id: 'approval-patch',
+    title: 'Change several files at once',
+    note: 'A patch is said by what it does to each file; the patch itself follows exactly.',
+    project: 'photos',
+    session: session({ id: 'approval-patch', name: 'party-plans', state: 'requires_action' }),
+    entries: log([you('u1', 'Start a shopping list and fix my to-do.'), note('n1', 'turn_started'), patchAsk]),
+    pending: [patchAsk],
+  },
+  {
+    id: 'approval-schedule',
+    title: 'Set up a weekly schedule',
+    note: 'When it runs in words, the title as the agent’s, and the prompt and check exactly; the call as sent is under Details.',
+    project: 'photos',
+    session: session({ id: 'approval-schedule', name: 'invoices', state: 'requires_action' }),
+    entries: log([you('u1', 'Every Monday morning, tidy my invoices.'), note('n1', 'turn_started'), scheduleAsk]),
+    pending: [scheduleAsk],
   },
   {
     id: 'approval-trash-many',

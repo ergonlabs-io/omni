@@ -51,14 +51,18 @@ func Step(r event.ApprovalRequest) (string, bool) {
 			return line, true
 		}
 		return "Change the document " + quote(s.Document.Path), true
-	case r.ReasonCode == event.ReasonSchedule:
-		return "Set up a task that runs on its own later", true
+	case s.Schedule != nil && r.ReasonCode == event.ReasonSchedule:
+		return schedule(*s.Schedule), true
 	case onlyHosts(s):
 		sites, ok := siteNames(s.Hosts)
 		if !ok {
 			return Unknown, false
 		}
 		return "Let commands you allow reach " + sites + " from now on", true
+	}
+	if s.Wrapped && ownTool(s.Tool) {
+		// A wrapped agent's tool of the same name is its own, and does what it does.
+		return Unknown, false
 	}
 	switch s.Tool {
 	case "bash":
@@ -147,6 +151,9 @@ func siteNames(hosts []string) (string, bool) {
 	return joinAnd(said), len(said) > 0
 }
 
+// ownTool says a tool's name is one of omni's own that it words by what the call does.
+func ownTool(tool string) bool { return tool == "bash" || tool == "trash" || tool == "edit" }
+
 // plainTool is a tool's name a question can say as it is.
 func plainTool(tool string) bool {
 	for _, c := range tool {
@@ -167,7 +174,7 @@ func Question(r event.ApprovalRequest) string {
 		return "Allow omni to do this?"
 	case s.Document != nil:
 		return "Allow omni to change this document?"
-	case r.ReasonCode == event.ReasonSchedule:
+	case s.Schedule != nil && r.ReasonCode == event.ReasonSchedule:
 		return "Allow omni to set up this task?"
 	case onlyHosts(s):
 		if sites, ok := siteNames(s.Hosts); ok {
@@ -180,6 +187,8 @@ func Question(r event.ApprovalRequest) string {
 		return "Allow omni to run this command with full access to your Mac?"
 	case strings.HasPrefix(s.Source, "mcp:"):
 		return policy.TaintGateTitle("mcp")
+	case s.Wrapped && ownTool(s.Tool):
+		return "Allow omni to use this tool?"
 	case plainTool(s.Tool):
 		return policy.TaintGateTitle(s.Tool)
 	case s.Tool != "":
@@ -265,6 +274,9 @@ func plainName(s string) bool {
 	if s == "" || len([]rune(s)) > maxName || strings.HasPrefix(s, " ") || strings.HasSuffix(s, " ") || strings.Contains(s, "  ") {
 		return false
 	}
+	if !readsAsOne(s) {
+		return false
+	}
 	for _, r := range s {
 		switch {
 		case r < 0x7f && (r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'):
@@ -275,6 +287,47 @@ func plainName(s string) bool {
 		}
 	}
 	return true
+}
+
+// readsAsOne says a name draws as the one name it is, in a line that may name others:
+// no two spaces of any kind in a row, which hide how many there are; no right-to-left
+// letters, which reorder what is drawn around them; no letter that draws as a quote
+// mark (ʼ, ʻ, ʺ); and no comma and space beside a single quote mark, which can make
+// one name read as two ("a’, ‘b").
+func readsAsOne(s string) bool {
+	space := false
+	for _, r := range s {
+		if unicode.IsSpace(r) {
+			if space {
+				return false
+			}
+			space = true
+		} else {
+			space = false
+		}
+		if rightToLeft(r) || strings.ContainsRune("ʹʺʻʼʽˈˊˋˮ˝ꞌ", r) {
+			return false
+		}
+	}
+	return !strings.Contains(s, ", ") || !strings.ContainsAny(s, "'‘’‛′")
+}
+
+// rightToLeft says r is drawn right to left: Hebrew, Arabic and the other scripts
+// written that way, and their presentation forms.
+func rightToLeft(r rune) bool {
+	return r >= 0x0590 && r <= 0x08ff || r >= 0xfb1d && r <= 0xfdff || r >= 0xfe70 && r <= 0xfeff ||
+		r >= 0x10800 && r <= 0x10fff || r >= 0x1e800 && r <= 0x1efff
+}
+
+// schedule is a schedule's ask in one line, in omni's words alone: when it runs and
+// until when, and that a command runs first where one does. The name the agent gave it
+// is shown apart from this line, as the agent's, so it can't speak in omni's voice.
+func schedule(t event.ScheduleTerms) string {
+	line := "Set up a task to run " + t.When
+	if t.Check != "" {
+		line += ", first running a command the agent wrote to see whether to go on"
+	}
+	return line
 }
 
 // quote is a name as a line shows it.

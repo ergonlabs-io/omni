@@ -206,7 +206,7 @@ func (c *claude) control(r *runner, id string, raw json.RawMessage) {
 		whole.Reset()
 		whole.Write(input)
 	}
-	subject := event.Subject{Type: "tool", Tool: req.ToolName, Command: whole.String()}
+	subject := event.Subject{Type: "tool", Tool: req.ToolName, Command: whole.String(), Wrapped: true}
 	// The turn is in the ID because the agent's request IDs are its own: one that
 	// repeats must not read as already answered.
 	r.ask(event.ApprovalID(fmt.Sprintf("claude:%s:%s", r.turn, id)), event.ApprovalRequest{

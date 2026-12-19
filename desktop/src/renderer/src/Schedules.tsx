@@ -292,11 +292,14 @@ function Card({ schedule: s, api, onChanged, onOpen, now, open, deleting }: { sc
   }
 
   return (
-    <li className="sched-card" aria-label={s.prompt}>
+    <li className="sched-card" aria-label={s.title || s.prompt}>
       <div className="sched-top">
-        <strong>{s.prompt}</strong>
+        {/* A short title, where the schedule has one, leads in quotes, as the agent's; the
+            prompt it runs stays under it, whole. */}
+        <strong>{s.title ? `“${s.title}”` : s.prompt}</strong>
         <span className={`sched-badge ${state.tone}`}>{state.word}</span>
       </div>
+      {s.title && <p className="sched-prompt">{s.prompt}</p>}
       <p className="home-keys">
         {whenWords(s)}
         {s.folder && <> · in {folderName(s.folder)}</>}

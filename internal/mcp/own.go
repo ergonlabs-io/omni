@@ -18,6 +18,8 @@ import (
 type Proposal struct {
 	Title   string
 	Command string
+	// Schedule is a schedule's terms in omni's words, for its ask's plain line.
+	Schedule *event.ScheduleTerms
 }
 
 // Own is a server of the daemon's own, in the daemon, for one session. It has no
@@ -90,7 +92,7 @@ func (m *Servers) approveOwn(ctx context.Context, call tools.Call, s *server, de
 		req := event.ApprovalRequest{
 			ApprovalID:    event.ApprovalID("apr-" + call.ID),
 			ToolCallID:    call.ID,
-			Subject:       event.Subject{Type: "tool", Tool: "mcp", Command: proposal.Command},
+			Subject:       event.Subject{Type: "tool", Tool: "mcp", Command: proposal.Command, Schedule: proposal.Schedule},
 			Title:         proposal.Title,
 			ReasonCode:    event.ReasonSchedule,
 			Justification: in.Justification,

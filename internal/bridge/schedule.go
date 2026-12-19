@@ -36,6 +36,7 @@ type Schedules interface {
 const (
 	scheduleCreateSchema = `{"type":"object","additionalProperties":false,"required":["prompt"],"properties":{` +
 		`"prompt":{"type":"string","description":"What the session will be given. It can't be changed later."},` +
+		`"title":{"type":"string","description":"A short name for the schedule in the person's own words, such as \"Monday check of the Desktop mess folder\": up to 60 characters, one line, with no quote marks. The person sees it on the ask and in their list of schedules."},` +
 		`"check":{"type":"string","description":"With cron, a command to run at each time, in this session's sandbox with no network and no model call. The prompt only runs when it finds something, and what it printed comes with it. It can't be changed later."},` +
 		`"wake":{"type":"string","enum":["change","exit","success","failure"],"description":"What a check has to find: its exit code or output changed (the default), its exit code changed, it exited 0, or it didn't."},` +
 		`"at":{"type":"string","description":"An RFC 3339 time, to run once."},` +
@@ -58,7 +59,7 @@ var scheduleTools = []struct {
 }{
 	{
 		ToolScheduleCreate,
-		"Ask to run a prompt later: once, with at or in, or again and again, with cron. With check it is a watch, which costs no model call until the command finds something. A person has to approve it, unless it is a one-shot under an hour with a person here. A cron schedule ends: after expiresIn, or 7 days if that is left out, so \"every Monday\" with no expiresIn runs once. If the person wants it to go on, set expiresIn for as long as they want, up to 30 days (720h). When it is made, tell the person the end date the answer gives, for example \"I'll check every Monday until 20 Dec\". It only runs while the daemon is running on an awake machine, and a daemon restart holds it until a person resumes it.",
+		"Ask to run a prompt later, with a short title the person would give it: once, with at or in, or again and again, with cron. With check it is a watch, which costs no model call until the command finds something. A person has to approve it, unless it is a one-shot under an hour with a person here. A cron schedule ends: after expiresIn, or 7 days if that is left out, so \"every Monday\" with no expiresIn runs once. If the person wants it to go on, set expiresIn for as long as they want, up to 30 days (720h). When it is made, tell the person the end date the answer gives, for example \"I'll check every Monday until 20 Dec\". It only runs while the daemon is running on an awake machine, and a daemon restart holds it until a person resumes it.",
 		scheduleCreateSchema,
 		func(ctx context.Context, s Schedules, call event.ToolCallID, args json.RawMessage) (string, error) {
 			return s.Create(ctx, call, args)

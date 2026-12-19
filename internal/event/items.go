@@ -447,6 +447,13 @@ type Subject struct {
 	// model; but its Patch is the document's own words, so a client shows it as
 	// content, never as omni's.
 	Document *DocumentPreview `json:"document,omitempty"`
+	// Schedule is what a schedule a session asks to set up comes to, in omni's words,
+	// set only on that ask.
+	Schedule *ScheduleTerms `json:"schedule,omitempty"`
+	// Wrapped says the step is a wrapped agent's own tool (Claude Code's, Codex's),
+	// which omni only passes on: a tool of its that shares a name with one of omni's
+	// ("edit", "trash") is not omni's, and isn't said in omni's words for it.
+	Wrapped bool `json:"wrapped,omitempty"`
 	// Server is what omni worked out about an MCP server it is asked to start or
 	// connect to, set only for that.
 	Server         *ServerStart    `json:"server,omitempty"`
@@ -454,6 +461,20 @@ type Subject struct {
 	// FieldOrder is the order the asker listed ResponseSchema's properties in. An
 	// object doesn't keep one once it has been decoded, in omni or in a client.
 	FieldOrder []string `json:"fieldOrder,omitempty"`
+}
+
+// ScheduleTerms is a schedule a session asks to set up, as a person is told of it.
+// When is omni's own words for its timetable and end ("every Monday at 09:00, until
+// Monday 18 January 2027"). The rest is the agent's words, exactly as the schedule
+// keeps them, which a client shows quoted: Title, the short name it gave it; Prompt,
+// what each run is given; Check, the command run first each time; and Cron, the exact
+// timetable of one that repeats.
+type ScheduleTerms struct {
+	When   string `json:"when"`
+	Title  string `json:"title,omitempty"`
+	Prompt string `json:"prompt"`
+	Check  string `json:"check,omitempty"`
+	Cron   string `json:"cron,omitempty"`
 }
 
 // ServerStart is an MCP server as omni found it before asking to start one. omni

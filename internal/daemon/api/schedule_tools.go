@@ -114,7 +114,8 @@ func (t *scheduleTools) vet(ctx context.Context, tool string, args json.RawMessa
 	if short {
 		return nil, nil
 	}
-	return &mcp.Proposal{Title: sch.Terms(), Command: shown(sch)}, nil
+	terms := &event.ScheduleTerms{When: sch.When(), Title: sch.Title, Prompt: sch.Prompt, Check: sch.Check, Cron: sch.Cron}
+	return &mcp.Proposal{Title: sch.Terms(), Command: shown(sch), Schedule: terms}, nil
 }
 
 // shown is the words a model wrote that a person is agreeing to, in full and exactly.
@@ -122,8 +123,11 @@ func (t *scheduleTools) vet(ctx context.Context, tool string, args json.RawMessa
 // which can't say every timetable, so the exact one is here for the person to check.
 func shown(sch schedule.Schedule) string {
 	out := ""
+	if sch.Title != "" {
+		out = "title " + strconv.Quote(sch.Title) + " then "
+	}
 	if sch.Recurring() {
-		out = "timetable " + strconv.Quote(sch.Cron) + " then "
+		out += "timetable " + strconv.Quote(sch.Cron) + " then "
 	}
 	if sch.Check == "" {
 		if out == "" {

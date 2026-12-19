@@ -5,6 +5,7 @@ import {
   type Consequence,
   type ApprovalRefusal,
   type ApprovalRequest,
+  type ScheduleTerms,
   deciderName,
   decisionLabel,
   endedLabel,
@@ -12,7 +13,7 @@ import {
   optionLabel,
   scopeLabel,
 } from '@ergonlabs/omni-client'
-import { askedFor, callArgs, fullReach, networkReach, sites, unaskedWords, WHY_ASKED_LEAD, WHY_ASKED_TAIL } from './approvalWords'
+import { askedFor, callArgs, editParts, fullReach, type Part, networkReach, sites, unaskedWords, WHY_ASKED_LEAD, WHY_ASKED_TAIL } from './approvalWords'
 import { AskCard } from './AskCard'
 import { sourceName } from './askForm'
 import { appApproves, AtATerminal, openOptions } from './AtATerminal'
@@ -63,11 +64,15 @@ export function ApprovalCard({ request, decision, tainted, taintWhy, refusal, on
   const reach = subject.escalation === 'network' ? networkReach(request.title) : undefined
   const full = subject.escalation === 'full' ? fullReach(request.title) : undefined
   const gate = allowGate(whole)
-  const trashed = subject.tool === 'trash' && !subject.source && request.described ? trashPaths(subject.command) : []
+  const trashed = subject.tool === 'trash' && !subject.source && !subject.wrapped && request.described ? trashPaths(subject.command) : []
   const hosts = subject.hosts ?? []
   // A long command folds away only where nothing from outside could be in it and it
   // leaves the sandbox for nothing: elsewhere every line is shown, as the dialog does.
   const folds = !tainted && !subject.escalation && !request.described
+  // A step omni could say, drawn as its exact pieces under their names; the call as sent
+  // stays one press away. An edit in a form not drawn here keeps its JSON open.
+  const parts = subject.tool === 'edit' && !subject.source && !subject.wrapped && request.described && subject.command ? editParts(subject.command) : undefined
+  const plan = subject.schedule ?? undefined
 
   return (
     <section className="card" aria-label="Approval request">
@@ -94,7 +99,7 @@ export function ApprovalCard({ request, decision, tainted, taintWhy, refusal, on
         {trashed.length > MAX_TRASH_NAMED && (
           // omni's line names the first few; this names the rest, one a line.
           <details className="cmd-fold">
-            <summary>Details: all {trashed.length} files</summary>
+            <summary>Details: all {trashed.length} items</summary>
             <ul className="trash-list">
               {trashed.map((p, i) => (
                 <li key={i}>
@@ -176,8 +181,15 @@ export function ApprovalCard({ request, decision, tainted, taintWhy, refusal, on
           </div>
         )}
         {subject.consequence && <ConsequenceFacts consequence={subject.consequence} whole={whole} />}
-        {subject.command ? (
-          <Command command={subject.command} name={request.reasonCode === 'mcp_sampling' ? 'Whole prompt' : subject.tool === 'trash' && !subject.source ? 'Exactly what it moves' : subject.tool === 'mcp' ? 'Exactly what it sends' : 'Exactly what it runs'} folds={folds} />
+        {plan && <ScheduleFacts terms={plan} />}
+        {parts && <PartsView parts={parts} />}
+        {subject.command && (plan || parts) ? (
+          <details className="cmd-fold">
+            <summary>Details: the exact call</summary>
+            <Command command={subject.command} name="Exactly what it sends" folds={false} />
+          </details>
+        ) : subject.command ? (
+          <Command command={subject.command} name={request.reasonCode === 'mcp_sampling' ? 'Whole prompt' : subject.tool === 'trash' && !subject.source && !subject.wrapped ? 'Exactly what it moves' : subject.tool === 'mcp' ? 'Exactly what it sends' : 'Exactly what it runs'} folds={folds} />
         ) : (
           !known && (
             <div>
@@ -438,6 +450,40 @@ export function WholeAddressView({ found, typed = false }: { found: WholeState; 
         )
       })
   }
+}
+
+// ScheduleFacts are what a schedule agrees to: when it runs in words, and its prompt,
+// check and timetable exactly, never folded. The title is the agent's, so it is
+// called that.
+function ScheduleFacts({ terms }: { terms: ScheduleTerms }) {
+  return (
+    <div className="consequence">
+      {terms.title && <PartsView parts={[{ label: 'The agent calls it', text: terms.title }]} />}
+      <div>
+        <span className="label">Runs: </span>
+        <Marked text={terms.when} />
+      </div>
+      <PartsView parts={[{ label: 'What it asks the agent to do, exactly', text: terms.prompt }, ...(terms.check ? [{ label: 'The command it runs first to see whether to go on, exactly', text: terms.check }] : []), ...(terms.cron ? [{ label: 'Timetable, as written', text: terms.cron }] : [])]} />
+    </div>
+  )
+}
+
+// PartsView draws exact pieces of a call, each whole and marked under its label.
+function PartsView({ parts }: { parts: Part[] }) {
+  return (
+    <div>
+      {parts.map((p, i) => (
+        <div key={i}>
+          <div className="label">{p.label}</div>
+          {p.text !== '' && (
+            <div className="cmd">
+              <MarkedLines text={p.text} />
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  )
 }
 
 // MAX_TRASH_NAMED is how many files omni's line names before it counts the rest

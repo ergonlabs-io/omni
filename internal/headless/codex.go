@@ -266,12 +266,12 @@ func (c *codex) request(r *runner, id json.RawMessage, method string, params jso
 	switch method {
 	case "item/commandExecution/requestApproval":
 		cmd := commandText(p.Command)
-		req = event.ApprovalRequest{Subject: event.Subject{Type: "tool", Tool: "commandExecution", Command: cmd}, Title: "Codex asks to run a command"}
+		req = event.ApprovalRequest{Subject: event.Subject{Type: "tool", Tool: "commandExecution", Command: cmd, Wrapped: true}, Title: "Codex asks to run a command"}
 		if cmd != "" {
 			req.Title += ": " + event.Excerpt(cmd, 200)
 		}
 	case "item/fileChange/requestApproval":
-		req = event.ApprovalRequest{Subject: event.Subject{Type: "tool", Tool: "fileChange"}, Title: "Codex asks to change files"}
+		req = event.ApprovalRequest{Subject: event.Subject{Type: "tool", Tool: "fileChange", Wrapped: true}, Title: "Codex asks to change files"}
 	default:
 		_ = r.write(map[string]any{"id": id, "error": rpcError{Code: -32601, Message: "omni doesn't handle " + method}})
 		return

@@ -248,7 +248,7 @@ func (c *Config) ask(ctx context.Context, call Call) Answer {
 	defer cancel()
 	d, err := c.Session.Ask(ctx, event.ApprovalRequest{
 		ApprovalID: id,
-		Subject:    event.Subject{Type: "tool", Tool: call.Tool, Command: whole},
+		Subject:    event.Subject{Type: "tool", Tool: call.Tool, Command: whole, Wrapped: true},
 		Title:      "Allow this call in a tainted session?",
 		ReasonCode: event.ReasonPolicy,
 		Options:    []event.ApprovalOption{event.AllowOnce, event.RejectOnce},

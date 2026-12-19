@@ -278,6 +278,7 @@ ScheduleCheck?: ScheduleCheck
 ScheduleFiring?: ScheduleFiring
 ScheduleRef?: ScheduleRef
 ScheduleResult?: ScheduleResult
+ScheduleTerms?: ScheduleTerms
 SchemaUsage?: SchemaUsage
 ScrubParams?: ScrubParams
 ScrubResult?: ScrubResult
@@ -492,11 +493,13 @@ escalation?: (string | null)
 fieldOrder?: (string[] | null)
 hosts?: (string[] | null)
 responseSchema?: unknown
+schedule?: (ScheduleTerms | null)
 server?: (ServerStart | null)
 source?: (string | null)
 tool?: (string | null)
 type: string
 unasked?: (number | null)
+wrapped?: (boolean | null)
 }
 export interface Consequence {
 browser: string
@@ -542,6 +545,13 @@ sheet: string
 export interface CellValue {
 kind: string
 value: string
+}
+export interface ScheduleTerms {
+check?: (string | null)
+cron?: (string | null)
+prompt: string
+title?: (string | null)
+when: string
 }
 export interface ServerStart {
 dir?: (string | null)
@@ -992,6 +1002,7 @@ onMissed?: (string | null)
 prompt: string
 timeLimit?: (string | null)
 timeZone?: (string | null)
+title?: (string | null)
 wake?: (string | null)
 }
 export interface CreateSessionParams {
@@ -1679,6 +1690,7 @@ spent: Spending
 state: string
 timeLimitMs?: (number | null)
 timeZone?: (string | null)
+title?: (string | null)
 wake?: (string | null)
 }
 export interface Run {

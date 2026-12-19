@@ -68,6 +68,8 @@ func allBodies() []Body {
 					Cells: []DocumentCell{{Sheet: "Sheet1", Cell: "B2", Before: &CellValue{Kind: CellText, Value: "old"}, After: &CellValue{Kind: CellNumber, Value: "5"}}}},
 				Server: &ServerStart{Origin: ServerOriginProject, Dir: "/repo/tools", DirWritable: true, Host: "xn--gthub-n2e.com",
 					Place: ServerPlacePublic, LookAlike: "its host name mixes letters from Latin and Cyrillic in one part"},
+				Schedule: &ScheduleTerms{When: "every Monday at 9:00", Title: "Monday tidy", Prompt: "tidy", Check: "ls", Cron: "0 9 * * 1"},
+				Wrapped:  true,
 			},
 			ReasonCode: ReasonSandboxEscalation, Justification: "the tests need it",
 			Options: []ApprovalOption{AllowOnce}, ExpiresAtMs: &done,

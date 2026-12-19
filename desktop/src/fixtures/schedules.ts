@@ -18,6 +18,7 @@ export const demoSchedules: Schedule[] = [
   {
     ...base,
     id: 'sch_weekly',
+    title: 'Weekly invoices',
     prompt: 'Summarise last week’s invoices in this folder',
     cron: '0 9 * * 1',
     state: 'active',

@@ -117,3 +117,39 @@ export const sites = (hosts: string[]): string[] => hosts.map((h) => h.replace(/
 // in the session's own folder, in omni's words (as its dialog says it).
 export const unaskedWords = (n: number): string =>
   n === 1 ? "1 file that steps you weren't asked about left in this session's own folder" : `${n} files that steps you weren't asked about left in this session's own folder`
+
+// A Part is one exact piece of a call, under a label in words.
+export type Part = { label: string; text: string }
+
+// editParts are an Edit call's exact pieces, each under its name: the whole path, what
+// it takes out and what it puts in, or the patch as written. Only for the forms drawn
+// here, every key known and each once; any other form is shown as its JSON.
+export function editParts(text: string): Part[] | undefined {
+  let args: unknown
+  try {
+    args = JSON.parse(text)
+  } catch {
+    return undefined
+  }
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return undefined
+  const keys = topKeys(text)
+  if (!keys || new Set(keys).size !== keys.length) return undefined
+  const r = args as Record<string, unknown>
+  const str = (k: string) => typeof r[k] === 'string'
+  if (keys.includes('patch')) {
+    if (!keys.every((k) => k === 'patch' || k === 'workdir') || !keys.every(str)) return undefined
+    const parts: Part[] = []
+    if (keys.includes('workdir')) parts.push({ label: 'In the folder', text: r.workdir as string })
+    parts.push({ label: 'The change, exactly as written', text: r.patch as string })
+    return parts
+  }
+  if (!keys.every((k) => ['path', 'old_str', 'new_str', 'replace_all'].includes(k))) return undefined
+  if (!str('path') || !str('old_str') || !str('new_str')) return undefined
+  if (keys.includes('replace_all') && typeof r.replace_all !== 'boolean') return undefined
+  const every = r.replace_all === true
+  return [
+    { label: 'The file', text: r.path as string },
+    { label: every ? 'Takes out, in every place it appears' : 'Takes out', text: r.old_str as string },
+    { label: (r.new_str as string) === '' ? 'Puts in nothing' : 'Puts in', text: r.new_str as string },
+  ]
+}

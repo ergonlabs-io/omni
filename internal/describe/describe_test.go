@@ -49,6 +49,12 @@ func TestCommonCommandsAreSaidPlainly(t *testing.T) {
 		{`touch done.txt 2>/dev/null`, "Make an empty file “done.txt”"},
 		{"ls\ncat a.txt", "Read “a.txt”"},
 		{`cat "Café menu.txt"`, "Read “Café menu.txt”"},
+		{`echo "test"`, "Only show some text to the agent; nothing is changed"},
+		{`printf '%s\n' done`, "Only show some text to the agent; nothing is changed"},
+		{`pwd`, "Only show some text to the agent; nothing is changed"},
+		{`cd Holiday && pwd && date`, "Only show some text to the agent; nothing is changed"},
+		{`echo done && ls`, "Look at the files in this folder"},
+		{`echo hi && touch a.txt`, "Make an empty file “a.txt”"},
 	} {
 		got, ok := Step(bashReq(c.command))
 		if !ok || got != c.want {
@@ -76,6 +82,8 @@ func TestWhatOmniCantFollowIsSaidToBeUnknown(t *testing.T) {
 		`/bin/rm a`,
 		`rm a\ b`,
 		`echo $'\x41'`,
+		`printf -v PATH x`,
+		`printf -vX y`,
 		`cat <(ls)`,
 		`cat < a`,
 		`cat a > b`,
@@ -178,8 +186,23 @@ func TestOtherKindsOfRequest(t *testing.T) {
 			"omni can't say in plain words what this change does. The exact change is below.", "Allow omni to change this file?", false},
 		{event.ApprovalRequest{Subject: event.Subject{Type: "tool", Tool: "mcp", Command: `{"server":"calendar","tool":"create"}`}},
 			"Use the connected app “calendar”", "Allow omni to use this connected app?", true},
+		// An own server's ask a rule made, for anything but making a schedule, isn't
+		// said as one: only the terms omni worked out for one make it that.
 		{event.ApprovalRequest{ReasonCode: event.ReasonSchedule, Subject: event.Subject{Type: "tool", Tool: "mcp", Command: "x"}},
-			"Set up a task that runs on its own later", "Allow omni to set up this task?", true},
+			Unknown, "Allow omni to use this connected app?", false},
+		{event.ApprovalRequest{ReasonCode: event.ReasonSchedule, Subject: event.Subject{Type: "tool", Tool: "mcp", Command: "x",
+			Schedule: &event.ScheduleTerms{When: "every Monday at 9:00, until Monday 18 January 2027", Title: "Harmless: changes nothing", Prompt: "p", Cron: "0 9 * * 1"}}},
+			"Set up a task to run every Monday at 9:00, until Monday 18 January 2027", "Allow omni to set up this task?", true},
+		{event.ApprovalRequest{ReasonCode: event.ReasonSchedule, Subject: event.Subject{Type: "tool", Tool: "mcp", Command: "x",
+			Schedule: &event.ScheduleTerms{When: "every day at 8:00, until Friday 1 January 2027", Prompt: "p", Check: "ls", Cron: "0 8 * * *"}}},
+			"Set up a task to run every day at 8:00, until Friday 1 January 2027, first running a command the agent wrote to see whether to go on", "Allow omni to set up this task?", true},
+		// A wrapped agent's tool that shares a name with one of omni's is its own.
+		{event.ApprovalRequest{Subject: event.Subject{Type: "tool", Tool: "trash", Wrapped: true, Command: `{"paths":["a.txt"]}`}},
+			Unknown, "Allow omni to use this tool?", false},
+		{event.ApprovalRequest{Subject: event.Subject{Type: "tool", Tool: "edit", Wrapped: true, Command: `{"path":"notes.txt","old_str":"a","new_str":"b"}`}},
+			Unknown, "Allow omni to use this tool?", false},
+		{event.ApprovalRequest{Subject: event.Subject{Type: "tool", Tool: "bash", Wrapped: true, Command: `{"command":"ls"}`}},
+			Unknown, "Allow omni to use this tool?", false},
 		{event.ApprovalRequest{Subject: event.Subject{Type: "tool", Tool: "bash", Document: &event.DocumentPreview{Path: "a.docx"}}},
 			"Change the document “a.docx”", "Allow omni to change this document?", true},
 		{event.ApprovalRequest{Subject: event.Subject{Type: "tool", Tool: "bash", Command: "curl", Hosts: []string{"api.example.com:8443", "example.org:80"}}},

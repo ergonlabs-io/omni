@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 )
@@ -141,6 +143,10 @@ const (
 // Spec is what someone asks for. Exactly one of At, In and Cron is set.
 type Spec struct {
 	Prompt string `json:"prompt"`
+	// Title is a short name for the schedule, as the person would put it ("Monday check
+	// of the Desktop mess folder"). It is the model's words, shown quoted, and the
+	// schedule is listed by it; without one it is listed by its prompt.
+	Title string `json:"title,omitempty"`
 	// Check makes this a watch: a command that runs at each time, and the prompt only
 	// goes in when Wake says. It needs Cron.
 	Check    string `json:"check,omitempty"`
@@ -221,6 +227,8 @@ type Schedule struct {
 	Request string `json:"request,omitempty"`
 
 	Prompt string `json:"prompt"`
+	// Title is the short name it was given, if any: see Spec.Title.
+	Title string `json:"title,omitempty"`
 	// Check is the command of a watch, which can't change after it is approved any more
 	// than Prompt can, and Wake says what it has to find.
 	Check      string `json:"check,omitempty"`
@@ -273,12 +281,15 @@ func Location(name string) (*time.Location, error) {
 // Plan checks a Spec and fills in what it left out. It is the one place a schedule's
 // shape is decided, whoever is asking.
 func Plan(spec Spec, now time.Time) (Schedule, error) {
-	out := Schedule{Prompt: spec.Prompt, Check: spec.Check, Wake: spec.Wake, Cron: spec.Cron, TimeZone: spec.TimeZone, OnMissed: spec.OnMissed, State: Active, CreatedAtMs: now.UnixMilli()}
+	out := Schedule{Prompt: spec.Prompt, Title: spec.Title, Check: spec.Check, Wake: spec.Wake, Cron: spec.Cron, TimeZone: spec.TimeZone, OnMissed: spec.OnMissed, State: Active, CreatedAtMs: now.UnixMilli()}
 	if strings.TrimSpace(spec.Prompt) == "" {
 		return out, errors.New("a schedule needs a prompt")
 	}
 	if len(spec.Prompt) > MaxPromptBytes {
 		return out, fmt.Errorf("the prompt is %d bytes, over the limit of %d: point to a file instead", len(spec.Prompt), MaxPromptBytes)
+	}
+	if err := checkTitle(spec.Title); err != nil {
+		return out, err
 	}
 	forms := 0
 	for _, form := range []string{spec.At, spec.In, spec.Cron} {
@@ -320,6 +331,42 @@ func Plan(spec Spec, now time.Time) (Schedule, error) {
 		return oneShot(out, spec, now)
 	}
 	return recurring(out, spec, now)
+}
+
+// MaxTitleRunes bounds a schedule's title, which is a name read at a glance.
+const MaxTitleRunes = 60
+
+// checkTitle refuses a title that isn't a short name on one line: a person reads it in
+// a list and in a line of omni's, where a long one or a line break would say more than
+// a name does.
+func checkTitle(t string) error {
+	if t == "" {
+		return nil
+	}
+	if strings.TrimSpace(t) != t || utf8.RuneCountInString(t) > MaxTitleRunes {
+		return fmt.Errorf("the title has to be a short name, up to %d characters, with no space at either end", MaxTitleRunes)
+	}
+	for _, r := range t {
+		// Right-to-left letters reorder what is drawn around them.
+		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) || rightToLeft(r) {
+			return errors.New("the title has to be a name on one line, with no control or hidden characters")
+		}
+		// The title is drawn in quotes, as the agent's: one with a quote mark of its
+		// own could close them and go on as if in omni's words.
+		if strings.ContainsRune(titleQuotes, r) {
+			return errors.New("the title can't have quote marks in it")
+		}
+	}
+	return nil
+}
+
+// titleQuotes are the quote marks, and the marks that pass for them, a title can't hold.
+const titleQuotes = "\"'`“”„‟‘’‚‛«»‹›「」『』〝〞〟＂＇′″‵‶ʹʺʻʼʽˈˊˋˮ˝ꞌ"
+
+// rightToLeft is a letter of a script written right to left (describe's own list).
+func rightToLeft(r rune) bool {
+	return r >= 0x0590 && r <= 0x08ff || r >= 0xfb1d && r <= 0xfdff || r >= 0xfe70 && r <= 0xfeff ||
+		r >= 0x10800 && r <= 0x10fff || r >= 0x1e800 && r <= 0x1efff
 }
 
 // planCheck checks a watch's parts, and fills in what it left out.

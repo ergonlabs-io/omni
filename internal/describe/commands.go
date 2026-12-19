@@ -25,10 +25,12 @@ type act struct {
 
 type kind int
 
-// The kinds, least to most a person would want to know of. A look only shows what is
-// there to the agent, and is left out of a summary that has anything else in it.
+// The kinds, least to most a person would want to know of. A say only shows the agent
+// some text of its own, and a look what is there; both are left out of a summary that
+// has anything else in it.
 const (
-	look kind = iota
+	say kind = iota
+	look
 	read
 	search
 	fetch
@@ -188,9 +190,12 @@ func one(s segment) (act, bool) {
 	}
 	switch name {
 	case "pwd", "date", "whoami":
-		return act{kind: look}, len(args) == 0
-	case "echo", "printf":
-		return act{kind: look}, true
+		return act{kind: say}, len(args) == 0
+	case "echo":
+		return act{kind: say}, true
+	case "printf":
+		// printf -v sets a variable in place of showing anything: not a say.
+		return act{kind: say}, len(args) == 0 || !strings.HasPrefix(args[0], "-v")
 	case "ls":
 		files, ok := operands(args, "laAhR1tSrFdGp")
 		return act{kind: look, names: files}, ok
@@ -550,10 +555,20 @@ func HostPort(addr string) (string, bool) {
 // sentence puts a command's acts together, most telling first.
 func sentence(acts []act, dir string) (string, bool) {
 	var told []act
+	looks := false
 	for _, a := range acts {
-		if a.kind != look {
+		switch a.kind {
+		case say:
+		case look:
+			looks = true
+		default:
 			told = append(told, a)
 		}
+	}
+	if len(told) == 0 && !looks {
+		// echo, pwd and the like show the agent words or a fact of its own, and look at
+		// no file: saying they look at the folder would name what they never touch.
+		return "Only show some text to the agent; nothing is changed", true
 	}
 	if len(told) == 0 {
 		where := "this folder"

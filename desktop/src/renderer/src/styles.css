@@ -1228,6 +1228,7 @@ mark.word-del { background: rgba(248, 113, 113, .32); text-decoration: line-thro
 .sched-card { display: grid; gap: var(--s2); padding: var(--s4); border-radius: var(--r-lg); box-shadow: inset 0 0 0 1px var(--line); justify-items: stretch; }
 .sched-top, .sched-run-top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); }
 .sched-top strong { color: var(--text); font-weight: 500; user-select: text; }
+.sched-prompt { margin: var(--s1) 0 0; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .sched-badge { flex: none; font: var(--type-sm); color: var(--text-3); }
 .sched-badge.good { color: var(--green); }
 .sched-badge.bad { color: var(--red); }

@@ -1422,3 +1422,22 @@ func TestANewSessionRunsOnTheModelItsSourceWasSwitchedTo(t *testing.T) {
 		t.Fatalf("the firing's session is on %q", meta.Model)
 	}
 }
+
+// The ask for a schedule carries omni's words for when it runs, and the agent's exact
+// words apart from them, so the person sees "every Monday at 09:00" and not cron alone.
+func TestAScheduleAskSaysWhenItRunsInWords(t *testing.T) {
+	h := schedulingHarness(t)
+	s := h.session(h.c, "s")
+	tools := &scheduleTools{e: h.srv.sched, id: s.ID, allowed: map[event.ToolCallID]allowedCall{}}
+	p, err := tools.vet(context.Background(), "schedule_create", json.RawMessage(`{"prompt":"look for new files","title":"Monday check","cron":"0 9 * * 1","check":"ls"}`))
+	if err != nil || p == nil || p.Schedule == nil {
+		t.Fatalf("%+v, %v", p, err)
+	}
+	got := *p.Schedule
+	if !strings.HasPrefix(got.When, "every Monday at 9:00, until ") || got.Title != "Monday check" || got.Prompt != "look for new files" || got.Check != "ls" || got.Cron != "0 9 * * 1" {
+		t.Fatalf("%+v", got)
+	}
+	if !strings.HasPrefix(p.Command, `title "Monday check" then timetable "0 9 * * 1" then check "ls"`) {
+		t.Fatalf("the exact terms don't hold the title: %s", p.Command)
+	}
+}

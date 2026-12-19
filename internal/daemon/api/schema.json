@@ -10957,6 +10957,16 @@
             }
           ]
         },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "wake": {
           "anyOf": [
             {
@@ -11078,6 +11088,51 @@
       },
       "required": [
         "schedule"
+      ],
+      "type": "object"
+    },
+    "ScheduleTerms": {
+      "properties": {
+        "check": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cron": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "when": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "when",
+        "prompt"
       ],
       "type": "object"
     },
@@ -13696,6 +13751,16 @@
             }
           ]
         },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "wake": {
           "anyOf": [
             {
@@ -14151,6 +14216,16 @@
           ]
         },
         "responseSchema": {},
+        "schedule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScheduleTerms"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "server": {
           "anyOf": [
             {
@@ -14188,6 +14263,16 @@
           "anyOf": [
             {
               "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "wrapped": {
+          "anyOf": [
+            {
+              "type": "boolean"
             },
             {
               "type": "null"
