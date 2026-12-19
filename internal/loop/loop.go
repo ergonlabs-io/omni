@@ -365,6 +365,7 @@ type Session struct {
 	taintFrom  map[string]bool   // the ways in the log has marked, by source, under taintMu
 	marking    sync.Mutex        // one tool's mark at a time, so a way in is marked once
 	taintRead  atomic.Uint64     // where the next look at the log starts
+	docRefused atomic.Value      // the turn in which omni doc last said it can't do something
 	tasksNoted atomic.Bool       // a person has been told what taint found already running
 
 	noCheckpoints atomic.Bool    // this folder can't be kept, so this run stops trying

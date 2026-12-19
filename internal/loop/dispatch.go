@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -59,6 +60,9 @@ func (c *callSink) Emit(item event.Item) error {
 	_, err := c.s.add(c.turn, item.ID, item.Body)
 	if err == nil && isCall {
 		c.last = call
+		if bytes.Contains(call.RawOutput, []byte(tools.DocRefusedMarker)) {
+			c.s.docRefused.Store(string(c.turn))
+		}
 	}
 	return err
 }
@@ -324,6 +328,10 @@ func (s *Session) resolve(turn event.TurnID, c provider.ToolCall) *pending {
 				// carries: the model is told of the command, in the turn's context.
 				call.Name, call.Input = tools.TrashToolName, paths
 				tool = edit.NewTrash(s.cfg.Trash)
+			} else if s.docRefused.Load() == string(turn) && tools.DocHunt(in.Command) {
+				// omni doc said it can't do this, in this turn: looking for or installing
+				// another program for it is refused here, not left to the wording alone.
+				tool = unavailable{name: call.Name, why: tools.DocHuntRefused}
 			} else if why, refused := tools.TrashMisuse(in.Command); refused {
 				// Nothing of it runs and nobody is asked: the agent is told to send
 				// trash on its own, which is asked about as the trash tool.

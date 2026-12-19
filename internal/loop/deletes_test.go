@@ -284,3 +284,22 @@ func TestANoToADeleteCarriesThePersonsWords(t *testing.T) {
 		}
 	}
 }
+
+// After omni doc says it can't do something, looking for another program for it is
+// refused before it runs, in that turn; the same command is not refused before it.
+func TestAfterOmniDocRefusesAHuntForAnotherProgramIsRefused(t *testing.T) {
+	t.Parallel()
+	b := newBench(t,
+		reply(bashCall("c1", `echo "omni can't do this, and no other tool on this Mac will be used for it."`)),
+		reply(bashCall("c2", `pip install python-docx && echo ok > ran`)),
+		reply(text("done")))
+	b.say("add a pivot table")
+	b.complete(1)
+	if b.exists("ran") {
+		t.Fatal("the hunt ran")
+	}
+	out := finalCall(t, b.entries(), "c2")
+	if out.Status != event.ToolFailed || !strings.Contains(string(out.RawOutput), "no other program is looked for or installed") {
+		t.Errorf("%s: %s", out.Status, out.RawOutput)
+	}
+}
