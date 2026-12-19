@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -167,13 +168,16 @@ func TestOpeningSaysWhatTheWholeLogSays(t *testing.T) {
 		}
 		check("skills notice", o.skills, lastNotice(entries, NoticeSkills))
 		check("memory notice", o.memory, lastNotice(entries, NoticeMemory))
-		var reverted *event.Entry
+		var reverts []event.Entry
 		for _, e := range entries {
 			if n, ok := e.Item.Body.(event.Notice); ok && n.Code == NoticeReverted {
-				reverted = &e
+				reverts = append(reverts, e)
+			}
+			if strings.HasPrefix(string(e.Item.ID), revertItem) {
+				reverts = nil
 			}
 		}
-		check("reverted", o.reverted, reverted)
+		check("reverts", o.reverts, reverts)
 
 		calls, procs, tasks := wholeLogCalls(entries)
 		got := o.openCalls()
@@ -209,4 +213,30 @@ func items(entries []event.Entry) []event.Item {
 		out[i] = e.Item
 	}
 	return out
+}
+
+// A fork copies its source's log, so a put back the source's model wasn't told of yet
+// is still to tell in the fork, and one it was told of is in the fork's history.
+func TestAForkCarriesThePutBack(t *testing.T) {
+	t.Parallel()
+	notice := func(seq uint64, code string) event.Entry {
+		return event.Entry{Seq: seq, Item: event.Item{ID: event.ItemID(fmt.Sprint("n", seq)), Body: event.Notice{Code: code, Text: "You put back 1 file: a.txt."}}}
+	}
+	told := event.Entry{Seq: 2, Item: event.Item{ID: revertItem + "2", Body: event.UserMessage{Source: event.SourceSystem, Content: []event.Part{{Type: event.PartText, Text: "told"}}}}}
+
+	o := newOpening()
+	for _, e := range []event.Entry{notice(1, NoticeReverted), notice(2, NoticeForked)} {
+		o.add(e)
+	}
+	if len(o.reverts) != 1 {
+		t.Errorf("untold, the fork has %d to tell", len(o.reverts))
+	}
+
+	o = newOpening()
+	for _, e := range []event.Entry{notice(1, NoticeReverted), told, notice(3, NoticeForked)} {
+		o.add(e)
+	}
+	if len(o.reverts) != 0 || o.blocks[revertItem] != "told" {
+		t.Errorf("told, the fork has %d to tell and holds %q", len(o.reverts), o.blocks[revertItem])
+	}
 }

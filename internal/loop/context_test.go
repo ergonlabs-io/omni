@@ -296,3 +296,14 @@ func TestInstructionsPastTheLimitAreNamedNotDropped(t *testing.T) {
 		t.Fatalf("the nearer file isn't named as cut: %q", got.text[max(0, len(got.text)-300):])
 	}
 }
+
+// Asked in words to undo, the model points at the person's own put back, and never
+// runs omni's commands for it; it sorts photos by what read gives, not a new tool.
+func TestEnvironmentPointsAtPutBack(t *testing.T) {
+	env := environment("/w", "2026-11-05", "", false, false)
+	for _, want := range []string{`"Put back what this turn changed"`, "Never run omni revert or omni session from bash", "read gives the date taken"} {
+		if !strings.Contains(env, want) {
+			t.Errorf("missing %q in %q", want, env)
+		}
+	}
+}

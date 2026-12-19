@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -967,4 +968,29 @@ func TestThreeHourSession(t *testing.T) {
 	}
 	t.Logf("%s simulated, %d turns, %d calls, %d compactions, largest request %d tokens, %d log entries",
 		time.Duration(clock.Load())*time.Millisecond, turns, model.calls, len(all), model.largest, len(entries))
+}
+
+// Put backs stay word for word, the newest however long, the ones before it only
+// while they fit their own budget, which never pushes out what a person said.
+func TestKeepersHoldPutBacksWithinABudget(t *testing.T) {
+	t.Parallel()
+	var c conversationLog
+	note := func(id, s string, source event.MessageSource) {
+		c.add(event.UserMessage{Content: []event.Part{{Type: event.PartText, Text: s}}, Source: source})
+		c.entries[len(c.entries)-1].Item.ID = event.ItemID(id)
+	}
+	note(revertItem+"1", "short and old", event.SourceSystem)
+	note(revertItem+"2", strings.Repeat("n", keptRevertBytes), event.SourceSystem) // too long, unless newest
+	note(revertItem+"3", "short", event.SourceSystem)
+	note(revertItem+"4", strings.Repeat("n", keptRevertBytes+1), event.SourceSystem) // the newest
+	note("u1", "ask", event.SourceHuman)
+	if got, want := keepers(c.entries, 5), []uint64{5, 4, 3, 1}; !slices.Equal(sorted(got), sorted(want)) {
+		t.Errorf("kept %v, want %v", got, want)
+	}
+}
+
+func sorted(xs []uint64) []uint64 {
+	out := slices.Clone(xs)
+	slices.Sort(out)
+	return out
 }

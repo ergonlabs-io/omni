@@ -3,6 +3,7 @@ package loop
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -259,6 +260,36 @@ func TestAPutBackSticksAcrossTurns(t *testing.T) {
 		if strings.Contains(got, "You put back") {
 			t.Errorf("request %d has the person's line, which reads as the model's own doing: %s", i+2, got)
 		}
+	}
+}
+
+// Two put backs between turns are both told, oldest first, and neither again.
+func TestTheModelHearsOfEveryPutBack(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, reply(text("one")), reply(text("two")), reply(text("three")))
+	b.say("first")
+	b.complete(1)
+	for i, cp := range []string{"cp3", "cp4"} {
+		item := event.Item{ID: event.ItemID(fmt.Sprintf("note%d", i)), Version: event.Version, Body: event.Notice{Level: "info", Code: NoticeReverted, Text: "Someone reverted the working tree to checkpoint " + cp + "."}}
+		if _, err := b.log.Append(context.Background(), b.lease.Epoch(), item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.say("second")
+	b.complete(2)
+	b.say("third")
+	b.complete(3)
+	requests := b.backend.Requests()
+	if len(requests) != 3 {
+		t.Fatalf("%d requests", len(requests))
+	}
+	got := string(requests[1])
+	three, four := strings.Index(got, "checkpoint cp3"), strings.Index(got, "checkpoint cp4")
+	if three < 0 || four < 0 || three > four {
+		t.Errorf("not both, oldest first: %s", got)
+	}
+	if n := strings.Count(string(requests[2]), "The person chose this."); n != 1 {
+		t.Errorf("told %d times", n)
 	}
 }
 

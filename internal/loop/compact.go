@@ -536,6 +536,9 @@ func cuts(entries []event.Entry, through uint64) []uint64 {
 // keptReverts is how many put backs a compaction keeps word for word.
 const keptReverts = 5
 
+// keptRevertBytes is how much of the put backs before the newest a compaction keeps.
+const keptRevertBytes = 16 << 10
+
 // keepers picks what stays word for word in a span: the latest of the context blocks,
 // the latest few put backs (the person chose them, and a summary could blur that), and of each grant, folder, network and git-write, since they say how things stand now and nothing would restate
 // them, the current todo list, and what users have said, newest first and whole,
@@ -545,7 +548,7 @@ func keepers(entries []event.Entry, through uint64) []uint64 {
 	blocks := map[string]bool{}
 	grants := map[string]bool{}
 	todo := false
-	reverts := 0
+	reverts, revertsLeft := 0, keptRevertBytes
 	left := maxKeptBytes
 	for _, e := range slices.Backward(entries) {
 		if e.Seq > through {
@@ -573,9 +576,23 @@ func keepers(entries []event.Entry, through uint64) []uint64 {
 				id := string(e.Item.ID)
 				// Each put back stays, to a few: an earlier one is as much the person's
 				// choice as the latest, and the summary still says its work was done.
-				if strings.HasPrefix(id, revertItem) && reverts < keptReverts {
-					reverts++
-					keep = append(keep, e.Seq)
+				// A file can be called anything, so a note can be long: past the
+				// newest, they share a budget of their own, apart from what users
+				// said, so the newest of those still always stays.
+				if strings.HasPrefix(id, revertItem) {
+					size := 0
+					for _, p := range b.Content {
+						size += len(p.Text)
+					}
+					switch {
+					case reverts == 0:
+						reverts++
+						keep = append(keep, e.Seq)
+					case reverts < keptReverts && size <= revertsLeft:
+						reverts++
+						revertsLeft -= size
+						keep = append(keep, e.Seq)
+					}
 					continue
 				}
 				for _, name := range []string{environmentItem, instructionsItem, mcpItem, skillsItem, memoryItem} {

@@ -97,7 +97,9 @@ type opening struct {
 	blocks   map[string]string // prior, by the prefixes refresh logs under
 	skills   string            // lastNotice of NoticeSkills
 	memory   string            // lastNotice of NoticeMemory
-	reverted *event.Entry      // the latest NoticeReverted
+	// reverts are the NoticeReverted since the model was last told of any, oldest
+	// first: two put backs between turns are two things it needs to know.
+	reverts []event.Entry
 	// documents are the document checks with findings since the model was last
 	// told of any.
 	documents []event.DocumentCheck
@@ -180,6 +182,9 @@ func (o *opening) add(e event.Entry) {
 		if strings.HasPrefix(string(e.Item.ID), documentsItem) {
 			o.documents = nil
 		}
+		if strings.HasPrefix(string(e.Item.ID), revertItem) {
+			o.reverts = nil
+		}
 		for _, p := range refreshed {
 			if strings.HasPrefix(string(e.Item.ID), p) && len(b.Content) > 0 {
 				o.blocks[p] = b.Content[0].Text
@@ -258,7 +263,7 @@ func (o *opening) notice(e event.Entry, n event.Notice) {
 	case NoticeMemory:
 		o.memory = n.Text
 	case NoticeReverted:
-		o.reverted = &e
+		o.reverts = append(o.reverts, e)
 	}
 	if EndsTurn(n.Code) {
 		o.unanswered = slices.DeleteFunc(o.unanswered, func(r event.ApprovalRequest) bool { return o.inTurn[r.ApprovalID] })

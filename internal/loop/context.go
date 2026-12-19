@@ -32,7 +32,7 @@ func environment(workspace, date, scratch string, documents, noCheck bool) strin
 	if scratch != "" {
 		env += "\n" + fmt.Sprintf(scratchNote, scratch)
 	}
-	env += "\n" + trashNote
+	env += "\n" + trashNote + "\n" + putBackNote + "\n" + photosNote
 	switch {
 	case documents && noCheck:
 		env += "\n" + documentsToolsNote
@@ -56,6 +56,17 @@ const scratchNote = "Scratch folder: %s (TMPDIR in bash). Put temporary files th
 const trashNote = "To delete the person's files, run `trash <paths>` in bash as a call of its own, with nothing before or after it: they go to the person's Trash, and the person is asked first. " +
 	"Never create, read or write in the Trash folder (~/.Trash) or move files into it yourself; if trash fails, tell the person. " +
 	"Use rm only for files you made yourself in the scratch folder. Every turn can be put back, so never call a deletion permanent."
+
+// putBackNote is what the model does when asked in words to undo a turn. Without it
+// models put files back by hand with mv and cp, which misses what the turn made,
+// leaves the turn's own record saying it is still done, and can't itself be undone.
+// The put back is the person's: the model never runs omni's own commands for it.
+const putBackNote = "If the person asks you to undo or put back what you did, don't redo it by hand: tell them to press \"Put back what this turn changed\" under that turn's changes. " +
+	"It moves files back, takes away what the turn made, and can itself be undone. Never run omni revert or omni session from bash."
+
+// photosNote keeps the model from installing exiftool or PIL to sort photos: read
+// already gives a picture's date taken, camera and place from the file.
+const photosNote = "To sort photos by date, read each one: read gives the date taken from the picture itself. Don't install or run exiftool, PIL or similar."
 
 // documentsNote steers the model to `omni doc` for Office files. It sits in the
 // tail with the environment, so it costs the frozen prefix nothing, and it is
