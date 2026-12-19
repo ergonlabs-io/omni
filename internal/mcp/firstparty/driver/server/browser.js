@@ -440,6 +440,12 @@ function launchArgs() {
     '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
     '--disable-quic',
     '--dns-prefetch-disable',
+    // No HTTP cache is kept on disk. A sign-out has to clear it, since a cached page can
+    // be a signed-in one, and Chrome 159's headless clear of a disk cache never
+    // answers (Network.clearBrowserCache, with or without a page of its own), which
+    // left every sign-out to time out. With nothing kept the clear is quick and there
+    // is nothing for it to miss.
+    '--disk-cache-size=1',
   ];
   // Without these Chrome would fall back to a store with a fixed key, which is no key.
   if (opts.osKeys && process.platform === 'linux') args.push('--password-store=gnome-libsecret');
