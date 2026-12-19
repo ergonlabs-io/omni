@@ -331,3 +331,30 @@ func TestOfferedLinksHaveOneBudgetASite(t *testing.T) {
 		}
 	}
 }
+
+// A step that meant to go to one site and landed on another has shown the session the
+// second: going back to the first then carries what the second said, so it isn't the
+// page's own flow. A session that took no step yet hasn't seen a page left open by
+// the last one.
+func TestARedirectsLandingSiteCountsAsSeen(t *testing.T) {
+	t.Parallel()
+	r := newGrantRig("look up museum.example's hours")
+	r.tainted = true
+	conn := &connection{browsing: r.b}
+	nav := input{Arguments: json.RawMessage(`{"url":"https://museum.example/hours"}`)}
+	fresh, err := r.m.action(conn, navigateTool, nav, stepPlan{URL: "https://left.example/form", Target: "https://museum.example/hours"}, event.TierBrowse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.b.seen["https://left.example"] {
+		t.Fatalf("a page the last session left open counted as seen: %+v", fresh)
+	}
+	r.b.seen["https://museum.example"] = true
+	action, err := r.m.action(conn, navigateTool, nav, stepPlan{URL: "https://tickets.example/landing", Target: "https://museum.example/hours"}, event.TierBrowse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.b.seen["https://tickets.example"] || action.Flow != event.FlowCrossOrigin {
+		t.Fatalf("the landing site wasn't counted: flow %s, seen %v", action.Flow, r.b.seen)
+	}
+}

@@ -324,6 +324,17 @@ func (m *Servers) action(conn *connection, tool string, in input, plan stepPlan,
 	if err != nil {
 		return event.Action{}, refused("omni couldn't tell which site %s would act on, so it did not happen", tool)
 	}
+	// The page open now has been seen, wherever the session's last step meant to go: a
+	// redirect lands on a site that took (below) never heard of, and its words were in
+	// that step's answer all the same. A session that has taken no step yet has seen
+	// nothing of a page the last session left open.
+	if open, err := policy.Origin(plan.URL); err == nil {
+		m.mu.Lock()
+		if b := browsingOf(conn); len(b.seen) > 0 {
+			b.seen[open] = true
+		}
+		m.mu.Unlock()
+	}
 	return event.Action{
 		Origin: origin,
 		Tier:   tier,
