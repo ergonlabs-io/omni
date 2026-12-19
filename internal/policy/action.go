@@ -335,6 +335,12 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 		if class == event.ClassNavigate && c.SendsTo != "" && c.SendsTo != unreadable {
 			c.Summary = fmt.Sprintf("Go to %s, from a link on %s", c.SendsTo, origin)
 		}
+		// A cookie notice's only button: the question is about accepting the site's
+		// cookies, which is what a yes does, with the button's words as the page has them
+		// below it. Its name comes into the title only from consentNames.
+		if label, ok := strings.CutPrefix(given.Data, acceptPrefix); ok && class == event.ClassSubmit && ConsentName(label) == label && label != "" {
+			c.Summary = fmt.Sprintf("Accept cookies on %s: its cookie notice offers only %q", origin, label)
+		}
 		c.Values = shownValues(given.Values)
 		// A click classed as typing (on a field, or a box once other text was typed) is
 		// still a click, and says so: the control value is what it lands on.
@@ -398,10 +404,41 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 	return req, true
 }
 
-// WroteAddress is the only Data a request's own Consequence may give Prompt: that a
-// navigation goes to an address the model wrote, rather than one a page offered. Only
+// WroteAddress is one of the two Data a request's own Consequence may give Prompt: that
+// a navigation goes to an address the model wrote, rather than one a page offered. Only
 // omni's browser glue sets it.
 const WroteAddress = "wrote-address"
+
+// acceptPrefix starts the other: AcceptCookies, a click on the accept button of a
+// cookie notice that offers no way to say no.
+const acceptPrefix = "accept-cookies:"
+
+// consentNames are the accept buttons' names AcceptCookies takes. A page's words reach
+// a question's title only as one of these: anything else is asked as any submit is.
+var consentNames = []string{
+	"accept", "accept all", "accept all cookies", "accept cookies", "accept and close", "accept and continue",
+	"allow all", "allow all cookies", "allow cookies", "agree", "i agree", "agree and close", "agree and continue",
+	"i accept", "yes, accept all", "yes, i agree", "ok", "got it",
+}
+
+// ConsentName is the button's name as consentNames has it, or "" for any other.
+func ConsentName(name string) string {
+	n := strings.Join(strings.Fields(strings.ToLower(name)), " ")
+	if slices.Contains(consentNames, n) {
+		return n
+	}
+	return ""
+}
+
+// AcceptCookies is the Data for a click on a cookie notice's only button, named name.
+// Prompt words the question as accepting the site's cookies, quoting the button; the
+// step stays a submit, asked every time and covered by no grant.
+func AcceptCookies(name string) string {
+	if n := ConsentName(name); n != "" {
+		return acceptPrefix + n
+	}
+	return ""
+}
 
 // Grantable says a yes to a step of class can be asked as a yes to its site: the steps
 // a site's grant covers, and only those, so the question never stands in for a send,

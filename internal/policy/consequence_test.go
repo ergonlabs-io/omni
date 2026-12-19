@@ -247,3 +247,33 @@ func TestAWrittenAddressAndALinkOutAreSaidPlainly(t *testing.T) {
 		t.Fatalf("%q", c.Summary)
 	}
 }
+
+// A cookie notice's only button is asked about as accepting the site's cookies, by one
+// of omni's own names for it: any other words, or any other class, are asked as before.
+func TestAcceptingCookiesIsSaidPlainly(t *testing.T) {
+	ask := Verdict{Decision: Ask}
+	q := step(event.ClassSubmit, event.TierBrowse, event.FlowPage)
+	q.Subject.Consequence = &event.Consequence{Data: AcceptCookies("Yes,  Accept all")}
+	req, _ := Prompt(event.ApprovalRequest{Subject: q.Subject}, ask)
+	if want := `Accept cookies on https://shop.example: its cookie notice offers only "yes, accept all"`; req.Subject.Consequence.Summary != want || !strings.HasPrefix(req.Title, want) {
+		t.Fatalf("summary %q, title %q", req.Subject.Consequence.Summary, req.Title)
+	}
+	if AcceptCookies("Send my details") != "" {
+		t.Error("a name not in the list became consent")
+	}
+	for _, other := range []struct {
+		class event.ActionClass
+		data  string
+	}{
+		{event.ClassSubmit, acceptPrefix + "send my details"},
+		{event.ClassPay, AcceptCookies("accept")},
+		{event.ClassNavigate, AcceptCookies("accept")},
+	} {
+		q := step(other.class, event.TierBrowse, event.FlowPage)
+		q.Subject.Consequence = &event.Consequence{Data: other.data}
+		req, _ := Prompt(event.ApprovalRequest{Subject: q.Subject}, ask)
+		if strings.Contains(req.Title, "Accept cookies") || strings.Contains(req.Title, "send my details") {
+			t.Errorf("%+v: %q", other, req.Title)
+		}
+	}
+}

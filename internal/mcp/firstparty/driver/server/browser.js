@@ -365,6 +365,8 @@ const state = {
   // last is the tabs as they were when a window closed, or last settled, in order and
   // with who opened each: what a relaunch opens again.
   last: null,
+  // lastSession is the lease of the last session that planned a step (freshStart).
+  lastSession: null,
   closeAt: 0,
   // requests is what the practice browser's interceptor saw, oldest first, and lastAt
   // when it last saw one: a step's are the ones after its start, once they go quiet.
@@ -395,6 +397,59 @@ function adopt(lease) {
   told = new WeakSet();
   state.plans.clear();
   state.paused = false;
+}
+
+// freshStart gives a session that takes the browser over from another one blank tab
+// to start on: the last session's tabs close, so its pages and anything typed into
+// them aren't the next job's. The tabs the person opened in the pane stay, and so do
+// the profile's cookies, which are the project's. The same session coming back
+// between its own turns keeps its tabs. The pane's own lease is never a session, and
+// nothing changes while the person has the browser: it happens once they hand it back.
+async function freshStart(lease) {
+  if (!lease || String(lease).startsWith('pane-') || state.held) return;
+  const last = state.lastSession;
+  if (last === lease) return;
+  if (!last) {
+    state.lastSession = lease;
+    return;
+  }
+  if (state.last) state.last = { tabs: state.last.tabs.filter((t) => t.owner !== 'agent'), active: 0 };
+  // Only once the last session's tabs are gone is the browser this one's: a start that
+  // failed part way is tried again at its next step.
+  if (!state.ctx) {
+    state.lastSession = lease;
+    return;
+  }
+  const open = state.ctx.pages().filter((p) => !p.isClosed());
+  if (!open.length) {
+    state.lastSession = lease;
+    return;
+  }
+  const blank = await ownPage(state.ctx);
+  tabs.owners.set(blank, 'agent');
+  state.page = blank;
+  state.shown = new Map();
+  for (const p of open) {
+    if (tabs.owners.get(p) !== 'person') {
+      await p.close().catch(() => {});
+      continue;
+    }
+    // A tab of the person's that a session typed into is opened again, as a new document,
+    // so what was typed there isn't carried over. What the person alone typed stays:
+    // it is theirs, and no session may send it (notTypedByAnother).
+    const by = typedDocs.get(p) === navCount(p) ? String(typedBy.get(p)) : '';
+    if (by && (by === 'pane-mixed' || !by.startsWith('pane-'))) {
+      // By way of a blank page: going to the same address with a fragment would keep
+      // the document, and what was typed in it.
+      const url = isWeb(p) ? p.url() : 'about:blank';
+      await p.goto('about:blank', { timeout: NAV_TIMEOUT }).catch(() => {});
+      if (url !== 'about:blank') await ownGoto(p, url, () => p.goto(url, { waitUntil: 'commit', timeout: NAV_TIMEOUT })).catch(() => {});
+    }
+  }
+  state.lastSession = lease;
+  state.page = blank;
+  state.note = '';
+  changed();
 }
 
 // One step at a time: there is one browser, and a person approves steps one by one.
@@ -3518,6 +3573,9 @@ async function plan(tool, args) {
     out.target = String(f.href);
   }
   if (tool === 'browser_click' || tool === 'browser_type' || tool === 'browser_select' || tool === 'browser_check') {
+    // Nothing on a bot check is pressed or typed into for the person: answering one is
+    // theirs, in their own browser.
+    if (await botCheck(p)) refuse(BOT_CHECK);
     const { handle, f } = await facts(p, args.ref);
     usable(tool, f, args);
     if (tool === 'browser_click' || tool === 'browser_check') notCovered(f, args.ref);
@@ -3537,6 +3595,10 @@ async function plan(tool, args) {
       const shownAs = state.shown.get(args.ref);
       if (shownAs && dismissable(f, out.class, shownAs.name)) {
         out.dismiss = true;
+        out.label = String(shownAs.name).trim().toLowerCase().replace(/\s+/g, ' ');
+      } else if (shownAs && out.class === 'submit' && await acceptOnly(handle, f, shownAs.name)) {
+        // Still a submit, asked every time: the question only says what it is.
+        out.consent = true;
         out.label = String(shownAs.name).trim().toLowerCase().replace(/\s+/g, ' ');
       }
     }
@@ -3608,6 +3670,37 @@ function dismissable(f, cls, name) {
   let named = 0;
   for (const s of state.shown.values()) if (dismissName(s.name)) named++;
   return named >= 1 && named <= DISMISS_SHOWN;
+}
+
+// CONSENT are the names of a cookie notice's accept button. The daemon holds the same
+// list and checks it again: a page's words reach a question only as one of these.
+const CONSENT = ['accept', 'accept all', 'accept all cookies', 'accept cookies', 'accept and close', 'accept and continue', 'allow all', 'allow all cookies', 'allow cookies', 'agree', 'i agree', 'agree and close', 'agree and continue', 'i accept', 'yes, accept all', 'yes, i agree', 'ok', 'got it'];
+
+function consentName(name) {
+  return CONSENT.includes(String(name || '').trim().toLowerCase().replace(/\s+/g, ' '));
+}
+
+// acceptOnly is whether a click is on the accept button of a cookie notice that offers
+// no way to say no: one of CONSENT's names, inside an element that speaks of cookies or
+// consent, on a page that shows none of DISMISS's names. Such a click is asked about as
+// what it is, accepting the site's cookies, rather than as sending something.
+async function acceptOnly(handle, f, name) {
+  if (!consentName(name)) return false;
+  // Never a button that may send a form or go anywhere, and never on a page anything
+  // was typed into: such a click is asked as the send it may be, in omni's words.
+  if (f.form || f.submits || f.href || f.linked || f.linkScript || f.formScript || f.unsure || f.mayGo || f.mayScript || f.several) return false;
+  if (f.inControl || f.editable || f.checkable || f.captcha || f.unreadable) return false;
+  if (state.page && typedDocs.get(state.page) === navCount(state.page)) return false;
+  for (const s of state.shown.values()) if (dismissName(s.name)) return false;
+  return handle.evaluate((el) => {
+    let n = el.parentElement;
+    for (let i = 0; n && i < 8; i++, n = n.parentElement) {
+      const t = String(n.innerText || '');
+      if (t.length > 3000) return false;
+      if (/\bcookies?\b|\bconsent\b/i.test(t)) return true;
+    }
+    return false;
+  }).catch(() => false);
 }
 
 // offered is whether an address is, exactly, one a link in the last read of this page
@@ -3924,7 +4017,42 @@ async function where(p, before) {
     return lines.join('\n');
   }
   lines.push(`Now at ${now.url()}${before && now.url() === before ? ' (unchanged)' : ''}. Title: ${quote(await now.title().catch(() => ''))}.`);
+  if (await botCheck(now)) lines.push(BOT_CHECK);
   return lines.join('\n');
+}
+
+// BOT_CHECK is what the agent is told on a page that checks a person is there. Getting
+// past one is not omni's to do, by clicking it or by waiting for it to clear, and
+// other addresses on the site only meet it again, each one a question for the person.
+const BOT_CHECK = 'This page looks like a check that a person, not a program, is using the browser (a bot check). omni doesn\'t answer those, click through them or wait them out. Don\'t try other addresses on this site: tell the person this site showed a check omni can\'t answer.';
+
+// botCheck is whether a page is a bot check filling the page: a challenge page's own
+// title or markers, or a captcha's frame that is most of what the page shows. A
+// captcha beside a form, on a page of its own words, isn't one.
+async function botCheck(p) {
+  if (!p || p.isClosed() || !isWeb(p)) return false;
+  return p.evaluate(() => {
+    const title = String(document.title || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    if (/^(just a moment(\.\.\.|…)?|attention required! \| cloudflare|performing security verification|verifying you are human\.?)$/.test(title)) return true;
+    if (document.querySelector('#challenge-form, #challenge-running, #challenge-stage, #cf-challenge-running')) return true;
+    const vw = window.innerWidth || 1;
+    const vh = window.innerHeight || 1;
+    const hosts = /(^|\.)(challenges\.cloudflare\.com|hcaptcha\.com|recaptcha\.net|captcha-delivery\.com|arkoselabs\.com)$/;
+    for (const f of document.querySelectorAll('iframe')) {
+      let u;
+      try {
+        u = new URL(f.src);
+      } catch {
+        continue;
+      }
+      const captcha = hosts.test(u.hostname) || (/(^|\.)google\.com$/.test(u.hostname) && u.pathname.startsWith('/recaptcha/'));
+      if (!captcha) continue;
+      // Only one filling much of the page: an invisible badge beside a form isn't a check.
+      const r = f.getBoundingClientRect();
+      if (r.width * r.height >= 0.25 * vw * vh) return true;
+    }
+    return false;
+  }).catch(() => false);
 }
 
 async function act(tool, args, p) {
@@ -3952,7 +4080,8 @@ async function act(tool, args, p) {
         nodes = [n];
       }
       const body = render(nodes, args.full ? 'full' : 'interactive', !!args.urls) || '(nothing here a person can see or act on)';
-      return text(`${header(pg)}\n${cap(body, READ_CAP)}`);
+      const bot = (await botCheck(pg)) ? `\n${BOT_CHECK}` : '';
+      return text(`${header(pg)}${bot}\n${cap(body, READ_CAP)}`);
     }
     case 'browser_find': {
       const turns = navCount(pg);
@@ -5192,6 +5321,7 @@ async function call(params, lease) {
     return serial(async () => {
       adopt(lease);
       try {
+        await freshStart(lease);
         const p = await plan(args.tool, args.arguments || {});
         const id = remember(p);
         // An address or an element's words may hold what the person typed: they go to a
@@ -5201,6 +5331,10 @@ async function call(params, lease) {
         if (p.offeredBefore) out.offeredBefore = true;
         if (p.dismiss) {
           out.dismiss = true;
+          out.label = p.label;
+        }
+        if (p.consent) {
+          out.consent = true;
           out.label = p.label;
         }
         if (p.field) out.field = p.field;

@@ -84,6 +84,10 @@ type stepPlan struct {
 	// daemon checks against its own list. Neither is ever shown to anyone.
 	Dismiss bool   `json:"dismiss,omitempty"`
 	Label   string `json:"label,omitempty"`
+	// Consent says a click is on the accept button of a cookie notice that offers no
+	// way to say no; Label is its name. It changes only the question's words: the step
+	// is asked as any submit is.
+	Consent bool `json:"consent,omitempty"`
 	// Field names the field a typing step types into, for typing the person's words
 	// into each field once.
 	Field string `json:"field,omitempty"`
@@ -527,6 +531,9 @@ func (m *Servers) consequence(conn *connection, tool string, in input, plan step
 	if tool == navigateTool && !plan.Offered {
 		c.Data = policy.WroteAddress
 	}
+	if tool == clickTool && plan.Consent && plan.Target == "" && !plan.Scripted {
+		c.Data = policy.AcceptCookies(plan.Label)
+	}
 	if plan.Target == "" && plan.Scripted {
 		c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueAddress, Value: scriptedAddress})
 	}
@@ -581,6 +588,13 @@ func (m *Servers) consequence(conn *connection, tool string, in input, plan step
 		for _, w := range before {
 			exact = append(exact, event.ConsequenceValue{Label: event.ValueTypedBefore, Value: w})
 			c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueTypedBefore, Value: event.Withheld(w)})
+		}
+		// A click that may send what was typed on the site is asked as that send, in
+		// omni's words, whatever the button is called.
+		if len(before) > 0 || dropped > 0 {
+			if c.Data != policy.WroteAddress {
+				c.Data = ""
+			}
 		}
 		// Never silently fewer than were typed: omni says how many it no longer has.
 		if dropped > 0 {

@@ -448,8 +448,9 @@ func TestWhatThePersonTypesInATakeoverNoSessionAskedForIsntSent(t *testing.T) {
 	}
 	other := l.next(t, "ses_other")
 	l.servers.LetGoOfBrowser()
-	if out := other.text("browser_click", map[string]any{"ref": ref(t, other.text("browser_read", map[string]any{}), "button", "Continue")}); !strings.Contains(out, refused) {
-		t.Fatalf("another session could send what the person typed: %s", out)
+	// Another session starts on a blank tab: the page the person typed into is gone.
+	if out := other.text("browser_read", map[string]any{}); strings.Contains(out, "Continue") {
+		t.Fatalf("another session found the page the person typed into: %s", out)
 	}
 	for _, f := range site.hits() {
 		if strings.Contains(f, "unasked") || strings.Contains(f, "held@") {

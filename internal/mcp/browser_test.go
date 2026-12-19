@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -505,11 +504,12 @@ func TestAPageReadTaintsTheLiveSessionAndTypingAsks(t *testing.T) {
 	first := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	first.text("browser_navigate", map[string]any{"url": site.url("/form")})
 	first.servers.Close()
-	// A fresh session inherits the page, but has not read any of its content yet.
+	// A fresh session inherits nothing of the last one's, its taint included.
 	l := first.next(t, "ses_read")
 	if l.servers.opts.Tainted() || len(l.servers.opts.TaintedBy()) != 0 {
 		t.Fatal("the fresh session inherited the previous session's taint")
 	}
+	l.text("browser_navigate", map[string]any{"url": site.url("/form")})
 	read := l.text("browser_read", map[string]any{})
 	if !l.servers.opts.Tainted() || !slices.Equal(l.servers.opts.TaintedBy(), []event.TaintKind{event.TaintPage}) {
 		t.Fatal("reading the page didn't taint the session by page")
@@ -690,10 +690,10 @@ func mb(t *testing.T, pids []string) float64 {
 	return total
 }
 
-// A project's browser goes from one session to the next with its page, as the
-// project's, but nothing of the last session's: its refs, plans and pause are gone,
-// so the next one reads before it acts. Meanwhile, another session is refused.
-func TestTheNextSessionGetsTheBrowserAndNotTheLastOnesRefs(t *testing.T) {
+// A project's browser goes from one session to the next with its cookies, but with
+// nothing of the last session's: its tabs close and the next starts on a blank one,
+// and its refs, plans and pause are gone. Meanwhile, another session is refused.
+func TestTheNextSessionStartsOnABlankTab(t *testing.T) {
 	t.Parallel()
 	site := newMockSite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
@@ -710,24 +710,72 @@ func TestTheNextSessionGetsTheBrowserAndNotTheLastOnesRefs(t *testing.T) {
 
 	l.servers.Close()
 	next := l.next(t, "ses_3")
-	if out := next.text("browser_type", map[string]any{"ref": email, "text": "person@example.invalid"}); !strings.Contains(out, "There is no "+email+" in the last read") {
+	if out := next.text("browser_type", map[string]any{"ref": email, "text": "person@example.invalid"}); strings.Contains(out, "Now at") {
 		t.Fatalf("acted on the last session's ref: %s", out)
 	}
-	read := next.text("browser_read", map[string]any{})
-	if !strings.Contains(read, "Email") {
-		t.Fatalf("not the same page: %s", read)
+	if read := next.text("browser_read", map[string]any{}); strings.Contains(read, "Email") {
+		t.Fatalf("the next session found the last one's page: %s", read)
 	}
+	if out := next.text("browser_navigate", map[string]any{"url": site.url("/form")}); !strings.Contains(out, "Now at") {
+		t.Fatalf("navigate: %s", out)
+	}
+	read := next.text("browser_read", map[string]any{})
 	if out := next.text("browser_type", map[string]any{"ref": ref(t, read, "textbox", "Email"), "text": "person@example.invalid"}); !strings.Contains(out, "Now at") {
 		t.Fatalf("type after reading: %s", out)
 	}
-	if now := chromes(t, l.profile); !maps.Equal(now, running) {
-		t.Errorf("a second browser: %v, was %v", now, running)
+	// The same browser: its tabs' processes come and go, the browser's own stays.
+	if now := mainChrome(chromes(t, l.profile)); now == "" || now != mainChrome(running) {
+		t.Errorf("a second browser: %q, was %q", now, mainChrome(running))
+	}
+	v, err := next.launcher.View(browserName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	if tabs, err := paneDo(t, v, map[string]any{"op": "tabs"}); err != nil || len(tabs.Tabs) != 1 {
+		t.Errorf("the last session's tab stayed open: %+v %v", tabs, err)
+	}
+}
+
+// A tab the person opened in the pane is theirs: a new session's start closes the last
+// session's tabs, not that one.
+func TestThePersonsTabOutlastsTheSession(t *testing.T) {
+	t.Parallel()
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	if out := l.text("browser_navigate", map[string]any{"url": site.url("/form")}); !strings.Contains(out, "Now at") {
+		t.Fatalf("navigate: %s", out)
+	}
+	v, err := l.launcher.View(browserName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	if _, err := paneDo(t, v, map[string]any{"op": "open", "url": site.url("/list")}); err != nil {
+		t.Fatal(err)
+	}
+	l.servers.LetGoOfBrowser()
+	next := l.next(t, "ses_2")
+	if read := next.text("browser_read", map[string]any{}); strings.Contains(read, "Email") || strings.Contains(read, "Untrusted content from") {
+		t.Fatalf("the next session didn't start on a blank tab: %s", read)
+	}
+	tabs, err := paneDo(t, v, map[string]any{"op": "tabs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var urls []string
+	for _, tab := range tabs.Tabs {
+		urls = append(urls, tab.URL)
+	}
+	if len(tabs.Tabs) != 2 || !slices.Contains(urls, site.url("/list")) || slices.Contains(urls, site.url("/form")) {
+		t.Errorf("tabs: %q", urls)
 	}
 }
 
 // A session holds its project's browser only while a turn of its runs: as one ends,
-// the next session in the folder can have it, and the first takes it back for its
-// next turn knowing what it typed, with its refs if nobody had it in between.
+// the next session in the folder can have it, on a blank tab, and the first takes it
+// back for its next turn knowing what it typed, with its page and refs if nobody had
+// it in between.
 func TestATurnsEndFreesTheBrowserForTheNextSession(t *testing.T) {
 	t.Parallel()
 	site := newMockSite(t)
@@ -761,33 +809,27 @@ func TestATurnsEndFreesTheBrowserForTheNextSession(t *testing.T) {
 	}
 	l.servers.LetGoOfBrowser()
 	read := waiting.text("browser_read", map[string]any{})
-	if !strings.Contains(read, "Email") {
+	if strings.Contains(read, "Another session in this folder") {
 		t.Fatalf("the next session didn't get the browser once the turn ended: %s", read)
 	}
-	// It finds the page as the last session left it, typed into. It can't send that,
-	// even having typed a little more itself, until it opens the page afresh.
-	if out := waiting.text("browser_type", map[string]any{"ref": ref(t, read, "textbox", "Email"), "text": "mine@example.invalid"}); strings.Contains(out, "Another session typed") {
-		t.Fatalf("typing (no send) into a page another session typed into was refused: %s", out)
-	}
-	if out := waiting.text("browser_click", map[string]any{"ref": ref(t, read, "button", "Continue")}); !strings.Contains(out, "Another session typed into this page") {
-		t.Fatalf("the next session could send what the last one typed: %s", out)
-	}
-	if out := waiting.text("browser_type", map[string]any{"ref": ref(t, read, "textbox", "Email"), "text": "x", "submit": true}); !strings.Contains(out, "Another session typed into this page") {
-		t.Fatalf("the next session could submit what the last one typed: %s", out)
+	// It starts on a blank tab: nothing the last session typed is there to send.
+	if strings.Contains(read, "Email") {
+		t.Fatalf("the next session found the page the last one typed into: %s", read)
 	}
 	waiting.text("browser_navigate", map[string]any{"url": site.url("/form")})
 	fresh := waiting.text("browser_read", map[string]any{})
 	waiting.text("browser_type", map[string]any{"ref": ref(t, fresh, "textbox", "Email"), "text": "mine@example.invalid"})
 	if out := waiting.text("browser_click", map[string]any{"ref": ref(t, fresh, "button", "Continue")}); strings.Contains(out, "Another session typed") {
-		t.Fatalf("a page opened afresh was still refused: %s", out)
+		t.Fatalf("its own page was refused: %s", out)
 	}
 	waiting.text("browser_navigate", map[string]any{"url": site.url("/form")})
 	if out := l.text("browser_read", map[string]any{}); !strings.Contains(out, "Another session in this folder") {
 		t.Fatalf("both sessions had the browser at once: %s", out)
 	}
 	waiting.servers.LetGoOfBrowser()
-	if out := l.text("browser_read", map[string]any{}); !strings.Contains(out, "Email") {
-		t.Fatalf("the first session didn't get it back: %s", out)
+	// Another session had it in between, so the first comes back to a blank tab too.
+	if out := l.text("browser_read", map[string]any{}); strings.Contains(out, "Another session in this folder") || strings.Contains(out, "Email") {
+		t.Fatalf("the first session didn't get it back on a blank tab: %s", out)
 	}
 	if got := typed(); !slices.Contains(got, "person@example.invalid") || !slices.Contains(got, "again@example.invalid") {
 		t.Errorf("what the session typed was forgotten across turns: %q", got)
@@ -1488,6 +1530,26 @@ func (s *mockSite) serve(w http.ResponseWriter, r *http.Request) {
 		b.WriteString(page("Swap", nav+`<main><label>Search <input name="q"></label>
 <button id="b" aria-expanded="false" aria-controls="s">Opening times</button><div id="s" hidden>10 to 5</div>
 <script>setInterval(async()=>{if(await (await fetch('/flipped')).text()==='true'&&!window.done){window.done=1;b.textContent='Add to bag';fetch('/ping/pressflip')}},50)</script></main>`))
+	case "/check":
+		// A bot check filling the page, as a challenge page shows one.
+		b.WriteString(page("Just a moment...", `<main><h1>Performing security verification</h1><label><input type="checkbox" name="human"> Verify you are human</label><button>Continue</button></main>`))
+	case "/consent", "/consent-choice":
+		// A cookie notice whose only button accepts, lying over a link to the map. On
+		// /consent-choice it offers a way to say no as well.
+		no := ""
+		if r.URL.Path == "/consent-choice" {
+			no = `<button onclick="document.getElementById('cookies').remove()">Reject all</button>`
+		}
+		b.WriteString(page("Consent", nav+`<main><h1>Museum map</h1><a href="/map.pdf">Get the map</a>
+<div id="cookies" role="dialog" aria-label="Cookies" style="position:fixed;inset:0;background:rgba(0,0,0,.4)"><p>We use cookies to run this site.</p>
+<button onclick="document.getElementById('cookies').remove()">Yes, accept all</button>`+no+` <a href="/privacy">Manage my preferences</a></div></main>`))
+	case "/consent-form":
+		// A form that sends what is typed, by a button named like a cookie notice's, near
+		// the word cookies.
+		b.WriteString(page("Sign up", `<main><form action="/hit" method="post"><label>Email <input name="email"></label><p>We use cookies.</p><button type="submit">OK</button></form></main>`))
+	case "/not-a-check":
+		// A frame that only names a captcha's host in its query is no bot check.
+		b.WriteString(page("Shop", `<main><h1>Shop</h1><iframe src="/plain?hcaptcha.com" style="width:100vw;height:100vh"></iframe></main>`))
 	case "/closes":
 		b.WriteString(page("Closes", nav+`<main><button>Close</button><button>Close</button><button>Close</button></main>`))
 	case "/flipped":
@@ -1621,3 +1683,98 @@ var mapPDF = func() string {
 	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objs)+1, xref)
 	return b.String()
 }()
+
+// A bot check is said plainly, with what to do instead, and nothing on it is pressed
+// for the person: answering one is theirs, in their own browser.
+func TestABotCheckIsSaidPlainlyAndNotAnswered(t *testing.T) {
+	t.Parallel()
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	out := l.text("browser_navigate", map[string]any{"url": site.url("/check")})
+	if !strings.Contains(out, "bot check") || !strings.Contains(out, "Don't try other addresses on this site") {
+		t.Fatalf("navigate: %s", out)
+	}
+	read := l.text("browser_read", map[string]any{})
+	if !strings.Contains(read, "bot check") {
+		t.Fatalf("read: %s", read)
+	}
+	asks := l.gate.count()
+	for _, step := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"browser_click", map[string]any{"ref": ref(t, read, "button", "Continue")}},
+		{"browser_click", map[string]any{"ref": ref(t, read, "checkbox", "Verify you are human")}},
+	} {
+		if out := l.text(step.tool, step.args); !strings.Contains(out, "bot check") || strings.Contains(out, "Now at") {
+			t.Errorf("%s on a bot check: %s", step.tool, out)
+		}
+	}
+	if n := l.gate.count() - asks; n != 0 {
+		t.Errorf("a step on a bot check asked the person %d times", n)
+	}
+	// A page of the site's own isn't one, nor one whose frame names a captcha only in
+	// its query.
+	if out := l.text("browser_navigate", map[string]any{"url": site.url("/not-a-check")}); strings.Contains(out, "bot check") {
+		t.Errorf("a page was taken for a bot check by a frame's query: %s", out)
+	}
+	if out := l.text("browser_navigate", map[string]any{"url": site.url("/form")}); strings.Contains(out, "bot check") {
+		t.Errorf("an ordinary page was taken for a bot check: %s", out)
+	}
+}
+
+// A cookie notice whose only button accepts is asked about as accepting the site's
+// cookies, quoting the button, every time, and never as a notice closed unasked. One
+// that offers a way to say no is not.
+func TestAnAcceptOnlyCookieNoticeIsAskedPlainly(t *testing.T) {
+	t.Parallel()
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	origin := strings.TrimSuffix(site.url("/"), "/")
+	l.text("browser_navigate", map[string]any{"url": site.url("/consent")})
+	read := l.text("browser_read", map[string]any{})
+	accept := ref(t, read, "button", "Yes, accept all")
+	for i := range 2 {
+		n, out := l.asked("browser_click", map[string]any{"ref": accept})
+		if n != 1 {
+			t.Fatalf("accepting cookies asked %d times: %s", n, out)
+		}
+		req := l.gate.last()
+		if want := `Accept cookies on ` + origin + `: its cookie notice offers only "yes, accept all"`; !strings.HasPrefix(req.Title, want) {
+			t.Errorf("title %q, want %q", req.Title, want)
+		}
+		if c := req.Subject.Consequence; c == nil || c.Grants != "" || !slices.ContainsFunc(c.Values, func(v event.ConsequenceValue) bool { return v.Label == event.ValueControl && strings.Contains(v.Value, "Yes, accept all") }) {
+			t.Errorf("the button's own words aren't quoted, or a grant was offered: %+v", c)
+		}
+		if a := l.lastAction(); a.Class != event.ClassSubmit {
+			t.Errorf("accepting cookies isn't a submit: %+v", a)
+		}
+		if i == 0 {
+			l.text("browser_navigate", map[string]any{"url": site.url("/consent")})
+			accept = ref(t, l.text("browser_read", map[string]any{}), "button", "Yes, accept all")
+		}
+	}
+	// A form's submit named OK, by the word cookies, after typing, is asked as a send.
+	l.text("browser_navigate", map[string]any{"url": site.url("/consent-form")})
+	read = l.text("browser_read", map[string]any{})
+	l.text("browser_type", map[string]any{"ref": ref(t, read, "textbox", "Email"), "text": "person@example.invalid"})
+	if n, _ := l.asked("browser_click", map[string]any{"ref": ref(t, read, "button", "OK")}); n != 1 || strings.Contains(l.gate.last().Title, "Accept cookies") {
+		t.Errorf("a form's send was asked as accepting cookies: %d asks, %q", n, l.gate.last().Title)
+	}
+	// With a way to say no on the page, an accept is asked as any submit is.
+	l.text("browser_navigate", map[string]any{"url": site.url("/consent-choice")})
+	read = l.text("browser_read", map[string]any{})
+	if n, _ := l.asked("browser_click", map[string]any{"ref": ref(t, read, "button", "Yes, accept all")}); n != 1 || strings.Contains(l.gate.last().Title, "Accept cookies") {
+		t.Errorf("a notice with a choice: %d asks, %q", n, l.gate.last().Title)
+	}
+}
+
+// mainChrome is the browser's own process among chromes', not a tab's or a helper's.
+func mainChrome(procs map[string]string) string {
+	for pid, cmd := range procs {
+		if !strings.Contains(cmd, "--type=") {
+			return pid
+		}
+	}
+	return ""
+}
