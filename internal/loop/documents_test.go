@@ -74,6 +74,11 @@ func TestTheGuardChecksATurnsOfficeFilesBesideItsEnd(t *testing.T) {
 	if got := documentChecks(b.entries()); len(got) != 0 {
 		t.Fatalf("a check was logged before it finished: %+v", got)
 	}
+	// The guard runs on a goroutine of its own beside the turn's end, so the turn can be
+	// over before it has been called.
+	if !poll(testTimeout, func() bool { return len(guard.seen()) > 0 }) {
+		t.Fatal("the guard was never called")
+	}
 	calls := guard.seen()
 	if len(calls) != 1 || len(calls[0]) != 1 {
 		t.Fatalf("the guard was given %+v", calls)
