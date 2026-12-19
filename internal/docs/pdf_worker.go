@@ -117,8 +117,12 @@ func pdfWork(j job) (*Result, error) {
 			return nil, err
 		}
 		s.mark(res.Pages)
+	case OpEdit:
+		if err := s.fillForm(req, j, res); err != nil {
+			return nil, err
+		}
 	default:
-		return nil, errorf(Invalid, "A PDF can be listed, viewed, read, rendered and compared with how it is drawn, not changed.")
+		return nil, errorf(Invalid, "A PDF can be listed, viewed, read, rendered, compared with how it is drawn and have its form filled, not otherwise changed.")
 	}
 	return res, nil
 }

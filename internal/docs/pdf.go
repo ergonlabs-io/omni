@@ -132,6 +132,26 @@ type PDFField struct {
 	Hidden   bool `json:"hidden,omitempty"`
 	ReadOnly bool `json:"readOnly,omitempty"`
 	Required bool `json:"required,omitempty"`
+	// Options are the choices of a drop-down or list box, or the buttons of a
+	// radio group by the name each is picked by.
+	Options []string `json:"options,omitempty"`
+}
+
+// FormFill is one value for one field of a PDF form: text for a text field or
+// a choice, On for a check box. A fill of a check box says so with IsOn.
+type FormFill struct {
+	Name string `json:"name"`
+	Text string `json:"text,omitempty"`
+	On   bool   `json:"on,omitempty"`
+	IsOn bool   `json:"isOn,omitempty"`
+}
+
+// FilledField says what became of a FormFill when the form couldn't be filled
+// as asked: Problem is why, in a phrase, and Options the choices it has.
+type FilledField struct {
+	Name    string   `json:"name"`
+	Problem string   `json:"problem,omitempty"`
+	Options []string `json:"options,omitempty"`
 }
 
 // PDFScript is a document-level script. Its text is never returned.
@@ -241,8 +261,14 @@ type pdfJob struct {
 
 func validatePDF(req Request) error {
 	switch {
-	case req.Op != OpInventory && req.Op != OpView && req.Op != OpRead && req.Op != OpRender && req.Op != OpCrossCheck:
-		return errorf(Invalid, "A PDF can be listed, viewed, read, rendered and compared with how it is drawn, not changed.")
+	case req.Op != OpInventory && req.Op != OpView && req.Op != OpRead && req.Op != OpRender && req.Op != OpCrossCheck && req.Op != OpEdit:
+		return errorf(Invalid, "A PDF can be listed, viewed, read, rendered, compared with how it is drawn and have its form filled, not otherwise changed.")
+	case req.Op == OpEdit && (len(req.Fill) == 0 || len(req.Edits) > 0):
+		return errorf(Invalid, "A PDF is changed by filling its form: an edit names the fields to fill.")
+	case req.Op == OpEdit && req.Hash == "":
+		return errorf(Invalid, "An edit names the hash of the view it was made from. Read the document first, then make the edit with that view's hash.")
+	case req.Op != OpEdit && len(req.Fill) > 0:
+		return errorf(Invalid, "Only an edit fills a form.")
 	case req.Drawn != nil && req.Op != OpView && req.Op != OpRead && req.Op != OpRender:
 		return errorf(Invalid, "Only a view, a read or a render is told what the drawn check found.")
 	case req.Op == OpCrossCheck && len(req.Pages) > drawnPages:

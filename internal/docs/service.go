@@ -222,11 +222,9 @@ func (s *Service) files(req docwire.CLIRequest, env tools.Env, want int) ([]stri
 		if _, ok := FormatOf(p); !ok {
 			switch {
 			case isPDF(p) && (req.Verb == "read" || req.Verb == "render" || req.Verb == "look" || req.Verb == "check"):
+			case isPDF(p) && req.Verb == "edit":
 			case isPDF(p):
-				if req.Verb == "edit" {
-					return nil, errorf(Refused, "omni doc can't change a PDF: it reads, renders, looks at and checks one. %s To fill in a PDF form, the person can open it in Preview and type into its fields.", StopSentence)
-				}
-				return nil, errorf(Invalid, "omni doc %s doesn't take a PDF: a PDF can be read, rendered, looked at and checked, not changed or diffed.", req.Verb)
+				return nil, errorf(Invalid, "omni doc %s doesn't take a PDF: a PDF can be read, rendered, looked at and checked, and its form filled with omni doc edit, but not diffed.", req.Verb)
 			default:
 				return nil, errorf(Invalid, "%s isn't a Word, Excel or PowerPoint document (.docx, .xlsx, .pptx, or their macro-enabled forms) or a PDF.", filepath.Base(p))
 			}
@@ -1103,6 +1101,9 @@ type editJob struct {
 	res          *Result
 	// check is the session's write check, asked again as the result goes in.
 	check func(string) error
+	// pdf is a PDF's form filled in: fill is what was put in its fields.
+	pdf  bool
+	fill []FormFill
 }
 
 // applyEdit checks an edit request and has the worker make it. Nothing in the
@@ -1116,44 +1117,20 @@ func (s *Service) applyEdit(ctx context.Context, req docwire.CLIRequest, env too
 	if req.Hash == "" {
 		return nil, usage("omni doc edit needs --hash: the hash of the view the edits were made from. Read the document first")
 	}
+	if isPDF(file) {
+		return s.applyFill(ctx, req, env, file)
+	}
 	format, _ := FormatOf(file)
 	edits, recalc, err := toEdits(format, req.Edits)
 	if err != nil {
 		return nil, err
 	}
-	target, outWant := file, ""
-	if req.Replace && req.Out == "" {
-		return nil, usage("--replace goes with --out: an edit is saved over its own document only if it still has --hash")
-	}
-	if req.Out != "" {
-		if target, err = s.place(req.Cwd, req.Out, env); err != nil {
-			return nil, err
-		}
-		if f, ok := FormatOf(target); !ok || f != format {
-			return nil, usage("--out must be a %s file, as %s is", format, filepath.Base(file))
-		}
-	}
-	if target != file {
-		_, err := os.Lstat(target)
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			outWant = absent
-		case err != nil:
-			return nil, errorf(Failed, "%s couldn't be read, so nothing was changed.", req.Out)
-		case !req.Replace:
-			return nil, usage("%s is already there. Name a new file with --out, or add --replace to save over it", req.Out)
-		default:
-			if outWant, err = hashFile(target); err != nil {
-				return nil, errorf(Failed, "%s couldn't be read, so nothing was changed.", req.Out)
-			}
-		}
-	}
-	if err := env.Sandbox.CheckWrite(target); err != nil {
-		name := req.Out
-		if name == "" {
-			name = filepath.Base(file)
-		}
-		return nil, errorf(Invalid, "%s isn't somewhere this session can write.", name)
+	target, outWant, err := s.editTarget(req, env, file, func(t string) bool {
+		f, ok := FormatOf(t)
+		return ok && f == format
+	}, string(format))
+	if err != nil {
+		return nil, err
 	}
 	res, err := s.Client.Do(ctx, Request{Op: OpEdit, Input: file, Hash: req.Hash, Edits: edits})
 	if err != nil {
@@ -1166,8 +1143,53 @@ func (s *Service) applyEdit(ctx context.Context, req docwire.CLIRequest, env too
 	return &editJob{file: file, target: target, hash: req.Hash, edits: edits, recalc: recalc, json: req.JSON, res: res, outWant: outWant, check: env.Sandbox.CheckWrite}, nil
 }
 
+// editTarget is where an edit of file is saved, and what must still be there as
+// it goes in: the file itself, which must still have the edit's hash, or --out,
+// which must still be absent (or, with --replace, as it was). kind names what
+// --out must be and same says whether it is.
+func (s *Service) editTarget(req docwire.CLIRequest, env tools.Env, file string, same func(string) bool, kind string) (target, outWant string, err error) {
+	target = file
+	if req.Replace && req.Out == "" {
+		return "", "", usage("--replace goes with --out: an edit is saved over its own document only if it still has --hash")
+	}
+	if req.Out != "" {
+		if target, err = s.place(req.Cwd, req.Out, env); err != nil {
+			return "", "", err
+		}
+		if !same(target) {
+			return "", "", usage("--out must be a %s file, as %s is", kind, filepath.Base(file))
+		}
+	}
+	if target != file {
+		_, err := os.Lstat(target)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			outWant = absent
+		case err != nil:
+			return "", "", errorf(Failed, "%s couldn't be read, so nothing was changed.", req.Out)
+		case !req.Replace:
+			return "", "", usage("%s is already there. Name a new file with --out, or add --replace to save over it", req.Out)
+		default:
+			if outWant, err = hashFile(target); err != nil {
+				return "", "", errorf(Failed, "%s couldn't be read, so nothing was changed.", req.Out)
+			}
+		}
+	}
+	if err := env.Sandbox.CheckWrite(target); err != nil {
+		name := req.Out
+		if name == "" {
+			name = filepath.Base(file)
+		}
+		return "", "", errorf(Invalid, "%s isn't somewhere this session can write.", name)
+	}
+	return target, outWant, nil
+}
+
 // reply is what an installed edit says.
 func (j *editJob) reply() (string, error) {
+	if j.pdf {
+		return j.fillReply()
+	}
 	res, edits, target := j.res, j.edits, j.target
 	if j.json {
 		a := editAnswer{Saved: target, Hash: res.SavedHash, Applied: []appliedEdit{}, Added: res.Added}

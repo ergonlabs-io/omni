@@ -235,7 +235,7 @@ func signatures(data []byte, sigs []pdfium.Signature) []PDFSignature {
 func fieldsOf(fs []pdfium.Field) []PDFField {
 	var out []PDFField
 	for _, f := range fs {
-		out = append(out, PDFField{Name: f.Name, Type: f.Type, Value: f.Value, Checked: f.Checked, Page: f.Page, Hidden: f.Hidden, ReadOnly: f.ReadOnly, Required: f.Required})
+		out = append(out, PDFField{Name: f.Name, Type: f.Type, Value: f.Value, Checked: f.Checked, Page: f.Page, Hidden: f.Hidden, ReadOnly: f.ReadOnly, Required: f.Required, Options: f.Options})
 	}
 	return out
 }

@@ -187,6 +187,7 @@ func (s scrubber) signatures(sigs []PDFSignature) []PDFSignature {
 func (s scrubber) fields(fs []PDFField) []PDFField {
 	for i := range fs {
 		fs[i].Name, fs[i].Value = s.text(fs[i].Name), s.text(fs[i].Value)
+		fs[i].Options = s.all(fs[i].Options)
 	}
 	return fs
 }

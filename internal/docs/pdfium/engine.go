@@ -706,6 +706,9 @@ type Field struct {
 	Hidden   bool
 	ReadOnly bool
 	Required bool
+	// Options are the choices of a drop-down or list box, and the export
+	// values of a radio group's buttons.
+	Options []string
 }
 
 var fieldTypes = map[enums.FPDF_FORMFIELD_TYPE]string{
@@ -735,6 +738,11 @@ func (d *Document) formHandle() *references.FPDF_FORMHANDLE {
 		FFI_GetPage:            func(references.FPDF_DOCUMENT, int) *references.FPDF_PAGE { return nil },
 		FFI_GetRotation:        func(references.FPDF_PAGE) enums.FPDF_PAGE_ROTATION { return 0 },
 		FFI_ExecuteNamedAction: func(string) {},
+		// Focusing a field to type in it calls these, and PDFium dereferences
+		// them whether or not anyone listens.
+		FFI_SetTextFieldFocus:  func(string, bool) {},
+		FFI_OnChange:           func() {},
+		FFI_OutputSelectedRect: func(references.FPDF_PAGE, float64, float64, float64, float64) {},
 	}})
 	if err != nil {
 		return nil
@@ -760,9 +768,27 @@ func (d *Document) field(form references.FPDF_FORMHANDLE, an references.FPDF_ANN
 			f.Checked = c.IsChecked
 		}
 	}
+	if f.Type == "radio button" {
+		if ev, err := inst.FPDFAnnot_GetFormFieldExportValue(&requests.FPDFAnnot_GetFormFieldExportValue{FormHandle: form, Annotation: an}); err == nil && ev.Value != "" {
+			if k, ok := seen[f.Name]; ok {
+				a.Fields[k].Options = append(a.Fields[k].Options, clip(ev.Value))
+			} else {
+				f.Options = []string{clip(ev.Value)}
+			}
+		}
+	}
 	if k, ok := seen[f.Name]; ok {
 		a.Fields[k].Checked = a.Fields[k].Checked || f.Checked
 		return
+	}
+	if f.Type == "combo box" || f.Type == "list box" {
+		if c, err := inst.FPDFAnnot_GetOptionCount(&requests.FPDFAnnot_GetOptionCount{FormHandle: form, Annotation: an}); err == nil {
+			for i := 0; i < min(c.OptionCount, MaxListed); i++ {
+				if l, err := inst.FPDFAnnot_GetOptionLabel(&requests.FPDFAnnot_GetOptionLabel{FormHandle: form, Annotation: an, Index: i}); err == nil {
+					f.Options = append(f.Options, clip(l.OptionLabel))
+				}
+			}
+		}
 	}
 	if len(a.Fields) >= MaxListed {
 		a.More = true

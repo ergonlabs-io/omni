@@ -22,6 +22,7 @@ USAGE
     omni doc read <file.pdf> [--pages <list>] [--offset <n>] [--json]
     omni doc edit <file> --hash <hash> --edit '<json>'... [--out <file> [--replace]] [--json]
     omni doc edit <file> --hash <hash> --edits <file|-> [--out <file> [--replace]] [--json]
+    omni doc edit <form.pdf> --hash <hash> --out <new.pdf> --edit '{"op":"fill","fields":{...}}'
     omni doc render <file> [--pages <list>] [--out <dir>] [--json]
     omni doc look <file.pdf> [--pages <list>]
     omni doc diff <before> <after> [--json]
@@ -36,6 +37,7 @@ EXAMPLES
     omni doc read paper.pdf --pages 40-60        a PDF's pages 40 to 60, a view at a time
     omni doc edit report.docx --hash sha256:... --edit '{"op":"replace","at":"p12","find":"2025","with":"2026"}'
     omni doc edit deck.pptx --hash sha256:... --edits edits.json
+    omni doc edit form.pdf --hash sha256:... --out filled.pdf --edit '{"op":"fill","fields":{"Name":"Maren","Agree":true}}'
     omni doc render deck.pptx --pages 1,3        draw slides 1 and 3 as PNG files
     omni doc look scan.pdf --pages 1-4           read the pages of a scan, which have no text
     omni doc diff old.docx report.docx           what changed, item by item

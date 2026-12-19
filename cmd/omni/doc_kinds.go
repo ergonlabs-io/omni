@@ -117,19 +117,47 @@ CAN'T BE DONE
 `,
 	"pdf": `omni doc help pdf — a PDF
 
-    omni doc read form.pdf [--pages 1-5]     the pages' text, its form fields and values
+    omni doc read form.pdf [--pages 1-5]     the pages' text, its form fields, their values and choices
+    omni doc edit form.pdf --hash <hash> --out filled.pdf --edit '{"op":"fill","fields":{...}}'
+                                             fill the form's fields into a new copy
     omni doc render form.pdf --pages 1       pages as PNG: the only way to look
     omni doc look scan.pdf --pages 1-4       read a scan's pages, which have no text
     omni doc check form.pdf                  do the pages as drawn show their text?
 
-omni doc reads a PDF; it can't change one. That includes filling in a form,
-signing, merging, splitting and adding pages.
+The only change omni makes to a PDF is filling in a form that has fields. It is
+never changed in place: the filled form is a new file, --out, and the person's
+own copy stays as it is. Without --out the call is refused.
+
+RECIPES
+    fill in a form:  read the form: each field is listed with its name, its kind
+                     (text, check box, radio button, combo box, list box), whether
+                     it is read-only or required, and the choices of those that
+                     have them. Then ONE edit with every field the person gave
+                     you, by the name read shows:
+                       omni doc edit form.pdf --hash sha256:... --out "form filled.pdf" \
+                         --edit '{"op":"fill","fields":{"Full name":"Maren Holloway","Newsletter":true,"Plan":"Family","Branch":"Eastside"}}'
+                     text and choices take text, a check box takes true or false,
+                     a radio group, drop-down or list box takes one of its choices
+                     (a choice not in the list is refused with the list). A
+                     multi-line field takes \n. "" empties a field. Names match
+                     exactly. If any field can't be filled nothing is written and
+                     the answer names each one: fix them and run the call again.
+                     Then render page 1 of the new file and look at it.
+    ask first:       if the person hasn't given a value the form needs, ask them
+                     in one message for all of them, and leave the rest alone.
+                     Never invent a value, and don't fill read-only or hidden
+                     fields: they are refused.
+    a flat page:     a PDF with no form fields (a scan, or a page whose blanks are
+                     only drawn) can't be filled. Say so in one plain line, and
+                     that they can type onto it in Preview (the Markup toolbar's
+                     Text tool) or print it. Offer to read the page and say what
+                     each blank asks for.
 
 CAN'T BE DONE
-    any change to a PDF. omni can't do this, and no other tool on this Mac
-    will be used for it: don't install anything, look for other programs, or
-    write a PDF by hand. Tell the person plainly that it wasn't done. To fill
-    in a form, they can open it in Preview and type into its fields: say which
-    values go in which field, read from the form.
+    a signed form, a password-protected one, an older XFA form, and any other
+    change to a PDF: editing its text, signing, merging, splitting, adding pages.
+    omni can't do these, and no other tool on this Mac will be used for them:
+    don't install anything, look for other programs, or write a PDF by hand. Tell
+    the person plainly that it wasn't done.
 `,
 }

@@ -21,11 +21,30 @@ full text; this page is the part scripts and models depend on.
 | --- | --- |
 | `new <file.xlsx\|file.docx>` | Makes an empty workbook (one sheet, `Sheet1`) or Word document (one empty paragraph, `p1`) and gives its hash. It never replaces a file |
 | `read <file>` | A page of the document's view as text, with anchors and the view's hash |
-| `edit <file> --hash <hash>` | Applies edits made from that view, all or none |
+| `edit <file> --hash <hash>` | Applies edits made from that view, all or none. On a PDF the one edit is `fill`, into a new file given by `--out` |
 | `render <file>` | Draws pages or slides as PNG files |
 | `look <file.pdf>` | Reads pages that have no text, such as a scan |
 | `diff <before> <after>` | What changed, item by item; `--turn` compares a turn's checkpoints |
 | `check <file>` | Whether the file opens and its formulas calculate; for a PDF, whether the pages as drawn show their text |
+
+## Filling a PDF form
+
+`read` lists a PDF form's fields with their names, kinds, values and, for a drop-down, list
+box or radio group, their choices. `edit` fills them into a new file; a PDF is never changed
+in place, so `--out` is required and names a file that isn't the form:
+
+```sh
+omni doc edit form.pdf --hash sha256:... --out "form filled.pdf" \
+  --edit '{"op":"fill","fields":{"Full name":"Maren Holloway","Newsletter":true,"Branch":"Eastside"}}'
+```
+
+Text and choices take text, a check box takes `true` or `false`, a radio group, drop-down or
+list box takes one of its choices (matched without regard to case), and `""` empties a field.
+Names match exactly. Hidden and read-only fields are refused. If any field can't be filled,
+nothing is written and the error names each one, with the choices of a field that has them.
+A PDF with no fields (a scan, or a page whose blanks are only drawn), an XFA form, a signed
+form and a password-protected one are refused in plain words. The form's own scripts and
+submit buttons never run.
 
 ## Edit operations
 

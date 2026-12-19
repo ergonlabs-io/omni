@@ -243,6 +243,7 @@ func TestPDF(t *testing.T) {
 	testPDFView(t, r, c, client)
 	testPDFLook(t, r, c)
 	testPDFDrawn(t, r, client)
+	testPDFFill(t, r, c)
 
 	t.Run("render", func(t *testing.T) {
 		doc := r.write(t, "render.pdf", pdftest.Pages("one", "two"))
@@ -496,15 +497,16 @@ func TestPDF(t *testing.T) {
 		wantKind(t, err, docs.Unreadable, "outside.pdf") // the sentence differs by platform
 	})
 
-	t.Run("only reading calls take a PDF", func(t *testing.T) {
+	t.Run("only reading calls and a form's fill take a PDF", func(t *testing.T) {
 		doc := r.write(t, "edit.pdf", pdftest.Pages("x"))
+		_, err := c.Do(context.Background(), docs.Request{Op: docs.OpEdit, Input: doc, Hash: "sha256:" + strings.Repeat("0", 64), Edits: []docs.Edit{{Op: docs.ReplaceText, Find: "x", Replace: "y"}}})
+		wantKind(t, err, docs.Invalid, "A PDF is changed by filling its form")
 		for _, req := range []docs.Request{
-			{Op: docs.OpEdit, Input: doc, Hash: "sha256:" + strings.Repeat("0", 64), Edits: []docs.Edit{{Op: docs.ReplaceText, Find: "x", Replace: "y"}}},
 			{Op: docs.OpSave, Input: doc},
 			{Op: docs.OpCheck, Input: doc},
 		} {
 			_, err := c.Do(context.Background(), req)
-			wantKind(t, err, docs.Invalid, "A PDF can be listed, viewed, read, rendered and compared with how it is drawn, not changed")
+			wantKind(t, err, docs.Invalid, "A PDF can be listed, viewed, read, rendered, compared with how it is drawn and have its form filled, not otherwise changed")
 		}
 	})
 }

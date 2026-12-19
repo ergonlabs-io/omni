@@ -244,6 +244,8 @@ type Request struct {
 	// Input is the document, an absolute path the session can read.
 	Input string `json:"input"`
 	Edits []Edit `json:"edits,omitempty"`
+	// Fill is what an edit of a PDF puts in its form's fields.
+	Fill []FormFill `json:"fill,omitempty"`
 	// Hash is the file's hash as a view gave it. An edit must name it, and is
 	// refused if the file no longer has it.
 	Hash string `json:"hash,omitempty"`
@@ -297,6 +299,9 @@ type Result struct {
 	// Drawn is what a cross-check found, a page at a time.
 	Drawn   []DrawnCheck `json:"drawn,omitempty"`
 	Applied []Applied    `json:"applied,omitempty"`
+	// Unfilled is, when a PDF's form wasn't filled and nothing was saved, each
+	// field asked for and why it couldn't be.
+	Unfilled []FilledField `json:"unfilled,omitempty"`
 	// Added is the places an edit made, by the anchors a read of the saved
 	// document gives them: new paragraphs, and a new slide's placeholders.
 	Added []AddedPlace `json:"added,omitempty"`

@@ -1,0 +1,99 @@
+%PDF-1.7
+%‚„œ”
+1 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+2 0 obj
+<< /Length 18 /Type /XObject /Subtype /Form /BBox [0 0 18 18] >>
+stream
+0 g 2 2 14 14 re f
+endstream
+endobj
+3 0 obj
+<< /Length 0 /Type /XObject /Subtype /Form /BBox [0 0 18 18] >>
+stream
+
+endstream
+endobj
+4 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Tx /T (Full name) /DA (/F1 12 Tf 0 g) /Rect [150 680 450 700] /F 4 /P 16 0 R >>
+endobj
+5 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Tx /T (Email) /DA (/F1 12 Tf 0 g) /Rect [150 650 450 670] /F 4 /P 16 0 R >>
+endobj
+6 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Tx /T (Address) /Ff 4096 /DA (/F1 12 Tf 0 g) /Rect [150 580 450 640] /F 4 /P 16 0 R >>
+endobj
+7 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Btn /T (Newsletter) /V /Off /AS /Off /AP << /N << /Yes 2 0 R /Off 3 0 R >> >> /Rect [150 550 168 568] /F 4 /P 16 0 R >>
+endobj
+8 0 obj
+<< /FT /Btn /T (Plan) /Ff 49152 /V /Off /Kids [9 0 R 10 0 R] >>
+endobj
+9 0 obj
+<< /Type /Annot /Subtype /Widget /Parent 8 0 R /AS /Off /AP << /N << /Basic 2 0 R /Off 3 0 R >> >> /Rect [150 520 168 538] /F 4 /P 16 0 R >>
+endobj
+10 0 obj
+<< /Type /Annot /Subtype /Widget /Parent 8 0 R /AS /Off /AP << /N << /Family 2 0 R /Off 3 0 R >> >> /Rect [250 520 268 538] /F 4 /P 16 0 R >>
+endobj
+11 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Ch /T (Branch) /Ff 131072 /Opt [(Central) (Eastside) (Harbour)] /DA (/F1 12 Tf 0 g) /Rect [150 480 350 500] /F 4 /P 16 0 R >>
+endobj
+12 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Ch /T (Interests) /Opt [(Fiction) (History) (Gardening)] /DA (/F1 12 Tf 0 g) /Rect [150 400 350 460] /F 4 /P 16 0 R >>
+endobj
+13 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Tx /T (Office use) /V (card 0042) /Ff 1 /DA (/F1 12 Tf 0 g) /Rect [150 360 350 380] /F 4 /P 16 0 R >>
+endobj
+14 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Tx /T (Staff note) /Ff 0 /DA (/F1 12 Tf 0 g) /Rect [150 330 350 350] /F 2 /P 16 0 R >>
+endobj
+15 0 obj
+<< /Length 354 >>
+stream
+BT /F1 12 Tf  72 740 Td (LIBRARY MEMBERSHIP) Tj ET
+BT /F1 12 Tf  72 685 Td (Full name:) Tj ET
+BT /F1 12 Tf  72 655 Td (Email:) Tj ET
+BT /F1 12 Tf  72 625 Td (Address:) Tj ET
+BT /F1 12 Tf  72 555 Td (Newsletter:) Tj ET
+BT /F1 12 Tf  72 525 Td (Plan: Basic / Family) Tj ET
+BT /F1 12 Tf  72 485 Td (Branch:) Tj ET
+BT /F1 12 Tf  72 445 Td (Interests:) Tj ET
+
+endstream
+endobj
+16 0 obj
+<< /Type /Page /Parent 17 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 15 0 R /Annots [4 0 R 5 0 R 6 0 R 7 0 R 9 0 R 10 0 R 11 0 R 12 0 R 13 0 R 14 0 R] >>
+endobj
+17 0 obj
+<< /Type /Pages /Kids [16 0 R] /Count 1 >>
+endobj
+18 0 obj
+<< /Type /Catalog /Pages 17 0 R /AcroForm << /Fields [4 0 R 5 0 R 6 0 R 7 0 R 8 0 R 11 0 R 12 0 R 13 0 R 14 0 R] /DR << /Font << /F1 1 0 R >> >> /DA (/F1 12 Tf 0 g) >> >>
+endobj
+xref
+0 19
+0000000000 65535 f 
+0000000015 00000 n 
+0000000112 00000 n 
+0000000228 00000 n 
+0000000325 00000 n 
+0000000458 00000 n 
+0000000587 00000 n 
+0000000727 00000 n 
+0000000900 00000 n 
+0000000979 00000 n 
+0000001135 00000 n 
+0000001293 00000 n 
+0000001473 00000 n 
+0000001646 00000 n 
+0000001802 00000 n 
+0000001943 00000 n 
+0000002349 00000 n 
+0000002553 00000 n 
+0000002612 00000 n 
+trailer
+<< /Size 19 /Root 18 0 R >>
+startxref
+2799
+%%EOF

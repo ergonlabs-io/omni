@@ -324,7 +324,7 @@ func TestTaggedSignedAndFields(t *testing.T) {
 	if err != nil || len(act.Fields) != 3 {
 		t.Fatalf("fields %+v %v", act.Fields, err)
 	}
-	if f := act.Fields; f[0] != (pdfium.Field{Name: "payee", Type: "text", Value: "Acme Ltd", Page: 1}) || f[1].Type != "check box" || !f[1].Checked || !f[2].Hidden || !f[2].ReadOnly {
+	if f := act.Fields; f[0].Name != "payee" || f[0].Type != "text" || f[0].Value != "Acme Ltd" || f[0].Page != 1 || len(f[0].Options) != 0 || f[1].Type != "check box" || !f[1].Checked || !f[2].Hidden || !f[2].ReadOnly {
 		t.Fatalf("fields %+v", f)
 	}
 	// A document with no form starts no form environment and lists none.
@@ -408,5 +408,82 @@ func TestRenderMapped(t *testing.T) {
 				t.Fatalf("the box is %v pixels wide", w)
 			}
 		})
+	}
+}
+
+func TestFillForm(t *testing.T) {
+	e := start(t, 512)
+	original := pdftest.Membership()
+	d := open(t, e, original)
+	saved, out, err := d.FillForm([]pdfium.Fill{
+		{Name: "Full name", Text: "Maren Holloway"},
+		{Name: "Address", Text: "1 Mill Lane\nBristol"},
+		{Name: "Newsletter", On: true, IsOn: true},
+		{Name: "Plan", Text: "family"},
+		{Name: "Branch", Text: "Eastside"},
+		{Name: "Interests", Text: "History"},
+	})
+	if err != nil || saved == nil {
+		t.Fatalf("%v %+v (%s)", err, out, pdfium.Raw(err))
+	}
+	for _, o := range out {
+		if o.Problem != "" {
+			t.Errorf("%+v", o)
+		}
+	}
+	// An incremental save: the original's bytes come first, unchanged.
+	if !bytes.HasPrefix(saved, original) {
+		t.Fatal("the saved copy doesn't begin with the original's bytes")
+	}
+	act, err := open(t, e, saved).Active(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]pdfium.Field{}
+	for _, f := range act.Fields {
+		got[f.Name] = f
+	}
+	for name, want := range map[string]string{"Full name": "Maren Holloway", "Branch": "Eastside", "Interests": "History", "Plan": "Family", "Office use": "card 0042"} {
+		if got[name].Value != want {
+			t.Errorf("%s: %q, want %q", name, got[name].Value, want)
+		}
+	}
+	if !strings.Contains(pdfium.Lines(got["Address"].Value), "1 Mill Lane\nBristol") || !got["Newsletter"].Checked || !got["Plan"].Checked {
+		t.Errorf("%+v", got)
+	}
+	if o := got["Branch"].Options; len(o) != 3 || o[1] != "Eastside" {
+		t.Errorf("branch choices %v", o)
+	}
+	if o := got["Plan"].Options; len(o) != 2 || o[0] != "Basic" || o[1] != "Family" {
+		t.Errorf("plan choices %v", o)
+	}
+	if got["Staff note"].Value != "" || !got["Staff note"].Hidden {
+		t.Errorf("the hidden field changed: %+v", got["Staff note"])
+	}
+}
+
+func TestFillFormSavesNothingWithAProblem(t *testing.T) {
+	e := start(t, 512)
+	d := open(t, e, pdftest.Membership())
+	saved, out, err := d.FillForm([]pdfium.Fill{
+		{Name: "Full name", Text: "Maren"},
+		{Name: "Nope", Text: "x"},
+		{Name: "Branch", Text: "Westside"},
+		{Name: "Office use", Text: "x"},
+		{Name: "Staff note", Text: "x"},
+		{Name: "Email", On: true, IsOn: true},
+		{Name: "Newsletter", Text: "perhaps"},
+	})
+	if err != nil || saved != nil {
+		t.Fatalf("%v, %d bytes saved", err, len(saved))
+	}
+	want := map[string]string{"Full name": "", "Nope": "no field", "Branch": "no such choice", "Office use": "read-only", "Staff note": "hidden", "Email": "isn't a check box", "Newsletter": "takes true or false"}
+	for _, o := range out {
+		if !strings.Contains(o.Problem, want[o.Name]) || (want[o.Name] != "" && o.Problem == "") {
+			t.Errorf("%s: %q", o.Name, o.Problem)
+		}
+	}
+	if len(out[2].Options) != 3 {
+		t.Errorf("choices %v", out[2].Options)
 	}
 }

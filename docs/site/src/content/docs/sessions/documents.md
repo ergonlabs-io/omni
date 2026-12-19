@@ -63,7 +63,13 @@ omni revert <session>
 
 ## PDFs
 
-PDFs are read only. If one needs a password, the session waits, and you give it with
+omni reads PDFs, and it can fill in a PDF form that has fields to type into: text
+boxes, tick boxes, radio buttons, drop-downs and lists. The filled form is always a new
+file, and your own copy is left as it is. Ask for what you want ("fill in the membership
+form with these details") and omni asks you before it writes the new file. A scanned or
+flat page with nothing to type into can't be filled: omni says so, and you can type onto
+it in Preview. A form that is signed, protected by a password, or of the older XFA kind
+is left alone too. Beyond forms, PDFs are read only. If one needs a password, the session waits, and you give it with
 `omni unlock <session>` in a terminal. The model never sees the password.
 
 ## Claude Code and Codex

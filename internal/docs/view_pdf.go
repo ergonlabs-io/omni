@@ -403,6 +403,8 @@ func fieldKind(f PDFField) string {
 
 func fieldValue(f PDFField) string {
 	switch {
+	case f.Type == "radio button" && f.Checked && f.Value != "" && f.Value != "Off":
+		return f.Value
 	case f.Type == "check box" || f.Type == "radio button":
 		if f.Checked {
 			return "on"
@@ -410,6 +412,18 @@ func fieldValue(f PDFField) string {
 		return "off"
 	}
 	return f.Value
+}
+
+// fieldChoices is what a field can be set to, when it is a choice.
+func fieldChoices(f PDFField) string {
+	if len(f.Options) == 0 {
+		return ""
+	}
+	q := make([]string, len(f.Options))
+	for i, o := range f.Options {
+		q[i] = quote(o, 60)
+	}
+	return ", choices " + strings.Join(q, ", ")
 }
 
 // place is where a view of the range sits: the pages its items offset to
@@ -541,7 +555,7 @@ func (d *document) pdfHeader(b *strings.Builder, v *View, end, next int) {
 	list("Signatures, which omni doesn't verify: who signed, whether the signature is valid and whether it covers what a person sees are all unchecked", "Signatures: none.", sigs)
 	var fields []string
 	for _, f := range p.Fields {
-		fields = append(fields, fmt.Sprintf("%s, %s, page %d: %s", quote(f.Name, 80), fieldKind(f), f.Page, quote(fieldValue(f), 100)))
+		fields = append(fields, fmt.Sprintf("%s, %s, page %d: %s%s", quote(f.Name, 80), fieldKind(f), f.Page, quote(fieldValue(f), 100), fieldChoices(f)))
 	}
 	switch {
 	case p.Form == "":

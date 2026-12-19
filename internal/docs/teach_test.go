@@ -45,10 +45,10 @@ func TestARefusedEditSaysWhatWouldDo(t *testing.T) {
 		}
 	}
 
-	// A PDF is never changed, and the refusal ends the search for a way.
+	// A PDF's text is never changed, and the refusal ends the search for a way.
 	put(t, r.project, "form.pdf", []byte("%PDF-1.7\n"))
-	rep := call(t, svc, s, docwire.CLIRequest{Verb: "edit", Files: []string{"form.pdf"}, Hash: "sha256:00", Edits: raws(`{"op":"fill","at":"name","value":"x"}`)})
-	for _, want := range []string{"omni doc can't change a PDF", docs.StopSentence, "Preview"} {
+	rep := call(t, svc, s, docwire.CLIRequest{Verb: "edit", Files: []string{"form.pdf"}, Hash: "sha256:00", Edits: raws(`{"op":"replace","find":"x","replace":"y"}`)})
+	for _, want := range []string{`there is no "replace" edit of a PDF`, "the only one is \"fill\"", docs.StopSentence} {
 		if rep.Exit == 0 || !strings.Contains(rep.Error, want) {
 			t.Errorf("a PDF edit doesn't say %q: %q", want, rep.Error)
 		}

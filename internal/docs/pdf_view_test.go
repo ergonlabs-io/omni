@@ -342,13 +342,8 @@ func testPDFView(t *testing.T, r *rig, c *docs.Client, client func(*testing.T, d
 		if reply.Exit != docwire.ExitOK || !strings.Contains(reply.Stdout, "1 of 3 pages, drawn as PNG by omni's PDF engine") || !strings.Contains(reply.Stdout, "page-0003.png") {
 			t.Fatalf("render: %+v", reply)
 		}
-		for _, req := range []docwire.CLIRequest{
-			{Verb: "edit", Files: []string{inside}, Hash: "sha256:" + strings.Repeat("0", 64), Edits: nil},
-			{Verb: "diff", Files: []string{inside, inside}},
-		} {
-			if reply := call(t, svc, s, req); reply.Exit == docwire.ExitOK || !strings.Contains(reply.Error, "doesn't take a PDF") && !strings.Contains(reply.Error, "can't change a PDF") {
-				t.Fatalf("%s: %+v", req.Verb, reply)
-			}
+		if reply := call(t, svc, s, docwire.CLIRequest{Verb: "diff", Files: []string{inside, inside}}); reply.Exit == docwire.ExitOK || !strings.Contains(reply.Error, "not diffed") {
+			t.Fatalf("diff: %+v", reply)
 		}
 		docx := put(t, r.project, "not-a-pdf.docx", []byte("x"))
 		if reply := call(t, svc, s, docwire.CLIRequest{Verb: "read", Files: []string{docx}, Pages: []int{1}}); reply.Exit != docwire.ExitUsage || !strings.Contains(reply.Error, "--pages is for a PDF") {

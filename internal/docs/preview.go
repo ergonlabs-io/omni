@@ -32,6 +32,18 @@ func (s *Service) PreviewEdit(ctx context.Context, req docwire.CLIRequest, env t
 	if req.Verb != "edit" {
 		return nil, usage("only omni doc edit can be previewed")
 	}
+	if files, err := s.files(req, env, 1); err == nil && isPDF(files[0]) {
+		// A filled form has no diff to show: the command, with the values in it, is
+		// what a person is asked about. What omni doc would refuse before looking at
+		// the PDF ends the call as it does for any edit.
+		if _, err := fillOf(req.Edits); err != nil {
+			return nil, previewError(ctx, err)
+		}
+		if req.Out == "" {
+			return nil, previewError(ctx, usage("a PDF is filled into a new file, never over the one it came from: add --out with a new name"))
+		}
+		return nil, errorf(Failed, "A filled form has no preview.")
+	}
 	j, err := s.applyEdit(ctx, req, env)
 	if err != nil {
 		return nil, previewError(ctx, err)
