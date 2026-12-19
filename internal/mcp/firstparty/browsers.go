@@ -347,6 +347,17 @@ func (l *Launcher) stopIdle(key browserKey, b *shared) {
 	}
 }
 
+// holderToken is the lease token of the session holding a project's browser now, or
+// "" when no session does.
+func (l *Launcher) holderToken(key browserKey) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if b := l.browsers[key]; b != nil && b.holds > 0 {
+		return b.token
+	}
+	return ""
+}
+
 // Browsing says whether a project's browser is running, and which session holds it,
 // empty when none does.
 func (l *Launcher) Browsing(project event.ProjectID) (running bool, holder event.SessionID) {

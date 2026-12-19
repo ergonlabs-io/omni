@@ -305,6 +305,10 @@ func TestATypedFormsNewTabGetsNoScreenshot(t *testing.T) {
 		if strings.Contains(out, "opened by itself") {
 			t.Fatalf("a posted form opened a tab: %s", out)
 		}
+		// And the agent is told, so it doesn't wait on a tab that never comes.
+		if !strings.Contains(out, "sends a form") {
+			t.Fatalf("the agent wasn't told the window wasn't opened: %s", out)
+		}
 		return
 	}
 	n := waitTab(t, l, out)

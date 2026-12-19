@@ -335,6 +335,10 @@ const state = {
   // leaves it alone, and only the daemon's omni_pane hand-back ends it. While it
   // holds, no step is planned or taken, so the model gets nothing from the page.
   held: false,
+  // typist is whose the person's typing in a takeover is: the lease of the session
+  // whose takeover it is, as the daemon says on the hold, or the pane's own when no
+  // session holds the browser, which no session can send from (notTypedByAnother).
+  typist: null,
   // typed is what the person typed while they held the browser (BR-12), newest last,
   // which nothing the model gets afterwards shows: not a read, not a picture of a field
   // or of text, not an address. It lives in this process only and is never written,
@@ -1990,6 +1994,12 @@ async function hostPopup(pg, only, opening) {
     notes = await hostNotes();
   }
   const want = notes.find((n) => typeof n.url === 'string' && n.post === false && from !== undefined && n.opener === from);
+  // A window that sends a form as it opens isn't opened for a step: it would send
+  // without anyone being asked. The agent is told, so it doesn't wait on a tab that
+  // never comes. In a takeover the person sees for themselves.
+  if (!want && !state.held && notes.some((n) => n.post === true && from !== undefined && n.opener === from)) {
+    state.note = 'The page tried to open a new window that sends a form, and omni doesn\'t open those for its steps. If it is needed, the person can do this step in the browser themselves.';
+  }
   if (!want || (only !== undefined && want.url !== only)) return;
   let url;
   try {
@@ -2790,7 +2800,7 @@ async function lookAtFields() {
         for (const [n, v] of values) {
           const key = `${id}:${n}`;
           if (!f.was.has(key)) f.was.set(key, f.first ? v : '');
-          if (f.was.get(key) !== v) noteTyped(p);
+          if (f.was.get(key) !== v) noteTyped(p, false, state.typist);
           f.now.set(key, v);
         }
       }
@@ -2819,7 +2829,7 @@ async function holdOff() {
   await lookAtFields().catch(() => {});
   state.fields = null;
   // Whatever the fields showed, a page open during the hold may have had typing.
-  if (state.ctx) for (const p of state.ctx.pages()) if (!p.isClosed()) noteTyped(p);
+  if (state.ctx) for (const p of state.ctx.pages()) if (!p.isClosed()) noteTyped(p, false, state.typist);
   for (const [key, v] of f.now) if (v !== f.was.get(key)) addTyped(v);
   let run = '';
   for (const k of state.keys) {
@@ -2831,12 +2841,13 @@ async function holdOff() {
   }
   addTyped(run);
   state.keys = [];
+  state.typist = null;
 }
 
 // heard keeps the text of the person's own key events, to hide after hand-back.
 function heard(events) {
   const keys = events.filter((e) => e && (e.type === 'text' || e.type === 'keydown'));
-  if (keys.length) noteTyped(state.page, keys.some((e) => e.type === 'keydown' && e.key === 'Enter'));
+  if (keys.length) noteTyped(state.page, keys.some((e) => e.type === 'keydown' && e.key === 'Enter'), state.typist);
   for (const e of events) {
     if (!e || typeof e !== 'object') continue;
     if (e.type === 'text') state.keys.push(...String(e.text || '').slice(0, 4096));
@@ -3055,7 +3066,8 @@ function notTypedByAnother(p, tool, args) {
   const sends = tool === 'browser_click' || tool === 'browser_select' || tool === 'browser_check' || tool === 'browser_download' || (tool === 'browser_type' && args.submit === true);
   if (!sends || typedDocs.get(p) !== navCount(p)) return;
   const by = typedBy.get(p);
-  if (by === undefined || by === state.lease || String(by).startsWith('pane-')) return;
+  if (by === undefined || by === state.lease) return;
+  if (String(by).startsWith('pane-')) refuse('The person typed into this page while they had the browser, with no task of omni\'s asking, so omni won\'t send anything from it. They can send it themselves, or open the page again with browser_navigate and type what is needed.');
   refuse('Another session typed into this page, so omni won\'t send anything from it for this one. Open the page again with browser_navigate, and type what is needed.');
 }
 
@@ -3238,12 +3250,19 @@ function saveTypedSites() {
 // noteTyped is for when something was typed on a page: its frames' sites count, and so
 // do the sites the tab is sent to in the next few seconds after a submit (a sign-in's
 // redirect). A navigation omni itself started (browser_navigate, the pane's) isn't one.
-function noteTyped(p, submit) {
+function noteTyped(p, submit, who = state.lease) {
   if (!p) return;
-  // A document another session typed into stays theirs: typing a little more into it
-  // must not make what they typed sendable.
+  // A document someone else typed into stays theirs: typing a little more into it
+  // must not make what they typed sendable. The person's own, typed in a takeover no
+  // session asked for, stays theirs too.
+  // When two have typed into one document, neither may send it: what one typed would
+  // go out on the other's yes. The person's own typing, in a takeover no session asked
+  // for, makes it nobody's to send.
+  const now = who || state.lease;
   const by = typedDocs.get(p) === navCount(p) ? typedBy.get(p) : undefined;
-  if (by === undefined || String(by).startsWith('pane-')) typedBy.set(p, state.lease);
+  if (by === undefined || by === now) typedBy.set(p, now);
+  else if (String(now).startsWith('pane-') || String(by).startsWith('pane-')) typedBy.set(p, 'pane-mixed');
+  else typedBy.set(p, 'mixed');
   typedDocs.set(p, navCount(p));
   // Only a submit (Enter, or submit: true) arms the window for the redirects after it.
   if (submit) typedPages.set(p, Date.now());
@@ -3870,7 +3889,19 @@ async function approved(id, tool, args) {
     if (tool !== 'browser_download' && !target && !p.scripted && pressKind(tool, f) !== (p.press || '')) {
       refuse('The element changed after this step was approved, so it wasn\'t taken. Read the page again.');
     }
+    // A click let through as closing a notice must still be one as it is taken: the
+    // page could have put the button in a form or behind a link while the step was
+    // judged. Its name and how many shared it are the last read's.
+    if (p.dismiss) {
+      const shownAs = state.shown.get(args.ref);
+      const label = shownAs ? String(shownAs.name).trim().toLowerCase().replace(/\s+/g, ' ') : '';
+      if (!shownAs || label !== p.label || !dismissable(f, cls, shownAs.name)) {
+        refuse('The element changed after this step was approved, so it wasn\'t taken. Read the page again.');
+      }
+    }
     if (tool === 'browser_click' || tool === 'browser_check' || tool === 'browser_download') notCovered(f, args.ref);
+    // Typing can come while the person is asked: it is checked again as the step is taken.
+    notTypedByAnother(now, tool, args);
   }
   return p;
 }
@@ -4553,7 +4584,12 @@ async function pane(args, lease) {
       case 'hold':
         // A person takes the browser, or hands it back. Neither touches the agent's
         // refs, plans or its own pause: the agent was only made to wait.
+        // The person's typing is a session's only in the takeover that session asked for
+        // (browser_request_takeover) and holds still; otherwise it is the pane's, which no
+        // session may send. Settled as the hold begins: a second hold changes nothing.
+        const was = state.held;
         state.held = args.on === true;
+        if (state.held && !was) state.typist = state.paused && typeof args.for === 'string' && args.for && args.for === state.lease ? args.for : lease;
         if (state.held) await holdOn();
         else await holdOff();
         if (state.held && state.page) await state.page.bringToFront().catch(() => {});

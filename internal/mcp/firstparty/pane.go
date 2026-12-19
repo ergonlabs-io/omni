@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"sync"
 	"time"
@@ -270,6 +271,13 @@ func (v *Viewer) Do(ctx context.Context, args map[string]any) (json.RawMessage, 
 		case op == "popout":
 			return nil, Refusal(PopOutRefused(err))
 		}
+	}
+	if args["op"] == "hold" {
+		// Who the person's typing in a takeover is for is omni's to say, never the
+		// pane's: the session holding the browser now, whose takeover it is, or none.
+		// With none, what they type is theirs, and no session can send it unshown.
+		args = maps.Clone(args)
+		args["for"] = v.l.holderToken(v.key)
 	}
 	ctx, cancel := context.WithTimeout(ctx, paneTimeout)
 	defer cancel()

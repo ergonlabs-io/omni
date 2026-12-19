@@ -392,3 +392,74 @@ func quitChrome(t *testing.T, profile string) {
 	}
 	t.Fatal("no Chrome with that profile")
 }
+
+// What the person types in a takeover no session asked for (browser_request_takeover)
+// is theirs to send: no session may send a page from then on, not one that typed into
+// it first, nor one that held the browser at the time, until the page is opened afresh.
+func TestWhatThePersonTypesInATakeoverNoSessionAskedForIsntSent(t *testing.T) {
+	t.Parallel()
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	v, err := l.launcher.View(browserName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	typeInPane := func(text string) {
+		t.Helper()
+		if tabs, err := paneDo(t, v, map[string]any{"op": "hold", "on": true}); err != nil || !tabs.Held {
+			t.Fatalf("hold: %+v %v", tabs, err)
+		}
+		if _, err := paneDo(t, v, map[string]any{"op": "input", "events": []map[string]any{{"type": "text", "text": text}}}); err != nil {
+			t.Fatalf("input: %v", err)
+		}
+		if tabs, err := paneDo(t, v, map[string]any{"op": "hold", "on": false}); err != nil || tabs.Held {
+			t.Fatalf("hand back: %+v %v", tabs, err)
+		}
+	}
+	openForm := func() string {
+		t.Helper()
+		if out := l.text("browser_navigate", map[string]any{"url": site.url("/form")}); !strings.Contains(out, "Now at") {
+			t.Fatalf("navigate: %s", out)
+		}
+		return l.text("browser_read", map[string]any{})
+	}
+	const refused = "The person typed into this page while they had the browser"
+
+	// The session holds the browser, but asked for no takeover.
+	read := openForm()
+	if out := l.text("browser_click", map[string]any{"ref": ref(t, read, "textbox", "Email")}); !strings.Contains(out, "Now at") {
+		t.Fatalf("click: %s", out)
+	}
+	typeInPane("held@example.invalid")
+	if out := l.text("browser_click", map[string]any{"ref": ref(t, read, "button", "Continue")}); !strings.Contains(out, refused) {
+		t.Fatalf("the session holding the browser could send what the person typed unasked: %s", out)
+	}
+
+	// The session typed first, its turn ended, and the person typed into the same page.
+	read = openForm()
+	if out := l.text("browser_type", map[string]any{"ref": ref(t, read, "textbox", "Email"), "text": "agent@example.invalid"}); !strings.Contains(out, "Now at") {
+		t.Fatalf("type: %s", out)
+	}
+	l.servers.LetGoOfBrowser()
+	typeInPane("unasked")
+	if out := l.text("browser_click", map[string]any{"ref": ref(t, read, "button", "Continue")}); !strings.Contains(out, refused) {
+		t.Fatalf("the session that typed first could send what the person typed: %s", out)
+	}
+	other := l.next(t, "ses_other")
+	l.servers.LetGoOfBrowser()
+	if out := other.text("browser_click", map[string]any{"ref": ref(t, other.text("browser_read", map[string]any{}), "button", "Continue")}); !strings.Contains(out, refused) {
+		t.Fatalf("another session could send what the person typed: %s", out)
+	}
+	for _, f := range site.hits() {
+		if strings.Contains(f, "unasked") || strings.Contains(f, "held@") {
+			t.Fatalf("what the person typed was sent: %s", f)
+		}
+	}
+	// Opened afresh, the page is the session's again.
+	read = other.text("browser_navigate", map[string]any{"url": site.url("/form")})
+	read = other.text("browser_read", map[string]any{})
+	if out := other.text("browser_click", map[string]any{"ref": ref(t, read, "button", "Continue")}); strings.Contains(out, "typed into this page") {
+		t.Fatalf("a page opened afresh was still refused: %s", out)
+	}
+}
