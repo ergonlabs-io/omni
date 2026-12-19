@@ -87,7 +87,7 @@ export function Inspector({ session, project, log, files, over, onOpenFile }: Pr
           {files.map((f) => (
             <button key={f.path} className="file" title={`${CHANGE_LABELS[f.change] ?? f.change}: ${f.path}`} onClick={() => onOpenFile?.(f.path)}>
               <FileName path={f.path} />
-              {f.change === 'move' ? <span className="tag">moved</span> : f.change === 'delete' ? <span className="tag">deleted</span> : <Stat added={f.added} removed={f.removed} />}
+              {f.putBack ? <span className="tag">put back</span> : f.change === 'move' ? <span className="tag">moved</span> : f.change === 'delete' ? <span className="tag">deleted</span> : <Stat added={f.added} removed={f.removed} />}
             </button>
           ))}
         </Card>
