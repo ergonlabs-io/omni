@@ -14,20 +14,37 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/tools"
 	"github.com/ergonlabs-io/omni/internal/trash"
+	"golang.org/x/sys/unix"
 )
 
 // TrashTool moves files and folders to the person's Trash: the way the agent
-// deletes the person's files, by a bash "trash" command (tools.InterceptTrash), so they can take them back from the Trash as well as
-// by putting the turn back. It reaches files as the edit tool does, through the
-// session's sandbox and folders held open one name at a time.
+// deletes the person's files, by a bash "trash" command (tools.InterceptTrash), so
+// they can take them back from the Trash as well as by putting the turn back. It
+// reaches files as the edit tool does, through the session's sandbox and folders held
+// open one name at a time.
+//
+// It moves exactly what was looked at before anyone was asked (JudgeTrash): each file
+// and folder by its device and inode, and the folder it is in by its own. A person
+// asked about "Drafts" said yes to the files Drafts held then. If a command left
+// running swaps a folder on the way for a link, or for another folder of the same
+// name, or puts new files in, those are not what was asked about, and they stay.
 type TrashTool struct {
-	bin *trash.Trash
+	bin    *trash.Trash
+	judged *trashJudgment
 }
 
 var _ tools.Tool = (*TrashTool)(nil)
 
-// NewTrash returns the trash tool. A nil bin has no Trash, and every call says so.
+// NewTrash returns the trash tool with nothing judged, which moves nothing: see
+// JudgeTrash. A nil bin has no Trash, and every call says so.
 func NewTrash(bin *trash.Trash) *TrashTool { return &TrashTool{bin: bin} }
+
+// JudgeTrash returns the trash tool for one call, having looked at what it names now:
+// before the call is authorized, so that what the person is asked about is what moves.
+// workspace is where relative paths start.
+func JudgeTrash(bin *trash.Trash, workspace string, input json.RawMessage) *TrashTool {
+	return &TrashTool{bin: bin, judged: judgeTrash(workspace, input)}
+}
 
 // maxTrashFiles bounds the files one call takes, a folder's included.
 const maxTrashFiles = 1000
@@ -70,6 +87,110 @@ type trashFailed struct {
 	Why  string `json:"why"`
 }
 
+// ident is a file by its device and inode: what it is, whatever its name.
+type ident struct{ dev, ino uint64 }
+
+func identOf(st *unix.Stat_t) ident { return ident{uint64(st.Dev), st.Ino} }
+
+// judgedFile is a file or folder as it was judged: its path, itself, and the folder
+// it is in.
+type judgedFile struct {
+	abs          string
+	self, parent ident
+}
+
+// judgedTarget is one path of a call, and what it held.
+type judgedTarget struct {
+	path, abs string
+	files     []judgedFile // a folder's files and links; the path itself for a file
+	dirs      []judgedFile // a folder's folders, deepest first, itself last
+}
+
+// trashJudgment is what a call named, as it was when it was judged. refused says why
+// it can't go at all.
+type trashJudgment struct {
+	targets []judgedTarget
+	refused string
+}
+
+// judgeTrash looks at what a call names. Every path is looked at, and every file
+// found, before anything moves, so a call that names something it can't take, or too
+// much, takes nothing. Whether the session may touch it is the sandbox's to say when
+// it runs.
+func judgeTrash(workspace string, input json.RawMessage) *trashJudgment {
+	var in trashInput
+	if err := json.Unmarshal(input, &in); err != nil || len(in.Paths) == 0 {
+		return &trashJudgment{refused: "Send {\"paths\": [...]}, the files or folders to move to the Trash."}
+	}
+	if !filepath.IsAbs(workspace) {
+		return &trashJudgment{refused: "The working folder isn't an absolute path, so nothing was deleted."}
+	}
+	root, err := realPath(workspace)
+	if err != nil {
+		return &trashJudgment{refused: fmt.Sprintf("The working folder can't be used: %v", err)}
+	}
+	parents := map[string]ident{}
+	parentOf := func(abs string) (ident, error) {
+		dir := filepath.Dir(abs)
+		if id, ok := parents[dir]; ok {
+			return id, nil
+		}
+		var st unix.Stat_t
+		if err := unix.Lstat(dir, &st); err != nil {
+			return ident{}, err
+		}
+		parents[dir] = identOf(&st)
+		return parents[dir], nil
+	}
+	j := &trashJudgment{}
+	count := 0
+	for _, p := range in.Paths {
+		refuse := func(why any) *trashJudgment {
+			return &trashJudgment{refused: fmt.Sprintf("%s: %v. Nothing was moved to the Trash.", p, why)}
+		}
+		// The name is what goes, never what a link leads to: the person was asked
+		// about the name, and a link may lead anywhere.
+		abs, f := nameIn(root, p)
+		if f != nil {
+			return refuse(f.Message)
+		}
+		tg := judgedTarget{path: p, abs: abs}
+		err := filepath.WalkDir(abs, func(q string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			var st unix.Stat_t
+			if err := unix.Lstat(q, &st); err != nil {
+				return err
+			}
+			parent, err := parentOf(q)
+			if err != nil {
+				return err
+			}
+			jf := judgedFile{abs: q, self: identOf(&st), parent: parent}
+			if d.IsDir() {
+				tg.dirs = append(tg.dirs, jf)
+				return nil
+			}
+			tg.files = append(tg.files, jf)
+			if count+len(tg.files) > maxTrashFiles {
+				return errTooMany
+			}
+			return nil
+		})
+		if errors.Is(err, errTooMany) {
+			return &trashJudgment{refused: fmt.Sprintf("That is more than %d files, so nothing was moved to the Trash. Send fewer at a time.", maxTrashFiles)}
+		}
+		if err != nil {
+			return refuse(err)
+		}
+		slices.Reverse(tg.dirs)
+		count += len(tg.files)
+		j.targets = append(j.targets, tg)
+	}
+	return j
+}
+
 // Run implements tools.Tool.
 func (t *TrashTool) Run(ctx context.Context, call tools.Call, env tools.Env) (tools.Result, error) {
 	var in trashInput
@@ -85,77 +206,37 @@ func (t *TrashTool) Run(ctx context.Context, call tools.Call, env tools.Env) (to
 		}
 	}
 	return tools.Report(call, env, info, func() (tools.Result, error) {
-		return t.run(ctx, call.Input, env)
+		return t.run(ctx, env)
 	})
 }
 
-func (t *TrashTool) run(ctx context.Context, input json.RawMessage, env tools.Env) (tools.Result, error) {
-	var in trashInput
-	if err := json.Unmarshal(input, &in); err != nil || len(in.Paths) == 0 {
-		return trashRefused("Send {\"paths\": [...]}, the files or folders to move to the Trash."), nil
-	}
+func (t *TrashTool) run(ctx context.Context, env tools.Env) (tools.Result, error) {
 	if t.bin == nil {
 		return trashRefused("There is no Trash here, so nothing was deleted."), nil
 	}
+	if t.judged == nil {
+		// Fail closed: what wasn't looked at before the ask isn't moved.
+		return trashRefused("omni didn't look at these files before asking, so nothing was moved to the Trash."), nil
+	}
+	if t.judged.refused != "" {
+		return trashRefused(t.judged.refused), nil
+	}
 	if env.Sandbox == nil {
 		return tools.Result{}, errNoSandbox
-	}
-	if !filepath.IsAbs(env.Workspace) {
-		return trashRefused("The working folder isn't an absolute path, so nothing was deleted."), nil
 	}
 	root, err := realPath(env.Workspace)
 	if err != nil {
 		return trashRefused(fmt.Sprintf("The working folder can't be used: %v", err)), nil
 	}
-
-	// Every path is looked at, and every file found, before anything moves, so a
-	// call that names something it may not touch, or too much, takes nothing.
-	type target struct {
-		abs, rel string
-		files    []string // a folder's files, deepest first; the path itself for a file
-		dirs     []string // a folder's folders, deepest first
-	}
-	var targets []target
-	count := 0
-	for _, p := range in.Paths {
-		// The name is what goes, never what a link leads to: the person was asked
-		// about the name, and a link may lead anywhere.
-		abs, rel, f := resolveName(env.Sandbox, root, p)
+	// The sandbox is asked about every path before anything moves.
+	for _, tg := range t.judged.targets {
+		abs, _, f := resolveName(env.Sandbox, root, tg.path)
 		if f != nil {
-			return trashRefused(fmt.Sprintf("%s: %s. Nothing was moved to the Trash.", p, f.Message)), nil
+			return trashRefused(fmt.Sprintf("%s: %s. Nothing was moved to the Trash.", tg.path, f.Message)), nil
 		}
-		st, err := os.Lstat(abs)
-		if err != nil {
-			return trashRefused(fmt.Sprintf("%s: %v. Nothing was moved to the Trash.", rel, err)), nil
+		if abs != tg.abs {
+			return trashRefused(fmt.Sprintf("%s: a folder on its way changed after you were asked, so nothing was moved to the Trash.", tg.path)), nil
 		}
-		tg := target{abs: abs, rel: rel}
-		if !st.IsDir() {
-			tg.files = []string{abs}
-		} else {
-			err := filepath.WalkDir(abs, func(p string, d fs.DirEntry, err error) error {
-				switch {
-				case err != nil:
-					return err
-				case d.IsDir():
-					tg.dirs = append(tg.dirs, p)
-				default:
-					tg.files = append(tg.files, p)
-					if count+len(tg.files) > maxTrashFiles {
-						return errTooMany
-					}
-				}
-				return nil
-			})
-			if errors.Is(err, errTooMany) {
-				return trashRefused(fmt.Sprintf("That is more than %d files, so nothing was moved to the Trash. Send fewer at a time.", maxTrashFiles)), nil
-			}
-			if err != nil {
-				return trashRefused(fmt.Sprintf("%s: %v. Nothing was moved to the Trash.", rel, err)), nil
-			}
-			slices.Reverse(tg.dirs)
-		}
-		count += len(tg.files)
-		targets = append(targets, tg)
 	}
 
 	var out trashOutcome
@@ -165,26 +246,32 @@ func (t *TrashTool) run(ctx context.Context, input json.RawMessage, env tools.En
 		}
 		return abs
 	}
-	for _, tg := range targets {
+	for _, tg := range t.judged.targets {
 		for _, file := range tg.files {
 			if err := ctx.Err(); err != nil {
 				return tools.Result{}, err
 			}
 			it, err := t.move(env.Sandbox, file)
 			if err != nil {
-				out.Failed = append(out.Failed, trashFailed{Path: name(file), Why: err.Error()})
+				out.Failed = append(out.Failed, trashFailed{Path: name(file.abs), Why: err.Error()})
 				continue
 			}
-			out.Trashed = append(out.Trashed, trashedFile{Path: name(file), Trash: it.Path})
+			out.Trashed = append(out.Trashed, trashedFile{Path: name(file.abs), Trash: it.Path})
 		}
-		// The folders the files left go too, when nothing is left in them.
+		// The folders the files left go too, when nothing is left in them: by a call
+		// that removes only an empty folder, and only the folder that was judged, so
+		// a file put at its name since is never deleted.
 		for _, d := range tg.dirs {
-			dir, err := pinParent(env.Sandbox, d)
-			if err != nil {
-				continue
-			}
-			_ = dir.Remove(filepath.Base(d))
-			dir.Close()
+			_ = inJudgedParent(env.Sandbox, d, func(dir *os.File, base string) error {
+				var st unix.Stat_t
+				if err := unix.Fstatat(int(dir.Fd()), base, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+					return err
+				}
+				if identOf(&st) != d.self {
+					return errChanged
+				}
+				return unix.Unlinkat(int(dir.Fd()), base, unix.AT_REMOVEDIR)
+			})
 		}
 	}
 	switch {
@@ -205,24 +292,84 @@ func (t *TrashTool) run(ctx context.Context, input json.RawMessage, env tools.En
 	return tools.Result{Output: raw, IsError: len(out.Failed) > 0}, nil
 }
 
+// errChanged is a file or folder that isn't the one judged any more.
+var errChanged = errors.New("it changed after you were asked, so it was left where it is")
+
+// nameIn is where a path from the model is: links in the folders above it resolved,
+// the name itself not followed.
+func nameIn(root, path string) (string, *Failure) {
+	if path == "" {
+		return "", fail(CodeBadPath, path, "empty path")
+	}
+	if strings.IndexByte(path, 0) >= 0 {
+		return "", fail(CodeBadPath, "", "path contains a NUL byte")
+	}
+	p := path
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(root, p)
+	}
+	p = filepath.Clean(p)
+	base := filepath.Base(p)
+	if base == string(filepath.Separator) || base == "." || base == ".." {
+		return "", fail(CodeBadPath, path, "path names no file or folder")
+	}
+	dir, err := realPath(filepath.Dir(p))
+	if errors.Is(err, errDangling) {
+		return "", fail(CodeBadPath, path, "a folder on the path is a dangling symlink")
+	}
+	if err != nil {
+		return "", fail(CodeBadPath, path, "cannot resolve path: %v", err)
+	}
+	return filepath.Join(dir, base), nil
+}
+
+// inJudgedParent runs f in the folder a judged file is in, held open, checked with the
+// sandbox, and the very folder that was judged, by its device and inode: a folder
+// swapped since for a link, or for another folder, leads nowhere.
+func inJudgedParent(sb tools.Sandbox, jf judgedFile, f func(dir *os.File, name string) error) error {
+	root, err := pinParent(sb, jf.abs)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	d, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	var st unix.Stat_t
+	if err := unix.Fstat(int(d.Fd()), &st); err != nil {
+		return err
+	}
+	if identOf(&st) != jf.parent {
+		return errChanged
+	}
+	return f(d, filepath.Base(jf.abs))
+}
+
 var errTooMany = errors.New("too many files")
 
 // trashFailedNote is what the agent is told to do when a file couldn't go. Testing
 // caught an agent whose Trash failed make ~/.Trash itself and mv the file into it.
 const trashFailedNote = "Don't move them to the Trash another way, and never into the Trash folder yourself: tell the person which files couldn't go, and why."
 
-// move takes one file to the Trash through its folder, held open and checked with
-// the sandbox, so a link swapped in on the way leads nowhere it may not go.
-func (t *TrashTool) move(sb tools.Sandbox, abs string) (*trash.Item, error) {
-	dir, err := pinParent(sb, abs)
-	if err != nil {
-		return nil, err
-	}
-	defer dir.Close()
-	return withDir(dir, func(d *os.File) (*trash.Item, error) {
-		it, err := t.bin.Move(d, filepath.Base(abs), abs)
-		return &it, err
+// move takes one judged file to the Trash, through the folder it was judged in, as
+// long as the name there is still the file judged.
+func (t *TrashTool) move(sb tools.Sandbox, jf judgedFile) (*trash.Item, error) {
+	var it trash.Item
+	err := inJudgedParent(sb, jf, func(d *os.File, base string) error {
+		var st unix.Stat_t
+		if err := unix.Fstatat(int(d.Fd()), base, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			return err
+		}
+		if identOf(&st) != jf.self {
+			return errChanged
+		}
+		var err error
+		it, err = t.bin.Move(d, base, jf.abs)
+		return err
 	})
+	return &it, err
 }
 
 func trashRefused(msg string) tools.Result {

@@ -59,7 +59,7 @@ func (s twoFolders) CheckWrite(path string) error {
 func (b *bench) trashIn(sb tools.Sandbox, paths ...string) trashOutcome {
 	b.t.Helper()
 	raw, _ := json.Marshal(trashInput{Paths: paths})
-	res, err := NewTrash(b.bin).Run(context.Background(), tools.Call{ID: "t1", Name: tools.TrashToolName, Input: raw},
+	res, err := JudgeTrash(b.bin, b.dir, raw).Run(context.Background(), tools.Call{ID: "t1", Name: tools.TrashToolName, Input: raw},
 		tools.Env{Workspace: b.dir, Sandbox: sb, Sink: b.sink})
 	if err != nil {
 		b.t.Fatal(err)

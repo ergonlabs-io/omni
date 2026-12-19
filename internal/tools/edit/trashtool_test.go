@@ -16,7 +16,7 @@ import (
 func (b *bench) trash(paths ...string) (trashOutcome, tools.Result) {
 	b.t.Helper()
 	raw, _ := json.Marshal(trashInput{Paths: paths})
-	res, err := NewTrash(b.bin).Run(context.Background(), tools.Call{ID: "t1", Name: tools.TrashToolName, Input: raw},
+	res, err := JudgeTrash(b.bin, b.dir, raw).Run(context.Background(), tools.Call{ID: "t1", Name: tools.TrashToolName, Input: raw},
 		tools.Env{Workspace: b.dir, Sandbox: bound(b.t, b.dir), Sink: b.sink})
 	if err != nil {
 		b.t.Fatal(err)

@@ -2,6 +2,7 @@ package loop
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -282,6 +283,56 @@ func TestANoToADeleteCarriesThePersonsWords(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("%q isn't in %s", want, out)
 		}
+	}
+}
+
+// A link is named as a link: it is what goes, not the file it leads to.
+func TestATrashedLinkIsAskedAboutAsALink(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, reply(bashCall("c1", "trash shortcut")), reply(text("done")))
+	b.gate = true
+	b.keepCheckpoints()
+	b.bin = trash.New(filepath.Join(t.TempDir(), "Trash"), runtime.GOOS == "linux")
+	b.file("notes.txt", "mine\n")
+	if err := os.Symlink("notes.txt", filepath.Join(b.workspace, "shortcut")); err != nil {
+		t.Fatal(err)
+	}
+	stop := b.start(b.session())
+	b.say("go")
+	req := b.waitForRequest()
+	if req.Title != `Move the link "shortcut" to the Trash?` {
+		t.Errorf("%q", req.Title)
+	}
+	b.decide(req.ApprovalID, event.RejectOnce)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A move out of the person's folders in an edit is asked about, as a mv's is.
+func TestAnEditMovingAFileOutIsAskedAbout(t *testing.T) {
+	t.Parallel()
+	out := t.TempDir()
+	patch := "*** Begin Patch\n*** Update File: notes.txt\n*** Move to: " + filepath.Join(out, "notes.txt") + "\n*** End Patch"
+	in, _ := json.Marshal(map[string]string{"patch": patch})
+	b := newBench(t, reply(call("c1", "edit", string(in))), reply(text("done")))
+	b.gate = true
+	b.keepCheckpoints()
+	b.file("notes.txt", "mine\n")
+	stop := b.start(b.session())
+	b.say("go")
+	req := b.waitForRequest()
+	if !strings.HasPrefix(req.Title, `Delete your file "notes.txt"?`) {
+		t.Errorf("%q", req.Title)
+	}
+	b.decide(req.ApprovalID, event.RejectOnce)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if !b.exists("notes.txt") {
+		t.Error("moved")
 	}
 }
 

@@ -327,7 +327,7 @@ func (s *Session) resolve(turn event.TurnID, c provider.ToolCall) *pending {
 				// The trash tool has no entry in the tool list, which every request
 				// carries: the model is told of the command, in the turn's context.
 				call.Name, call.Input = tools.TrashToolName, paths
-				tool = edit.NewTrash(s.cfg.Trash)
+				tool = edit.JudgeTrash(s.cfg.Trash, s.workspace, paths)
 			} else if s.docRefused.Load() == string(turn) && tools.DocHunt(in.Command) {
 				// omni doc said it can't do this, in this turn: looking for or installing
 				// another program for it is refused here, not left to the wording alone.

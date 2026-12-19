@@ -40,10 +40,11 @@ const deleteShown = 12
 
 // deleteAsk is what the person is asked about, when they are.
 type deleteAsk struct {
-	files  []string // the person's files, by the name the session knows them by
-	more   bool     // more than the check counted
-	unsure []string // what deletes files the call doesn't name, as written
-	trash  bool     // they go to the Trash
+	files  []string        // the person's files, by the name the session knows them by
+	links  map[string]bool // of files, those that are links: the link goes, not its file
+	more   bool            // more than the check counted
+	unsure []string        // what deletes files the call doesn't name, as written
+	trash  bool            // they go to the Trash
 }
 
 func (a deleteAsk) empty() bool { return len(a.files) == 0 && len(a.unsure) == 0 && !a.more }
@@ -96,10 +97,14 @@ func (s *Session) deletion(ctx context.Context, d tools.Deletion, env tools.Env)
 	ask := deleteAsk{trash: d.Trash, unsure: slices.Clone(d.Unsure)}
 	mine := s.madeThisTurn(ctx, env.Turn)
 	theirs := map[string]bool{}
+	links := map[string]bool{}
 	counted := 0
 	add := func(p string) {
 		if !theirs[p] && !mine(p) {
 			theirs[p] = true
+			if st, err := os.Lstat(p); err == nil && st.Mode()&fs.ModeSymlink != 0 {
+				links[p] = true
+			}
 		}
 	}
 	// take counts the files a deleted path holds, as the person's or not.
@@ -153,8 +158,12 @@ func (s *Session) deletion(ctx context.Context, d tools.Deletion, env tools.Env)
 			add(p)
 		}
 	}
+	ask.links = map[string]bool{}
 	for p := range theirs {
 		ask.files = append(ask.files, s.shown(p, env.Workspace))
+		if links[p] {
+			ask.links[s.shown(p, env.Workspace)] = true
+		}
 	}
 	slices.Sort(ask.files)
 	return ask
@@ -251,7 +260,16 @@ func (a deleteAsk) title() string {
 	}
 	switch n := len(a.files); {
 	case n == 1 && !a.more:
-		fmt.Fprintf(&b, "%s your file %q?", verb, a.files[0])
+		// A link is named as one: it is the link that goes, not the file it leads to.
+		what := "your file"
+		if a.links[a.files[0]] {
+			what = "the link"
+		}
+		if a.trash {
+			fmt.Fprintf(&b, "Move %s %q to the Trash?", what, a.files[0])
+		} else {
+			fmt.Fprintf(&b, "Delete %s %q?", what, a.files[0])
+		}
 	case n > 0:
 		more := ""
 		if a.more {

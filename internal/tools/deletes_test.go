@@ -200,3 +200,19 @@ func TestEveryBashTrashIsTheTrashToolOrRefused(t *testing.T) {
 		}
 	}
 }
+
+// An edit's workdir is read as the edit tool reads it, under the working folder even
+// when written as an absolute path, and its moves are read as a mv's.
+func TestDeletesReadsAnEditAsTheEditToolDoes(t *testing.T) {
+	patch := "*** Begin Patch\n*** Delete File: old.txt\n*** End Patch"
+	in, _ := json.Marshal(map[string]string{"patch": patch, "workdir": "/Sub"})
+	if d := Deletes("edit", in, "/w", "/h"); !slices.Equal(d.Paths, []string{"/w/Sub/old.txt"}) {
+		t.Errorf("absolute workdir: %+v", d)
+	}
+	patch = "*** Begin Patch\n*** Update File: notes.txt\n*** Move to: /elsewhere/notes.txt\n@@\n-a\n+b\n*** End Patch"
+	in, _ = json.Marshal(map[string]string{"patch": patch})
+	d := Deletes("edit", in, "/w", "/h")
+	if d.Trash || len(d.Paths) != 0 || !slices.Equal(d.Moves, []Move{{From: "/w/notes.txt", Word: "notes.txt", To: "/elsewhere/notes.txt"}}) {
+		t.Errorf("a move: %+v", d)
+	}
+}

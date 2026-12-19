@@ -83,8 +83,11 @@ func absolute(p, dir string) string {
 	return filepath.Clean(p)
 }
 
-// editDeletes finds the files a patch deletes: its "*** Delete File:" lines. The
-// edit tool sends them to the Trash.
+// editDeletes finds the files a patch deletes, its "*** Delete File:" lines, which
+// the edit tool sends to the Trash, and the files it moves, its "*** Move to:" lines,
+// which take a file away if the place they go isn't the person's: the caller says.
+// A workdir is read as the edit tool reads it (edit's resolve): under dir, even when
+// it is written as an absolute path.
 func editDeletes(input json.RawMessage, dir string) Deletion {
 	var patch string
 	var in struct {
@@ -94,19 +97,35 @@ func editDeletes(input json.RawMessage, dir string) Deletion {
 	if json.Unmarshal(input, &in) == nil && in.Patch != "" {
 		patch = in.Patch
 		if in.Workdir != "" {
-			dir = absolute(in.Workdir, dir)
+			dir = filepath.Join(dir, in.Workdir)
 		}
 	} else if json.Unmarshal(input, &patch) != nil {
 		patch = string(input)
 	}
-	d := Deletion{Trash: true}
+	var d Deletion
+	updating := ""
 	for line := range strings.SplitSeq(patch, "\n") {
-		if p, ok := strings.CutPrefix(strings.TrimSpace(line), "*** Delete File:"); ok {
+		line = strings.TrimSpace(line)
+		if p, ok := strings.CutPrefix(line, "*** Delete File:"); ok {
 			if p = strings.TrimSpace(p); p != "" {
 				d.Paths = append(d.Paths, absolute(p, dir))
 			}
 		}
+		if p, ok := strings.CutPrefix(line, "*** Update File:"); ok {
+			updating = strings.TrimSpace(p)
+			continue
+		}
+		if p, ok := strings.CutPrefix(line, "*** Move to:"); ok && updating != "" {
+			if p = strings.TrimSpace(p); p != "" {
+				d.Moves = append(d.Moves, Move{From: absolute(updating, dir), Word: updating, To: absolute(p, dir)})
+			}
+		}
+		if strings.HasPrefix(line, "*** ") {
+			updating = ""
+		}
 	}
+	// What an edit deletes goes to the Trash; what it moves goes where it says.
+	d.Trash = len(d.Paths) > 0
 	return d
 }
 
