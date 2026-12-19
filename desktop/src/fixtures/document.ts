@@ -189,6 +189,12 @@ export const documentFixtures: DocumentFixture[] = [
     documents: [plan, deck],
   },
   {
+    id: 'put-back',
+    title: 'A plan the agent changed, then put back',
+    note: 'The turn’s pages, with a note that the file is as it was before the turn, and no findings counted.',
+    documents: [{ ...plan, putBack: true }, deck],
+  },
+  {
     id: 'deck',
     title: 'A deck, nothing lost',
     note: 'Slide 2 before and after. The check passed.',

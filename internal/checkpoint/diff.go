@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -108,12 +109,13 @@ func (s *Store) turnDiff(ctx context.Context, turn event.TurnID) ([]event.FileCh
 		}
 		changes = append(changes, c)
 	}
-	return pairMovedChanges(changes, before, after), first, last, nil
+	return markCopies(pairMovedChanges(changes, before, after), before, after), first, last, nil
 }
 
 // pairMovedChanges folds a file the turn took away and an identical one it made
 // elsewhere into one move at the new place, the pairing a put back uses (pairPlaced).
-// Anything else stays a delete and an add.
+// Anything else stays a delete and an add. A picture pairs as a text file does: by
+// its content, whatever it holds.
 func pairMovedChanges(changes []event.FileChange, before, after map[string]entry) []event.FileChange {
 	var gone, back []placed
 	for _, c := range changes {
@@ -142,12 +144,49 @@ func pairMovedChanges(changes []event.FileChange, before, after map[string]entry
 		case taken[c.Path] && c.Change == event.ChangeDelete:
 			continue
 		case pairs[c.Path] != "" && c.Change == event.ChangeAdd:
-			out = append(out, event.FileChange{Path: c.Path, Change: event.ChangeMove, From: pairs[c.Path], OldHash: c.NewHash, NewHash: c.NewHash})
+			out = append(out, event.FileChange{Path: c.Path, Change: event.ChangeMove, From: pairs[c.Path], OldHash: c.NewHash, NewHash: c.NewHash, Binary: c.Binary})
 		default:
 			out = append(out, c)
 		}
 	}
 	return out
+}
+
+// markCopies says of a file the turn made that it is a copy, when a file the turn
+// left alone holds the same bytes: a photo sort that copied the pictures, and left
+// them where they were too, is then "copied 7", not "made 7", so the person can see
+// they now have two of each. A put back takes a copy away as it does any file the
+// turn made.
+//
+// Documents and PDFs stay adds: the document check reads a changed document's two
+// ends by its path (docs.Service), and a copy's path had no "before".
+func markCopies(changes []event.FileChange, before, after map[string]entry) []event.FileChange {
+	sources := map[oid]string{}
+	for _, rel := range slices.Sorted(maps.Keys(before)) {
+		e := before[rel]
+		if e.exists() && !e.isDir() && !e.isLink() && after[rel] == e {
+			if _, ok := sources[e.oid]; !ok {
+				sources[e.oid] = rel
+			}
+		}
+	}
+	if len(sources) == 0 {
+		return changes
+	}
+	for i, c := range changes {
+		if c.Change != event.ChangeAdd || docPath(c.Path) {
+			continue
+		}
+		if e := fileAt(after, c.Path); e.exists() && !e.isLink() {
+			from, ok := sources[e.oid]
+			if !ok {
+				continue
+			}
+			changes[i].Change, changes[i].From = event.ChangeCopy, from
+			changes[i].Patch, changes[i].Added, changes[i].Removed = "", 0, 0
+		}
+	}
+	return changes
 }
 
 // fileAt is what a tree holds at a path, if that's a file or a link.
@@ -204,7 +243,13 @@ func (s *Store) fileChange(ctx context.Context, rel string, old, new entry, budg
 		return c, nil
 	}
 	if isBinary(before) || isBinary(after) {
-		c.Change = event.ChangeBinary
+		// A picture that was added or taken away stays an add or a delete, so that one
+		// that moved pairs as a move (pairMovedChanges). Only a change to one in place
+		// is "binary".
+		c.Binary = true
+		if c.Change == event.ChangeModify {
+			c.Change = event.ChangeBinary
+		}
 		return c, nil
 	}
 	patch, added, removed := linePatch(before, after)

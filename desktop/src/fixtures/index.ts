@@ -355,6 +355,14 @@ const trashAsk = (id: string, names: string[], summary: string) => {
     justification: null,
   })
 }
+// A delete in bash is asked about by itself, in the daemon's words: what goes, and
+// that putting the turn back brings it back.
+const rmAsk = approval('a13r', 'rm "old taxes.pdf" notes.txt', {
+  subject: { type: 'tool', tool: 'bash', command: 'rm "old taxes.pdf" notes.txt' },
+  title: 'Delete 2 of your files?\n"old taxes.pdf"\n"notes.txt"\nPutting this turn back can bring them back.',
+  reasonCode: 'policy',
+  justification: null,
+})
 const trashOne = trashAsk('a13', ['groceries.txt'], 'Move “groceries.txt” from “Documents” to the Trash')
 const trashMany = trashAsk(
   'a14',
@@ -973,6 +981,15 @@ export const scenarios: Scenario[] = [
     pending: [trashOne],
   },
   {
+    id: 'approval-delete',
+    title: 'Delete files with rm',
+    note: 'A delete in a command is asked about on its own: the files it removes, quoted as they are, and that a put back brings them back.',
+    project: 'photos',
+    session: session({ id: 'approval-delete', name: 'tidy-documents', state: 'requires_action' }),
+    entries: log([you('u1', 'Get rid of the old tax file and my notes.'), note('n1', 'turn_started'), rmAsk]),
+    pending: [rmAsk],
+  },
+  {
     id: 'approval-edit',
     title: 'Change a file',
     note: 'omni says the change in a line; the whole path, what it takes out and what it puts in follow exactly, and the call as sent is under Details.',
@@ -1432,7 +1449,7 @@ export const scenarios: Scenario[] = [
   {
     id: 'tidy-up',
     title: 'A tidy-up that moved files, then was put back',
-    note: 'Moved files show as moves to a folder, a deleted file as deleted, and a put back says what went back in plain words.',
+    note: 'Moved files show as moves to a folder, a deleted file as deleted, and a put back says what went back in plain words; the file put back is marked, and the count says so.',
     project: 'Downloads',
     session: session({ id: 'tidy-up', name: 'tidy-downloads', lastSeq: 8 }),
     entries: log([
@@ -1465,7 +1482,10 @@ export const scenarios: Scenario[] = [
       ],
       [say('m1', 'Done. I moved 9 photos into Photos and 5 invoices into Documents/Invoices, and deleted old-notes.txt.'), 'turn_tidy'],
       [note('n2', 'turn_completed'), 'turn_tidy'],
-      note('n3', 'checkpoint_reverted', 'You put back 1 file: img-4412.png.\nSomeone put back what turn turn_tidy changed, as of checkpoint cp3, restoring 1 and removing 0 files. Other files are as they were.'),
+      {
+        ...note('n3', 'checkpoint_reverted', 'You put back 1 file: old-notes.txt.\nThe person put back what turn turn_tidy changed, as of checkpoint cp3, restoring 1 and removing 0 files. Other files are as they were.'),
+        putBack: { turn: 'turn_tidy', paths: ['Downloads/old-notes.txt'] },
+      } as Item,
     ]),
   },
   {

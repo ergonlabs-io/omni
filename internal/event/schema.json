@@ -1316,6 +1316,16 @@
             }
           ]
         },
+        "binary": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "change": {
           "examples": [
             "add",
@@ -2524,6 +2534,16 @@
         "level": {
           "type": "string"
         },
+        "putBack": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PutBack"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "route": {
           "anyOf": [
             {
@@ -2745,6 +2765,45 @@
         "pgid",
         "start"
       ],
+      "type": "object"
+    },
+    "PutBack": {
+      "properties": {
+        "partial": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "paths": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "turn": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
       "type": "object"
     },
     "Reasoning": {

@@ -1,4 +1,4 @@
-import { type DocumentFile, type DocumentFinding, type DocumentMark, type DocumentPagesResult, isKind, type LogState } from '@ergonlabs/omni-client'
+import { type DocumentFile, type DocumentFinding, type DocumentMark, type DocumentPagesResult, isKind, type LogState, putBacks } from '@ergonlabs/omni-client'
 
 // The document pane's reach. Pages are drawn by the daemon's sandboxed worker
 // from the turn's checkpoints and come back as data, never as a URL. Opening the file
@@ -24,6 +24,9 @@ export type DocumentChange = {
   check?: DocumentFile
   patch?: string
   omitted: number
+  // putBack says a put back since has taken the file back to before this turn: what
+  // the pane shows is how the turn left it, not the file now.
+  putBack?: boolean
 }
 
 export function formatOf(path: string): Format | undefined {
@@ -61,9 +64,11 @@ export function documentsIn(log: LogState): DocumentChange[] {
     }
     return d
   }
-  for (const { item } of log.rows) {
+  const turnAt = new Map<string, number>()
+  for (const { item, turn: counted } of log.rows) {
     if (isKind(item, 'diff') && !item.toolCallId && item.id.startsWith('diff:')) {
       const turn = item.id.slice('diff:'.length)
+      turnAt.set(turn, counted)
       for (const c of item.changes ?? []) {
         const d = at(turn, c.path)
         if (!d) continue
@@ -78,7 +83,13 @@ export function documentsIn(log: LogState): DocumentChange[] {
       }
     }
   }
-  return order.reverse().map((k) => found.get(k)!)
+  const back = putBacks(log)
+  return order.reverse().map((k) => {
+    const d = found.get(k)!
+    const was = back.get(d.path)
+    const counted = turnAt.get(d.turn)
+    return was !== undefined && counted !== undefined && was <= counted ? { ...d, putBack: true } : d
+  })
 }
 
 // ------------------------------------------------------------------ the diff --

@@ -361,7 +361,8 @@ type FileChange struct {
 	Path   string     `json:"path"`
 	Change ChangeKind `json:"change"`
 	// From is where a moved file was: Path is where it is now. Only for ChangeMove,
-	// which has no patch, since the file is the same to the byte.
+	// which has no patch, since the file is the same to the byte. For ChangeCopy it is
+	// the file the turn left as it was, whose bytes the new one has.
 	From    string `json:"from,omitempty"`
 	OldHash string `json:"oldHash,omitempty"`
 	NewHash string `json:"newHash,omitempty"`
@@ -370,6 +371,10 @@ type FileChange struct {
 	Removed int    `json:"removed,omitempty"`
 	// Omitted counts semantic changes excluded by the Office diff budget.
 	Omitted int `json:"omitted,omitempty"`
+	// Binary says the file isn't text, such as a picture, so it has no patch. A change
+	// to one in place is ChangeBinary; one added, deleted, moved or copied keeps that
+	// kind, and says it here.
+	Binary bool `json:"binary,omitempty"`
 }
 
 // Todo is the session's whole todo list, replaced each time.
@@ -1228,6 +1233,19 @@ type Notice struct {
 	// Failure is set on a notice about a model call that failed: Text says it in plain
 	// words, and this is what a client needs to offer a way to mend it.
 	Failure *ModelFailure `json:"failure,omitempty"`
+	// PutBack is set on a put back's notice: what it put back, so a client can
+	// count a turn's changes as they now stand rather than as the turn left them.
+	PutBack *PutBack `json:"putBack,omitempty"`
+}
+
+// PutBack is what a put back changed. Turn is the turn it undid, when it undid one
+// (in whole or in part); a revert to a checkpoint names none. Paths are the files
+// it put back, at both ends of a move, and never a folder; Partial says there were
+// more than a notice names.
+type PutBack struct {
+	Turn    TurnID   `json:"turn,omitempty"`
+	Paths   []string `json:"paths,omitempty"`
+	Partial bool     `json:"partial,omitempty"`
 }
 
 // ModelFailure is a failed model call, for a client to act on. Nothing in it is a key.

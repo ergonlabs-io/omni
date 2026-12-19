@@ -83,6 +83,7 @@ context_prefix.tools[].description
 context_prefix.tools[].inputSchema
 context_prefix.tools[].name
 diff.changes[].added
+diff.changes[].binary
 diff.changes[].from
 diff.changes[].newHash
 diff.changes[].oldHash
@@ -170,6 +171,9 @@ notice.failure.provider
 notice.failure.retryInMs
 notice.failure.why
 notice.level
+notice.putBack.partial
+notice.putBack.paths[]
+notice.putBack.turn
 notice.route.evidence
 notice.route.from
 notice.route.receipt

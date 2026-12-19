@@ -8,6 +8,21 @@ describe('change words', () => {
     expect(changeSummary([{ path: 'a', change: 'add' }, { path: 'b', change: 'delete' }, { path: 'c', change: 'modify' }])).toBe('Changed 1 file, made 1 and deleted 1')
   })
 
+  it('says copies were copied, not made', () => {
+    expect(changeSummary([{ path: 'b.jpg', change: 'copy', from: 'a.jpg' }, { path: 'c.txt', change: 'add' }])).toBe('Made 1 file and copied 1')
+    expect(changeSummary([{ path: 'b.jpg', change: 'copy', from: 'a.jpg' }])).toBe('Copied 1 file')
+  })
+
+  it('counts a file put back since as put back', () => {
+    const files = [
+      { path: 'a.txt', change: 'delete', putBack: true },
+      { path: 'b.txt', change: 'delete', putBack: true },
+      { path: 'c.txt', change: 'modify' },
+    ]
+    expect(changeSummary(files)).toBe('Changed 1 file and put back 2')
+    expect(changeSummary(files.slice(0, 2))).toBe('Put back 2 files')
+  })
+
   it('groups moved files by where they went', () => {
     const groups = moveGroups([
       { path: 'Photos/a.jpg', change: 'move', from: 'a.jpg' },

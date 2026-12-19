@@ -8,6 +8,7 @@ import { useStored } from './useView'
 import { Icon } from './Icon'
 import { Menu } from './Menu'
 import { Stat } from './Rows'
+import { formatOf } from './document'
 
 const ROW = 22 // pixels. Rows are one height, which is what lets a huge file scroll
 const COLLAPSED_OVER = 5000 // changed lines
@@ -15,11 +16,20 @@ const NARROW = '(max-width: 899px)'
 
 const LABELS: Record<string, string> = { add: 'Added', delete: 'Deleted', move: 'Moved', copy: 'Copied', binary: 'Binary' }
 
-type Props = { files: ChangedFile[]; path: string; onPath: (path: string) => void; onClose: () => void; active?: boolean }
+type Props = {
+  files: ChangedFile[]
+  path: string
+  onPath: (path: string) => void
+  onClose: () => void
+  active?: boolean
+  // Opens an Office file in the document view, where its pages and cells are drawn.
+  // Absent when there is no document view, or no turn that changed this file.
+  onOpenDocument?: (path: string) => void
+}
 
 // DiffView opens over the transcript (§4.8 of docs/design.md). We only have what the
 // daemon logged, so there's no expanding context.
-export function DiffView({ files, path, onPath, onClose, active = true }: Props) {
+export function DiffView({ files, path, onPath, onClose, active = true, onOpenDocument }: Props) {
   const narrow = useNarrow()
   const [unified, setUnified] = useState(false)
   // Remembered for this person, on this machine, like the other things they arrange.
@@ -93,12 +103,12 @@ export function DiffView({ files, path, onPath, onClose, active = true }: Props)
           <Icon name="x" size={14} />
         </button>
       </header>
-      <FileBody key={file.path} file={file} unified={showUnified} wrap={wrap} />
+      <FileBody key={file.path} file={file} unified={showUnified} wrap={wrap} onOpenDocument={onOpenDocument} />
     </section>
   )
 }
 
-function FileBody({ file, unified, wrap }: { file: ChangedFile; unified: boolean; wrap: boolean }) {
+export function FileBody({ file, unified, wrap, onOpenDocument }: { file: ChangedFile; unified: boolean; wrap: boolean; onOpenDocument?: (path: string) => void }) {
   const [opened, setOpened] = useState(false)
   const lines = useMemo(() => parsePatch(file.patch ?? ''), [file.patch])
   const big = file.added + file.removed > COLLAPSED_OVER
@@ -120,7 +130,28 @@ function FileBody({ file, unified, wrap }: { file: ChangedFile; unified: boolean
       </p>
     )
   }
-  if (file.change === 'binary') return <p className="diff-note">Binary file, so there’s nothing to show.</p>
+  if (file.change === 'copy' && file.from) {
+    return (
+      <p className="diff-note">
+        Copied from <span className="mono">{file.from}</span>, which is still there. The copy is the same.
+      </p>
+    )
+  }
+  // An Office file's change is drawn in the document view, not as lines.
+  if (lines.length === 0 && formatOf(file.path) && onOpenDocument) {
+    return (
+      <div className="diff-note">
+        <p>{file.change === 'delete' ? 'This document was deleted.' : 'This document’s pages and cells are drawn in the document view.'}</p>
+        <button className="btn" onClick={() => onOpenDocument(file.path)}>
+          Open in the document view
+        </button>
+      </div>
+    )
+  }
+  if (file.change === 'binary' || (file.binary && lines.length === 0)) {
+    const what = file.change === 'add' ? 'Added. ' : file.change === 'delete' ? 'Deleted. ' : ''
+    return <p className="diff-note">{what}It isn’t text, so there’s nothing to show line by line.</p>
+  }
   if (lines.length === 0) {
     return (
       <p className="diff-note">

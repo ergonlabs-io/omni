@@ -272,10 +272,52 @@ export function display(s: LogState, view: TranscriptView = 'normal'): Display[]
   return out
 }
 
-// from is where a moved file was; path is where it is now.
-export type ChangedFile = { path: string; change: string; added: number; removed: number; patch?: string | null; from?: string }
+// from is where a moved file was, or what a copy was made from; path is where it is
+// now. binary says the file isn't text, so there are no lines to draw. putBack says a
+// put back since has taken it back to how it was before the turn that changed it.
+export type ChangedFile = {
+  path: string
+  change: string
+  added: number
+  removed: number
+  patch?: string | null
+  from?: string
+  binary?: boolean
+  putBack?: boolean
+}
 
-// changes is the loaded range's files, latest diff per path.
+// putBacks is the files a put back has taken back to before a turn, and not changed
+// since: by path, the turn (as Row.turn counts them) they are back to before. A put
+// back that names no turn, such as one undone, leaves its files as changed again.
+export function putBacks(s: LogState): Map<string, number> {
+  const back = new Map<string, number>()
+  const turnOf = new Map<string, number>()
+  for (const row of s.rows) {
+    const { item } = row
+    if (isKind(item, 'diff')) {
+      if (item.id.startsWith('diff:')) turnOf.set(item.id.slice('diff:'.length), row.turn)
+      // A turn's own diff at its end restates what its tools did; a change after the
+      // put back is a tool's.
+      if (item.toolCallId) {
+        for (const c of item.changes ?? []) {
+          back.delete(c.path)
+          if (c.from) back.delete(c.from)
+        }
+      }
+      continue
+    }
+    if (!isKind(item, 'notice') || item.code !== 'checkpoint_reverted' || !item.putBack) continue
+    const turn = item.putBack.turn ? turnOf.get(item.putBack.turn) : undefined
+    for (const path of item.putBack.paths ?? []) {
+      if (turn === undefined) back.delete(path)
+      else back.set(path, Math.min(back.get(path) ?? turn, turn))
+    }
+  }
+  return back
+}
+
+// changes is the loaded range's files, latest diff per path, each marked if a put back
+// has taken it back since.
 export function changes(s: LogState): ChangedFile[] {
   const files = new Map<string, ChangedFile>()
   for (const { item } of s.rows) {
@@ -290,10 +332,12 @@ export function changes(s: LogState): ChangedFile[] {
         removed: c.removed ?? 0,
         patch: c.patch,
         ...(c.from ? { from: c.from } : {}),
+        ...(c.binary ? { binary: true } : {}),
       })
     }
   }
-  return [...files.values()]
+  const back = putBacks(s)
+  return [...files.values()].map((f) => (back.has(f.path) ? { ...f, putBack: true } : f))
 }
 
 // unfinished says a tool row can't still be working: no turn is open to run it.

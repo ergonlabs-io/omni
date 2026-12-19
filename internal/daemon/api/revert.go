@@ -120,11 +120,42 @@ func (c *call) sessionRevert(p RevertParams) (ckpt.Outcome, error) {
 	}
 	// A revert that fails part way has still changed files, which the model must hear.
 	if out.Reverted && !p.DryRun && !out.Repeat {
-		if _, nerr := l.w.once(c.ctx, noticeItem(itemIDFor(key), loop.NoticeReverted, revertText(out, p, requestOf(entries, p.UndoTurn))), guardNone); nerr != nil {
+		item := noticeItem(itemIDFor(key), loop.NoticeReverted, revertText(out, p, requestOf(entries, p.UndoTurn)))
+		n := item.Body.(event.Notice)
+		n.PutBack = putBackOf(out, p)
+		item.Body = n
+		if _, nerr := l.w.once(c.ctx, item, guardNone); nerr != nil {
 			return out, errors.Join(err, nerr)
 		}
 	}
 	return out, err
+}
+
+// putBackPaths is how many paths a put back's notice names at most.
+const putBackPaths = 2000
+
+// putBackOf is what a put back did, for a client to recount a turn by.
+func putBackOf(o ckpt.Outcome, p RevertParams) *event.PutBack {
+	folder := map[string]bool{}
+	for _, f := range o.Folders {
+		folder[f] = true
+	}
+	pb := &event.PutBack{Turn: p.UndoTurn}
+	seen := map[string]bool{}
+	for _, list := range [][]string{o.Restored, o.Removed} {
+		for _, path := range list {
+			if folder[path] || seen[path] {
+				continue
+			}
+			if len(pb.Paths) == putBackPaths {
+				pb.Partial = true
+				return pb
+			}
+			seen[path] = true
+			pb.Paths = append(pb.Paths, path)
+		}
+	}
+	return pb
 }
 
 // requestQuoted is how much of a turn's request a revert quotes back to the model.
@@ -220,13 +251,13 @@ func revertText(o ckpt.Outcome, p RevertParams, request string) string {
 	quote := func(paths []string) []string {
 		out := make([]string, len(paths))
 		for i, p := range paths {
-			out[i] = strconv.Quote(p)
+			out[i] = quoteName(p)
 		}
 		return out
 	}
 	moved := make([]string, len(o.Moved))
 	for i, m := range o.Moved {
-		moved[i] = strconv.Quote(m.From) + " back to " + strconv.Quote(m.To)
+		moved[i] = quoteName(m.From) + " back to " + quoteName(m.To)
 	}
 	named("Moved back", moved)
 	named("Restored", quote(o.Restored))
@@ -249,10 +280,26 @@ func oneLine(name string) string {
 // putBackLine says in a person's words what they put back: how many files, and the
 // first few by name. A file that went back as a move counts once, at the place it
 // came back to.
+// quoteName quotes a path for the model, cut to nameRunes first: a name can be
+// as long as a file system allows, and the note is kept word for word.
+func quoteName(p string) string {
+	if r := []rune(p); len(r) > nameRunes {
+		return strconv.Quote(string(r[:nameRunes])) + "…"
+	}
+	return strconv.Quote(p)
+}
+
+const nameRunes = 200
+
 func putBackLine(o ckpt.Outcome) string {
+	// A folder isn't one of the person's files: one made again or taken away is
+	// left out of the count, and a move is one file, named where it came back to.
 	away := map[string]bool{}
 	for _, m := range o.Moved {
 		away[m.From] = true
+	}
+	for _, f := range o.Folders {
+		away[f] = true
 	}
 	var names []string
 	seen := map[string]bool{}

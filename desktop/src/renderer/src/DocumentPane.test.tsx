@@ -22,6 +22,13 @@ async function draw(id: string) {
 }
 
 describe('DocumentPane', () => {
+  it('says a file put back since is as it was, and counts no problems', async () => {
+    const html = await draw('put-back')
+    expect(html).toContain('then put back')
+    expect(html).toContain('You put this back since')
+    expect(html).not.toContain('3 problems')
+  })
+
   it('shows the changed page before and after, the findings and the diff', async () => {
     const html = await draw('changed')
     // Page 2, as it was and as the turn left it, drawn from data and never a URL.

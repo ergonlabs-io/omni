@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Entry, Item } from '../items.js'
-import { applyDelta, applyEntry, changes, display, initial, liveTool, prepend, replay, unfinished } from './reducer.js'
+import { applyDelta, applyEntry, changes, display, initial, liveTool, prepend, putBacks, replay, unfinished } from './reducer.js'
 
 let at = 0
 const entry = (seq: number, item: Item, turnId?: string): Entry => ({
@@ -216,6 +216,22 @@ describe('selectors', () => {
     const modify: Item = { id: 'd1', kind: 'diff', toolCallId: 'd1', changes: [{ path: 'a.txt', change: 'modify', added: 1, removed: 1 }] }
     const move: Item = { id: 'd2', kind: 'diff', toolCallId: 'd2', changes: [{ path: 'Docs/a.txt', change: 'move', from: 'a.txt' }] }
     expect(changes(replay(initial(idle), [entry(1, modify), entry(2, move)]))).toEqual([expect.objectContaining({ path: 'Docs/a.txt', change: 'move', from: 'a.txt' })])
+  })
+
+  it('marks what a put back took back, until it is undone or changed again', () => {
+    const turnDiff: Item = { id: 'diff:t1', kind: 'diff', changes: [{ path: 'a.txt', change: 'delete' }, { path: 'Photos/b.jpg', change: 'move', from: 'b.jpg' }, { path: 'c.txt', change: 'modify' }] }
+    const back = (id: string, turn: string | undefined, paths: string[]): Item =>
+      ({ id, kind: 'notice', level: 'info', code: 'checkpoint_reverted', text: 'You put back', putBack: { turn, paths } }) as Item
+    const marked = (s: ReturnType<typeof replay>) => changes(s).filter((f) => f.putBack).map((f) => f.path).sort()
+    let s = replay(initial(idle), [entry(1, turnDiff), entry(2, back('n1', 't1', ['a.txt', 'Photos/b.jpg', 'b.jpg']))])
+    expect(marked(s)).toEqual(['Photos/b.jpg', 'a.txt'])
+    expect(putBacks(s).has('c.txt')).toBe(false)
+    // Changed again by a tool, it counts as changed.
+    const again: Item = { id: 'd9', kind: 'diff', toolCallId: 'd9', changes: [{ path: 'a.txt', change: 'add' }] }
+    expect(marked(replay(s, [entry(3, again)]))).toEqual(['Photos/b.jpg'])
+    // Undone, the put back names no turn, and the files are changed again.
+    s = replay(s, [entry(3, back('n2', undefined, ['a.txt', 'Photos/b.jpg', 'b.jpg']))])
+    expect(marked(s)).toEqual([])
   })
 
   it('calls a tool unfinished only when no turn could be running it', () => {

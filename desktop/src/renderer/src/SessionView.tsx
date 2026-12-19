@@ -108,8 +108,9 @@ export function SessionView({ model, log, streaming, actions, files, diffPath, o
   // A restart leaves a turn for a person, because carrying on costs money. A reply
   // that was only cut off is also "stopped", but its turn is over.
   const stopped = session.state === 'idle' && session.lastTurn?.outcome === 'stopped' && log.turnOpen
-  const added = files.reduce((n, f) => n + f.added, 0)
-  const removed = files.reduce((n, f) => n + f.removed, 0)
+  // A file put back since no longer adds or takes away anything.
+  const added = files.reduce((n, f) => n + (f.putBack ? 0 : f.added), 0)
+  const removed = files.reduce((n, f) => n + (f.putBack ? 0 : f.removed), 0)
   const todo = useMemo(() => latestTodo(log), [log])
   const lastSent = useMemo(() => lastMessage(log), [log])
   const answered = useMemo(() => log.rows.some((r) => isKind(r.item, 'assistant_message')), [log])
@@ -132,6 +133,17 @@ export function SessionView({ model, log, streaming, actions, files, diffPath, o
     },
     [showDocument],
   )
+
+  // From Changes: the latest turn that changed this document, in the document view.
+  const openDocumentAt = useMemo(() => {
+    if (!actions.document || !showDocument) return undefined
+    return (path: string) => {
+      const doc = documents.find((d) => d.path === path)
+      if (!doc) return
+      onDiffPath(undefined)
+      onShowDocument(doc.turn, path)
+    }
+  }, [actions.document, showDocument, documents, onDiffPath, onShowDocument])
 
   const pending = useMemo(() => waiting(log), [log])
   const pendingWord = pending && isKind(pending.item, 'approval_request') && pending.item.subject.type === 'ask' ? 'Needs your answer' : 'Needs your approval'
@@ -445,6 +457,7 @@ export function SessionView({ model, log, streaming, actions, files, diffPath, o
               typeHere()
             }}
             active={active && keys}
+            onOpenDocument={openDocumentAt}
           />
         )}
       </div>

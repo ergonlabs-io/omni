@@ -45,7 +45,7 @@ func allBodies() []Body {
 		},
 		Diff{ToolCallID: "tc_1", Changes: []FileChange{{
 			Path: "a.go", Change: ChangeModify, From: "old/a.go", OldHash: "sha256:aa", NewHash: "sha256:bb",
-			Patch: "@@ -1 +1 @@", Added: 1, Removed: 2, Omitted: 3,
+			Patch: "@@ -1 +1 @@", Added: 1, Removed: 2, Omitted: 3, Binary: true,
 		}}},
 		Todo{Steps: []TodoStep{{Text: "step", Status: StepInProgress, TaskID: "tsk_1"}}},
 		ApprovalRequest{
@@ -120,7 +120,8 @@ func allBodies() []Body {
 			Cap: "session_max_tokens", Unit: "tokens", Limit: 100, Value: &limit, NewLimit: &limit, Allow: &limit, By: "someone",
 		}, DocumentAsk: &DocumentAsk{Path: "/p/locked.pdf", Hash: "sha256:ab", Wrong: true},
 			Route: &Route{Segment: "child", From: "big", To: "small", Receipt: "rcpt", Evidence: "receipt rcpt"}, Switch: &ModelSwitch{From: "big", To: "small"}, Tainted: true,
-			Failure: &ModelFailure{Why: "bad_key", Provider: "OpenRouter", Host: "openrouter.ai", Family: "anthropic", Gateway: "openrouter", Fix: "replace_key", FixURL: "https://openrouter.ai/settings/credits", RetryInMs: 5000, Detail: "anthropic: auth (HTTP 401)"}},
+			Failure: &ModelFailure{Why: "bad_key", Provider: "OpenRouter", Host: "openrouter.ai", Family: "anthropic", Gateway: "openrouter", Fix: "replace_key", FixURL: "https://openrouter.ai/settings/credits", RetryInMs: 5000, Detail: "anthropic: auth (HTTP 401)"},
+			PutBack: &PutBack{Turn: "t1", Paths: []string{"a.txt"}, Partial: true}},
 	}
 }
 

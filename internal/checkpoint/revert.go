@@ -79,6 +79,9 @@ type Outcome struct {
 	// Restored and Removed are what it changed.
 	Restored []string `json:"restored,omitempty"`
 	Removed  []string `json:"removed,omitempty"`
+	// Folders is what of Restored and Removed is only a folder, at both ends: made
+	// again or taken away. A count of files a person reads leaves these out.
+	Folders []string `json:"folders,omitempty"`
 	// Trashed is what of Removed went to the person's Trash rather than away: every
 	// file and link, when the store has a Trash. Folders go only once empty.
 	Trashed []string `json:"trashed,omitempty"`
@@ -260,6 +263,9 @@ func (s *Store) Revert(ctx context.Context, o RevertOptions) (Outcome, error) {
 			out.Restored = append(out.Restored, w.path)
 		} else {
 			out.Removed = append(out.Removed, w.path)
+		}
+		if (w.want.isDir() || !w.want.exists()) && (w.was.isDir() || !w.was.exists()) {
+			out.Folders = append(out.Folders, w.path)
 		}
 		if s.trashes(w) && !w.want.exists() && !p.sources[w.path] {
 			out.Trashed = append(out.Trashed, w.path)
@@ -827,6 +833,7 @@ func (s *Store) apply(root *os.Root, tw *treeWriter, p *revertPlan, force bool, 
 		out.Restored = slices.DeleteFunc(out.Restored, func(r string) bool { return r == w.path })
 		out.Removed = slices.DeleteFunc(out.Removed, func(r string) bool { return r == w.path })
 		out.Trashed = slices.DeleteFunc(out.Trashed, func(r string) bool { return r == w.path })
+		out.Folders = slices.DeleteFunc(out.Folders, func(r string) bool { return r == w.path })
 		out.Moved = slices.DeleteFunc(out.Moved, func(m Move) bool { return m.From == w.path || m.To == w.path })
 	}
 	// settled says there's nothing to do at a path, or nothing that may be done. An
@@ -854,6 +861,43 @@ func (s *Store) apply(root *os.Root, tw *treeWriter, p *revertPlan, force bool, 
 			failed = append(failed, fmt.Errorf("%s: %w", w.path, err))
 		}
 	}
+	// clear empties a path for what comes back there.
+	clear := func(w write) {
+		if settled(w) {
+			return
+		}
+		if err := s.take(tw, w); err != nil {
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+			case errors.Is(err, errNotAFolder), errors.Is(err, errRefused):
+				drop(w, err.Error())
+				return
+			case s.trashes(w):
+				drop(w, err.Error())
+				return
+			case w.was.isDir() && !w.want.exists():
+				return // something the store doesn't hold is in it, and it stays
+			default:
+				failed = append(failed, fmt.Errorf("%s: %w", w.path, err))
+				return
+			}
+		}
+		if !w.want.exists() {
+			s.tidy(tw, path.Dir(w.path), p.target)
+		}
+	}
+	// A folder that holds a file about to move back out of it can only be cleared
+	// once that file has gone: a turn that deleted the file a, made the folder a/ and
+	// moved b.txt into it.
+	holdsASource := func(dir string) bool {
+		for src := range p.sources {
+			if strings.HasPrefix(src, dir+"/") {
+				return true
+			}
+		}
+		return false
+	}
+	var afterMoves []write
 	backward := slices.Clone(p.writes)
 	slices.Reverse(backward)
 	for _, w := range backward {
@@ -865,39 +909,26 @@ func (s *Store) apply(root *os.Root, tw *treeWriter, p *revertPlan, force bool, 
 		if !w.was.exists() || (w.want.exists() && (same(w.was, w.want) || (!w.want.isDir() && !w.was.isDir()))) {
 			continue
 		}
-		if settled(w) {
+		if w.was.isDir() && holdsASource(w.path) {
+			afterMoves = append(afterMoves, w)
 			continue
 		}
-		if err := s.take(tw, w); err != nil {
-			switch {
-			case errors.Is(err, os.ErrNotExist):
-			case errors.Is(err, errNotAFolder), errors.Is(err, errRefused):
-				drop(w, err.Error())
-				continue
-			case s.trashes(w):
-				drop(w, err.Error())
-				continue
-			case w.was.isDir() && !w.want.exists():
-				continue // something the store doesn't hold is in it, and it stays
-			default:
-				failed = append(failed, fmt.Errorf("%s: %w", w.path, err))
-				continue
-			}
-		}
-		if !w.want.exists() {
-			s.tidy(tw, path.Dir(w.path), p.target)
-		}
+		clear(w)
 	}
 	byPath := map[string]write{}
 	for _, w := range p.writes {
 		byPath[w.path] = w
 	}
 	for _, w := range p.writes {
-		if !w.want.exists() {
-			continue
-		}
-		if from, ok := p.moves[w.path]; ok {
+		if from, ok := p.moves[w.path]; ok && w.want.exists() {
 			s.moveBack(root, tw, p, byPath[from], w, drop, put, out)
+		}
+	}
+	for _, w := range afterMoves {
+		clear(w)
+	}
+	for _, w := range p.writes {
+		if _, moved := p.moves[w.path]; moved || !w.want.exists() {
 			continue
 		}
 		put(w)

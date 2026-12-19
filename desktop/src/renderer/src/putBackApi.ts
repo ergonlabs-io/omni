@@ -61,14 +61,17 @@ export function planParts(o: Outcome): Part[] {
   const moves = list(o.moved)
   const movedTo = new Set(moves.map((m) => m.to))
   const movedFrom = new Set(moves.map((m) => m.from))
-  const restored = list(o.restored).filter((p) => !movedTo.has(p))
-  const removed = list(o.removed).filter((p) => !movedFrom.has(p))
+  const folders = new Set(list(o.folders))
+  const restored = list(o.restored).filter((p) => !movedTo.has(p) && !folders.has(p))
+  const removed = list(o.removed).filter((p) => !movedFrom.has(p) && !folders.has(p))
+  const foldersGone = list(o.removed).filter((p) => folders.has(p))
   const toTrash = removed.filter((p) => trashed.has(p))
   const away = removed.filter((p) => !trashed.has(p))
   if (moves.length) parts.push({ tone: 'ok', text: `Moved back to where ${moves.length === 1 ? 'it was' : 'they were'} before this turn`, paths: moves.map((m) => ({ path: m.to, why: `from ${m.from}` })) })
   if (restored.length) parts.push({ tone: 'ok', text: `Go back to how ${restored.length === 1 ? 'it was' : 'they were'} before this turn`, paths: restored.map((path) => ({ path })) })
   if (toTrash.length) parts.push({ tone: 'ok', text: `Made by this turn, so ${toTrash.length === 1 ? 'it goes' : 'they go'} to the Trash`, paths: toTrash.map((path) => ({ path })) })
   if (away.length) parts.push({ tone: 'ok', text: 'Made by this turn, so taken away', paths: away.map((path) => ({ path })) })
+  if (foldersGone.length) parts.push({ tone: 'quiet', text: `${foldersGone.length === 1 ? 'A folder' : 'Folders'} this turn made, taken away once empty`, paths: foldersGone.map((path) => ({ path })) })
   if (list(o.later).length) parts.push({ tone: 'quiet', text: `A later turn changed ${list(o.later).length === 1 ? 'this' : 'these'} too, and that is put back as well`, paths: list(o.later).map((path) => ({ path })) })
   return parts.concat(leftAlone(o))
 }
@@ -90,12 +93,21 @@ export function planState(o: Outcome): { nothing: boolean; blocked: boolean; for
   return { nothing: work === 0 && conflicts.length === 0, blocked: conflicts.length > 0, forcible: conflicts.length > 0 && conflicts.every((c) => !c.fixed) }
 }
 
-// resultLine sums up what a put back did, in one sentence.
+// resultLine sums up what a put back did, in one sentence. A folder is not a file: one
+// made again or taken away is said apart, so the count is the files a person had.
 export function resultLine(o: Outcome): string {
-  const moved = list(o.moved).length
-  const restored = list(o.restored).length - moved
-  const trashed = list(o.trashed).length
-  const removed = list(o.removed).length - trashed - moved
+  const folders = new Set(list(o.folders))
+  const isFile = (p: string) => !folders.has(p)
+  const moves = list(o.moved)
+  const movedTo = new Set(moves.map((m) => m.to))
+  const movedFrom = new Set(moves.map((m) => m.from))
+  const trashedAll = new Set(list(o.trashed))
+  const moved = moves.length
+  const restored = list(o.restored).filter((p) => isFile(p) && !movedTo.has(p)).length
+  const trashed = [...trashedAll].filter(isFile).length
+  const removed = list(o.removed).filter((p) => isFile(p) && !movedFrom.has(p) && !trashedAll.has(p)).length
+  const foldersBack = list(o.restored).filter((p) => folders.has(p)).length
+  const foldersGone = list(o.removed).filter((p) => folders.has(p)).length
   if (!o.reverted) return list(o.conflicts).length ? 'Nothing was changed: some files were changed since, and putting them back would lose that.' : 'Nothing was changed.'
   if (o.repeat) return 'That was already put back.'
   const done: string[] = []
@@ -103,12 +115,16 @@ export function resultLine(o: Outcome): string {
   if (restored) done.push(`put back ${files(restored)}`)
   if (trashed) done.push(`moved ${files(trashed)} this turn made to the Trash`)
   if (removed) done.push(`took away ${files(removed)} this turn made`)
+  if (foldersBack) done.push(`made ${folderWords(foldersBack)} again`)
+  if (foldersGone) done.push(`took away ${folderWords(foldersGone)} this turn made, once empty`)
   if (done.length === 0) {
     return list(o.conflicts).length ? 'Nothing was put back.' : 'Nothing needed putting back: the files were already as they were before this turn.'
   }
   const s = done.join(', and ')
   return s[0]!.toUpperCase() + s.slice(1) + '.'
 }
+
+const folderWords = (n: number) => (n === 1 ? '1 folder' : `${n} folders`)
 
 // resultParts is what didn't go back after a put back, and why.
 export const resultParts = (o: Outcome): Part[] => leftAlone(o)

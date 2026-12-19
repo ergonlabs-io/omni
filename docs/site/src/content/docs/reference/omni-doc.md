@@ -104,7 +104,7 @@ nothing to say may be left out.
 | `edit` | `saved`, `hash`, `applied`: one `op` and `changes` for each edit, with `op` as the edit named it; `added`: the anchors of paragraphs and placeholders the edits made, each `at` and, for a placeholder, its `name` |
 | `render` | `hash`, `pageCount`, `dir`, `pages` |
 | `diff <before> <after>` | `changes`, `total`, `omitted`, `added`, `removed`, `patch` |
-| `diff --turn` | `changes`: one for each file, with `path`, `change`, `oldHash`, `newHash`, `patch`, `added`, `removed`, `omitted` |
+| `diff --turn` | `changes`: one for each file, with `path`, `change`, `from` (for a move or a copy), `oldHash`, `newHash`, `patch`, `added`, `removed`, `omitted`, `binary` |
 | `check` on an Office file | `hash`, `check`, `macros`, `external` |
 | `check` on a PDF | `hash`, `checks`, `view`: the same fields as `read` |
 

@@ -7,7 +7,7 @@ import { Stat } from './Rows'
 import { changeSummary, moveGroups, moveLine } from './changeWords'
 
 // A file a turn's diff names, as the card lists it.
-export type TurnFile = { path: string; change: string; from?: string | null; added?: number | null; removed?: number | null }
+export type TurnFile = { path: string; change: string; from?: string | null; added?: number | null; removed?: number | null; putBack?: boolean }
 
 const CHANGE_WORDS: Record<string, string> = { add: 'made', delete: 'deleted', move: 'moved', copy: 'copied', binary: 'changed', modify: 'changed' }
 
@@ -30,6 +30,8 @@ type Props = {
   held?: string
   // A phase to show, for the gallery and tests.
   shown?: { target: PutBackTarget; phase: Phase }
+  // The files a put back has taken back since, as the log says.
+  back?: ReadonlySet<string>
 }
 
 // check asks what a put back would do: the first step, which changes nothing.
@@ -55,7 +57,9 @@ export const undoPutBack = (api: PutBackApi, checkpoint: string): Promise<Phase>
 
 // TurnChanges is a turn's files at its end, with a way to put back what it did: the
 // whole turn, or one file. Nothing happens until the person has seen what will.
-export function TurnChanges({ turn, files, api, held, shown }: Props) {
+export function TurnChanges({ turn, files: all, api, held, shown, back }: Props) {
+  // What a put back has taken back since is marked, and counts as put back.
+  const files = back ? all.map((f) => (back.has(f.path) ? { ...f, putBack: true } : f)) : all
   const [open, setOpen] = useState(false)
   const [target, setTarget] = useState<PutBackTarget | undefined>(shown?.target)
   const [phase, setPhase] = useState<Phase | undefined>(shown?.phase)
@@ -85,18 +89,21 @@ export function TurnChanges({ turn, files, api, held, shown }: Props) {
   }
 
   // Files moved to one place are one row, whose files are a click away.
-  const groups = moveGroups(files)
-  const rest = files.filter((f) => f.change !== 'move')
+  // A moved file put back since is back where it was, so it is listed on its own.
+  const groups = moveGroups(files.filter((f) => !f.putBack))
+  const rest = files.filter((f) => f.change !== 'move' || f.putBack)
   const shownFiles = open ? rest : rest.slice(0, SHOWN)
-  const added = files.reduce((n, f) => n + (f.added ?? 0), 0)
-  const removed = files.reduce((n, f) => n + (f.removed ?? 0), 0)
+  const still = files.filter((f) => !f.putBack)
+  const added = still.reduce((n, f) => n + (f.added ?? 0), 0)
+  const removed = still.reduce((n, f) => n + (f.removed ?? 0), 0)
+  const allBack = still.length === 0
   return (
     <div className="tool-block putback" role="group" aria-label="What this turn changed">
       <div className="putback-head">
         <Icon name="diff" size={14} />
         <span className="t">{changeSummary(files)}</span>
         <Stat added={added} removed={removed} />
-        <button className="btn small" disabled={!can} title={held ?? 'See what goes back, then decide'} onClick={() => ask({ turn })}>
+        <button className="btn small" disabled={!can || allBack} title={allBack ? 'Everything this turn changed is put back' : (held ?? 'See what goes back, then decide')} onClick={() => ask({ turn })}>
           <Icon name="undo" size={13} />
           Put back what this turn changed
         </button>
@@ -111,8 +118,8 @@ export function TurnChanges({ turn, files, api, held, shown }: Props) {
               <span className="putback-name">{baseName(f.path)}</span>
               {f.path !== baseName(f.path) && <span className="putback-dir">{f.path.slice(0, -baseName(f.path).length - 1)}</span>}
             </span>
-            <span className="putback-change">{CHANGE_WORDS[f.change] ?? 'changed'}</span>
-            <button className="btn ghost small" disabled={!can} aria-label={`Put back ${f.path}`} title={held ?? `Put back ${f.path} as it was before this turn`} onClick={() => ask({ turn, path: f.path })}>
+            <span className="putback-change">{f.putBack ? 'put back' : (CHANGE_WORDS[f.change] ?? 'changed')}</span>
+            <button className="btn ghost small" disabled={!can || f.putBack} aria-label={`Put back ${f.path}`} title={f.putBack ? 'Already put back' : (held ?? `Put back ${f.path} as it was before this turn`)} onClick={() => ask({ turn, path: f.path })}>
               Put back this file
             </button>
           </li>
@@ -147,7 +154,7 @@ function MovedRows({ group, target, can, held, ask, turn }: { group: ReturnType<
                 <span className="putback-name">{baseName(f.from)}</span>
                 <span className="putback-dir">{dirLabel(f.from)} → {dirLabel(f.path)}</span>
               </span>
-              <button className="btn ghost small" disabled={!can} aria-label={`Put back ${f.path}`} title={held ?? `Move ${f.path} back to where it was`} onClick={() => ask({ turn, path: f.path })}>
+              <button className="btn ghost small" disabled={!can || f.putBack} aria-label={`Put back ${f.path}`} title={f.putBack ? 'Already moved back' : (held ?? `Move ${f.path} back to where it was`)} onClick={() => ask({ turn, path: f.path })}>
                 Put back this file
               </button>
             </li>

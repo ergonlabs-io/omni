@@ -53,6 +53,12 @@ describe('a turn’s changes', () => {
 
   it('shows nothing for a turn that changed nothing', () => {
     expect(renderToStaticMarkup(<TurnChanges turn="t1" files={[]} api={fakeApi()} />)).toBe('')
+    // Once put back, a file says so and can't be put back again; the count follows.
+    const back = renderToStaticMarkup(<TurnChanges turn="t1" files={FILES} api={fakeApi()} back={new Set(['notes.txt'])} />)
+    expect(back).toContain('Changed 1 file and put back 1')
+    expect(back).toContain('Already put back')
+    const all = renderToStaticMarkup(<TurnChanges turn="t1" files={FILES} api={fakeApi()} back={new Set(['notes.txt', 'budget/q3.xlsx'])} />)
+    expect(all).toContain('Everything this turn changed is put back')
   })
 
   it('says what will happen before anything does', () => {
@@ -170,6 +176,10 @@ describe('the words and the calls', () => {
       ['Made by this turn, so it goes to the Trash', ['made.txt']],
     ])
     expect(resultLine({ ...moves, reverted: true })).toBe('Moved 1 file back to where it was, and put back 1 file, and moved 1 file this turn made to the Trash.')
+    // Folders a turn made to sort photos into aren't counted as files.
+    const sorted: Outcome = { reverted: true, exact: true, to: 'cp1', restored: ['a.jpg', 'b.jpg'], removed: ['Photos/2024/a.jpg', 'Photos/2024/b.jpg', 'Photos/2024', 'Photos'], moved: [{ from: 'Photos/2024/a.jpg', to: 'a.jpg' }, { from: 'Photos/2024/b.jpg', to: 'b.jpg' }], folders: ['Photos/2024', 'Photos'] }
+    expect(resultLine(sorted)).toBe('Moved 2 files back to where they were, and took away 2 folders this turn made, once empty.')
+    expect(planParts(sorted).map((p) => p.text)).toEqual(['Moved back to where they were before this turn', 'Folders this turn made, taken away once empty'])
     // Nothing done because everything failed isn't "nothing needed".
     const failed: Outcome = { reverted: true, exact: false, to: 'cp1', conflicts: [{ path: 'made.txt', why: "couldn't move made.txt to the Trash" }] }
     expect(resultLine(failed)).toBe('Nothing was put back.')

@@ -163,8 +163,13 @@ export function DocumentPane({ api, documents, target, onTarget, offline, over, 
           )}
           <p className="document-path" title={doc.path}>
             {doc.path}
-            <span className="document-change"> · {doc.change === 'created' || doc.check?.new ? 'made this turn' : doc.change === 'deleted' ? 'deleted this turn' : 'changed this turn'}</span>
+            <span className="document-change"> · {doc.change === 'created' || doc.check?.new ? 'made this turn' : doc.change === 'deleted' ? 'deleted this turn' : 'changed this turn'}{doc.putBack ? ', then put back' : ''}</span>
           </p>
+          {doc.putBack && (
+            <p className="document-quiet" role="note">
+              You put this back since, so it’s as it was before this turn. What’s shown here is how this turn left it.
+            </p>
+          )}
 
           {pdf ? <PdfNote /> : <Findings doc={doc} />}
 
@@ -243,6 +248,18 @@ function useSides(api: DocumentApi | undefined, doc: DocumentChange | undefined,
 }
 
 function Findings({ doc }: { doc: DocumentChange }) {
+  // What the check found was about how the turn left the file, which is gone.
+  if (doc.putBack) {
+    return (
+      <section className="document-section" aria-label="What omni’s check found">
+        <h3>
+          omni’s check
+          <span className="document-verdict quiet">Put back</span>
+        </h3>
+        <p className="document-quiet">What the check found was about this turn’s version, which you put back.</p>
+      </section>
+    )
+  }
   const found = problems(doc.check)
   const skipped = notChecked(doc.check)
   const words = checkWords(doc.check)

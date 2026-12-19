@@ -2,11 +2,13 @@ package checkpoint
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -296,4 +298,101 @@ func TestTurnDiffShowsMovesAsMoves(t *testing.T) {
 	if !maps.Equal(got, want) {
 		t.Errorf("changes: %v, want %v", got, want)
 	}
+}
+
+// A turn that deletes the file a, makes the folder a/ and moves b.txt into it puts
+// back whole: b.txt goes back, the folder goes, and a comes back.
+func TestPuttingBackAFileReplacedByAFolderOfMovedFiles(t *testing.T) {
+	for _, trash := range []bool{false, true} {
+		f := newFixture(t)
+		if trash {
+			withTrash(t, f)
+		}
+		f.write("a", "the file a")
+		f.write("b.txt", "bee")
+		before := f.files()
+		turn := f.turn()
+		f.call(func() {
+			if err := os.Remove(f.path("a")); err != nil {
+				t.Fatal(err)
+			}
+			f.move("b.txt", "a/b.txt")
+		})
+		out, err := f.store.Revert(context.Background(), RevertOptions{Target: Target{UndoTurn: turn}, Turns: f.turns, Key: "k"})
+		if err != nil || !out.Reverted || len(out.Conflicts) != 0 {
+			t.Fatalf("trash %v: %+v %v", trash, out, err)
+		}
+		if got := f.files(); !maps.Equal(got, before) {
+			t.Errorf("trash %v: files %v, want %v", trash, got, before)
+		}
+	}
+}
+
+// A picture is binary, and a moved picture is still a move; a copy of a file that is
+// still there is a copy, and a new document stays an add, so the counts agree with
+// what the person sees in the folder.
+func TestTurnDiffShowsPicturesMovedAndCopied(t *testing.T) {
+	f := newFixture(t)
+	jpeg := "\xff\xd8\xff\xe0\x00\x10JFIF\x00 a made-up picture"
+	f.write("IMG_2.jpg", jpeg)
+	f.write("IMG_3.jpg", jpeg+" another")
+	turn := f.turn()
+	f.call(func() {
+		f.move("IMG_2.jpg", "Photos/IMG_2.jpg")
+		f.write("Backup/IMG_3.jpg", jpeg+" another")
+		f.write("Report.docx", "PK\x03\x04 not a real document")
+	})
+	changes, err := f.store.TurnDiff(context.Background(), turn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, c := range changes {
+		got[c.Path] = fmt.Sprintf("%s:%s:%v", c.Change, c.From, c.Binary)
+		if c.Change == event.ChangeCopy && c.Patch != "" {
+			t.Errorf("a copy carries no patch: %+v", c)
+		}
+	}
+	want := map[string]string{
+		"Photos/IMG_2.jpg": "move:IMG_2.jpg:true",
+		"Backup/IMG_3.jpg": "copy:IMG_3.jpg:true",
+		"Report.docx":      "add::false",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("changes: %v, want %v", got, want)
+	}
+}
+
+// A folder a turn made is named as a folder, so a count of files leaves it out; the
+// folders that only held moved files go with them and are never counted.
+func TestPuttingBackSaysWhichAreFolders(t *testing.T) {
+	f := newFixture(t)
+	withTrash(t, f)
+	turn, _ := tidyUp(f)
+	f.call(func() {
+		if err := os.MkdirAll(f.path("Empty/Inside"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	})
+	out := f.revert(RevertOptions{Target: Target{UndoTurn: turn}, Key: "k"})
+	if !out.Reverted {
+		t.Fatalf("%+v", out)
+	}
+	if len(out.Folders) == 0 {
+		t.Errorf("no folders named: %+v", out)
+	}
+	for _, p := range out.Folders {
+		if !strings.HasPrefix(p, "Empty") {
+			t.Errorf("not a folder: %s", p)
+		}
+		if slices.Contains(out.Trashed, p) {
+			t.Errorf("a folder counted as trashed: %s", p)
+		}
+	}
+	for _, p := range append(slices.Clone(out.Removed), out.Restored...) {
+		if strings.HasPrefix(p, "Empty") && !slices.Contains(out.Folders, p) {
+			t.Errorf("%s isn't named a folder: %+v", p, out)
+		}
+	}
+	f.gone("Empty")
 }

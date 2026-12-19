@@ -7,6 +7,7 @@ import {
   type Item,
   type LogState,
   type Provisional,
+  putBacks,
   type Row,
   type TranscriptView,
   unfinished,
@@ -231,6 +232,14 @@ const textOf = (content: { text?: string | null }[] | null | undefined): string 
 
 // firstTaint is the reason of the first taint mark the loaded window holds: what made
 // the session ask, in the daemon's words, naming what was read.
+// backBefore is the files a put back has taken back to before this turn or an earlier
+// one, so they are no longer as this turn left them.
+function backBefore(log: LogState, turn: number): ReadonlySet<string> {
+  const out = new Set<string>()
+  for (const [path, at] of putBacks(log)) if (at <= turn) out.add(path)
+  return out
+}
+
 function firstTaint(log: LogState): string | undefined {
   for (const r of log.rows) if (isKind(r.item, 'taint')) return r.item.reason
   return undefined
@@ -303,7 +312,7 @@ function ItemRow({ row, log, view, tainted, refusal, state, kind, stops, senders
   // A turn's own diff, at its end, is where what it did can be put back. A tool's is
   // shown on its tool row.
   if (isKind(item, 'diff') && putBack && !item.toolCallId && item.id.startsWith('diff:')) {
-    return <TurnChanges turn={item.id.slice('diff:'.length)} files={item.changes ?? []} api={putBack.api} held={putBack.held} />
+    return <TurnChanges turn={item.id.slice('diff:'.length)} files={item.changes ?? []} api={putBack.api} held={putBack.held} back={backBefore(log, row.turn)} />
   }
   if (isKind(item, 'diff')) return null
   if (isKind(item, 'document_check')) return <DocumentCheckRow item={item} onShow={onShowDocument} />

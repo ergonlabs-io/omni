@@ -246,6 +246,7 @@ ProjectTightening?: ProjectTightening
 ProtocolRange?: ProtocolRange
 ProviderKey?: ProviderKey
 ProviderStatus?: ProviderStatus
+PutBack?: PutBack
 Question?: Question
 ReadCaptureParams?: ReadCaptureParams
 ReadCaptureResult?: ReadCaptureResult
@@ -1075,6 +1076,7 @@ toolCallId?: (string | null)
 }
 export interface FileChange {
 added?: (number | null)
+binary?: (boolean | null)
 change: string
 from?: (string | null)
 newHash?: (string | null)
@@ -1966,10 +1968,16 @@ code: string
 documentAsk?: (DocumentAsk | null)
 failure?: (ModelFailure | null)
 level: string
+putBack?: (PutBack | null)
 route?: (Route | null)
 switch?: (ModelSwitch | null)
 tainted?: (boolean | null)
 text: string
+}
+export interface PutBack {
+partial?: (boolean | null)
+paths?: (string[] | null)
+turn?: (string | null)
 }
 export interface Route {
 evidence?: (string | null)
@@ -1981,6 +1989,7 @@ to: string
 export interface Outcome {
 conflicts?: (Conflict[] | null)
 exact: boolean
+folders?: (string[] | null)
 kept?: (string[] | null)
 later?: (string[] | null)
 moved?: (Move[] | null)

@@ -2,7 +2,7 @@
 title: Undo and the Trash
 summary: Put back what a turn changed, one file or the whole turn, and find what omni
   deleted in your Trash.
-last_updated: 2026-12-11
+last_updated: 2026-12-19
 related:
   - ../native-sessions/
   - ../desktop-app/
@@ -34,6 +34,13 @@ Before anything changes, the app shows what will happen:
 Nothing happens until you choose **Put back**. Afterwards the app says what it did, and
 what it couldn't put back and why. **Undo** returns the files to how they were just before
 you put them back.
+
+A file you put back is marked **put back** in the turn's list and in **Changes**, and the
+counts say what is still changed. If the turn changed a document, the document view says
+it was put back and no longer counts what omni's check found in the turn's version.
+
+If you ask omni in words to undo what it did, it's told to point you to **Put back what
+this turn changed** rather than move files back by hand.
 
 From the command line, `omni revert <session>` undoes the latest turn, and runs again to
 undo the one before. See [the CLI reference](../../reference/cli/).

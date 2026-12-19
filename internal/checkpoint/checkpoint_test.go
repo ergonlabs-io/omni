@@ -1412,7 +1412,9 @@ func TestATurnsDiff(t *testing.T) {
 	if c := got["del.txt"]; c.Change != event.ChangeDelete || c.Removed != 1 || c.NewHash != "" {
 		t.Errorf("del: %+v", c)
 	}
-	if c := got["bin"]; c.Change != event.ChangeBinary || c.Patch != "" {
+	// An added binary stays an add, so a moved picture can pair as a move; the flag
+	// says there is no patch to draw.
+	if c := got["bin"]; c.Change != event.ChangeAdd || !c.Binary || c.Patch != "" {
 		t.Errorf("binary: %+v", c)
 	}
 	if c := got["chmod.sh"]; c.Change != event.ChangeModify {

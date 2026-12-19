@@ -99,6 +99,7 @@ diff	patch
 diff	removed
 diff	total
 diff --turn	changes[].added
+diff --turn	changes[].binary
 diff --turn	changes[].change
 diff --turn	changes[].from
 diff --turn	changes[].newHash

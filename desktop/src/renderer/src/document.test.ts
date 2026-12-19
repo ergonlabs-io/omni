@@ -19,6 +19,17 @@ describe('documentsIn', () => {
     expect(docs[1]?.patch).toBe(planPatch)
   })
 
+  it('marks a document put back since', () => {
+    const s = fixture('document')
+    const last = s.entries[s.entries.length - 1]!
+    const back = { ...last, seq: last.seq + 1, item: { id: 'n-back', kind: 'notice', level: 'info', code: 'checkpoint_reverted', text: 'You put back 1 file', putBack: { turn: DOC_TURN, paths: [PLAN] } } } as typeof last
+    const docs = documentsIn(replay(initial(s.session, 0), [...s.entries, back]))
+    expect(docs.map((d) => [d.path, !!d.putBack])).toEqual([
+      [DECK, false],
+      [PLAN, true],
+    ])
+  })
+
   it('finds none in a session that changed no Office file', () => {
     const s = fixture('everyday')
     expect(documentsIn(replay(initial(s.session, 0), s.entries))).toEqual([])
