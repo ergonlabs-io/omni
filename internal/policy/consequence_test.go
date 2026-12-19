@@ -170,3 +170,28 @@ func TestAPromptKeepsWhereTheExactValuesAre(t *testing.T) {
 		t.Errorf("detail: %+v", got)
 	}
 }
+
+// A click classed as typing says it is a click, with what the page calls what it lands
+// on, quoted and as cut. The site's question leaves that name out: it is about the site.
+func TestAClickSaysItIsAClick(t *testing.T) {
+	a := &event.Action{Origin: "https://museum.example", Tier: event.TierBrowse, Class: event.ClassType, Flow: event.FlowNone}
+	name := event.ConsequenceValue{Label: event.ValueControl, Value: `button "Visit us"`, Cut: 12}
+	req, _ := Prompt(event.ApprovalRequest{Subject: event.Subject{Action: a, Consequence: &event.Consequence{Values: []event.ConsequenceValue{name}}}}, Verdict{Decision: Ask})
+	c := req.Subject.Consequence
+	if c.Summary != "Click on a page on https://museum.example" || !strings.HasPrefix(req.Title, "Click on a page") {
+		t.Errorf("summary %q, title %q", c.Summary, req.Title)
+	}
+	if len(c.Values) != 1 || c.Values[0] != name {
+		t.Errorf("values %+v", c.Values)
+	}
+	// Without the control value, typing still reads as typing.
+	req, _ = Prompt(event.ApprovalRequest{Subject: event.Subject{Action: a, Consequence: &event.Consequence{}}}, Verdict{Decision: Ask})
+	if !strings.HasPrefix(req.Subject.Consequence.Summary, "Type into a page") {
+		t.Errorf("typing: %q", req.Subject.Consequence.Summary)
+	}
+	a.Class = event.ClassPress
+	req, _ = Prompt(event.ApprovalRequest{Subject: event.Subject{Action: a, Consequence: &event.Consequence{Grants: event.GrantSite, Values: []event.ConsequenceValue{name}}}}, Verdict{Decision: Ask})
+	if c := req.Subject.Consequence; c.Grants != event.GrantSite || len(c.Values) != 0 {
+		t.Errorf("the site's question: %+v", c)
+	}
+}

@@ -348,8 +348,9 @@ of the task, up to 100 steps without asking:
 
 - its front page, the links its pages offer, and addresses made only of words its own
   pages showed or you wrote (no query, no long codes);
-- ticking boxes, choosing options, and opening tabs and menus, while nothing but your
-  own words has been typed there (tabs and menus, while nothing has);
+- ticking boxes, choosing options, and opening tabs, menus and sections (a button that
+  says it opens and closes something), while nothing but your own words has been typed
+  there (tabs, menus and sections, while nothing has);
 - closing a cookie banner or a popup by "Reject all", "Decline" or "Close", never by
   accepting;
 - typing your own words, meaning words from your latest messages, whole, into a field
@@ -358,10 +359,13 @@ of the task, up to 100 steps without asking:
 All of it asks again once the session has taken in anything but web pages, such as a
 file you attached. Any other address or text asks every time, and omni's dialog shows
 all of it. Submitting a form, any other button, downloading, signing in and paying ask
-as before.
+as before. A button that something else on the page covers, such as a cookie notice, is
+refused before you are asked, and the agent is told to close the notice first.
 
 A step's question is built from these facts and omni's own words. What the page says,
-and what the model says about it, doesn't reach the question. It says what will
+and what the model says about it, doesn't reach the question, except as quoted values
+under omni's labels: the address a step goes to, and, for a click, what the page calls
+the button (one short line, never in a site's question). It says what will
 happen, and where:
 
 ```text

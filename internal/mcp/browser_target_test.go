@@ -380,7 +380,7 @@ func TestOnlyAWebLinkIsFollowed(t *testing.T) {
 	}
 }
 
-// A click whose landing omni can't tell (something on top of the element) on
+// A click whose landing omni can't tell (the element runs past the window) on
 // something that holds a link is judged as one that may send, never by the role the
 // page gave the element.
 func TestAClickThatMayLandOnALinkInsideIsJudgedAsSending(t *testing.T) {

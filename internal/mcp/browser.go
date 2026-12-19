@@ -453,6 +453,9 @@ func typedText(in input) string {
 	return args.Text
 }
 
+// maxControlRune is the most of a control's name a question shows.
+const maxControlRune = 80
+
 // unreadableAddress stands for an address a step goes to that omni couldn't read.
 const unreadableAddress = "an address omni couldn't read"
 
@@ -500,6 +503,27 @@ func (m *Servers) consequence(conn *connection, tool string, in input, plan step
 		c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueAddress, Value: scriptedAddress})
 	}
 	switch tool {
+	case clickTool, checkTool:
+		// What the click lands on, as the browser's read showed it: its role and the
+		// page's name for it, quoted wherever it is shown, so a person sees which button
+		// and not a ref. A page's words, under omni's label, as an address is.
+		// One line, and short: it names the button, and is no place for a page to make
+		// its case to the person.
+		// Only up to a submit's question: what a page calls a button is no part of one
+		// about paying, deleting or signing in, which omni's words alone name. And never
+		// the bare ref the browser falls back to, which is the model's.
+		var a struct {
+			Ref string `json:"ref"`
+		}
+		_ = json.Unmarshal(in.Arguments, &a)
+		el := strings.Join(strings.Fields(plan.Element), " ")
+		if el != "" && el != a.Ref && policy.ClassRank(action.Class) <= policy.ClassRank(event.ClassSubmit) {
+			v := event.ConsequenceValue{Label: event.ValueControl, Value: el}
+			if r := []rune(el); len(r) > maxControlRune {
+				v.Value, v.Cut = string(r[:maxControlRune]), len(r)-maxControlRune
+			}
+			c.Values = append(c.Values, v)
+		}
 	case typeTool:
 		exact = append(exact, event.ConsequenceValue{Label: event.ValueTyped, Value: typedText(in)})
 		c.Values = append(c.Values, event.ConsequenceValue{Label: event.ValueTyped, Value: event.Withheld(typedText(in))})
@@ -569,7 +593,9 @@ func shownReason(reason string) string {
 
 // shownStep is the exact call a step makes, for a client to show as a value. The
 // element's name is left out: it is the page's words, and a page mustn't be able to
-// word a question about itself, nor call Pay "Cancel" in one. Where a link or a form
+// word a question about itself, nor call Pay "Cancel" in one. A click's question quotes
+// it only as a value, "the page calls it", one short line, and only up to a submit's
+// (see consequence); omni's summary above it says what the step is. Where a link or a form
 // sends is in the consequence: its origin, and the address as a value under omni's
 // label, as a navigation's is.
 //

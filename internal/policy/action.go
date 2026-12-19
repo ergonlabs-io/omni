@@ -210,7 +210,9 @@ var (
 		event.ClassTrade:    "Buy or sell stocks, securities or crypto on %s",
 		event.ClassUnknown:  "Do something on %s that omni couldn't classify",
 	}
-	tierWords = map[event.ActionTier]string{
+	// clickWords are class type's, for a click.
+	clickWords = "Click on a page on %s"
+	tierWords  = map[event.ActionTier]string{
 		event.TierBrowse:   "in the signed-out browser",
 		event.TierAccounts: "in this project's browser, signed in to the sites you chose",
 		event.TierAsMe:     "in your own Chrome, as you",
@@ -305,6 +307,11 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 	if given := req.Subject.Consequence; given != nil {
 		c.SendsTo = sendsTo(given.SendsTo, origin)
 		c.Values = shownValues(given.Values)
+		// A click classed as typing (on a field, or a box once other text was typed) is
+		// still a click, and says so: the control value is what it lands on.
+		if class == event.ClassType && slices.ContainsFunc(c.Values, func(v event.ConsequenceValue) bool { return v.Label == event.ValueControl }) {
+			c.Summary = fmt.Sprintf(clickWords, origin)
+		}
 		// Where the exact values are kept: a capture omni made, named by its digest,
 		// which holds no words of a page's or the model's and is read only by a client
 		// with the capture grant.
@@ -313,6 +320,9 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 		// signed-out browser, for the steps omni lets a grant cover.
 		if a.Tier == event.TierBrowse && given.Grants == event.GrantSite && Grantable(class) {
 			c.Grants = given.Grants
+			// The question is about the site: what a page calls the control it starts
+			// with is no part of it.
+			c.Values = slices.DeleteFunc(c.Values, func(v event.ConsequenceValue) bool { return v.Label == event.ValueControl })
 		}
 	}
 	title := c.Summary + ", " + c.Browser + "."
@@ -413,7 +423,7 @@ func shownValues(vs []event.ConsequenceValue) []event.ConsequenceValue {
 	var out []event.ConsequenceValue
 	for _, v := range vs {
 		switch v.Label {
-		case event.ValueTyped, event.ValueAddress, event.ValueTypedBefore:
+		case event.ValueTyped, event.ValueAddress, event.ValueTypedBefore, event.ValueControl:
 		default:
 			continue
 		}
@@ -421,7 +431,7 @@ func shownValues(vs []event.ConsequenceValue) []event.ConsequenceValue {
 			break
 		}
 		value, cut := cutValue(v.Value)
-		out = append(out, event.ConsequenceValue{Label: v.Label, Value: value, Cut: cut})
+		out = append(out, event.ConsequenceValue{Label: v.Label, Value: value, Cut: cut + max(v.Cut, 0)})
 	}
 	return out
 }

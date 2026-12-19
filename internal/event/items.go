@@ -170,6 +170,7 @@ const (
 	ValueTyped       ValueLabel = "typed"        // the text a step types
 	ValueAddress     ValueLabel = "address"      // the address a step goes to
 	ValueTypedBefore ValueLabel = "typed_before" // text typed on this site earlier, which a submit may send
+	ValueControl     ValueLabel = "control"      // what a click lands on: its role and the page's name for it
 
 	// How a step ended.
 	StepDone     StepOutcome = "done"

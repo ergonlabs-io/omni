@@ -983,6 +983,8 @@ func TestAStepOnlyRunsOnThePageItWasApprovedFor(t *testing.T) {
 	}
 }
 
+// A button under something else is refused before anyone is asked: a click on it
+// would fail, and a yes to it would be wasted.
 func TestACoveredButtonFailsFast(t *testing.T) {
 	t.Parallel()
 	site := newMockSite(t)
@@ -994,8 +996,8 @@ func TestACoveredButtonFailsFast(t *testing.T) {
 	if took := time.Since(start); took > 6*time.Second {
 		t.Errorf("took %v", took)
 	}
-	if !strings.Contains(out, "wasn't clicked") {
-		t.Errorf("click: %s", out)
+	if !strings.Contains(out, "covered by something else") || l.gate.count() != 0 {
+		t.Errorf("click: %s (asked %d)", out, l.gate.count())
 	}
 	l.passedBy(t, site, "covered-button-settled")
 	if hits := site.hits(); len(hits) != 0 {
@@ -1465,6 +1467,27 @@ func (s *mockSite) serve(w http.ResponseWriter, r *http.Request) {
 <label>Crust <select name="crust"><option>Thin</option><option>Thick</option></select></label>
 <button type="submit">Submit order</button></form>
 <div role="button" tabindex="0" onclick="fetch('/hit',{method:'POST',body:new FormData(document.forms[0])})">Continue</div></main>`))
+	case "/museum", "/covered":
+		// A museum's page: a menu button and an accordion, each a disclosure
+		// (aria-expanded), beside one that adds to a bag and one inside a form. On
+		// /covered a cookie notice lies over the whole page until it is closed.
+		cover := ""
+		if r.URL.Path == "/covered" {
+			cover = `<div id="cookies" role="dialog" aria-label="Cookies" style="position:fixed;inset:0;background:rgba(0,0,0,.4)"><p>This site uses cookies.</p><button onclick="document.getElementById('cookies').remove()">Reject all</button></div>`
+		}
+		toggle := `onclick="var x=this.getAttribute('aria-expanded')==='true';this.setAttribute('aria-expanded',!x);document.getElementById(this.getAttribute('aria-controls')).hidden=x"`
+		b.WriteString(page("Museum", nav+`<main><h1>Getting here</h1>
+<button aria-expanded="false" aria-controls="menu" `+toggle+`>Main menu</button><ul id="menu" hidden><li><a href="/visit">Plan your visit</a></li></ul>
+<h2><button aria-expanded="false" aria-controls="tube" `+toggle+`>By Underground</button></h2><div id="tube" hidden><p>Nearest station: South Kensington</p></div>
+<button aria-expanded="false" aria-controls="bag" `+toggle+`>Add to bag</button><div id="bag" hidden>Ticket</div>
+<form action="/hit" method="post"><label>Search <input name="q"></label><button type="button" aria-expanded="false" aria-controls="more" `+toggle+`>More options</button><div id="more" hidden>Dates</div></form>
+`+cover+`</main>`))
+	case "/swap-press":
+		// A section's button that becomes one adding to a bag once the test flips it,
+		// while a person is asked about it.
+		b.WriteString(page("Swap", nav+`<main><label>Search <input name="q"></label>
+<button id="b" aria-expanded="false" aria-controls="s">Opening times</button><div id="s" hidden>10 to 5</div>
+<script>setInterval(async()=>{if(await (await fetch('/flipped')).text()==='true'&&!window.done){window.done=1;b.textContent='Add to bag';fetch('/ping/pressflip')}},50)</script></main>`))
 	case "/closes":
 		b.WriteString(page("Closes", nav+`<main><button>Close</button><button>Close</button><button>Close</button></main>`))
 	case "/flipped":

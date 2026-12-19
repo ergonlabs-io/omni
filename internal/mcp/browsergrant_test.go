@@ -427,3 +427,93 @@ func (l *live) lastQuery() policy.Query {
 	}
 	return l.queries[len(l.queries)-1]
 }
+
+// On a site the person let the browser use, a menu button or an accordion only opens
+// what it controls, and goes unasked while nothing has been typed there. One asked is
+// asked as what it is, with what the page calls it, never only a ref; and one a notice
+// covers is refused before anyone is asked, not after their yes.
+func TestMenusAndAccordionsOnAGrantedSiteAreClicks(t *testing.T) {
+	t.Parallel()
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.servers.opts.Said = func() []string { return []string{"Find the nearest station to the museum."} }
+	read := l.grantSite("/museum")
+	for _, name := range []string{"Main menu", "By Underground"} {
+		if n, out := l.asked("browser_click", map[string]any{"ref": ref(t, read, name)}); n != 0 {
+			t.Fatalf("%s asked on a granted site: %s", name, out)
+		}
+		if a := l.lastAction(); a.Class != event.ClassPress || a.Flow != event.FlowNone {
+			t.Errorf("%s judged %+v", name, a)
+		}
+	}
+	if read = l.text("browser_read", map[string]any{}); !strings.Contains(read, `button "By Underground" [expanded]`) || !strings.Contains(read, "Plan your visit") {
+		t.Fatalf("the menu and the accordion didn't open:\n%s", read)
+	}
+	// A disclosure named for adding to a bag, or inside a form, asks: as a click, with
+	// the page's name for it, and never as the site's question.
+	l.gate.answer = event.RejectOnce
+	for _, name := range []string{"Add to bag", "More options"} {
+		if n, _ := l.asked("browser_click", map[string]any{"ref": ref(t, read, name)}); n != 1 {
+			t.Fatalf("%s didn't ask", name)
+		}
+		c := l.gate.last().Subject.Consequence
+		if c == nil || c.Grants != "" || strings.HasPrefix(c.Summary, "Type into") {
+			t.Fatalf("%s was asked as %+v", name, c)
+		}
+		if !slices.ContainsFunc(c.Values, func(v event.ConsequenceValue) bool {
+			return v.Label == event.ValueControl && strings.Contains(v.Value, `"`+name+`"`)
+		}) {
+			t.Errorf("%s's question doesn't say what the page calls it: %+v", name, c.Values)
+		}
+	}
+	// Once other text is typed on the site, an accordion asks, as a click that may
+	// send it, and shows what was typed.
+	l.gate.answer = event.AllowOnce
+	if n, _ := l.asked("browser_type", map[string]any{"ref": ref(t, read, "Search"), "text": "words from a page"}); n != 1 {
+		t.Fatal("other text didn't ask")
+	}
+	l.gate.answer = event.RejectOnce
+	if n, _ := l.asked("browser_click", map[string]any{"ref": ref(t, read, "By Underground")}); n != 1 {
+		t.Fatal("an accordion after other typing didn't ask")
+	}
+	if c := l.gate.last().Subject.Consequence; c == nil || !slices.ContainsFunc(c.Values, func(v event.ConsequenceValue) bool { return v.Label == event.ValueTypedBefore }) {
+		t.Errorf("the accordion's question doesn't show what was typed: %+v", c)
+	}
+	// Covered by a notice: refused before asking, then fine once it is closed.
+	l.gate.answer = event.AllowOnce
+	l.text("browser_navigate", map[string]any{"url": site.url("/covered")})
+	read = l.text("browser_read", map[string]any{})
+	n, out := l.asked("browser_click", map[string]any{"ref": ref(t, read, "By Underground")})
+	if n != 0 || !strings.Contains(out, "covered by something else on the page") {
+		t.Fatalf("a covered accordion: %d asks, %s", n, out)
+	}
+	l.text("browser_click", map[string]any{"ref": ref(t, read, "Reject all")})
+	read = l.text("browser_read", map[string]any{})
+	if out := l.text("browser_click", map[string]any{"ref": ref(t, read, "By Underground")}); strings.Contains(out, "covered by") {
+		t.Fatalf("still covered after the notice closed: %s", out)
+	}
+	if hits := site.hits(); len(hits) != 0 {
+		t.Errorf("posted: %v", hits)
+	}
+}
+
+// A press is what it is when it runs, not only when it was asked about: a section's
+// button renamed for adding to a bag while the person is asked is refused.
+func TestAPressThatChangesWhileAskedIsRefused(t *testing.T) {
+	t.Parallel()
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.servers.opts.Said = func() []string { return []string{"Find the opening times."} }
+	read := l.grantSite("/swap-press")
+	// Other text typed on the site, so the button is asked about.
+	l.text("browser_type", map[string]any{"ref": ref(t, read, "Search"), "text": "words from a page"})
+	l.gate.before = func(event.ApprovalRequest) {
+		site.flip.Store(true)
+		site.await(t, "pressflip")
+	}
+	n, out := l.asked("browser_click", map[string]any{"ref": ref(t, read, "Opening times")})
+	l.gate.before = nil
+	if n != 1 || !strings.Contains(out, "element changed after this step was approved") {
+		t.Fatalf("%d asks: %s", n, out)
+	}
+}

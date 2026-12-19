@@ -25,9 +25,11 @@ import (
 //     front page, a link its own pages offered, or an address whose every word, path
 //     only, is one that site's pages showed or the person wrote. Any other address
 //     the model writes asks, quoted, as today.
-//   - Ticking a box, choosing an option of a select, or opening a tab, a menu or a
-//     summary doesn't ask (class press), while nothing but the person's own words has
-//     been typed on the site; a tab or a menu, only while nothing has.
+//   - Ticking a box, choosing an option of a select, or opening a tab, a menu, a
+//     summary or a disclosure (a button that says by aria-expanded that it opens a
+//     menu or a section) doesn't ask (class press), while nothing but the person's own
+//     words has been typed on the site; a tab, a menu or a disclosure, only while
+//     nothing has. A press is classed as one whether or not it is then asked.
 //   - Typing the person's own words doesn't ask: a run of one of their latest
 //     messages, whole words, at least minOwn characters, into a field not typed into
 //     before, at most maxFills fields a site. Any other text asks, every time.
@@ -222,9 +224,6 @@ func (m *Servers) judge(b *browsing, tool string, in input, plan stepPlan, actio
 			(action.Class != event.ClassType && action.Class != event.ClassSubmit) {
 			return j
 		}
-		if g.unasked[action.Origin] >= maxUnasked {
-			return j
-		}
 		// A page's script may send its form on any change, with whatever was typed on
 		// the site: so a press carries what was typed there, and goes unasked only when
 		// that was nothing, or, for a box or an option, the person's own words.
@@ -238,10 +237,15 @@ func (m *Servers) judge(b *browsing, tool string, in input, plan stepPlan, actio
 		default:
 			return j
 		}
+		// A press is named as one whether or not it is then asked: past the budget, or
+		// by a person's rule, it is asked as what it is, not as typing.
 		action.Class = event.ClassPress
 		// A select's option is one of the page's own, which the browser holds it to: what
 		// it sends is the page's words and what was typed.
 		action.Flow = typed
+		if g.unasked[action.Origin] >= maxUnasked {
+			return j
+		}
 		if !granted {
 			offer()
 			return j

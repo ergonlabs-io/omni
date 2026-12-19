@@ -100,4 +100,4 @@ export function allowGate(whole: WholeState): 'open' | 'wait' | 'blind' {
 
 // How the card labels a consequence's values, as the CLI does.
 export const valueLabel = (label: string): string =>
-  ({ address: 'Address', typed: 'Types', typed_before: 'Typed on this site before, which this may send' })[label] ?? 'Value'
+  ({ address: 'Address', typed: 'Types', typed_before: 'Typed on this site before, which this may send', control: 'The page calls it' })[label] ?? 'Value'

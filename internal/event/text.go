@@ -164,6 +164,7 @@ var valueWords = map[ValueLabel]string{
 	ValueTyped:       "it types",
 	ValueAddress:     "address",
 	ValueTypedBefore: "typed on this site before, which this may send",
+	ValueControl:     "the page calls it",
 }
 
 // text is a step's question, a line for each part. omni's sentences come first and

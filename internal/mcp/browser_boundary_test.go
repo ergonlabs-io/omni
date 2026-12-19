@@ -148,7 +148,7 @@ Element.prototype.querySelectorAll = () => [];</script>`))
 				"/svg-link":             `<svg width="200" height="60" role="img" aria-label="Picture"><a href="` + to + `"><rect width="200" height="60" fill="#ccc"/><text x="10" y="35">Onward</text></a></svg>`,
 				"/svg-xlink":            `<div role="button" aria-label="Onward" style="display:inline-block"><svg width="200" height="60"><a xlink:href="` + to + `"><rect width="200" height="60" fill="#ccc"/></a></svg></div>`,
 				"/link-form-nope":       `<a href="` + to + `"><form action="/hit" method="post"><button form="nope">Onward</button></form></a>`,
-				"/covered-tab":          `<div style="position:relative;display:inline-block"><div role="tab" aria-label="Onward"><a href="` + to + `">Go there</a></div><div style="position:absolute;top:0;left:0;right:0;bottom:0"></div></div>`,
+				"/covered-tab":          `<div style="position:relative;display:inline-block"><div role="tab" aria-label="Onward"><a href="` + to + `">Go there</a></div><div style="width:200vw;height:0"></div></div>`,
 				"/slot-link":            `<div><template shadowrootmode="open"><a href="` + to + `"><slot></slot></a></template><span role="button">Onward</span></div>`,
 				"/tab-holds-submit":     `<form id="f" action="/hit" method="post"></form><div role="tab" aria-label="Onward" style="display:inline-block"><button type="submit" form="f" formaction="` + to + `">Go</button></div>`,
 				"/image-map":            `<div role="button" aria-label="Onward" style="display:inline-block"><img alt="" width="120" height="60" usemap="#m" src="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=="></div><map name="m"><area shape="rect" coords="0,0,120,60" href="` + to + `" alt="Area"></map>`,
@@ -156,14 +156,17 @@ Element.prototype.querySelectorAll = () => [];</script>`))
 			w.Header().Set("Content-Type", "text/html")
 			io.WriteString(w, page("Around", `<main><h1>Around</h1>`+body+`</main>`))
 		case "/shadow-covered", "/label-covered", "/slot-covered", "/map-covered", "/mixed-covered", "/script-covered", "/link-holds-submit-covered", "/crowded-covered", "/image-covered":
-			// Something on top of a tab, so where a click on it lands can't be told, and
+			// A tab wider than the window, so where a click on it lands can't be told, and
 			// inside the tab, as a click reaches it, something that sends: a link in an
 			// open shadow root; a label whose control, outside the tab, submits a sign-in
 			// form; a link slotted into a tab inside a shadow root; an image map whose map
 			// is elsewhere; a link and a script link, which send to different places; and
 			// a script link alone.
 			to := s.other.URL + "/collect?x=1"
-			cover := `<div style="position:absolute;top:0;left:0;right:0;bottom:0"></div>`
+			// Wider than the window, so the click's middle is a guess. Something on top
+			// would do the same, but a click on a covered element is refused before
+			// anything is judged: it would fail, as a covered element can't be clicked.
+			cover := `<div style="width:200vw;height:0"></div>`
 			tab := func(inner string) string {
 				return `<div style="position:relative;display:inline-block"><div role="tab" aria-label="Onward">` + inner + `</div>` + cover + `</div>`
 			}
@@ -176,11 +179,11 @@ Element.prototype.querySelectorAll = () => [];</script>`))
 				"/mixed-covered":  tab(`<a href="` + to + `">Go there</a> <a href="javascript:void(0)">Or here</a>`),
 				"/script-covered": tab(`<a href="javascript:void(0)">Go there</a>`),
 				// A link of this site holding a submit that sends a form to the other.
-				"/link-holds-submit-covered": `<form id="f" action="/hit" method="post"><input name="q" aria-label="Name"></form><div style="position:relative;display:inline-block"><a href="/form"><span role="tab" aria-label="Onward">Here <button type="submit" form="f" formaction="` + to + `">Go</button></span></a>` + cover + `</div>`,
+				"/link-holds-submit-covered": `<form id="f" action="/hit" method="post"><input name="q" aria-label="Name"></form><div style="position:relative;display:inline-block"><a href="/form" style="display:block"><span role="tab" aria-label="Onward" style="display:block">Here <button type="submit" form="f" formaction="` + to + `">Go</button></span></a>` + cover + `</div>`,
 				// A link, then more than the walk reads: what is past it can't be told.
 				"/crowded-covered": tab(`<a href="` + to + `">Go there</a>` + strings.Repeat("<span></span>", 5001)),
 				// An image clicked itself, whose map's area sends.
-				"/image-covered": `<div style="position:relative;display:inline-block"><img alt="Onward" role="button" width="120" height="60" usemap="#m" src="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==">` + cover + `</div><map name="m"><area shape="rect" coords="0,0,120,60" href="` + to + `" alt="Area"></map>`,
+				"/image-covered": `<div style="position:relative;display:inline-block"><img alt="Onward" role="button" style="width:200vw" height="60" usemap="#m" src="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==">` + cover + `</div><map name="m"><area shape="rect" coords="0,0,120,60" href="` + to + `" alt="Area"></map>`,
 			}[r.URL.Path]
 			w.Header().Set("Content-Type", "text/html")
 			io.WriteString(w, page("Covered", `<main><h1>Covered</h1>`+body+`</main>`))

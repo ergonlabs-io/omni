@@ -2725,7 +2725,8 @@
           "examples": [
             "typed",
             "address",
-            "typed_before"
+            "typed_before",
+            "control"
           ],
           "type": "string"
         },

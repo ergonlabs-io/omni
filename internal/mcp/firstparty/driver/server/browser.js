@@ -2399,6 +2399,10 @@ function inPage(el, req) {
       let start = el;
       let unsure = false;
       let unsureAt = false;
+      // covered is a click's middle, in full view, landing on something that isn't el
+      // or inside it: a notice or a popup on top. A click then fails, so a step on it
+      // is refused before anyone is asked (see plan).
+      let covered = false;
       {
         // As Playwright picks it: the first of the element's boxes that, cut to the
         // viewport, has any area, and its middle.
@@ -2430,6 +2434,10 @@ function inPage(el, req) {
         if (hit && hit.tagName === 'AREA' && (el.tagName === 'IMG' || E.querySelector.call(el, 'img[usemap]'))) inside = true;
         if (inside) start = hit;
         if (!inside || clipped) unsureAt = true;
+        // A box drawn by its label (the input hidden under it) is clicked through it.
+        let onLabel = false;
+        for (const l of el.labels || []) for (let at = hit; at && !onLabel; at = parentOf(at)) onLabel = at === l;
+        covered = !!point && !clipped && !!hit && !inside && !onLabel;
       }
       let act = null;
       let near = null;
@@ -2593,6 +2601,9 @@ function inPage(el, req) {
         secret: secret(el),
         disabled: !!el.disabled,
         checkable: (tag === 'INPUT' && (type === 'checkbox' || type === 'radio')) || tag === 'OPTION' || tag === 'SELECT' || tag === 'SUMMARY' || el.hasAttribute('aria-expanded'),
+        // A disclosure says it opens and closes what it controls: a menu or a section.
+        expands: el.hasAttribute('aria-expanded'),
+        covered,
         // The same of the control a click on something inside it activates.
         actCheckable: (actTag === 'INPUT' && (actType === 'checkbox' || actType === 'radio')) || actTag === 'SELECT' || actTag === 'SUMMARY',
         actEditable: (actTag === 'INPUT' && !['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'image', 'hidden', 'range', 'color'].includes(actType)) || actTag === 'TEXTAREA',
@@ -3462,6 +3473,7 @@ async function plan(tool, args) {
     const { handle, f } = await facts(p, args.ref);
     if (!f.href || !f.linked) refuse(`${args.ref} isn't a link, so it can't be downloaded. Use browser_download on the link to the file.`);
     usable('browser_click', f, args);
+    notCovered(f, args.ref);
     notTypedByAnother(p, 'browser_download', args);
     out.handle = handle;
     out.element = describe(p, args.ref);
@@ -3471,6 +3483,7 @@ async function plan(tool, args) {
   if (tool === 'browser_click' || tool === 'browser_type' || tool === 'browser_select' || tool === 'browser_check') {
     const { handle, f } = await facts(p, args.ref);
     usable(tool, f, args);
+    if (tool === 'browser_click' || tool === 'browser_check') notCovered(f, args.ref);
     notTypedByAnother(p, tool, args);
     out.handle = handle;
     out.element = describe(p, args.ref);
@@ -3646,10 +3659,24 @@ function classify(tool, f, args) {
   if (f.inControl) return highest(f.actEditable || f.actCheckable ? 'type' : 'submit', ...consequences(f.words));
   // Clicking into a field only focuses it: typing is the step.
   if (f.editable) return 'type';
-  if (f.checkable || ['checkbox', 'radio', 'switch', 'tab', 'option', 'menuitemcheckbox', 'menuitemradio', 'treeitem'].includes(f.role)) {
+  // A disclosure (aria-expanded alone) is a button like any other until pressKind says
+  // it only opens something: as a submit, a person asked about it sees what was typed
+  // on the site, which its script may send.
+  const nativeCheck = (f.tag === 'INPUT' && (f.type === 'checkbox' || f.type === 'radio')) || f.tag === 'OPTION' || f.tag === 'SELECT' || f.tag === 'SUMMARY';
+  if (nativeCheck || ['checkbox', 'radio', 'switch', 'tab', 'option', 'menuitemcheckbox', 'menuitemradio', 'treeitem'].includes(f.role)) {
     return highest('type', ...consequences(f.words));
   }
   return highest('submit', ...consequences(f.words));
+}
+
+// notCovered refuses a click on an element something else covers, such as a cookie
+// notice: the click would land on that instead, and Playwright won't make it. Refused
+// here, before the person is asked, rather than failing after their yes. It names no
+// page words.
+function notCovered(f, ref) {
+  if (f.covered) {
+    refuse(`${ref} is covered by something else on the page, such as a cookie notice or a popup, so nothing was asked or clicked. Close that first (browser_read shows its buttons), then try again.`);
+  }
 }
 
 // PRESS_ROLES are the roles of a page's own controls that only show or choose: a tab,
@@ -3660,12 +3687,17 @@ const PRESS_ROLES = ['tab', 'option', 'menuitemcheckbox', 'menuitemradio', 'tree
 
 // PRESS_STOP are words that take a press away on top of consequences(): a control named
 // for sending, saving or agreeing does more than show or choose, whatever its role.
-const PRESS_STOP = /\b(send|submit|post|publish|confirm|accept|agree|apply|save|cart|basket|order|book|reserve|share|export|download|upload|vote|reply|invite|follow|insurance|newsletter|marketing|consent)\b/;
+const PRESS_STOP = /\b(send|submit|post|publish|confirm|accept|agree|apply|save|cart|basket|order|book|reserve|share|export|download|upload|vote|reply|invite|follow|insurance|newsletter|marketing|consent|add|bag|join|enrol|enroll|rsvp|like|request|claim|redeem|cancel|unsubscribe)\b/;
+
+// DISCLOSURE_ROLES are the roles a disclosure may have beside a native button: an
+// element that says, by aria-expanded, that it opens and closes a menu or a section.
+const DISCLOSURE_ROLES = ['button', 'menuitem', 'tab'];
 
 // pressKind says a step only ticks, chooses or opens a page's own control, by what the
 // element is, never by its words: 'choice' for a native checkbox, radio or select,
-// 'control' for a summary or a tab, option or menu item outside any form, and '' for
-// anything else, which keeps its class. Words can only take a press away. Nothing that
+// 'control' for a summary, a tab, option or menu item, or a disclosure (a button that
+// opens a menu or a section, by aria-expanded) outside any form, and '' for anything
+// else, which keeps its class. Words can only take a press away. Nothing that
 // links, submits, may land elsewhere, sends by script or is inside another control is
 // one. The daemon decides what a press may do without asking, from what was typed on
 // the site (see browsergrant.go): a page's script can send a form on any change, so a
@@ -3685,6 +3717,7 @@ function pressKind(tool, f) {
   if (tick) return 'choice';
   if (f.form) return '';
   if (f.tag === 'SUMMARY' || PRESS_ROLES.includes(f.role)) return 'control';
+  if (f.expands && (f.tag === 'BUTTON' || DISCLOSURE_ROLES.includes(f.role))) return 'control';
   return '';
 }
 
@@ -3806,6 +3839,12 @@ async function approved(id, tool, args) {
     // A page can point a link or a form somewhere else while a person is asked.
     const target = tool === 'browser_download' ? String(f.href) : targetOf(tool, f, args, cls);
     if (target !== p.target || (!target && scriptedOf(tool, f, args)) !== !!p.scripted) refuse('Where this step sends to changed after this step was approved, so it wasn\'t taken. Read the page again.');
+    // What made the step a press (its role, aria-expanded, its form, its words) is
+    // the page's to change while a person is asked, or while the step goes unasked.
+    if (tool !== 'browser_download' && !target && !p.scripted && pressKind(tool, f) !== (p.press || '')) {
+      refuse('The element changed after this step was approved, so it wasn\'t taken. Read the page again.');
+    }
+    if (tool === 'browser_click' || tool === 'browser_check' || tool === 'browser_download') notCovered(f, args.ref);
   }
   return p;
 }

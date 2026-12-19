@@ -31,7 +31,7 @@ var openEnums = map[reflect.Type][]string{
 	reflect.TypeFor[ActionTier]():       values(TierBrowse, TierAccounts, TierAsMe, TierFiles, TierPractice, TierUnknown),
 	reflect.TypeFor[ActionFlow]():       values(FlowNone, FlowRequest, FlowPage, FlowCrossOrigin, FlowCredential, FlowUnknown),
 	reflect.TypeFor[Undo]():             values(UndoYes, UndoMaybeNot, UndoNo, UndoUnknown),
-	reflect.TypeFor[ValueLabel]():       values(ValueTyped, ValueAddress, ValueTypedBefore),
+	reflect.TypeFor[ValueLabel]():       values(ValueTyped, ValueAddress, ValueTypedBefore, ValueControl),
 	reflect.TypeFor[StepOutcome]():      values(StepDone, StepFailed, StepRefused, StepRejected, StepStopped, StepUnknown),
 	reflect.TypeFor[ThreadKind]():       values(ThreadMain, ThreadSubagent, ThreadSide),
 	reflect.TypeFor[LinkMethod]():       values(LinkHeader, LinkToolResult, LinkNotification, LinkTaskName, LinkPromptMatch),
