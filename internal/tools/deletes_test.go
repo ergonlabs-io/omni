@@ -252,3 +252,26 @@ func TestEveryWayOfRunningTrashIsTakenOrRefused(t *testing.T) {
 		}
 	}
 }
+
+// Emptying a file throws its content away as deleting it does, and is read as a
+// delete; writing something into it is an edit.
+func TestDeletesReadsAFileEmptied(t *testing.T) {
+	for cmd, want := range map[string][]string{
+		"> notes.txt":             {"/w/notes.txt"},
+		": > notes.txt":           {"/w/notes.txt"},
+		"ls; true >| 'a b.txt'":   {"/w/a b.txt"},
+		"truncate -s 0 notes.txt": {"/w/notes.txt"},
+		"truncate --size 0 a b":   {"/w/a", "/w/b"},
+		"cp /dev/null notes.txt":  {"/w/notes.txt"},
+		"echo hi > notes.txt":     nil,
+		"sort a >> b":             nil,
+		"cp a.txt b.txt":          nil,
+		"cat x 2>/dev/null":       nil,
+	} {
+		input, _ := json.Marshal(map[string]string{"command": cmd})
+		d := Deletes("bash", input, "/w", "/h")
+		if !slices.Equal(d.Paths, want) || d.Trash {
+			t.Errorf("%s: %+v, want %v", cmd, d, want)
+		}
+	}
+}

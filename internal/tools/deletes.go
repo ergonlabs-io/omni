@@ -68,6 +68,7 @@ func Deletes(tool string, input json.RawMessage, dir, home string) Deletion {
 		}
 		var d Deletion
 		shellDeletes(in.Command, &shellPlace{dir: dir, home: home}, &d, 0)
+		emptiedByRedirect(in.Command, &shellPlace{dir: dir, home: home}, &d)
 		return d
 	}
 	return Deletion{}
@@ -200,6 +201,22 @@ func commandDeletes(name string, args []string, at *shellPlace, d *Deletion, dep
 			d.Trash = true
 			d.Unsure = append(d.Unsure, "osascript")
 		}
+	case "truncate":
+		// Cutting a file short throws its content away, as deleting it would.
+		for i, a := range args {
+			if a == "-s" || a == "-r" || a == "--size" || a == "--reference" {
+				args = slices.Delete(slices.Clone(args), i, min(i+2, len(args)))
+				break
+			}
+		}
+		for _, a := range operands(args) {
+			at.target(a, d)
+		}
+	case "cp":
+		// cp /dev/null file empties the file.
+		if ops := operands(args); len(ops) == 2 && ops[0] == "/dev/null" {
+			at.target(ops[1], d)
+		}
 	case "rm", "unlink", "shred", "srm":
 		for _, a := range operands(args) {
 			at.target(a, d)
@@ -218,6 +235,19 @@ func commandDeletes(name string, args []string, at *shellPlace, d *Deletion, dep
 		}) {
 			d.Unsure = append(d.Unsure, "rsync "+strings.Join(args, " "))
 		}
+	}
+}
+
+// emptyRedirect is a redirect with no command, or with one that writes nothing
+// (: or true), which empties the file: "> notes.txt", ": > notes.txt". A command
+// that writes something (echo x > f) is an edit, which the checkpoint keeps.
+var emptyRedirect = regexp.MustCompile(`(?:^|[;&|(\n])\s*(?:(?::|true)\s*)?>\|?\s*("[^"]*"|'[^']*'|[^\s;&|<>()]+)`)
+
+// emptiedByRedirect adds the files a command empties by redirecting nothing into
+// them, as deletes: their content is gone, as if deleted.
+func emptiedByRedirect(command string, at *shellPlace, d *Deletion) {
+	for _, m := range emptyRedirect.FindAllStringSubmatch(withoutHeredocs(command), -1) {
+		at.target(strings.Trim(m[1], `"'`), d)
 	}
 }
 

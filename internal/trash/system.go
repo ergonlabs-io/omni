@@ -170,20 +170,24 @@ func (s *system) run(path string) (string, error) {
 }
 
 // movedTo reads where the program says it put src: it prints
-// `# Moved "<src>" to "<dest>"`. Anything else is no answer.
+// `# Moved "<src>" to "<dest>"`. Anything else is no answer. A name can hold a line
+// break, so the destination runs to the last quote of the output; what it says is
+// believed only once the file there is the one that went (sameFile), which is what
+// proves it, not how it was read.
 func movedTo(out, src string) string {
 	prefix := `# Moved "` + src + `" to "`
 	i := strings.Index(out, prefix)
 	if i < 0 {
 		return ""
 	}
-	rest := out[i+len(prefix):]
-	rest = strings.TrimRight(rest, "\n")
-	if !strings.HasSuffix(rest, `"`) || strings.Contains(rest, "\n") {
+	rest := strings.TrimRight(out[i+len(prefix):], "\n")
+	if !strings.HasSuffix(rest, `"`) {
 		return ""
 	}
 	dest := strings.TrimSuffix(rest, `"`)
-	if !filepath.IsAbs(dest) {
+	// The program moves one path a call, so a second line that isn't part of a name
+	// is another message: no answer.
+	if strings.Count(dest, "\n") != strings.Count(filepath.Base(src), "\n") || !filepath.IsAbs(dest) {
 		return ""
 	}
 	return dest

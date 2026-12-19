@@ -211,6 +211,16 @@ func TestMovedTo(t *testing.T) {
 			t.Errorf("movedTo(%q) = %q, want %q", out, got, want)
 		}
 	}
+	// A name with a line break comes back from the Trash too.
+	src = "/s/two\nlines.txt"
+	for out, want := range map[string]string{
+		"# Moved \"/s/two\nlines.txt\" to \"/h/.Trash/two\nlines.txt\"\n": "/h/.Trash/two\nlines.txt",
+		"# Moved \"/s/two\nlines.txt\" to \"/h/.Trash/x\"\nwarning\nmore: \"y\"":   "",
+	} {
+		if got := movedTo(out, src); got != want {
+			t.Errorf("movedTo(%q) = %q, want %q", out, got, want)
+		}
+	}
 }
 
 // TestTheRealSystemTrash puts a file it made into the person's real Trash and takes

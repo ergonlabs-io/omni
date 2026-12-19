@@ -334,7 +334,11 @@ func copyIn(fromfd int, from string, toDir *os.File, to string) error {
 	return err
 }
 
-// renameChecked is a rename that looks first.
+// renameChecked is renameExcl on a disk whose rename can't refuse to replace (no
+// RENAME_EXCL or RENAME_NOREPLACE): it looks first, and renames only if nothing is
+// at the name. Between the look and the rename something could appear and be
+// replaced; omni's own folders and the Trash are on the sandbox's floor, so only the
+// person's own programs could race it.
 func renameChecked(fromfd int, from string, tofd int, to string) error {
 	var st unix.Stat_t
 	switch err := unix.Fstatat(tofd, to, &st, unix.AT_SYMLINK_NOFOLLOW); {
