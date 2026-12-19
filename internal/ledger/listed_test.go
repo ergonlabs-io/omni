@@ -58,3 +58,30 @@ func TestListedPricesStandBesideConfigPrices(t *testing.T) {
 		t.Fatal("a price stayed after its list went")
 	}
 }
+
+func TestAListedPriceCostsACallWhateverTierServedIt(t *testing.T) {
+	table := WithListedPrices(builtinPrices(), map[string]config.ListedPrice{"maker/model": {Input: 1, Output: 2}})
+	n := func(v int64) *int64 { return &v }
+	cost := func(model, tier, speed string) *float64 {
+		return table.UsageCost(event.ModelUsage{Provider: "anthropic", Model: model, InputTokens: n(1_000_000),
+			OutputTokens: n(1_000_000), ServiceTier: tier, Speed: speed}, time.Now()).Effective
+	}
+	// OpenRouter says "asap" for its ordinary service, and a tier omni has never heard
+	// of is still the list's one price.
+	for _, tier := range []string{"asap", "flex", "somewhere-new"} {
+		if got := cost("maker/model", tier, ""); got == nil || math.Abs(*got-3) > 1e-9 {
+			t.Errorf("tier %q: %v, want 3", tier, got)
+		}
+	}
+	// The list has no fast rates, so a fast call isn't guessed at.
+	if got := cost("maker/model", "", "fast"); got != nil {
+		t.Errorf("a fast call cost %v", *got)
+	}
+	// A built-in price has its own tiers, which "asap" is not one of.
+	if got := cost("claude-opus-5-5", "asap", ""); got == nil {
+		t.Error("an ordinary call through OpenRouter has no cost")
+	}
+	if got := cost("claude-opus-5-5", "unheard-of", ""); got != nil {
+		t.Errorf("an unknown tier of a built-in price cost %v", *got)
+	}
+}

@@ -381,6 +381,12 @@ func (t *PriceTable) Cost(row Row) Cost {
 		return c
 	}
 	rates := price.rates(row.Tier, row.inputTokens())
+	if rates == nil && price.Effective == listedEffective && row.Tier != TierFast {
+		// A gateway's list gives one price for a model, whatever it calls the tier
+		// that served a call, so a tier it names that omni has no surcharge for is
+		// priced at the listed rates, rather than left with no cost.
+		rates = price.Standard
+	}
 	if rates == nil {
 		c.flag(CostUnknownTier)
 		return c

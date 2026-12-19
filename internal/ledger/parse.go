@@ -45,7 +45,9 @@ func (r Response) tier(provider string) string {
 		return TierFast
 	}
 	switch r.ServiceTier {
-	case "", "auto", "default", "standard":
+	case "", "auto", "default", "standard", "asap":
+		// "asap" is what OpenRouter calls its ordinary service: the price listed for a
+		// model is the price of that.
 		return ""
 	case "priority":
 		// OpenAI renamed its priority tier to fast, and still reports the old

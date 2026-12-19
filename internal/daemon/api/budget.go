@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/breaker"
@@ -59,6 +60,17 @@ func (u spending) since(before spending) spending {
 // days until something rebuilds it, which can't matter by more than those hours.
 func dayOf(at time.Time) string { return at.Format(time.DateOnly) }
 
+// looseCall is a model call that had no price when it was counted. Its model's price may
+// arrive later, such as when a gateway's list is fetched, so it is kept to be priced again.
+type looseCall struct {
+	AtMs  int64            `json:"atMs"`
+	Usage event.ModelUsage `json:"usage"`
+}
+
+// maxLoose is how many calls a session keeps to price again. A session with more than
+// that stays without a figure until its price is known when they are counted.
+const maxLoose = 500
+
 // charge adds a usage item to the day it reached the log. A call that crosses midnight
 // counts towards the day it ended, when its cost could first be known.
 func (f *fold) charge(u event.Usage, ms int64) {
@@ -66,13 +78,40 @@ func (f *fold) charge(u event.Usage, ms int64) {
 		return
 	}
 	at := time.UnixMilli(ms)
-	cost := usageSpend(u, at)
 	if f.days == nil {
 		f.days = map[string]spending{}
 	}
 	day := f.days[dayOf(at)]
-	day.add(cost)
+	for _, m := range u.Models {
+		cost := spending(ledger.DefaultPrices().BudgetSpend(m, at))
+		day.add(cost)
+		if cost.Unpriced > 0 && cost.Uncounted == 0 && len(f.loose) < maxLoose {
+			f.loose = append(f.loose, looseCall{AtMs: ms, Usage: m})
+		}
+	}
 	f.days[dayOf(at)] = day
+}
+
+// priced is the days with each call that has a price now counted in, which a call had
+// none for when it was first counted.
+func (f *fold) priced() map[string]spending {
+	if len(f.loose) == 0 {
+		return f.days
+	}
+	days := maps.Clone(f.days)
+	table := ledger.DefaultPrices()
+	for _, l := range f.loose {
+		at := time.UnixMilli(l.AtMs)
+		cost := spending(table.BudgetSpend(l.Usage, at))
+		if cost.Unpriced > 0 {
+			continue
+		}
+		d := days[dayOf(at)]
+		d.Dollars += cost.Dollars
+		d.Unpriced--
+		days[dayOf(at)] = d
+	}
+	return days
 }
 
 // spend is what a session's calls cost, for a person to see. Only a session omni runs
@@ -82,8 +121,9 @@ func (f *fold) spend(meta event.SessionMeta, today string) *SessionSpend {
 	if meta.Kind != nativeKind || len(f.days) == 0 {
 		return nil
 	}
+	days := f.priced()
 	var all spending
-	for _, day := range f.days {
+	for _, day := range days {
 		all.add(day)
 	}
 	priced := func(u spending) *float64 {
@@ -92,7 +132,7 @@ func (f *fold) spend(meta event.SessionMeta, today string) *SessionSpend {
 		}
 		return &u.Dollars
 	}
-	return &SessionSpend{USD: priced(all), TodayUSD: priced(f.days[today])}
+	return &SessionSpend{USD: priced(all), TodayUSD: priced(days[today])}
 }
 
 // usageSpend is what a usage item counts for, by the rule a wrapped agent's proxy

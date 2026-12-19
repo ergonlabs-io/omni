@@ -111,6 +111,7 @@ type fold struct {
 	spent      int64               // what its model calls have cost, as loop.Spend counts it
 	spentAt    *int64              // what spent was at its first child, which is where a tree begins
 	days       map[string]spending // what its model calls cost, by the day they ended
+	loose      []looseCall         // the calls days has no price for, to price again when one comes
 
 	activityMs int64     // the latest entry's time
 	prompt     string    // an excerpt of the first human prompt
@@ -132,7 +133,7 @@ type fold struct {
 
 // checkpointVersion marks what a saved fold means. Change it whenever fold.apply
 // starts reading a log differently, because a saved fold holds the old reading.
-const checkpointVersion = 15
+const checkpointVersion = 16
 
 // titleLength is how long a title taken from a prompt can be, in characters.
 const titleLength = 80
@@ -378,6 +379,7 @@ type foldFile struct {
 	Spent      int64                                       `json:"spent,omitempty"`
 	SpentAt    *int64                                      `json:"spentAt,omitempty"`
 	Days       map[string]spending                         `json:"days,omitempty"`
+	Loose      []looseCall                                 `json:"loose,omitempty"`
 	ActivityMs int64                                       `json:"activityMs,omitempty"`
 	Prompt     string                                      `json:"prompt,omitempty"`
 	LastTurn   *LastTurn                                   `json:"lastTurn,omitempty"`
@@ -406,7 +408,7 @@ func (f *fold) file() foldFile {
 		Sharing: f.sharing, LastSeq: f.lastSeq, Tainted: f.tainted, TaintedBy: f.taintedBy, TaintWhy: f.taintWhy, TaintMarks: f.taintMarks, Ended: f.ended, Running: f.running, Waiting: f.waiting,
 		Pending: f.pending, Decided: f.decided, InTurn: f.inTurn, Todo: f.todo, Stale: f.stale, Tasks: f.tasks,
 		Children: children, ForkedAt: f.forkedAt, Grants: f.grants, Network: f.network, GitWrite: f.gitWrite, Switched: f.switched, Family: f.family, Context: f.context,
-		Spent: f.spent, SpentAt: f.spentAt, Days: f.days,
+		Spent: f.spent, SpentAt: f.spentAt, Days: f.days, Loose: f.loose,
 		ActivityMs: f.activityMs, Prompt: f.prompt, LastTurn: f.lastTurn,
 		TurnOpen: f.turnOpen, CutShort: f.cutShort,
 		Work: f.work.State(), Mail: f.mail.Waiting(),
@@ -419,7 +421,7 @@ func (s foldFile) fold() *fold {
 		sharing: s.Sharing, lastSeq: s.LastSeq, tainted: s.Tainted, taintedBy: s.TaintedBy, taintWhy: s.TaintWhy, taintMarks: s.TaintMarks, ended: s.Ended, running: s.Running, waiting: s.Waiting,
 		pending: s.Pending, decided: s.Decided, inTurn: s.InTurn, todo: s.Todo, stale: s.Stale, tasks: s.Tasks,
 		forkedAt: s.ForkedAt, grants: s.Grants, network: s.Network, gitWrite: s.GitWrite, switched: s.Switched, family: s.Family, context: s.Context,
-		spent: s.Spent, spentAt: s.SpentAt, days: s.Days,
+		spent: s.Spent, spentAt: s.SpentAt, days: s.Days, loose: s.Loose,
 		activityMs: s.ActivityMs, prompt: s.Prompt, lastTurn: s.LastTurn,
 		turnOpen: s.TurnOpen, cutShort: s.CutShort,
 		work: s.Work.Work(), mail: inbox.TallyOf(s.Mail),
@@ -458,6 +460,7 @@ func (f *fold) view() *fold {
 	v.children = slices.Clone(f.children)
 	v.grants = slices.Clone(f.grants)
 	v.days = maps.Clone(f.days)
+	v.loose = slices.Clone(f.loose)
 	v.work = f.work.Clone()
 	v.mail = f.mail.Clone()
 	return &v
