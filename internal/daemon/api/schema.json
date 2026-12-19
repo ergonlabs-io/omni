@@ -2081,6 +2081,21 @@
       ],
       "type": "object"
     },
+    "CellValue": {
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "value"
+      ],
+      "type": "object"
+    },
     "ChallengeResult": {
       "properties": {
         "challenge": {
@@ -3400,6 +3415,41 @@
       ],
       "type": "object"
     },
+    "DocumentCell": {
+      "properties": {
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CellValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "before": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CellValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cell": {
+          "type": "string"
+        },
+        "sheet": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sheet",
+        "cell"
+      ],
+      "type": "object"
+    },
     "DocumentCheck": {
       "properties": {
         "added": {
@@ -3793,6 +3843,19 @@
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cells": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/DocumentCell"
+              },
+              "type": "array"
             },
             {
               "type": "null"

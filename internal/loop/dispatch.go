@@ -628,7 +628,7 @@ func (s *Session) unasked(ctx context.Context, p *pending, env tools.Env) (tools
 	}
 	switch p.tool.(type) {
 	case *tools.Bash:
-		if !tools.UnaskedBash(p.call.Input) {
+		if !tools.UnaskedBash(p.call.Input) || tools.WritesDocument(p.call.Input) {
 			return nil, false, nil
 		}
 	case *edit.Tool:
@@ -801,9 +801,10 @@ func authorizeCall(ctx context.Context, call tools.Call, tool tools.Tool, env to
 		doc := preview.Preview()
 		req.Subject.Document = &doc
 	}
-	if name == "bash" {
+	if name == "bash" && preview == nil {
 		// A command can run what steps nobody was asked about wrote, which its
-		// question can't show: it says how many there are.
+		// question can't show: it says how many there are. A previewed edit runs
+		// nothing: its yes puts the change shown in place.
 		req.Subject.Unasked = tools.UnaskedFiles(env.Sandbox)
 	}
 	if err := permit(ctx, env, verdict, event.ItemID(call.ID+"-approval-policy"), req, "the "+call.Name+" call"); err != nil {
@@ -860,6 +861,17 @@ func permit(ctx context.Context, env tools.Env, verdict policy.Verdict, id event
 var errTooLongToAsk = errors.New("this step is too long for the person to check in omni's approval dialog, so they were not asked and it did not run. " +
 	"Split it into smaller steps, each a short command that does one thing, and try again")
 
+// errTooLongToShowEdit is the same for a document edit: what was too long is its
+// change, so splitting the command line wouldn't help, while splitting the rows would.
+var errTooLongToShowEdit = errors.New("this edit changes more than the person can check at once in omni's approval dialog, so they were not asked and nothing was changed. " +
+	"Split it by rows into as few edits as fit, each one set over a block of whole rows, and try again")
+
+// errTooLongToShowChange is the same for an edit that isn't only cells' values, such
+// as an inserted column, which moves every cell after it: what is too long is all it
+// moves, so the agent is steered to an edit that moves nothing.
+var errTooLongToShowChange = errors.New("this edit changes more than the person can check at once in omni's approval dialog, so they were not asked and nothing was changed. " +
+	"Make the change without moving what is there: to add a column or a row, set its cells after the last one instead of inserting it, and try again")
+
 // fitsAsk refuses a question that only the person can answer, in omni's own dialog,
 // when the dialog couldn't show all of it: the person would be shown a step they
 // can't allow, with nothing to do but say no. The agent is told to split it instead,
@@ -877,6 +889,12 @@ func fitsAsk(env tools.Env, req event.ApprovalRequest) error {
 		Text: "omni didn't ask you about a step too long to show you whole, and told the agent to split it into smaller steps."}
 	if err := env.Sink.Emit(event.Item{ID: event.ItemID("note:too-long:" + string(req.ApprovalID)), Version: event.Version, Body: note}); err != nil {
 		return err
+	}
+	if d := req.Subject.Document; d != nil {
+		if len(d.Cells) == 0 {
+			return errTooLongToShowChange
+		}
+		return errTooLongToShowEdit
 	}
 	return errTooLongToAsk
 }

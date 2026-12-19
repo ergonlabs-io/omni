@@ -279,3 +279,60 @@ func TestAnAskForSitesAloneSaysSo(t *testing.T) {
 		}
 	}
 }
+
+// omni doc new makes an empty workbook or Word document, and says which.
+func TestANewDocumentIsSaidPlainly(t *testing.T) {
+	for _, c := range []struct{ command, want string }{
+		{`omni doc new "museum hours.xlsx"`, "Make a new, empty workbook “museum hours.xlsx”"},
+		{`omni doc new Letter.DOCX`, "Make a new, empty Word document “Letter.DOCX”"},
+		{`cd Trips && omni doc new plan.xlsx`, "Make a new, empty workbook “plan.xlsx” in “Trips”"},
+	} {
+		got, ok := Step(bashReq(c.command))
+		if !ok || got != c.want {
+			t.Errorf("%q: got %q, %v; want %q", c.command, got, ok, c.want)
+		}
+	}
+	// Anything more, or another kind of file, isn't said in part.
+	for _, command := range []string{
+		`omni doc new plan.pdf`,
+		`omni doc new plan.xlsx --edit '{}'`,
+		`omni doc new -x.xlsx`,
+		`omni doc new a.xlsx b.xlsx`,
+	} {
+		if got, ok := Step(bashReq(command)); ok {
+			t.Errorf("%q: said %q", command, got)
+		}
+	}
+}
+
+// An edit omni's preview found to be all cells' values is said by what it does to
+// them, counted from the preview, not from the command.
+func TestAnEditOfCellsIsSaidByItsCells(t *testing.T) {
+	text := func(s string) *event.CellValue { return &event.CellValue{Kind: event.CellText, Value: s} }
+	doc := func(cells ...event.DocumentCell) *event.DocumentPreview {
+		return &event.DocumentPreview{Path: "museum hours.xlsx", Changes: len(cells), Cells: cells}
+	}
+	for _, c := range []struct {
+		doc  *event.DocumentPreview
+		want string
+	}{
+		{doc(event.DocumentCell{Sheet: "Sheet1", Cell: "A1", After: text("Museum")}, event.DocumentCell{Sheet: "Sheet1", Cell: "B1", After: text("Hours")},
+			event.DocumentCell{Sheet: "Sheet1", Cell: "A2", After: text("V&A")}),
+			"Fill in 3 cells across 2 rows of “museum hours.xlsx”"},
+		{doc(event.DocumentCell{Sheet: "Sheet1", Cell: "B2", Before: text("10–5"), After: text("10–6")}),
+			"Change 1 cell in “museum hours.xlsx”"},
+		{doc(event.DocumentCell{Sheet: "Sheet1", Cell: "B2", Before: text("x")}, event.DocumentCell{Sheet: "Sheet1", Cell: "C2", After: text("y")},
+			event.DocumentCell{Sheet: "Sheet2", Cell: "C2", Before: text("a"), After: text("b")}),
+			"Fill in 1 cell, change 1 cell and empty 1 cell across 2 rows of “museum hours.xlsx”"},
+		// What the preview couldn't count whole is said as a change, no more.
+		{&event.DocumentPreview{Path: "museum hours.xlsx", Changes: 2, Cells: []event.DocumentCell{{Sheet: "Sheet1", Cell: "A1", After: text("x")}}},
+			"Change the document “museum hours.xlsx”"},
+		{&event.DocumentPreview{Path: "museum hours.xlsx", Changes: 1, Omitted: 1, Cells: []event.DocumentCell{{Sheet: "Sheet1", Cell: "A1", After: text("x")}}},
+			"Change the document “museum hours.xlsx”"},
+	} {
+		r := event.ApprovalRequest{Subject: event.Subject{Type: "tool", Tool: "bash", Document: c.doc}}
+		if got, ok := Step(r); !ok || got != c.want {
+			t.Errorf("got %q, %v; want %q", got, ok, c.want)
+		}
+	}
+}

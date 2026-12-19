@@ -14,6 +14,7 @@ package describe
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net"
 	"strings"
 	"unicode"
@@ -45,6 +46,9 @@ func Step(r event.ApprovalRequest) (string, bool) {
 		}
 		if s.Document.New {
 			return "Make the document " + quote(s.Document.Path), true
+		}
+		if line, ok := cells(*s.Document); ok {
+			return line, true
 		}
 		return "Change the document " + quote(s.Document.Path), true
 	case r.ReasonCode == event.ReasonSchedule:
@@ -275,3 +279,42 @@ func plainName(s string) bool {
 
 // quote is a name as a line shows it.
 func quote(s string) string { return "“" + s + "”" }
+
+// cells says what an edit that is all cells' values does to a workbook, by how many
+// cells it fills in, changes and empties, and in how many rows: "Fill in 36 cells
+// across 4 rows of “museum hours.xlsx”". It counts what omni's preview found, so it
+// is omni's own; false where the preview has no cells.
+func cells(d event.DocumentPreview) (string, bool) {
+	if len(d.Cells) == 0 || len(d.Cells) != d.Changes || d.Omitted > 0 || d.Cut {
+		return "", false
+	}
+	added, changed, emptied := 0, 0, 0
+	rows := map[string]bool{}
+	for _, c := range d.Cells {
+		switch {
+		case c.Before == nil:
+			added++
+		case c.After == nil:
+			emptied++
+		default:
+			changed++
+		}
+		row := strings.TrimLeft(c.Cell, "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+		rows[c.Sheet+"\x00"+row] = true
+	}
+	var parts []string
+	for _, p := range []struct {
+		n    int
+		verb string
+	}{{added, "fill in"}, {changed, "change"}, {emptied, "empty"}} {
+		if p.n > 0 {
+			parts = append(parts, fmt.Sprintf("%s %d %s", p.verb, p.n, map[bool]string{true: "cell", false: "cells"}[p.n == 1]))
+		}
+	}
+	line := joinAnd(parts)
+	line = strings.ToUpper(line[:1]) + line[1:]
+	if n := len(rows); n > 1 {
+		return fmt.Sprintf("%s across %d rows of %s", line, n, quote(d.Path)), true
+	}
+	return line + " in " + quote(d.Path), true
+}

@@ -34,6 +34,7 @@ const (
 	fetch
 	makeDir
 	makeFile
+	makeDoc
 	write
 	appendTo
 	copyTo
@@ -263,6 +264,13 @@ func one(s segment) (act, bool) {
 	case "omni":
 		if len(args) == 3 && args[0] == "doc" && args[1] == "read" && plainName(args[2]) {
 			return act{kind: read, names: args[2:]}, true
+		}
+		// omni doc new makes only an empty .xlsx or .docx, and never over a file.
+		if len(args) == 3 && args[0] == "doc" && args[1] == "new" && plainName(args[2]) && !strings.HasPrefix(args[2], "-") {
+			switch strings.ToLower(path.Ext(args[2])) {
+			case ".xlsx", ".docx":
+				return act{kind: makeDoc, names: args[2:]}, true
+			}
 		}
 	}
 	return act{}, false
@@ -648,6 +656,15 @@ func phrase(k kind, acts []act, dir string) (string, bool) {
 		return "Make " + countOr(names, "a folder ", "folders") + in, true
 	case makeFile:
 		return "Make " + countOr(names, "an empty file ", "empty files") + in, true
+	case makeDoc:
+		if len(names) != 1 {
+			return "", false
+		}
+		what := "workbook "
+		if strings.EqualFold(path.Ext(names[0]), ".docx") {
+			what = "Word document "
+		}
+		return "Make a new, empty " + what + quote(names[0]) + in, true
 	case write:
 		return "Write " + things(names, "file") + in, true
 	case appendTo:

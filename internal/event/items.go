@@ -571,7 +571,37 @@ type DocumentPreview struct {
 	// Cut says Patch stops short of the whole change: Omitted changes are missing,
 	// or it was cut to fit.
 	Cut bool `json:"cut,omitempty"`
+	// Cells is the whole change again as a workbook's cells, set only when that is
+	// all of it: every change is a cell's value, none is left out, cut or hidden. It
+	// lets a question show a table's change in a form that fits. Sheet names and
+	// values are the document's words, which a client shows quoted, as Patch.
+	Cells []DocumentCell `json:"cells,omitempty"`
 }
+
+// DocumentCell is one cell a document edit changes: its value before and after,
+// with nil for an empty cell.
+type DocumentCell struct {
+	Sheet  string     `json:"sheet"`
+	Cell   string     `json:"cell"`
+	Before *CellValue `json:"before,omitempty"`
+	After  *CellValue `json:"after,omitempty"`
+}
+
+// CellValue is what a cell holds: its kind in omni's words (CellText, CellNumber,
+// CellBool, CellFormula, or the engine's own name for another), and the value
+// exactly, a formula with its "=".
+type CellValue struct {
+	Kind  string `json:"kind"`
+	Value string `json:"value"`
+}
+
+// The kinds of value a cell can hold that a question names.
+const (
+	CellText    = "text"
+	CellNumber  = "number"
+	CellBool    = "bool"
+	CellFormula = "formula"
+)
 
 // ConsequenceValue is one exact value a step uses. Label is omni's; Value may be a
 // model's words, which is why a client shows it as a value and never as a sentence.

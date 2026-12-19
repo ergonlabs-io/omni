@@ -71,6 +71,7 @@ const (
 	documentsToolsNote = "Office files (.docx, .xlsx, .pptx) and PDFs: work on them only with `omni doc` in bash. " +
 		"Before the first call on a kind of file, run `omni doc help word`, `deck`, `workbook` or `pdf`: it lists every edit that kind takes. " +
 		"Start a new workbook or Word file with `omni doc new <file>`. " +
+		"The person may be asked about each `omni doc edit` of their file, so put all of a change in one edit: a whole table is one set over its range, never an edit per row. " +
 		"If `omni doc` can't do something, that is the answer: tell the person what couldn't be done and stop. " +
 		"Don't reach for python libraries, other programs or hand-built files; they damage documents."
 	documentsCheckNote = "Before saying a workbook or report is done, check the figures you produced against the source data, worked out a second way, " +

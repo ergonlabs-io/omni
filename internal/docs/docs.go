@@ -436,6 +436,12 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Sentence }
 
+// CannotApply says the request was refused as omni doc reads it, before the
+// document's content was looked at: its words, not the document's, are wrong. A
+// preview that fails this way can end the call without asking anyone, and its
+// sentence tells the model nothing of the document.
+func (e *Error) CannotApply() bool { return e.Code == "usage" }
+
 func errorf(kind Kind, format string, args ...any) *Error {
 	return &Error{Kind: kind, Sentence: fmt.Sprintf(format, args...)}
 }

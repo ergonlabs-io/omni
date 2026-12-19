@@ -485,14 +485,9 @@ func (c *call) consent(w waitingRequest, p ConfirmParams, short bool) (string, e
 			return "", errNotWhole
 		}
 	}
-	if d := s.Document; d != nil && !approvalview.Document(&b, "", *d) {
+	// What Fits measures too, built the same way.
+	if err := approvalview.Rest(&b, w.req); err != nil {
 		return "", errNotWhole
-	}
-	if s.Type == "ask" {
-		b.WriteString("an answer to the agent's question\n")
-		if len(s.ResponseSchema) > 0 {
-			fmt.Fprintf(&b, "its question takes: %s\n", approvalview.Quote(string(s.ResponseSchema)))
-		}
 	}
 	if len(p.Response) > 0 {
 		fmt.Fprintf(&b, "your answer, which goes with the yes: %s\n", approvalview.Quote(string(p.Response)))

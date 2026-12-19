@@ -99,6 +99,8 @@ RECIPES
     a new workbook:  new, then one edit with every --edit: add-sheet, its
                      cells and their formats all go in the same call. The
                      person may be asked about each call, so make few
+    a table:         one set over the whole range, the header row and every
+                     row in its values, in one call; never a call per row
     a total column:  set the header cell and the column's formulas in one call
     a chart:         add-chart over the labels and the values, headers included
 

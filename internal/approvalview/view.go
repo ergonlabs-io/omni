@@ -471,3 +471,121 @@ func Command(w io.Writer, indent, command string, skip func(key, value string) b
 	}
 	return nil
 }
+
+// DocumentDialog shows a document edit in the daemon's dialog. A change that is all
+// cells' values (DocumentPreview.Cells) is shown as a table: a line for each row of a
+// sheet, each cell by its column and its value, marked (Mark), so a whole table fits
+// where the patch, a block for every cell, wouldn't. Every value is there, whole, and
+// so is every cell: nothing is cut to fit, and a change that wouldn't fit isn't asked.
+// Any other change is the patch, as Document shows it. whole says all of it was shown.
+func DocumentDialog(w io.Writer, d event.DocumentPreview) (whole bool) {
+	rows, ok := cellRows(d.Cells)
+	if !ok || d.Omitted > 0 || d.Cut || len(d.Cells) != d.Changes {
+		return Document(w, "", d)
+	}
+	added, changed, cleared := 0, 0, 0
+	for _, c := range d.Cells {
+		switch {
+		case c.Before == nil:
+			added++
+		case c.After == nil:
+			cleared++
+		default:
+			changed++
+		}
+	}
+	var counts []string
+	for _, n := range []struct {
+		n    int
+		what string
+	}{{added, "filled in"}, {changed, "changed"}, {cleared, "emptied"}} {
+		if n.n > 0 {
+			counts = append(counts, fmt.Sprintf("%d %s %s", n.n, plural(n.n, "cell", "cells"), n.what))
+		}
+	}
+	what := "edits " + Mark(d.Path)
+	switch {
+	case d.New && d.Source != "":
+		what = "makes " + Mark(d.Path) + " from " + Mark(d.Source)
+	case d.Source != "":
+		what += " from " + Mark(d.Source)
+	}
+	fmt.Fprintf(w, "document: %s, %s\n", what, strings.Join(counts, ", "))
+	sheet := ""
+	for _, r := range rows {
+		if r.sheet != sheet || sheet == "" {
+			sheet = r.sheet
+			fmt.Fprintf(w, "in the sheet %s:\n", Mark(sheet))
+		}
+		fmt.Fprintf(w, "row %s: %s\n", r.row, strings.Join(r.cells, ", "))
+	}
+	return true
+}
+
+type cellRow struct {
+	sheet, row string
+	cells      []string
+}
+
+// cellRows groups cells, in the order given, by sheet and row, each cell said as
+// its column and its value; false for a cell whose name isn't a plain column and row.
+func cellRows(cells []event.DocumentCell) ([]cellRow, bool) {
+	if len(cells) == 0 {
+		return nil, false
+	}
+	var rows []cellRow
+	for _, c := range cells {
+		col, row, ok := splitCell(c.Cell)
+		if !ok {
+			return nil, false
+		}
+		said := col + " " + cellWords(c.After)
+		switch {
+		case c.Before == nil:
+		case c.After == nil:
+			said = col + " " + cellWords(c.Before) + " → empty"
+		default:
+			said = col + " " + cellWords(c.Before) + " → " + cellWords(c.After)
+		}
+		if n := len(rows); n > 0 && rows[n-1].sheet == c.Sheet && rows[n-1].row == row {
+			rows[n-1].cells = append(rows[n-1].cells, said)
+			continue
+		}
+		rows = append(rows, cellRow{sheet: c.Sheet, row: row, cells: []string{said}})
+	}
+	return rows, true
+}
+
+// splitCell is a cell's name, such as AB12, as its column and its row.
+func splitCell(name string) (col, row string, ok bool) {
+	i := 0
+	for i < len(name) && name[i] >= 'A' && name[i] <= 'Z' {
+		i++
+	}
+	if i == 0 || i > 3 || i == len(name) || len(name)-i > 7 || name[i] == '0' {
+		return "", "", false
+	}
+	for _, c := range name[i:] {
+		if c < '0' || c > '9' {
+			return "", "", false
+		}
+	}
+	return name[:i], name[i:], true
+}
+
+// cellWords is a cell's value, marked, with its kind in omni's words when it isn't
+// text, so a text that reads as a number or a formula is never taken for one.
+func cellWords(v *event.CellValue) string {
+	if v == nil {
+		return "empty"
+	}
+	switch v.Kind {
+	case event.CellText:
+		return Mark(v.Value)
+	case event.CellNumber, event.CellFormula:
+		return "the " + v.Kind + " " + Mark(v.Value)
+	case event.CellBool:
+		return "the true-or-false " + Mark(v.Value)
+	}
+	return Mark(v.Value) + " (" + Mark(v.Kind) + ")"
+}

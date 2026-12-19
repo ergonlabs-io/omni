@@ -56,6 +56,7 @@ BudgetLimits?: BudgetLimits
 CancelParams?: CancelParams
 CancelResult?: CancelResult
 Capture?: Capture
+CellValue?: CellValue
 ChallengeResult?: ChallengeResult
 Change?: Change
 ChannelMember?: ChannelMember
@@ -90,6 +91,7 @@ Diff?: Diff
 DismissEscalationParams?: DismissEscalationParams
 DocumentAsk?: DocumentAsk
 DocumentAsksResult?: DocumentAsksResult
+DocumentCell?: DocumentCell
 DocumentCheck?: DocumentCheck
 DocumentFile?: DocumentFile
 DocumentFinding?: DocumentFinding
@@ -522,6 +524,7 @@ value: string
 export interface DocumentPreview {
 after: string
 before?: (string | null)
+cells?: (DocumentCell[] | null)
 changes: number
 cut?: (boolean | null)
 new?: (boolean | null)
@@ -529,6 +532,16 @@ omitted?: (number | null)
 patch: string
 path: string
 source?: (string | null)
+}
+export interface DocumentCell {
+after?: (CellValue | null)
+before?: (CellValue | null)
+cell: string
+sheet: string
+}
+export interface CellValue {
+kind: string
+value: string
 }
 export interface ServerStart {
 dir?: (string | null)

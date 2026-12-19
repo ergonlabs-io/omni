@@ -2,9 +2,11 @@ package docs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -102,7 +104,104 @@ func (s *Service) preview(ctx context.Context, j *editJob, env tools.Env) (*edit
 	}
 	p.doc.Patch = patch
 	p.doc.Cut = p.doc.Cut || d.Omitted > 0
+	// Cells are the whole change only when every edit sets cells: a format, say,
+	// changes what a cell draws as without changing its value, so the diff of values
+	// wouldn't show it, and the person is then shown the patch and the command.
+	if !p.doc.Cut && onlySets(j.edits) {
+		p.doc.Cells = cellsOf(d, env.Secrets.FileLines(p.doc.Path))
+	}
 	return p, nil
+}
+
+// cellsOf is a diff as the cells it changes, when that is all of it: every change
+// is a cell's value, each with no label (hidden text and the like, which only the
+// patch says), none left out, and none touching a secret, which the patch hides. A
+// cell whose value is the same before and after changed in something else, its
+// format say, so it is no change of cells. Otherwise nil, and the patch is the
+// change.
+func onlySets(edits []Edit) bool {
+	for _, e := range edits {
+		if e.Op != SetCells {
+			return false
+		}
+	}
+	return len(edits) > 0
+}
+
+func cellsOf(d *SemanticDiff, hide func(string) string) []event.DocumentCell {
+	if d.Omitted > 0 || len(d.Changes) != d.Total || d.Total == 0 {
+		return nil
+	}
+	cells := make([]event.DocumentCell, 0, len(d.Changes))
+	for _, c := range d.Changes {
+		var cell event.DocumentCell
+		var ok bool
+		switch c.Kind {
+		case "added cell":
+			cell.After, ok = cellValue(c.After, hide)
+			ok = ok && c.Before == nil && cell.After != nil
+		case "removed cell":
+			cell.Before, ok = cellValue(c.Before, hide)
+			ok = ok && c.After == nil && cell.Before != nil
+		case "changed cell":
+			var okB, okA bool
+			cell.Before, okB = cellValue(c.Before, hide)
+			cell.After, okA = cellValue(c.After, hide)
+			ok = okB && okA && cell.Before != nil && cell.After != nil && *cell.Before != *cell.After &&
+				c.Before.Sheet == c.After.Sheet && c.Before.Cell == c.After.Cell
+		}
+		it := c.After
+		if it == nil {
+			it = c.Before
+		}
+		if !ok || it == nil || it.Sheet == "" || it.Cell == "" || hide(it.Sheet) != it.Sheet {
+			return nil
+		}
+		cell.Sheet, cell.Cell = it.Sheet, it.Cell
+		cells = append(cells, cell)
+	}
+	return cells
+}
+
+// cellValue is what a cell of a diff holds, exactly, or false for one this can't
+// say exactly: a labelled one, a value of a shape it doesn't know, or one a secret's
+// hiding would change. nil and true is an empty cell.
+func cellValue(it *DiffItem, hide func(string) string) (*event.CellValue, bool) {
+	if it == nil {
+		return nil, true
+	}
+	if len(it.Labels) > 0 {
+		return nil, false
+	}
+	var v event.CellValue
+	switch {
+	case it.Formula != "":
+		v = event.CellValue{Kind: event.CellFormula, Value: it.Formula}
+	case it.Value == nil:
+		return nil, false
+	case it.Value.Kind == "empty":
+		return nil, true
+	default:
+		switch x := it.Value.Value.(type) {
+		case string:
+			v = event.CellValue{Kind: it.Value.Kind, Value: x}
+		case float64:
+			v = event.CellValue{Kind: it.Value.Kind, Value: strconv.FormatFloat(x, 'g', -1, 64)}
+		case json.Number:
+			v = event.CellValue{Kind: it.Value.Kind, Value: x.String()}
+		case bool:
+			v = event.CellValue{Kind: it.Value.Kind, Value: strings.ToUpper(strconv.FormatBool(x))}
+		default:
+			return nil, false
+		}
+		if v.Kind == "" {
+			return nil, false
+		}
+	}
+	if hide(v.Value) != v.Value {
+		return nil, false
+	}
+	return &v, true
 }
 
 // cutPatch cuts a patch to at most n bytes, at the end of a line where there is one,

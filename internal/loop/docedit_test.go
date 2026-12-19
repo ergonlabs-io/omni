@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/docs/docwire"
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/replaybackend"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
@@ -21,6 +23,8 @@ import (
 // docs.Service does: the edit is worked out at preview time, and a commit writes
 // exactly that, only over the file as it was then.
 type fileDocs struct {
+	// cells, when set, are what each preview says the edit sets.
+	cells     []event.DocumentCell
 	mu        sync.Mutex
 	previewed []docwire.CLIRequest
 	served    int
@@ -55,7 +59,7 @@ func (d *fileDocs) PreviewEdit(_ context.Context, req docwire.CLIRequest, _ tool
 		}
 		after = strings.Replace(after, e.Find, e.With, 1)
 	}
-	return &filePreview{d: d, name: req.Files[0], path: path, before: before, after: []byte(after)}, nil
+	return &filePreview{d: d, name: req.Files[0], path: path, before: before, after: []byte(after), cells: d.cells}, nil
 }
 
 func (d *fileDocs) counts() (previewed, served, committed, discarded int) {
@@ -68,11 +72,16 @@ type filePreview struct {
 	d             *fileDocs
 	name, path    string
 	before, after []byte
+	cells         []event.DocumentCell
 	done          bool
 }
 
 func (p *filePreview) Preview() event.DocumentPreview {
-	return event.DocumentPreview{Path: p.name, Before: "before", After: "after", Patch: "- " + string(p.before) + "\n+ " + string(p.after) + "\n", Changes: 1}
+	d := event.DocumentPreview{Path: p.name, Before: "before", After: "after", Patch: "- " + string(p.before) + "\n+ " + string(p.after) + "\n", Changes: 1}
+	if len(p.cells) > 0 {
+		d.Cells, d.Changes = p.cells, len(p.cells)
+	}
+	return d
 }
 
 func (p *filePreview) Commit() (string, error) {
@@ -273,5 +282,191 @@ func TestABashDocEditPolicyAllowsIsNotPreviewed(t *testing.T) {
 	}
 	if previewed, _, _, _ := docs.counts(); previewed != 0 {
 		t.Fatalf("previewed %d", previewed)
+	}
+}
+
+func askedInput(t *testing.T, command string) string {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{"command": command, "ask_person": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// docEditTaintedBench is a marked session over fileDocs, with plan.txt in its
+// workspace, making one bash call that asks for the person, as agents in a marked
+// session do for an edit of the person's file.
+func docEditTaintedBench(t *testing.T, command func(workspace string) string) (*bench, *fileDocs, func() error) {
+	t.Helper()
+	return docEditTaintedBenchOf(t, "price 9.50", command)
+}
+
+func docEditTaintedBenchOf(t *testing.T, plan string, command func(workspace string) string) (*bench, *fileDocs, func() error) {
+	t.Helper()
+	return docEditTaintedBenchWith(t, &fileDocs{}, plan, command)
+}
+
+func docEditTaintedBenchWith(t *testing.T, docs *fileDocs, plan string, command func(workspace string) string) (*bench, *fileDocs, func() error) {
+	t.Helper()
+	// The call names the workspace, which only exists once the bench does.
+	var (
+		mu    sync.Mutex
+		input string
+		n     int
+	)
+	b := benchOn(t, replaybackend.Respond(func([]byte) replaybackend.Exchange {
+		mu.Lock()
+		defer mu.Unlock()
+		n++
+		if n == 1 {
+			return reply(call("c1", "bash", input))
+		}
+		return reply(text("done"))
+	}))
+	mu.Lock()
+	input = askedInput(t, command(b.workspace))
+	mu.Unlock()
+	b.gate = true
+	b.taint()
+	b.file("plan.txt", plan)
+	s := b.session()
+	s.cfg.Documents = docs
+	stop := b.start(s)
+	b.say("go")
+	return b, docs, stop
+}
+
+// The line agents write in a marked session, a cd into the workspace and then the
+// edit, is asked about once, with its change in front of the person, and not as a
+// command nobody can put in plain words. A yes saves what was shown.
+func TestAMarkedSessionsCdDocEditIsAskedWithItsChange(t *testing.T) {
+	t.Parallel()
+	b, docs, stop := docEditTaintedBench(t, func(ws string) string {
+		return "cd " + ws + " && omni doc edit plan.txt --hash sha256:aaa --edit '" + priceEdit + "'"
+	})
+	req := b.waitForRequest()
+	if req.Subject.Document == nil || !strings.Contains(req.Subject.Document.Patch, "+ price 12.00") {
+		t.Fatalf("the question has no change on it: %+v", req.Subject)
+	}
+	if req.Subject.Unasked != 0 {
+		t.Fatalf("a previewed edit runs nothing, so nothing unasked is on it: %d", req.Subject.Unasked)
+	}
+	b.decide(req.ApprovalID, event.AllowOnce)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.plan(); got != "price 12.00" {
+		t.Fatalf("plan.txt is %q", got)
+	}
+	if previewed, served, committed, _ := docs.counts(); previewed != 1 || committed != 1 || served != 0 {
+		t.Fatalf("previewed %d, served %d, committed %d", previewed, served, committed)
+	}
+	if n := len(requestsOn(b.entries())); n != 1 {
+		t.Fatalf("asked %d times", n)
+	}
+	docs.mu.Lock()
+	cwd := docs.previewed[0].Cwd
+	docs.mu.Unlock()
+	if cwd != b.workspace {
+		t.Fatalf("previewed in %q", cwd)
+	}
+}
+
+// An edit that could never be made isn't put to the person: they'd be asked to
+// allow something that then fails. The agent is told what to fix.
+func TestAnEditThatCantBeMadeIsntAsked(t *testing.T) {
+	t.Parallel()
+	b, docs, stop := docEditTaintedBench(t, func(ws string) string {
+		return "cd " + ws + " && omni doc edit plan.txt --edit '" + priceEdit + "'"
+	})
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	entries := b.entries()
+	if len(requestsOn(entries)) != 0 || b.ran() {
+		t.Fatalf("ran = %v:\n%s", b.ran(), dump(entries))
+	}
+	got := finalCall(t, entries, "c1")
+	if got.Status != event.ToolFailed || !strings.Contains(string(got.RawOutput), "--hash") || !strings.Contains(string(got.RawOutput), "Nobody was asked") {
+		t.Fatalf("%+v %s", got, got.RawOutput)
+	}
+	if previewed, _, committed, _ := docs.counts(); previewed != 0 || committed != 0 {
+		t.Fatalf("previewed %d, committed %d", previewed, committed)
+	}
+	if got := b.plan(); got != "price 9.50" {
+		t.Fatalf("plan.txt is %q", got)
+	}
+}
+
+// An edit too big for the dialog goes back to the agent with what to split: a
+// table's rows, not its command line; and an edit that moves cells, such as an
+// inserted column, is steered to one that moves nothing.
+func TestAnEditTooBigToShowGoesBackWithWhatToSplit(t *testing.T) {
+	t.Parallel()
+	edit := func(ws string) string {
+		return "cd " + ws + " && omni doc edit plan.txt --hash sha256:aaa --edit '" + priceEdit + "'"
+	}
+	var cells []event.DocumentCell
+	for i := 1; i <= 40; i++ {
+		cells = append(cells, event.DocumentCell{Sheet: "Sheet1", Cell: fmt.Sprintf("A%d", i), After: &event.CellValue{Kind: event.CellText, Value: "a value long enough to take a line of the dialog"}})
+	}
+	long := "price 9.50" + strings.Repeat("\na row long enough to take a line of the dialog to itself", 60)
+	for name, c := range map[string]struct {
+		docs       *fileDocs
+		plan, want string
+	}{
+		"a table":       {&fileDocs{cells: cells}, "price 9.50", "Split it by rows"},
+		"a moving edit": {&fileDocs{}, long, "set its cells after the last one instead of inserting it"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b, _, stop := docEditTaintedBenchWith(t, c.docs, c.plan, edit)
+			b.waitTurns(1)
+			if err := stop(); err != nil {
+				t.Fatal(err)
+			}
+			entries := b.entries()
+			if len(requestsOn(entries)) != 0 {
+				t.Fatalf("asked:\n%s", dump(entries))
+			}
+			got := finalCall(t, entries, "c1")
+			if got.Status != event.ToolFailed || !strings.Contains(string(got.RawOutput), c.want) {
+				t.Fatalf("%+v %s", got, got.RawOutput)
+			}
+			if b.plan() != c.plan {
+				t.Fatal("plan.txt changed")
+			}
+		})
+	}
+}
+
+// An edit of the person's file is never the unasked lane's, even when it would
+// otherwise be a plain command the lane runs: the lane can't write their files, so
+// it would only fail, and the person should be asked.
+func TestADocEditIsNeverTheUnaskedLanes(t *testing.T) {
+	t.Parallel()
+	for _, line := range []string{
+		"omni doc edit plan.txt --hash sha256:aaa --edit '" + priceEdit + "'",
+		"omni doc new table.xlsx",
+	} {
+		t.Run(line, func(t *testing.T) {
+			t.Parallel()
+			b, sb := newLaneBench(t, reply(call("c1", "bash", bashInput(t, line))), reply(text("done")))
+			s := b.session()
+			stop := b.start(s)
+			b.say("go")
+			req := b.waitForRequest()
+			b.decide(req.ApprovalID, event.RejectOnce)
+			b.waitTurns(1)
+			if err := stop(); err != nil {
+				t.Fatal(err)
+			}
+			if unasked, _ := sb.held(); unasked != 0 {
+				t.Fatalf("held %d unasked", unasked)
+			}
+		})
 	}
 }

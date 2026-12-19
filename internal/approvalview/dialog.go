@@ -1,6 +1,7 @@
 package approvalview
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -144,7 +145,12 @@ func Body(w io.Writer, r event.ApprovalRequest, short bool) error {
 		// A tool omni has no words of its own for is named, whole, as a value.
 		fmt.Fprintf(w, "the tool: %s\n", Mark(s.Tool))
 	}
-	if s.Command != "" && s.Consequence == nil {
+	if Previewed(r) {
+		// A yes puts in place exactly the change shown below, worked out on a copy
+		// before asking; the command itself never runs (tools.RunPreviewed). The
+		// command stays in the app's card and in omni approve.
+		fmt.Fprintln(w, "A yes saves exactly the change below. The command itself isn't run.")
+	} else if s.Command != "" && s.Consequence == nil {
 		label := "Exactly what it runs:"
 		switch {
 		case s.Tool == "edit":
@@ -163,6 +169,8 @@ func Body(w io.Writer, r event.ApprovalRequest, short bool) error {
 		fmt.Fprintf(w, "and from now on, commands you allow can reach %s\n", Mark(h))
 	}
 	switch {
+	case Previewed(r):
+		// Nothing runs, so nothing unasked steps left is run or read.
 	case s.Unasked > 0 && short:
 		fmt.Fprintf(w, "and it can run or read %d %s that unasked steps left\n", s.Unasked, plural(s.Unasked, "file", "files"))
 	case s.Unasked > 0:
@@ -260,17 +268,57 @@ var longestWhy = func() Why {
 	return w
 }()
 
-// Fits says whether a request with a command, and no step or document, could be shown
-// whole in the daemon's dialog, with a session name as long as most are: as it is, or
-// short (see Body), which the dialog falls back to as Fits does.
+// Previewed says a request is a bash call whose yes puts in place a document change
+// omni worked out on a copy before asking, so the command itself never runs: only
+// the loop's own preview sets a Document on a bash call, and only on one it then
+// commits rather than runs. One that asks for more than the edit (access, sites, a
+// step) is shown whole, command and all. So is one whose change isn't a whole table
+// of cells' values: the preview diffs what a document shows, and an edit can change
+// more than that (a number format), which only the command then says.
+func Previewed(r event.ApprovalRequest) bool {
+	s := r.Subject
+	if s.Tool != "bash" || s.Document == nil || s.Escalation != "" || len(s.Hosts) != 0 || s.Consequence != nil || s.Action != nil {
+		return false
+	}
+	d := s.Document
+	return len(d.Cells) > 0 && len(d.Cells) == d.Changes && d.Omitted == 0 && !d.Cut
+}
+
+// errNotWhole is a request part of which a dialog couldn't show.
+var errNotWhole = errors.New("omni can't show you all of this request in its dialog, so it can't be allowed")
+
+// ErrNotWhole says a dialog couldn't show all of a request.
+func ErrNotWhole() error { return errNotWhole }
+
+// Rest is what a dialog shows of a request after Body, besides a step's consequence,
+// which only the daemon can read: a document's change, and what a question takes. A
+// change that can't be shown whole is errNotWhole.
+func Rest(w io.Writer, r event.ApprovalRequest) error {
+	s := r.Subject
+	if d := s.Document; d != nil && !DocumentDialog(w, *d) {
+		return errNotWhole
+	}
+	if s.Type == "ask" {
+		fmt.Fprintln(w, "an answer to the agent's question")
+		if len(s.ResponseSchema) > 0 {
+			fmt.Fprintf(w, "its question takes: %s\n", Quote(string(s.ResponseSchema)))
+		}
+	}
+	return nil
+}
+
+// Fits says whether a request with no step could be shown whole in the daemon's
+// dialog, with a session name as long as most are: as it is, or short (see Body),
+// which the dialog falls back to as Fits does. It builds the dialog as the daemon
+// does (Head, Body, Rest, Tail).
 func Fits(r event.ApprovalRequest, tainted bool) bool {
-	if r.Subject.Consequence != nil || r.Subject.Document != nil || r.Subject.Type == "ask" {
+	if r.Subject.Consequence != nil || r.Subject.Type == "ask" {
 		return true
 	}
 	for _, short := range []bool{false, true} {
 		var b strings.Builder
 		Head(&b, r, strings.Repeat("W", longestName), "", tainted, longestWhy, short)
-		if Body(&b, r, short) != nil {
+		if Body(&b, r, short) != nil || Rest(&b, r) != nil {
 			return false
 		}
 		Tail(&b, r, event.AllowOnce)

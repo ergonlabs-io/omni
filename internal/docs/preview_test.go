@@ -13,6 +13,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/docs"
 	"github.com/ergonlabs-io/omni/internal/docs/docwire"
+	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
@@ -258,6 +259,73 @@ func TestAPreviewShowsHiddenTextAndIsCut(t *testing.T) {
 	pv.Discard()
 	if !d.Cut || d.Omitted == 0 || len(d.Patch) > docs.PreviewBytes || !strings.Contains(d.Patch, "omitted") || d.Changes == 0 {
 		t.Fatalf("a long change: cut %v, omitted %d of %d, %d bytes: %.300q", d.Cut, d.Omitted, d.Changes, len(d.Patch), d.Patch)
+	}
+	p.empty(t)
+}
+
+// A table written into a new workbook is previewed cell by cell, each value with the
+// kind the engine read it as, so the person can be shown the table itself. A change
+// that isn't only cells' values has no cells: it's shown as its patch.
+func TestAPreviewOfATableHasItsCells(t *testing.T) {
+	p := newPreviewRig(t)
+	if reply := call(t, p.svc, p.s, docwire.CLIRequest{Verb: "new", Files: []string{"museum hours.xlsx"}}); reply.Exit != docwire.ExitOK {
+		t.Fatalf("new: %d %s", reply.Exit, reply.Error)
+	}
+	v := view(t, p.svc, p.s, filepath.Join(p.s.project, "museum hours.xlsx"))
+	pv, err := p.preview(t, docwire.CLIRequest{Files: []string{"museum hours.xlsx"}, Hash: v.Hash, Edits: rawEdits(
+		`{"op":"set","at":"Sheet1!A1:C3","values":[["Museum","Opens","Price"],["V&A","10:00",0],["=SUM(A1)",true,"12.5"]]}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := pv.Preview()
+	pv.Discard()
+	if len(d.Cells) != 9 || d.Changes != 9 {
+		t.Fatalf("%d cells of %d changes: %+v", len(d.Cells), d.Changes, d)
+	}
+	got := map[string]event.CellValue{}
+	for _, c := range d.Cells {
+		if c.Sheet != "Sheet1" || c.Before != nil || c.After == nil {
+			t.Fatalf("%+v", c)
+		}
+		got[c.Cell] = *c.After
+	}
+	for cell, want := range map[string]event.CellValue{
+		"A1": {Kind: event.CellText, Value: "Museum"},
+		"A2": {Kind: event.CellText, Value: "V&A"},
+		"C2": {Kind: event.CellNumber, Value: "0"},
+		"B3": {Kind: event.CellBool, Value: "TRUE"},
+		"C3": {Kind: event.CellText, Value: "12.5"},
+	} {
+		if got[cell] != want {
+			t.Errorf("%s is %+v, want %+v", cell, got[cell], want)
+		}
+	}
+	if a3 := got["A3"]; a3.Value != "=SUM(A1)" {
+		t.Errorf("A3 is %+v", a3)
+	}
+
+	pv, err = p.preview(t, docwire.CLIRequest{Files: []string{"museum hours.xlsx"}, Hash: v.Hash, Edits: rawEdits(
+		`{"op":"set","at":"Sheet1!A1","value":"Museum"}`, `{"op":"add-sheet","name":"Notes"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d = pv.Preview()
+	pv.Discard()
+	if d.Cells != nil {
+		t.Fatalf("a new sheet was shown as cells: %+v", d.Cells)
+	}
+
+	// A format changes what cells draw as, not their values: the cells set beside it
+	// aren't the whole change.
+	pv, err = p.preview(t, docwire.CLIRequest{Files: []string{"museum hours.xlsx"}, Hash: v.Hash, Edits: rawEdits(
+		`{"op":"set","at":"Sheet1!A1","value":"ok"}`, `{"op":"format","at":"Sheet1!B2:B9","number":"\"0.00\""}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d = pv.Preview()
+	pv.Discard()
+	if d.Cells != nil {
+		t.Fatalf("a set and a format were shown as cells alone: %+v", d.Cells)
 	}
 	p.empty(t)
 }
