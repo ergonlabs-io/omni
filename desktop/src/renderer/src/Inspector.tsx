@@ -3,6 +3,7 @@ import { type ChangedFile, enforcementLabel, formatTokens, isKind, type LogState
 import { Copy } from './Copy'
 import { Icon, type IconName } from './Icon'
 import { lastModel } from './lastModel'
+import { costWords } from './money'
 import { changeSummary } from './changeWords'
 import { Stat } from './Rows'
 import { TodoCard } from './SessionView'
@@ -35,6 +36,7 @@ export function Inspector({ session, project, log, files, over, onOpenFile }: Pr
   const percent = context?.size ? Math.min(100, Math.round((context.used / context.size) * 100)) : undefined
   const enforced = session.folderEnforcement === 'sandbox'
   const folders = session.folders ?? []
+  const cost = costWords(session.spend?.usd)
 
   return (
     <aside className={over ? 'rail over' : 'rail'} aria-label="Session details">
@@ -51,6 +53,11 @@ export function Inspector({ session, project, log, files, over, onOpenFile }: Pr
           <span className={enforced ? undefined : 'warn'}>{sentence(enforcementLabel(session.folderEnforcement))}</span>
         </Fact>
         {where && <Fact icon="terminal">{WHERE[where]}</Fact>}
+        {cost && (
+          <Fact icon="session" title="What this session has cost, at the model’s list price">
+            {sentence(cost)} so far
+          </Fact>
+        )}
         <TechDetails>
           <Fact icon="model" title={model} mono>
             {model ?? 'No model'}

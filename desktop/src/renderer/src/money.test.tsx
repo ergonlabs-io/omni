@@ -55,3 +55,17 @@ describe('turnCost', () => {
     expect(turnCost(log([usage(0.01), { id: 'c', kind: 'child_session' }]), 1)).toBeUndefined()
   })
 })
+
+describe('the Details panel', () => {
+  it('says what the session has cost so far', async () => {
+    const { Inspector } = await import('./Inspector')
+    const render = (spend: Session['spend']) => {
+      const s = session('a', spend, { folderEnforcement: 'sandbox' })
+      return renderToStaticMarkup(<Inspector session={s} project="shop-api" log={initial(s)} files={[]} />)
+    }
+    expect(render({ usd: 0.0236, todayUsd: 0.0236 })).toContain('About 2¢ so far')
+    expect(render({ usd: 0.0001, todayUsd: 0.0001 })).toContain('Less than 1¢ so far')
+    expect(render({})).not.toContain('so far')
+    expect(render(undefined)).not.toContain(' so far')
+  })
+})
