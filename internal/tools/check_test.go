@@ -196,6 +196,10 @@ func TestACheckSaysWhatItsOutputWouldTaint(t *testing.T) {
 			if source != c.want {
 				t.Fatalf("taint %q, want %q", source, c.want)
 			}
+			// The person is told which file, as for the same command in the foreground.
+			if c.want == "file:downloaded:check" && !strings.HasSuffix(got.Taint.Reason, ".csv") {
+				t.Errorf("the mark doesn't name the file: %q", got.Taint.Reason)
+			}
 		})
 	}
 }

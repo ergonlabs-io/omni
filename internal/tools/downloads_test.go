@@ -478,6 +478,43 @@ func TestAGlobAfterACd(t *testing.T) {
 	}
 }
 
+// A cd to a folder only the shell can name counts, as the namer can't follow the
+// paths after it there; a deep glob from a ~ form it doesn't fill in counts too. A cd
+// it can follow, $HOME and $PWD included, is followed as before.
+func TestACdTheNamerCantFollowCounts(t *testing.T) {
+	env, _ := newEnv(t)
+	writeFile(t, env.Workspace, "sub/notes.txt", "a\n")
+	own := func(path string) bool { out, err := Outside(env, path); return err == nil && !out }
+	for _, c := range []struct {
+		command string
+		want    bool
+	}{
+		{"cd s?b && cat d*/*/*/x.csv", true},
+		{"pushd s* && cat x.csv", true},
+		{`cd "$dir" && cat x.csv`, true},
+		{"cd ~+/sub && cat x.csv", true},
+		{"cd - && cat x.csv", true},
+		{"cat ~+/sub/d*/*/*/x.csv", true},
+		{"cd -P $d && cat x.csv", true},
+		{"cd -- $d && cat x.csv", true},
+		{"pushd -n $d && cat x.csv", true},
+		{"builtin cd $d && cat x.csv", true},
+		{"command cd s* && cat x.csv", true},
+		{"cd $HOMEX && cat x.csv", true},
+		{"cd $PWDS/dl && cat x.csv", true},
+		{"CDPATH=~ cd Downloads && cat x.csv", true},
+		{"export CDPATH=~; cd Downloads && cat x.csv", true},
+		{"cd sub && cat notes.txt", false},
+		{"cd ${HOME} && cd $PWD && cd sub && cat notes.txt", false},
+		{"cd $PWD/sub && cat notes.txt", false},
+		{"cd s?b && ls", false},
+	} {
+		if got := NamesDownload(env.Workspace, c.command, own); got != c.want {
+			t.Errorf("%q: counted %v, want %v", c.command, got, c.want)
+		}
+	}
+}
+
 // Past its bounds, a command counts as naming a download, so a glob of many files
 // can't hide one, whichever comes first.
 func TestACommandPastTheBoundsCounts(t *testing.T) {

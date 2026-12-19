@@ -71,8 +71,13 @@ func RunCheck(ctx context.Context, c CheckCommand) (CheckResult, error) {
 	if len(cmd.Reads) > 0 && !readsOnlyOwn(env, cmd.Reads, c.Command) {
 		t := TaintCommandReads("check", cmd.Reads)
 		taint = &t
-	} else if NamesDownload(c.Workspace, c.Command, nil) {
-		t := TaintDownloaded("check")
+	} else if named, n := namesDownload(c.Workspace, c.Command, nil); named {
+		// Named as a command's mark is, so the person is told which file, or what
+		// went past a bound.
+		t := TaintDownloadedFile("check", n.what)
+		if n.over {
+			t = TaintUncheckedDownloads("check", n.what)
+		}
 		taint = &t
 	}
 	sum := sha256.New()

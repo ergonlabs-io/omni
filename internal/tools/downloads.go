@@ -80,6 +80,12 @@ func namesDownload(dir, command string, own func(path string) bool) (bool, *name
 	outerCommands, _ := lexShell(outer)
 	var words, scripts []string
 	for _, c := range outerCommands {
+		// A cd to a folder only the shell can name (s?b, $dir, ~+) goes where none of
+		// the relative paths below can be followed, so the command counts: the namer
+		// would otherwise check them in the wrong folder and find nothing.
+		if folder, ok := cdUnfollowable(c.words); ok {
+			return true, &namer{what: folder, over: true}
+		}
 		for _, w := range c.words {
 			// A word over several lines is most often a script given inline, as in
 			// python3 -c "...". Taken as any other word, its slashes, ? and [ made
@@ -448,7 +454,9 @@ func wildDepth(pattern string) int {
 // are relied on, which every reading of the rest leaves as they are.
 func (n *namer) couldMatch(folder, part string) bool {
 	prefix := literalPrefix(part)
-	if prefix == "" || strings.ContainsAny(folder, "{$\\") {
+	// A ~ form the namer doesn't fill in (~+, ~-, ~user) is a folder the shell finds
+	// and the namer can't, as a $ or a brace is.
+	if prefix == "" || strings.ContainsAny(folder, "{$\\") || strings.Contains(folder, string(filepath.Separator)+"~") {
 		return n.unchecked(folder + string(filepath.Separator) + part)
 	}
 	if info, err := os.Stat(folder); err != nil || !info.IsDir() {
@@ -830,4 +838,48 @@ func MarkCommandDownloads(env Env, command string, everywhere bool) error {
 		return MarkTaint(env, TaintUncheckedDownloads("bash", n.what))
 	}
 	return MarkTaint(env, TaintDownloadedFile("bash", n.what))
+}
+
+// unfollowable says a cd's folder is one only the shell can name: a glob, a
+// variable other than $HOME or $PWD, a command's output, cd - (the folder before),
+// or a ~ form other than ~ and ~/ (~+, ~-, ~user).
+func unfollowable(folder string) bool {
+	if folder == "-" || strings.HasPrefix(folder, "-") {
+		return true
+	}
+	folder = knownFolder.ReplaceAllString(folder, "/")
+	if strings.ContainsAny(folder, "*?[{$`") {
+		return true
+	}
+	return strings.HasPrefix(folder, "~") && folder != "~" && !strings.HasPrefix(folder, "~/")
+}
+
+// knownFolder is $HOME or $PWD as a whole word of a path, which the namer follows.
+var knownFolder = regexp.MustCompile(`\$(\{HOME\}|\{PWD\}|HOME|PWD)(/|$)`)
+
+// cdUnfollowable says whether a command changes folder in a way the namer can't follow,
+// and to what: a cd, pushd or popd, also through builtin or command, with any option
+// or argument it can't read, or with CDPATH set, which picks the folder by search.
+func cdUnfollowable(words []string) (string, bool) {
+	for _, w := range words {
+		if strings.HasPrefix(w, "CDPATH=") {
+			return w, true
+		}
+	}
+	i := 0
+	for i < len(words) && strings.Contains(words[i], "=") && !strings.HasPrefix(words[i], "=") {
+		i++
+	}
+	for i < len(words) && (words[i] == "builtin" || words[i] == "command") {
+		i++
+	}
+	if i >= len(words) || (words[i] != "cd" && words[i] != "pushd" && words[i] != "popd") {
+		return "", false
+	}
+	for _, w := range words[i+1:] {
+		if unfollowable(w) {
+			return w, true
+		}
+	}
+	return "", false
 }
