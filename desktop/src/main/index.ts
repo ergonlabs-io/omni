@@ -2,7 +2,7 @@ import { basename, join } from 'node:path'
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeTheme, protocol, session, shell } from 'electron'
 import { PAGE_URL, PRIVILEGES, rendererRoot, SCHEME, serveAsset } from './appProtocol'
 import { CLOSE_NOTE, explain, markNoteSeen, noteSeen } from './closeNote'
-import { QUIT_NOTE, explainQuit, quitNoteSilenced, silenceQuitNote } from './quitNote'
+import { type QuitNote, explainQuit, quitNoteSilenced, silenceQuitNote } from './quitNote'
 import { serveDaemon, sessionWorkspace } from './daemon'
 import { IMAGE_HOW } from './diskImage'
 import { fileDeps, MACRO_NOTE, openDocument } from './openDocument'
@@ -18,6 +18,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: PRIVILEGES }
 
 let mainWindow: BrowserWindow | undefined
 let sessionsRunning: () => boolean = () => false
+let asksWaiting: () => boolean = () => false
 let quitting = false
 // A quit while a session works says, once and plainly, that omni carries on. The note is a
 // dialog the person answers; the daemon is never asked and never waited on, and the quit
@@ -28,8 +29,10 @@ app.on('before-quit', (e) => {
   if (quitExplained) return
   quitExplained = true
   let running = false
+  let waiting = false
   try {
-    running = sessionsRunning()
+    waiting = asksWaiting()
+    running = waiting || sessionsRunning()
   } catch {
     // The quit isn't held up by a watcher that failed.
   }
@@ -37,19 +40,20 @@ app.on('before-quit', (e) => {
   e.preventDefault()
   const state = app.getPath('userData')
   const parent = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() ? mainWindow : undefined
-  const options = {
+  const options = (note: QuitNote) => ({
     type: 'info' as const,
-    message: QUIT_NOTE.message,
-    detail: QUIT_NOTE.detail,
-    buttons: [QUIT_NOTE.quit],
+    message: note.message,
+    detail: note.detail,
+    buttons: [note.quit],
     defaultId: 0,
-    checkboxLabel: QUIT_NOTE.checkbox,
-  }
+    checkboxLabel: 'checkbox' in note ? note.checkbox : undefined,
+  })
   void explainQuit({
     running: () => true,
+    waiting: () => waiting,
     silenced: () => quitNoteSilenced(state),
     silence: () => silenceQuitNote(state),
-    show: async () => (parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)).checkboxChecked,
+    show: async (note) => (parent ? await dialog.showMessageBox(parent, options(note)) : await dialog.showMessageBox(options(note))).checkboxChecked,
   }).finally(() => app.quit())
 })
 
@@ -114,7 +118,9 @@ void app.whenReady().then(() => {
   ses.setDevicePermissionHandler(() => false)
 
   serveDaemon(() => mainWindow?.webContents)
-  sessionsRunning = watchSessions(() => mainWindow, createWindow).running
+  const watched = watchSessions(() => mainWindow, createWindow)
+  sessionsRunning = watched.running
+  asksWaiting = watched.waiting
 
   // Only the window's own page may open a link, and only an https one.
   ipcMain.handle('open-external', (e, url: unknown) => {

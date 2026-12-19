@@ -543,6 +543,9 @@ describe('what a site’s yes covers, and what a send carries', () => {
     expect(buttons(renderToStaticMarkup(<ApprovalCard request={grant} tainted onDecide={() => {}} onTellWhy={() => {}} />))[0]).toBe('Allow for this task')
     const done = renderToStaticMarkup(<ApprovalCard request={grant} decision={{ decision: 'allow_once', by: 'user', confirmed: true } as never} tainted onDecide={() => {}} />)
     expect(done).toContain('You allowed this for the rest of the task')
+    // Said yes at a terminal, it still covers the rest of the task, and the row says so.
+    const elsewhere = renderToStaticMarkup(<ApprovalCard request={grant} decision={{ decision: 'allow_once', by: '8:omni-cli:ab12' } as never} tainted onDecide={() => {}} />)
+    expect(elsewhere).toContain('Allowed for the rest of the task by omni-cli')
     // Any other step's yes is once.
     const once = ask({ values: [] }, { origin: 'https://form.example', tier: 'browse', class: 'navigate', flow: 'none' })
     expect(buttons(renderToStaticMarkup(<ApprovalCard request={once} tainted onDecide={() => {}} onTellWhy={() => {}} />))[0]).toBe('Allow once')

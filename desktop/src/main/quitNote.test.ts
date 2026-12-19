@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { QUIT_NOTE, type QuitDeps, explainQuit, quitNoteSilenced, silenceQuitNote } from './quitNote'
+import { QUIT_NOTE, type QuitDeps, WAITING_NOTE, explainQuit, quitNoteSilenced, silenceQuitNote } from './quitNote'
 
 const world = (over: Partial<QuitDeps> = {}, ticked = false) => {
   const log: string[] = []
@@ -14,8 +14,8 @@ const world = (over: Partial<QuitDeps> = {}, ticked = false) => {
       silenced = true
       log.push('silenced')
     },
-    show: async () => {
-      log.push('shown')
+    show: async (note) => {
+      log.push(note === WAITING_NOTE ? 'waiting' : 'shown')
       return ticked
     },
     ...over,
@@ -42,6 +42,16 @@ describe('the quit note', () => {
     await explainQuit(w.deps)
     expect(await explainQuit(w.deps)).toBe(false)
     expect(w.log).toEqual(['shown', 'silenced'])
+  })
+
+  it('says an ask is waiting, even once the other note was silenced, and can’t be silenced', async () => {
+    const w = world({ waiting: () => true }, true)
+    w.deps.silence()
+    expect(await explainQuit(w.deps)).toBe(true)
+    expect(await explainQuit(w.deps)).toBe(true)
+    expect(w.log).toEqual(['silenced', 'waiting', 'waiting'])
+    expect('checkbox' in WAITING_NOTE).toBe(false)
+    expect(WAITING_NOTE.detail).not.toMatch(/carries on/)
   })
 
   it('says nothing when nothing is working', async () => {

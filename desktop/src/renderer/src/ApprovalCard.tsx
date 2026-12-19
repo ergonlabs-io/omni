@@ -310,8 +310,10 @@ function Decided({ request, decision }: { request: ApprovalRequest; decision: Ap
           <>
             {mine && decision.stop && !allowed
               ? 'You stopped this'
-              : mine && decision.decision === 'allow_once' && grantsSite(subject.consequence)
-                ? 'You allowed this for the rest of the task'
+              : decision.decision === 'allow_once' && grantsSite(subject.consequence)
+                ? mine
+                  ? 'You allowed this for the rest of the task'
+                  : `Allowed for the rest of the task by ${deciderName(decision.by)}`
                 : mine && DECIDED_BY_YOU[decision.decision]
                   ? DECIDED_BY_YOU[decision.decision]
                   : `${decisionLabel(decision.decision)} by ${deciderName(decision.by)}`}

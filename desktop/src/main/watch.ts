@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { app, type BrowserWindow, ipcMain, Notification, powerMonitor, powerSaveBlocker } from 'electron'
 import { followRoster, OmniClient, type Roster } from '@ergonlabs/omni-client'
 import { connectSocket } from '@ergonlabs/omni-client/node'
-import { alerts, alertText, anyRunning, badgeCount, showsBanner, type Alert } from './notifications'
+import { alerts, alertText, anyRunning, badgeCount, pendingApprovals, showsBanner, type Alert } from './notifications'
 import { cleanPrefs, type Prefs, wantsAwake } from './prefs'
 import { loadPrefs, savePrefs } from './prefsFile'
 import { reconnecting } from './reconnect'
@@ -14,7 +14,7 @@ const AWAKE_LINGER_MS = 30_000 // a turn ending and the next starting shouldn't 
 // watchSessions keeps its own connection, because notifications have to work with
 // the window closed, when there's no renderer to hear anything (§6 of docs/design.md).
 // It returns whether any session has a turn open, for what the window's close says.
-export function watchSessions(window: () => BrowserWindow | undefined, createWindow: () => BrowserWindow): { running(): boolean } {
+export function watchSessions(window: () => BrowserWindow | undefined, createWindow: () => BrowserWindow): { running(): boolean; waiting(): boolean } {
   let openSession: string | undefined // what the window is showing
   let waiting: string | undefined // what a click asked for, until the window takes it
   let before: Roster | undefined
@@ -112,5 +112,5 @@ export function watchSessions(window: () => BrowserWindow | undefined, createWin
     },
     (again) => setTimeout(again, RETRY_MS),
   )
-  return { running: () => before !== undefined && anyRunning(before) }
+  return { running: () => before !== undefined && anyRunning(before), waiting: () => before !== undefined && pendingApprovals(before) > 0 }
 }

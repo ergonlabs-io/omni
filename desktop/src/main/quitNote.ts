@@ -10,20 +10,36 @@ export const QUIT_NOTE = {
   checkbox: 'Don’t show this again',
 } as const
 
+// WAITING_NOTE is for a quit while a step waits on the person's yes or no. That work
+// does not carry on, which QUIT_NOTE would say it does, so this one is shown even
+// after that one was silenced, and can't be: it only says an ask is waiting.
+export const WAITING_NOTE = {
+  message: 'omni is waiting for you',
+  detail: 'A step is waiting for your yes or no, and that work won’t go on until you answer. It will still be waiting when you open omni again.',
+  quit: 'Quit',
+} as const
+
+export type QuitNote = typeof QUIT_NOTE | typeof WAITING_NOTE
+
 export type QuitDeps = {
   running(): boolean // a session has a turn open
+  waiting?(): boolean // a step waits on the person's answer
   silenced(): boolean
   silence(): void
   // show resolves with whether "Don't show this again" was ticked.
-  show(): Promise<boolean>
+  show(note: QuitNote): Promise<boolean>
 }
 
 // explainQuit returns once the person has seen the note (or it wasn't needed). The caller
 // quits afterwards either way: nothing here can say no.
 export async function explainQuit(d: QuitDeps): Promise<boolean> {
   try {
+    if (d.waiting?.()) {
+      await d.show(WAITING_NOTE)
+      return true
+    }
     if (!d.running() || d.silenced()) return false
-    if (await d.show()) d.silence()
+    if (await d.show(QUIT_NOTE)) d.silence()
     return true
   } catch {
     return false

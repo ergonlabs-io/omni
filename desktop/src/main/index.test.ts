@@ -111,7 +111,7 @@ vi.mock('electron', () => {
   }
 })
 vi.mock('./daemon', () => ({ serveDaemon: () => {}, sessionWorkspace: async () => '/work' }))
-vi.mock('./watch', () => ({ watchSessions: () => ({ running: () => false }) }))
+vi.mock('./watch', () => ({ watchSessions: () => ({ running: () => false, waiting: () => false }) }))
 vi.mock('./updater', () => ({ startUpdates: async () => {} }))
 vi.mock('./sidecar', () => ({ launchedFrom: () => 'elsewhere' }))
 vi.mock('./openDocument', async (real) => ({
