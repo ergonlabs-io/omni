@@ -221,7 +221,7 @@ function NewSchedule({ api, onCreated, start }: { api: ScheduleApi | undefined; 
             {parsed.when.kind === 'repeat' && (
               <>
                 <dt>Ends</dt>
-                <dd>After 30 days. You can keep it going.</dd>
+                <dd>{parsed.when.endsWords ?? 'After 30 days. You can keep it going.'}</dd>
               </>
             )}
           </dl>

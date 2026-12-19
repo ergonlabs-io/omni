@@ -3,8 +3,11 @@
 // doesn't guess: what it can't read it says, and what it did read is shown for the
 // person to confirm before anything is saved.
 
+// A repeating schedule says when it ends: lastsHours is what is sent to the daemon, and
+// endsWords is what the person is shown. Both are left out for one with no end asked,
+// which lasts the longest the daemon gives at once.
 export type When =
-  | { kind: 'repeat'; cron: string; words: string }
+  | { kind: 'repeat'; cron: string; words: string; lastsHours?: number; endsWords?: string }
   | { kind: 'once'; atMs: number; words: string }
 
 export type Parsed = { when: When; prompt: string }
@@ -153,6 +156,94 @@ const RULES: Rule[] = [
   },
 ]
 
+// The longest a repeating schedule lasts at once, which is the daemon's limit.
+export const MAX_LAST_DAYS = 30
+const HOUR_MS = 3_600_000
+const DAY_MS = 24 * HOUR_MS
+
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december']
+const MONTH = `(${MONTHS.join('|')}|${MONTHS.map((m) => m.slice(0, 3)).join('|')})\\.?`
+const monthNumber = (word: string) => MONTHS.findIndex((m) => m.startsWith(word.toLowerCase().slice(0, 3)))
+const dayMonth = (at: Date) => `${at.getDate()} ${at.toLocaleString('en-US', { month: 'short' })}`
+
+const UNTIL = '(?:until|till|through|up\\s+to)'
+const SPAN_UNITS: Record<string, number> = { day: 1, week: 7, month: MAX_LAST_DAYS }
+const SPAN_COUNTS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6 }
+
+// An end the person asked for: when it is, and how it is said back.
+type End = { atMs: number }
+
+// readEnd finds "until the end of January", "until 14 Feb", "for a month" or "for 3 weeks"
+// in a sentence, and returns what is left of it without the phrase.
+function readEnd(text: string, now: Date): { end: End; rest: string } | undefined {
+  const endOfDay = (y: number, m: number, d: number) => new Date(y, m, d, 23, 59, 0).getTime()
+  const year = (given: string | undefined, m: number, d: number) => {
+    if (given) return Number(given)
+    const y = now.getFullYear()
+    return endOfDay(y, m, d) < now.getTime() ? y + 1 : y
+  }
+  const forms: { pattern: string; read: (m: RegExpExecArray) => End }[] = [
+    {
+      pattern: `${UNTIL}\\s+(?:the\\s+)?end\\s+of\\s+${MONTH}(?:\\s+(\\d{4}))?`,
+      read: (m) => {
+        const mo = monthNumber(m[1]!)
+        const y = year(m[2], mo, 28)
+        return { atMs: endOfDay(y, mo + 1, 0) }
+      },
+    },
+    {
+      pattern: `${UNTIL}\\s+(?:the\\s+)?end\\s+of\\s+(?:the\\s+|this\\s+)(month|year)`,
+      read: (m) => ({ atMs: m[1]!.toLowerCase() === 'year' ? endOfDay(now.getFullYear(), 11, 31) : endOfDay(now.getFullYear(), now.getMonth() + 1, 0) }),
+    },
+    {
+      pattern: `${UNTIL}\\s+(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH}(?:,?\\s+(\\d{4}))?`,
+      read: (m) => {
+        const mo = monthNumber(m[2]!)
+        return { atMs: endOfDay(year(m[3], mo, Number(m[1])), mo, Number(m[1])) }
+      },
+    },
+    {
+      pattern: `${UNTIL}\\s+${MONTH}\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?`,
+      read: (m) => {
+        const mo = monthNumber(m[1]!)
+        return { atMs: endOfDay(year(m[3], mo, Number(m[2])), mo, Number(m[2])) }
+      },
+    },
+    {
+      pattern: `for\\s+(?:the\\s+next\\s+)?(a|an|one|two|three|four|five|six|\\d+)\\s+(day|week|month)s?`,
+      read: (m) => {
+        const n = SPAN_COUNTS[m[1]!.toLowerCase()] ?? Number(m[1])
+        const days = n * SPAN_UNITS[m[2]!.toLowerCase()]!
+        return { atMs: now.getTime() + days * DAY_MS }
+      },
+    },
+  ]
+  for (const form of forms) {
+    const m = new RegExp(`(?:^|[\\s,])(${form.pattern})(?=[\\s,:.!]|$)`, 'i').exec(text)
+    if (!m) continue
+    const rest = (text.slice(0, m.index) + ' ' + text.slice(m.index + m[0].length)).replace(/\s+/g, ' ').replace(/\s+([,.:;])/g, '$1').trim()
+    return { end: form.read(new RegExp(form.pattern, 'i').exec(m[1]!)!), rest }
+  }
+  return undefined
+}
+
+// withEnd says when a repeating schedule ends: as asked, or at the daemon's limit with
+// the reason if what was asked is further off.
+function withEnd(when: When, end: End, now: Date): When {
+  if (when.kind !== 'repeat') return when
+  const ask = end.atMs - now.getTime()
+  if (ask < HOUR_MS) throw new Problem('That end has already passed, or is under an hour away. Say a later one, such as “until the end of next month”.')
+  const limit = MAX_LAST_DAYS * DAY_MS
+  const kept = Math.min(ask, limit)
+  const at = new Date(now.getTime() + kept)
+  const lastsHours = Math.ceil(kept / HOUR_MS)
+  const endsWords =
+    ask > limit
+      ? `Schedules end after ${MAX_LAST_DAYS} days at most, so this one ends ${dayMonth(at)}. You can keep it going.`
+      : `${dayMonth(new Date(end.atMs))}. You can keep it going.`
+  return { ...when, lastsHours, endsWords }
+}
+
 const EXAMPLES_HINT = 'Start or end with when, such as “every Monday at 9am, …”, “every day at 5pm, …” or “tomorrow at noon, …”.'
 
 // parseSchedule looks for when at the start of the sentence, and then at its end. The
@@ -160,6 +251,20 @@ const EXAMPLES_HINT = 'Start or end with when, such as “every Monday at 9am, �
 export function parseSchedule(sentence: string, now: Date = new Date()): ParseResult {
   const text = sentence.trim().replace(/\s+/g, ' ')
   if (!text) return { ok: false, problem: EXAMPLES_HINT }
+  const asked = readEnd(text, now)
+  if (asked) {
+    const result = parseSchedule(asked.rest, now)
+    if (!result.ok || result.parsed.when.kind !== 'repeat') {
+      // An end only goes with a schedule that repeats: say so, rather than drop it.
+      return result.ok ? { ok: false, problem: 'An end date only goes with a schedule that repeats, such as “every Monday at 9am, …”.' } : result
+    }
+    try {
+      return { ok: true, parsed: { ...result.parsed, when: withEnd(result.parsed.when, asked.end, now) } }
+    } catch (e) {
+      if (e instanceof Problem) return { ok: false, problem: e.message }
+      throw e
+    }
+  }
   for (const end of [false, true]) {
     for (const rule of RULES) {
       const re = new RegExp(end ? `(?:^|[\\s,])${rule.pattern}[.!]?$` : `^${rule.pattern}(?=[\\s,:.]|$)`, 'i')

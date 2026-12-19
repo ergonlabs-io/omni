@@ -65,6 +65,52 @@ describe('reading a sentence', () => {
   })
 })
 
+describe('how long a repeating schedule lasts', () => {
+  const lasts = (sentence: string) => {
+    const got = when(sentence)
+    return { when: got.when as { lastsHours?: number; endsWords?: string }, prompt: got.prompt }
+  }
+  const hoursTo = (y: number, m: number, d: number) => Math.ceil((new Date(y, m, d, 23, 59).getTime() - now.getTime()) / 3_600_000)
+
+  it('ends when the person said, if the daemon allows it', () => {
+    const a = lasts('Every Monday at 9am until the end of December, summarise the invoices')
+    expect(a.prompt).toBe('Summarise the invoices')
+    expect(a.when.endsWords).toBe('31 Dec. You can keep it going.')
+    expect(a.when.lastsHours).toBe(hoursTo(2026, 11, 31))
+    expect(lasts('every Monday at 9 summarise the invoices until 20 December').when.endsWords).toBe('20 Dec. You can keep it going.')
+    expect(lasts('every Monday at 9 summarise the invoices until Dec 24th.').when.endsWords).toBe('24 Dec. You can keep it going.')
+    expect(lasts('every Monday at 9am for 3 weeks, summarise').when).toMatchObject({ lastsHours: 21 * 24, endsWords: '2 Jan. You can keep it going.' })
+    expect(lasts('Every Monday at 9am for a month summarise').when).toMatchObject({ lastsHours: 30 * 24, endsWords: '11 Jan. You can keep it going.' })
+  })
+
+  it('says so when what was asked is beyond the limit', () => {
+    const a = lasts('Every Monday at 9am until the end of January, summarise the invoices')
+    expect(a.when).toMatchObject({ lastsHours: 720, endsWords: 'Schedules end after 30 days at most, so this one ends 11 Jan. You can keep it going.' })
+    expect(lasts('every Monday at 9 summarise for 3 months').when.lastsHours).toBe(720)
+  })
+
+  it('lasts the most the daemon gives when no end was asked', () => {
+    const req = createRequest(when('every Monday at 9 summarise'), { ...defaults, folder: '/tmp/x' }, 'm')
+    expect(req.spec.expiresIn).toBe('720h')
+  })
+
+  it('sends what was asked', () => {
+    const req = createRequest(when('every Monday at 9 until 20 December summarise'), { ...defaults, folder: '/tmp/x' }, 'm')
+    expect(req.spec.expiresIn).toBe(`${hoursTo(2026, 11, 20)}h`)
+  })
+
+  it('doesn’t take an end for a single time, or one that has gone by', () => {
+    for (const [s, says] of [
+      ['tomorrow at 9 look until 20 December', 'only goes with a schedule that repeats'],
+      ['every Monday at 9 look until 1 December 2026', 'already passed'],
+    ] as const) {
+      const r = parseSchedule(s, now)
+      expect(r.ok).toBe(false)
+      expect(!r.ok && r.problem).toContain(says)
+    }
+  })
+})
+
 describe('what is saved', () => {
   it('is a new session in the folder each time, with a limit on each run', () => {
     const req = createRequest(when('every Monday at 9 summarise'), { ...defaults, folder: '/tmp/inv', limit: '15m', missed: 'skip' }, 'm1')

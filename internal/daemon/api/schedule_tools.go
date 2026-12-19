@@ -241,7 +241,7 @@ func endsWords(sch schedule.Schedule) string {
 	if err != nil {
 		loc = time.Local
 	}
-	return "This schedule ends on " + time.UnixMilli(sch.ExpiresAtMs).In(loc).Format("Monday 2 January 2006") + ", and stops running after that unless a person extends it. Tell the person this date in your reply."
+	return "This schedule ends on " + time.UnixMilli(sch.ExpiresAtMs).In(loc).Format("Monday 2 January 2006") + ", and stops running after that unless a person extends it. Tell the person this date in your reply. If it is earlier than the end they asked for, it is because schedules end after 30 days at most: say so."
 }
 
 // mine reports whether a schedule is any of this session's business: it wrote it, or

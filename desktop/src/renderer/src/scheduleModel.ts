@@ -39,7 +39,7 @@ export function createRequest(parsed: Parsed, choices: Choices, clientMsgId: str
     spec: {
       prompt,
       ...(when.kind === 'repeat'
-        ? { cron: when.cron, expiresIn: `${LASTS_DAYS * 24}h` }
+        ? { cron: when.cron, expiresIn: `${when.lastsHours ?? LASTS_DAYS * 24}h` }
         : { at: new Date(when.atMs).toISOString().replace(/\.\d{3}Z$/, 'Z') }),
       onMissed: choices.missed,
       timeLimit: choices.limit,
