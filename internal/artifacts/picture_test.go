@@ -50,6 +50,26 @@ func largePhoto(t *testing.T) []byte {
 	return b.Bytes()
 }
 
+// colourPhoto is a picture with something in it: a Mac that turns a photo
+// all black is refused, so a test of HEIC needs a photo that is not black.
+func colourPhoto(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 4032, 3024))
+	for y := 0; y < 3024; y++ {
+		for x := 0; x < 4032; x++ {
+			img.Pix[y*img.Stride+x*4] = uint8(x * 255 / 4032)
+			img.Pix[y*img.Stride+x*4+1] = uint8(y * 255 / 3024)
+			img.Pix[y*img.Stride+x*4+2] = 128
+			img.Pix[y*img.Stride+x*4+3] = 255
+		}
+	}
+	var b bytes.Buffer
+	if err := jpeg.Encode(&b, img, nil); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
 func shownAt(t *testing.T, root string, a Attached) image.Config {
 	t.Helper()
 	if a.Image == nil {
@@ -84,7 +104,7 @@ func TestAnAttachedHEICIsShown(t *testing.T) {
 	}
 	dir := t.TempDir()
 	in, out := filepath.Join(dir, "in.jpg"), filepath.Join(dir, "out.heic")
-	if err := os.WriteFile(in, largePhoto(t), 0o600); err != nil {
+	if err := os.WriteFile(in, colourPhoto(t), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if said, err := exec.Command("/usr/bin/sips", "-s", "format", "heic", in, "--out", out).CombinedOutput(); err != nil {
