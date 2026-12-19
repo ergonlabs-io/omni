@@ -293,3 +293,40 @@ func TestARunCutShortByARestartSaysSo(t *testing.T) {
 		t.Fatalf("%+v", runs)
 	}
 }
+
+// Deleting a schedule stops the run it has going, rather than leaving it to spend.
+func TestDeletingAScheduleStopsItsRunningRun(t *testing.T) {
+	h := schedulingHarness(t)
+	hold := make(chan struct{})
+	h.native.hold = hold
+	sch, _ := h.appSchedule(schedule.Spec{Prompt: "p", Cron: hourly, TimeZone: "UTC"})
+	h.clock.go2(scheduleStart.Add(time.Hour + time.Minute))
+	h.pass()
+	session := h.runsOf(sch.ID)[0].SessionID
+	if h.notice(session, noticeInterrupt) != nil {
+		t.Fatal("stopped before it was deleted")
+	}
+	rpc[Empty](t, h.c, "schedule.delete", ScheduleRef{ScheduleID: sch.ID})
+	if h.notice(session, noticeInterrupt) == nil {
+		t.Fatal("the run kept going after its schedule was deleted")
+	}
+	close(hold)
+	h.settled()
+}
+
+// A step the sandbox refused for a path outside the session's folders is a block, as a
+// policy refusal is, and not a step that merely didn't work.
+func TestARefusedPathCountsAsBlocked(t *testing.T) {
+	for out, blocked := range map[string]int{
+		`{"error":"local policy does not allow the bash call (policy)"}`:         1,
+		`{"error":"/Users/v/Documents/x.txt is outside this session's folders"}`: 1,
+		`{"error":"this session has nobody to ask"}`:                             1,
+		`{"error":"no such file"}`:                                               0,
+	} {
+		var r runReport
+		r.tool(event.ToolCall{Tool: "bash", Status: event.ToolFailed, RawOutput: []byte(out)}, func(string) {})
+		if r.blocked != blocked {
+			t.Errorf("%s: blocked %d, want %d", out, r.blocked, blocked)
+		}
+	}
+}

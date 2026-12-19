@@ -12,7 +12,10 @@ type Props = {
   onSelect: (id: string) => void
   onNew?: () => void
   onSearch?: () => void
+  onHome?: () => void // back to the page with nothing open
+  homeOn?: boolean
   onSchedules?: () => void
+  schedulesNeed?: number // schedules that are off and wait for the person
   schedulesOn?: boolean // the schedules screen is the one showing
   onHide?: () => void
   over?: boolean // floating over the session, in a narrow window
@@ -25,7 +28,7 @@ type Props = {
 
 export const needsYou = (s: SessionListItem) => s.session.state === 'requires_action' || !!s.session.stuckWriter || !!s.failed
 
-export function Sidebar({ items, selected, onSelect, onNew, onSearch, onSchedules, schedulesOn, onHide, over, numbers, device = 'this Mac', connected = true, footer, onSettings }: Props) {
+export function Sidebar({ items, selected, onSelect, onNew, onSearch, onHome, homeOn, onSchedules, schedulesOn, schedulesNeed = 0, onHide, over, numbers, device = 'this Mac', connected = true, footer, onSettings }: Props) {
   const [closed, setClosed] = useStored<string[]>('omni.closedProjects', [])
   const attention = items.filter(needsYou)
   const rest = useMemo(() => items.filter((s) => !needsYou(s)), [items])
@@ -62,6 +65,12 @@ export function Sidebar({ items, selected, onSelect, onNew, onSearch, onSchedule
         )}
       </div>
       <div className="side-top">
+        {onHome && (
+          <button className={homeOn ? 'act on' : 'act'} aria-current={homeOn ? 'page' : undefined} onClick={onHome}>
+            <Icon name="home" size={15} />
+            <span>Home</span>
+          </button>
+        )}
         <button className="act" data-keys="⌘N" onClick={onNew}>
           <Icon name="plus" size={15} />
           <span>New session</span>
@@ -74,6 +83,11 @@ export function Sidebar({ items, selected, onSelect, onNew, onSearch, onSchedule
           <button className={schedulesOn ? 'act on' : 'act'} aria-current={schedulesOn ? 'page' : undefined} onClick={onSchedules}>
             <Icon name="clock" size={15} />
             <span>Schedules</span>
+            {schedulesNeed > 0 && (
+              <span className="group-n attn-n" role="img" aria-label={`${schedulesNeed} ${schedulesNeed === 1 ? 'needs' : 'need'} you`}>
+                {schedulesNeed}
+              </span>
+            )}
           </button>
         )}
       </div>

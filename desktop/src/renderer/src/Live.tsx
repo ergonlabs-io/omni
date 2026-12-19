@@ -25,7 +25,7 @@ import { RestartWait } from './DaemonVersions'
 import { DiskImageNote } from './DiskImageNote'
 import { ChromeNote } from './ChromeNote'
 import { type Connected, keepConnected } from './daemon'
-import { Home } from './Home'
+import { Home, turnedOff } from './Home'
 import { keepWarm, numberNeeds } from './lists'
 import type { McpApi } from './McpSignIn'
 import type { ModelApi } from './ModelMenu'
@@ -318,8 +318,14 @@ export function Live({ footer, onGallery, theme, onTheme }: { footer: ReactNode;
           items={items}
           selected={scheduling ? undefined : selected}
           onSelect={open}
+          onHome={() => {
+            setScheduling(false)
+            setSelected(undefined)
+          }}
+          homeOn={!scheduling && !selected}
           onSchedules={() => setScheduling(true)}
           schedulesOn={scheduling}
+          schedulesNeed={(scheduleList.value?.schedules ?? []).filter(turnedOff).length}
           onNew={keys.newSession}
           onSearch={keys.palette}
           onHide={panes.toggleSidebar}

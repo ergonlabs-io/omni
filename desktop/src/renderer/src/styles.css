@@ -177,6 +177,7 @@ a { color: inherit; }
 .group-h.attn { color: var(--amber); font-weight: 500; }
 .group-n { font: var(--type-xs); font-feature-settings: 'tnum'; flex: none; }
 .group-n.run { color: var(--green); }
+.act .attn-n { margin-left: auto; color: var(--amber); font-weight: 500; }
 .row {
   width: 100%;
   height: 30px;

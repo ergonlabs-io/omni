@@ -91,7 +91,7 @@ export function Home({ items, onOpen, onNew, onExample, panes, status, setup, on
 }
 
 // A schedule that is off waits for the person: it never starts again by itself.
-const turnedOff = (s: Schedule) => s.state === 'held'
+export const turnedOff = (s: Schedule) => s.state === 'held'
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 

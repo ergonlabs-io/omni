@@ -1727,7 +1727,20 @@ func (e *scheduler) remove(id string) error {
 	delete(e.all, id)
 	delete(e.approved, id)
 	delete(e.selfPaused, id)
+	var live []*firing
+	for _, f := range e.firings {
+		if f.id == id {
+			live = append(live, f)
+		}
+	}
 	e.mu.Unlock()
+	// A run already going is the deleted schedule's, and stops the way a person's stop
+	// stops it, with a question waiting answered no. settle ends its record.
+	for _, f := range live {
+		if _, err := e.s.interruptTree(e.s.runs, f.session, "schedule-deleted\x00"+string(f.item), "stopped by omni: the schedule was deleted"); err != nil {
+			e.s.logf("schedule %s: stop its run after it was deleted: %v", id, err)
+		}
+	}
 	return e.save()
 }
 

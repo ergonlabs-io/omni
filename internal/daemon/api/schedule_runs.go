@@ -13,6 +13,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/loop"
 	"github.com/ergonlabs-io/omni/internal/schedule"
+	"github.com/ergonlabs-io/omni/internal/tools/sandbox"
 )
 
 // What a person can see of a run: how it is going or how it went, and what happened
@@ -159,7 +160,7 @@ func (r *runReport) tool(c event.ToolCall, add func(string)) {
 	}
 	_ = json.Unmarshal(c.RawOutput, &out)
 	switch {
-	case c.Status == event.ToolFailed && (strings.HasPrefix(out.Error, loop.DeniedText) || strings.Contains(out.Error, "this session has nobody to ask")):
+	case c.Status == event.ToolFailed && (strings.HasPrefix(out.Error, loop.DeniedText) || strings.Contains(out.Error, "this session has nobody to ask") || strings.Contains(out.Error, sandbox.ErrOutside.Error())):
 		r.blocked++
 		add("A safety check blocked a step: " + what)
 	case c.Status == event.ToolFailed:
