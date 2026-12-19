@@ -16,53 +16,112 @@ import (
 // Available reports whether Ask can show a prompt here.
 func Available() bool { return true }
 
-// script shows the system's own dialog, its text read from standard input so that
-// nothing of the question is on a command line. "Don't Allow" is the default and the
-// cancel button, so Return and Escape both say no; so does giving up. An Allow says
-// how many milliseconds passed since the script asked the system to show the dialog,
-// so the time it took the script to start isn't counted; the time it took to draw is.
+// script shows the system's own alert, its text read from standard input so that
+// nothing of the question is on a command line. The text is in a box of its own, wide
+// enough for a table of cells, that can't be edited or selected, with nothing cut:
+// the box is as tall as the system lays the text out. "Don't Allow" is the default
+// button, so Return says no; Escape says no too (an alert gives Escape only to a
+// button titled Cancel, so the text's box takes it); so does giving up, and anything
+// that goes wrong. An Allow says how many milliseconds passed since the script asked
+// the system to show the alert, so the time it took the script to start isn't
+// counted; the time it took to draw is.
 //
-// Before it shows anything it lays the text out as the dialog would, and if the
-// dialog would be taller than the smallest screen's visible part, the buttons could be
-// off the screen, so it says "toolong" and shows nothing. The text is laid out in the
-// dialog's bold font, wider than the regular one it is shown in, at the width of the
-// dialog's text; what the dialog adds around the text (its title, icon, buttons and
-// margins) is taken from a dialog of one line, laid out but never shown, and a margin
-// is added on top. Run with the argument "measure", it says how tall the dialog would
-// be and how tall it can be, and shows nothing.
+// Before it shows anything it lays out the very alert it would show, and if that would
+// be taller or wider than the smallest screen's visible part, the buttons could be off
+// the screen, so it says "toolong" and shows nothing; a margin is kept on top. Run with
+// the argument "measure", it says how tall the alert would be and how tall it can be,
+// and shows nothing.
 const script = `function run(argv) {
 	ObjC.import('Foundation');
 	ObjC.import('AppKit');
 	var data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
 	var text = $.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding).js;
-	var tall = function (s, font, width) {
-		var storage = $.NSTextStorage.alloc.init;
-		storage.replaceCharactersInRangeWithString($.NSMakeRange(0, 0), $(s));
-		storage.addAttributeValueRange($.NSFontAttributeName, font, $.NSMakeRange(0, storage.length));
-		var layout = $.NSLayoutManager.alloc.init;
-		var box = $.NSTextContainer.alloc.initWithSize($.NSMakeSize(width, 1e7));
-		box.lineFragmentPadding = 0;
-		layout.addTextContainer(box);
-		storage.addLayoutManager(layout);
-		layout.glyphRangeForTextContainer(box);
-		return layout.usedRectForTextContainer(box).size.height;
+	var dontAllow = 1000, allow = 1001;
+	ObjC.registerSubclass({name: 'OmniPromptText', superclass: 'NSView', methods: {
+		'performKeyEquivalent:': {types: ['bool', ['id']], implementation: function (e) {
+			// Flags come back as strings, so each is made a number first.
+			var command = Number($.NSEventModifierFlagCommand);
+			var keys = Number(e.modifierFlags) & (Number($.NSEventModifierFlagShift) | Number($.NSEventModifierFlagControl) |
+				Number($.NSEventModifierFlagOption) | command);
+			if ((Number(e.keyCode) === 53 && keys === 0) || (Number(e.keyCode) === 47 && keys === command)) {
+				$.NSApplication.sharedApplication.stopModalWithCode(dontAllow);
+				return true;
+			}
+			return false;
+		}}
+	}});
+	var width = %[2]d;
+	var view = $.NSTextView.alloc.initWithFrame($.NSMakeRect(0, 0, width, 10));
+	view.editable = false;
+	view.selectable = false;
+	view.richText = false;
+	view.drawsBackground = false;
+	view.verticallyResizable = false;
+	view.horizontallyResizable = false;
+	view.textContainerInset = $.NSMakeSize(0, 0);
+	view.textContainer.lineFragmentPadding = 0;
+	view.textContainer.widthTracksTextView = false;
+	view.textContainer.heightTracksTextView = false;
+	view.textContainer.containerSize = $.NSMakeSize(width, 1e7);
+	view.font = $.NSFont.systemFontOfSize(13);
+	view.textColor = $.NSColor.labelColor;
+	view.string = $(text);
+	view.layoutManager.glyphRangeForTextContainer(view.textContainer);
+	var tall = Math.ceil(view.layoutManager.usedRectForTextContainer(view.textContainer).size.height);
+	view.frame = $.NSMakeRect(0, 0, width, tall);
+	var box = $.OmniPromptText.alloc.initWithFrame($.NSMakeRect(0, 0, width, tall));
+	box.addSubview(view);
+	var alert = $.NSAlert.alloc.init;
+	alert.messageText = $('omni');
+	alert.informativeText = $('');
+	alert.icon = $.NSImage.imageNamed($.NSImageNameCaution);
+	var no = alert.addButtonWithTitle($("Don't Allow"));
+	var yes = alert.addButtonWithTitle($('Allow'));
+	// Allow takes no key and can't hold the keyboard's focus, so only a click on it is a
+	// yes: Return, Escape, and Space with keyboard navigation on, all say no.
+	yes.keyEquivalent = $('');
+	yes.refusesFirstResponder = true;
+	alert.accessoryView = box;
+	alert.layout;
+	alert.window.initialFirstResponder = no;
+	var size = alert.window.frame.size;
+	var need = size.height + %[3]d;
+	// All of the text is shown: the box and the text in it are as tall as the text was
+	// laid out, the text is all laid out, and the box is all inside the window, clear of
+	// the buttons. A tall alert is laid out another way, with the box running past the
+	// window's right edge, and every line's end would be cut off. (Numbers from AppKit
+	// can come back as strings.)
+	var drawn = function (v) { return Number(v.frame.size.width) === width && Number(v.frame.size.height) === tall; };
+	var glyphs = view.layoutManager.glyphRangeForTextContainer(view.textContainer);
+	var content = alert.window.contentView;
+	var at = function (v) {
+		var r = v.convertRectToView(v.bounds, content);
+		return {x: Number(r.origin.x), y: Number(r.origin.y), w: Number(r.size.width), h: Number(r.size.height)};
 	};
-	var one = $.NSAlert.alloc.init;
-	one.messageText = $('omni');
-	one.informativeText = $('x');
-	one.addButtonWithTitle($('Allow'));
-	one.addButtonWithTitle($("Don't Allow"));
-	one.layout;
-	var width = Math.min(%[2]d, one.window.frame.size.width);
-	var regular = $.NSFont.systemFontOfSize(13);
-	var around = one.window.frame.size.height - tall('x', regular, width);
-	var need = around + tall(text, $.NSFont.boldSystemFontOfSize(13), width) + %[3]d;
-	var screens = $.NSScreen.screens, room = screens.count > 0 ? 1e9 : 0;
+	var r = at(box), whole = {w: Number(content.bounds.size.width), h: Number(content.bounds.size.height)};
+	var inside = r.x >= 0 && r.y >= 0 && r.x + r.w <= whole.w && r.y + r.h <= whole.h && r.w === width && r.h === tall;
+	[no, yes].forEach(function (b) {
+		var o = at(b);
+		if (o.x < r.x + r.w && r.x < o.x + o.w && o.y < r.y + r.h && r.y < o.y + o.h) {
+			inside = false;
+		}
+	});
+	if (!drawn(box) || !drawn(view) || Number(view.frame.origin.x) !== 0 || Number(view.frame.origin.y) !== 0 || !inside ||
+		Number(glyphs.location) !== 0 || Number(glyphs.length) !== Number(view.layoutManager.numberOfGlyphs) ||
+		!box.window.isEqual(alert.window) || yes.keyEquivalent.js !== '' || yes.acceptsFirstResponder ||
+		Number(yes.tag) !== allow || Number(no.tag) !== dontAllow || !alert.window.initialFirstResponder.isEqual(no)) {
+		need = 1e9;
+	}
+	var screens = $.NSScreen.screens, room = screens.count > 0 ? 1e9 : 0, across = room;
 	for (var i = 0; i < screens.count; i++) {
 		room = Math.min(room, screens.objectAtIndex(i).visibleFrame.size.height);
+		across = Math.min(across, screens.objectAtIndex(i).visibleFrame.size.width);
+	}
+	if (size.width + %[3]d > across) {
+		need = 1e9;
 	}
 	if (argv.length > 0 && argv[0] === 'measure') {
-		return 'measured ' + Math.ceil(need) + ' ' + Math.floor(room);
+		return 'measured ' + Math.ceil(Math.min(need, 1e9)) + ' ' + Math.floor(room);
 	}
 	if (!(need <= room)) {
 		return 'toolong';
@@ -71,27 +130,30 @@ const script = `function run(argv) {
 	app.includeStandardAdditions = true;
 	// The daemon starts this in the background, and macOS may then keep it behind the
 	// window the person just pressed Allow in: it is asked to come to the front past
-	// other apps as well, so the dialog isn't hidden after a relaunch.
+	// other apps as well, so the alert isn't hidden after a relaunch.
 	$.NSApplication.sharedApplication.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
 	$.NSRunningApplication.currentApplication.activateWithOptions($.NSApplicationActivateIgnoringOtherApps | $.NSApplicationActivateAllWindows);
 	$.NSApplication.sharedApplication.activateIgnoringOtherApps(true);
 	app.activate();
 	try {
+		// Giving up ends the alert as aborted, which isn't Allow.
+		$.NSApplication.sharedApplication.performSelectorWithObjectAfterDelayInModes('abortModal', $(), %[1]d,
+			$([$('NSModalPanelRunLoopMode'), $('kCFRunLoopDefaultMode')]));
 		var shown = Date.now();
-		var r = app.displayDialog(text, {withTitle: 'omni', withIcon: 'caution',
-			buttons: ["Don't Allow", 'Allow'], defaultButton: "Don't Allow", cancelButton: "Don't Allow",
-			givingUpAfter: %[1]d});
-		return (!r.gaveUp && r.buttonReturned === 'Allow') ? 'allow ' + (Date.now() - shown) : 'no';
+		// The answer comes back as a string, as every integer does here, so it is made
+		// a number before it is compared: as it is, it would never equal Allow.
+		var r = Number(alert.runModal);
+		return r === allow ? 'allow ' + (Date.now() - shown) : 'no';
 	} catch (e) {
 		return 'no';
 	}
 }`
 
-// textWidth is the width, in points, the dialog's text is laid out at: that of the
-// system's own alert, or less. Narrower is the safe side, as text laid out narrower
-// takes more rows. margin is room, in points, kept free beyond what the layout says.
+// textWidth is the width, in points, the alert's text is laid out at: wide enough for
+// a web job's table of cells. margin is room, in points, kept free beyond what the
+// layout says.
 const (
-	textWidth = 220
+	textWidth = 520
 	margin    = 32
 )
 

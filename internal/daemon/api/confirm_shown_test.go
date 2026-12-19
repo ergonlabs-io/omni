@@ -523,25 +523,31 @@ func TestAValueCutShortIsntAsked(t *testing.T) {
 	}
 }
 
-// A marked session's one-line step with full access, a rename a session asked for, is
-// put to the person: its whole dialog is too long, so omni's own words are shortened,
-// and the command is shown whole.
+// A marked session's one-line step with full access, a move of a day's photos a session
+// asked for, is put to the person: its whole dialog is too long, so omni's own words are
+// shortened, and the command is shown whole.
 func TestAOneLineFullAccessStepIsAsked(t *testing.T) {
 	h, f, p := confirmHarness(t)
 	app := h.clientAs(f, theApp, "app")
-	command := "mv Photos/IMG_2201.jpg Photos/2026-07-14_10-22-01_IMG_2201.jpg"
+	// Long enough on one line that the whole dialog doesn't fit, as a short one does.
+	var photos strings.Builder
+	for n := 2201; n <= 2264; n++ {
+		fmt.Fprintf(&photos, "Photos/IMG_%d.jpg ", n)
+	}
+	command := "mv " + photos.String() + "Photos/2026-07-14/"
+	why := "Move the photos from 14 July into their own folder"
 	req := approval("apr_mv")
 	req.Subject = event.Subject{Type: "tool", Tool: "bash", Escalation: "full", Unasked: 74,
-		Command: `{"command":"` + command + `","escalate":"full","justification":"Rename photo 2201 with its date first"}`}
+		Command: `{"command":"` + command + `","escalate":"full","justification":"` + why + `"}`}
 	req.ReasonCode = event.ReasonSandboxEscalation
-	req.Justification = "Rename photo 2201 with its date first"
+	req.Justification = why
 	req.Title = describe.EscalationTitle("full", describe.EscalationReach("darwin", "full", false, true))
 	refused(t, app, "approval.confirm", confirmOf(taintedWaiting(t, h, app, "s", req), "m"), CodeNotPermitted)
 	if len(p.questions()) != 1 {
 		t.Fatal("the step wasn't asked about")
 	}
 	q := p.questions()[0]
-	for _, want := range []string{"| «" + command + "»", "full access opens the network", "the agent says: «Rename photo 2201 with its date first»"} {
+	for _, want := range []string{"| «" + command + "»", "full access opens the network", "the agent says: «" + why + "»"} {
 		if !strings.Contains(q, want) {
 			t.Errorf("the prompt doesn't show %q:\n%s", want, q)
 		}

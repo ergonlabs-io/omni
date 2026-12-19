@@ -32,7 +32,7 @@ func museumAsk(t *testing.T, preview bool) event.ApprovalRequest {
 // the change omni worked out, as the loop's preview of a plain omni doc edit does.
 func museumAskOf(t *testing.T, preview bool, rows [][]string, first int) event.ApprovalRequest {
 	t.Helper()
-	at := fmt.Sprintf("Sheet1!A%d:I%d", first, first+len(rows)-1)
+	at := fmt.Sprintf("Sheet1!A%d:%c%d", first, 'A'+len(rows[0])-1, first+len(rows)-1)
 	edit, _ := json.Marshal(map[string]any{"op": "set", "at": at, "values": rows})
 	command := `cd /Users/someone/omni-qa-x127 && omni doc edit "museum hours.xlsx" --hash "sha256:aff16a67c0f73aaacb3952e61484d1285ce8b8af90df2ec5199936c738292b19" --edit '` + string(edit) + `'`
 	raw, _ := json.Marshal(map[string]any{"command": command, "ask_person": true})
@@ -74,12 +74,11 @@ func dialog(t *testing.T, r event.ApprovalRequest, short bool) string {
 // command, and the command is long, so the agent wrote a row at a time, each asked
 // as a command nobody could put in plain words. Previewed, the dialog shows the cells
 // as a table, every value whole and marked, says in plain words what it does, and
-// leaves out the command, which a yes doesn't run. The header and a museum fit in one
-// ask. The whole table doesn't, in a system dialog this narrow: it goes back to the
-// agent to split by rows, and each museum's row fits.
+// leaves out the command, which a yes doesn't run. The whole table fits in one ask,
+// with as many columns as a web job writes, notes and all.
 func TestATableIsAskedAboutAsItsCells(t *testing.T) {
-	if Fits(museumAsk(t, false), true) {
-		t.Fatal("the raw command was expected not to fit: the case this reproduces has gone")
+	if raw, previewed := dialog(t, museumAsk(t, false), false), dialog(t, museumAsk(t, true), false); personprompt.Rows(previewed) >= personprompt.Rows(raw) {
+		t.Errorf("the table takes %d rows, the command it came as %d", personprompt.Rows(previewed), personprompt.Rows(raw))
 	}
 	r := museumAsk(t, true)
 	if !Fits(r, true) {
@@ -112,14 +111,27 @@ func TestATableIsAskedAboutAsItsCells(t *testing.T) {
 		t.Errorf("the card's line is %q %v", line, ok)
 	}
 
-	if whole := museumAskOf(t, true, museumRows, 1); Fits(whole, true) {
-		t.Error("the whole table fits: this test can ask for it in one")
-	}
-	for i := 2; i < len(museumRows); i++ {
-		if r := museumAskOf(t, true, museumRows[i:i+1], i+1); !Fits(r, true) {
-			t.Errorf("row %d alone doesn't fit:\n%s", i+1, dialog(t, r, true))
+	for name, rows := range map[string][][]string{"9 columns": museumRows, "11 columns": museumRows11()} {
+		if whole := museumAskOf(t, true, rows, 1); !Fits(whole, true) {
+			t.Errorf("the whole table of %s doesn't fit:\n%s", name, dialog(t, whole, true))
 		}
 	}
+}
+
+// museumRows11 is museumRows with two more columns of long words, as the agent wrote
+// them in a live drive of the museum job.
+func museumRows11() [][]string {
+	var out [][]string
+	for i, r := range museumRows {
+		row := append([]string{}, r...)
+		if i == 0 {
+			row = append(row, "Last entry", "Accessibility")
+		} else {
+			row = append(row, "45 minutes before closing", "Step-free access via the main entrance; wheelchairs available to borrow free of charge at the cloakroom")
+		}
+		out = append(out, row)
+	}
+	return out
 }
 
 // Values are the page's words: each is marked whole, a text that reads as a number

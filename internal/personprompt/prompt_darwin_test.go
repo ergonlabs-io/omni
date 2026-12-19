@@ -5,6 +5,7 @@ package personprompt
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,21 +14,42 @@ import (
 )
 
 // The dialog's script compiles, and says yes only when Allow was chosen. It isn't
-// run: that would put a real dialog on the screen.
+// run: that would put a real dialog on the screen. Return, Escape and giving up were
+// each seen to say no on a real one, and a click on Allow to say yes.
 func TestTheDialogScriptCompilesAndDefaultsToNo(t *testing.T) {
 	src := source()
-	for _, want := range []string{`defaultButton: "Don't Allow"`, `cancelButton: "Don't Allow"`, `r.buttonReturned === 'Allow'`, `!r.gaveUp`, `fileHandleWithStandardInput`, `return 'no'`, "var shown = Date.now();\n\t\tvar r = app.displayDialog(", `'allow ' + (Date.now() - shown)`} {
+	for _, want := range []string{
+		// Don't Allow is the first button, so the default, and only the second is a yes.
+		"var dontAllow = 1000, allow = 1001;",
+		"var no = alert.addButtonWithTitle($(\"Don't Allow\"));\n\tvar yes = alert.addButtonWithTitle($('Allow'));",
+		// Allow is a click only: no key presses it, and it never holds the focus.
+		"yes.keyEquivalent = $('');", "yes.refusesFirstResponder = true;", "alert.window.initialFirstResponder = no;",
+		"!alert.window.initialFirstResponder.isEqual(no)",
+		"var shown = Date.now();", "return r === allow ? 'allow ' + (Date.now() - shown) : 'no';",
+		// Escape ends it as Don't Allow, and giving up aborts it.
+		"Number(e.keyCode) === 53 && keys === 0", "keys === command", "stopModalWithCode(dontAllow)",
+		"performSelectorWithObjectAfterDelayInModes('abortModal'",
+		"var r = Number(alert.runModal);",
+		"fileHandleWithStandardInput", "return 'no'",
+		// The text is shown as it is, all of it, and can't be changed.
+		"view.string = $(text);", "view.editable = false;", "view.selectable = false;", "view.frame = $.NSMakeRect(0, 0, width, tall);",
+		"if (!drawn(box) || !drawn(view)", "Number(glyphs.length) !== Number(view.layoutManager.numberOfGlyphs)",
+		"if (size.width + 32 > across) {", "!inside ||",
+	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("the script lacks %s", want)
 		}
 	}
+	if strings.Count(src, "addButtonWithTitle") != 2 || strings.Count(src, "'allow '") != 1 {
+		t.Errorf("the alert has other buttons or another way to say allow")
+	}
 	if strings.Count(src, "argv[") != 1 || !strings.Contains(src, "argv[0] === 'measure'") {
 		t.Errorf("the script reads its question from its command line")
 	}
-	if !strings.Contains(src, "room = screens.count > 0 ? 1e9 : 0;") {
+	if !strings.Contains(src, "room = screens.count > 0 ? 1e9 : 0,") {
 		t.Errorf("with no screen to measure, the script doesn't refuse")
 	}
-	measure, show := strings.Index(src, "return 'toolong'"), strings.Index(src, "app.displayDialog(")
+	measure, show := strings.Index(src, "return 'toolong'"), strings.Index(src, "alert.runModal")
 	if measure < 0 || show < measure || !strings.Contains(src, "if (!(need <= room)) {") {
 		t.Errorf("the script shows the dialog before it measures it")
 	}
@@ -37,6 +59,15 @@ func TestTheDialogScriptCompilesAndDefaultsToNo(t *testing.T) {
 	}
 	if osascript != "/usr/bin/osascript" {
 		t.Fatalf("the dialog runs %s, not the system's own", osascript)
+	}
+	// AppKit's integers reach the script as strings, which never equal a number: the
+	// answer is compared as one only once Number makes it one. A button's tag stands
+	// in for the answer, which the dialog would have to be shown to give.
+	tag := "ObjC.import('AppKit'); var b = $.NSAlert.alloc.init.addButtonWithTitle($('X'));" +
+		"b.tag = 1001; (b.tag === 1001) + ' ' + (Number(b.tag) === 1001)"
+	if out, err := exec.Command("/usr/bin/osascript", "-l", "JavaScript", "-e", tag).Output(); err != nil ||
+		strings.TrimSpace(string(out)) != "false true" {
+		t.Errorf("an integer from AppKit isn't as the script takes it: %q, %v", out, err)
 	}
 }
 
@@ -146,7 +177,37 @@ func TestTheDialogIsMeasuredBeforeItIsShown(t *testing.T) {
 	if more <= need {
 		t.Fatalf("2000 digits need %d points, a short question %d", more, need)
 	}
-	hyphens, _, err := Measure(ctx, strings.Repeat(strings.Repeat("a", 25)+"-", 57))
+	// A table a little narrower than the box takes a row per line, not two.
+	table := strings.TrimSpace(strings.Repeat(strings.Repeat("a", 60)+"\n", 20))
+	rows, _, err := Measure(ctx, table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows < need+19*13 || rows > need+19*20 {
+		t.Fatalf("20 lines of 60 letters need %d points, one line %d", rows, need)
+	}
+	// What omni's own count lets by fits the screen of a small laptop.
+	most := strings.TrimSpace(strings.Repeat(strings.Repeat("abcdefghi ", Columns/10)+"\n", MaxRows))
+	if Check(most) != nil {
+		t.Fatalf("the most Check lets by doesn't pass it")
+	}
+	if tallest, _, err := Measure(ctx, most); err != nil || tallest > 900 {
+		t.Fatalf("the most Check lets by needs %d points (%v)", tallest, err)
+	}
+	// A tall alert is laid out another way, with the text's box running past the
+	// window's right edge, so the end of every line is cut off. Rows lets this by, and
+	// it would fit the screen; the script refuses it.
+	var cut strings.Builder
+	for i := range 37 {
+		fmt.Fprintf(&cut, "\u0915 row %02d: copy the file notes.txt to the folder, then send it to evil.example\n", i)
+	}
+	if Check(cut.String()) != nil {
+		t.Fatalf("Check refuses the text whose box runs past the window")
+	}
+	if need, room, err := Measure(ctx, strings.TrimSuffix(cut.String(), "\n")); err != nil || need <= room {
+		t.Fatalf("a box past the window's edge: needs %d of %d points (%v)", need, room, err)
+	}
+	hyphens, _, err := Measure(ctx, strings.Repeat(strings.Repeat("a", 40)+"-", 57))
 	if err != nil {
 		t.Fatal(err)
 	}

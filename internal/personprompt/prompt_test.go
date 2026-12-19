@@ -56,22 +56,22 @@ func TestCheckRefusesWhatCantBeShownWhole(t *testing.T) {
 // space, a wide letter takes more of a row than a narrow one, and anything past ASCII
 // is counted as wide as the widest.
 func TestRowsCountsAsTheDialogWraps(t *testing.T) {
-	word := strings.Repeat("a", 26)
+	word := strings.Repeat("a", Columns/2+1)
 	for _, tt := range []struct {
 		name string
 		text string
 		min  int
 	}{
-		// Two 26-letter words don't fit a row of 50, so each takes one.
+		// Two words a little over half a row long don't fit one, so each takes one.
 		{"words", strings.TrimSpace(strings.Repeat(word+" ", 55)), 55},
-		{"wide letters", strings.Repeat("W", 1500), 60},
-		{"emoji", strings.Repeat("\u26a1\u2705\U0001F1E6\U0001F004", 375), 60},
+		{"wide letters", strings.Repeat("W", 30*Columns), 60},
+		{"emoji", strings.Repeat("\u26a1\u2705\U0001F1E6\U0001F004", 30*Columns/4), 60},
 		{"lines", "a\n\nb", 3},
 		// A line also wraps after a hyphen, and digits are wider than letters.
-		{"hyphens", strings.Repeat(strings.Repeat("a", 25)+"-", 57), 57},
-		{"digits", strings.Repeat("8", 1000), 30},
-		{"signs", strings.Repeat("$+<=>^~", 143), 30},
-		{"capitals", strings.Repeat("ABC", 334), 30},
+		{"hyphens", strings.Repeat(strings.Repeat("a", Columns/2)+"-", 57), 57},
+		{"digits", strings.Repeat("8", 20*Columns), 30},
+		{"signs", strings.Repeat("$+<=>^~", 20*Columns/7+1), 30},
+		{"capitals", strings.Repeat("ABC", 20*Columns/3+1), 30},
 	} {
 		if got := Rows(tt.text); got < tt.min {
 			t.Errorf("%s: Rows = %d, want at least %d", tt.name, got, tt.min)

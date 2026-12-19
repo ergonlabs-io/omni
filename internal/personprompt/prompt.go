@@ -44,11 +44,15 @@ const MinRead = 2 * time.Second
 
 // How much a prompt shows: a question that would take more than MaxRows rows of
 // Columns columns, by Rows' count, isn't asked (ErrTooLong). That count is a cheap
-// check made high on purpose; on a Mac the dialog's script then lays the text out with
-// the system's own text layout and refuses what wouldn't fit the screen.
+// check; on a Mac the dialog's script then lays the text out with the system's own
+// text layout and refuses what wouldn't fit the screen. A row of Columns is about as
+// many lowercase letters as a line of the Mac's dialog holds (its text is 520 points
+// wide), and MaxRows such lines fit the screen of a small laptop, so what Rows lets by
+// is, but for wide letters and emoji, what the dialog shows. A web job's table of
+// three rows of eleven cells fits.
 const (
-	MaxRows = 30
-	Columns = 50
+	MaxRows = 40
+	Columns = 85
 )
 
 // Hidden says whether r draws as nothing, or changes how what is near it draws:
