@@ -343,7 +343,31 @@ export function cellRows(patch: OfficePatch): CellRow[] {
     const a = minus ? lineParts(minus.text) : undefined
     const b = plus ? lineParts(plus.text) : undefined
     const place = (c.after ?? c.before)?.label ?? ''
-    rows.push({ sheet: SHEET.exec(place)?.[1] ?? place, cell: b?.style ?? a?.style ?? '', before: a?.text, after: b?.text, verb })
+    rows.push({ sheet: SHEET.exec(place)?.[1] ?? place, cell: b?.style ?? a?.style ?? '', before: a?.text && cellWords(a.text), after: b?.text && cellWords(b.text), verb })
+  }
+  return rows
+}
+
+// cellWords puts a cell's text as the diff has it into words a person reads: a formula
+// that was saved without its value is "not worked out yet", and the change of a cell's
+// kind says what it became rather than naming the file's internals.
+export function cellWords(text: string): string {
+  return text
+    .replace(/ \(value type: (\w+)\)$/, (_, kind: string) => ` (as ${kind === 'number' ? 'a number' : kind})`)
+    .replace(/→ \(no value saved\)/, '→ not worked out yet')
+}
+
+// chartRows is the charts a turn added, removed or changed in a workbook, one plain
+// sentence each: the pane can't draw them, so it says what they are.
+export function chartRows(patch: OfficePatch): { verb: Verb; text: string }[] {
+  const rows: { verb: Verb; text: string }[] = []
+  for (const c of patch.changes) {
+    const { verb, noun } = verbOf(c.kind)
+    if (noun !== 'chart') continue
+    const line = c.lines.find((l) => l.op === '+') ?? c.lines[0]
+    const text = line ? lineParts(line.text).text : 'a chart'
+    const sheet = SHEET.exec((c.after ?? c.before)?.label ?? '')?.[1]
+    rows.push({ verb, text: `${verb[0]!.toUpperCase()}${verb.slice(1)} a ${text}${sheet ? `, on ${sheet}` : ''}` })
   }
   return rows
 }

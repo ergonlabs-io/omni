@@ -131,7 +131,11 @@ func TestAddChartDrawsAWorkbooksCells(t *testing.T) {
 	if !strings.Contains(ct, `/xl/charts/chart1.xml`) || !strings.Contains(ct, `/xl/drawings/drawing1.xml`) {
 		t.Fatalf("the content types don't name the new parts: %s", ct)
 	}
-	sameItems(t, e.before, e.after)
+	// The view now says the sheet has a chart, and nothing else changed.
+	sameItems(t, e.before, e.after, "Sheet1.chart2")
+	if got := e.after["Sheet1.chart2"]; !strings.Contains(got, "column chart “Plants sold” of Sheet1!B1, Sheet1!A2:A4, Sheet1!B2:B4") {
+		t.Fatalf("the view says the chart is %q", got)
+	}
 }
 
 func TestAddChartIsRefusedWhereItCantBe(t *testing.T) {
@@ -149,4 +153,20 @@ func TestAddChartIsRefusedWhereItCantBe(t *testing.T) {
 			t.Errorf("%s: exit %d, %q", edit, rep.Exit, rep.Error)
 		}
 	}
+}
+
+func TestAnAddedChartIsInTheWorkbooksDiff(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the document engine")
+	}
+	e := editDoc(t, "sales.xlsx", salesBook().zip(t), `{"op":"add-chart","at":"Sheet1!A1:B4","type":"column","title":"Plants sold"}`)
+	var before, after pkg
+	for n, b := range e.partsBefore {
+		before = before.set(n, b)
+	}
+	for n, b := range e.partsAft {
+		after = after.set(n, b)
+	}
+	d := workerDiff(t, "sales.xlsx", before.zip(t), after.zip(t), 0)
+	hasDiff(t, d, "@@ added chart; after sheet \"Sheet1\" @@", "column chart “Plants sold”")
 }

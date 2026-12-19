@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { initial, replay } from '@ergonlabs/omni-client'
 import { scenarios } from '../../fixtures'
-import { BOOK, bookPatch, DECK, deckPatch, DOC_TURN, PLAN, planPatch } from '../../fixtures/document'
-import { boxStyle, cellRows, changedPages, changeSummary, changeWords, checkWords, documentsIn, formatOf, lineParts, pageCounts, parseOfficePatch, rangeOf, wordDiff } from './document'
+import { BOOK, bookPatch, chartBookPatch, DECK, deckPatch, DOC_TURN, PLAN, planPatch } from '../../fixtures/document'
+import { boxStyle, cellRows, chartRows, changedPages, changeSummary, changeWords, checkWords, documentsIn, formatOf, lineParts, pageCounts, parseOfficePatch, rangeOf, wordDiff } from './document'
 import { pageRows } from './DocumentPane'
 
 const fixture = (id: string) => scenarios.find((s) => s.id === id)!
@@ -157,5 +157,15 @@ describe('spotting what changed', () => {
     expect(cellRows(parseOfficePatch(bookPatch))).toEqual([{ sheet: 'Sheet1', cell: 'B1', before: '40000', after: '52000', verb: 'changed' }])
     expect(cellRows(parseOfficePatch('@@ added cell; after sheet "Q3 plan" @@\n+ Q3 plan!5:5 (C5) C5 =SUM(C1:C4) → 10\n'))).toEqual([{ sheet: 'Q3 plan', cell: 'C5', before: undefined, after: '=SUM(C1:C4) → 10', verb: 'added' }])
     expect(cellRows(parseOfficePatch(planPatch))).toEqual([])
+  })
+
+  it('says a workbook’s cells and charts in words, not as the file holds them', () => {
+    const p = parseOfficePatch(chartBookPatch)
+    expect(cellRows(p).map((r) => [r.cell, r.before, r.after])).toEqual([
+      ['D1', undefined, 'Total'],
+      ['D2', undefined, '=B2*C2 → not worked out yet'],
+      ['B3', '25 (as a number)', '25 (as text)'],
+    ])
+    expect(chartRows(p)).toEqual([{ verb: 'added', text: 'Added a column chart “Plants sold” of Sheet1!B1, Sheet1!A2:A4, Sheet1!B2:B4, on Sheet1' }])
   })
 })

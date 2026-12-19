@@ -6,6 +6,7 @@ import {
   baseName,
   boxStyle,
   cellRows,
+  chartRows,
   changedPages,
   changeSummary,
   changeWords,
@@ -396,7 +397,8 @@ function Zoom({ unit, at, drawn, onSide, onClose }: { unit: string; at: { page: 
 function Changes({ patch, doc }: { patch: OfficePatch; doc: DocumentChange }) {
   const summary = changeSummary(patch)
   const cells = doc.format === 'xlsx' ? cellRows(patch) : []
-  const others = doc.format === 'xlsx' ? patch.changes.filter((c) => verbOf(c.kind).noun !== 'cell') : patch.changes
+  const charts = doc.format === 'xlsx' ? chartRows(patch) : []
+  const others = doc.format === 'xlsx' ? patch.changes.filter((c) => !['cell', 'chart'].includes(verbOf(c.kind).noun)) : patch.changes
   const firstOn = new Set<number>()
   return (
     <section className="document-section" aria-label="What changed">
@@ -412,6 +414,15 @@ function Changes({ patch, doc }: { patch: OfficePatch; doc: DocumentChange }) {
       )}
       {doc.format === 'xlsx' && <p className="document-quiet">omni doesn’t draw a workbook’s pages, so the cells that changed are here.</p>}
       {patch.changes.length === 0 && patch.notes.length === 0 && <p className="document-quiet">{doc.patch === undefined ? 'The turn’s diff isn’t loaded.' : 'Nothing in its text changed.'}</p>}
+      {charts.length > 0 && (
+        <ul className="document-summary" aria-label="Charts">
+          {charts.map((c) => (
+            <li key={c.text} className={`document-verb ${c.verb}`}>
+              {c.text}
+            </li>
+          ))}
+        </ul>
+      )}
       {cells.length > 0 && <CellTable rows={cells} />}
       {others.map((c, i) => {
         // The first change on a page is where that page's count in the pages above leads.

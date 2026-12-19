@@ -47,6 +47,19 @@ export const bookPatch = `@@ changed cell; before sheet "Sheet1"; after sheet "S
 + Sheet1!1:1 (B1) B1 52000
 `
 
+// A turn that added a total column and a chart: the diff as the worker writes it, with a
+// formula saved without its value and a cell that became text.
+export const chartBookPatch = `@@ added cell; after sheet "Sheet1" @@
++ Sheet1!1:1 (D1) D1 Total
+@@ added cell; after sheet "Sheet1" @@
++ Sheet1!2:2 (D2) D2 =B2*C2 → (no value saved)
+@@ changed cell; before sheet "Sheet1"; after sheet "Sheet1" @@
+- Sheet1!3:3 (B3) B3 25 (value type: number)
++ Sheet1!3:3 (B3) B3 25 (value type: text)
+@@ added chart; after sheet "Sheet1" @@
++ Sheet1.chart2 (Chart 1) column chart “Plants sold” of Sheet1!B1, Sheet1!A2:A4, Sheet1!B2:B4
+`
+
 export const planCheck: DocumentFile = {
   path: PLAN,
   opens: true,
@@ -215,6 +228,12 @@ export const documentFixtures: DocumentFixture[] = [
     title: 'A workbook',
     note: 'No pages are drawn for a workbook. The stale value the check found, and the cells that changed.',
     documents: [{ turn: DOC_TURN, path: BOOK, format: 'xlsx', change: 'modified', check: bookCheck, patch: bookPatch, omitted: 0 }],
+  },
+  {
+    id: 'workbook-chart',
+    title: 'A workbook with a chart',
+    note: 'A chart the turn added is said in a sentence, and a formula or cell kind is in plain words.',
+    documents: [{ turn: DOC_TURN, path: BOOK, format: 'xlsx', change: 'modified', check: bookCheck, patch: chartBookPatch, omitted: 0 }],
   },
   {
     id: 'checking',

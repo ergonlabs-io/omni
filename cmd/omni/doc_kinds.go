@@ -89,7 +89,8 @@ EDITS
     {"op":"format","at":"Sheet1!B2:B9","number":"#,##0.00"}   also "0.0%", "yyyy-mm-dd"
     {"op":"add-chart","at":"Sheet1!A1:C7","type":"column","title":"Sales"}
         the first column the labels, the first row the series' names; "type"
-        is column, bar, line or pie. It goes beside the cells
+        is column, bar, line or pie. It goes beside the cells. Every column
+        after the first is a series on one scale: same unit only
     {"op":"add-sheet","name":"Summary","after":"Sheet1"}
     {"op":"insert-rows","at":"Sheet1!5:7"}   {"op":"delete-rows","at":"Sheet1!5"}
     {"op":"insert-columns","at":"Sheet1!C"}  {"op":"delete-columns","at":"Sheet1!C:D"}
@@ -102,7 +103,10 @@ RECIPES
     a table:         one set over the whole range, the header row and every
                      row in its values, in one call; never a call per row
     a total column:  set the header cell and the column's formulas in one call
-    a chart:         add-chart over the labels and the values, headers included
+    a chart:         add-chart over the labels and the values, headers included. For columns
+                     not side by side, or in two units, set a small block of
+                     them (labels first) and chart that. Read shows a "chart"
+                     line; never edit chart XML by hand
 
 A workbook can't be drawn: read shows each formula's value, and is how to check
 it. The workbook is saved with every formula calculated. The answer gives the

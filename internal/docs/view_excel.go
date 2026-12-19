@@ -650,6 +650,11 @@ func (wb *workbook) drawings(ref, part string, labels []string) error {
 				if hasText(spans) {
 					wb.d.items = append(wb.d.items, ViewItem{Anchor: ref + ".shape" + nv.attr("id"), Kind: "shape", Style: nv.attr("name"), Spans: spans})
 				}
+				if k.name == "graphicFrame" {
+					if text := wb.chartText(r.Target, k); text != "" {
+						wb.d.items = append(wb.d.items, ViewItem{Anchor: ref + ".chart" + nv.attr("id"), Kind: "chart", Style: nv.attr("name"), Spans: []Span{{Text: text, Labels: ls}}})
+					}
+				}
 				if k.name == "grpSp" {
 					walk(k, h)
 				}
@@ -658,6 +663,58 @@ func (wb *workbook) drawings(ref, part string, labels []string) error {
 		walk(n, false)
 	}
 	return nil
+}
+
+// chartText says a chart in a drawing in words: its kind, its title and the cells it
+// draws, so a person and the model both see that the sheet has one, and a diff can say it
+// was added. A frame that isn't a chart, or whose chart can't be read, says nothing.
+func (wb *workbook) chartText(drawing string, frame *node) string {
+	c := firstDesc(frame, "chart")
+	if c == nil {
+		return ""
+	}
+	r, ok := wb.parts.rel(drawing, c.rid())
+	if !ok || r.External {
+		return ""
+	}
+	cn, err := wb.parts.dom(r.Target)
+	if err != nil || cn == nil {
+		return ""
+	}
+	kind := "chart"
+	var cells []string
+	cn.walk(func(x *node) bool {
+		switch x.name {
+		case "barChart":
+			kind = "column chart"
+			if x.child("barDir").attr("val") == "bar" {
+				kind = "bar chart"
+			}
+		case "lineChart", "line3DChart":
+			kind = "line chart"
+		case "pieChart", "pie3DChart", "doughnutChart":
+			kind = "pie chart"
+		case "areaChart":
+			kind = "area chart"
+		case "scatterChart":
+			kind = "scatter chart"
+		case "f":
+			if f := strings.TrimSpace(x.text); f != "" {
+				cells = append(cells, strings.ReplaceAll(f, "$", ""))
+			}
+		}
+		return true
+	})
+	out := kind
+	if t := firstDesc(cn, "title"); t != nil {
+		if title := strings.TrimSpace(textOf(t)); title != "" {
+			out += " “" + title + "”"
+		}
+	}
+	if len(cells) > 0 {
+		out += " of " + strings.Join(cells, ", ")
+	}
+	return out
 }
 
 // textOf is the text of every t under n, leaving out the elements named.
