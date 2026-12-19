@@ -123,6 +123,12 @@ func TestPeerLinkClockHoldDoesntCutOffOthers(t *testing.T) {
 	me.pin(t, other)
 	r := runRelay(t, "", "")
 	var fixed atomic.Bool
+	// What these waits are for is work, not a clock: each of the 43 envelopes is opened,
+	// checked and, the late ones, written to the inbox's store before it is
+	// acknowledged and the relay sends the next. That is about 2 to 6 seconds under
+	// race, and several times that on a machine the other sessions' tests have loaded.
+	// So the limit only bounds a hang, as the time to wait for any condition does.
+	const arrival = time.Minute
 	// More than the relay's window of messages it can't open yet, oldest first.
 	late := fast.sendTo(t, fast.sender(t), fast.dial(t, r.origin), me, "late", 40)
 	good := other.sendTo(t, other.sender(t), other.dial(t, r.origin), me, "good", 3)
@@ -130,7 +136,7 @@ func TestPeerLinkClockHoldDoesntCutOffOthers(t *testing.T) {
 		o.openHook = lateHook(&fixed)
 		o.recheck = 100 * time.Millisecond
 	})
-	waitUntil(t, "the other peer's messages to arrive", 10*time.Second, func() bool { return len(inboxBodies(t, link)) == len(good) })
+	waitUntil(t, "the other peer's messages to arrive", arrival, func() bool { return len(inboxBodies(t, link)) == len(good) })
 	checkExactlyOnce(t, link, good)
 	if _, in := link.Status(); in.Waiting != len(late) {
 		t.Errorf("waiting %d, want %d", in.Waiting, len(late))
@@ -139,7 +145,7 @@ func TestPeerLinkClockHoldDoesntCutOffOthers(t *testing.T) {
 		t.Errorf("relay %+v", s)
 	}
 	fixed.Store(true)
-	waitUntil(t, "the late ones to arrive", 10*time.Second, func() bool { return len(inboxBodies(t, link)) == len(late)+len(good) })
+	waitUntil(t, "the late ones to arrive", arrival, func() bool { return len(inboxBodies(t, link)) == len(late)+len(good) })
 	checkExactlyOnce(t, link, append(late, good...))
 }
 
