@@ -399,6 +399,16 @@ func TestANoticeClosesWithoutAskingOnlyByItsFewNames(t *testing.T) {
 	if n, _ := l.asked("browser_click", map[string]any{"ref": ref(t, read, "Close")}); n != 1 {
 		t.Error("one of three Close buttons didn't ask")
 	}
+	// Nor one whose read showed few, where the page as the click lands shows many.
+	l.gate.answer = event.AllowOnce
+	l.text("browser_navigate", map[string]any{"url": site.url("/closes-hidden")})
+	read = l.text("browser_read", map[string]any{})
+	if strings.Count(read, `"Close"`) != 1 {
+		t.Fatalf("the read showed the hidden buttons:\n%s", read)
+	}
+	if out := l.text("browser_click", map[string]any{"ref": ref(t, read, "Close")}); !strings.Contains(out, "wasn't taken") {
+		t.Errorf("a Close among three the page shows went unasked: %s", out)
+	}
 }
 
 // grantSite has the person say yes to the mock site, after reading its front page,

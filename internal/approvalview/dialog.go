@@ -157,6 +157,10 @@ func Body(w io.Writer, r event.ApprovalRequest, short bool) error {
 			label = "Exactly what it changes:"
 		case s.Tool == "trash" && s.Source == "":
 			label = "Exactly what it moves:"
+		case s.Tool == "browser_request_takeover" && s.Source == "":
+			// The agent's reason for asking the person to take the browser: its words,
+			// which send nothing.
+			label = "Its reason, in its own words:"
 		case s.Tool == "mcp" || s.Tool == "mcp_script" || strings.HasPrefix(s.Source, "mcp:"):
 			label = "Exactly what it sends:"
 		}

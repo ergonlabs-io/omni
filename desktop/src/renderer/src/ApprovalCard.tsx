@@ -180,7 +180,7 @@ export function ApprovalCard({ request, decision, tainted, taintWhy, refusal, on
             <Command command={subject.command} name="Exactly what it sends" folds={false} />
           </details>
         ) : subject.command ? (
-          <Command command={subject.command} name={request.reasonCode === 'mcp_sampling' ? 'Whole prompt' : subject.tool === 'trash' && !subject.source && !subject.wrapped ? 'Exactly what it moves' : subject.tool === 'mcp' ? 'Exactly what it sends' : 'Exactly what it runs'} folds={folds} />
+          <Command command={subject.command} name={request.reasonCode === 'mcp_sampling' ? 'Whole prompt' : subject.tool === 'trash' && !subject.source && !subject.wrapped ? 'Exactly what it moves' : subject.tool === 'browser_request_takeover' && !subject.source ? 'Its reason, in its own words' : subject.tool === 'mcp' ? 'Exactly what it sends' : 'Exactly what it runs'} folds={folds} />
         ) : (
           !known && (
             <div>

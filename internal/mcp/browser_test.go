@@ -21,6 +21,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/ergonlabs-io/omni/internal/approvalview"
 	"github.com/ergonlabs-io/omni/internal/egress"
 	"github.com/ergonlabs-io/omni/internal/enablement"
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -910,7 +911,7 @@ func TestEveryStepIsJudgedAsAnAction(t *testing.T) {
 		t.Errorf("type: %+v", a)
 	}
 	asked := l.gate.last()
-	if asked.Subject.Action == nil || asked.ReasonCode != event.ReasonAction || !strings.HasPrefix(asked.Title, "Type into a page on "+origin) {
+	if asked.Subject.Action == nil || asked.ReasonCode != event.ReasonAction || !strings.HasPrefix(asked.Title, "Type into a page on “"+origin+"”") {
 		t.Errorf("asked %+v", asked)
 	}
 	if slices.Contains(asked.Options, event.AllowAlways) {
@@ -1301,6 +1302,16 @@ func TestATakeoverWaitsForThePerson(t *testing.T) {
 	if got := l.gate.last(); got.ReasonCode != event.ReasonPersonOnly || got.Justification != "" {
 		t.Errorf("asked %+v", got)
 	}
+	// Asked as the takeover it is, with the reason as the agent's words, and the site
+	// quoted.
+	got := l.gate.last()
+	if got.Subject.Tool != takeoverTool || !strings.Contains(got.Title, "which is on “http://") {
+		t.Errorf("asked as %q: %s", got.Subject.Tool, got.Title)
+	}
+	var w strings.Builder
+	if err := approvalview.Body(&w, got, false); err != nil || !strings.Contains(w.String(), "Its reason, in its own words:") || strings.Contains(w.String(), "Exactly what it sends") {
+		t.Errorf("the dialog: %v\n%s", err, w.String())
+	}
 }
 
 // The model's reason for a takeover is shown on one line, cut short, and with any
@@ -1552,6 +1563,9 @@ func (s *mockSite) serve(w http.ResponseWriter, r *http.Request) {
 		b.WriteString(page("Shop", `<main><h1>Shop</h1><iframe src="/plain?hcaptcha.com" style="width:100vw;height:100vh"></iframe></main>`))
 	case "/closes":
 		b.WriteString(page("Closes", nav+`<main><button>Close</button><button>Close</button><button>Close</button></main>`))
+	case "/closes-hidden":
+		// Three Close buttons a person sees, two of them kept out of a read.
+		b.WriteString(page("Closes", nav+`<main><button>Close</button><div aria-hidden="true"><button>Close</button><button>Close</button></div></main>`))
 	case "/flipped":
 		fmt.Fprint(&b, s.flip.Load())
 	case "/form":
@@ -1740,7 +1754,7 @@ func TestAnAcceptOnlyCookieNoticeIsAskedPlainly(t *testing.T) {
 			t.Fatalf("accepting cookies asked %d times: %s", n, out)
 		}
 		req := l.gate.last()
-		if want := `Accept cookies on ` + origin + `: its cookie notice offers only "yes, accept all"`; !strings.HasPrefix(req.Title, want) {
+		if want := `Accept cookies on “` + origin + `”: its cookie notice offers only "yes, accept all"`; !strings.HasPrefix(req.Title, want) {
 			t.Errorf("title %q, want %q", req.Title, want)
 		}
 		if c := req.Subject.Consequence; c == nil || c.Grants != "" || !slices.ContainsFunc(c.Values, func(v event.ConsequenceValue) bool {

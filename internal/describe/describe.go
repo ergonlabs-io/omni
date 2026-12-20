@@ -65,6 +65,11 @@ func Step(r event.ApprovalRequest) (string, bool) {
 		return Unknown, false
 	}
 	switch s.Tool {
+	case "browser_request_takeover":
+		if s.Type == "tool" && s.Source == "" {
+			return "Take over the browser, then hand it back", true
+		}
+		return Unknown, false
 	case "bash":
 		line, ok := bash(s.Command)
 		if !ok {

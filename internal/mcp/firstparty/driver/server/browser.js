@@ -1741,7 +1741,7 @@ function recStatus() {
 // record is the daemon's hand on a recording, through omni_pane: start it, drain whole
 // steps, fetch a keyframe, mark an output, pause and resume, and stop. While it runs the
 // person holds the browser, so no agent's step can be taken.
-async function record(args) {
+async function record(args, lease) {
   if (!recording()) refuse('This browser doesn\'t record: only the practice browser in record mode does.');
   const want = args.do;
   switch (want) {
@@ -1753,6 +1753,9 @@ async function record(args) {
       rec.paused = false;
       rec.gen++;
       rec.navs = 0;
+      // The person is the one typing: what they type is the pane's, as in a takeover
+      // they started themselves, and no session may send it.
+      if (!state.held) state.typist = lease;
       state.held = true;
       state.actor = 'person';
       await holdOn();
@@ -2403,6 +2406,33 @@ function inPage(el, req) {
   }
 
   switch (op) {
+    case 'dismissnames': {
+      // The clicked element's name as the page has it now, and how many elements a
+      // person could press go by one of the names in token (a JSON list), counted on the
+      // live page rather than the last read: a page can add more while a step waits.
+      const names = new Set(JSON.parse(token));
+      const norm = (t) => String(t || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      const nameOf = (e) => {
+        const by = (e.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).map((id) => doc.getElementById(id)).filter(Boolean);
+        if (by.length) return norm(by.map((x) => x.textContent).join(' '));
+        if (e.hasAttribute('aria-label')) return norm(e.getAttribute('aria-label'));
+        if (e.tagName === 'INPUT') return norm(e.value || e.getAttribute('title'));
+        return norm(e.innerText || e.textContent || e.getAttribute('title'));
+      };
+      let count = 0;
+      const seen = (e) => e.getClientRects().length > 0;
+      const walk = (root) => {
+        for (const e of root.querySelectorAll('*')) {
+          if (e.shadowRoot) walk(e.shadowRoot);
+          const sel = 'button, a[href], [role=button], [role=link], input[type=button], input[type=submit], input[type=reset], input[type=image], summary, [onclick], [tabindex]';
+          // A box around a button is counted as the button, not again.
+          if (e.matches(sel) && !e.querySelector(sel) && seen(e) && names.has(nameOf(e))) count++;
+        }
+      };
+      walk(doc);
+      const press = el.closest('button, a[href], [role=button], [role=link], input, summary') || el;
+      return { own: nameOf(press), count };
+    }
     case 'mark': {
       // Hide from the snapshot what a person can't see, by marking it aria-hidden for
       // the moment the snapshot takes, which changes nothing anyone sees.
@@ -3991,7 +4021,10 @@ async function approved(id, tool, args) {
     if (p.dismiss) {
       const shownAs = state.shown.get(args.ref);
       const label = shownAs ? String(shownAs.name).trim().toLowerCase().replace(/\s+/g, ' ') : '';
-      if (!shownAs || label !== p.label || !dismissable(f, cls, shownAs.name)) {
+      // The last read is not the page as the click lands, so its name and how many
+      // share it are read again from the live page.
+      const live = await handle.evaluate(inPage, ['dismissnames', JSON.stringify(DISMISS)]).catch(() => null);
+      if (!shownAs || label !== p.label || !dismissable(f, cls, shownAs.name) || !live || live.own !== p.label || live.count < 1 || live.count > DISMISS_SHOWN) {
         refuse('The element changed after this step was approved, so it wasn\'t taken. Read the page again.');
       }
     }
@@ -4750,7 +4783,7 @@ async function pane(args, lease) {
         await browser();
         return json(await signOut(String(args.site || '')));
       case 'record':
-        return json(await record(args));
+        return json(await record(args, lease));
       case 'popout':
         if (!state.windowed) {
           const no = popOutRefusal();

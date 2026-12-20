@@ -65,6 +65,13 @@ describe('ApprovalCard', () => {
     expect(ask.indexOf('Send answer')).toBeLessThan(ask.indexOf('Decline'))
   })
 
+  it('shows a takeover’s reason as the agent’s own words, not as something sent', () => {
+    const html = draw('approval-takeover')
+    expect(html).toContain('Its reason, in its own words')
+    expect(html).not.toContain('Exactly what it sends')
+    expect(html).toContain('Sign in to the library site')
+  })
+
   it('names what goes to the Trash, and lists exactly which, one a line, with the call under Details', () => {
     const one = draw('approval-trash')
     expect(one).toContain('Move “groceries.txt” from “Documents” to the Trash')

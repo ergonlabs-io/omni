@@ -126,7 +126,7 @@ func TestAPersonIsAskedAboutTheConsequenceAndNothingThePageSays(t *testing.T) {
 	if c == nil {
 		t.Fatalf("no consequence: %+v", asked)
 	}
-	if c.Summary != "Pay on "+origin || c.Site != origin || c.SendsTo != other || c.Undo != event.UndoNo || !c.PersonOnly {
+	if c.Summary != "Pay on “"+origin+"”" || c.Site != origin || c.SendsTo != other || c.Undo != event.UndoNo || !c.PersonOnly {
 		t.Errorf("consequence: %+v", *c)
 	}
 	// Where it sends is shown whole, as a navigation's address is: the one value a

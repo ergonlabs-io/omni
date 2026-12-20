@@ -382,6 +382,19 @@ const editAsk = approval('a15', editCommand, {
   reasonCode: 'session_tainted',
   justification: null,
 })
+// The agent asks the person to take over the browser: its reason is its own words,
+// shown as they are, under a label that says so.
+const takeoverReason = 'Sign in to the library site, then hand the browser back.'
+const takeoverAsk = approval('a90', takeoverReason, {
+  subject: { type: 'tool', tool: 'browser_request_takeover', command: takeoverReason },
+  question: 'Allow omni to do this?',
+  summary: 'Take over the browser, then hand it back',
+  described: true,
+  title:
+    'The agent asks you to take over the browser, which is on “https://library.example”, for the reason below, in its own words. Do what is needed in the browser window, then answer Allow to hand the browser back, or Reject if you won\'t.',
+  reasonCode: 'person_only',
+  justification: null,
+})
 const patchText = '*** Begin Patch\n*** Add File: notes/shopping.txt\n+milk\n+bread\n*** Update File: notes/todo.txt\n@@\n-call the plumber\n+call the plumber on Monday\n*** End Patch'
 const patchCommand = JSON.stringify({ patch: patchText, workdir: '/Users/sam/Documents' })
 const patchAsk = approval('a16', patchCommand, {
@@ -997,6 +1010,15 @@ export const scenarios: Scenario[] = [
     session: session({ id: 'approval-edit', name: 'party-plans', state: 'requires_action' }),
     entries: log([you('u1', 'Move the party to Sunday at 6.'), note('n1', 'turn_started'), editAsk]),
     pending: [editAsk],
+  },
+  {
+    id: 'approval-takeover',
+    title: 'The agent asks you to take over the browser',
+    note: 'The site is quoted in omni’s question, and the agent’s reason follows as its own words.',
+    project: 'photos',
+    session: session({ id: 'approval-takeover', name: 'library-books', state: 'requires_action' }),
+    entries: log([you('u1', 'Renew my library books.'), note('n1', 'turn_started'), takeoverAsk]),
+    pending: [takeoverAsk],
   },
   {
     id: 'approval-patch',
