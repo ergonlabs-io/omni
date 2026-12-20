@@ -338,9 +338,16 @@ func TestEgressRegistriesOpenOthersAsk(t *testing.T) {
 	if got := b.sb.Waiting(); !slices.Equal(got, []string{"example.com:443"}) {
 		t.Fatalf("waiting for a person: %v", got)
 	}
+	// The proxy counts the refusal itself, for a command's result to carry.
+	if got := b.sb.Refusals(); got != 1 {
+		t.Errorf("refusals counted: %d, want 1", got)
+	}
 	b.sb.Answer("example.com:443", true)
 	out, code = b.helper(t, tools.EscalateNetwork, "connect", "example.com:443")
 	wantReached(t, out, code, "after a yes")
+	if got := b.sb.Refusals(); got != 1 {
+		t.Errorf("a connection that got through was counted as refused: %d", got)
+	}
 	// A port is a host of its own.
 	out, code = b.helper(t, tools.EscalateNetwork, "connect", "example.com:80")
 	wantRefused(t, out, code, "another port of a host opened on 443")

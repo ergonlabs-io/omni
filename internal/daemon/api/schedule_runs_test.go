@@ -322,6 +322,10 @@ func TestARefusedPathCountsAsBlocked(t *testing.T) {
 		`{"error":"/Users/v/Documents/x.txt is outside this session's folders"}`: 1,
 		`{"error":"this session has nobody to ask"}`:                             1,
 		`{"error":"no such file"}`:                                               0,
+		// A refused host is the proxy's count, not the command's words: the command
+		// printed nothing like a refusal, and may even have exited 0.
+		`{"output":"","exitCode":7,"network_refused":true}`: 1,
+		`{"output":"","exitCode":7}`:                        0,
 	} {
 		var r runReport
 		r.tool(event.ToolCall{Tool: "bash", Status: event.ToolFailed, RawOutput: []byte(out)}, func(string) {})

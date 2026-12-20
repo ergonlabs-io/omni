@@ -181,7 +181,7 @@ func (b *Bash) Run(ctx context.Context, call Call, env Env) (Result, error) {
 					return TaintFailed(err)
 				}
 			}
-			return thenAskEgress(ctx, call, "", env)(b.talk(ctx, in))
+			return thenAskEgress(ctx, call, "", env, egressRefusals(env))(b.talk(ctx, in))
 		})
 	}
 	info := CallInfo{Kind: event.ToolKindExecute, Title: title(in.Command)}
@@ -189,13 +189,17 @@ func (b *Bash) Run(ctx context.Context, call Call, env Env) (Result, error) {
 		if err != nil {
 			return failure("%v", err)
 		}
-		return thenAskEgress(ctx, call, in.Command, env)(b.run(ctx, call, in, env, started))
+		refused := egressRefusals(env)
+		return thenAskEgress(ctx, call, in.Command, env, refused)(b.run(ctx, call, in, env, started))
 	})
 }
 
 // thenAskEgress follows a call with the questions its commands, or a background
 // one's, left for a person: see askEgress.
-func thenAskEgress(ctx context.Context, call Call, command string, env Env) func(Result, error) (Result, error) {
+//
+// before is egressRefusals as the call began: a refusal since then is marked in the
+// result, as a field, so nothing has to read the command's output for it.
+func thenAskEgress(ctx context.Context, call Call, command string, env Env, before int) func(Result, error) (Result, error) {
 	return func(res Result, err error) (Result, error) {
 		if err != nil {
 			return res, err
@@ -203,6 +207,11 @@ func thenAskEgress(ctx context.Context, call Call, command string, env Env) func
 		note, err := askEgress(ctx, call, command, env)
 		if err != nil {
 			return res, err
+		}
+		if egressRefusals(env) > before {
+			if res, err = withField(res, NetworkRefusedField, true); err != nil {
+				return res, err
+			}
 		}
 		return withNote(res, note)
 	}

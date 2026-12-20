@@ -3,6 +3,7 @@
 package tools
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"sync"
@@ -149,4 +150,42 @@ func TestAFetchedPackagesReadmeDoesntTaint(t *testing.T) {
 	if got := taints(sink.snapshot()); len(got) != 0 {
 		t.Fatalf("a fetched package's README marked the session: %v", got)
 	}
+}
+
+// countingSandbox is Unconfined with a proxy that counts refusals, which a command
+// run under it can bump while it runs.
+type countingSandbox struct {
+	Unconfined
+	n *int
+}
+
+func (c countingSandbox) Refusals() int { return *c.n }
+
+// A command the proxy refused a host for is marked in its result by the count, not by
+// anything it printed: the same command that refused nothing carries no mark.
+func TestABashResultSaysTheProxyRefusedAHost(t *testing.T) {
+	var n int
+	b := newBash(t)
+	env, _ := newEnv(t)
+	env.Sandbox = countingSandbox{n: &n}
+	// The command prints nothing like a refusal and exits 0.
+	out, res := runBash(t, b, env, bashInput{Command: "true"})
+	if strings.Contains(string(res.Output), NetworkRefusedField) {
+		t.Fatalf("marked with no refusal: %s (%+v)", res.Output, out)
+	}
+	env.Sandbox = bumpingSandbox{countingSandbox{n: &n}}
+	_, res = runBash(t, b, env, bashInput{Command: "true"})
+	var got map[string]any
+	if err := json.Unmarshal(res.Output, &got); err != nil || got[NetworkRefusedField] != true {
+		t.Fatalf("not marked: %s (%v)", res.Output, err)
+	}
+}
+
+// bumpingSandbox counts a refusal as each command is confined, as if it had been
+// refused a host by the time it ended.
+type bumpingSandbox struct{ countingSandbox }
+
+func (b bumpingSandbox) Confine(cmd Command) (Command, error) {
+	*b.n++
+	return cmd, nil
 }

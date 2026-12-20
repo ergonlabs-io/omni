@@ -157,9 +157,15 @@ func (r *runReport) tool(c event.ToolCall, add func(string)) {
 	what := toolWords(c)
 	var out struct {
 		Error string `json:"error"`
+		// NetworkRefused is the sandbox's own count that its proxy refused a host while
+		// the step ran, so it needs no message to match: see tools.NetworkRefusedField.
+		NetworkRefused bool `json:"network_refused"`
 	}
 	_ = json.Unmarshal(c.RawOutput, &out)
 	switch {
+	case out.NetworkRefused:
+		r.blocked++
+		add("A safety check blocked a step: " + what)
 	case c.Status == event.ToolFailed && (strings.HasPrefix(out.Error, loop.DeniedText) || strings.Contains(out.Error, "this session has nobody to ask") || strings.Contains(out.Error, sandbox.ErrOutside.Error())):
 		r.blocked++
 		add("A safety check blocked a step: " + what)

@@ -88,8 +88,15 @@ func (s *Sandbox) startEgress(e *Egress) error {
 		// A host that is open is open by name, and a tunnel there goes to that name.
 		ServerName: true,
 		Tell:       true,
-		Resolve:    e.Resolve,
-		Dial:       e.Dial,
+		// Every refusal is counted, so a command that was refused can be told from
+		// the proxy and not from what it printed: see Refusals.
+		Observe: func(d egress.Decision) {
+			if !d.Allowed() {
+				s.refusals.Add(1)
+			}
+		},
+		Resolve: e.Resolve,
+		Dial:    e.Dial,
 	}
 	unixPath := ""
 	if _, ok := s.backend.(bubblewrap); ok {
@@ -173,6 +180,11 @@ func withProxy(env []string, port int) []string {
 }
 
 var _ tools.Egress = (*Sandbox)(nil)
+var _ tools.EgressRefusals = (*Sandbox)(nil)
+
+// Refusals implements tools.EgressRefusals: the connections the proxy has refused,
+// for any reason, since the sandbox started.
+func (s *Sandbox) Refusals() int { return int(s.refusals.Load()) }
 
 // Waiting implements tools.Egress.
 func (s *Sandbox) Waiting() []string {

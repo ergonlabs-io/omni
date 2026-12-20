@@ -122,6 +122,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/config"
@@ -245,9 +246,10 @@ type Sandbox struct {
 
 	proxy       *egress.Proxy // nil with no Options.Egress
 	rules       *egress.Rules
-	egressSock  string // the proxy's Unix socket, on Linux
-	releasePort func() // takes the proxy's port off omni's own
-	bridge      string // this program, which bridges into a Linux namespace
+	egressSock  string       // the proxy's Unix socket, on Linux
+	releasePort func()       // takes the proxy's port off omni's own
+	bridge      string       // this program, which bridges into a Linux namespace
+	refusals    atomic.Int64 // connections the proxy refused
 }
 
 var _ tools.Sandbox = (*Sandbox)(nil)

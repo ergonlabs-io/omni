@@ -100,6 +100,43 @@ func askEgress(ctx context.Context, call Call, command string, env Env) (string,
 	return strings.Join(notes, "; "), nil
 }
 
+// NetworkRefusedField is the field of a bash result that is true when the sandbox's
+// proxy refused a connection while the call ran, whatever the command printed or its
+// exit code said. It is omni's own, never the command's: a count made in the proxy.
+const NetworkRefusedField = "network_refused"
+
+// EgressRefusals is a sandbox whose proxy counts the connections it has refused.
+type EgressRefusals interface {
+	Refusals() int
+}
+
+// egressRefusals is how many connections the session's proxy has refused so far.
+func egressRefusals(env Env) int {
+	if r, ok := env.Sandbox.(EgressRefusals); ok {
+		return r.Refusals()
+	}
+	return 0
+}
+
+// withField sets one field of a result's JSON output, keeping everything else.
+func withField(res Result, name string, value any) (Result, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(res.Output, &fields); err != nil || fields == nil {
+		return res, err
+	}
+	enc, err := json.Marshal(value)
+	if err != nil {
+		return res, err
+	}
+	fields[name] = enc
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return res, err
+	}
+	res.Output = out
+	return res, nil
+}
+
 // withNote adds to a result's note, keeping everything else it says.
 func withNote(res Result, note string) (Result, error) {
 	if note == "" {
