@@ -13,6 +13,7 @@ import {
   optionLabel,
   scopeLabel,
 } from '@ergonlabs/omni-client'
+import { pauseWords, usePausedFor } from './asksPaused'
 import { askedFor, callArgs, editParts, fullReach, type Part, networkReach, sites, unaskedWords, WHY_ASKED_LEAD, WHY_ASKED_TAIL } from './approvalWords'
 import { AskCard } from './AskCard'
 import { sourceName } from './askForm'
@@ -46,6 +47,7 @@ type Props = {
 export function ApprovalCard({ request, decision, tainted, taintWhy, refusal, onDecide, readCapture, whole: given, here = appApproves(), stops = false }: Props) {
   const whole = useWholeAddress(request.subject.consequence, request.subject.action, !decision && request.subject.type !== 'ask', readCapture, given)
   const [telling, setTelling] = useState(false)
+  const pausedFor = usePausedFor()
   if (decision?.isAutomatic) {
     return (
       <div className="line">
@@ -76,6 +78,11 @@ export function ApprovalCard({ request, decision, tainted, taintWhy, refusal, on
   // A Trash call omni could say is drawn as the exact paths, one a line, with the call as
   // sent one press away.
   const moves = trashed.length > 0 ? [{ label: 'Exactly what it moves', text: trashed.join('\n') }] : undefined
+  // While the daemon won't ask after a no, an Allow that goes to its dialog is off and
+  // says why. A browser step's press can be the yes itself from the signed app, which
+  // the pause doesn't hold back, so it stays on there, with the same words.
+  const paused = pausedFor > 0 && (tainted || request.reasonCode === 'person_only')
+  const held = paused && !BROWSER_TIERS.has(subject.action?.tier ?? '')
 
   return (
     <section className="card" aria-label="Approval request">
@@ -211,13 +218,18 @@ export function ApprovalCard({ request, decision, tainted, taintWhy, refusal, on
         )}
         {refusal && <AtATerminal refusal={refusal} here={here} browser={BROWSER_TIERS.has(subject.action?.tier ?? '')} />}
         {gate === 'closed' && <div className="label">What omni kept for this step doesn’t match what it asks, so it can’t be allowed. Reject it, and the agent can try again.</div>}
+        {paused && (
+          <div className="label paused" role="status">
+            {pauseWords(pausedFor)}
+          </div>
+        )}
         {gate === 'wait' && <div className="label">Allowing waits until {expectsAddress(subject.consequence) ? 'the whole address' : 'what it types'} has been read.</div>}
         <div className="acts">
           {options.map((o) => {
             const allows = o.startsWith('allow')
             if (allows && gate === 'closed') return null
             return (
-              <button key={o} className="btn" disabled={allows && gate === 'wait'} onClick={() => onDecide(request.approvalId, o)}>
+              <button key={o} className="btn" disabled={allows && (gate === 'wait' || held)} onClick={() => onDecide(request.approvalId, o)}>
                 {o === 'allow_once' && grantsSite(subject.consequence) ? 'Allow for this task' : optionLabel(o)}
                 {allows && gate === 'blind' && (expectsAddress(subject.consequence) ? ' without seeing the whole address' : ' without seeing what it types')}
               </button>

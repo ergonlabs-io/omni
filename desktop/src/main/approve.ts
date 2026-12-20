@@ -31,7 +31,9 @@ import { OmniClient, RpcError, type Transport } from '@ergonlabs/omni-client'
 export type ApproveInput = { sessionId: string; approvalId: string; decision: string; clientMsgId: string; response?: unknown; message?: string }
 
 // ApproveAnswer is never an exception: Electron prints a handler's error to stderr.
-export type ApproveAnswer = { ok: true } | { ok: false; problem: string; cancelled?: boolean; code?: string }
+// retryAfterMs is how long the daemon won't ask the person after a no (its asks_paused
+// refusals), for the card to say so and keep its Allow off until then.
+export type ApproveAnswer = { ok: true } | { ok: false; problem: string; cancelled?: boolean; code?: string; retryAfterMs?: number }
 
 export type ApproveDeps = {
   connect(): Promise<Transport>
@@ -92,12 +94,22 @@ export async function approve(deps: ApproveDeps, input: unknown): Promise<Approv
   } catch (error) {
     const said = error instanceof Error ? error.message : String(error)
     const code = error instanceof RpcError ? error.code : undefined
+    const wait = pausedFor(error)
+    const paused = wait ? { retryAfterMs: wait } : {}
     // The person chose Don't Allow: that is an answer, not a problem to show.
-    if (code === 'not_permitted' && /didn.t allow it/.test(said)) return { ok: false, problem: said, cancelled: true }
-    return { ok: false, problem: said || 'omni didn’t take the answer.', code }
+    if (code === 'not_permitted' && /didn.t allow it/.test(said)) return { ok: false, problem: said, cancelled: true, ...paused }
+    return { ok: false, problem: said || 'omni didn’t take the answer.', code, ...paused }
   } finally {
     client?.close()
   }
+}
+
+// pausedFor is how long the daemon said it won't ask the person, when it refused for
+// that: only ever its own wait, which nothing here can shorten.
+function pausedFor(error: unknown): number | undefined {
+  if (!(error instanceof RpcError) || error.code !== 'not_permitted' || error.data?.reasonCode !== 'asks_paused') return undefined
+  const ms = error.data.retryAfterMs
+  return typeof ms === 'number' && Number.isFinite(ms) && ms > 0 ? Math.min(ms, 24 * 3600_000) : undefined
 }
 
 // RENOUNCE is the first frame on every connection that carries the window's frames: the

@@ -573,3 +573,40 @@ func TestTheDialogNamesASessionByItsFirstMessage(t *testing.T) {
 	}
 }
 
+// After a no, omni says how long it won't ask, both with the no and with each refusal
+// while it waits, so the app can say so on the card and keep its Allow off until then.
+// Waiting it out is all a client can do: the next yes is still the person's own.
+func TestANoSaysHowLongOmniWontAsk(t *testing.T) {
+	h, f, p := confirmHarness(t)
+	_, pending := waitingFor(t, h, curl("apr_1"))
+	app := h.clientAs(f, theApp, "omni-desktop-approve")
+
+	no := refused(t, app, "approval.confirm", confirmOf(pending, "no"), CodeNotPermitted)
+	if no.Data.ReasonCode != asksPaused || no.Data.RetryAfterMs != confirmQuiet.Milliseconds() {
+		t.Fatalf("the no says %q, %dms; want %q, %dms", no.Data.ReasonCode, no.Data.RetryAfterMs, asksPaused, confirmQuiet.Milliseconds())
+	}
+	f.advance(10 * time.Second)
+	p.says(true)
+	wait := refused(t, app, "approval.confirm", confirmOf(pending, "too soon"), CodeNotPermitted)
+	if left := (confirmQuiet - 10*time.Second).Milliseconds(); wait.Data.ReasonCode != asksPaused || wait.Data.RetryAfterMs > left || wait.Data.RetryAfterMs < left-1000 {
+		t.Fatalf("the wait says %q, %dms", wait.Data.ReasonCode, wait.Data.RetryAfterMs)
+	}
+	if n := len(p.questions()); n != 1 {
+		t.Fatalf("asked %d times during the wait", n)
+	}
+	f.advance(confirmQuiet) // advance sets how far ahead the clock is
+	if rpc[SeqResult](t, app, "approval.confirm", confirmOf(pending, "yes")).Seq == 0 {
+		t.Fatal("no seq after the wait")
+	}
+	if n := len(p.questions()); n != 2 {
+		t.Fatalf("the yes after the wait was asked %d times in all, want 2", n)
+	}
+}
+
+func TestRetryMsIsNeverEarly(t *testing.T) {
+	for d, want := range map[time.Duration]int64{0: 0, -time.Second: 0, time.Nanosecond: 1, 1500 * time.Microsecond: 2, 30 * time.Second: 30000} {
+		if got := retryMs(d); got != want {
+			t.Errorf("retryMs(%v) = %d, want %d", d, got, want)
+		}
+	}
+}

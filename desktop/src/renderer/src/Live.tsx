@@ -374,6 +374,7 @@ function LiveSession({ client, item, spent, active, inspector, panes, status, mc
   const reading = useRef<Promise<Following>>(undefined) // the follow on the current connection, once it has opened
   const [problem, setProblem] = useState<string>()
   const [refused, setRefused] = useState<string>() // what the daemon said to the last action
+  const [pausedUntil, setPausedUntil] = useState<number>() // when the daemon asks the person again after a no (asksPaused)
   const senders = useSenders(client, log, names)
 
   useEffect(() => {
@@ -509,7 +510,7 @@ function LiveSession({ client, item, spent, active, inspector, panes, status, mc
       const no = decision.startsWith('reject')
       const said = { ...(message && no ? { message } : {}), ...(stop && no ? { stop: true } : {}) }
       const input = { sessionId: id, approvalId, decision, response, clientMsgId: newMsgId(), ...said }
-      void decideAs({ tainted: item.session.tainted, app: window.omni?.approvals, pipe: () => connected().call('approval.decide', input as never), input }).then(
+      void decideAs({ tainted: item.session.tainted, app: window.omni?.approvals, pipe: () => connected().call('approval.decide', input as never), input, onPaused: setPausedUntil }).then(
         (problem) => problem && setRefused(problem),
         (e: unknown) => setRefused(e instanceof Error ? e.message : String(e)),
       )
@@ -518,7 +519,7 @@ function LiveSession({ client, item, spent, active, inspector, panes, status, mc
 
   return (
     <div className="slot" hidden={!active}>
-      <SessionFrame model={{ ...item, problem: refused ?? problem, senders, spent }} log={log} actions={actions} active={active} inspector={inspector} offline={!client} panes={panes} status={status} target={target} far={far} />
+      <SessionFrame model={{ ...item, problem: refused ?? problem, senders, spent, pausedUntil }} log={log} actions={actions} active={active} inspector={inspector} offline={!client} panes={panes} status={status} target={target} far={far} />
     </div>
   )
 }

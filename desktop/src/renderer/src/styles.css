@@ -408,6 +408,7 @@ button.tool-row:hover .t { text-decoration: none; }
 .hidden-char { color: var(--amber); background: var(--amber-soft); border-radius: 3px; padding: 0 3px; font-size: 10px; }
 .why { padding-left: var(--s3); box-shadow: inset 2px 0 0 var(--line-strong); }
 .why .label { margin-bottom: 0; }
+.label.paused { color: var(--text-2); }
 .why-text { font-style: italic; color: var(--text-2); overflow-wrap: anywhere; }
 .ask { display: grid; gap: var(--s3); }
 .ask label { display: grid; gap: var(--s1); min-width: 0; color: var(--text-2); font: var(--type-sm); overflow-wrap: anywhere; }

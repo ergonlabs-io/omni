@@ -48,7 +48,7 @@ import type { Decide } from './useScenarioLog'
 import { DEFAULT_VIEW, load, type Panes } from './useView'
 import { wrappedWhere } from './wrappedWhere'
 
-export type SessionModel = Pick<Scenario, 'project' | 'session' | 'failed' | 'problem' | 'senders' | 'earlier'> & { chips?: Chip[]; dropping?: boolean; stuckStop?: boolean; spent?: number | undefined }
+export type SessionModel = Pick<Scenario, 'project' | 'session' | 'failed' | 'problem' | 'senders' | 'earlier' | 'pausedUntil'> & { chips?: Chip[]; dropping?: boolean; stuckStop?: boolean; spent?: number | undefined }
 
 export type Actions = {
   send: (text: string, clientMsgId: string, files: string[]) => Promise<void>

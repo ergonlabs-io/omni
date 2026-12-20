@@ -18,7 +18,7 @@ type Said = { method: string; params: Record<string, unknown> }
 
 // fakeDaemon answers as the daemon would, with refuse[method] as a refusal. Nothing
 // here asks a person: the daemon does that, and this is not the daemon.
-function fakeDaemon(waiting: ApprovalRequest[], refuse: Record<string, string> = {}, challenge?: string) {
+function fakeDaemon(waiting: ApprovalRequest[], refuse: Record<string, string> = {}, challenge?: string, refusal: Record<string, unknown> = {}) {
   const said: Said[] = []
   let closed = false
   const transport: Transport = {
@@ -26,7 +26,7 @@ function fakeDaemon(waiting: ApprovalRequest[], refuse: Record<string, string> =
       const m = JSON.parse(frame) as { id: number; method: string; params: Record<string, unknown> }
       said.push({ method: m.method, params: m.params })
       let reply: object
-      if (refuse[m.method]) reply = { error: { code: -32000, message: refuse[m.method], data: { code: 'not_permitted' } } }
+      if (refuse[m.method]) reply = { error: { code: -32000, message: refuse[m.method], data: { code: 'not_permitted', ...refusal } } }
       else if (m.method === 'daemon.hello') reply = { result: { protocol: 1, daemon: { version: 'test', device: 'test' }, capabilities: [], grants: ['*'] } }
       else if (m.method === 'approval.list') reply = { result: { approvals: waiting.map((r) => ({ sessionId: 'ses_1', request: r, digest: DIGEST })) } }
       else if (m.method === 'approval.confirm') reply = { result: { seq: 9 } }
@@ -104,5 +104,15 @@ describe('approve', () => {
       expect((await approve({ connect, version: '1' }, bad)).ok).toBe(false)
     }
     expect(connect).not.toHaveBeenCalled()
+  })
+
+  it('says how long the daemon won’t ask after a no, and only when it says so', async () => {
+    const paused = { reasonCode: 'asks_paused', retryAfterMs: 30000 }
+    const no = fakeDaemon([request()], { 'approval.confirm': 'you didn’t allow it, so nothing was answered' }, undefined, paused)
+    expect(await approve({ connect: no.connect, version: '1' }, input)).toMatchObject({ ok: false, cancelled: true, retryAfterMs: 30000 })
+    const wait = fakeDaemon([request()], { 'approval.confirm': 'omni won’t ask you for 20 seconds' }, undefined, { ...paused, retryAfterMs: 20000 })
+    expect(await approve({ connect: wait.connect, version: '1' }, input)).toMatchObject({ ok: false, code: 'not_permitted', retryAfterMs: 20000 })
+    const other = fakeDaemon([request()], { 'approval.confirm': 'started by a session' }, undefined, { retryAfterMs: 20000 })
+    expect(await approve({ connect: other.connect, version: '1' }, input)).not.toHaveProperty('retryAfterMs')
   })
 })

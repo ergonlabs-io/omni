@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { type ApprovalRefusal, type ApprovalRequest, optionLabel } from '@ergonlabs/omni-client'
+import { pauseWords, usePausedFor } from './asksPaused'
 import { appApproves, AtATerminal, openOptions } from './AtATerminal'
 import { answerOf, askFields, type AskField, type AskValue, type AskValues, fieldProblem, sourceName, startValues } from './askForm'
 import { Icon } from './Icon'
@@ -28,6 +29,9 @@ export function AskCard({ request, tainted, refusal, onDecide, here = appApprove
   const answer = fields && answerOf(fields, values)
   const options = openOptions(request, refusal, here).filter((o) => fields || o !== 'allow_once')
   const answerable = options.includes('allow_once')
+  // While the daemon won't ask after a no, an answer that goes to its dialog waits (asksPaused).
+  const pausedFor = usePausedFor()
+  const held = pausedFor > 0 && (tainted || request.reasonCode === 'person_only')
 
   return (
     <section className="card" aria-label="Question from a server">
@@ -77,9 +81,14 @@ export function AskCard({ request, tainted, refusal, onDecide, here = appApprove
           </div>
         )}
         {refusal && <AtATerminal refusal={refusal} here={here} />}
+        {held && (
+          <div className="label paused" role="status">
+            {pauseWords(pausedFor)}
+          </div>
+        )}
         <div className="acts">
           {options.map((o) => (
-            <button key={o} className="btn" disabled={o === 'allow_once' && !answer} onClick={() => onDecide(request.approvalId, o, o === 'allow_once' ? answer : undefined)}>
+            <button key={o} className="btn" disabled={o === 'allow_once' && (!answer || held)} onClick={() => onDecide(request.approvalId, o, o === 'allow_once' ? answer : undefined)}>
               {askLabel(o)}
             </button>
           ))}

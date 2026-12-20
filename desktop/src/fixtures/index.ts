@@ -20,6 +20,7 @@ export type Scenario = {
   unread?: boolean
   failed?: boolean
   problem?: string // a call that failed, shown above the transcript
+  pausedUntil?: number // when the daemon will ask again after a no, as Date.now() counts (asksPaused)
   openFile?: string // a file open in the diff view
   offline?: boolean // the connection dropped with this session open
   status?: StatusResult // what daemon.status said
@@ -1181,6 +1182,16 @@ export const scenarios: Scenario[] = [
     entries: log([you('u1', 'Give the holiday photos better names.'), note('n1', 'turn_started'), { id: 'tn', kind: 'taint', reason: 'Read an email', source: 'mail' }, renameAsk]),
     pending: [renameAsk],
     problem: "you said no to several requests just now, so omni won't ask you to allow anything for 4 minutes. You can still reject what you don't want",
+  },
+  {
+    id: 'approval-paused',
+    title: 'Allow waits after a no',
+    note: 'After a no in omni’s dialog, the card says how long omni waits before it asks again, and its Allow is off until then. Reject still works.',
+    project: 'photos',
+    session: session({ id: 'approval-paused', name: 'holiday-photos', state: 'requires_action', tainted: true }),
+    entries: log([you('u1', 'Give the holiday photos better names.'), note('n1', 'turn_started'), { id: 'tn', kind: 'taint', reason: 'Read an email', source: 'mail' }, renameAsk]),
+    pending: [renameAsk],
+    pausedUntil: Date.now() + 25_000,
   },
   {
     id: 'approval-history',

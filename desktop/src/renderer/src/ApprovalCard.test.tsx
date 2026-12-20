@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { type ApprovalRequest, initial, isKind, replay } from '@ergonlabs/omni-client'
 import { scenarios } from '../../fixtures'
 import { ApprovalCard, TellWhy, WholeAddressView } from './ApprovalCard'
+import { AsksPaused } from './asksPaused'
 import { askedFor, fullReach } from './approvalWords'
 import { followWholeAddress, type ReadCapture, readWholeAddresses, WHOLE_ENDS, type WholeAddresses } from './consequence'
 
@@ -24,7 +25,44 @@ const request = (id: string): ApprovalRequest => {
 const draw = (id: string, session = fixture(id).session, ask = request(id), here = false) =>
   renderToStaticMarkup(<ApprovalCard request={ask} tainted={session.tainted} refusal={session.approvalRefused} onDecide={() => {}} onTellWhy={() => {}} here={here} />)
 
+const drawPaused = (id: string, until: number | undefined, tainted = fixture(id).session.tainted, here = false, ask = request(id)) =>
+  renderToStaticMarkup(
+    <AsksPaused.Provider value={until}>
+      <ApprovalCard request={ask} tainted={tainted} refusal={fixture(id).session.approvalRefused} onDecide={() => {}} here={here} />
+    </AsksPaused.Provider>,
+  )
+
+const allowOff = (html: string) => /<button class="btn" disabled="">Allow( once| for this task)?<\/button>/.test(html)
+
 describe('ApprovalCard', () => {
+  // After a no in omni's dialog the daemon won't ask for a while: an Allow that goes to the
+  // dialog is off and says why, and only for as long as the daemon said.
+  it('turns Allow off and says why while omni waits after a no', () => {
+    const html = drawPaused('approval-paused', Date.now() + 25_000)
+    expect(html).toContain('Allow won’t count for 25 seconds')
+    expect(allowOff(html)).toBe(true)
+    expect(html).toMatch(/<button class="btn">Reject<\/button>/)
+    for (const [until, tainted] of [
+      [undefined, true],
+      [Date.now() - 1, true],
+      [Date.now() + 25_000, false],
+    ] as const) {
+      const shown = drawPaused('approval-paused', until, tainted)
+      expect(allowOff(shown)).toBe(false)
+      expect(shown).not.toContain('won’t count')
+    }
+  })
+  it('leaves a browser step’s Allow on while omni waits, as its press can be the yes, and says so', () => {
+    const click = request('approval-click')
+    const browser = { ...click, subject: { ...click.subject, action: { ...click.subject.action!, tier: '0' } } } as ApprovalRequest
+    const html = drawPaused('approval-click', Date.now() + 25_000, true, true, browser)
+    expect(html).toContain('won’t count for')
+    // Allow is as it would be with no wait (here, waiting on the address being read).
+    expect(html.replace(/<div class="label paused"[^]*?<\/div>/, '')).toBe(drawPaused('approval-click', undefined, true, true, browser))
+    // A step in no browser tier keeps the dialog, so it waits.
+    expect(allowOff(drawPaused('approval-paused', Date.now() + 25_000, true, true))).toBe(true)
+  })
+
   // The plain question for an MCP server says nothing of where it is; what omni found
   // does, a look-alike warning included, and is shown under it.
   it('shows what omni found about an MCP server under the plain question', () => {

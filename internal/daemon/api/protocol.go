@@ -162,7 +162,7 @@ type ErrorData struct {
 	Range        *ProtocolRange          `json:"range,omitempty"`     // version_mismatch
 	Update       string                  `json:"update,omitempty"`    // version_mismatch: "client" or "daemon"
 	RetryAfterMs int64                   `json:"retryAfterMs,omitempty"`
-	ReasonCode   string                  `json:"reasonCode,omitempty"` // attachment_refused, session_busy
+	ReasonCode   string                  `json:"reasonCode,omitempty"` // attachment_refused, session_busy, asks_paused
 	Loosened     []config.Loosening      `json:"loosened,omitempty"`   // confirmation_required
 }
 

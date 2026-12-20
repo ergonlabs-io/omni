@@ -157,31 +157,54 @@ func waitWords(d time.Duration) string {
 	return fmt.Sprintf("%d minutes", int((d+time.Minute-1)/time.Minute))
 }
 
+// asksPaused is the reasonCode of a refusal because omni isn't asking for a while
+// after a no. Its retryAfterMs is how long until it would ask again, so a client can
+// say so where the person pressed, and turn its Allow off until then. It is only
+// ever the daemon's own wait: no client can shorten it, and a yes still needs the
+// person's Allow in the dialog after it.
+const asksPaused = "asks_paused"
+
+// paused is a refusal for a wait of d after a no, which says how long it is.
+func paused(d time.Duration, format string, a ...any) *Error {
+	e := fail(rpcServerError, CodeNotPermitted, format, a...)
+	e.Data.ReasonCode, e.Data.RetryAfterMs = asksPaused, retryMs(d)
+	return e
+}
+
+// retryMs is d in milliseconds, rounded up, so that a client waiting it out is never
+// early.
+func retryMs(d time.Duration) int64 {
+	return int64((max(d, 0) + time.Millisecond - 1) / time.Millisecond)
+}
+
 // begin takes the one prompt there is, for a request of session's. end says how it
-// went, and when.
-func (q *confirms) begin(session event.SessionID, now time.Time) (end func(said dialogEnd, at time.Time), err error) {
+// went, and when, and returns how long from then this session's requests aren't
+// asked about: none after a yes.
+func (q *confirms) begin(session event.SessionID, now time.Time) (end func(said dialogEnd, at time.Time) time.Duration, err error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	switch r := q.sessions[session]; {
 	case q.asking:
 		return nil, fail(rpcServerError, CodeSessionBusy, "omni is already asking you about something: answer that first")
 	case now.Before(q.ended.Add(promptGap)):
-		return nil, fail(rpcServerError, CodeSessionBusy, "omni asked you something a moment ago: try again in %s", waitWords(q.ended.Add(promptGap).Sub(now)))
+		e := fail(rpcServerError, CodeSessionBusy, "omni asked you something a moment ago: try again in %s", waitWords(q.ended.Add(promptGap).Sub(now)))
+		e.Data.RetryAfterMs = retryMs(q.ended.Add(promptGap).Sub(now))
+		return nil, e
 	case now.Before(q.quiet):
 		// After several nos, from any sessions: new sessions don't get around it.
-		return nil, notConfirmed("you said no to several requests just now, so omni won't ask you to allow anything for %s. You can still reject what you don't want", waitWords(q.quiet.Sub(now)))
+		return nil, paused(q.quiet.Sub(now), "you said no to several requests just now, so omni won't ask you to allow anything for %s. You can still reject what you don't want", waitWords(q.quiet.Sub(now)))
 	case r != nil && now.Before(r.until):
-		return nil, notConfirmed("you said no to a request from this session a moment ago, so omni won't ask you to allow its requests for %s", waitWords(r.until.Sub(now)))
+		return nil, paused(r.until.Sub(now), "you said no to a request from this session a moment ago, so omni won't ask you to allow its requests for %s", waitWords(r.until.Sub(now)))
 	}
 	q.asking = true
-	return func(said dialogEnd, at time.Time) {
+	return func(said dialogEnd, at time.Time) time.Duration {
 		q.mu.Lock()
 		defer q.mu.Unlock()
 		q.asking, q.ended = false, at
 		if said == answeredElsewhere {
 			// The person, or omni, ended the request while the dialog was up: that is
 			// no no of theirs to count against the session.
-			return
+			return 0
 		}
 		yes := said == saidYes
 		if q.sessions == nil {
@@ -197,7 +220,7 @@ func (q *confirms) begin(session event.SessionID, now time.Time) (end func(said 
 		if yes {
 			delete(q.sessions, session)
 			q.quiets = 0
-			return
+			return 0
 		}
 		if r == nil {
 			r = &refusals{}
@@ -210,6 +233,11 @@ func (q *confirms) begin(session event.SessionID, now time.Time) (end func(said 
 			q.quiet, q.nos = at.Add(min(manyNosQuiet<<min(q.quiets, 10), maxManyNosQuiet)), nil
 			q.quiets++
 		}
+		until := r.until
+		if q.quiet.After(until) {
+			until = q.quiet
+		}
+		return until.Sub(at)
 	}, nil
 }
 
@@ -390,6 +418,7 @@ func (c *call) approvalConfirm(p ConfirmParams) (SeqResult, error) {
 		}
 	}
 	gone := asking.Err() != nil && c.ctx.Err() == nil
+	var wait time.Duration
 	switch {
 	case gone:
 		end(answeredElsewhere, c.s.now())
@@ -397,16 +426,17 @@ func (c *call) approvalConfirm(p ConfirmParams) (SeqResult, error) {
 	case err == nil && yes:
 		end(saidYes, c.s.now())
 	default:
-		end(saidNo, c.s.now())
+		wait = end(saidNo, c.s.now())
 	}
+	// Each no says how long omni now waits before asking again (asksPaused).
 	if errors.Is(err, personprompt.ErrTooFast) {
-		return SeqResult{}, notConfirmed("%s", err)
+		return SeqResult{}, paused(wait, "%s", err)
 	}
 	if err != nil {
-		return SeqResult{}, notConfirmed("omni couldn't ask you: %v", err)
+		return SeqResult{}, paused(wait, "omni couldn't ask you: %v", err)
 	}
 	if !yes {
-		return SeqResult{}, notConfirmed("you didn't allow it, so nothing was answered")
+		return SeqResult{}, paused(wait, "you didn't allow it, so nothing was answered")
 	}
 	return c.confirmed(key, p, w)
 }

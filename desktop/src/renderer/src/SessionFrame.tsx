@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { changes, type LogState, type StatusResult } from '@ergonlabs/omni-client'
+import { AsksPaused } from './asksPaused'
 import { canStop } from './Composer'
 import type { Target } from './found'
 import { Inspector } from './Inspector'
@@ -80,23 +81,25 @@ export function SessionFrame({ model, log: live, actions, active = true, keys = 
   )
 
   return (
-    <SessionView
-      model={model}
-      log={log}
-      streaming={live.provisional}
-      actions={{ ...actions, stop }}
-      stopping={stopping}
-      files={files}
-      diffPath={diffPath}
-      onDiffPath={setDiffPath}
-      active={active}
-      keys={keys}
-      offline={offline}
-      rail={rail}
-      panes={panes}
-      status={status}
-      target={target}
-      far={far}
-    />
+    <AsksPaused.Provider value={model.pausedUntil}>
+      <SessionView
+        model={model}
+        log={log}
+        streaming={live.provisional}
+        actions={{ ...actions, stop }}
+        stopping={stopping}
+        files={files}
+        diffPath={diffPath}
+        onDiffPath={setDiffPath}
+        active={active}
+        keys={keys}
+        offline={offline}
+        rail={rail}
+        panes={panes}
+        status={status}
+        target={target}
+        far={far}
+      />
+    </AsksPaused.Provider>
   )
 }
