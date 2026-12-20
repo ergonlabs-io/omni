@@ -741,6 +741,16 @@
         "summary": {
           "type": "string"
         },
+        "unasked": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "undo": {
           "examples": [
             "yes",

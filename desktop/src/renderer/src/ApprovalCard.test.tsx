@@ -72,6 +72,11 @@ describe('ApprovalCard', () => {
     expect(draw('approval-click')).not.toContain('Inside a page of')
   })
 
+  it('says how many steps went unasked on the site before a send', () => {
+    expect(draw('approval-send-after-grant')).toContain('4 steps on this site earlier')
+    expect(draw('approval-click')).not.toContain('Done unasked')
+  })
+
   it('shows a takeover’s reason as the agent’s own words, not as something sent', () => {
     const html = draw('approval-takeover')
     expect(html).toContain('Its reason, in its own words')

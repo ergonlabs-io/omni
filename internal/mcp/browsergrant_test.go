@@ -298,6 +298,12 @@ func TestAFormOfThePersonsWordsTakesOneQuestion(t *testing.T) {
 		if c := l.gate.last().Subject.Consequence; c == nil || c.Grants != "" {
 			t.Errorf("%s offered the site: %+v", name, c)
 		}
+		// The send says how many steps went unasked before it: the second tab, the two
+		// fields typed and the size (the box and the choice are the practice browser's
+		// tools, which this browser doesn't offer), and none of the asked ones.
+		if c := l.gate.last().Subject.Consequence; c != nil && c.Unasked != 4 {
+			t.Errorf("%s: %d steps unasked, want 4", name, c.Unasked)
+		}
 	}
 	// Once other text is typed, a box asks too.
 	l.gate.answer = event.AllowOnce

@@ -317,3 +317,22 @@ func TestAFramedStepNamesThePageAroundIt(t *testing.T) {
 		}
 	}
 }
+
+// A step that sends, on a site omni took steps on without asking, says how many: what
+// they ticked, chose and typed may go with it. Not a press's question, which sends
+// nothing of its own.
+func TestASendSaysHowManyStepsWentUnasked(t *testing.T) {
+	ask := Verdict{Decision: Ask}
+	q := step(event.ClassSubmit, event.TierBrowse, event.FlowPage)
+	q.Subject.Consequence = &event.Consequence{Unasked: 3}
+	req, _ := Prompt(event.ApprovalRequest{Subject: q.Subject}, ask)
+	if c := req.Subject.Consequence; c.Unasked != 3 || !strings.Contains(req.Title, "omni took 3 steps on “https://shop.example” without asking") {
+		t.Fatalf("%+v / %q", *c, req.Title)
+	}
+	q = step(event.ClassPress, event.TierBrowse, event.FlowNone)
+	q.Subject.Consequence = &event.Consequence{Unasked: 3}
+	req, _ = Prompt(event.ApprovalRequest{Subject: q.Subject}, ask)
+	if c := req.Subject.Consequence; c.Unasked != 0 || strings.Contains(req.Title, "without asking") {
+		t.Errorf("a press: %+v / %q", *c, req.Title)
+	}
+}

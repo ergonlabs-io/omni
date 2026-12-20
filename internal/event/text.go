@@ -184,6 +184,9 @@ func (c Consequence) text(reason ApprovalReason) string {
 	if c.SendsTo != "" {
 		row += "\nsends to: " + one(c.SendsTo)
 	}
+	if c.Unasked > 0 {
+		row += fmt.Sprintf("\ntaken here without asking: %d steps", c.Unasked)
+	}
 	row += "\nbrowser: " + one(c.Browser)
 	for _, v := range c.Values {
 		label := valueWords[v.Label]

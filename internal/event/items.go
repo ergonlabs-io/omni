@@ -550,6 +550,10 @@ type Consequence struct {
 	Inside string `json:"inside,omitempty"`
 	// SendsTo is another origin that what the step sends goes to.
 	SendsTo string `json:"sendsTo,omitempty"`
+	// Unasked is how many steps omni took on Site without asking, under the person's
+	// yes to it, before a step that sends: what those ticked, chose and typed may go
+	// with it. A count, never the page's names for what they pressed.
+	Unasked int `json:"unasked,omitempty"`
 	// Browser is which browser, and so whose sign-ins, in omni's words.
 	Browser string `json:"browser"`
 	// Data is where what the step carries comes from, in omni's words.

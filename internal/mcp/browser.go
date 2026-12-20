@@ -619,6 +619,7 @@ func (m *Servers) consequence(conn *connection, tool string, in input, plan step
 		if b := conn.browsing; b != nil {
 			before = slices.Clone(b.words[action.Origin])
 			dropped = b.dropped[action.Origin]
+			c.Unasked = b.grants.ridden[action.Origin]
 		}
 		m.mu.Unlock()
 		for _, w := range before {

@@ -57,7 +57,7 @@ func allBodies() []Body {
 				Hosts: []string{"example.com:443"}, Unasked: 3,
 				Action: &Action{Origin: "https://shop.example", Tier: TierBrowse, Class: ClassRead, Flow: FlowNone},
 				Consequence: &Consequence{
-					Summary: "Pay on https://shop.example", Site: "https://shop.example", SendsTo: "https://pay.example",
+					Summary: "Pay on https://shop.example", Site: "https://shop.example", Inside: "https://news.example", SendsTo: "https://pay.example", Unasked: 2,
 					Browser: "in the signed-out browser", Data: "It uses words from your own request.",
 					Undo: UndoNo, UndoText: "This can't be undone.", PersonOnly: true,
 					Values: []ConsequenceValue{{Label: ValueTyped, Value: "48.20", Cut: 1}},

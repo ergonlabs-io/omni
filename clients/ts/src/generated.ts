@@ -512,6 +512,7 @@ personOnly?: (boolean | null)
 sendsTo?: (string | null)
 site: string
 summary: string
+unasked?: (number | null)
 undo: string
 undoText: string
 values?: (ConsequenceValue[] | null)

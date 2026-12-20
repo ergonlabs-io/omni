@@ -353,6 +353,9 @@ function ConsequenceFacts({ consequence: c, whole }: { consequence: Consequence;
   const facts: [string, string][] = [['Site', c.site]]
   if (c.inside) facts.push(['Inside a page of', c.inside])
   if (c.sendsTo) facts.push(['Sends to', c.sendsTo])
+  // How many steps omni took on the site unasked, under the person's yes to it: what
+  // those ticked, chose or typed may go with this send. A count in omni's words only.
+  if (c.unasked) facts.push(['Done unasked', `${c.unasked} ${c.unasked === 1 ? 'step' : 'steps'} on this site earlier, under your yes to it`])
   facts.push(['Browser', c.browser])
   if (c.data) facts.push(['Data', c.data])
   facts.push(['Undo', c.undoText])

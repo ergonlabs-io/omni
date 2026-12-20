@@ -247,6 +247,29 @@ const framedAsk = approval('a33', '', {
   reasonCode: 'action',
   justification: undefined,
 })
+// A send on a site the person let omni use: it says how many steps went there unasked,
+// as what they ticked, chose and typed may go with it.
+const sendAfterGrantAsk = approval('a34', '', {
+  subject: {
+    type: 'tool',
+    tool: 'mcp',
+    command: 'browser_click {"ref":"f2e31"}',
+    action: { origin: 'https://museum.example', tier: 'browse', class: 'submit', flow: 'request' },
+    consequence: {
+      summary: 'Submit, send or publish something on “https://museum.example”',
+      site: 'https://museum.example',
+      unasked: 4,
+      browser: 'in the signed-out browser',
+      data: 'It uses words from your own request.',
+      undo: 'maybe_not',
+      undoText: 'Once sent, it may not be possible to take back.',
+      values: [{ label: 'control', value: 'button "Book a visit"' }],
+    },
+  },
+  title: 'Submit, send or publish something on “https://museum.example”, in the signed-out browser. Before this, omni took 4 steps on “https://museum.example” without asking, under your yes to it: what those ticked, chose or typed may be sent with it. Once sent, it may not be possible to take back. It uses words from your own request.',
+  reasonCode: 'action',
+  justification: undefined,
+})
 // A download asked about with the name it is saved under in the task's folder, so no
 // step after it has to move the file.
 const downloadAsk = approval('a32', '', {
@@ -920,6 +943,15 @@ export const scenarios: Scenario[] = [
     session: session({ id: 'approval-framed', name: 'museum-hours', state: 'requires_action', tainted: true, approvalRefused: refusal('approval-framed') }),
     entries: log([you('u1', 'Buy two museum tickets.'), note('n1', 'turn_started'), ...browsed, framedAsk]),
     pending: [framedAsk],
+  },
+  {
+    id: 'approval-send-after-grant',
+    title: 'Asked to send on a site it was let use',
+    note: 'The send says how many steps went unasked on the site before it, as a count: what they ticked, chose and typed may go with it.',
+    project: 'notes',
+    session: session({ id: 'approval-send-after-grant', name: 'museum-hours', state: 'requires_action', tainted: true, approvalRefused: refusal('approval-send-after-grant') }),
+    entries: log([you('u1', 'Book a museum visit for Saturday.'), note('n1', 'turn_started'), ...browsed, sendAfterGrantAsk]),
+    pending: [sendAfterGrantAsk],
   },
   {
     id: 'approval-click',

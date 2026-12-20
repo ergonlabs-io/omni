@@ -82,10 +82,13 @@ type grants struct {
 	filled    map[string]map[string]bool // fields typed into without asking, per origin
 	unasked   map[string]int             // links, presses and address words taken without asking, per origin
 	dismissed map[string]int             // notices closed without asking, per origin
+	// ridden are the steps that went to the driver on a grant, unasked, per origin:
+	// unasked counts at judge, and so may count a step that was asked after all.
+	ridden map[string]int
 }
 
 func newGrants() grants {
-	return grants{sites: map[string]bool{}, filled: map[string]map[string]bool{}, unasked: map[string]int{}, dismissed: map[string]int{}}
+	return grants{sites: map[string]bool{}, filled: map[string]map[string]bool{}, unasked: map[string]int{}, dismissed: map[string]int{}, ridden: map[string]int{}}
 }
 
 // judged is what judge made of a step: the grant the policy is told it is inside,
@@ -321,6 +324,12 @@ func (g *grants) fill(origin, field string) {
 func (g *grants) sent(tool string, j judged, action event.Action, asked bool) {
 	if j.field != "" {
 		g.fill(action.Origin, j.field)
+	}
+	if j.grant != policy.GrantNone && !asked {
+		if g.ridden == nil {
+			g.ridden = map[string]int{}
+		}
+		g.ridden[action.Origin]++
 	}
 	switch {
 	case action.Class == event.ClassDismiss:

@@ -361,6 +361,11 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 		}
 		// A yes that covers more of the session is asked as such, and only in the
 		// signed-out browser, for the steps omni lets a grant cover.
+		// A step that sends, on a site a yes let omni use, says how many steps it took
+		// there unasked: what they ticked, chose and typed may go with it.
+		if given.Unasked > 0 && ClassRank(class) >= ClassRank(event.ClassSubmit) && c.Inside == "" {
+			c.Unasked = given.Unasked
+		}
 		if a.Tier == event.TierBrowse && given.Grants == event.GrantSite && Grantable(class) && c.Inside == "" {
 			c.Grants = given.Grants
 			// The question is about the site: what a page calls the control it starts
@@ -394,6 +399,9 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 		}
 	}
 	if c.Grants == "" {
+		if c.Unasked > 0 {
+			title += fmt.Sprintf(" Before this, omni took %s on %s without asking, under your yes to it: what those ticked, chose or typed may be sent with it.", stepsWord(c.Unasked), named)
+		}
 		if c.SendsTo != "" {
 			title += " What it sends goes to " + QuotedSite(c.SendsTo) + "."
 		}
@@ -653,4 +661,11 @@ func Did(a event.Action, outcome event.StepOutcome, asked bool) string {
 		return "Stopped before it could " + would + "."
 	}
 	return "Tried to " + would + ". It may have happened: no answer came."
+}
+
+func stepsWord(n int) string {
+	if n == 1 {
+		return "1 step"
+	}
+	return fmt.Sprintf("%d steps", n)
 }
