@@ -437,6 +437,9 @@ func refusedStep(err error) error {
 		return err
 	case errors.Is(err, firstparty.ErrNotRunning):
 		return fail(rpcServerError, CodeBrowserRefused, "The browser isn't open. Open a page to start it.")
+	case errors.Is(err, firstparty.ErrNoAnswer), errors.Is(err, context.DeadlineExceeded):
+		// The transport's own words (a post to a made-up address) mean nothing to a person.
+		return fail(rpcServerError, CodeBrowserRefused, "The browser didn't answer. Try again in a moment.")
 	}
 	return fail(rpcServerError, CodeBrowserRefused, "%s", err.Error())
 }

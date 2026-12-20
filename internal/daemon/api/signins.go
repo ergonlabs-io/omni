@@ -298,6 +298,7 @@ func (c *call) browserSignOut(p BrowserSignOutParams) (BrowserSignOutResult, err
 		Left        int    `json:"left"`
 		Storage     int    `json:"storage"`
 		StorageLeft int    `json:"storageLeft"`
+		TabsLeft    int    `json:"tabsLeft"`
 		CacheLeft   bool   `json:"cacheLeft"`
 	}
 	// An answer for another site, or none, says nothing about this one.
@@ -312,6 +313,9 @@ func (c *call) browserSignOut(p BrowserSignOutParams) (BrowserSignOutResult, err
 	}
 	if got.StorageLeft != 0 {
 		return BrowserSignOutResult{}, fail(rpcServerError, CodeBrowserRefused, "Some of what %s keeps in storage couldn't be removed. Clear the project's browser to remove everything.", site)
+	}
+	if got.TabsLeft != 0 {
+		return BrowserSignOutResult{}, fail(rpcServerError, CodeBrowserRefused, "%s's cookies and storage were removed, but a tab still open on %s may be showing it signed in. Close that tab, or clear the project's browser to remove everything.", site, site)
 	}
 	// Checked last, so that its first words are true: the cookies and storage went.
 	if got.CacheLeft {

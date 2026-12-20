@@ -4935,6 +4935,16 @@ const STORES = 'local_storage,indexeddb,cache_storage,service_workers,websql,fil
 // computer are busy, even with nothing in the cache.
 const SIGNOUT_MS = 12000;
 
+// The bound is shared out so that no step can leave the next one none: the open tabs
+// are asked about by HOLD_BY and closed by TABS_BY, the clears of cookies and storage
+// end by STORAGE_BY, the read-back of cookies by READBACK_BY (whatever the clears
+// used), and the cache clear, which can take all it is given, has the rest. A
+// read-back with no time would tell the person cookies remain whether or not they do.
+const HOLD_BY = 1500;
+const TABS_BY = 3000;
+const STORAGE_BY = 7000;
+const READBACK_BY = 9000;
+
 // LATE is what within gives for a call that didn't answer in time.
 const LATE = Symbol('late');
 
@@ -4972,6 +4982,7 @@ async function signOut(site) {
 async function clearSite(site) {
   const began = Date.now();
   const deadline = began + SIGNOUT_MS;
+  const storageBy = began + STORAGE_BY;
   const under = underSite(site);
   const ours = (origin) => {
     try {
@@ -4981,9 +4992,24 @@ async function clearSite(site) {
     }
   };
   const open = state.ctx.pages().filter((x) => !x.isClosed());
-  const counted = await within(deadline, state.ctx.cookies());
+  // The tabs go first: a page that is still running can write its token back, as its
+  // unload handlers run or a refresh lands, after a clear that has been read back
+  // clean. A tab that holds the site is closed, which drops its sessionStorage and
+  // history too; the clears below see only what is left. The session that serves the
+  // clears is made before the last tab goes, so the browser is never left with none.
+  const holding = await within(began + HOLD_BY, Promise.all(open.map((pg) => holdsSite(pg, ours))));
+  const hit = holding === LATE ? open : open.filter((_, i) => holding[i]);
+  const kept = open.filter((pg) => !hit.includes(pg));
+  const opening = storageSession(kept);
+  const session = await within(storageBy, opening);
+  // A session still being made when the bound passed makes a tab of its own, which
+  // nothing would close: it is closed when it settles.
+  if (session === LATE) opening.then((s) => s.close(), () => {});
+  const cdp = session === LATE ? LATE : session.cdp;
+  const tabsLeft = (await Promise.all(hit.map((pg) => within(began + TABS_BY, pg.close().then(() => true, () => false)).then((r) => r === true)))).filter((ok) => !ok).length;
+  const counted = await within(storageBy, state.ctx.cookies());
   const before = counted === LATE ? 0 : counted.filter((c) => under.test(c.domain)).length;
-  await within(deadline, state.ctx.clearCookies({ domain: under }).catch(() => {}));
+  await within(storageBy, state.ctx.clearCookies({ domain: under }).catch(() => {}));
   const stored = [...storedOrigins().keys()].filter(ours);
   const origins = new Set(stored);
   // An address has no www. name, and Chrome refuses one as no origin at all.
@@ -4994,28 +5020,49 @@ async function clearSite(site) {
     const o = originOf(pg.url());
     if (o && ours(o)) origins.add(o);
   }
-  const cdp = await within(deadline, storageSession(open));
   // What a page stored in the last few seconds may not be on disk yet, so a storage
   // clear that didn't answer, or failed, is taken as leaving something, whatever the
   // disk says.
   const done = cdp === LATE ? LATE :
-    await within(deadline, Promise.all([...origins].map((origin) => cdp.send('Storage.clearDataForOrigin', { origin, storageTypes: STORES }).then(() => true, () => false))));
+    await within(storageBy, Promise.all([...origins].map((origin) => cdp.send('Storage.clearDataForOrigin', { origin, storageTypes: STORES }).then(() => true, () => false))));
   const storageCleared = done !== LATE && done.every(Boolean);
   // Chrome has written a clear to disk by the time it answers, so the profile says
-  // what is left.
-  const onDisk = [...storedOrigins().keys()].filter(ours).length;
-  const storageLeft = storageCleared ? onDisk : Math.max(onDisk, 1);
-  const after = await within(deadline, state.ctx.cookies());
+  // what is left. A profile folder or file that couldn't be read says nothing, so it
+  // counts as leaving something.
+  const now = storedOrigins();
+  const onDisk = [...now.keys()].filter(ours).length;
+  const storageLeft = storageCleared && !now.unreadable ? onDisk : Math.max(onDisk, 1);
+  // The read-back has a slice of its own, so a storage step that used its whole share
+  // doesn't leave it none.
+  const after = await within(began + READBACK_BY, state.ctx.cookies());
   // Cookies that couldn't be counted are taken as left, so the person is told.
   const left = after === LATE ? Math.max(before, 1) : after.filter((c) => under.test(c.domain)).length;
   // The cache clear goes last: while it runs, the browser answers nothing else about
   // cookies, so it would hold up the counts. It has what is left of the bound.
   const cacheBy = Math.min(deadline, began + (opts.signoutCacheMs ?? SIGNOUT_MS));
   const cleared = cdp === LATE ? LATE : await within(cacheBy, cdp.send('Network.clearBrowserCache').then(() => true, () => false));
+  if (session !== LATE) await within(deadline, session.close());
   // A cache clear that didn't answer is left only if the cache keeps anything: the
   // browser starts with no room for one on disk (launchArgs), so it normally holds none.
   const cacheLeft = cleared !== true && cacheKeepsPages();
-  return { site, removed: Math.max(0, before - left), left, storage: stored.length, storageLeft, cacheLeft };
+  return { site, removed: Math.max(0, before - left), left, storage: stored.length, storageLeft, tabsLeft, cacheLeft };
+}
+
+// holdsSite says a tab has the site: it is on it, has it in a frame, or has it behind it
+// in its history, where the back/forward cache can keep a signed-in page. One that
+// can't be asked is taken as holding it.
+async function holdsSite(pg, ours) {
+  try {
+    const hit = (u) => {
+      const o = originOf(u);
+      return !!o && ours(o);
+    };
+    if (hit(pg.url()) || pg.frames().some((f) => hit(f.url()))) return true;
+    const h = await (await cdpFor(pg)).send('Page.getNavigationHistory');
+    return h.entries.some((e) => hit(e.url));
+  } catch {
+    return true;
+  }
 }
 
 // cacheKeepsPages says the profile's HTTP cache holds anything on disk: any file in its
@@ -5032,9 +5079,21 @@ function cacheKeepsPages() {
 
 // storageSession is a page's DevTools session, which the Storage domain answers on for
 // any origin: an open page's, or a tab opened for it when there is none.
+// It gives its session and a close for the tab it had to make, if any.
 async function storageSession(open) {
-  const pg = open[0] || state.page || (await ownPage(state.ctx));
-  return cdpFor(pg);
+  const have = open[0];
+  if (have) return { cdp: await cdpFor(have), close: async () => {} };
+  const own = await ownPage(state.ctx);
+  // The tab it made stays as the browser's blank one if nothing else is open.
+  const spare = async () => {
+    if (state.ctx.pages().some((x) => x !== own && !x.isClosed())) await own.close().catch(() => {});
+  };
+  try {
+    return { cdp: await cdpFor(own), close: spare };
+  } catch (e) {
+    await spare();
+    throw e;
+  }
 }
 
 // ------------------------------------------------- what the profile stores --
@@ -5073,71 +5132,89 @@ function siteData() {
 function storedOrigins() {
   const dir = siteData();
   const out = new Map();
+  // gap counts what couldn't be read: a folder or file that fails to read is not the
+  // same as one with nothing in it, so the answer carries it as unreadable.
+  const gap = { n: 0 };
   const add = (raw, kind) => {
     const o = originOf(raw);
     if (!o) return;
     if (!out.has(o)) out.set(o, new Set());
     out.get(o).add(kind);
   };
-  for (const k of leveldbKeys(path.join(dir, 'Local Storage', 'leveldb'))) {
+  for (const k of leveldbKeys(path.join(dir, 'Local Storage', 'leveldb'), gap)) {
     if (k.startsWith('META:')) add(k.slice(5), 'localStorage');
   }
   // <scheme>_<host>_<port>.indexeddb.leveldb, where port 0 is the scheme's own.
-  for (const name of entriesOf(path.join(dir, 'IndexedDB'))) {
+  for (const name of entriesOf(path.join(dir, 'IndexedDB'), gap)) {
     const m = /^(https?)_(.+)_(\d+)\.indexeddb\.(leveldb|blob)$/.exec(name);
     if (m) add(`${m[1]}://${m[2]}${m[3] === '0' ? '' : `:${m[3]}`}`, 'indexedDB');
   }
   const caches = path.join(dir, 'Service Worker', 'CacheStorage');
-  for (const name of entriesOf(caches)) {
-    const key = storageKeyIn(path.join(caches, name, 'index.txt'));
+  for (const name of entriesOf(caches, gap)) {
+    const key = storageKeyIn(path.join(caches, name, 'index.txt'), gap);
     if (key) add(key, 'cacheStorage');
   }
-  for (const k of leveldbKeys(path.join(dir, 'File System', 'Origins'))) {
+  for (const k of leveldbKeys(path.join(dir, 'File System', 'Origins'), gap)) {
     if (k.startsWith('ORIGIN:')) add(k.slice(7), 'fileSystem');
   }
   // A bucket's folder is its number, under which each kind has a folder of its own.
-  const buckets = entriesOf(path.join(dir, 'WebStorage')).filter((n) => /^\d+$/.test(n));
+  const buckets = entriesOf(path.join(dir, 'WebStorage'), gap).filter((n) => /^\d+$/.test(n));
   if (buckets.length) {
-    const keys = bucketKeys(path.join(dir, 'WebStorage', 'QuotaManager'));
+    const keys = bucketKeys(path.join(dir, 'WebStorage', 'QuotaManager'), gap);
     for (const id of buckets) {
       const key = keys.get(id);
-      if (!key) continue;
-      for (const kind of entriesOf(path.join(dir, 'WebStorage', id))) {
+      const kinds = entriesOf(path.join(dir, 'WebStorage', id), gap);
+      if (!key) {
+        // A bucket with something in it that the quota database doesn't name can't
+        // be told from another site's.
+        if (kinds.length) gap.n++;
+        continue;
+      }
+      for (const kind of kinds) {
         add(key, { IndexedDB: 'indexedDB', CacheStorage: 'cacheStorage' }[kind] || 'fileSystem');
       }
     }
   }
+  out.unreadable = gap.n > 0;
   return out;
 }
 
-function entriesOf(dir) {
+// entriesOf lists a folder. One that isn't there holds nothing; one that can't be read
+// is a gap, when the caller keeps count.
+function entriesOf(dir, gap) {
   try {
     return fs.readdirSync(dir);
-  } catch {
+  } catch (e) {
+    if (gap && e.code !== 'ENOENT' && e.code !== 'ENOTDIR') gap.n++;
     return [];
   }
 }
 
 // storageKeyIn is the storage key a Cache Storage index names, as an origin.
-function storageKeyIn(file) {
+function storageKeyIn(file, gap) {
   try {
     const m = /https?:\/\/[^/\x00-\x20\x7f-\xff]+/.exec(fs.readFileSync(file).toString('latin1'));
     return m ? m[0] : '';
-  } catch {
+  } catch (e) {
+    if (gap && e.code !== 'ENOENT' && e.code !== 'ENOTDIR') gap.n++;
     return '';
   }
 }
 
 // bucketKeys is each storage bucket's key, by its number, from the quota database.
-function bucketKeys(file) {
+function bucketKeys(file, gap) {
   const out = new Map();
   const db = openSQLite(file);
-  if (!db) return out;
+  if (!db) {
+    if (gap) gap.n++;
+    return out;
+  }
   try {
     for (const r of db.prepare('SELECT CAST(id AS TEXT) AS id, storage_key AS key FROM buckets').all()) out.set(r.id, String(r.key));
   } catch {
     // An older or newer layout: its buckets go unlisted, and a sign-out still clears
-    // every origin it knows of.
+    // every origin it knows of, but says it couldn't tell.
+    if (gap) gap.n++;
   } finally {
     db.close();
   }
@@ -5173,20 +5250,22 @@ function openSQLite(file) {
 
 // leveldbKeys is every key a leveldb folder holds now: from its tables and its logs,
 // the newest record of each key, without the ones it deleted. Values aren't kept. A
-// file that can't be read is passed over.
-function leveldbKeys(dir) {
+// file that can't be read is a gap, when the caller keeps count.
+function leveldbKeys(dir, gap) {
   const newest = new Map();
   const put = (key, seq, live) => {
     const k = key.toString('latin1');
     const had = newest.get(k);
     if (!had || had.seq < seq) newest.set(k, { seq, live });
   };
-  for (const name of entriesOf(dir)) {
+  for (const name of entriesOf(dir, gap)) {
     try {
       if (/\.(ldb|sst)$/.test(name)) ldbTable(fs.readFileSync(path.join(dir, name)), put);
       else if (/\.log$/.test(name)) ldbLog(fs.readFileSync(path.join(dir, name)), put);
-    } catch {
-      // Being written, or not leveldb's.
+    } catch (e) {
+      // Being written or not leveldb's: it can't be told what it held. A file gone
+      // since it was listed was compacted into one that is read.
+      if (gap && e.code !== 'ENOENT') gap.n++;
     }
   }
   return [...newest].filter(([, v]) => v.live).map(([k]) => k);

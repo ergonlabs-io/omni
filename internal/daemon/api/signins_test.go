@@ -96,6 +96,11 @@ func TestASignOutThatDidntFinishNamesTheSite(t *testing.T) {
 	if !strings.Contains(e.Message, "shop.example's cookies and storage were removed, but copies of pages") || !strings.Contains(e.Message, "Clear the project's browser") {
 		t.Fatalf("refused with %q", e.Message)
 	}
+	// A tab still on the site is never success, and is named before the cache.
+	f.signedOut = `{"site":"shop.example","removed":2,"left":0,"storage":1,"storageLeft":0,"tabsLeft":1,"cacheLeft":true}`
+	if e := refused(t, c, "browser.signOut", signOut, CodeBrowserRefused); !strings.Contains(e.Message, "a tab still open on shop.example") {
+		t.Fatalf("a tab left, refused with %q", e.Message)
+	}
 	f.signedOut = `{"site":"shop.example","removed":2,"left":1,"storage":1,"storageLeft":0,"cacheLeft":true}`
 	if e := refused(t, c, "browser.signOut", signOut, CodeBrowserRefused); !strings.Contains(e.Message, "cookies couldn't be removed") {
 		t.Fatalf("cookies left, refused with %q", e.Message)
@@ -119,6 +124,19 @@ func TestASignOutThatDidntFinishNamesTheSite(t *testing.T) {
 	// A count that couldn't be read is never success.
 	f.signedOut = `{"site":"shop.example","removed":0,"left":-1,"storage":0,"storageLeft":0}`
 	refused(t, c, "browser.signOut", signOut, CodeBrowserRefused)
+}
+
+// Any step of the pane that the browser doesn't answer says so in plain words, not the
+// transport's: the address the daemon made up to reach it, or a deadline.
+func TestAStepTheBrowserDoesntAnswerIsSaidPlainly(t *testing.T) {
+	h, f, _ := newBrowsing(t)
+	c := h.client("desktop")
+	s := h.session(c, "m1")
+	f.failStep = fmt.Errorf("%w: %w", firstparty.ErrNoAnswer, fmt.Errorf(`Post "http://omni.invalid/mcp": %w`, context.DeadlineExceeded))
+	e := refused(t, c, "browser.signIns", BrowserRef{SessionID: s.ID}, CodeBrowserRefused)
+	if !strings.Contains(e.Message, "The browser didn't answer") || strings.Contains(e.Message, "omni.invalid") || strings.Contains(e.Message, "deadline") {
+		t.Fatalf("refused with %q", e.Message)
+	}
 }
 
 // On a Mac the sentence names the Keychain item omni's own Chrome for Testing made,

@@ -510,3 +510,80 @@ func TestASignOutWhoseCacheClearIsLateSaysWhatIsLeft(t *testing.T) {
 		t.Fatalf("a late cache clear with a page cached: %+v", out)
 	}
 }
+
+// A sign-out takes the site out of the tabs that are open, as a tab keeps its page and
+// its sessionStorage in memory, and its history can hold a signed-in page; and a
+// profile folder it can't read is never taken as one with nothing in it.
+func TestASignOutLeavesNoTabOnTheSiteAndNeverReadsAnUnreadableFolderAsEmpty(t *testing.T) {
+	t.Parallel()
+	srv := storingSite(t)
+	port := srv.URL[strings.LastIndex(srv.URL, ":")+1:]
+	profile := filepath.Join(shortDir(t), "profile")
+	l := newLive(t, newMockSite(t), profile, false)
+	at := func(host, path string) string { return "http://" + host + ":" + port + path }
+	if out := l.text("browser_navigate", map[string]any{"url": at("localhost", "/")}); !strings.Contains(out, "Now at") {
+		t.Fatalf("navigate: %s", out)
+	}
+	waitFor(t, "localhost stores its token", func() bool {
+		return strings.Contains(l.text("browser_read", map[string]any{"full": true}), "stored")
+	})
+	// The tab goes on to another site, with localhost behind it in its history, and a
+	// second tab is open on localhost.
+	if out := l.text("browser_navigate", map[string]any{"url": at("127.0.0.1", "/check")}); !strings.Contains(out, "Now at") {
+		t.Fatalf("navigate: %s", out)
+	}
+	v, err := l.launcher.View(browserName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	if _, err := paneDo(t, v, map[string]any{"op": "open", "url": at("localhost", "/check")}); err != nil {
+		t.Fatal(err)
+	}
+	type answer struct {
+		Left        int `json:"left"`
+		StorageLeft int `json:"storageLeft"`
+		TabsLeft    int `json:"tabsLeft"`
+	}
+	signOut := func() answer {
+		t.Helper()
+		raw, err := v.Do(context.Background(), map[string]any{"op": "signout", "site": "localhost"})
+		var out answer
+		if err != nil || json.Unmarshal(raw, &out) != nil {
+			t.Fatalf("signout: %s %v", raw, err)
+		}
+		return out
+	}
+	if out := signOut(); out != (answer{}) {
+		t.Fatalf("sign-out with tabs open on the site: %+v", out)
+	}
+	tabs, err := paneDo(t, v, map[string]any{"op": "tabs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tab := range tabs.Tabs {
+		if strings.Contains(tab.URL, "localhost") {
+			t.Errorf("a tab is still on the site after signing out: %s", tab.URL)
+		}
+	}
+	// A folder the profile keeps storage in that can't be read says nothing about what
+	// is in it.
+	site := filepath.Join(profile, "Default")
+	if _, _, ok := testAppBrowser(); ok {
+		site = profile
+	}
+	folder := filepath.Join(site, "IndexedDB")
+	if err := os.Chmod(folder, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(folder, 0o700) })
+	if out := signOut(); out.StorageLeft == 0 {
+		t.Errorf("a folder that couldn't be read was taken as empty: %+v", out)
+	}
+	if err := os.Chmod(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if out := signOut(); out.StorageLeft != 0 {
+		t.Errorf("a folder that could be read, and is empty: %+v", out)
+	}
+}
