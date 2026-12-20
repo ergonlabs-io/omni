@@ -341,8 +341,9 @@ func (t Taint) text() string {
 	return fmt.Sprintf("tainted by a %s: %s (%s)", t.By, reason, source)
 }
 
-// oneRow writes out what would start a new row or column.
-var oneRow = strings.NewReplacer("\n", `\n`, "\r", `\r`, "\t", `\t`)
+// oneRow writes out what would start a new row or column, and doubles a backslash, so
+// a name that holds a backslash and an n reads apart from one with a line break.
+var oneRow = strings.NewReplacer(`\`, `\\`, "\n", `\n`, "\r", `\r`, "\t", `\t`)
 
 func (n Notice) text() string { return fmt.Sprintf("%s %s: %s", n.Level, n.Code, n.Text) }
 
