@@ -9,9 +9,11 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -58,6 +60,41 @@ func docClient(verb string, files []string) int {
 	return reply.Exit
 }
 
+// A worker built without the race detector, for the tests that run PDFs or documents
+// through a real worker. This binary is the worker too, but built with -race it
+// compiles the PDF engine about ten times slower, and every call starts one, so the
+// race run spent most of its time there. What the worker does is one thread's work.
+var plainWorker struct {
+	once sync.Once
+	dir  string
+	path string
+	err  error
+}
+
+// workerBinary is the path of that worker, built on first use.
+func workerBinary(t testing.TB) string {
+	t.Helper()
+	plainWorker.once.Do(func() {
+		dir, err := os.MkdirTemp("", "omni-docs-worker-")
+		if err == nil {
+			// The sandbox's floor names a path by where it really is.
+			dir, err = filepath.EvalSymlinks(dir)
+		}
+		if err != nil {
+			plainWorker.err = err
+			return
+		}
+		plainWorker.dir, plainWorker.path = dir, filepath.Join(dir, "worker")
+		if out, err := exec.Command("go", "build", "-o", plainWorker.path, "./testdata/worker").CombinedOutput(); err != nil {
+			plainWorker.err = fmt.Errorf("building the worker: %v\n%s", err, out)
+		}
+	})
+	if plainWorker.err != nil {
+		t.Fatal(plainWorker.err)
+	}
+	return plainWorker.path
+}
+
 // TestMain lets this test binary be the worker, as omni's binary is, and a fake
 // engine that does what a compromised one would.
 func TestMain(m *testing.M) {
@@ -76,7 +113,11 @@ func TestMain(m *testing.M) {
 			os.Exit(fakeTesseract(os.Args[2], os.Args[3:]))
 		}
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if plainWorker.dir != "" {
+		os.RemoveAll(plainWorker.dir)
+	}
+	os.Exit(code)
 }
 
 // probe is what the hostile engine managed, which it writes beside its output.

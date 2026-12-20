@@ -33,10 +33,7 @@ func (n *notices) EmitDelta(event.Delta)    {}
 // rig and one stage, so the engine is compiled once, by the priming call.
 func TestPDF(t *testing.T) {
 	r := newRig(t)
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	self := workerBinary(t)
 	stage := docs.NewStage(documentengine.Bundle{}, r.omniHome)
 	t.Cleanup(func() { stage.Close() })
 	client := func(t *testing.T, opts docs.Options) *docs.Client {
@@ -48,13 +45,7 @@ func TestPDF(t *testing.T) {
 		t.Cleanup(func() { c.Close() })
 		return c
 	}
-	var opts docs.Options
-	if raceBuild {
-		// Priming takes its call's timeout, and a race-built worker on a loaded
-		// machine can take minutes to compile the engine.
-		opts.Timeout = 10 * time.Minute
-	}
-	c := client(t, opts)
+	c := client(t, docs.Options{})
 
 	t.Run("a snapshot is drawn with its hidden text marked where it sits", func(t *testing.T) {
 		var data []byte

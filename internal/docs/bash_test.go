@@ -98,12 +98,9 @@ func TestOmniDocLookShowsPagesWithTheCommandsResult(t *testing.T) {
 		t.Skipf("sandbox unavailable: %v", err)
 	}
 	defer sb.Close()
-	opts := docs.Options{Home: r.home, OmniHome: r.omniHome, Folders: func() []event.Folder {
+	opts := docs.Options{Home: r.home, OmniHome: r.omniHome, Self: workerBinary(t), Folders: func() []event.Folder {
 		return []event.Folder{{Path: r.project, Access: event.AccessRW}}
 	}}
-	if raceBuild {
-		opts.Timeout = 10 * time.Minute
-	}
 	c := docs.New(opts)
 	t.Cleanup(func() { c.Close() })
 	svc := &docs.Service{

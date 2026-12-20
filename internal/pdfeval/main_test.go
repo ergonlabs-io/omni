@@ -39,7 +39,7 @@ func sharedHome(t *testing.T) (home string, stage *docs.Stage, worker string) {
 			return
 		}
 		worker := filepath.Join(dir, "worker")
-		if out, err := exec.Command("go", "build", "-o", worker, "./testdata/worker").CombinedOutput(); err != nil {
+		if out, err := exec.Command("go", "build", "-o", worker, "../docs/testdata/worker").CombinedOutput(); err != nil {
 			shared.err = fmt.Errorf("building the worker: %v\n%s", err, out)
 			return
 		}

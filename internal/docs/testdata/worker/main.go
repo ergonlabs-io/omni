@@ -1,7 +1,7 @@
-// Command worker is the document worker alone, for pdfeval's tests to run as built
-// without the race detector: a race-built worker takes about ten times as long to
-// compile and start the PDF engine, and everything it runs is one process's single
-// thread. It is built by those tests, never as part of omni.
+// Command worker is the document worker alone, built without the race detector for
+// the tests of this package and of pdfeval to run: a race-built worker takes about ten
+// times as long to compile and start the PDF engine, and what it runs is one
+// thread's work. Each test binary builds it once, and it is never part of omni.
 package main
 
 import (

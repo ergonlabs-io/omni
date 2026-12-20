@@ -30,7 +30,7 @@ func newEnv(t *testing.T) *pdfeval.Env {
 }
 
 // newEnvWith starts an Env that shares the package's home, its compiled PDF engine and
-// its worker, which is built without the race detector: see testdata/worker.
+// its worker, which is built without the race detector: see docs/testdata/worker.
 func newEnvWith(t *testing.T, tesseract []string) *pdfeval.Env {
 	t.Helper()
 	home, stage, worker := sharedHome(t)
