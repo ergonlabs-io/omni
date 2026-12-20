@@ -448,7 +448,7 @@ func markFetched(path string, started time.Time, marks []downloadmark.Mark) bool
 	// command didn't touch, or one fetched with its server's date (-R), is told
 	// apart by it.
 	changed, ok := changeTime(file)
-	if !ok || changed.Before(started) {
+	if !ok || !changedSince(changed, started) {
 		return false
 	}
 	if machOImage(file) {
@@ -458,6 +458,24 @@ func markFetched(path string, started time.Time, marks []downloadmark.Mark) bool
 		return false
 	}
 	return downloadmark.Write(file, marks) == nil
+}
+
+// coarsestChangeStep is the longest step a file system keeps change times in: FAT's
+// two seconds. HFS+ keeps whole seconds.
+const coarsestChangeStep = 2 * time.Second
+
+// changedSince says a file whose inode changed at changed may have been changed by a
+// command that started at started. A file system with whole-second or two-second
+// steps floors the time, so a file the command wrote can read as changed up to a
+// step before the start. A time with no part of a second, within a step of the start,
+// may be such a floor, and counts: it marks a file changed just before the command
+// at worst, never leaves one it fetched unmarked. On a file system with finer times a
+// change that falls exactly on a second is rare enough not to matter.
+func changedSince(changed, started time.Time) bool {
+	if !changed.Before(started) {
+		return true
+	}
+	return changed.Nanosecond() == 0 && !changed.Before(started.Add(-coarsestChangeStep))
 }
 
 // machO are the first bytes of a Mach-O image or a universal binary, either way

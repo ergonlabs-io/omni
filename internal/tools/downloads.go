@@ -71,7 +71,7 @@ func namesDownload(dir, command string, own func(path string) bool) (bool, *name
 	if own == nil {
 		own = func(string) bool { return true }
 	}
-	n := namer{dir: dir, inside: own, tried: map[string]bool{}, listings: map[string][]os.DirEntry{}}
+	n := namer{dir: dir, inside: own, tried: map[string]bool{}, listings: map[string][]os.DirEntry{}, elevated: elevates(text)}
 
 	// A heredoc's body is text a command is given, often a file being written: its
 	// words are tried as paths, but taken as no folder, glob or path after a cd, as
@@ -251,12 +251,13 @@ type namer struct {
 	listings map[string][]os.DirEntry // each folder read once, against maxListedNames
 	what     string                   // what made the answer yes: a file, or what passed a bound
 	over     bool                     // what passed a bound, rather than a marked file
+	elevated bool                     // the line runs something as another account: see elevates
 }
 
 // marked says a file carries a download mark, or can't be asked, and keeps the
 // first such file to name in the session's mark.
 func (n *namer) marked(path string) bool {
-	if !marked(path) {
+	if !marked(path, n.elevated) {
 		return false
 	}
 	n.what, n.over = path, false
@@ -539,7 +540,18 @@ func Marked(path string) bool {
 	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
-	return marked(path)
+	return marked(path, false)
+}
+
+// MarkedWith is Marked for a path on a line that may run something as another
+// account (elevated, as Elevates says), which can read a file the person's account
+// can't open.
+func MarkedWith(path string, elevated bool) bool {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	return marked(path, elevated)
 }
 
 // marked says a regular file carries a download mark, or can't be asked. A file
@@ -547,16 +559,53 @@ func Marked(path string) bool {
 // as the person's account and can't read it either. Linux keeps a root-only swap
 // file at the top of the disk, which a /* in code would otherwise reach on every
 // such command. One the person owns still counts, as a chmod on the same line opens
-// it.
-func marked(path string) bool {
+// it, and so does any such file on an elevated line, which can read it as root or
+// another group.
+func marked(path string, elevated bool) bool {
 	has, err := downloadmark.Path(path)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, downloadmark.ErrNotRegular) {
 		return false // gone since it was looked at, or swapped for a folder
 	}
-	if errors.Is(err, fs.ErrPermission) && othersUnopenable(path) {
+	if errors.Is(err, fs.ErrPermission) && !elevated && unopenable(path) {
 		return false
 	}
 	return has || err != nil
+}
+
+// unopenable is othersUnopenable, which a test can stand in for: only root can make
+// a file another account owns.
+var unopenable = othersUnopenable
+
+// asAnother are the programs that run a command as another account or group, and
+// so can read a file the person's account can't open.
+var asAnother = map[string]bool{
+	"sudo": true, "sudoedit": true, "doas": true, "sg": true, "su": true, "pkexec": true,
+	"run0": true, "runuser": true, "setpriv": true,
+}
+
+// elevates says a command's text may run something as another account: any run of
+// it, inline scripts and heredoc bodies included, that names one of asAnother, by
+// itself or as a path. It looks at every run, not only a command's first word, so
+// `bash -c 'sudo cat f'`, `xargs sudo` and a script fed to sh all count; a run that
+// only looks like one costs a mark on a file nobody can read, never a missed one.
+func elevates(text string) bool {
+	// A name can also be spelled past splitLoose's cuts: \sudo past an alias,
+	// ${SUDO:-sudo}, "sud""o". Each of those is tried too.
+	glued := strings.NewReplacer(`"`, "", "'", "", `\`, "").Replace(text)
+	return Elevates(splitLoose(text)...) || Elevates(strings.FieldsFunc(glued, func(r rune) bool {
+		return strings.ContainsRune(" \t\n\r`;|&<>(),[]{}$=:-", r)
+	})...)
+}
+
+// Elevates says one of words, as itself or as a path, names a program that runs a
+// command as another account (see elevates), for an argv rather than a line.
+func Elevates(words ...string) bool {
+	for _, w := range words {
+		if asAnother[filepath.Base(w)] {
+			return true
+		}
+	}
+	return false
 }
 
 // variants are the paths a word of a command could name, made absolute from dir.

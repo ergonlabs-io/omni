@@ -236,3 +236,26 @@ func changeTimeOf(t *testing.T, path string) time.Time {
 	}
 	return changed
 }
+
+// A file system with one- or two-second change times floors them, so a file a command
+// wrote can look changed before the command started. Such a floor counts; a finer
+// time before the start, or one more than a step before it, doesn't.
+func TestFetchedCountsAChangeTimeFlooredBeforeTheStart(t *testing.T) {
+	started := time.Unix(1000, 700_000_000)
+	for _, c := range []struct {
+		changed time.Time
+		want    bool
+	}{
+		{time.Unix(1000, 800_000_000), true},
+		{started, true},
+		{time.Unix(1000, 0), true},            // a one-second step
+		{time.Unix(999, 0), true},             // a two-second step
+		{time.Unix(998, 0), false},            // more than a step before
+		{time.Unix(1000, 600_000_000), false}, // a fine time before the start
+		{time.Unix(999, 900_000_000), false},
+	} {
+		if got := changedSince(c.changed, started); got != c.want {
+			t.Errorf("changed %v: %v, want %v", c.changed.UnixNano(), got, c.want)
+		}
+	}
+}

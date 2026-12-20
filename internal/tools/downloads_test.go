@@ -617,14 +617,14 @@ func TestWhatCountsAsMarked(t *testing.T) {
 		t.Fatal(err)
 	}
 	plain := writeFile(t, dir, "plain.txt", "x\n")
-	if marked(fifo) || marked(filepath.Join(dir, "gone")) || marked(plain) {
+	if marked(fifo, false) || marked(filepath.Join(dir, "gone"), false) || marked(plain, false) {
 		t.Fatal("counted")
 	}
 	marktest.Failing(t)
-	if !marked(plain) {
+	if !marked(plain, false) {
 		t.Fatal("a file that can't be asked")
 	}
-	if marked(fifo) {
+	if marked(fifo, false) {
 		t.Fatal("a pipe, with marks that can't be read")
 	}
 }
@@ -755,5 +755,54 @@ func TestAMarkedFileThePersonMayNotOpenStillCounts(t *testing.T) {
 		if !NamesDownload(env.Workspace, command, nil) {
 			t.Errorf("%q: not counted", command)
 		}
+	}
+}
+
+// A marked file another account owns that the person's may not open isn't counted,
+// as a command run as the person can't read it either; but a line that runs
+// something as another account can, so there it counts again.
+func TestAnElevatedLineCountsAFileAnotherAccountOwns(t *testing.T) {
+	env, _ := newEnv(t)
+	locked := writeFile(t, env.Workspace, "locked/swap", "x")
+	marktest.Mark(t, locked)
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o600) })
+	if f, err := os.Open(locked); err == nil {
+		f.Close()
+		t.Skip("this account opens any file")
+	}
+	// Only root can give a file to another account, so it stands in for that.
+	was := unopenable
+	unopenable = func(string) bool { return true }
+	t.Cleanup(func() { unopenable = was })
+
+	for _, command := range []string{"cat locked/swap", "grep x locked/*"} {
+		if NamesDownload(env.Workspace, command, nil) {
+			t.Errorf("%q: counted", command)
+		}
+	}
+	for _, command := range []string{
+		"sudo cat locked/swap",
+		"sudo -u root grep x locked/*",
+		"/usr/bin/doas cat locked/swap",
+		"sg wheel -c 'cat locked/swap'",
+		"bash -c 'sudo cat locked/swap'",
+		"echo locked/swap | xargs sudo cat",
+		"sh <<EOF\nsudo cat locked/swap\nEOF",
+		`\sudo cat locked/swap`,
+		`${SUDO:-sudo} cat locked/swap`,
+		`"sud""o" cat locked/swap`,
+	} {
+		if !NamesDownload(env.Workspace, command, nil) {
+			t.Errorf("%q: not counted", command)
+		}
+	}
+	if Marked(locked) || !MarkedWith(locked, true) {
+		t.Errorf("Marked %v, MarkedWith elevated %v", Marked(locked), MarkedWith(locked, true))
+	}
+	if !Elevates("cat", "/usr/bin/sudo") || Elevates("cat", "pseudo", "sudoers") {
+		t.Error("Elevates read an argv wrong")
 	}
 }

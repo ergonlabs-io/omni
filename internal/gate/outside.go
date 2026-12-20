@@ -175,7 +175,20 @@ func (c *Config) commandNamesDownload(in map[string]any, dir string) bool {
 			if tools.ArgvShowsNoContent(argv) {
 				continue
 			}
-			if slices.ContainsFunc(argv, check) {
+			// Each element is checked alone, so a sudo in the argv is told to each:
+			// it can read a file the person's account can't open. A script in one
+			// element, as in sudo bash -c '...', is read as a line with the sudo in it.
+			elevated := tools.Elevates(argv...)
+			if slices.ContainsFunc(argv, func(s string) bool {
+				if s == "" {
+					return false
+				}
+				line := s
+				if elevated {
+					line = "sudo " + s
+				}
+				return tools.MarkedWith(expand(s, dir), elevated) || tools.NamesDownload(dir, line, nil)
+			}) {
 				return true
 			}
 		}
