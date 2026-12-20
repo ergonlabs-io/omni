@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/tools"
 	"github.com/ergonlabs-io/omni/internal/tools/edit"
@@ -400,6 +402,33 @@ func TestTheTrashAskNamesWhatWasJudged(t *testing.T) {
 	}
 	if got := ask.title(); !strings.HasPrefix(got, "Move 2 of your files to the Trash?") {
 		t.Errorf("%q", got)
+	}
+}
+
+// A file named through a spelling of the person's folder that the disk folds and a
+// plain comparison doesn't (ſ for s) is still theirs, and is named in the ask.
+func TestTheTrashAskNamesAFileSpelledAsTheDiskFolds(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.file("notes.txt", "n\n")
+	s := b.session()
+	i := strings.LastIndex(b.workspace, "s")
+	if i < 0 {
+		t.Skip("no s in the working folder's path to spell another way")
+	}
+	odd := b.workspace[:i] + "ſ" + b.workspace[i+1:]
+	var st unix.Stat_t
+	if unix.Lstat(odd, &st) != nil {
+		t.Skip("this disk doesn't fold ſ to s")
+	}
+	raw, _ := json.Marshal(map[string][]string{"paths": {filepath.Join(odd, "notes.txt")}})
+	files, ok := edit.JudgeTrash(nil, b.workspace, raw).Judged()
+	if !ok || len(files) != 1 {
+		t.Fatalf("judged %v %v", files, ok)
+	}
+	ask := s.judgedDeletion(context.Background(), files, tools.Env{Workspace: b.workspace})
+	if len(ask.files) != 1 {
+		t.Fatalf("asked about %v", ask.files)
 	}
 }
 

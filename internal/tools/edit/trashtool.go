@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/tools"
 	"github.com/ergonlabs-io/omni/internal/trash"
 	"golang.org/x/sys/unix"
@@ -48,8 +49,12 @@ func JudgeTrash(bin *trash.Trash, workspace string, input json.RawMessage) *Tras
 
 // TrashFile is a file a call will move, as it was judged.
 type TrashFile struct {
-	Path     string // absolute, links in the folders above it resolved
-	Link     bool   // the name is a link: the link goes, not what it leads to
+	Path string // absolute, links in the folders above it resolved
+	// Disk is Path with its folder spelled the way the disk spells it, read in the
+	// same look: on a disk that folds names, another spelling of a person's folder is
+	// still theirs, and the sandbox lets it be written. Empty if it couldn't be read.
+	Disk     string
+	Link     bool // the name is a link: the link goes, not what it leads to
 	Dev, Ino uint64
 }
 
@@ -63,7 +68,7 @@ func (t *TrashTool) Judged() (files []TrashFile, ok bool) {
 	}
 	for _, tg := range t.judged.targets {
 		for _, f := range tg.files {
-			files = append(files, TrashFile{Path: f.abs, Link: f.link, Dev: f.self.dev, Ino: f.self.ino})
+			files = append(files, TrashFile{Path: f.abs, Disk: f.disk, Link: f.link, Dev: f.self.dev, Ino: f.self.ino})
 		}
 	}
 	return files, true
@@ -118,7 +123,7 @@ func identOf(st *unix.Stat_t) ident { return ident{uint64(st.Dev), st.Ino} }
 // judgedFile is a file or folder as it was judged: its path, itself, and the folder
 // it is in.
 type judgedFile struct {
-	abs          string
+	abs, disk    string // disk: see TrashFile.Disk
 	self, parent ident
 	link         bool
 }
@@ -173,6 +178,21 @@ func judgeTrashPaths(workspace string, paths []string) *trashJudgment {
 		parents[dir] = identOf(&st)
 		return parents[dir], nil
 	}
+	spelled := map[string]string{}
+	diskName := func(abs string) string {
+		dir := filepath.Dir(abs)
+		d, ok := spelled[dir]
+		if !ok {
+			if c, err := project.Canonical(dir); err == nil {
+				d = c
+			}
+			spelled[dir] = d
+		}
+		if d == "" {
+			return ""
+		}
+		return filepath.Join(d, filepath.Base(abs))
+	}
 	j := &trashJudgment{}
 	count, dirs := 0, 0
 	for _, p := range paths {
@@ -198,7 +218,7 @@ func judgeTrashPaths(workspace string, paths []string) *trashJudgment {
 			if err != nil {
 				return err
 			}
-			jf := judgedFile{abs: q, self: identOf(&st), parent: parent, link: st.Mode&unix.S_IFMT == unix.S_IFLNK}
+			jf := judgedFile{abs: q, disk: diskName(q), self: identOf(&st), parent: parent, link: st.Mode&unix.S_IFMT == unix.S_IFLNK}
 			if d.IsDir() {
 				// Folders count toward the bound as well: a tree of empty folders
 				// is no cheaper to walk.

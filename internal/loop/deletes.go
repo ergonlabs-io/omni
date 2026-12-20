@@ -231,7 +231,10 @@ func (s *Session) judgedDeletion(ctx context.Context, files []edit.TrashFile, en
 		if scratch != "" && strings.HasPrefix(f.Path, scratch+string(filepath.Separator)) {
 			continue
 		}
-		if !s.mayBeInFolders(f.Path) {
+		// Out of the folders both as the call spelled it and as the disk spelled it
+		// when it was judged; a spelling the disk folds and the comparison doesn't
+		// (ſ for s, the Kelvin sign for K) is caught by the disk's own.
+		if !s.mayBeInFolders(f.Path) && f.Disk != "" && !s.mayBeInFolders(f.Disk) {
 			continue
 		}
 		if mine(f.Path, func(dev, ino uint64) bool { return dev == f.Dev && ino == f.Ino }) {
