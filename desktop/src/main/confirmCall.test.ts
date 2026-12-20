@@ -6,7 +6,7 @@ type Said = { method: string; params: Record<string, unknown> }
 
 // fakeDaemon answers project settings writes as the daemon would: a write that loosens
 // something needs confirm.
-function fakeDaemon(loosens: boolean) {
+function fakeDaemon(loosens: boolean, many = 1) {
   const said: Said[] = []
   const transport: Transport = {
     send: (frame) => {
@@ -15,7 +15,7 @@ function fakeDaemon(loosens: boolean) {
       let reply: object
       if (m.method === 'daemon.hello') reply = { result: { protocol: 1, daemon: { version: 't', device: 't' }, capabilities: [], grants: ['*'] } }
       else if (loosens && m.params.confirm !== true)
-        reply = { error: { code: -32000, message: 'needs confirming', data: { code: 'confirmation_required', loosened: [{ path: 'sandbox.network', from: 'off', to: 'on\u202e' }] } } }
+        reply = { error: { code: -32000, message: 'needs confirming', data: { code: 'confirmation_required', loosened: Array.from({ length: many }, (_, i) => ({ path: i ? `sandbox.p${i}` : 'sandbox.network', from: 'off', to: 'on\u202e' })) } } }
       else reply = { result: { project: { id: 'p' }, loosened: [], note: '' } }
       queueMicrotask(() => transport.onFrame?.(JSON.stringify({ jsonrpc: '2.0', id: m.id, ...reply })))
     },
@@ -43,6 +43,14 @@ describe('confirmLoosening', () => {
     // What it loosens is quoted, with the hidden character spelled out.
     expect(asked[0]).toContain('“sandbox.network”')
     expect(asked[0]).toContain('[U+202E]')
+  })
+
+  it('says how many it left out of a long list, as the yes covers them all', async () => {
+    const d = fakeDaemon(true, 53)
+    const asked: string[] = []
+    await confirmLoosening({ connect: d.connect, version: '0', ask: async (_m, detail) => (asked.push(detail), false) }, call, true)
+    expect(asked[0]).toContain('and 3 more settings loosened')
+    expect(asked[0]).not.toContain('sandbox.p50')
   })
 
   it('changes nothing on a no, or without a press', async () => {

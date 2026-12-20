@@ -662,3 +662,18 @@ func TestTheWalkReachesWhatStaysOpenFirst(t *testing.T) {
 		t.Errorf("a gitconfig others can't read stayed open: %q", got)
 	}
 }
+
+// A command's own pty is named as each system names one, and nothing else passes.
+func TestAPtyIsNamedAsTheSystemNamesIt(t *testing.T) {
+	t.Parallel()
+	for _, ok := range []string{"/dev/ttys004", "/dev/pts/3"} {
+		if !ownTerminal.MatchString(ok) {
+			t.Errorf("%s refused", ok)
+		}
+	}
+	for _, bad := range []string{"/dev/tty", "/dev/console", "/dev/pts/ptmx", "/dev/pts/3/..", "/dev/ttys004 ", "/etc/passwd"} {
+		if ownTerminal.MatchString(bad) {
+			t.Errorf("%s passed", bad)
+		}
+	}
+}

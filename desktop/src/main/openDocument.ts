@@ -88,6 +88,16 @@ const QUARANTINE = 'com.apple.quarantine'
 const run = (args: string[]) =>
   new Promise<string>((resolve) => execFile(XATTR, args, { timeout: 10_000 }, (error, _out, err) => resolve(error ? String(err || error.message).trim() || 'xattr failed' : '')))
 
+const read = (args: string[]) =>
+  new Promise<string | undefined>((resolve) => execFile(XATTR, args, { timeout: 10_000 }, (error, out) => resolve(error ? undefined : String(out).trim())))
+
+// downloaded says a quarantine value's flags carry the download bit (0x1).
+export const downloaded = (value: string | undefined): boolean => {
+  if (value === undefined) return false
+  const flags = Number.parseInt(value.split(';')[0] ?? '', 16)
+  return Number.isFinite(flags) && (flags & 1) === 1
+}
+
 export const fileDeps = {
   identity: async (p: string) => {
     try {
@@ -97,10 +107,11 @@ export const fileDeps = {
       return undefined
     }
   },
-  // A mark already there, such as a browser's, is kept as it is.
+  // A browser's mark, with its download bit, is kept as it is. Any other is replaced:
+  // the agent could have set one without that bit, which counts as no download.
   quarantine: async (p: string) => {
     if (process.platform !== 'darwin') return ''
-    if ((await run(['-s', '-p', QUARANTINE, p])) === '') return ''
+    if (downloaded(await read(['-s', '-p', QUARANTINE, p]))) return ''
     return run(['-s', '-w', QUARANTINE, `0083;${Math.floor(Date.now() / 1000).toString(16)};omni;`, p])
   },
   realpath: (p: string) => realpath(p),

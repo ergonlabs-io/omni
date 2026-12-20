@@ -409,8 +409,9 @@ func (s *Sandbox) Close() error {
 }
 
 // Confine implements tools.Sandbox.
-// ownTerminal is a pty's terminal end on macOS, the only kind a command is given.
-var ownTerminal = regexp.MustCompile(`^/dev/ttys[0-9]+$`)
+// ownTerminal is a pty's terminal end, the only kind a command is given:
+// /dev/ttysN on macOS, /dev/pts/N on Linux.
+var ownTerminal = regexp.MustCompile(`^/dev/(ttys[0-9]+|pts/[0-9]+)$`)
 
 func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 	p, err := s.plan(cmd.Escalation)

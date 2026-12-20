@@ -4,6 +4,8 @@ package tools
 
 import (
 	"os"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -11,9 +13,13 @@ import (
 )
 
 // openUnfollowed opens a file for reading without following a link at its name,
-// and without blocking on a FIFO.
+// without blocking on a FIFO, and without a terminal becoming the daemon's. Nothing
+// under /dev is opened: a device's open can do something of its own.
 func openUnfollowed(path string) (*os.File, error) {
-	return os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if strings.HasPrefix(filepath.Clean(path), "/dev/") {
+		return nil, os.ErrPermission
+	}
+	return os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
 }
 
 // changeTime is when an open file's inode last changed, as the system keeps it.

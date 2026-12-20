@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { fileDeps, MACRO_NOTE, openDocument, type OpenDeps, shownName } from './openDocument'
+import { downloaded, fileDeps, MACRO_NOTE, openDocument, type OpenDeps, shownName } from './openDocument'
 
 // A scratch project with synthetic files, and an opener that only says what it was given.
 function world() {
@@ -151,5 +151,37 @@ describe('what opens is marked, and is what was asked about', () => {
     w.deps.quarantine = async () => 'no room'
     expect(await openDocument(w.deps, 'ses_1', 'docs/plan.docx')).toMatch(/couldn’t mark/)
     expect(w.opened).toEqual([])
+  })
+})
+
+describe('downloaded', () => {
+  it('keeps only a mark with the download bit', () => {
+    expect(downloaded('0083;676a1b2c;Safari;')).toBe(true)
+    expect(downloaded('0081;1;omni;')).toBe(true)
+    expect(downloaded('0040;676a1b2c;evil;')).toBe(false)
+    expect(downloaded('zz;1;x;')).toBe(false)
+    expect(downloaded(undefined)).toBe(false)
+  })
+})
+
+describe.runIf(process.platform === 'darwin')('fileDeps.quarantine', () => {
+  it('replaces a mark the agent set without the download bit, and keeps a browser’s', async () => {
+    const { execFileSync } = await import('node:child_process')
+    const dir = mkdtempSync(join(tmpdir(), 'omni-quarantine-'))
+    try {
+      const read = (p: string) => execFileSync('/usr/bin/xattr', ['-p', 'com.apple.quarantine', p]).toString().trim()
+      const planted = join(dir, 'planted.docx')
+      writeFileSync(planted, 'x')
+      execFileSync('/usr/bin/xattr', ['-w', 'com.apple.quarantine', '0040;1;agent;', planted])
+      expect(await fileDeps.quarantine(planted)).toBe('')
+      expect(read(planted)).toMatch(/^0083;[0-9a-f]+;omni;$/)
+      const browsed = join(dir, 'browsed.docx')
+      writeFileSync(browsed, 'x')
+      execFileSync('/usr/bin/xattr', ['-w', 'com.apple.quarantine', '0083;1;Safari;', browsed])
+      expect(await fileDeps.quarantine(browsed)).toBe('')
+      expect(read(browsed)).toBe('0083;1;Safari;')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

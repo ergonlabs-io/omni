@@ -59,9 +59,11 @@ export async function confirmLoosening(deps: { connect: () => Promise<Transport>
       return answer(call.id, { result: await client.call(method, { ...params, confirm: false } as never) })
     } catch (error) {
       if (!(error instanceof RpcError) || error.code !== 'confirmation_required') throw error
-      const loosened = ((error.data as { loosened?: Loosening[] } | undefined)?.loosened ?? []).slice(0, 50)
+      const all = (error.data as { loosened?: Loosening[] } | undefined)?.loosened ?? []
       if (!pressed) return refused(call.id, 'Press the button that confirms the change to make it.')
-      const lines = loosened.map((l) => `${quoted(String(l.path ?? ''), 200)}: ${quoted(String(l.from ?? ''), 200)} → ${quoted(String(l.to ?? ''), 200)}`)
+      // The yes covers every one, so a list cut short says how many it left out.
+      const lines = all.slice(0, 50).map((l) => `${quoted(String(l.path ?? ''), 200)}: ${quoted(String(l.from ?? ''), 200)} → ${quoted(String(l.to ?? ''), 200)}`)
+      if (all.length > 50) lines.push(`…and ${all.length - 50} more settings loosened, not listed here.`)
       if (!(await deps.ask(LOOSEN_NOTE.message, LOOSEN_NOTE.detail(lines.length ? lines : [error.message]), LOOSEN_NOTE.yes))) {
         return refused(call.id, 'Nothing was changed.', 'not_confirmed')
       }
