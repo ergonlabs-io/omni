@@ -400,7 +400,36 @@ func AgentWords(w io.Writer, indent string, r event.ApprovalRequest, most int) {
 // run of spaces shown by its length. Only a plain " is left as it is, so a command
 // reads as itself and not as a mass of \". « and » are past ASCII, so a value can't
 // close its own quote, and a backslash is shown doubled, so nothing reads as an escape.
-func Mark(s string) string {
+func Mark(s string) string { return markWith(s, nil) }
+
+// MarkProse is Mark for words that no shell, parser or program reads: a text cell's
+// value, the agent's reason, a session's first message. Web text is full of typographic
+// dashes and quotes, and \u2019 in every other word is hard to read, so these few are
+// drawn as themselves: none is a letter, none can close «», and none draws as nothing,
+// so no word can pass for another and nothing is hidden. Anything else past ASCII,
+// spaces other than the plain one included, is escaped as Mark escapes it.
+//
+// Two places stay as Mark shows them: an ellipsis at the end, which would read as omni
+// cutting the value, and a dash before a digit at the start, which would read as a
+// minus sign. Which values are prose is chosen where they are shown, never by looking
+// at them; anything a command, path, address or page could read stays Mark.
+func MarkProse(s string) string {
+	if r, n := utf8.DecodeRuneInString(s); (r == '\u2013' || r == '\u2014') && len(s) > n && s[n] >= '0' && s[n] <= '9' {
+		return Mark(s)
+	}
+	return markWith(s, func(r rune, last bool) bool { return proseMarks[r] && !(r == '\u2026' && last) })
+}
+
+// proseMarks are the characters MarkProse draws as themselves, each with the ASCII it
+// reads as: en and em dash, curly single and double quotes, and the ellipsis.
+var proseMarks = map[rune]bool{'\u2013': true, '\u2014': true, '\u2018': true, '\u2019': true, '\u201c': true, '\u201d': true, '\u2026': true}
+
+// proseLike is s with each of proseMarks written as the ASCII it reads as, so two values
+// MarkProse would draw alike can be told apart.
+var proseLike = strings.NewReplacer("\u2013", "-", "\u2014", "-", "\u2018", "'", "\u2019", "'", "\u201c", `"`, "\u201d", `"`, "\u2026", "...")
+
+// markWith is Mark, with the characters keep says drawn as themselves.
+func markWith(s string, keep func(r rune, last bool) bool) string {
 	var b strings.Builder
 	b.WriteString("«")
 	for len(s) > 0 {
@@ -410,6 +439,8 @@ func Mark(s string) string {
 			fmt.Fprintf(&b, `\x%02x`, s[0])
 		case r == '"':
 			b.WriteByte('"')
+		case keep != nil && keep(r, n == len(s)):
+			b.WriteRune(r)
 		default:
 			q := strconv.QuoteToASCII(s[:n])
 			b.WriteString(q[1 : len(q)-1])
@@ -539,13 +570,16 @@ func cellRows(cells []event.DocumentCell) ([]cellRow, bool) {
 		if !ok {
 			return nil, false
 		}
-		said := col + " " + cellWords(c.After)
+		said := col + " " + cellWords(c.After, true)
 		switch {
 		case c.Before == nil:
 		case c.After == nil:
-			said = col + " " + cellWords(c.Before) + " → empty"
+			said = col + " " + cellWords(c.Before, true) + " → empty"
 		default:
-			said = col + " " + cellWords(c.Before) + " → " + cellWords(c.After)
+			// A change only to dashes, quotes or an ellipsis would look like no change
+			// with them drawn as themselves, so both sides are shown as Mark shows them.
+			prose := !(c.Before.Value != c.After.Value && proseLike.Replace(c.Before.Value) == proseLike.Replace(c.After.Value))
+			said = col + " " + cellWords(c.Before, prose) + " → " + cellWords(c.After, prose)
 		}
 		if n := len(rows); n > 0 && rows[n-1].sheet == c.Sheet && rows[n-1].row == row {
 			rows[n-1].cells = append(rows[n-1].cells, said)
@@ -574,13 +608,18 @@ func splitCell(name string) (col, row string, ok bool) {
 }
 
 // cellWords is a cell's value, marked, with its kind in omni's words when it isn't
-// text, so a text that reads as a number or a formula is never taken for one.
-func cellWords(v *event.CellValue) string {
+// text, so a text that reads as a number or a formula is never taken for one. A text
+// is prose (MarkProse) when prose says so, unless it starts as a spreadsheet reads a
+// formula (= + - @): such a text can turn into one when the file is opened elsewhere.
+func cellWords(v *event.CellValue, prose bool) string {
 	if v == nil {
 		return "empty"
 	}
 	switch v.Kind {
 	case event.CellText:
+		if prose && (v.Value == "" || !strings.ContainsRune("=+-@", rune(v.Value[0]))) {
+			return MarkProse(v.Value)
+		}
 		return Mark(v.Value)
 	case event.CellNumber, event.CellFormula:
 		return "the " + v.Kind + " " + Mark(v.Value)

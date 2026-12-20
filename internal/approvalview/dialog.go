@@ -87,21 +87,26 @@ func WhyWords(why Why) string {
 
 // markUpTo is as much of s from its start as Mark shows in at most max bytes, marked,
 // and how many characters of s it leaves out.
-func markUpTo(s string, max int) (string, int) {
+func markUpTo(s string, max int) (string, int) { return upTo(Mark, s, max) }
+
+// proseUpTo is markUpTo for prose (MarkProse).
+func proseUpTo(s string, max int) (string, int) { return upTo(MarkProse, s, max) }
+
+func upTo(mark func(string) string, s string, max int) (string, int) {
 	runes := []rune(s)
-	if m := Mark(s); len(m) <= max {
+	if m := mark(s); len(m) <= max {
 		return m, 0
 	}
 	lo, hi := 0, len(runes)
 	for lo < hi {
 		mid := (lo + hi + 1) / 2
-		if len(Mark(string(runes[:mid]))) <= max {
+		if len(mark(string(runes[:mid]))) <= max {
 			lo = mid
 		} else {
 			hi = mid - 1
 		}
 	}
-	return Mark(string(runes[:lo])), len(runes) - lo
+	return mark(string(runes[:lo])), len(runes) - lo
 }
 
 // Session is which session asks, as a dialog names it: its name, else the start of
@@ -130,7 +135,7 @@ func SessionWords(s Session) string {
 		// "begins": what is shown is the start of it, however much more there is. It
 		// names the session and isn't what a yes allows, so the rest goes uncounted.
 		// "message", not "request": whoever sent it, it is quoted, not omni's word.
-		marked, _ := markUpTo(s.Prompt, MaxPromptShown)
+		marked, _ := proseUpTo(s.Prompt, MaxPromptShown)
 		fmt.Fprintf(&b, "In the session whose first message begins %s", marked)
 	case s.Age < 0:
 		b.WriteString("In a session with no name or message yet")
@@ -245,14 +250,15 @@ func Body(w io.Writer, r event.ApprovalRequest, short bool) error {
 		}
 	}
 	if j := []rune(r.Justification); len(j) > 0 && s.Consequence == nil {
-		said := Mark(string(j))
+		// The agent's words are prose: the step it asks for is shown apart, as Mark shows it.
+		said := MarkProse(string(j))
 		if short {
 			// Measured as shown, as a why is: an emoji is ten characters there.
-			if marked, left := markUpTo(string(j), ShortJustification); left > 0 {
+			if marked, left := proseUpTo(string(j), ShortJustification); left > 0 {
 				said = marked + fmt.Sprintf(" and %d characters more", left)
 			}
 		} else if len(j) > MaxJustification {
-			said = Mark(string(j[:MaxJustification])) + fmt.Sprintf(" and %d characters more", len(j)-MaxJustification)
+			said = MarkProse(string(j[:MaxJustification])) + fmt.Sprintf(" and %d characters more", len(j)-MaxJustification)
 		}
 		fmt.Fprintf(w, "the agent says: %s\n", said)
 	}
