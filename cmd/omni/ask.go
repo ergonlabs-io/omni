@@ -40,7 +40,8 @@ FLAGS
                           response it is writing, and the commands and reads it is
                           running, and send the question at once, in the same turn.
                           Edits, pushes and anything else that writes or reaches
-                          out finish first. Only omni's own sessions take this.
+                          out finish first. Only omni's own sessions take this,
+                          and only from you: a command a session started can't.
     --timeout <duration>  how long to wait, such as 30s or 1h (default 10m)
 
 Without --now, a question sent while the session is busy goes in at its next

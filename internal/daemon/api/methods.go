@@ -1444,6 +1444,16 @@ func (c *call) sessionSubmit(p SubmitParams) (SubmitResult, error) {
 	if c.c.scoped() && mode == event.ModeNow && !(c.c.ownDevice() && slices.Contains(c.c.remote.Grants, grantManage) && c.c.sharingLevel(p.SessionID) == "control") {
 		return SubmitResult{}, fail(rpcServerError, CodeNotPermitted, "shared messages cannot interrupt a turn")
 	}
+	// The loop takes a message now as the person speaking, and it lifts a no and a
+	// stop the person gave in the turn, live and when the turn is taken up again (see
+	// cutInNow in the loop's now.go, and heardFold in its view.go). Giving a
+	// stop is the person's own client's (mayStop), so lifting one is too: a command a
+	// session started can't undo the person's stop with "now".
+	if !c.c.scoped() && mode == event.ModeNow {
+		if err := c.outsideSessions(); err != nil {
+			return SubmitResult{}, fail(rpcServerError, CodeNotPermitted, "%s, so it can't send a message now; send it without --now", err)
+		}
+	}
 	meta, err := c.s.cfg.Sessions.Get(c.ctx, p.SessionID)
 	if err != nil {
 		return SubmitResult{}, err

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -410,5 +411,49 @@ func TestASessionsProcessCantGiveADocumentsPassword(t *testing.T) {
 	rpc[Empty](t, person, "document.password", give)
 	if len(k.given) != 1 {
 		t.Fatalf("the person's password was tried %d times", len(k.given))
+	}
+}
+
+// A message sent now lifts a no and a stop the person gave in the turn, live and when
+// the turn is taken up again, so it is the person's, as giving a stop is: a command a
+// session started is refused, and nothing reaches the log for the loop to read. Its
+// steered message still goes in. The person's app and terminal still send now.
+func TestASessionsProcessCantSendAMessageNow(t *testing.T) {
+	f := newFakeProcs()
+	h := unstartedHarness(t, newFakeNative())
+	h.tune = func(s *Server) { s.procs, s.peerOf, s.self, s.now = f, f.connected, theDaemon, f.now }
+	h.start()
+	f.put(peer.Process{PID: desktopApp, PPID: 1, PGID: desktopApp, TPGID: -1}, desktopApp)
+	f.put(peer.Process{PID: agentsTool, PPID: theDaemon, PGID: agentsTool, TPGID: -1}, agentsTool)
+	person := h.clientAs(f, desktopApp, "desktop")
+	cli := h.clientAs(f, theirClient, "cli")
+	agent := h.clientAs(f, agentsTool, "sh")
+	s := h.session(person, "m1")
+
+	now := func(id string) SubmitParams {
+		return SubmitParams{SessionID: s.ID, ClientMsgID: id, Input: Input{Content: textParts(id)}, Mode: event.ModeNow}
+	}
+	e := refused(t, agent, "session.submit", now("agent-now"), CodeNotPermitted)
+	if !strings.Contains(e.Message, "can't send a message now") {
+		t.Fatalf("%+v", e)
+	}
+	rpc[SubmitResult](t, agent, "session.submit", SubmitParams{SessionID: s.ID, ClientMsgID: "agent-steer", Input: Input{Content: textParts("agent-steer")}})
+	rpc[SubmitResult](t, person, "session.submit", now("app-now"))
+	rpc[SubmitResult](t, cli, "session.submit", now("cli-now"))
+
+	var nows, steered []string
+	for _, e := range logged(t, h, s.ID) {
+		m, ok := e.Item.Body.(event.UserMessage)
+		if !ok || len(m.Content) == 0 {
+			continue
+		}
+		if m.Now() {
+			nows = append(nows, m.Content[0].Text)
+		} else {
+			steered = append(steered, m.Content[0].Text)
+		}
+	}
+	if !slices.Equal(nows, []string{"app-now", "cli-now"}) || !slices.Contains(steered, "agent-steer") || slices.Contains(steered, "agent-now") {
+		t.Fatalf("now: %q, steered: %q", nows, steered)
 	}
 }
