@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -292,6 +293,23 @@ func storingSite(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
+		if r.URL.Path == "/opener" {
+			// A blank tab the site writes into runs as the site, though its address
+			// doesn't say so.
+			io.WriteString(w, page("Opener", `<main><h1>Opener</h1>
+<button type="button" onclick="const w = window.open(''); w.document.write('<p>written by the site</p>')">Blank</button>
+<button type="button" onclick="window.__kept = window.open('')">Empty</button>
+<p id="m">ready</p></main>`))
+			return
+		}
+		if r.URL.Path == "/later" {
+			// A window opened a while after the click, inside the few seconds Chrome
+			// allows it.
+			io.WriteString(w, page("Later", `<main><h1>Later</h1>
+<button type="button" onclick="setTimeout(() => { const w = window.open('/check'); document.getElementById('m').textContent = w ? 'opened' : 'refused' }, 3000)">Later</button>
+<p id="m">waiting</p></main>`))
+			return
+		}
 		if r.URL.Path == "/check" {
 			io.WriteString(w, page("Check", `<main><h1>Check</h1><p id="m">checking</p></main><script>
 document.getElementById('m').textContent = 'kept: ' + (localStorage.getItem('tok') ? 'yes' : 'none');
@@ -585,5 +603,128 @@ func TestASignOutLeavesNoTabOnTheSiteAndNeverReadsAnUnreadableFolderAsEmpty(t *t
 	}
 	if out := signOut(); out.StorageLeft != 0 {
 		t.Errorf("a folder that could be read, and is empty: %+v", out)
+	}
+}
+
+// Sign-out closes a tab the site opened that is about:blank, which runs as the site
+// though its address doesn't say so, written into or not, and says how many tabs it closed. (A blob: page
+// of the site is taken as the site's too, but this Chrome opens none in a tab.)
+func TestASignOutClosesTheSitesBlankTab(t *testing.T) {
+	t.Parallel()
+	if _, _, ok := testAppBrowser(); ok {
+		t.Skip("omni Browser opens no blank window a page asks for")
+	}
+	srv := storingSite(t)
+	port := srv.URL[strings.LastIndex(srv.URL, ":")+1:]
+	l := newLive(t, newMockSite(t), filepath.Join(shortDir(t), "profile"), false)
+	if out := l.text("browser_navigate", map[string]any{"url": "http://localhost:" + port + "/opener"}); !strings.Contains(out, "Now at") {
+		t.Fatalf("navigate: %s", out)
+	}
+	read := l.text("browser_read", map[string]any{})
+	l.text("browser_click", map[string]any{"ref": ref(t, read, "button", "Blank")})
+	l.text("browser_click", map[string]any{"ref": ref(t, read, "button", "Empty")})
+	// The agent's tab goes on to another site with nothing of localhost's in it but its
+	// history, which sign-out closes too; the blank one has nothing in its address.
+	v, err := l.launcher.View(browserName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	var blank []int
+	// sleep: deadline-bounded poll; a tab Chrome opens has no event to wait on
+	for deadline := time.Now().Add(5 * time.Second); len(blank) < 2 && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		tabs, err := paneDo(t, v, map[string]any{"op": "tabs"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		blank = nil
+		for _, tab := range tabs.Tabs {
+			if tab.URL == "about:blank" && !tab.Active {
+				blank = append(blank, tab.ID)
+			}
+		}
+	}
+	if len(blank) < 2 {
+		t.Fatalf("the site's blank tabs didn't open: %v", blank)
+	}
+	raw, err := v.Do(context.Background(), map[string]any{"op": "signout", "site": "localhost"})
+	var out struct {
+		TabsClosed int `json:"tabsClosed"`
+		TabsLeft   int `json:"tabsLeft"`
+		LateTabs   int `json:"lateTabs"`
+	}
+	if err != nil || json.Unmarshal(raw, &out) != nil {
+		t.Fatalf("signout: %s %v", raw, err)
+	}
+	// The opener's tab and the two blank ones.
+	if out.TabsClosed != 3 || out.TabsLeft != 0 || out.LateTabs != 0 {
+		t.Errorf("sign-out answered %s", raw)
+	}
+	tabs, err := paneDo(t, v, map[string]any{"op": "tabs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tab := range tabs.Tabs {
+		if slices.Contains(blank, tab.ID) {
+			t.Errorf("a blank tab of the site's is still open after signing out: %+v", tabs)
+		}
+	}
+	// A blank tab no page of the site opened isn't the site's.
+	if _, err := paneDo(t, v, map[string]any{"op": "open", "url": srv.URL + "/check"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err = v.Do(context.Background(), map[string]any{"op": "signout", "site": "localhost"})
+	if err != nil || json.Unmarshal(raw, &out) != nil || out.TabsClosed != 0 {
+		t.Errorf("a second sign-out closed tabs that aren't the site's: %s %v", raw, err)
+	}
+}
+
+// On real sites a tab that opens while omni takes no step, as a link the system hands
+// the browser does, is closed: it is never named to the agent, nor can it be switched
+// to. Here the site opens it a while after the click, past the grace this test sets.
+func TestATabThatOpensWhileNoStepRunsIsClosed(t *testing.T) {
+	t.Parallel()
+	if _, _, ok := testAppBrowser(); ok {
+		t.Skip("omni Browser opens a page's window only during a step")
+	}
+	srv := storingSite(t)
+	port := srv.URL[strings.LastIndex(srv.URL, ":")+1:]
+	l := newLiveWith(t, newMockSite(t), filepath.Join(shortDir(t), "profile"), false, "--stranger-grace-ms", "0")
+	if out := l.text("browser_navigate", map[string]any{"url": "http://localhost:" + port + "/later"}); !strings.Contains(out, "Now at") {
+		t.Fatalf("navigate: %s", out)
+	}
+	read := l.text("browser_read", map[string]any{})
+	if out := l.text("browser_click", map[string]any{"ref": ref(t, read, "button", "Later")}); strings.Contains(out, "opened by itself") {
+		t.Fatalf("the window opened during the click: %s", out)
+	}
+	v, err := l.launcher.View(browserName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	// Only the pane's reads, which aren't steps, until well after the window opened.
+	// sleep: the page opens its window on a 3 s timer, which no event marks from here
+	for deadline := time.Now().Add(4500 * time.Millisecond); time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
+		tabs, err := paneDo(t, v, map[string]any{"op": "tabs"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tab := range tabs.Tabs {
+			if strings.HasSuffix(tab.URL, "/check") {
+				t.Fatalf("the tab that opened with no step running is open: %+v", tabs)
+			}
+		}
+	}
+	out := l.text("browser_read", map[string]any{"full": true})
+	if !strings.Contains(out, "opened") || strings.Contains(out, "refused") {
+		t.Fatalf("the page's window didn't open, so this tests nothing: %s", out)
+	}
+	if strings.Contains(out, "opened by itself") {
+		t.Errorf("the agent was told of the tab: %s", out)
+	}
+	for n := 1; n <= 4; n++ {
+		if got := l.text("browser_switch_tab", map[string]any{"tab": n}); strings.Contains(got, "Steps now act on") {
+			t.Errorf("switched to tab %d: %s", n, got)
+		}
 	}
 }

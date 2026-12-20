@@ -209,6 +209,11 @@ const PANE = 'omni_pane';
 class Refusal extends Error {}
 const refuse = (text) => { throw new Refusal(text); };
 
+// STRANGER_GRACE is how long after a step a tab may still open as its own: a page's
+// click handler can open its window a moment after the click, which Chrome allows for
+// a few seconds.
+const STRANGER_GRACE = 2000;
+
 function options(argv) {
   const out = { profile: '', chrome: '', headed: false, loopbackOnly: false, egress: '', noGUI: false, osKeys: false, practice: false, allow: [], intercept: 'block', app: null };
   for (let i = 0; i < argv.length; i++) {
@@ -237,6 +242,9 @@ function options(argv) {
       // How long a sign-out waits for the cache clear, for tests of one that is late.
       // Only shorter than the usual bound, which only makes a sign-out say more is left.
       case '--signout-cache-ms': out.signoutCacheMs = Math.max(0, Number(argv[++i]) || 0); break;
+      // How long after a step a tab may still open as its own, for tests of a tab that
+      // opens after it. Only shorter than the usual grace, which only closes more tabs.
+      case '--stranger-grace-ms': out.strangerGraceMs = Math.min(STRANGER_GRACE, Math.max(0, Number(argv[++i]) || 0)); break;
       default: fatal(`unknown argument ${JSON.stringify(argv[i])}`);
     }
   }
@@ -593,6 +601,11 @@ function checkPipe(profile) {
 
 async function browser() {
   if (state.ctx) return state.ctx;
+  // A launch opens and restores tabs of omni's own: it is in flight like a step.
+  return inFlight(launch);
+}
+
+async function launch() {
   fs.mkdirSync(opts.profile, { recursive: true, mode: 0o700 });
   checkLock(opts.profile);
   // Electron takes no lock on a profile, so a host another session started on it is
@@ -666,11 +679,21 @@ async function browser() {
   // And, recording, every page has the listeners before its own scripts run.
   if (recording()) await recorder(ctx);
   ctx.on('page', (p) => {
+    // On real sites a tab that opens while omni is taking no step, and the person has
+    // no window to open one in, is no step's: the system handing the browser a link
+    // the person clicked elsewhere, which may be a sign-in link. It is closed before
+    // anything here looks at it.
+    if (quietNow()) {
+      shut(p);
+      return;
+    }
     watch(p);
     if (recording()) recAttach(p).catch(() => {});
     // A page nobody here asked for (window.open, a link's target) is not the agent's:
-    // whoever makes a tab on purpose sets state.page itself. The agent is told it opened.
-    strangers.set(p, null);
+    // whoever makes a tab on purpose sets state.page itself. The agent is told it opened
+    // once admit has seen that one of the browser's pages opened it.
+    pending.add(p);
+    admit(p).catch(() => {});
     // A tab a submit opens (a form with a target, a script's window.open) carries
     // what was typed as the tab that sent it does. Chrome gives such a tab no opener
     // to ask, so any open page still sending what was typed arms it.
@@ -734,14 +757,35 @@ function pathOf(raw) {
   }
 }
 
-function seen(kind, method, raw, extra) {
+// seen notes a request the interceptor met. One from a tab omni didn't open and steps
+// aren't on, such as a link the system handed the browser, is counted without its
+// origin or path: a sign-in link carries its token in its address, often in the path,
+// and what is noted here goes to the agent in the next step's answer. A request whose
+// tab can't be told is counted the same way. A WebSocket has no tab to tell (SOCKET):
+// a tab whose first navigation was stopped runs no script to open one.
+const SOCKET = Symbol('socket');
+function seen(kind, method, raw, extra, from) {
   if (recording() && kind !== 'sent') {
     rec.reqs.push({ kind, at: Date.now() });
     if (rec.reqs.length > 8192) rec.reqs.splice(0, rec.reqs.length - 8192);
   }
-  state.requests.push({ kind, method, origin: originOf(raw), path: pathOf(raw), at: Date.now(), ...(extra || {}) });
+  const hidden = from !== SOCKET && (!from || (from !== state.page && !mine.has(from)));
+  // Nor does such a tab's navigation count as the step's own page being stopped.
+  state.requests.push({ kind, method, origin: hidden ? '' : originOf(raw), path: hidden ? '' : pathOf(raw), at: Date.now(), ...(extra || {}), ...(hidden ? { navigation: false } : {}) });
   if (state.requests.length > 512) state.requests.splice(0, state.requests.length - 512);
   state.lastAt = Date.now();
+}
+
+// tabOf is the tab a request came from, or null when it can't be told: a service
+// worker's, or a new tab's first navigation, which Playwright has no frame for yet. A
+// link the system hands the browser is one, so it must not throw: a route that throws
+// is never aborted.
+function tabOf(r) {
+  try {
+    return r.frame().page();
+  } catch {
+    return null;
+  }
 }
 
 // standingAside is the person acting, whose requests are theirs. A recording is the
@@ -764,19 +808,20 @@ async function intercept(ctx) {
     if (standingAside()) return route.continue();
     if (opts.intercept === 'block' && (write || off)) {
       r.omniBlocked = true;
-      seen('blocked', m, r.url(), { ...(hop || {}), navigation: r.isNavigationRequest() && r.frame() === r.frame().page().mainFrame() });
+      const tab = tabOf(r);
+      seen('blocked', m, r.url(), { ...(hop || {}), navigation: r.isNavigationRequest() && !!tab && r.frame() === tab.mainFrame() }, tab);
       return route.abort('blockedbyclient');
     }
-    seen(write ? 'write' : off ? 'off_origin' : 'sent', m, r.url(), hop);
+    seen(write ? 'write' : off ? 'off_origin' : 'sent', m, r.url(), hop, tabOf(r));
     return route.continue();
   });
   await ctx.routeWebSocket(/.*/, (ws) => {
     if (standingAside()) return ws.connectToServer();
     if (opts.intercept === 'block') {
-      seen('socket_blocked', 'GET', ws.url());
+      seen('socket_blocked', 'GET', ws.url(), undefined, SOCKET);
       return ws.close();
     }
-    seen('socket', 'GET', ws.url());
+    seen('socket', 'GET', ws.url(), undefined, SOCKET);
     return ws.connectToServer();
   });
   // Every request the page made, once it ends, routed or not: one the route should have
@@ -786,7 +831,7 @@ async function intercept(ctx) {
     const o = originOf(r.url());
     if (!o) return;
     const write = r.method() !== 'GET' && r.method() !== 'HEAD';
-    if (write || !allowed.has(o)) seen('unrouted', r.method(), r.url(), r.redirectedFrom() ? { redirect: true } : undefined);
+    if (write || !allowed.has(o)) seen('unrouted', r.method(), r.url(), r.redirectedFrom() ? { redirect: true } : undefined, tabOf(r));
   };
   ctx.on('requestfinished', ended);
   ctx.on('requestfailed', ended);
@@ -1848,8 +1893,10 @@ async function record(args, lease) {
 // sandbox, and the level's rules. Closing the window goes back the other way.
 
 // snapshot is the open tabs as they are: address, who opened it, and which is active.
+// A tab from outside, or one not yet known, isn't kept: its address may be a sign-in
+// link, which opening again would spend, and as a tab omni opened it would be omni's.
 function windowTabs() {
-  const open = state.ctx ? state.ctx.pages().filter((p) => !p.isClosed()) : [];
+  const open = state.ctx ? state.ctx.pages().filter((p) => !p.isClosed() && !outside.has(p) && !pending.has(p)) : [];
   if (!open.length) return null;
   return {
     tabs: open.map((p) => ({ url: p.url(), owner: tabs.owners.get(p) || 'agent' })),
@@ -1947,6 +1994,108 @@ function popOutRefusal() {
 // strangers are pages the context reported that no step of omni's made. ownPage makes
 // one on purpose: it is checked off once newPage returns, which is after the event.
 const strangers = new Map();
+
+// flight is what omni is doing: depth counts the steps and launches under way, endedAt
+// is when the last one ended, and openings are the tabs omni is making now.
+const flight = { depth: 0, endedAt: 0, openings: new Set() };
+
+async function inFlight(fn) {
+  flight.depth++;
+  try {
+    return await fn();
+  } finally {
+    flight.depth--;
+    flight.endedAt = Date.now();
+  }
+}
+
+// making is a tab omni makes, tracked until it is known as omni's (mine or host.tabs).
+function making(make) {
+  const p = make();
+  flight.openings.add(p);
+  const done = () => flight.openings.delete(p);
+  p.then(done, done);
+  return p;
+}
+
+// quietNow says a tab that opens now is no step's, and is to be closed: on real sites
+// only, as practice sites are on this computer and the practice browser stops any
+// other; with no window, where only a step or the system can open a tab; never while
+// the person holds the browser; and never while omni is acting or just after.
+function quietNow() {
+  if (opts.practice || state.windowed || state.held || flight.depth > 0 || flight.openings.size > 0) return false;
+  return Date.now() - flight.endedAt >= (opts.strangerGraceMs ?? STRANGER_GRACE);
+}
+
+// pending are the tabs admit is still asking about, and outside those that opened with
+// no page of this browser behind them and that omni didn't make: the person's own,
+// from the system or a window. Neither is ever offered to the agent, nor opened again
+// after a relaunch.
+const pending = new WeakSet();
+const outside = new WeakSet();
+// shutting are the tabs shut is closing, which no list shows meanwhile.
+const shutting = new WeakSet();
+
+// admit decides a tab nobody here made on purpose. One that a page of this browser
+// opened (Chrome names the opener even for a noopener link), or that omni Browser's
+// host opened for a page, is a stranger, which the agent is told of. One with neither,
+// that isn't omni's own once the tabs omni is making are made, is outside: on real
+// sites with no window it is closed.
+async function admit(p) {
+  let decided;
+  const decision = new Promise((r) => (decided = r));
+  let opener = '';
+  try {
+    const { targetInfo } = await (await cdpFor(p)).send('Target.getTargetInfo');
+    opener = (targetInfo && targetInfo.openerId) || '';
+    if (targetInfo && targetInfo.targetId) {
+      decisions.set(targetInfo.targetId, decision);
+      forgetOld();
+    }
+  } catch {
+    opener = '';
+  }
+  try {
+    // A tab omni is making is omni's once made: ownPage marks it mine, and omni
+    // Browser's host numbers the window it opened for a page (hostPopup), which is a
+    // stranger.
+    await Promise.allSettled([...flight.openings]);
+    // A tab that a tab from outside opened is from outside too, as is one whose opener
+    // is still being decided when this one is: never a stranger by that route.
+    const fromOutside = !!opener && (decisions.has(opener) ? await decisions.get(opener) : false);
+    pending.delete(p);
+    if (p.isClosed() || mine.has(p)) return decided(false);
+    const out = fromOutside || (!opener && !host.tabs.has(p));
+    decided(out);
+    if (out) {
+      outside.add(p);
+      tabs.owners.set(p, 'outside');
+      if (!opts.practice && !state.windowed && !state.held) shut(p);
+      changed();
+      return;
+    }
+    strangers.set(p, null);
+    changed();
+  } finally {
+    decided(true);
+  }
+}
+
+// decisions are admit's answers, by target id: whether the tab is from outside.
+const decisions = new Map();
+const DECISIONS_MAX = 512;
+function forgetOld() {
+  while (decisions.size > DECISIONS_MAX) decisions.delete(decisions.keys().next().value);
+}
+
+// shut closes a tab no step of omni's opened. Its address isn't written anywhere.
+function shut(p) {
+  outside.add(p);
+  shutting.add(p);
+  // One that wouldn't close stays listed for the person, still outside.
+  p.close().catch(() => shutting.delete(p));
+  process.stderr.write('omni.browser: closed a tab that opened while omni took no step\n');
+}
 const mine = new WeakSet();
 const navs = new WeakMap();
 // navOK are the pages whose cross-document navigations are counted from CDP. Until a
@@ -1991,7 +2140,11 @@ async function hostControl(ctx) {
 
 // hostTab opens a tab in omni Browser: an empty window, with no opener, from the
 // control page, which the host numbers in the order they open.
-async function hostTab(ctx) {
+function hostTab(ctx) {
+  return making(() => hostTabNow(ctx));
+}
+
+async function hostTabNow(ctx) {
   // The tab's number is the host's, from its {tab} note, not a count kept here: a
   // window.open that made no window must not shift every later number by one.
   await hostNotes();
@@ -2075,11 +2228,13 @@ async function hostPopup(pg, only, opening) {
   await p.goto(url, { waitUntil: 'commit', timeout: NAV_TIMEOUT }).catch(() => {});
 }
 
-async function ownPage(ctx) {
-  const p = opts.app ? await hostTab(ctx) : await ctx.newPage();
-  mine.add(p);
-  strangers.delete(p);
-  return p;
+function ownPage(ctx) {
+  return making(async () => {
+    const p = opts.app ? await hostTab(ctx) : await ctx.newPage();
+    mine.add(p);
+    strangers.delete(p);
+    return p;
+  });
 }
 
 // nextTab is the tab the agent goes to when its own closes: one omni made or the
@@ -2103,11 +2258,11 @@ function addressOf(p) {
 function newTabs() {
   const said = [];
   for (const [p, was] of strangers) {
-    if (p.isClosed() || mine.has(p)) {
+    if (p.isClosed() || mine.has(p) || outside.has(p)) {
       strangers.delete(p);
       continue;
     }
-    if (p === state.page) continue;
+    if (p === state.page || pending.has(p)) continue;
     const now = addressOf(p);
     const n = tabID(p);
     if (was === null) {
@@ -2132,7 +2287,7 @@ function toldTab(n) {
   if (!Number.isInteger(n)) refuse('tab is a tab\'s number, from omni\'s note that it opened.');
   const open = state.ctx ? state.ctx.pages().filter((p) => !p.isClosed()) : [];
   const p = open.find((x) => tabID(x) === n);
-  if (!p || !told.has(p)) refuse(`omni hasn't told you of an open tab ${n}. Only a tab that opened by itself, by the number omni gave it, can be switched to.`);
+  if (!p || !told.has(p) || outside.has(p)) refuse(`omni hasn't told you of an open tab ${n}. Only a tab that opened by itself, by the number omni gave it, can be switched to.`);
   if (p === state.page) refuse(`Steps already act on tab ${n}.`);
   if (!isWeb(p)) refuse(`Tab ${n} isn't on an http or https page, so steps can't act on it.`);
   return p;
@@ -2180,7 +2335,7 @@ function watch(page) {
   page.on('load', changed);
   page.on('domcontentloaded', changed);
   // A worker is a channel the practice browser's interceptor can't see into.
-  if (opts.practice) page.on('worker', (w) => seen('worker', 'GET', w.url()));
+  if (opts.practice) page.on('worker', (w) => seen('worker', 'GET', w.url(), undefined, page));
   // A dialog would hold every later step up. Nothing a page asks this way is answered.
   page.on('dialog', (d) => d.dismiss().catch(() => {}));
   // omni Browser would show a real file panel on the person's screen. With a listener
@@ -4702,7 +4857,7 @@ async function history(p) {
 // tabsNow is what the pane's header shows. Titles and addresses are the pages' own,
 // which the app shows as data.
 async function tabsNow() {
-  const open = state.ctx ? state.ctx.pages().filter((p) => !p.isClosed()) : [];
+  const open = state.ctx ? state.ctx.pages().filter((p) => !p.isClosed() && !shutting.has(p)) : [];
   const list = [];
   for (const p of open) {
     list.push({
@@ -4794,10 +4949,13 @@ async function resize(size) {
   await screencast().catch(() => {});
 }
 
-function tabByID(id) {
+// With steps, the tab is one steps are to act on next: never one from outside, which
+// may hold a sign-in link the person opened elsewhere, nor one not yet known.
+function tabByID(id, steps) {
   const open = state.ctx ? state.ctx.pages().filter((p) => !p.isClosed()) : [];
   const p = open.find((x) => tabID(x) === id);
   if (!p) refuse('That tab is closed.');
+  if (steps && (outside.has(p) || pending.has(p))) refuse('That tab was opened from outside omni, so omni doesn\'t act on it. Close it, or open the address in a new tab.');
   return p;
 }
 
@@ -4828,7 +4986,7 @@ async function pane(args, lease) {
           mine.add(p);
           state.page = p;
         } else {
-          p = typeof args.tab === 'number' ? tabByID(args.tab) : await page();
+          p = typeof args.tab === 'number' ? tabByID(args.tab, true) : await page();
           mine.add(p);
           state.page = p;
         }
@@ -4852,7 +5010,7 @@ async function pane(args, lease) {
         return json(await tabsNow());
       }
       case 'select': {
-        const p = tabByID(args.tab);
+        const p = tabByID(args.tab, true);
         if (p !== state.page) {
           adopt(lease);
           mine.add(p);
@@ -4963,10 +5121,17 @@ const SIGNOUT_MS = 12000;
 // end by STORAGE_BY, the read-back of cookies by READBACK_BY (whatever the clears
 // used), and the cache clear, which can take all it is given, has the rest. A
 // read-back with no time would tell the person cookies remain whether or not they do.
+//
+// A tab can come onto the site while this runs: opened by a page, by the system, or a
+// kept one navigating there. Every open tab is asked again once the clears are done,
+// by SWEEP_BY, before anything is read back, and once more at the end, after the cache
+// clear, which stops by CACHE_BY to leave that last look time.
 const HOLD_BY = 1500;
 const TABS_BY = 3000;
 const STORAGE_BY = 7000;
-const READBACK_BY = 9000;
+const SWEEP_BY = 8000;
+const READBACK_BY = 9500;
+const CACHE_BY = 11000;
 
 // LATE is what within gives for a call that didn't answer in time.
 const LATE = Symbol('late');
@@ -5014,22 +5179,38 @@ async function clearSite(site) {
       return false;
     }
   };
-  const open = state.ctx.pages().filter((x) => !x.isClosed());
-  // The tabs go first: a page that is still running can write its token back, as its
-  // unload handlers run or a refresh lands, after a clear that has been read back
-  // clean. A tab that holds the site is closed, which drops its sessionStorage and
-  // history too; the clears below see only what is left. The session that serves the
-  // clears is made before the last tab goes, so the browser is never left with none.
-  const holding = await within(began + HOLD_BY, Promise.all(open.map((pg) => holdsSite(pg, ours))));
-  const hit = holding === LATE ? open : open.filter((_, i) => holding[i]);
-  const kept = open.filter((pg) => !hit.includes(pg));
-  const opening = storageSession(kept);
+  // The clears are served from a blank tab omni makes for them, never from a tab that
+  // is kept: a kept one can go onto the site while this runs, and closing it then
+  // would end the session the clears go through. It is made before any tab closes, so
+  // the browser is never left with none.
+  const opening = storageSession();
   const session = await within(storageBy, opening);
   // A session still being made when the bound passed makes a tab of its own, which
   // nothing would close: it is closed when it settles.
   if (session === LATE) opening.then((s) => s.close(), () => {});
   const cdp = session === LATE ? LATE : session.cdp;
-  const tabsLeft = (await Promise.all(hit.map((pg) => within(began + TABS_BY, pg.close().then(() => true, () => false)).then((r) => r === true)))).filter((ok) => !ok).length;
+  const own = session === LATE ? null : session.page;
+  // sweep closes every open tab but the session's that holds the site, by the given
+  // time: a tab that can't be asked in time is taken as holding it. It says how many it
+  // closed and how many it couldn't.
+  const sweep = async (askBy, closeBy) => {
+    const open = state.ctx.pages().filter((x) => !x.isClosed() && x !== own);
+    const holding = await within(askBy, Promise.all(open.map((pg) => holdsSite(pg, ours))));
+    const hit = holding === LATE ? open : open.filter((_, i) => holding[i]);
+    const shut = await Promise.all(hit.map((pg) => within(closeBy, pg.close().then(() => true, () => false)).then((r) => r === true)));
+    return { closed: shut.filter(Boolean).length, left: shut.filter((ok) => !ok).length };
+  };
+  // The tabs go first: a page that is still running can write its token back, as its
+  // unload handlers run or a refresh lands, after a clear that has been read back
+  // clean. A tab that holds the site is closed, which drops its sessionStorage and
+  // history too; the clears below see only what is left.
+  const open = state.ctx.pages().filter((x) => !x.isClosed() && x !== own);
+  // Its bound counts from when the session's tab is there, so a slow one doesn't leave
+  // it no time to ask, which would close every tab as holding the site.
+  const ready = Date.now();
+  const first = await sweep(Math.min(storageBy, Math.max(began + HOLD_BY, ready + HOLD_BY)), Math.min(storageBy, Math.max(began + TABS_BY, ready + TABS_BY)));
+  let tabsClosed = first.closed;
+  let tabsLeft = first.left;
   const counted = await within(storageBy, state.ctx.cookies());
   const before = counted === LATE ? 0 : counted.filter((c) => under.test(c.domain)).length;
   await within(storageBy, state.ctx.clearCookies({ domain: under }).catch(() => {}));
@@ -5040,7 +5221,7 @@ async function clearSite(site) {
   for (const scheme of ['https', 'http']) for (const host of hosts) origins.add(`${scheme}://${host}`);
   for (const o of visited) if (ours(o)) origins.add(o);
   for (const pg of open) {
-    const o = originOf(pg.url());
+    const o = webOrigin(pg.url());
     if (o && ours(o)) origins.add(o);
   }
   // What a page stored in the last few seconds may not be on disk yet, so a storage
@@ -5049,42 +5230,92 @@ async function clearSite(site) {
   const done = cdp === LATE ? LATE :
     await within(storageBy, Promise.all([...origins].map((origin) => cdp.send('Storage.clearDataForOrigin', { origin, storageTypes: STORES }).then(() => true, () => false))));
   const storageCleared = done !== LATE && done.every(Boolean);
+  // A tab that came onto the site while the clears ran may have put back what they
+  // took, in memory where the disk can't show it: it is closed, and the person is told
+  // to sign out again.
+  const second = await sweep(began + SWEEP_BY - 500, began + SWEEP_BY);
+  tabsClosed += second.closed;
+  tabsLeft += second.left;
+  let lateTabs = second.closed + second.left;
   // Chrome has written a clear to disk by the time it answers, so the profile says
   // what is left. A profile folder or file that couldn't be read says nothing, so it
   // counts as leaving something.
   const now = storedOrigins();
   const onDisk = [...now.keys()].filter(ours).length;
-  const storageLeft = storageCleared && !now.unreadable ? onDisk : Math.max(onDisk, 1);
+  let storageLeft = storageCleared && !now.unreadable && !lateTabs ? onDisk : Math.max(onDisk, 1);
   // The read-back has a slice of its own, so a storage step that used its whole share
   // doesn't leave it none.
   const after = await within(began + READBACK_BY, state.ctx.cookies());
   // Cookies that couldn't be counted are taken as left, so the person is told.
-  const left = after === LATE ? Math.max(before, 1) : after.filter((c) => under.test(c.domain)).length;
+  let left = after === LATE ? Math.max(before, 1) : after.filter((c) => under.test(c.domain)).length;
   // The cache clear goes last: while it runs, the browser answers nothing else about
-  // cookies, so it would hold up the counts. It has what is left of the bound.
-  const cacheBy = Math.min(deadline, began + (opts.signoutCacheMs ?? SIGNOUT_MS));
+  // cookies, so it would hold up the counts. It has what is left of its share.
+  const cacheBy = Math.min(began + CACHE_BY, began + (opts.signoutCacheMs ?? SIGNOUT_MS));
   const cleared = cdp === LATE ? LATE : await within(cacheBy, cdp.send('Network.clearBrowserCache').then(() => true, () => false));
-  if (session !== LATE) await within(deadline, session.close());
+  // The last look: a tab on the site now came after the read-back, so nothing read
+  // can vouch for what it wrote.
+  const last = await sweep(deadline - 500, deadline);
+  tabsClosed += last.closed;
+  tabsLeft += last.left;
+  if (last.closed + last.left) {
+    lateTabs += last.closed + last.left;
+    left = Math.max(left, 1);
+    storageLeft = Math.max(storageLeft, 1);
+  }
+  if (session !== LATE) await within(deadline + 1000, session.close());
   // A cache clear that didn't answer is left only if the cache keeps anything: the
   // browser starts with no room for one on disk (launchArgs), so it normally holds none.
   const cacheLeft = cleared !== true && cacheKeepsPages();
-  return { site, removed: Math.max(0, before - left), left, storage: stored.length, storageLeft, tabsLeft, cacheLeft };
+  return { site, removed: Math.max(0, before - left), left, storage: stored.length, storageLeft, tabsLeft, tabsClosed, lateTabs, cacheLeft };
 }
 
 // holdsSite says a tab has the site: it is on it, has it in a frame, or has it behind it
-// in its history, where the back/forward cache can keep a signed-in page. One that
-// can't be asked is taken as holding it.
+// in its history, where the back/forward cache can keep a signed-in page. A blob: page
+// is its maker's. An about: one (about:blank, about:srcdoc) runs as whoever made it,
+// which its address doesn't show, so its origin is asked in a world of omni's own,
+// where no page's script can stand in for the answer. One that can't be asked is
+// taken as holding it.
 async function holdsSite(pg, ours) {
   try {
     const hit = (u) => {
-      const o = originOf(u);
+      const o = webOrigin(u);
       return !!o && ours(o);
     };
     if (hit(pg.url()) || pg.frames().some((f) => hit(f.url()))) return true;
-    const h = await (await cdpFor(pg)).send('Page.getNavigationHistory');
+    const cdp = await cdpFor(pg);
+    const { frameTree } = await cdp.send('Page.getFrameTree');
+    const blanks = [];
+    let on = false;
+    const walk = (t) => {
+      // A document a script wrote into takes the writer's address, which only the
+      // browser's own tree shows.
+      on = on || hit(t.frame.url || '') || hit(t.frame.securityOrigin || '');
+      if (!t.frame.url || t.frame.url.startsWith('about:')) blanks.push(t.frame.id);
+      for (const c of t.childFrames || []) walk(c);
+    };
+    walk(frameTree);
+    if (on) return true;
+    for (const frameId of blanks) {
+      const { executionContextId } = await cdp.send('Page.createIsolatedWorld', { frameId, worldName: 'omni-signout' });
+      const r = await cdp.send('Runtime.evaluate', { expression: 'self.origin', contextId: executionContextId, returnByValue: true });
+      if (r.exceptionDetails || typeof r.result.value !== 'string') return true;
+      if (hit(r.result.value)) return true;
+    }
+    const h = await cdp.send('Page.getNavigationHistory');
     return h.entries.some((e) => hit(e.url));
   } catch {
     return true;
+  }
+}
+
+// webOrigin is the http(s) origin an address is of: a blob: address is of the origin
+// that made it, which is written inside it.
+function webOrigin(raw) {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'blob:' ? originOf(u.origin) : originOf(raw);
+  } catch {
+    return '';
   }
 }
 
@@ -5100,19 +5331,17 @@ function cacheKeepsPages() {
   }
 }
 
-// storageSession is a page's DevTools session, which the Storage domain answers on for
-// any origin: an open page's, or a tab opened for it when there is none.
-// It gives its session and a close for the tab it had to make, if any.
-async function storageSession(open) {
-  const have = open[0];
-  if (have) return { cdp: await cdpFor(have), close: async () => {} };
+// storageSession is the DevTools session of a blank tab omni opens for it, which the
+// Storage domain answers on for any origin. It gives the tab, its session, and a close
+// for the tab.
+async function storageSession() {
   const own = await ownPage(state.ctx);
   // The tab it made stays as the browser's blank one if nothing else is open.
   const spare = async () => {
     if (state.ctx.pages().some((x) => x !== own && !x.isClosed())) await own.close().catch(() => {});
   };
   try {
-    return { cdp: await cdpFor(own), close: spare };
+    return { page: own, cdp: await cdpFor(own), close: spare };
   } catch (e) {
     await spare();
     throw e;
@@ -5139,7 +5368,7 @@ const visited = new Set();
 const VISITED_MAX = 4096;
 
 function noteOrigin(raw) {
-  const o = originOf(raw);
+  const o = webOrigin(raw);
   if (!o || visited.has(o)) return;
   if (visited.size >= VISITED_MAX) visited.delete(visited.values().next().value);
   visited.add(o);
@@ -5632,7 +5861,7 @@ async function call(params, lease) {
   const args = (params && params.arguments) || {};
   const meta = (params && params._meta) || {};
   if (name === PLAN) {
-    return serial(async () => {
+    return serial(() => inFlight(async () => {
       adopt(lease);
       try {
         await freshStart(lease);
@@ -5661,25 +5890,28 @@ async function call(params, lease) {
         if (e instanceof Refusal) return json({ refusal: e.message });
         throw e;
       }
-    });
+    }));
   }
   if (name === PANE) {
     // A stop doesn't wait its turn: what it stops may be the step being taken.
     if (args.op === 'stop') return stopAll();
-    return serial(() => pane(args, lease));
+    // What the pane only reads, which it asks often, isn't omni acting: a tab that
+    // opens then is no step's.
+    if (PANE_READS.has(args.op)) return serial(() => pane(args, lease));
+    return serial(() => inFlight(() => pane(args, lease)));
   }
   if (name === RESUME) {
-    return serial(async () => {
+    return serial(() => inFlight(async () => {
       adopt(lease);
       state.paused = false;
       state.shown = new Map();
       const p = state.page;
       return text(hideTyped(p ? await where(p) : 'The browser is closed.'));
-    });
+    }));
   }
   const def = tools().find((t) => t.name === name);
   if (!def) return text(`There is no tool called ${JSON.stringify(name)}.`, true);
-  return serial(async () => {
+  return serial(() => inFlight(async () => {
     adopt(lease);
     state.actor = 'agent';
     try {
@@ -5690,8 +5922,11 @@ async function call(params, lease) {
       process.stderr.write(`omni.browser: ${name}: ${firstLine(e)}\n`);
       return text(`It failed: ${firstLine(e)}`, true);
     }
-  });
+  }));
 }
+
+// PANE_READS are the pane's steps that only read.
+const PANE_READS = new Set(['tabs', 'signins', 'record']);
 
 function json(v) {
   return text(JSON.stringify(v));

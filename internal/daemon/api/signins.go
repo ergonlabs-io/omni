@@ -87,6 +87,9 @@ type BrowserSignOutResult struct {
 	Removed int    `json:"removed"`
 	// Storage is how many of the site's origins had storage that was cleared.
 	Storage int `json:"storage"`
+	// TabsClosed is how many tabs sign-out closed because they had the site open, in
+	// a frame or in their history, so the person knows where they went.
+	TabsClosed int `json:"tabsClosed,omitempty"`
 }
 
 // siteName is a site as a person names one, before it's checked against the public
@@ -299,6 +302,8 @@ func (c *call) browserSignOut(p BrowserSignOutParams) (BrowserSignOutResult, err
 		Storage     int    `json:"storage"`
 		StorageLeft int    `json:"storageLeft"`
 		TabsLeft    int    `json:"tabsLeft"`
+		TabsClosed  int    `json:"tabsClosed"`
+		LateTabs    int    `json:"lateTabs"`
 		CacheLeft   bool   `json:"cacheLeft"`
 	}
 	// An answer for another site, or none, says nothing about this one.
@@ -308,6 +313,11 @@ func (c *call) browserSignOut(p BrowserSignOutParams) (BrowserSignOutResult, err
 	if got.Unfinished {
 		return BrowserSignOutResult{}, fail(rpcServerError, CodeBrowserRefused, "Signing out of %s stopped part way, so %s may still be signed in. Try again, or clear the project's browser to remove everything.", site, site)
 	}
+	// A tab that came onto the site while signing out may have put back what was
+	// taken, so whatever the counts say, the person is told to sign out again.
+	if got.LateTabs != 0 {
+		return BrowserSignOutResult{}, fail(rpcServerError, CodeBrowserRefused, "A tab opened on %s while signing out, so %s may have signed in again. omni closed it: sign out of %s again, or clear the project's browser to remove everything.", site, site, site)
+	}
 	if got.Left != 0 {
 		return BrowserSignOutResult{}, fail(rpcServerError, CodeBrowserRefused, "Some of %s's cookies couldn't be removed. Clear the project's browser to remove everything.", site)
 	}
@@ -315,12 +325,12 @@ func (c *call) browserSignOut(p BrowserSignOutParams) (BrowserSignOutResult, err
 		return BrowserSignOutResult{}, fail(rpcServerError, CodeBrowserRefused, "Some of what %s keeps in storage couldn't be removed. Clear the project's browser to remove everything.", site)
 	}
 	if got.TabsLeft != 0 {
-		return BrowserSignOutResult{}, fail(rpcServerError, CodeBrowserRefused, "%s's cookies and storage were removed, but a tab still open on %s may be showing it signed in. Close that tab, or clear the project's browser to remove everything.", site, site)
+		return BrowserSignOutResult{}, fail(rpcServerError, CodeBrowserRefused, "%s's cookies and storage were removed, but a tab still open on %s couldn't be closed and may be showing it signed in, or sign it in again. Close that tab and sign out of %s again, or clear the project's browser to remove everything.", site, site, site)
 	}
 	// Checked last, so that its first words are true: the cookies and storage went.
 	if got.CacheLeft {
 		return BrowserSignOutResult{}, fail(rpcServerError, CodeBrowserRefused, "%s's cookies and storage were removed, but copies of pages the browser kept, which may include %s's, couldn't be. Clear the project's browser to remove everything.", site, site)
 	}
 	c.s.panes().poke(meta.ProjectID)
-	return BrowserSignOutResult{Site: site, Removed: got.Removed, Storage: got.Storage}, nil
+	return BrowserSignOutResult{Site: site, Removed: got.Removed, Storage: got.Storage, TabsClosed: max(got.TabsClosed, 0)}, nil
 }

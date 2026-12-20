@@ -315,6 +315,15 @@ func browserSignOut(ctx context.Context, d browserCaller, ref api.BrowserRef, si
 	if err := d.call(ctx, "browser.signOut", api.BrowserSignOutParams{SessionID: ref.SessionID, ProjectID: ref.ProjectID, Site: site}, &got); err != nil {
 		return err
 	}
+	defer func() {
+		switch got.TabsClosed {
+		case 0:
+		case 1:
+			fmt.Fprintf(out, "1 tab that had %s open was closed.\n", got.Site)
+		default:
+			fmt.Fprintf(out, "%d tabs that had %s open were closed.\n", got.TabsClosed, got.Site)
+		}
+	}()
 	if got.Removed == 0 && got.Storage == 0 {
 		fmt.Fprintf(out, "The browser kept nothing for %s.\n", got.Site)
 		return nil

@@ -195,6 +195,32 @@ func TestPinnedPlaywrightBehaviour(t *testing.T) {
 		}
 	})
 
+	// A tab that isn't the step's, here one a page opened, is counted when it is
+	// stopped, but neither its origin nor its path is noted: a sign-in link carries its
+	// token there, and the step's answer goes to the agent.
+	t.Run("a stranger tab's stopped navigation is counted without its address", func(t *testing.T) {
+		tr := r.start(origin)
+		tr.step("navigate", map[string]any{"url": origin + "/lab"})
+		ref, _ := tr.step("resolve", map[string]any{"locator": map[string]any{"role": "button", "name": "Sign-in link"}})
+		a, refusal := tr.step("click", map[string]any{"ref": ref.Ref})
+		if refusal != "" || a.Requests == nil {
+			t.Fatalf("%+v %s", a, refusal)
+		}
+		if v, _ := tr.step("extract", map[string]any{"kind": "value", "label": "Popup status"}); v == nil || v.Value != "opened" {
+			t.Fatalf("the page's window didn't open, so this tests nothing: %+v", v)
+		}
+		raw, _ := json.Marshal(a)
+		if strings.Contains(string(raw), "tok-5521") || strings.Contains(string(raw), otherOrigin) {
+			t.Fatalf("the stranger tab's address reached the answer: %s", raw)
+		}
+		if len(a.Requests.Blocked) == 0 {
+			t.Fatalf("the stranger tab's stopped navigation wasn't counted: %s", raw)
+		}
+		if other.count() != 0 {
+			t.Fatalf("the other site counted %d", other.count())
+		}
+	})
+
 	t.Run("websocket is refused", func(t *testing.T) {
 		tr := r.start(origin)
 		tr.step("navigate", map[string]any{"url": origin + "/lab"})

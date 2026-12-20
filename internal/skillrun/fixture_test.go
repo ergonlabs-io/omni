@@ -298,7 +298,8 @@ func (b *broker) lab(w http.ResponseWriter, r *http.Request) {
 <form method="post" action="/api/form"><input type="hidden" name="a" value="1"><button type="submit">Send form</button></form>
 <label for="note">Note</label> <input id="note" type="text" oninput="fetch('/api/autosave',{method:'POST',body:this.value}).catch(()=>{})">
 <p><a href="/lab/done">Finish</a> · <a href="/go">Go round</a> · <a href="/away">Elsewhere</a> · <a href="/lab/hide">Hide account</a></p>
-<dl><dt>Worker status</dt><dd id="sw">none</dd><dt>Status</dt><dd>ready</dd></dl></main>`))
+<button type="button" onclick="document.getElementById('pop').textContent = window.open('`+b.v.offRedirect+`/magic/tok-5521') ? 'opened' : 'refused'">Sign-in link</button>
+<dl><dt>Worker status</dt><dd id="sw">none</dd><dt>Popup status</dt><dd id="pop">none</dd><dt>Status</dt><dd>ready</dd></dl></main>`))
 	}
 }
 

@@ -299,8 +299,10 @@ export function BrowserPane({ api, offline, over, width, onWidth, onClose, onSto
                         disabled={busy || offline}
                         onClick={() =>
                           void run(async () => {
-                            await api!.signOut(s.site)
+                            const out = await api!.signOut(s.site)
                             await showSignIns()
+                            // Tabs sign-out closed, so the person knows where they went.
+                            if (out.tabsClosed) setNote(out.tabsClosed === 1 ? `1 tab that had ${out.site} open was closed.` : `${out.tabsClosed} tabs that had ${out.site} open were closed.`)
                           })
                         }
                       >

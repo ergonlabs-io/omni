@@ -202,7 +202,8 @@ export function fixtureBrowser(f: BrowserFixture): BrowserApi {
     popOut: async () => {},
     resize: async () => {},
     signIns: async () => { checkChrome(); return signIns },
-    signOut: async (site) => ({ site, removed: (practiceSignIns.sites ?? []).find((s) => s.site === site)?.cookies ?? 0, storage: 0 }),
+    // Signing out closes the tab the fixture has open on the site, as the browser does.
+    signOut: async (site) => ({ site, removed: (practiceSignIns.sites ?? []).find((s) => s.site === site)?.cookies ?? 0, storage: 0, tabsClosed: 1 }),
     clearBrowser: async () => { signIns = { ...keyedSignIns, sites: [] } },
     installChrome: f.missingChrome ? async (onLine) => {
       onLine('Preview download complete.')

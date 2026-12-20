@@ -62,6 +62,11 @@ func TestSigningOutFailsWhenStorageIsLeft(t *testing.T) {
 	if out.Removed != 1 || out.Storage != 3 {
 		t.Fatalf("sign out: %+v", out)
 	}
+	// The tabs it closed are said, so the person knows where they went.
+	f.signedOut = `{"site":"shop.example","removed":1,"left":0,"storage":3,"storageLeft":0,"tabsClosed":2}`
+	if out := rpc[BrowserSignOutResult](t, c, "browser.signOut", BrowserSignOutParams{SessionID: s.ID, Site: "shop.example"}); out.TabsClosed != 2 {
+		t.Fatalf("sign out: %+v", out)
+	}
 	f.signedOut = `{"site":"shop.example","removed":1,"left":0,"storage":3,"storageLeft":1}`
 	e := refused(t, c, "browser.signOut", BrowserSignOutParams{SessionID: s.ID, Site: "shop.example"}, CodeBrowserRefused)
 	if !strings.Contains(e.Message, "storage couldn't be removed") || !strings.Contains(e.Message, "Clear the project's browser") {
@@ -100,6 +105,16 @@ func TestASignOutThatDidntFinishNamesTheSite(t *testing.T) {
 	f.signedOut = `{"site":"shop.example","removed":2,"left":0,"storage":1,"storageLeft":0,"tabsLeft":1,"cacheLeft":true}`
 	if e := refused(t, c, "browser.signOut", signOut, CodeBrowserRefused); !strings.Contains(e.Message, "a tab still open on shop.example") {
 		t.Fatalf("a tab left, refused with %q", e.Message)
+	}
+	// A tab that came onto the site while signing out may have signed it in again,
+	// whatever the counts say: the person is told to sign out again.
+	f.signedOut = `{"site":"shop.example","removed":2,"left":0,"storage":1,"storageLeft":0,"lateTabs":1}`
+	if e := refused(t, c, "browser.signOut", signOut, CodeBrowserRefused); !strings.Contains(e.Message, "A tab opened on shop.example while signing out") || !strings.Contains(e.Message, "sign out of shop.example again") {
+		t.Fatalf("a late tab, refused with %q", e.Message)
+	}
+	f.signedOut = `{"site":"shop.example","removed":2,"left":0,"storage":1,"storageLeft":0,"tabsLeft":1}`
+	if e := refused(t, c, "browser.signOut", signOut, CodeBrowserRefused); !strings.Contains(e.Message, "sign out of shop.example again") {
+		t.Fatalf("a tab left doesn't say to sign out again: %q", e.Message)
 	}
 	f.signedOut = `{"site":"shop.example","removed":2,"left":1,"storage":1,"storageLeft":0,"cacheLeft":true}`
 	if e := refused(t, c, "browser.signOut", signOut, CodeBrowserRefused); !strings.Contains(e.Message, "cookies couldn't be removed") {

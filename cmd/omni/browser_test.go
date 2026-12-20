@@ -188,6 +188,8 @@ func TestSignOutSaysWhatWentWithTheSite(t *testing.T) {
 		{signOutAnswer{Site: "a.com", Removed: 1}, "Signed out of a.com: 1 cookie removed. It kept nothing in storage.\n"},
 		{signOutAnswer{Site: "a.com", Storage: 1}, "Signed out of a.com: 0 cookies removed, and what 1 of its origins kept in storage.\n"},
 		{signOutAnswer{Site: "a.com", Removed: 4, Storage: 2}, "Signed out of a.com: 4 cookies removed, and what 2 of its origins kept in storage.\n"},
+		{signOutAnswer{Site: "a.com", TabsClosed: 1}, "The browser kept nothing for a.com.\n1 tab that had a.com open was closed.\n"},
+		{signOutAnswer{Site: "a.com", Removed: 1, TabsClosed: 3}, "Signed out of a.com: 1 cookie removed. It kept nothing in storage.\n3 tabs that had a.com open were closed.\n"},
 	} {
 		var out bytes.Buffer
 		if err := browserSignOut(context.Background(), c.got, api.BrowserRef{}, "a.com", &out); err != nil || out.String() != c.want {

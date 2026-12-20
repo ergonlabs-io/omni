@@ -770,6 +770,7 @@ export interface BrowserSignOutResult {
 removed: number
 site: string
 storage: number
+tabsClosed?: (number | null)
 }
 export interface BrowserState {
 back: boolean
