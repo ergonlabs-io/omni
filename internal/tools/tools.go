@@ -331,6 +331,13 @@ type Command struct {
 	// session's unasked folder, the one place it can write, which no other command
 	// takes for its own. The command a Sandbox returns must carry the same value.
 	Unasked bool
+	// TTY, if set, is the terminal device the command is given as its own (a pty
+	// omni opened for it). A sandbox lets it use that terminal and no other, so a
+	// command can't write over what a person reads in theirs.
+	TTY string
+	// terminal, with TTY, is the pty the command starts on, opened before it was
+	// confined so the sandbox could be told its name (bash.go).
+	terminal *terminal
 	// ExtraFiles are inherited from descriptor 3 up, and closed once it starts.
 	ExtraFiles []*os.File
 	// Cleanup, if set, runs once when the process has ended or failed to start.

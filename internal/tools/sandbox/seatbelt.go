@@ -266,8 +266,14 @@ func renderSeatbelt(p *plan) (string, []string) {
 	// A staged engine runs as well: its programs, and the native code they load. It
 	// still can't be written.
 	b.oneRule("PROGRAMS", "(allow file-read* file-map-executable process-exec", ")", p.programs, "(subpath %s)")
-	// Last, as the base profile opens the terminals: a command nobody was asked about
-	// can't write over the question a person reads in one, or read what they type.
+	// The base profile opens no terminal but /dev/tty, which is only ever the
+	// command's own: what a command writes to someone else's could paint over the
+	// question a person reads there. The pty omni opened for it is its own too.
+	if p.tty != "" && !p.noTerminal {
+		b.each("TTY", `(allow file-read* file-write* file-ioctl (literal %s))`, []string{p.tty})
+	}
+	// Last: a command nobody was asked about gets no terminal at all, not even its
+	// own, as it could read what a person types there.
 	if p.noTerminal {
 		b.rules.WriteString(seatbeltNoTerminal)
 	}

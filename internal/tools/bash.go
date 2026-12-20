@@ -238,14 +238,36 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 			return res, err
 		}
 	}
+	// A command with a terminal gets a pty opened for it here, before it is confined,
+	// so the sandbox can let it use that one terminal and none of the person's.
+	var term *terminal
+	if in.TTY {
+		if term, err = openTerminal(); err != nil {
+			return failure("start command: %v", err)
+		}
+	}
 	cmd, err := confine(env, Command{
 		Argv:       []string{shell(), "-c", in.Command},
 		Env:        commandEnv(in.TTY),
 		Dir:        env.Workspace,
 		Escalation: in.Escalate,
+		TTY:        term.name(),
 	})
 	if err != nil {
+		term.release()
 		return failure("sandbox refused the command: %v", err)
+	}
+	// Whatever ends this call, the pty goes with the command, or with Cleanup if it
+	// never starts.
+	if term != nil {
+		cmd.terminal = term
+		cleanup := cmd.Cleanup
+		cmd.Cleanup = func() {
+			term.release()
+			if cleanup != nil {
+				cleanup()
+			}
+		}
 	}
 	// What was approved is what runs, or nothing does.
 	if cmd.Escalation != in.Escalate {

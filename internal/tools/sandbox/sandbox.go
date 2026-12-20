@@ -117,6 +117,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -408,6 +409,9 @@ func (s *Sandbox) Close() error {
 }
 
 // Confine implements tools.Sandbox.
+// ownTerminal is a pty's terminal end on macOS, the only kind a command is given.
+var ownTerminal = regexp.MustCompile(`^/dev/ttys[0-9]+$`)
+
 func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 	p, err := s.plan(cmd.Escalation)
 	if err != nil {
@@ -422,6 +426,12 @@ func (s *Sandbox) Confine(cmd tools.Command) (tools.Command, error) {
 		cmd.Dir = tools.NeutralDir
 	} else if err := p.checkRead(cmd.Dir); err != nil {
 		return tools.Command{}, fmt.Errorf("working directory: %w", err)
+	}
+	if cmd.TTY != "" {
+		if !ownTerminal.MatchString(cmd.TTY) {
+			return tools.Command{}, fmt.Errorf("terminal %q is not a pty's", cmd.TTY)
+		}
+		p.tty = cmd.TTY
 	}
 	if cmd.Private != "" {
 		if err := p.usePrivate(cmd.Private); err != nil {

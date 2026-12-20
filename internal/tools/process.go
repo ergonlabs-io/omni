@@ -67,6 +67,7 @@ type spawn struct {
 // starts can be signalled as one group. Its lifetime isn't tied to the call
 // that started it: the owner stops it, or it ends by itself.
 type process struct {
+	tty     bool // stream is a pty's master
 	cmd     *exec.Cmd
 	pgid    int
 	wrapped bool
@@ -108,7 +109,7 @@ func startProcess(s spawn) (*process, error) {
 	var stream *os.File
 	var err error
 	if s.TTY {
-		stream, err = startTTY(cmd)
+		stream, err = startTTY(cmd, s.terminal)
 	} else {
 		cmd.Stdin = s.Stdin
 		stream, err = startPiped(cmd, s.Stderr)
@@ -120,6 +121,7 @@ func startProcess(s spawn) (*process, error) {
 		return nil, err
 	}
 	p := &process{
+		tty:     s.TTY,
 		cmd:     cmd,
 		pgid:    cmd.Process.Pid,
 		wrapped: s.Wrapped,
@@ -310,7 +312,14 @@ func (p *process) reap() {
 	p.leftRunning = !gone // never so when nothing was found: see endMarked
 
 	p.drain()
-	p.stream.Close()
+	if p.tty && (p.leftRunning || p.escaped) {
+		// Something may still hold the terminal, and the profile it runs under names
+		// that device. Closed, its name could go to a person's next terminal, which
+		// that something could then write to, so it is kept for as long as omni runs.
+		holdTerminal(p.stream)
+	} else {
+		p.stream.Close()
+	}
 	if (p.leftRunning || p.escaped) && p.left != nil {
 		p.left()
 	}

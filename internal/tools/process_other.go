@@ -15,7 +15,14 @@ var errNoSessions = fmt.Errorf("running commands is not supported on %s", runtim
 // setSession refuses: a command that can't be killed as a group can't run.
 func setSession(*exec.Cmd) error { return errNoSessions }
 
-func startTTY(*exec.Cmd) (*os.File, error) { return nil, errNoSessions }
+type terminal struct{}
+
+func openTerminal() (*terminal, error) { return nil, errNoSessions }
+func (*terminal) name() string         { return "" }
+func (*terminal) release()             {}
+func holdTerminal(f *os.File)          { f.Close() }
+
+func startTTY(*exec.Cmd, *terminal) (*os.File, error) { return nil, errNoSessions }
 
 func exitSignal(*os.ProcessState) string { return "" }
 

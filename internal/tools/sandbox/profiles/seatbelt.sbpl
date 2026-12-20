@@ -34,18 +34,17 @@
   (subpath "/private/var/db/timezone")
   (subpath "/private/var/select"))
 
-; Devices.
+; Devices. No terminal by name but /dev/tty, which is the command's own controlling
+; terminal if it has one: another of the person's terminals could be written over.
+; The pty omni opens for a command is added by name (seatbelt.go, TTY).
 (allow file-read*
   (literal "/dev/null" "/dev/zero" "/dev/random" "/dev/urandom" "/dev/tty" "/dev/dtracehelper" "/dev/ptmx")
-  (subpath "/dev/fd")
-  (regex #"^/dev/ttys[0-9]+$"))
+  (subpath "/dev/fd"))
 (allow file-write*
   (literal "/dev/null" "/dev/zero" "/dev/tty" "/dev/dtracehelper" "/dev/ptmx")
-  (subpath "/dev/fd")
-  (regex #"^/dev/ttys[0-9]+$"))
+  (subpath "/dev/fd"))
 (allow file-ioctl
-  (literal "/dev/null" "/dev/zero" "/dev/tty" "/dev/dtracehelper" "/dev/ptmx")
-  (regex #"^/dev/ttys[0-9]+$"))
+  (literal "/dev/null" "/dev/zero" "/dev/tty" "/dev/dtracehelper" "/dev/ptmx"))
 
 ; The few services libc itself needs. Anything else, launchd and LaunchServices
 ; above all, would run work outside the sandbox.

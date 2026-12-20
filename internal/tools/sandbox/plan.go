@@ -75,6 +75,7 @@ type plan struct {
 	gpu        bool     // Metal: the GPU's driver and the shader compiler
 	shutUnix   bool     // no Unix sockets at all, on Linux: see unasked
 	noTerminal bool     // no terminal device, on macOS: see unasked
+	tty        string   // the one terminal the command may use, on macOS: see tools.Command.TTY
 	anchors    []string // must not be renamed or removed
 	unmade     []string // must not come to exist: they lead to a read-only path
 	// unmadeWay are the first names missing on the way to an include or the hooks:
