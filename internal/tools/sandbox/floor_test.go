@@ -631,3 +631,34 @@ func TestTheWalkFindsWhatOthersCantRead(t *testing.T) {
 		t.Errorf("with no budget the root isn't hidden whole: %q", got)
 	}
 }
+
+// Padding the root can't push what TLS needs past the walk's budget: the folders
+// that stay open are walked first. And git's system config isn't one of them.
+func TestTheWalkReachesWhatStaysOpenFirst(t *testing.T) {
+	t.Parallel()
+	root := canonical(t, t.TempDir())
+	for i := range 50 {
+		write(t, filepath.Join(root, "aaa", "b", "c", fmt.Sprintf("pad%02d", i)), "p")
+	}
+	extracted := filepath.Join(root, "pki", "ca-trust", "extracted")
+	write(t, filepath.Join(extracted, "tls-ca-bundle.pem"), "c")
+	got, err := unreadableUnder(root, 10, func(string) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(got, extracted) {
+		t.Errorf("the certificates were hidden whole once the budget ran out: %q", got)
+	}
+	if !slices.Contains(got, filepath.Join(root, "aaa", "b", "c")) {
+		t.Errorf("the padding wasn't hidden whole: %q", got)
+	}
+
+	config := write(t, filepath.Join(root, "gitconfig"), "[http]\n\textraHeader = Authorization: fake\n")
+	if err := os.Chmod(config, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = unreadableUnder(root, unreadableBudget, func(string) bool { return false })
+	if !slices.Contains(got, config) {
+		t.Errorf("a gitconfig others can't read stayed open: %q", got)
+	}
+}

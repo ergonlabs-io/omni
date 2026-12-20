@@ -252,12 +252,14 @@ const unreadableBudget = 20000
 // publicInEtc is what the rule leaves open in an unreadable root even when it has
 // lost its read bit for others, as an image built with a strict umask leaves it:
 // none of it is secret, and without it names don't resolve, TLS can't check a
-// certificate and programs don't load. A folder here is still walked, and what in
+// certificate and programs don't load. git's system config isn't here: it can hold
+// a credential helper's settings or an http.extraHeader, so it is hidden like any
+// other file others can't read. A folder here is still walked, and what in
 // it others can't read is hidden: a key kept beside the certificates stays a key.
 var publicInEtc = []string{
 	"resolv.conf", "hosts", "hostname", "nsswitch.conf", "host.conf", "gai.conf",
 	"passwd", "group", "services", "protocols", "localtime", "timezone",
-	"ld.so.cache", "ld.so.conf", "ld.so.conf.d", "mime.types", "gitconfig",
+	"ld.so.cache", "ld.so.conf", "ld.so.conf.d", "mime.types",
 	"ssl", "ssl/certs", "ssl/openssl.cnf", "ca-certificates", "ca-certificates.conf",
 	"pki", "pki/tls", "pki/tls/certs", "pki/ca-trust", "alternatives",
 }
@@ -269,7 +271,9 @@ var publicInEtc = []string{
 // aren't followed: one leads to somewhere either hidden or readable in its own
 // right. What hidden says is hidden already is neither listed nor walked: a mask
 // inside a mask has no place to go. The walk is breadth first and stops after
-// budget entries, and then the folders it hasn't walked yet are listed too. A
+// budget entries, and then the folders it hasn't walked yet are listed too. What
+// is in publicInEtc is walked before the rest, so that padding the root can't push
+// the certificates TLS needs past the budget and hide them whole. A
 // folder that can't be listed for any reason but permission is an error, so that
 // a command doesn't run with what is in it unhidden.
 func unreadableUnder(root string, budget int, hidden func(string) bool) ([]string, error) {
@@ -277,10 +281,23 @@ func unreadableUnder(root string, budget int, hidden func(string) bool) ([]strin
 	public := func(path string) bool {
 		return slices.Contains(publicInEtc, mustRel(root, path))
 	}
-	queue := []string{root}
-	for len(queue) > 0 {
-		dir := queue[0]
-		queue = queue[1:]
+	underPublic := func(path string) bool {
+		rel := mustRel(root, path)
+		for _, p := range publicInEtc {
+			if rel == p || strings.HasPrefix(rel, p+"/") {
+				return true
+			}
+		}
+		return false
+	}
+	first, queue := []string{}, []string{root}
+	for len(first) > 0 || len(queue) > 0 {
+		var dir string
+		if len(first) > 0 {
+			dir, first = first[0], first[1:]
+		} else {
+			dir, queue = queue[0], queue[1:]
+		}
 		if budget <= 0 {
 			if !public(dir) {
 				found = append(found, dir)
@@ -319,7 +336,11 @@ func unreadableUnder(root string, budget int, hidden func(string) bool) ([]strin
 			mode := info.Mode().Perm()
 			switch {
 			case e.IsDir() && (mode&0o001 != 0 || public(path)):
-				queue = append(queue, path)
+				if underPublic(path) {
+					first = append(first, path)
+				} else {
+					queue = append(queue, path)
+				}
 			case public(path):
 			case e.IsDir() && mode&0o001 == 0, mode&0o004 == 0:
 				found = append(found, path)
