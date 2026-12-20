@@ -62,12 +62,13 @@ func connectStdio(ctx context.Context, env tools.Env, s Server, esc tools.Escala
 	// packages from there.
 	cleanup := func() {}
 	if len(secrets) > 0 {
-		private, err := os.MkdirTemp("", "omni-mcp-")
+		sweepPrivateOnce()
+		private, err := makePrivate(os.TempDir())
 		if err != nil {
 			return nil, err
 		}
-		cmd.Private = private
-		cleanup = func() { os.RemoveAll(private) }
+		cmd.Private = private.path
+		cleanup = private.remove
 	}
 	svc, err := tools.StartService(env, cmd)
 	if err != nil {
