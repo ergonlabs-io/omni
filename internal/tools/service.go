@@ -86,6 +86,9 @@ func (s *Service) CloseStdin() error { return s.stdin.Close() }
 // Ended reports whether it has gone.
 func (s *Service) Ended() bool { return s.p.ended() }
 
+// Done is closed once the service's process has ended, however that came about.
+func (s *Service) Done() <-chan struct{} { return s.p.done }
+
 // Stderr is the end of what it said on stderr. It is the service's own text, so
 // it's only fit for showing.
 func (s *Service) Stderr() string { return s.stderr.String() }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -444,4 +445,46 @@ func TestWhatChangesWhileAPersonIsAskedIsCheckedAgain(t *testing.T) {
 	b.servers.opts.Folders = func() []event.Folder { return []event.Folder{{Path: workspace, Access: event.AccessRW}} }
 	b.env.Gate = plantWhileAsked{filepath.Join(workspace, "later.js")}
 	b.refused(`{"server":"a"}`, "in a folder the session can write")
+}
+
+// A server's private folder holds what it wrote with its secret, so it goes once the
+// server does, even if nothing asked it to stop.
+func TestAServersPrivateFolderGoesWithIt(t *testing.T) {
+	t.Parallel()
+	b, _ := secretBench(t, fake(t, "a", "digest"))
+	sb := &recorder{}
+	b.env.Sandbox = sb
+	b.ok(`{"server":"a"}`)
+	private := sb.cmd.Private
+	if private == "" {
+		t.Fatal("a server with a secret got no private folder")
+	}
+	if _, err := os.Stat(private); err != nil {
+		t.Fatalf("the private folder isn't there while it runs: %v", err)
+	}
+	b.run(`{"server":"a","tool":"exit","arguments":{}}`)
+	waitFor(t, "the private folder to go", func() bool {
+		_, err := os.Stat(private)
+		return errors.Is(err, fs.ErrNotExist)
+	})
+}
+
+func TestAServerWithRelativeFilesIsToldToSetCwd(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		s    Server
+		hint bool
+	}{
+		{Server{Command: "node", Args: []string{"server.js"}}, true},
+		{Server{Command: "./run"}, true},
+		{Server{Command: "python3", Args: []string{"-u", "lib/main.py"}}, true},
+		{Server{Command: "node", Args: []string{"server.js"}, Dir: "/srv"}, false},
+		{Server{Command: "npx", Args: []string{"-y", "@scope/server@1.2.0"}}, false},
+		{Server{Command: "uvx", Args: []string{"mcp-server-fetch"}}, false},
+		{Server{Command: "/usr/local/bin/server", Args: []string{"--url", "https://x.example/a"}}, false},
+	} {
+		if got := relativeHint(c.s) != ""; got != c.hint {
+			t.Errorf("%v %v: hint %v", c.s.Command, c.s.Args, got)
+		}
+	}
 }

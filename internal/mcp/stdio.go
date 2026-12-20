@@ -74,25 +74,21 @@ func connectStdio(ctx context.Context, env tools.Env, s Server, esc tools.Escala
 		cleanup()
 		return nil, err
 	}
+	// The private folder goes once the server has, whenever that is: a server that
+	// didn't stop when asked may end later, and its folder holds what it wrote with
+	// the secret.
+	go func() {
+		<-svc.Done()
+		cleanup()
+	}()
 	if err := giveSecrets(svc, secrets); err != nil {
 		svc.Stop(stopGrace)
-		cleanup()
 		return nil, err
 	}
 	stopServer, err := recordServer(svc, s, offer.record)
 	if err != nil {
 		svc.Stop(stopGrace)
-		cleanup()
 		return nil, err
-	}
-	if len(secrets) > 0 {
-		stop := stopServer
-		stopServer = func() {
-			stop()
-			if svc.Ended() {
-				cleanup()
-			}
-		}
 	}
 	var pipe io.ReadWriteCloser = servicePipe{svc}
 	scrub := func(text string) string { return text }
@@ -111,11 +107,33 @@ func connectStdio(ctx context.Context, env tools.Env, s Server, esc tools.Escala
 		if !svc.Ended() {
 			return nil
 		}
+		hint := relativeHint(s)
 		if text := strings.TrimSpace(scrub(svc.Stderr())); text != "" {
-			return fmt.Errorf("the server exited, and its last output was: %s", text)
+			return fmt.Errorf("the server exited, and its last output was: %s%s", text, hint)
 		}
-		return errors.New("the server exited")
+		return errors.New("the server exited" + hint)
 	})
+}
+
+// relativeHint is what an exit error adds for a server with no cwd whose program or
+// arguments name a file by a relative path, as node server.js does: it starts in /,
+// where that file isn't.
+func relativeHint(s Server) string {
+	if s.Dir != "" {
+		return ""
+	}
+	words := append([]string{s.Command}, s.Args...)
+	for i, w := range words {
+		// A flag, a full path, an npm package (@scope/name, name@1.2) or an address
+		// is no file relative to where it starts.
+		if i > 0 && strings.HasPrefix(w, "-") || w == "" || filepath.IsAbs(w) || strings.Contains(w, "@") || strings.Contains(w, "://") {
+			continue
+		}
+		if strings.Contains(w, "/") || filepath.Ext(w) != "" {
+			return fmt.Sprintf(". It started in %s, as its entry sets no cwd, so a file named by a relative path such as %q isn't found there: set cwd to that file's folder", tools.NeutralDir, w)
+		}
+	}
+	return ""
 }
 
 // servicePipe is a service as the SDK wants its two ends. Closing either is closing

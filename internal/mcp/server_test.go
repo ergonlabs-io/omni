@@ -181,7 +181,9 @@ func answer(req testRequest) []byte {
 		}}
 		if withDigest {
 			listed := result.(map[string]any)
-			listed["tools"] = append(listed["tools"].([]any), map[string]any{"name": "digest", "inputSchema": map[string]any{"type": "object"}})
+			listed["tools"] = append(listed["tools"].([]any),
+				map[string]any{"name": "digest", "inputSchema": map[string]any{"type": "object"}},
+				map[string]any{"name": "exit", "inputSchema": map[string]any{"type": "object"}})
 		}
 	case "tools/call":
 		var args struct {
@@ -213,6 +215,9 @@ func answer(req testRequest) []byte {
 			} else {
 				conn.Close()
 			}
+		case "exit":
+			// The server ending by itself, with nobody asking it to.
+			os.Exit(0)
 		case "fail":
 			text, isError = "it went wrong", true
 		case "reject":
