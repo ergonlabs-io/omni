@@ -679,7 +679,7 @@ func TestASessionsSandboxHidesTheDaemonsOwnHome(t *testing.T) {
 	defer lease.Release()
 	// The folder above the home is the session's to read, so only the floor hides it.
 	meta := event.SessionMeta{ID: "ses_floor", Folders: []event.Folder{ro(filepath.Dir(home))}}
-	n := &Native{Root: filepath.Join(home, "sessions"), OmniHome: home}
+	n := &Native{Root: filepath.Join(home, "sessions"), OmniHome: home, ScratchRoot: t.TempDir()}
 	sb, err := n.confine(api.NativeSession{Meta: meta, Log: log, Lease: lease})
 	if err != nil {
 		t.Skipf("no sandbox here: %v", err)

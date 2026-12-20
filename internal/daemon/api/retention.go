@@ -44,6 +44,41 @@ type CheckpointStores interface {
 	SweepCheckpoints(ctx context.Context, cutoff time.Time) (int, error)
 }
 
+// ScratchFolders removes the scratch folders native sessions keep across their runs.
+// They are outside omni's home, so a session's deletion doesn't take them with it.
+type ScratchFolders interface {
+	// RemoveScratch drops one session's folder. Nothing of it may be running.
+	RemoveScratch(id event.SessionID) error
+	// SweepScratch drops the folders of sessions that are gone, which a daemon
+	// stopped between a deletion and its cleanup leaves, and says how many.
+	SweepScratch(ctx context.Context, gone func(event.SessionID) bool) (int, error)
+}
+
+// removeScratch drops a deleted session's scratch folder, if the native runner
+// keeps one. The session is gone either way: a folder left over is the sweep's.
+func (s *Server) removeScratch(id event.SessionID) {
+	if f, ok := s.cfg.Native.(ScratchFolders); ok {
+		if err := f.RemoveScratch(id); err != nil {
+			fmt.Fprintf(os.Stderr, "omni: session %s: its scratch folder stays: %v\n", id, err)
+		}
+	}
+}
+
+// sweepScratch drops the scratch folders of sessions that are gone.
+func (s *Server) sweepScratch(ctx context.Context) {
+	f, ok := s.cfg.Native.(ScratchFolders)
+	if !ok {
+		return
+	}
+	gone := func(id event.SessionID) bool {
+		_, err := s.cfg.Sessions.Get(ctx, id)
+		return errors.Is(err, sessionlog.ErrNotFound)
+	}
+	if _, err := f.SweepScratch(ctx, gone); err != nil && !errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintf(os.Stderr, "omni: sweeping scratch folders: %v\n", err)
+	}
+}
+
 // retention is how long a session is kept after it last changed, and false when
 // nothing is deleted for its age unless someone names one: sessions.retention_days
 // is 0, or omni.conf can't be read.
@@ -60,6 +95,8 @@ func (s *Server) retention() (time.Duration, bool) {
 // that runs, that a client follows, or that is in a tree with one that hasn't
 // finished stays. With sessions.retention_days at 0 it does nothing.
 func (s *Server) SweepSessions(ctx context.Context) (GCResult, error) {
+	// A deleted session's scratch folder goes whatever retention says.
+	s.sweepScratch(ctx)
 	if _, on := s.retention(); !on {
 		return GCResult{Removed: []event.SessionID{}, Skipped: []GCSkip{}}, nil
 	}

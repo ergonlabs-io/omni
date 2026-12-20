@@ -47,7 +47,7 @@ func environment(workspace, date, scratch string, documents, noCheck bool) strin
 // sandbox to write to /tmp, which it refuses: running outside it taints the session,
 // and a tainted session's next request for access stops it.
 const scratchNote = "Scratch folder: %s (TMPDIR in bash). Put temporary files there, such as scripts, unpacked or rendered documents, working copies and intermediate versions, " +
-	"not in the working directory or /tmp. The working directory is the person's: only finished files they asked for go in it."
+	"not in the working directory or /tmp. It is kept for this session's later turns. The working directory is the person's: only finished files they asked for go in it."
 
 // trashNote is how the model deletes the person's files. It sits in the tail, as
 // documentsNote does, so it costs the frozen prefix nothing. A file removed with rm

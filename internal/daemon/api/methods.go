@@ -1906,6 +1906,7 @@ func (c *call) removeTree(names Names, tree []event.SessionMeta) error {
 		}
 		c.s.hub.forget(tree[i].ID)
 		c.s.roster.touch(tree[i].ID)
+		c.s.removeScratch(tree[i].ID)
 		sessionlog.CrashPoint("gc.deleted")
 	}
 	return nil

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -160,6 +161,10 @@ type Native struct {
 	// above: the daemon's reads config once for it (Models.Snapshot).
 	snapshot func() runConfig
 
+	// ScratchRoot is where the folder of sessions' scratch folders goes. Empty means
+	// the temporary folder.
+	ScratchRoot string
+
 	// egress holds each session's answers about hosts for its commands, across its
 	// runs, for as long as the daemon is up.
 	egressMu sync.Mutex
@@ -282,10 +287,14 @@ func (n *Native) orgBound(base func() (sandbox.Policy, error)) func() (sandbox.P
 // confine makes a run's sandbox. Grants are read from the log, so one takes effect
 // on the next command with no restart. It never falls back to no sandbox.
 func (n *Native) confine(s api.NativeSession) (Confinement, error) {
-	return n.confineWith(n.fields(), s)
+	return n.confineWith(n.fields(), s, false)
 }
 
-func (n *Native) confineWith(rc runConfig, s api.NativeSession) (Confinement, error) {
+// confineWith makes a run's sandbox in the session's own scratch folder (see
+// sessionScratch). fresh is for the start of a run, which makes what isn't kept
+// between runs afresh. A session whose folder can't be used gets one of its own
+// for this sandbox alone, as every run once did.
+func (n *Native) confineWith(rc runConfig, s api.NativeSession, fresh bool) (Confinement, error) {
 	if n.Confine != nil {
 		return n.Confine(s)
 	}
@@ -294,6 +303,11 @@ func (n *Native) confineWith(rc runConfig, s api.NativeSession) (Confinement, er
 	// environment names, and on Linux the egress proxy's socket goes under it.
 	opts := sandbox.Options{OmniHome: n.OmniHome, Policy: n.orgBound(sandbox.FromLog(s.Log, s.Meta.Folders, false, reach))}
 	opts.Omni = n.Omni
+	if dir, err := n.sessionScratch(s.Meta.ID, fresh); err == nil {
+		opts.Scratch = dir
+	} else {
+		fmt.Fprintf(os.Stderr, "omni: session %s gets a scratch folder for this run only: %v\n", s.Meta.ID, err)
+	}
 	opts.External = n.externalWith(rc, s)
 	if !opts.External {
 		opts.Egress = &sandbox.Egress{Rules: n.egressRules(s.Meta.ID), Tainted: taintOf(s.Log), Mark: markTaint(s)}
@@ -666,7 +680,7 @@ func (n *Native) Prepare(ctx context.Context, s api.NativeSession) error {
 	if err != nil {
 		return note(ctx, s, loop.NoticeCannotRun, err)
 	}
-	sb, err := n.confineWith(rc, s)
+	sb, err := n.confineWith(rc, s, false)
 	if err != nil {
 		return err
 	}
@@ -686,7 +700,7 @@ func (n *Native) Settle(ctx context.Context, s api.NativeSession) error {
 	if err != nil {
 		return err
 	}
-	sb, err := n.confineWith(rc, s)
+	sb, err := n.confineWith(rc, s, false)
 	if err != nil {
 		return err
 	}
@@ -727,7 +741,7 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 			return refuse(ctx, s, loop.NoticeCannotRun, err)
 		}
 	}
-	sb, err := n.confineWith(rc, s)
+	sb, err := n.confineWith(rc, s, true)
 	if err != nil {
 		return refuse(ctx, s, noticeSandbox, err)
 	}

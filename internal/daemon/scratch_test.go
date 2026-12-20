@@ -1,0 +1,196 @@
+package daemon
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/sessionlog"
+)
+
+// A session keeps one scratch folder across its runs: tmp stays, the rest is made
+// afresh for each run, and the folder goes with the session.
+
+func scratchNative(t *testing.T) *Native {
+	t.Helper()
+	return &Native{Root: filepath.Join(t.TempDir(), "sessions"), ScratchRoot: t.TempDir()}
+}
+
+func TestASessionsScratchKeepsTmpAcrossRuns(t *testing.T) {
+	n := scratchNative(t)
+	first, err := n.sessionScratch("ses_a", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range []string{"tmp", "home", "renders"} {
+		if err := os.MkdirAll(filepath.Join(first, sub), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(first, "tmp", "notes.txt"), []byte("turn 1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(first, "home", ".gitconfig"), []byte("planted"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(first, "output")); err != nil {
+		t.Fatal(err)
+	}
+	// Another sandbox of the same run (a check, a settle) changes nothing.
+	if again, err := n.sessionScratch("ses_a", false); err != nil || again != first {
+		t.Fatalf("%s %v", again, err)
+	}
+	if _, err := os.Stat(filepath.Join(first, "home", ".gitconfig")); err != nil {
+		t.Errorf("a sandbox mid-run cleared the run's home: %v", err)
+	}
+	// The next run: the same folder, tmp as it was, the rest gone.
+	next, err := n.sessionScratch("ses_a", true)
+	if err != nil || next != first {
+		t.Fatalf("%s %v", next, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(next, "tmp", "notes.txt")); err != nil || string(b) != "turn 1" {
+		t.Errorf("tmp lost: %q %v", b, err)
+	}
+	for _, sub := range []string{"home", "renders", "output"} {
+		if _, err := os.Lstat(filepath.Join(next, sub)); !os.IsNotExist(err) {
+			t.Errorf("%s outlived the run: %v", sub, err)
+		}
+	}
+	other, err := n.sessionScratch("ses_b", true)
+	if err != nil || other == first {
+		t.Fatalf("two sessions share %s: %v", other, err)
+	}
+	if err := n.RemoveScratch("ses_a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(first); !os.IsNotExist(err) {
+		t.Errorf("still there: %v", err)
+	}
+}
+
+// A tmp swapped for a link is taken away, not followed.
+func TestASessionsScratchDropsATmpLink(t *testing.T) {
+	n := scratchNative(t)
+	dir, err := n.sessionScratch("ses_a", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := t.TempDir()
+	if err := os.WriteFile(filepath.Join(elsewhere, "theirs.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(dir, "tmp")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.sessionScratch("ses_a", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "tmp")); !os.IsNotExist(err) {
+		t.Errorf("the link stayed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(elsewhere, "theirs.txt")); err != nil {
+		t.Errorf("followed the link: %v", err)
+	}
+}
+
+// A folder that isn't plainly the daemon's own isn't used.
+func TestASessionsScratchRefusesAFolderOthersCanReach(t *testing.T) {
+	n := scratchNative(t)
+	parent, err := n.scratchParent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(parent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.sessionScratch("ses_a", true); err == nil {
+		t.Error("used a folder others can read")
+	}
+	if err := os.Chmod(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(parent, "ses_l")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.sessionScratch("ses_l", true); err == nil {
+		t.Error("used a link")
+	}
+	for _, id := range []event.SessionID{"", "..", "a/b"} {
+		if _, err := n.sessionScratch(id, true); err == nil {
+			t.Errorf("%q made a folder", id)
+		}
+	}
+}
+
+// The sweep takes only old folders of sessions that are gone.
+func TestTheScratchSweepTakesOnlyGoneSessions(t *testing.T) {
+	n := scratchNative(t)
+	old := time.Now().Add(-time.Hour)
+	for _, id := range []event.SessionID{"ses_gone", "ses_here", "ses_new"} {
+		dir, err := n.sessionScratch(id, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id != "ses_new" {
+			if err := os.Chtimes(dir, old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	removed, err := n.SweepScratch(context.Background(), func(id event.SessionID) bool { return id != "ses_here" })
+	if err != nil || removed != 1 {
+		t.Fatalf("%d %v", removed, err)
+	}
+	parent, _ := n.scratchParent()
+	for id, want := range map[string]bool{"ses_gone": false, "ses_here": true, "ses_new": true} {
+		if _, err := os.Lstat(filepath.Join(parent, id)); (err == nil) != want {
+			t.Errorf("%s: %v", id, err)
+		}
+	}
+}
+
+// Two daemons on different sessions directories keep their folders apart.
+func TestScratchFoldersAreKeptPerSessionsDirectory(t *testing.T) {
+	root := t.TempDir()
+	a := &Native{Root: filepath.Join(t.TempDir(), "sessions"), ScratchRoot: root}
+	b := &Native{Root: filepath.Join(t.TempDir(), "sessions"), ScratchRoot: root}
+	pa, _ := a.scratchParent()
+	pb, _ := b.scratchParent()
+	if pa == pb {
+		t.Error("one folder for two daemons")
+	}
+}
+
+// A sandbox of omni's runs in the session's scratch folder, and its Close leaves it.
+func TestASessionsSandboxUsesItsScratchFolder(t *testing.T) {
+	ctx := context.Background()
+	home := folder(t)
+	store := sessionlog.NewStore(filepath.Join(home, "sessions"))
+	log, lease, err := store.Create(ctx, event.SessionMeta{ID: "ses_scratch", Kind: "native", CreatedAtMs: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	defer lease.Release()
+	n := &Native{Root: filepath.Join(home, "sessions"), OmniHome: home, ScratchRoot: t.TempDir()}
+	s := api.NativeSession{Meta: event.SessionMeta{ID: "ses_scratch"}, Log: log, Lease: lease}
+	sb, err := n.confineWith(n.fields(), s, true)
+	if err != nil {
+		t.Skipf("no sandbox here: %v", err)
+	}
+	want, _ := n.sessionScratch("ses_scratch", false)
+	want, _ = filepath.EvalSymlinks(want)
+	if got := sb.Scratch(); got != want {
+		t.Errorf("scratch %s, want %s", got, want)
+	}
+	if err := sb.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(want, "tmp")); err != nil {
+		t.Errorf("Close took the session's folder: %v", err)
+	}
+}
