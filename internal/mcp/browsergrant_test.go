@@ -566,3 +566,39 @@ func TestAPressInAnotherSitesFrameIsThatSitesAndAsks(t *testing.T) {
 		t.Errorf("the srcdoc frame asked as %+v", c)
 	}
 }
+
+// A frame of another site that leaves for an address that names no site stays that
+// site's, or can't be told and isn't pressed: a blob is of the site that made it, and
+// data or about:blank say nothing. A page of the granted site, framed by another site,
+// is that site's choice, and rides no grant either.
+func TestAFrameThatHidesItsSiteRidesNoGrant(t *testing.T) {
+	t.Parallel()
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.servers.opts.Said = func() []string { return []string{"Find the hours on " + strings.TrimPrefix(site.main.URL, "http://")} }
+	l.grantSite("/hidden")
+	l.text("browser_navigate", map[string]any{"url": site.url("/moved-frames")})
+	var read string
+	for i := 0; i < 50; i++ {
+		read = l.text("browser_read", map[string]any{})
+		if strings.Contains(read, "Blob button") && strings.Contains(read, "Data button") && strings.Contains(read, "Blank button") && strings.Contains(read, "Own page button") {
+			break
+		}
+	}
+	l.gate.answer = event.RejectOnce
+	for _, name := range []string{"Blob button", "Own page button"} {
+		if n, out := l.asked("browser_click", map[string]any{"ref": ref(t, read, name)}); n != 1 {
+			t.Fatalf("%s went unasked on the page's grant: %s", name, out)
+		}
+		if c := l.gate.last().Subject.Consequence; c == nil || c.Site != site.other.URL || c.Inside != site.main.URL || c.Grants != "" {
+			t.Errorf("%s asked with %+v", name, c)
+		}
+		read = l.text("browser_read", map[string]any{})
+	}
+	for _, name := range []string{"Data button", "Blank button"} {
+		if n, out := l.asked("browser_click", map[string]any{"ref": ref(t, read, name)}); n != 0 || !strings.Contains(out, "couldn't tell which site") {
+			t.Errorf("%s: asked %d, %s", name, n, out)
+		}
+		read = l.text("browser_read", map[string]any{})
+	}
+}

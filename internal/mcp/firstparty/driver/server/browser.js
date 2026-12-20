@@ -2232,16 +2232,47 @@ function loopback(host) {
   return h === 'localhost' || h.endsWith('.localhost') || h === '127.0.0.1';
 }
 
-// frameOriginOf is the site of the frame an element is in: that of the nearest frame
-// around it, itself first, at an http(s) address. A srcdoc, blob or data frame has
-// none of its own, and is its parent's.
+// frameOriginOf is the site a step on an element is on, from the addresses of the frames
+// around it alone: what a page says of its own origin is the page's to change. Every
+// frame up to the top counts. The element's own frame's site, if it isn't the page's;
+// otherwise the outermost frame around it that is another site's, as a site that
+// frames the page's own pages chose them and their address. A srcdoc frame is its
+// parent's, and a blob one is of the site that made it. Any other frame that isn't at
+// an http(s) address (about:blank, data:) can be another site's that went there, and
+// can't be told: '', and the step is refused.
 async function frameOriginOf(handle) {
   let f = await handle.ownerFrame().catch(() => null);
-  for (; f; f = f.parentFrame()) {
-    const o = originOf(f.url());
-    if (o) return o;
+  if (!f) return '';
+  const chain = [];
+  for (; f; f = f.parentFrame()) chain.push(f);
+  const top = originOf(chain.pop().url());
+  if (!top) return '';
+  // From the outermost frame in, each frame's site, a srcdoc's its parent's.
+  const sites = [];
+  let parent = top;
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const site = frameSite(chain[i].url(), parent);
+    if (!site) return '';
+    sites.unshift(site);
+    parent = site;
   }
-  return '';
+  if (!sites.length || sites[0] !== top) return sites.length ? sites[0] : top;
+  for (let i = sites.length - 1; i >= 0; i--) if (sites[i] !== top) return sites[i];
+  return top;
+}
+
+// frameSite is a frame's site by its address, given its parent's, or '' when the
+// address doesn't say.
+function frameSite(raw, parent) {
+  if (raw === 'about:srcdoc') return parent;
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    return '';
+  }
+  if (u.protocol === 'blob:') return originOf(u.origin);
+  return originOf(raw);
 }
 
 function originOf(raw) {
@@ -3981,6 +4012,8 @@ async function takeDownload(pg, ref, href) {
   let timer;
   let tab = null;
   const came = new Promise((resolve) => {
+    // What a cancelled download left would count against this one's cap.
+    clearDownloads();
     armed = { pages: new Set([pg]), take: resolve };
     timer = setTimeout(() => resolve(null), DOWNLOAD_WAIT);
   });

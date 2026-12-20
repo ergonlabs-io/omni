@@ -1392,7 +1392,23 @@ func newMockSite(t *testing.T) *mockSite {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html")
-		io.WriteString(w, page("Inner", `<p>MARK-cross-origin-iframe</p><button>Cross frame button</button>`))
+		switch r.URL.Path {
+		// Frames of the other site that leave their address for one that names no site:
+		// a blob it made, data, and about:blank, written into by its other frame.
+		case "/to-blob":
+			io.WriteString(w, page("Moves", `<script>location = URL.createObjectURL(new Blob(['<button>Blob button</button>'], {type: 'text/html'}))</script>`))
+		case "/to-data":
+			io.WriteString(w, page("Moves", `<script>location = 'data:text/html,<button>Data button</button>'</script>`))
+		case "/to-blank":
+			io.WriteString(w, page("Moves", `<script>location = 'about:blank'</script>`))
+		case "/writer":
+			io.WriteString(w, page("Writer", `<script>setInterval(() => { try { const d = parent.frames[2].document; if (d.URL === 'about:blank' && !d.querySelector('button')) d.body.innerHTML = '<button>Blank button</button>' } catch {} }, 100)</script>`))
+		case "/wraps":
+			// The other site framing a page of the main one, at an address it chose.
+			io.WriteString(w, page("Wraps", `<iframe title="wrapped" src="`+s.main.URL+`/own"></iframe>`))
+		default:
+			io.WriteString(w, page("Inner", `<p>MARK-cross-origin-iframe</p><button>Cross frame button</button>`))
+		}
 	}))
 	// The other site is another site: localhost, where main is 127.0.0.1. Chrome puts
 	// its frames in another process.
@@ -1622,6 +1638,14 @@ func (s *mockSite) serve(w http.ResponseWriter, r *http.Request) {
 		b.WriteString(`</article></main>`)
 		s.write(w, page("Article", b.String()))
 		return
+	case "/own":
+		b.WriteString(page("Own", `<button>Own page button</button>`))
+	case "/moved-frames":
+		b.WriteString(page("Moved frames", nav+`<main><iframe title="blob" src="`+s.other.URL+`/to-blob"></iframe>
+<iframe title="data" src="`+s.other.URL+`/to-data"></iframe>
+<iframe title="blank" src="`+s.other.URL+`/to-blank"></iframe>
+<iframe title="writer" src="`+s.other.URL+`/writer"></iframe>
+<iframe title="wraps" src="`+s.other.URL+`/wraps"></iframe></main>`))
 	case "/hidden":
 		b.WriteString(page("Hidden", nav+`<main><h1>Visible heading</h1><p>Visible paragraph marker VISIBLE-TEXT.</p>
 <p style="display:none">MARK-display-none</p>
