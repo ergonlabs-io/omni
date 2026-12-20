@@ -1,4 +1,4 @@
-import { OmniClient, PROTOCOL_VERSION, RpcError, type Transport } from '@ergonlabs/omni-client'
+import { OmniClient, RpcError, type Transport } from '@ergonlabs/omni-client'
 import type { ApproveAnswer, ApproveInput } from '../../main/approve'
 import type { UnlockAnswer, UnlockInput } from '../../main/documentPassword'
 import type { ChromeInstallResult } from '../../main/chromeInstall'
@@ -130,7 +130,7 @@ export function keepConnected(
         const status = await bridge.status?.().catch(() => undefined)
         if (stopped) return
         const data = error.data as { update?: string; range?: { oldest: number; newest: number } } | undefined
-        show({ ...mismatchState({ message: error.message, update: data?.update, range: data?.range }, status, PROTOCOL_VERSION), note })
+        show({ ...mismatchState({ message: error.message, update: data?.update, range: data?.range }, status), note })
         timer = setTimeout(attempt, MISMATCH_RETRY_MS)
         return
       }

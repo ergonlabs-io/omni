@@ -738,7 +738,7 @@ function GatewayForm({ api, editing, onCancel, onDone }: { api: GatewayApi; edit
           <input value={name} disabled={!!editing || added} placeholder="acme" spellCheck={false} autoFocus={!editing} required onChange={(e) => setName(e.target.value)} />
         </label>
         <label>
-          URL
+          Address
           <input value={url} placeholder="https://example.com" spellCheck={false} required onChange={(e) => setUrl(e.target.value)} />
           <span className="gw-hint">The address before /v1.</span>
         </label>
@@ -785,14 +785,14 @@ function GatewayForm({ api, editing, onCancel, onDone }: { api: GatewayApi; edit
 
       <div className="sheet-row">
         <label>
-          Models, one per line
+          Models to offer, one per line
           <textarea rows={3} value={models} spellCheck={false} placeholder="claude-sonnet-5" onChange={(e) => setModels(e.target.value)} />
           <span className="gw-hint">Only if the service can’t list its own.</span>
         </label>
         <label>
-          Routing headers, one per line
+          Extra lines to send with each request, one per line
           <textarea rows={3} value={headers} spellCheck={false} placeholder="X-Tenant: acme" onChange={(e) => setHeaders(e.target.value)} />
-          <span className="gw-hint">Never a credential: these are kept in config.</span>
+          <span className="gw-hint">Never a key or password: these are saved as plain text.</span>
         </label>
       </div>
 

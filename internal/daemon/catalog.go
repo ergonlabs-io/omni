@@ -171,16 +171,15 @@ func (s *Settings) RefreshGateway(ctx context.Context, p api.GatewayRef) (api.Ga
 
 // listHold is why a provider wasn't asked for its models while the hold is on.
 func listHold(name string) string {
-	return fmt.Sprintf("omni didn't ask %s for its models, because that would send your key, and omni isn't using AI keys yet: "+
-		"it waits for an independent safety review. It offers the models you named meanwhile. Setting "+
-		"native.allow_real_credentials in omni.conf yourself turns the list on.", name)
+	return fmt.Sprintf("%s hasn't been asked for its models, because that would send your key, and omni isn't using AI keys yet: "+
+		"it waits for an independent safety review. The models you named are offered meanwhile.", name)
 }
 
 // familyListHold is why a provider's own API wasn't asked for its models: no key
 // was added for it.
 func familyListHold(family string) string {
-	return fmt.Sprintf("omni didn't ask %s for its models, because no key was added for it. It offers the models config names "+
-		"meanwhile. Add a key with: omni key add %s, or in the app's settings.", familyLabel(family), family)
+	return fmt.Sprintf("%s hasn't been asked for its models, because no key was added for it. The models you named are offered "+
+		"meanwhile. Add a key in the app's settings, or with: omni key add %s.", familyLabel(family), family)
 }
 
 // addedKey is the key a person added for family, if any, for listing its models.
@@ -205,7 +204,7 @@ func (s *Settings) listFamily(ctx context.Context, eff *config.Effective, family
 	// as much as any other, to the provider's host.
 	if orgHoldsCredentials(eff) {
 		s.catalog.note(family, listing{origin: origin, failed: true, code: api.ListHeld,
-			problem: fmt.Sprintf("omni didn't ask %s for its models: the organization's policy doesn't let omni use real provider credentials.", familyLabel(family))})
+			problem: fmt.Sprintf("%s hasn't been asked for its models: your organization's policy doesn't let omni use AI keys.", familyLabel(family))})
 		return
 	}
 	if p := eff.OrgPolicy().Policy; p.Restricts("hosts") || p.Restricts("providers") {
@@ -215,12 +214,12 @@ func (s *Settings) listFamily(ctx context.Context, eff *config.Effective, family
 		}
 		if host := config.HostOf(to); !p.Allowed("hosts", host) {
 			s.catalog.note(family, listing{origin: origin, failed: true, code: api.ListHeld,
-				problem: fmt.Sprintf("omni didn't ask %s for its models: the organization's policy doesn't allow %s.", familyLabel(family), host)})
+				problem: fmt.Sprintf("%s hasn't been asked for its models: your organization's policy doesn't allow %s.", familyLabel(family), host)})
 			return
 		}
 		if why := p.ProviderRefusal(to); why != "" {
 			s.catalog.note(family, listing{origin: origin, failed: true, code: api.ListHeld,
-				problem: fmt.Sprintf("omni didn't ask %s for its models: %s.", familyLabel(family), why)})
+				problem: fmt.Sprintf("%s hasn't been asked for its models: %s.", familyLabel(family), why)})
 			return
 		}
 	}

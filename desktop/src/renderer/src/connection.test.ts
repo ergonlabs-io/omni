@@ -14,36 +14,35 @@ describe('the mismatch screen', () => {
   const older = { message: 'omni-desktop 0.4.0 speaks protocol 1, newer than this daemon (omni 0.3.0) serves (0): update omni', update: 'daemon', range: { oldest: 0, newest: 0 } }
 
   it('names both versions, says the daemon is older, and offers a restart', () => {
-    const s = mismatchState(older, status(), 1)
+    const s = mismatchState(older, status())
     expect(s.title).toBe('The background helper is older than this app')
-    expect(s.body).toContain('omni 0.3.0, and speaks protocol 0')
-    expect(s.body).toContain('This app is 0.4.0, and speaks protocol 1')
+    expect(s.body).toContain('omni 0.3.0. This app is 0.4.0.')
     expect(s.body).toContain('started outside this app')
     expect(s.act).toBe('restart')
     expect(s.detail).toBe(older.message)
   })
 
   it('says when a restart is waiting on work', () => {
-    const s = mismatchState(older, status({ outcome: { kind: 'waiting', from: '0.3.0', busy: ['session “a” is in the middle of a turn'] } }), 1)
+    const s = mismatchState(older, status({ outcome: { kind: 'waiting', from: '0.3.0', busy: ['session “a” is in the middle of a turn'] } }))
     expect(s.body).toContain('waiting until this is done: session “a” is in the middle of a turn')
   })
 
   it('sends a build with no daemon of its own to the command line', () => {
-    const s = mismatchState(older, status({ bundled: false }), 1)
+    const s = mismatchState(older, status({ bundled: false }))
     expect(s.act).toBeUndefined()
     expect(s.body).toContain('omni daemon restart')
   })
 
   it('tells an older app to update itself, and never offers to replace a newer daemon', () => {
-    const s = mismatchState({ message: 'x', update: 'client', range: { oldest: 2, newest: 3 } }, status({}, { version: '2.0.0', order: 'newer' }), 1)
+    const s = mismatchState({ message: 'x', update: 'client', range: { oldest: 2, newest: 3 } }, status({}, { version: '2.0.0', order: 'newer' }))
     expect(s.title).toBe('This app is older than the background helper')
-    expect(s.body).toContain('omni 2.0.0, and speaks protocols 2 to 3')
+    expect(s.body).toContain('omni 2.0.0.')
     expect(s.act).toBe('update')
   })
 
   it('still says something useful with nothing but the message', () => {
-    const s = mismatchState({ message: 'no' }, undefined, 1)
-    expect(s.body).toContain('This app speaks protocol 1')
+    const s = mismatchState({ message: 'no' }, undefined)
+    expect(s.body).toContain('This app is a different version')
     expect(s.detail).toBe('no')
   })
 })

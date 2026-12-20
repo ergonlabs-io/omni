@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 
 export const IMAGE_NOTE = {
   title: 'omni is running from the disk image',
-  body: 'Eject the image and this copy goes with it. omni won’t start its daemon from here, because that would stop your sessions too. Move omni to Applications and open it from there.',
+  body: 'Eject the image and this copy goes with it. omni won’t start its background helper from here, because that would stop your sessions too. Move omni to Applications and open it from there.',
   how: 'Or drag omni into the Applications folder in the Finder window, eject the disk image, and open omni from Applications.',
 }
 

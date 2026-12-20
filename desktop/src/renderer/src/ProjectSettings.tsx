@@ -437,7 +437,7 @@ export function ConfirmLoosening({ ask, projectName, busy, onCancel, onAllow }: 
             </li>
           ))}
         </ul>
-        {ask.loosened.length === 0 && <p>The daemon asked for a yes without saying what changes, so it can’t be shown. Nothing has been changed.</p>}
+        {ask.loosened.length === 0 && <p>omni asked for a yes without saying what changes, so it can’t be shown. Nothing has been changed.</p>}
         <p className="pj-confirm-note">It takes effect when a session next starts. Every change is logged with what it loosened.</p>
       </div>
       <div className="pj-confirm-actions">

@@ -227,7 +227,7 @@ func TestTheHoldStopsARefresh(t *testing.T) {
 	for _, name := range []string{provider.FamilyAnthropic, "h"} {
 		p := group(t, got, name)
 		// A provider's own API waits for a key added to omni, not for the override.
-		code, words := api.ListHeld, "allow_real_credentials"
+		code, words := api.ListHeld, "independent safety review"
 		if name == provider.FamilyAnthropic {
 			code, words = api.ListNoCredential, "omni key add"
 		}
