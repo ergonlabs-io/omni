@@ -269,6 +269,17 @@ func (b *Bash) run(ctx context.Context, call Call, in bashInput, env Env, report
 			}
 		}
 	}
+	// What it fetches with curl or wget carries a browser's download mark once it
+	// ends, in the foreground or the background: see fetches.
+	if f := fetchesOf(env.Workspace, in.Command); f != nil {
+		cleanup := cmd.Cleanup
+		cmd.Cleanup = func() {
+			f.mark()
+			if cleanup != nil {
+				cleanup()
+			}
+		}
+	}
 	// What was approved is what runs, or nothing does.
 	if cmd.Escalation != in.Escalate {
 		if cmd.Cleanup != nil {
