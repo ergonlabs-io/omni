@@ -1743,7 +1743,9 @@ func TestAnAcceptOnlyCookieNoticeIsAskedPlainly(t *testing.T) {
 		if want := `Accept cookies on ` + origin + `: its cookie notice offers only "yes, accept all"`; !strings.HasPrefix(req.Title, want) {
 			t.Errorf("title %q, want %q", req.Title, want)
 		}
-		if c := req.Subject.Consequence; c == nil || c.Grants != "" || !slices.ContainsFunc(c.Values, func(v event.ConsequenceValue) bool { return v.Label == event.ValueControl && strings.Contains(v.Value, "Yes, accept all") }) {
+		if c := req.Subject.Consequence; c == nil || c.Grants != "" || !slices.ContainsFunc(c.Values, func(v event.ConsequenceValue) bool {
+			return v.Label == event.ValueControl && strings.Contains(v.Value, "Yes, accept all")
+		}) {
 			t.Errorf("the button's own words aren't quoted, or a grant was offered: %+v", c)
 		}
 		if a := l.lastAction(); a.Class != event.ClassSubmit {

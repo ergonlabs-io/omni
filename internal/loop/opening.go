@@ -94,9 +94,9 @@ type opening struct {
 	decided    map[event.ApprovalID]bool
 	inTurn     map[event.ApprovalID]bool
 
-	blocks   map[string]string // prior, by the prefixes refresh logs under
-	skills   string            // lastNotice of NoticeSkills
-	memory   string            // lastNotice of NoticeMemory
+	blocks map[string]string // prior, by the prefixes refresh logs under
+	skills string            // lastNotice of NoticeSkills
+	memory string            // lastNotice of NoticeMemory
 	// reverts are the NoticeReverted since the model was last told of any, oldest
 	// first: two put backs between turns are two things it needs to know.
 	reverts []event.Entry
