@@ -215,7 +215,14 @@ func TestWorkbookMatchesTheAgentsEngine(t *testing.T) {
 				if strings.HasPrefix(c.name, "recalculate") {
 					agentsSays = ""
 				}
-				ra, rb := a.Result.(map[string]any), b.Result.(map[string]any)
+				// A read that failed (say, one engine timing out on a loaded machine) has no
+				// result to compare: say what it said instead of panicking on the missing map.
+				ra, okA := a.Result.(map[string]any)
+				rb, okB := b.Result.(map[string]any)
+				if !okA || !okB {
+					differ++
+					t.Fatalf("a read of 2500 cells failed: agents %q, production %q", a.Err, b.Err)
+				}
 				ca, cb := ra["cells"].([]docs.Cell), rb["cells"].([]docs.Cell)
 				t.Logf("cells: %d by agents, %d by production; truncated %q / %q", len(ca), len(cb), ra["truncated"], rb["truncated"])
 				if len(cb) != 2000 || ra["truncated"] != agentsSays || rb["truncated"] != "cells" || string(mustMarshal(t, ca[:2000])) != string(mustMarshal(t, cb)) {
