@@ -134,6 +134,9 @@ function createWindow(): BrowserWindow {
 }
 
 void app.whenReady().then(() => {
+  // A second instance is on its way out (app.exit above): it starts nothing, the daemon
+  // and the updater least of all.
+  if (!first) return
   // A packaged app takes its icon from the bundle. Run from source, the Dock would show
   // Electron's, so point it at the same image.
   if (!app.isPackaged && process.platform === 'darwin') {
