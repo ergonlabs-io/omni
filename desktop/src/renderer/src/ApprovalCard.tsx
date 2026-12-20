@@ -93,6 +93,14 @@ export function ApprovalCard({ request, decision, tainted, taintWhy, refusal, on
               <Marked text={request.summary} />
             </div>
           )}
+          {subject.server && request.question && (
+            // What omni found about an MCP server: where it is configured, where it
+            // starts or which host it is, and a look-alike warning. The plain question
+            // above says none of it, so omni's own sentence is shown, quoted parts and all.
+            <div className="reach server-facts">
+              <Marked text={request.title} />
+            </div>
+          )}
           {!request.question && subject.escalation && (
             <div className="grants">
               Grants: <Marked text={scopeLabel(subject.escalation)} />

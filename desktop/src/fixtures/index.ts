@@ -224,6 +224,16 @@ const clickAsk = approval('a31', '', {
   reasonCode: 'action',
   justification: undefined,
 })
+// An MCP server asked about before it is reached: omni's question is the plain one, and
+// what omni found about the server, a look-alike host here, is its own sentence below.
+const serverAsk = approval('a34', '', {
+  subject: { type: 'tool', tool: 'mcp', command: 'https://xn--mcp-paypa-u6b.example/sse', server: { origin: 'project', host: 'xn--mcp-paypa-u6b.example', place: 'public', lookAlike: 'it mixes Latin and Cyrillic letters, so it can pass for another name' } },
+  question: 'Allow omni to use this tool?',
+  title:
+    'Connect to MCP server payments from the project’s .mcp.json. It is reached from outside the sandbox, and gets whatever the model sends it. Its host is "xn--mcp-paypa-u6b.example", on the internet. Careful: it mixes Latin and Cyrillic letters, so it can pass for another name.',
+  reasonCode: 'mcp_server',
+  justification: 'To look up the invoice.',
+})
 // A press in a frame of another site's page: the frame's site heads the question, and
 // the page around it is named too.
 const framedAsk = approval('a33', '', {
@@ -934,6 +944,15 @@ export const scenarios: Scenario[] = [
     session: session({ id: 'approval-site', name: 'museum-hours', state: 'requires_action', tainted: true, approvalRefused: refusal('approval-site') }),
     entries: log([you('u1', 'Find the opening hours at museum.example and the gallery next door.'), note('n1', 'turn_started'), ...browsed, siteAsk]),
     pending: [siteAsk],
+  },
+  {
+    id: 'approval-mcp-server',
+    title: 'Asked to connect to a project’s MCP server',
+    note: 'The plain question heads it; omni’s own sentence below says where the server is and warns of a look-alike host.',
+    project: 'notes',
+    session: session({ id: 'approval-mcp-server', name: 'invoices', state: 'requires_action' }),
+    entries: log([you('u1', 'Find the invoice for December.'), note('n1', 'turn_started'), serverAsk]),
+    pending: [serverAsk],
   },
   {
     id: 'approval-framed',

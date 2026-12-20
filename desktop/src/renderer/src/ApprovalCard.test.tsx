@@ -23,6 +23,15 @@ const draw = (id: string, session = fixture(id).session, ask = request(id), here
   renderToStaticMarkup(<ApprovalCard request={ask} tainted={session.tainted} refusal={session.approvalRefused} onDecide={() => {}} onTellWhy={() => {}} here={here} />)
 
 describe('ApprovalCard', () => {
+  // The plain question for an MCP server says nothing of where it is; what omni found
+  // does, a look-alike warning included, and is shown under it.
+  it('shows what omni found about an MCP server under the plain question', () => {
+    const html = draw('approval-mcp-server')
+    expect(html).toContain('Allow omni to use this tool?')
+    expect(html).toContain('Careful: it mixes Latin and Cyrillic letters')
+    expect(html).toContain('server-facts')
+    expect(draw('approval')).not.toContain('server-facts')
+  })
   it('says how many files steps nobody was asked about left, naming none', () => {
     const html = draw('approval-unasked-files')
     expect(html).toContain('This command can run or read 3 files that steps you weren')
