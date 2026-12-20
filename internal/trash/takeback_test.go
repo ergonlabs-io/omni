@@ -54,6 +54,11 @@ func TestTakeBackTakesOnlyTheSameFile(t *testing.T) {
 		t.Errorf("a file said not to be the same came back: %v", err)
 	}
 	// A file put in the Trash at a's name since isn't a.
+	// Linux hands a removed file's inode number to the next file made at once, so
+	// the old one is kept linked elsewhere: the new file is then truly another.
+	if err := os.Link(a.Path, filepath.Join(t.TempDir(), "kept")); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(a.Path); err != nil {
 		t.Fatal(err)
 	}

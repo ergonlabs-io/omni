@@ -135,6 +135,11 @@ func TestSystemTrashBelievesOnlyTheSameFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Linux hands a removed file's inode number to the next file made at once, so
+	// the old one is kept linked elsewhere: the new file is then truly another.
+	if err := os.Link(it.Path, filepath.Join(t.TempDir(), "kept")); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(it.Path); err != nil {
 		t.Fatal(err)
 	}

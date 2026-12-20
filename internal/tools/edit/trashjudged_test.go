@@ -90,6 +90,11 @@ func TestTheTrashToolLeavesAFileReplacedAfterTheAsk(t *testing.T) {
 	b := newBench(t)
 	b.write("old.txt", "asked about")
 	out := b.judgedThenRun(bound(t, b.dir), func() {
+		// Linux hands a removed file's inode number to the next file made at once, so
+		// the old one is kept linked elsewhere: the new file is then truly another.
+		if err := os.Link(b.path("old.txt"), filepath.Join(t.TempDir(), "kept")); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.Remove(b.path("old.txt")); err != nil {
 			t.Fatal(err)
 		}
