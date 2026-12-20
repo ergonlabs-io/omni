@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,6 +30,7 @@ const maxFetchedMarks = 256
 // way its text doesn't show, and then what it wrote stays unmarked, as before.
 type fetches struct {
 	started time.Time
+	root    string   // the session's folder: a folder's files are marked only inside it
 	files   []string // outputs named, as absolute paths
 	folders []string // folders an unnamed output lands in
 	origin  string   // the one address fetched, for the freedesktop mark
@@ -40,11 +42,13 @@ type fetches struct {
 func fetchesOf(dir, command string) *fetches {
 	text := strings.ReplaceAll(command, "\\\n", "")
 	commands, _ := lexShell(text)
-	f := &fetches{started: time.Now()}
+	f := &fetches{started: time.Now(), root: filepath.Clean(dir)}
 	cwd := filepath.Clean(dir)
 	var origins []string
-	fetched := false
+	fetched, rerouted := false, false
 	for _, c := range commands {
+		// A proxy, or a curlrc or wgetrc of the line's choosing, set in the line.
+		rerouted = rerouted || slices.ContainsFunc(c.words, rerouteAssignment.MatchString)
 		words := withoutPrefixes(c.words)
 		if len(words) == 0 {
 			continue
@@ -66,6 +70,7 @@ func fetchesOf(dir, command string) *fetches {
 		case "curl":
 			fetched = true
 			f.program = "curl"
+			rerouted = rerouted || reroutes(words[1:], curlReroutes, "xKH", false)
 			files, folder, urls := curlOutputs(words[1:])
 			for _, o := range files {
 				f.files = append(f.files, at(o))
@@ -77,6 +82,7 @@ func fetchesOf(dir, command string) *fetches {
 		case "wget":
 			fetched = true
 			f.program = "wget"
+			rerouted = rerouted || reroutes(words[1:], wgetReroutes, "ei", true)
 			files, folder, urls := wgetOutputs(words[1:])
 			for _, o := range files {
 				f.files = append(f.files, at(o))
@@ -101,10 +107,54 @@ func fetchesOf(dir, command string) *fetches {
 	// writes that way is marked too: a mark on a file that wasn't fetched only makes
 	// what reads it count as outside content.
 	f.redirects(text, cwd)
-	if len(origins) == 1 {
+	// The origin says where the bytes came from, so it is left off when the line
+	// says they came some other way than from the address it names.
+	if len(origins) == 1 && !rerouted {
 		f.origin = origins[0]
 	}
 	return f
+}
+
+// curlReroutes and wgetReroutes are the long options with which what is fetched
+// comes from somewhere other than the address on the line: another host, proxy, name
+// server, socket or interface, a Host header, or options and addresses read from a
+// file. A ~/.curlrc, ~/.wgetrc or proxy variable set by an earlier command isn't
+// seen: the origin is a hint for the person, and quarantine is written regardless.
+var (
+	curlReroutes = []string{
+		"--connect-to", "--resolve", "--proxy", "--proxy1.0", "--preproxy", "--socks4", "--socks4a", "--socks5", "--socks5-hostname",
+		"--config", "--header", "--next", "--unix-socket", "--abstract-unix-socket", "--doh-url", "--dns-servers", "--interface",
+	}
+	wgetReroutes = []string{"--execute", "--config", "--input-file", "--header", "--base"}
+)
+
+// rerouteAssignment is a variable that sends a fetch elsewhere, or reads its options
+// from a file, set on the line or exported in it.
+var rerouteAssignment = regexp.MustCompile(`(?i)^[a-z_]*(proxy|curl_home|wgetrc)[a-z_]*=`)
+
+// reroutes says whether args hold one of the long options, alone or with =value, or
+// a cluster of one-letter options with one of short in it. With abbreviated, a long
+// option may be cut short, as wget takes --exec for --execute; curl refuses that.
+func reroutes(args, long []string, short string, abbreviated bool) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if strings.HasPrefix(a, "--") {
+			name, _, _ := strings.Cut(a, "=")
+			if slices.Contains(long, name) {
+				return true
+			}
+			if abbreviated && len(name) > 3 && slices.ContainsFunc(long, func(l string) bool { return strings.HasPrefix(l, name) }) {
+				return true
+			}
+			continue
+		}
+		if strings.HasPrefix(a, "-") && len(a) > 1 && strings.ContainsAny(a[1:], short) {
+			return true
+		}
+	}
+	return false
 }
 
 // redirect is a > or >> to a file, or &>, as a shell reads it: not 2>, which is
@@ -294,10 +344,12 @@ func without(words []string, drop ...string) []string {
 }
 
 // mark puts the download mark on each file the command changed since it started:
-// the outputs it named, and the files in its folders. A file is opened without
-// following a link at its name, and marked through that handle. One already marked
-// keeps its own mark, and a program (an executable file, or a Mach-O image) is left
-// unmarked, as macOS would refuse to run it. It returns how many it marked.
+// the outputs it named, and the files in its folders that are inside the session's
+// folder. A file is opened without following a link at its name, and marked through
+// that handle. One already marked keeps its own mark, and a Mach-O program is left
+// unmarked, as macOS would refuse to run it. A script is marked, executable or not:
+// the shell runs a marked one, and a chmod +x on the same line takes no mark away.
+// It returns how many it marked.
 func (f *fetches) mark() int {
 	if f == nil {
 		return 0
@@ -318,6 +370,14 @@ func (f *fetches) mark() int {
 		add(p)
 	}
 	for _, folder := range f.folders {
+		// A folder the command names is marked in only as far as it is the
+		// session's: one that is a link out of it, or an --output-dir elsewhere,
+		// holds files the person changes too, and what changed there meanwhile isn't
+		// what was fetched.
+		folder, ok := f.inside(folder)
+		if !ok {
+			continue
+		}
 		entries, err := os.ReadDir(folder)
 		if err != nil || len(entries) > maxListedNames {
 			continue
@@ -338,6 +398,22 @@ func (f *fetches) mark() int {
 		}
 	}
 	return marked
+}
+
+// inside is folder with its links resolved, if that is in the session's folder.
+func (f *fetches) inside(folder string) (string, bool) {
+	if f.root == "" || f.root == "." {
+		return "", false
+	}
+	root, err := filepath.EvalSymlinks(f.root)
+	if err != nil {
+		return "", false
+	}
+	real, err := filepath.EvalSymlinks(folder)
+	if err != nil || !within(root, real) {
+		return "", false
+	}
+	return real, true
 }
 
 // marks are the marks a browser leaves, as for the browser's own downloads:
@@ -365,7 +441,7 @@ func markFetched(path string, started time.Time, marks []downloadmark.Mark) bool
 	}
 	defer file.Close()
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode()&0o111 != 0 {
+	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
 	// The change time is the system's, which no command can set back: a file the

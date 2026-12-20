@@ -106,6 +106,16 @@ func namesDownload(dir, command string, own func(path string) bool) (bool, *name
 	for _, w := range slices.Concat(words, scripts) {
 		words = append(words, quotedRuns(w)...)
 	}
+	// A {a,b} in such a script is cut apart by splitLoose, so a word of its lines
+	// that holds one is tried whole, to be expanded. One with a glob's characters
+	// stays out, for the reason above.
+	for _, w := range scripts {
+		for _, f := range strings.Fields(w) {
+			if strings.Contains(f, "{") && strings.Contains(f, ",") && !strings.ContainsAny(f, "*?[") {
+				words = append(words, f)
+			}
+		}
+	}
 	for _, w := range splitLoose(bodies) {
 		for _, v := range variants(dir, w) {
 			if !n.tried[v] && !strings.ContainsAny(v, "*?[") {

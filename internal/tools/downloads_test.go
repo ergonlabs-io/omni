@@ -250,6 +250,7 @@ func TestACommandNamingADownload(t *testing.T) {
 		"IN=statements/december.csv python3 sum.py",
 		"grep -fstatements/december.csv budget.csv",
 		"cat statements/{november,december}.csv",
+		"bash -c '\necho start\ncat statements/{november,december}.csv\n'",
 		`cat "$PWD/statements/december.csv"`,
 		"cat ${PWD}/statements/december.csv",
 		"cat statements/dec\\\nember.csv",

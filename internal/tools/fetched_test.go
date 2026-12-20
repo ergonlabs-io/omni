@@ -92,17 +92,19 @@ func TestWhatACommandFetchesCarriesADownloadMark(t *testing.T) {
 	}
 }
 
-func TestFetchedMarksSparePrograms(t *testing.T) {
+func TestFetchedMarksSpareMachOPrograms(t *testing.T) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("no link-safe marking here")
 	}
 	dir := t.TempDir()
-	f := &fetches{started: time.Now().Add(-time.Second), program: "curl", origin: "https://x.example/a", folders: []string{dir}}
+	f := &fetches{started: time.Now().Add(-time.Second), root: dir, program: "curl", origin: "https://x.example/a", folders: []string{dir}}
 	plain := writeFile(t, dir, "notes.txt", "text")
 	tool := filepath.Join(dir, "tool")
-	if err := os.WriteFile(tool, []byte{0xcf, 0xfa, 0xed, 0xfe, 7, 0, 0, 1}, 0o644); err != nil {
+	if err := os.WriteFile(tool, []byte{0xcf, 0xfa, 0xed, 0xfe, 7, 0, 0, 1}, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// A script made executable on the same line, as in curl -O ... && chmod +x run.sh,
+	// is marked all the same: the shell runs it marked.
 	script := filepath.Join(dir, "run.sh")
 	if err := os.WriteFile(script, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -112,15 +114,84 @@ func TestFetchedMarksSparePrograms(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.files = []string{filepath.Join(dir, "link.txt")}
-	if n := f.mark(); n != 1 {
-		t.Errorf("marked %d files, want only notes.txt", n)
+	if n := f.mark(); n != 2 {
+		t.Errorf("marked %d files, want notes.txt and run.sh", n)
 	}
-	if !marktest.Marked(t, plain) {
-		t.Error("notes.txt unmarked")
+	for _, p := range []string{plain, script} {
+		if !marktest.Marked(t, p) {
+			t.Errorf("%s unmarked", filepath.Base(p))
+		}
 	}
-	for _, p := range []string{tool, script, outside} {
+	for _, p := range []string{tool, outside} {
 		if marktest.Marked(t, p) {
 			t.Errorf("%s marked", filepath.Base(p))
+		}
+	}
+}
+
+func TestFetchedMarksOnlyFoldersInsideTheSessions(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("no link-safe marking here")
+	}
+	work, elsewhere := t.TempDir(), t.TempDir()
+	if err := os.Symlink(elsewhere, filepath.Join(work, "out")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(work, "in"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Each command writes into a folder it names: through a link out of the
+	// session's folder, into another folder outright, and into one of its own.
+	for _, c := range []struct {
+		command, folder string
+		marked          bool
+	}{
+		{"curl -O --output-dir out https://x.example/a.txt", elsewhere, false},
+		{"curl -O --output-dir " + elsewhere + " https://x.example/a.txt", elsewhere, false},
+		{"wget -P in https://x.example/a.txt", filepath.Join(work, "in"), true},
+	} {
+		f := fetchesOf(work, c.command)
+		got := writeFile(t, c.folder, "a.txt", "fetched")
+		f.mark()
+		if marktest.Marked(t, got) != c.marked {
+			t.Errorf("%q: marked %v, want %v", c.command, !c.marked, c.marked)
+		}
+		if err := os.Remove(got); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestFetchedOriginIsLeftOffWhenTheLineSendsItElsewhere(t *testing.T) {
+	for _, c := range []struct {
+		command string
+		origin  string
+	}{
+		{"curl -o a https://x.example/a", "https://x.example/a"},
+		{"wget -qO a https://x.example/a", "https://x.example/a"},
+		{"curl --connect-to x.example:443:evil.example:443 -o a https://x.example/a", ""},
+		{"curl --resolve=x.example:443:10.0.0.1 -o a https://x.example/a", ""},
+		{"curl -sSx http://evil.example:8080 -o a https://x.example/a", ""},
+		{"curl -K conf -o a https://x.example/a", ""},
+		{"curl -H 'Host: evil.example' -o a https://x.example/a", ""},
+		{"https_proxy=http://evil.example curl -o a https://x.example/a", ""},
+		{"export HTTPS_PROXY=http://evil.example; curl -o a https://x.example/a", ""},
+		{"CURL_HOME=. curl -o a https://x.example/a", ""},
+		{"curl --unix-socket /tmp/s -o a https://x.example/a", ""},
+		{"curl --doh-url https://evil.example/dns -o a https://x.example/a", ""},
+		{"wget --exec=http_proxy=http://evil.example -O a https://x.example/a", ""},
+		{"wget --input links.txt -O a https://x.example/a", ""},
+		{"wget --quiet -O a https://x.example/a", "https://x.example/a"},
+		{"wget -e use_proxy=on -O a https://x.example/a", ""},
+		{"wget --header='Host: evil.example' -O a https://x.example/a", ""},
+		{"wget -i list.txt", ""},
+	} {
+		f := fetchesOf("/work", c.command)
+		if f == nil {
+			t.Fatalf("%q: read as fetching nothing", c.command)
+		}
+		if f.origin != c.origin {
+			t.Errorf("%q: origin %q, want %q", c.command, f.origin, c.origin)
 		}
 	}
 }
