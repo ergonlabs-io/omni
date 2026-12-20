@@ -73,7 +73,12 @@ const photosNote = "To sort photos by date, read each one: read gives the date t
 // there only for a session whose commands can reach `omni doc`. Testing caught the
 // python libraries dropping comments, tables and protections, and leaving every
 // formula's cached value empty; naming them primed models to try them, so the note
-// names none and says that what omni doc can't do is not to be done another way. It also asks for a second way to the figures: testing
+// names none and says that what omni doc can't do is not to be done another way. Edits
+// read from files through $(...) can't be previewed, so in a session that read outside
+// content they ran where nothing in the person's folder can be written, and a model then
+// asked for full access to save them; given in the command itself, the change is shown
+// and saved. A model was also seen spending a whole ask on turning straight apostrophes
+// into curly ones. It also asks for a second way to the figures: testing
 // caught a model leave a not-yet-due invoice out of an aging, call the workbook ready
 // and be wrong by its amount, which a total of the open invoices would have shown.
 const documentsNote = documentsToolsNote + " " + documentsCheckNote
@@ -83,6 +88,8 @@ const (
 		"Before the first call on a kind of file, run `omni doc help word`, `deck`, `workbook` or `pdf`: it lists every edit that kind takes. " +
 		"Start a new workbook or Word file with `omni doc new <file>`. " +
 		"The person may be asked about each `omni doc edit` of their file, so put all of a change in one edit: a whole table is one set over its range, never an edit per row. " +
+		"Give each edit in the command itself, as --edit '<json>' in single quotes, or, for text with a straight apostrophe, in a file given as --edits with its full path written out; never through $(...), a variable such as $TMPDIR, a backslash or a pipe: omni shows the person exactly the change it can read from the command, and can't save one it can't. " +
+		"Write text in its final form the first time: never spend an edit only on punctuation or quote marks. " +
 		"If `omni doc` can't do something, that is the answer: tell the person what couldn't be done and stop. " +
 		"Don't reach for python libraries, other programs or hand-built files; they damage documents."
 	documentsCheckNote = "Before saying a workbook or report is done, check the figures you produced against the source data, worked out a second way, " +

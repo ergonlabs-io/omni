@@ -76,7 +76,8 @@ func (u unasked) Explain(output string) string {
 	hint := "This ran without asking the person, as this session has read outside content: it had no network, and could write only in " +
 		u.s.UnaskedFolder() + `. If it needs more, such as writing in the person's folders, run the same step again with "ask_person": true ` +
 		"beside its command, not with escalate: this tool takes ask_person though its list of inputs leaves it out. The person " +
-		"will be asked, and it can then write in their folders. Don't try other steps or test files to find out what is allowed."
+		"will be asked, and it can then write in their folders. An `omni doc edit` of their file needs neither when its edits are in the command itself, " +
+		"as --edit '<json>', or in a file given as --edits with its full path, with no $(...), variables or backslashes: the person is shown the change and asked. Don't try other steps or test files to find out what is allowed."
 	// The sandbox's own hint is about the session's usual bounds: that it can write in
 	// the person's folders, or to escalate. Here both mislead, and an agent that read
 	// them asked for full access to rename a file. A protected path is still named.
