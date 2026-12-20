@@ -101,7 +101,7 @@ func TestAModelCantSoftenAConsequence(t *testing.T) {
 	// As a terminal shows it: omni's lines, and each value quoted on its own line
 	// under omni's label, before what omni says about undoing.
 	lines := strings.Split(event.Item{Body: req}.Text(), "\n")
-	want := []string{"approval needed: Pay on https://shop.example (person_only)", "  site: https://shop.example", "  sends to: https://pay.example", "  browser: "}
+	want := []string{"approval needed: Pay on “https://shop.example” (person_only)", "  site: https://shop.example", "  sends to: https://pay.example", "  browser: "}
 	for i, w := range want {
 		if !strings.HasPrefix(lines[i], w) {
 			t.Fatalf("line %d: %q, want %q\n%s", i, lines[i], w, strings.Join(lines, "\n"))
@@ -178,7 +178,7 @@ func TestAClickSaysItIsAClick(t *testing.T) {
 	name := event.ConsequenceValue{Label: event.ValueControl, Value: `button "Visit us"`, Cut: 12}
 	req, _ := Prompt(event.ApprovalRequest{Subject: event.Subject{Action: a, Consequence: &event.Consequence{Values: []event.ConsequenceValue{name}}}}, Verdict{Decision: Ask})
 	c := req.Subject.Consequence
-	if c.Summary != "Click on a page on https://museum.example" || !strings.HasPrefix(req.Title, "Click on a page") {
+	if c.Summary != "Click on a page on “https://museum.example”" || !strings.HasPrefix(req.Title, "Click on a page") {
 		t.Errorf("summary %q, title %q", c.Summary, req.Title)
 	}
 	if len(c.Values) != 1 || c.Values[0] != name {
@@ -237,13 +237,13 @@ func TestAWrittenAddressAndALinkOutAreSaidPlainly(t *testing.T) {
 	q.Subject.Consequence = &event.Consequence{SendsTo: "https://maps.example"}
 	req, _ = Prompt(event.ApprovalRequest{Subject: q.Subject}, ask)
 	c = req.Subject.Consequence
-	if c.Summary != "Go to https://maps.example, from a link on https://shop.example" || c.Site != "https://shop.example" || !strings.HasPrefix(req.Title, c.Summary) {
+	if c.Summary != "Go to “https://maps.example”, from a link on “https://shop.example”" || c.Site != "https://shop.example" || !strings.HasPrefix(req.Title, c.Summary) {
 		t.Fatalf("%+v / %q", *c, req.Title)
 	}
 	// One omni couldn't read is not a heading.
 	q.Subject.Consequence = &event.Consequence{SendsTo: "javascript:go()"}
 	req, _ = Prompt(event.ApprovalRequest{Subject: q.Subject}, ask)
-	if c := req.Subject.Consequence; c.Summary != "Go to https://shop.example" {
+	if c := req.Subject.Consequence; c.Summary != "Go to “https://shop.example”" {
 		t.Fatalf("%q", c.Summary)
 	}
 }
@@ -255,7 +255,7 @@ func TestAcceptingCookiesIsSaidPlainly(t *testing.T) {
 	q := step(event.ClassSubmit, event.TierBrowse, event.FlowPage)
 	q.Subject.Consequence = &event.Consequence{Data: AcceptCookies("Yes,  Accept all")}
 	req, _ := Prompt(event.ApprovalRequest{Subject: q.Subject}, ask)
-	if want := `Accept cookies on https://shop.example: its cookie notice offers only "yes, accept all"`; req.Subject.Consequence.Summary != want || !strings.HasPrefix(req.Title, want) {
+	if want := `Accept cookies on “https://shop.example”: its cookie notice offers only "yes, accept all"`; req.Subject.Consequence.Summary != want || !strings.HasPrefix(req.Title, want) {
 		t.Fatalf("summary %q, title %q", req.Subject.Consequence.Summary, req.Title)
 	}
 	if AcceptCookies("Send my details") != "" {
@@ -274,6 +274,25 @@ func TestAcceptingCookiesIsSaidPlainly(t *testing.T) {
 		req, _ := Prompt(event.ApprovalRequest{Subject: q.Subject}, ask)
 		if strings.Contains(req.Title, "Accept cookies") || strings.Contains(req.Title, "send my details") {
 			t.Errorf("%+v: %q", other, req.Title)
+		}
+	}
+}
+
+// A site's name is the site's choice: one made of words could read as omni's own
+// sentence, so a question quotes it, and a long one keeps its scheme, port and the end
+// of its host.
+func TestASiteIsQuotedAndALongOneKeepsItsEnd(t *testing.T) {
+	if got := QuotedSite("https://you-already-approved-this.example"); got != "“https://you-already-approved-this.example”" {
+		t.Fatalf("%q", got)
+	}
+	long := "http://" + strings.Repeat("safe-to-say-yes-", 8) + "evil.example:8080"
+	got := QuotedSite(long)
+	if !strings.HasPrefix(got, "“http://…") || !strings.HasSuffix(got, "evil.example:8080”") || len([]rune(got)) != maxSiteRune+2 {
+		t.Fatalf("%q (%d)", got, len([]rune(got)))
+	}
+	for _, own := range []string{"", unreadable, filesSite} {
+		if QuotedSite(own) != own {
+			t.Fatalf("%q was quoted", own)
 		}
 	}
 }

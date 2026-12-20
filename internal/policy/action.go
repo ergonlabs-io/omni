@@ -304,10 +304,11 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 		return req, false
 	}
 	origin := shownOrigin(a)
+	named := QuotedSite(origin)
 	class := known(a.Class, classes, event.ClassUnknown)
 	flow := known(a.Flow, flows, event.FlowUnknown)
 	c := event.Consequence{
-		Summary: summary(a, class, origin),
+		Summary: summary(a, class, named),
 		Site:    origin,
 		Browser: tierWords[known(a.Tier, tiers, event.TierUnknown)],
 		Data:    strings.TrimSpace(flowWords[flow]),
@@ -333,19 +334,19 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 		// A link that goes to another site is headed by where it goes: that site is the
 		// one that gets what the address carries. The page it is on is the Site below.
 		if class == event.ClassNavigate && c.SendsTo != "" && c.SendsTo != unreadable {
-			c.Summary = fmt.Sprintf("Go to %s, from a link on %s", c.SendsTo, origin)
+			c.Summary = fmt.Sprintf("Go to %s, from a link on %s", QuotedSite(c.SendsTo), named)
 		}
 		// A cookie notice's only button: the question is about accepting the site's
 		// cookies, which is what a yes does, with the button's words as the page has them
 		// below it. Its name comes into the title only from consentNames.
 		if label, ok := strings.CutPrefix(given.Data, acceptPrefix); ok && class == event.ClassSubmit && ConsentName(label) == label && label != "" {
-			c.Summary = fmt.Sprintf("Accept cookies on %s: its cookie notice offers only %q", origin, label)
+			c.Summary = fmt.Sprintf("Accept cookies on %s: its cookie notice offers only %q", named, label)
 		}
 		c.Values = shownValues(given.Values)
 		// A click classed as typing (on a field, or a box once other text was typed) is
 		// still a click, and says so: the control value is what it lands on.
 		if class == event.ClassType && slices.ContainsFunc(c.Values, func(v event.ConsequenceValue) bool { return v.Label == event.ValueControl }) {
-			c.Summary = fmt.Sprintf(clickWords, origin)
+			c.Summary = fmt.Sprintf(clickWords, named)
 		}
 		// Where the exact values are kept: a capture omni made, named by its digest,
 		// which holds no words of a page's or the model's and is read only by a client
@@ -368,7 +369,7 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 		// site, and says what a yes covers there. A step that carries only the site's
 		// words or the person's says nothing more; one that may carry more (an address
 		// the model wrote) says so, as it would asked alone.
-		c.Summary = "Let omni use " + origin + " for this task"
+		c.Summary = "Let omni use " + named + " for this task"
 		title = c.Summary + ", " + c.Browser + "? It can open pages there, follow their links, tick boxes, choose options and type your own words, " +
 			"for the rest of this task. It asks before it types anything else, sends a form, downloads a file or goes to another site."
 		switch flow {
@@ -387,7 +388,7 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 	}
 	if c.Grants == "" {
 		if c.SendsTo != "" {
-			title += " What it sends goes to " + c.SendsTo + "."
+			title += " What it sends goes to " + QuotedSite(c.SendsTo) + "."
 		}
 		title += " " + c.UndoText + data
 	}
@@ -463,6 +464,42 @@ func summary(a *event.Action, class event.ActionClass, origin string) string {
 // unreadable stands for an origin omni couldn't read, wherever one is shown.
 const unreadable = "a site omni couldn't read"
 
+// filesSite is where a document step acts, in place of an origin.
+const filesSite = "this session's files"
+
+// maxSiteRune is the most of a site a question's words show. A site's name is the
+// site's choice, and a long one, all words and dashes, could read as a sentence of
+// omni's: so wherever a question names one it is quoted, and past this it keeps its end,
+// where the name a person knows a site by is, behind an ellipsis. The Site and SendsTo a
+// request carries stay whole, and are shown quoted on their own lines.
+const maxSiteRune = 64
+
+// QuotedSite is a site as a question's words name it: quoted, and past maxSiteRune its
+// host cut at the front. The scheme and port stay whole, so a cut http site never reads
+// as an https one. omni's own words for a site it couldn't read, or for the session's
+// files, are not a site's, and stay as they are.
+func QuotedSite(origin string) string {
+	switch origin {
+	case "", unreadable, filesSite:
+		return origin
+	}
+	if r := []rune(origin); len(r) > maxSiteRune {
+		scheme, host, port := "", origin, ""
+		if i := strings.Index(host, "://"); i >= 0 {
+			scheme, host = host[:i+3], host[i+3:]
+		}
+		if i := strings.LastIndex(host, ":"); i >= 0 && !strings.Contains(host[i:], "]") {
+			host, port = host[:i], host[i:]
+		}
+		keep := maxSiteRune - 1 - len([]rune(scheme)) - len([]rune(port))
+		if h := []rune(host); keep > 0 && len(h) > keep {
+			host = "…" + string(h[len(h)-keep:])
+		}
+		origin = scheme + host + port
+	}
+	return "“" + origin + "”"
+}
+
 // shownOrigin is an action's origin as words put it: the session's files for a
 // document step, and unreadable for one that isn't an origin.
 func shownOrigin(a *event.Action) string {
@@ -470,7 +507,7 @@ func shownOrigin(a *event.Action) string {
 	case !validAction(a):
 		return unreadable
 	case a.Tier == event.TierFiles:
-		return "this session's files"
+		return filesSite
 	}
 	return a.Origin
 }
@@ -543,7 +580,7 @@ func Doing(a event.Action, asking bool) string {
 	origin := shownOrigin(&a)
 	class := known(a.Class, classes, event.ClassUnknown)
 	if asking {
-		return fmt.Sprintf(classWords[class], origin)
+		return summary(&a, class, QuotedSite(origin))
 	}
 	return fmt.Sprintf(doingWords[class], origin)
 }

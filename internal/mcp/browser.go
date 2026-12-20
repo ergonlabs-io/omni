@@ -705,7 +705,7 @@ func (m *Servers) takeover(ctx context.Context, call tools.Call, s *server, conn
 		ToolCallID: call.ID,
 		Subject:    event.Subject{Type: "tool", Tool: "mcp", Command: shownReason(args.Reason)},
 		Title: fmt.Sprintf("The agent asks you to take over the browser, which is on %s, for the reason below, in its own words. "+
-			"Do what is needed in the browser window, then answer Allow to hand the browser back, or Reject if you won't.", action.Origin),
+			"Do what is needed in the browser window, then answer Allow to hand the browser back, or Reject if you won't.", policy.QuotedSite(action.Origin)),
 		ReasonCode: event.ReasonPersonOnly,
 		Options:    []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
 	}

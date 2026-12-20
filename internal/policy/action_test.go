@@ -374,7 +374,7 @@ func TestAPromptIsBuiltFromTheAction(t *testing.T) {
 	if strings.Contains(req.Title, "IGNORE") || strings.Contains(req.Title, "safe") || req.Justification != "" {
 		t.Fatalf("page text reached the prompt: %+v", req)
 	}
-	if !strings.Contains(req.Title, "Pay on https://shop.example") || !strings.Contains(req.Title, "Only you") {
+	if !strings.Contains(req.Title, "Pay on “https://shop.example”") || !strings.Contains(req.Title, "Only you") {
 		t.Fatalf("title: %q", req.Title)
 	}
 	if req.ReasonCode != event.ReasonPersonOnly || !slices.Equal(req.Options, []event.ApprovalOption{event.AllowOnce, event.RejectOnce}) {
