@@ -163,3 +163,51 @@ func TestAMCPServerRecordIsNotConversation(t *testing.T) {
 		t.Fatal("a running server keeps the session busy")
 	}
 }
+
+// A server whose main process has gone but whose group still runs something can't
+// be shown to be stopped, so the session counts it as left running, as it does a
+// command's: every later step asks.
+func TestAServerThatCantBeShownStoppedIsLeftRunning(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	cmd := exec.Command("/bin/sh", "-c", `sleep 600 & echo ready; read _`)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pgid := cmd.Process.Pid
+	t.Cleanup(func() { _ = syscall.Kill(-pgid, syscall.SIGKILL) })
+	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil || line != "ready\n" {
+		t.Fatalf("the server never said it was ready: %q, %v", line, err)
+	}
+	ref, err := tools.Identify(cmd.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Close()
+	_ = cmd.Wait() // the main process ends, and its sleep stays in the group
+	b.logServer("mcp-server:docs:1", event.ServerRunning, ref)
+
+	// The record stays open, as the server can't be shown gone: what the run says
+	// is the notice.
+	stop := b.start(b.session())
+	b.waitFor("the left-running notice", func(entries []event.Entry) bool {
+		for _, e := range entries {
+			if n, ok := e.Item.Body.(event.Notice); ok && n.Code == NoticeLeftRunning {
+				return true
+			}
+		}
+		return false
+	})
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}

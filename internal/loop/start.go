@@ -421,6 +421,11 @@ func (s *Session) endServer(id event.ItemID, server event.MCPServer) error {
 	if server.Process != nil {
 		state = tools.StopOrphan(*server.Process, s.lim.Grace)
 	}
+	// A server left running counts as something the session left behind, as a
+	// command's process group does in orphan.
+	if state == tools.OrphanStuck || state == tools.OrphanUnproven {
+		s.procs.Outlived()
+	}
 	switch state {
 	case tools.OrphanStuck:
 		_, err := s.notify("", "warn", NoticeOutcomeUnknown, fmt.Sprintf("MCP server %s was left running as process group %d, and could not be stopped.", server.Server, server.Process.PGID))
