@@ -556,3 +556,34 @@ func TestAOneLineFullAccessStepIsAsked(t *testing.T) {
 		t.Errorf("the agent's reason is shown twice:\n%s", q)
 	}
 }
+
+// A dialog that can't hold the whole ask on this screen (a small laptop, large text) is
+// asked again in omni's shorter words, with all that a yes allows still in it, rather
+// than refused for the person to deal with.
+func TestADialogTheScreenCantHoldIsAskedShorter(t *testing.T) {
+	tooTall := true
+	h, f, p := confirmHarness(t, func(s *Server) {
+		ask := s.askPerson
+		s.askPerson = func(ctx context.Context, text string) (bool, error) {
+			if _, err := ask(ctx, text); err != nil {
+				return false, err
+			}
+			if tooTall {
+				tooTall = false
+				return false, personprompt.ErrTooLong
+			}
+			return false, nil
+		}
+	})
+	app := h.clientAs(f, theApp, "app")
+	req := approval("apr_mv")
+	req.Subject = event.Subject{Type: "tool", Tool: "bash", Command: `{"command":"mv a.jpg b/"}`}
+	refused(t, app, "approval.confirm", confirmOf(taintedWaiting(t, h, app, "s", req), "m"), CodeNotPermitted)
+	q := p.questions()
+	if len(q) != 2 || q[0] == q[1] || len(q[1]) >= len(q[0]) {
+		t.Fatalf("asked %d times, long then short expected:\n%q", len(q), q)
+	}
+	if !strings.Contains(q[1], "mv a.jpg b/") {
+		t.Errorf("the shorter ask leaves out the command:\n%s", q[1])
+	}
+}

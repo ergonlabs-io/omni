@@ -353,8 +353,10 @@ func (c *call) approvalConfirm(p ConfirmParams) (SeqResult, error) {
 	if err == nil {
 		err = personprompt.Check(text)
 	}
+	short := false
 	if errors.Is(err, personprompt.ErrTooLong) {
 		// Too long as it is: shorter in omni's own words, as Fits allows for.
+		short = true
 		if text, err = c.consent(w, p, true); err == nil {
 			err = personprompt.Check(text)
 		}
@@ -376,6 +378,14 @@ func (c *call) approvalConfirm(p ConfirmParams) (SeqResult, error) {
 	defer takeDown()
 	go c.takeDownWhenAnswered(asking, takeDown, w)
 	yes, err := c.s.askPerson(asking, text)
+	if errors.Is(err, personprompt.ErrTooLong) && !short {
+		// The count let it by but this screen's own layout can't hold it (a small laptop,
+		// or large text): the same ask in omni's shorter words, still all that a yes
+		// allows, rather than a refusal the person can't act on.
+		if more, e := c.consent(w, p, true); e == nil && personprompt.Check(more) == nil {
+			yes, err = c.s.askPerson(asking, more)
+		}
+	}
 	gone := asking.Err() != nil && c.ctx.Err() == nil
 	switch {
 	case gone:

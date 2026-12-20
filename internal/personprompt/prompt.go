@@ -47,12 +47,17 @@ const MinRead = 2 * time.Second
 // check; on a Mac the dialog's script then lays the text out with the system's own
 // text layout and refuses what wouldn't fit the screen. A row of Columns is about as
 // many lowercase letters as a line of the Mac's dialog holds (its text is 520 points
-// wide), and MaxRows such lines fit the screen of a small laptop, so what Rows lets by
-// is, but for wide letters and emoji, what the dialog shows. A web job's table of
-// three rows of eleven cells fits.
+// wide), and MaxRows such lines fit the screen of a 13-inch laptop at its default size
+// (SmallScreen), so what Rows lets by is, but for wide letters and emoji, what the dialog
+// shows. A question over MaxRows isn't refused outright: the daemon asks it again in its
+// shorter words, which a web job's table of three rows of eleven cells needs.
 const (
-	MaxRows = 40
+	MaxRows = 36
 	Columns = 85
+	// SmallScreen is the height, in points, of the room a dialog may count on: what is left
+	// of a 13-inch MacBook Air's 1440 by 900 screen under the menu bar and a Dock of the
+	// usual size. The dialog's own measure still looks at the screen it is really on.
+	SmallScreen = 800
 )
 
 // Hidden says whether r draws as nothing, or changes how what is near it draws:

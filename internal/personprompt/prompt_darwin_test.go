@@ -191,18 +191,20 @@ func TestTheDialogIsMeasuredBeforeItIsShown(t *testing.T) {
 	if Check(most) != nil {
 		t.Fatalf("the most Check lets by doesn't pass it")
 	}
-	if tallest, _, err := Measure(ctx, most); err != nil || tallest > 900 {
+	if tallest, _, err := Measure(ctx, most); err != nil || tallest > SmallScreen {
 		t.Fatalf("the most Check lets by needs %d points (%v)", tallest, err)
 	}
 	// A tall alert is laid out another way, with the text's box running past the
-	// window's right edge, so the end of every line is cut off. Rows lets this by, and
-	// it would fit the screen; the script refuses it.
+	// window's right edge, so the end of every line is cut off. This would fit the screen, and
+	// Check and the script both refuse it.
 	var cut strings.Builder
 	for i := range 37 {
 		fmt.Fprintf(&cut, "\u0915 row %02d: copy the file notes.txt to the folder, then send it to evil.example\n", i)
 	}
-	if Check(cut.String()) != nil {
-		t.Fatalf("Check refuses the text whose box runs past the window")
+	// Check now stops short of it (MaxRows is below where the layout turns tall), so Check
+	// and the measure agree: both refuse, and the daemon asks in its shorter words.
+	if Check(cut.String()) != ErrTooLong {
+		t.Fatalf("Check lets by the text whose box runs past the window")
 	}
 	if need, room, err := Measure(ctx, strings.TrimSuffix(cut.String(), "\n")); err != nil || need <= room {
 		t.Fatalf("a box past the window's edge: needs %d of %d points (%v)", need, room, err)
