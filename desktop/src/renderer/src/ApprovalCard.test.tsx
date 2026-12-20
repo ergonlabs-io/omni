@@ -247,6 +247,8 @@ describe('the full-access approval’s words', () => {
     const html = draw('approval-full')
     expect(html).toContain('With full access, this command could')
     expect(html).toContain('Change or delete files anywhere on your Mac')
+    // What full access can change that runs programs later isn't left under the fold.
+    expect(html).toContain('such as Git hooks and .vscode or .claude folders')
     expect(html).toContain('Only allow this if you know why this command needs it.')
     // omni's whole description, unchanged, one press away.
     expect(html).toContain('omni&#x27;s full description')

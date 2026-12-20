@@ -47,6 +47,8 @@ export function fullReach(title: string): Reach | undefined {
     can: [
       'Change or delete files anywhere on your Mac, not only in this session\'s folders',
       'Reach anything on the internet, on your home or office network, and other programs running on your Mac',
+      // omni protects these only in this session's folders (FULL_FLOOR's last sentence).
+      'Change files in your other projects that run programs by themselves, such as Git hooks and .vscode or .claude folders',
     ],
     rest: 'Some protected things, such as your SSH keys, omni\'s own data and your shell settings, stay locked.',
   }

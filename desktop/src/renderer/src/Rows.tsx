@@ -20,6 +20,7 @@ import { Copy } from './Copy'
 import { baseName, checkWords } from './document'
 import { Icon, type IconName, Spinner } from './Icon'
 import { Markdown } from './Markdown'
+import { Marked } from './Marked'
 import { costWords, turnCost } from './money'
 import { keyFix } from './keys'
 import { type KeyFixApi, KeyFixRow } from './KeyFix'
@@ -280,7 +281,8 @@ function ItemRow({ row, log, view, tainted, refusal, state, kind, stops, senders
       <div className="line amber">
         <Icon name="shieldOff" size={14} />
         <span>
-          Took in untrusted content: {item.reason} ({item.source})
+          {/* The reason names what was read, file names among it: drawn marked, as an approval's why is. */}
+          Took in untrusted content: <Marked text={item.reason} /> (<Marked text={item.source} />)
         </span>
       </div>
     )
