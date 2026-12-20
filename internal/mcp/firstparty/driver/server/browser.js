@@ -612,6 +612,7 @@ async function browser() {
   loadTypedSites();
   let ctx;
   try {
+    fs.mkdirSync(downloadsDir(), { recursive: true, mode: 0o700 });
     ctx = await chromium.launchPersistentContext(opts.profile, {
       executablePath: opts.chrome,
       headless: !state.windowed,
@@ -627,6 +628,7 @@ async function browser() {
       // Downloads are taken, so that browser_download can keep the one the person said
       // yes to; any other is cancelled as it starts (see onDownload).
       acceptDownloads: true,
+      downloadsPath: downloadsDir(),
       serviceWorkers: 'block',
       timeout: LAUNCH_TIMEOUT,
     });
@@ -3908,6 +3910,50 @@ function pressKind(tool, f) {
 // which is bounded at 16 MB, as base64.
 const DOWNLOAD_MAX = 10 << 20;
 const DOWNLOAD_WAIT = 20000;
+// DOWNLOAD_DEADLINE is how long a file may take to come: a page that sends one slowly,
+// or without end, doesn't hold the step.
+const DOWNLOAD_DEADLINE = 120000;
+
+// downloadsDir is where the browser writes a download while it comes, so its size can
+// be watched before it is whole: Playwright's stream gives nothing until then.
+function downloadsDir() {
+  return path.join(opts.profile, 'omni-downloads');
+}
+
+function clearDownloads() {
+  try {
+    for (const e of fs.readdirSync(downloadsDir())) fs.rmSync(path.join(downloadsDir(), e), { force: true, recursive: true });
+  } catch {
+    // Nothing there to clear.
+  }
+}
+
+function dirSize(dir) {
+  let n = 0;
+  try {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.isFile()) n += fs.statSync(path.join(dir, e.name)).size;
+    }
+  } catch {
+    // Not there yet: nothing has come.
+  }
+  return n;
+}
+
+// watchDownload waits for a download to finish, and says why it was stopped if it
+// passed the cap on disk or the deadline first.
+async function watchDownload(d) {
+  const done = d.path().then(() => 'done', () => 'done');
+  const until = Date.now() + DOWNLOAD_DEADLINE;
+  for (;;) {
+    let tick;
+    const r = await Promise.race([done, new Promise((res) => (tick = setTimeout(() => res('tick'), 250)))]);
+    clearTimeout(tick);
+    if (r === 'done') return '';
+    if (dirSize(downloadsDir()) > DOWNLOAD_MAX) return 'The file is over 10 MB, so it wasn\'t kept.';
+    if (Date.now() > until) return 'The file took too long to download, so it wasn\'t kept.';
+  }
+}
 
 // armed is the one download a browser_download step the person said yes to waits
 // for, on its own page, or in the tab omni Browser opened for the link (hostPopup).
@@ -3960,6 +4006,15 @@ async function takeDownload(pg, ref, href) {
   // The tab opened only to bring the file, which is all it held.
   if (tab && !tab.isClosed() && !isWeb(tab)) await tab.close().catch(() => {});
   if (!d) return text('No file came from that link. Read the page again: it may have opened a page instead.', true);
+  const stopped = await watchDownload(d);
+  if (stopped) {
+    await d.cancel().catch(() => {});
+    await d.delete().catch(() => {});
+    // A cancelled download leaves its part behind. Only the download asked for is
+    // ever written here (any other is cancelled as it starts), so all of it goes.
+    clearDownloads();
+    return text(stopped, true);
+  }
   const chunks = [];
   let size = 0;
   try {

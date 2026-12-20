@@ -218,3 +218,24 @@ func TestAPDFTheBrowserWouldShowIsSaved(t *testing.T) {
 		t.Errorf("navigate to a PDF: %s", out)
 	}
 }
+
+// A file that keeps coming is stopped once it passes the cap on disk, not kept whole
+// first: a page can't fill the disk, or hold the step, by never ending one.
+func TestADownloadIsStoppedAtTheCapAsItComes(t *testing.T) {
+	t.Parallel()
+	site := newMockSite(t)
+	profile := filepath.Join(shortDir(t), "profile")
+	l := newLive(t, site, profile, false)
+	l.env.Workspace = t.TempDir()
+	l.text("browser_navigate", map[string]any{"url": site.url("/endless")})
+	read := l.text("browser_read", map[string]any{})
+	if out := l.text("browser_download", map[string]any{"ref": ref(t, read, "Endless file")}); !strings.Contains(out, "over 10 MB") {
+		t.Fatalf("an endless file: %s", out)
+	}
+	if sent := site.sent.Load(); sent >= 40 {
+		t.Errorf("the browser took %d MB before it stopped", sent)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(profile, "omni-downloads")); len(entries) != 0 {
+		t.Errorf("left on disk: %v", entries)
+	}
+}

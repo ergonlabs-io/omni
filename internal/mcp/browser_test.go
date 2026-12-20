@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -1368,6 +1369,7 @@ type mockSite struct {
 	pings
 	main, other *httptest.Server
 	flip        atomic.Bool
+	sent        atomic.Int32 // megabytes of the endless file sent
 	mu          sync.Mutex
 	posted      []string
 }
@@ -1492,6 +1494,27 @@ func (s *mockSite) serve(w http.ResponseWriter, r *http.Request) {
 			io.WriteString(w, "%PDF-1.4 opening hours")
 		} else {
 			io.WriteString(w, "\x7fELF\x00binary")
+		}
+		return
+	case "/endless":
+		b.WriteString(page("Endless", nav+`<main><a href="/endless.bin">Endless file</a></main>`))
+	case "/endless.bin":
+		// A file that never ends, sent a megabyte at a time, until the browser stops
+		// taking it (or 64 MB, so a test that fails doesn't fill the disk).
+		w.Header().Set("Content-Disposition", `attachment; filename="endless.pdf"`)
+		w.Header().Set("Content-Type", "application/octet-stream")
+		chunk := bytes.Repeat([]byte("%"), 1<<20)
+		for range 64 {
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+			s.sent.Add(1)
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			// sleep: a megabyte every 50ms, as a slow site sends, so the cap is seen
+			// passing while the file still comes.
+			time.Sleep(50 * time.Millisecond)
 		}
 		return
 	case "/pdfs":
