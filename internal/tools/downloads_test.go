@@ -735,12 +735,13 @@ func TestAPathQuotedInInlineCode(t *testing.T) {
 	}
 }
 
-// A file the person's account may not open names no download: a command run as
-// that account can't read it either. A glob such as the /* in a code comment
-// reaches root-only files, as Linux's swap file at the top of the disk.
-func TestAFileTheAccountMayNotOpenIsNoDownload(t *testing.T) {
+// A marked file the person owns but may not open still counts: a chmod on the same
+// line opens it. One another account owns, as Linux's root-only swap file at the
+// top of the disk that a /* in a code comment reaches, is checked in the Linux
+// container, where a test can't make one.
+func TestAMarkedFileThePersonMayNotOpenStillCounts(t *testing.T) {
 	env, _ := newEnv(t)
-	locked := writeFile(t, env.Workspace, "locked/swap.img", "x")
+	locked := writeFile(t, env.Workspace, "locked/notes.txt", "x")
 	marktest.Mark(t, locked)
 	if err := os.Chmod(locked, 0); err != nil {
 		t.Fatal(err)
@@ -750,9 +751,9 @@ func TestAFileTheAccountMayNotOpenIsNoDownload(t *testing.T) {
 		f.Close()
 		t.Skip("this account opens any file")
 	}
-	for _, command := range []string{"cat locked/swap.img", `node -e "/* a block */" && cat locked/*`} {
-		if NamesDownload(env.Workspace, command, nil) {
-			t.Errorf("%q: counted", command)
+	for _, command := range []string{"cat locked/notes.txt", "chmod u+r locked/notes.txt && cat locked/notes.txt"} {
+		if !NamesDownload(env.Workspace, command, nil) {
+			t.Errorf("%q: not counted", command)
 		}
 	}
 }

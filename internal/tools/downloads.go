@@ -543,15 +543,17 @@ func Marked(path string) bool {
 }
 
 // marked says a regular file carries a download mark, or can't be asked. A file
-// the person's account may not open isn't counted: a command runs as that account
-// and can't read it either. Linux keeps a root-only swap file at the top of the
-// disk, which a /* in code would otherwise reach on every such command.
+// another account owns that the person's may not open isn't counted: a command runs
+// as the person's account and can't read it either. Linux keeps a root-only swap
+// file at the top of the disk, which a /* in code would otherwise reach on every
+// such command. One the person owns still counts, as a chmod on the same line opens
+// it.
 func marked(path string) bool {
 	has, err := downloadmark.Path(path)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, downloadmark.ErrNotRegular) {
 		return false // gone since it was looked at, or swapped for a folder
 	}
-	if errors.Is(err, fs.ErrPermission) {
+	if errors.Is(err, fs.ErrPermission) && othersUnopenable(path) {
 		return false
 	}
 	return has || err != nil

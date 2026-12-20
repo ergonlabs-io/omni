@@ -3,6 +3,8 @@
 package tools
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,4 +31,24 @@ func changeTime(f *os.File) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return time.Unix(st.Ctim.Unix()), true
+}
+
+// othersUnopenable says the file at path belongs to another account and this one
+// may not open it for reading. Only the open's refusal counts, not a refusal to read
+// its attributes once open.
+func othersUnopenable(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || int(st.Uid) == os.Geteuid() {
+		return false
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
+	if err == nil {
+		f.Close()
+		return false
+	}
+	return errors.Is(err, fs.ErrPermission)
 }
