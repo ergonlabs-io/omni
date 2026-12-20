@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -462,5 +463,72 @@ func TestWhatThePersonTypesInATakeoverNoSessionAskedForIsntSent(t *testing.T) {
 	read = other.text("browser_read", map[string]any{})
 	if out := other.text("browser_click", map[string]any{"ref": ref(t, read, "button", "Continue")}); strings.Contains(out, "typed into this page") {
 		t.Fatalf("a page opened afresh was still refused: %s", out)
+	}
+}
+
+// What the person types in a takeover the session asked for (browser_request_takeover)
+// is that session's to send, on a yes, and never shown to the model: the hold the
+// person's pane makes while the session waits is for that session.
+func TestWhatThePersonTypesInAnAskedTakeoverIsThatSessions(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("OMNI_TEST_HEADED") == "" {
+		t.Skip("opens a window: set OMNI_TEST_HEADED=1")
+	}
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), true)
+	v, err := l.launcher.View(browserName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	l.text("browser_navigate", map[string]any{"url": site.url("/form")})
+	read := l.text("browser_read", map[string]any{})
+	if out := l.text("browser_click", map[string]any{"ref": ref(t, read, "textbox", "Email")}); !strings.Contains(out, "Now at") {
+		t.Fatalf("click: %s", out)
+	}
+	const typed = "asked@example.invalid"
+	var held error
+	l.gate.before = func(r event.ApprovalRequest) {
+		if r.Subject.Tool != takeoverTool {
+			return
+		}
+		// The person, in the window, while the session waits on its question.
+		if tabs, err := paneDo(t, v, map[string]any{"op": "hold", "on": true}); err != nil || !tabs.Held {
+			held = fmt.Errorf("hold: %+v %v", tabs, err)
+			return
+		}
+		if _, err := paneDo(t, v, map[string]any{"op": "input", "events": []map[string]any{{"type": "text", "text": typed}}}); err != nil {
+			held = fmt.Errorf("input: %v", err)
+			return
+		}
+		if _, err := paneDo(t, v, map[string]any{"op": "hold", "on": false}); err != nil {
+			held = fmt.Errorf("hand back: %v", err)
+		}
+	}
+	out := l.text("browser_request_takeover", map[string]any{"reason": "Type the email address."})
+	if held != nil {
+		t.Fatal(held)
+	}
+	if !strings.Contains(out, "handed the browser back") {
+		t.Fatalf("takeover: %s", out)
+	}
+	l.gate.before = nil
+	// Not shown to the model, though it is the session's to send.
+	if read := l.text("browser_read", map[string]any{}); strings.Contains(read, typed) {
+		t.Errorf("a read shows what the person typed: %s", read)
+	}
+	read = l.text("browser_read", map[string]any{})
+	asked := l.gate.count()
+	out = l.text("browser_click", map[string]any{"ref": ref(t, read, "button", "Continue")})
+	if strings.Contains(out, "typed into this page") {
+		t.Fatalf("the session that asked couldn't send what the person typed for it: %s", out)
+	}
+	if l.gate.count() != asked+1 {
+		t.Errorf("the send wasn't asked: %s", out)
+	}
+	if hits := site.hits(); !slices.ContainsFunc(hits, func(h string) bool {
+		return strings.Contains(h, "asked%40example.invalid") || strings.Contains(h, typed)
+	}) {
+		t.Errorf("what the person typed wasn't sent: %v", hits)
 	}
 }
