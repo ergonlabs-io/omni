@@ -53,11 +53,12 @@ func TestProseDrawsOnlyItsFewMarks(t *testing.T) {
 }
 
 // A table's text cells are prose, unless they start as a spreadsheet reads a formula; a
-// formula, a number and a sheet's name stay as Mark shows them; and a change only to
-// dashes or quotes is shown strictly on both sides, so it doesn't look like no change.
+// formula, a number and a sheet's name stay as Mark shows them; and a change that swaps
+// a dash or quote for its ASCII look-alike, alone or with other changes, is shown
+// strictly on both sides, so the swap can't pass unseen.
 func TestATablesTextReadsAsWritten(t *testing.T) {
 	text := func(v string) *event.CellValue { return &event.CellValue{Kind: event.CellText, Value: v} }
-	d := event.DocumentPreview{Path: "t.xlsx", Changes: 8, Cells: []event.DocumentCell{
+	d := event.DocumentPreview{Path: "t.xlsx", Changes: 10, Cells: []event.DocumentCell{
 		{Sheet: "Hours \u2013 2026", Cell: "A2", After: text("10:00\u201318:00")},
 		{Sheet: "Hours \u2013 2026", Cell: "B2", Before: text("Gallery's"), After: text("Gallery\u2019s")},
 		{Sheet: "Hours \u2013 2026", Cell: "C2", Before: text("Gallery's"), After: text("Museum\u2019s")},
@@ -66,22 +67,26 @@ func TestATablesTextReadsAsWritten(t *testing.T) {
 		{Sheet: "Hours \u2013 2026", Cell: "F2", After: &event.CellValue{Kind: event.CellFormula, Value: "=A1&\u201cx\u201d"}},
 		{Sheet: "Hours \u2013 2026", Cell: "G2", After: text("\u20135")},
 		{Sheet: "Hours \u2013 2026", Cell: "H2", Before: text("open\u2026"), After: text("open")},
+		{Sheet: "Hours \u2013 2026", Cell: "I2", Before: text("AB-123 old"), After: text("AB\u2013123 new")},
+		{Sheet: "Hours \u2013 2026", Cell: "J2", Before: text("it\u2019s 9\u201310"), After: text("it\u2019s 10\u201311")},
 	}}
 	var b strings.Builder
 	if !DocumentDialog(&b, d) {
 		t.Fatal("not whole")
 	}
 	got := Visible(b.String())
-	want := "document: edits «t.xlsx», 5 cells filled in, 3 cells changed\n" +
+	want := "document: edits «t.xlsx», 5 cells filled in, 5 cells changed\n" +
 		`in the sheet «Hours \u2013 2026»:` + "\n" +
 		"row 2: A «10:00\u201318:00», " +
 		`B «Gallery's» → «Gallery\u2019s», ` +
-		"C «Gallery's» → «Museum\u2019s», " +
+		`C «Gallery's» → «Museum\u2019s», ` +
 		`D «+cmd|\u2019 /C calc\u2019!A0», ` +
 		`E «-\u2019x\u2019», ` +
 		`F the formula «=A1&\u201cx\u201d», ` +
 		`G «\u20135», ` +
-		`H «open\u2026» → «open»` + "\n"
+		`H «open\u2026» → «open», ` +
+		`I «AB-123 old» → «AB\u2013123 new», ` +
+		"J «it\u2019s 9\u201310» → «it\u2019s 10\u201311»" + "\n"
 	if got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}

@@ -424,9 +424,28 @@ func MarkProse(s string) string {
 // reads as: en and em dash, curly single and double quotes, and the ellipsis.
 var proseMarks = map[rune]bool{'\u2013': true, '\u2014': true, '\u2018': true, '\u2019': true, '\u201c': true, '\u201d': true, '\u2026': true}
 
-// proseLike is s with each of proseMarks written as the ASCII it reads as, so two values
-// MarkProse would draw alike can be told apart.
-var proseLike = strings.NewReplacer("\u2013", "-", "\u2014", "-", "\u2018", "'", "\u2019", "'", "\u201c", `"`, "\u201d", `"`, "\u2026", "...")
+// proseSwap says whether a change from before to after could change one of proseMarks
+// for the ASCII it reads as, or the other way, anywhere in the value, alongside other
+// changes or not: its marks and their look-alikes (- ' " .), in order, differ. MarkProse
+// would draw such a swap as no change, so a person couldn't see it.
+func proseSwap(before, after string) bool {
+	if !strings.ContainsFunc(before, isProseMark) && !strings.ContainsFunc(after, isProseMark) {
+		return false
+	}
+	return lookAlikes(before) != lookAlikes(after)
+}
+
+func isProseMark(r rune) bool { return proseMarks[r] }
+
+func lookAlikes(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if proseMarks[r] || strings.ContainsRune(`-'".`, r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
 
 // markWith is Mark, with the characters keep says drawn as themselves.
 func markWith(s string, keep func(r rune, last bool) bool) string {
@@ -576,9 +595,10 @@ func cellRows(cells []event.DocumentCell) ([]cellRow, bool) {
 		case c.After == nil:
 			said = col + " " + cellWords(c.Before, true) + " → empty"
 		default:
-			// A change only to dashes, quotes or an ellipsis would look like no change
-			// with them drawn as themselves, so both sides are shown as Mark shows them.
-			prose := !(c.Before.Value != c.After.Value && proseLike.Replace(c.Before.Value) == proseLike.Replace(c.After.Value))
+			// A dash, quote or ellipsis swapped for its ASCII look-alike, or back, would
+			// look unchanged with them drawn as themselves, so both sides are then shown
+			// as Mark shows them.
+			prose := !proseSwap(c.Before.Value, c.After.Value)
 			said = col + " " + cellWords(c.Before, prose) + " → " + cellWords(c.After, prose)
 		}
 		if n := len(rows); n > 0 && rows[n-1].sheet == c.Sheet && rows[n-1].row == row {
