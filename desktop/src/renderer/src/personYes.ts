@@ -5,12 +5,11 @@ import type { ApproveAnswer, ApproveInput } from '../../main/approve'
 export type PersonYes = { decide(input: ApproveInput): Promise<ApproveAnswer> }
 
 // A refusal that says how long the daemon won't ask is told to onPaused, for the card to
-// say, rather than shown as a problem.
+// count down. The daemon's own words are still shown unless it was the person's plain no:
+// not every card shows the countdown (a clean session's step can go to the dialog too),
+// and a press read as too fast, or a dialog that didn't run, has its own reason.
 const answeredBy = (onPaused?: (untilMs: number) => void) => (a: ApproveAnswer) => {
-  if (!a.ok && a.retryAfterMs && onPaused) {
-    onPaused(Date.now() + a.retryAfterMs)
-    return undefined
-  }
+  if (!a.ok && a.retryAfterMs && onPaused) onPaused(Date.now() + a.retryAfterMs)
   return a.ok || a.cancelled ? undefined : a.problem
 }
 

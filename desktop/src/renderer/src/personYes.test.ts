@@ -45,7 +45,7 @@ describe('decideAs', () => {
     expect(await decideAs({ tainted: true, pipe: async () => Promise.reject(refusedFor('not_permitted')), input: input('allow_once') })).toBe('refused')
   })
 
-  it('tells onPaused how long the daemon won’t ask, in place of a problem, and answers nothing', async () => {
+  it('tells onPaused how long the daemon won’t ask, and answers nothing', async () => {
     const now = Date.now()
     const onPaused = vi.fn()
     const app = { decide: vi.fn(async () => ({ ok: false as const, problem: 'you didn’t allow it', cancelled: true, retryAfterMs: 30000 })) }
@@ -53,8 +53,12 @@ describe('decideAs', () => {
     expect(onPaused).toHaveBeenCalledOnce()
     expect(onPaused.mock.calls[0]![0]).toBeGreaterThanOrEqual(now + 30000)
     expect(app.decide).toHaveBeenCalledOnce()
-    // Without one, the problem is shown as before.
+    // A refusal that isn't the person's no keeps its own words as well as the wait: a press
+    // read as too fast, or a card that shows no countdown, is never left unexplained.
     const waiting = { decide: vi.fn(async () => ({ ok: false as const, problem: 'omni won’t ask you for 20 seconds', retryAfterMs: 20000 })) }
+    const heard = vi.fn()
+    expect(await decideAs({ tainted: true, app: waiting, pipe: vi.fn(), input: input('allow_once'), onPaused: heard })).toBe('omni won’t ask you for 20 seconds')
+    expect(heard).toHaveBeenCalledOnce()
     expect(await decideAs({ tainted: true, app: waiting, pipe: vi.fn(), input: input('allow_once') })).toBe('omni won’t ask you for 20 seconds')
   })
 })
