@@ -731,18 +731,32 @@ const MaxDecisionMessage = 2000
 // What a no means is said here, where the agent reads it as it happens, rather than in
 // every request's instructions: a model told only that one step was refused has gone on
 // looking for another way round it, as far as a request for full access to the machine.
-func (d ApprovalDecision) Said() string {
-	if (d.Decision != RejectOnce && d.Decision != RejectAlways) || d.IsAutomatic {
-		return ""
-	}
+func (d ApprovalDecision) Said() string { return SaidOnce([]ApprovalDecision{d}) }
+
+// SaidOnce is Said of several nos to one step, such as a command's hosts asked about
+// one by one: each different thing the person said with them, and then what a no
+// means, once. A stop in any of them is the meaning said.
+func SaidOnce(ds []ApprovalDecision) string {
 	var said string
-	if d.Message != "" {
-		said = " The person said: \u201c" + d.Message + "\u201d"
+	var heard, stop bool
+	seen := map[string]bool{}
+	for _, d := range ds {
+		if (d.Decision != RejectOnce && d.Decision != RejectAlways) || d.IsAutomatic {
+			continue
+		}
+		heard, stop = true, stop || d.Stop
+		if d.Message != "" && !seen[d.Message] {
+			seen[d.Message] = true
+			said += " The person said: \u201c" + d.Message + "\u201d"
+		}
 	}
-	if d.Stop {
+	switch {
+	case stop:
 		return said + " " + StoppedText
+	case heard:
+		return said + " " + RefusedText
 	}
-	return said + " " + RefusedText
+	return ""
 }
 
 // RefusedText is what the agent reads of any no a person gave.

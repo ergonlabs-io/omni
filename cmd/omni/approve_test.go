@@ -592,3 +592,24 @@ func TestAnIDIsShownAsItIsTyped(t *testing.T) {
 		}
 	}
 }
+
+// --stop is a no that asks the agent to stop trying, sent as the daemon's stop: which
+// sessions take one is the daemon's to say.
+func TestStopIsANoThatAsksTheAgentToStop(t *testing.T) {
+	t.Parallel()
+	a, code := parseApprove([]string{"apr-1", "--stop"})
+	if a == nil || code != exitOK || a.decision != event.RejectOnce || !a.stop {
+		t.Fatalf("%+v %d", a, code)
+	}
+	if p := answerFor(a, "", nil, ""); !p.Stop || p.Decision != event.RejectOnce {
+		t.Fatalf("%+v", p)
+	}
+	if a, _ := parseApprove([]string{"apr-1", "--reject"}); a == nil || a.stop {
+		t.Fatalf("a plain no asked to stop: %+v", a)
+	}
+	for _, bad := range [][]string{{"--stop"}, {"apr-1", "--stop", "--always"}, {"apr-1", "--stop", "--response", "{}"}} {
+		if a, code := parseApprove(bad); a != nil || code != exitUsage {
+			t.Errorf("%v: %+v %d", bad, a, code)
+		}
+	}
+}

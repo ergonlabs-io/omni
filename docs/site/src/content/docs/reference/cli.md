@@ -83,7 +83,7 @@ which of the two is stopping it.
 
 | Command | What it does |
 |---|---|
-| `approve [<id>]` | List what sessions are waiting on, or answer one: yes, once, unless `--reject` or `--always` says otherwise. See [Permissions](../../configuration/permissions/). |
+| `approve [<id>]` | List what sessions are waiting on, or answer one: yes, once, unless `--reject`, `--stop` or `--always` says otherwise. See [Permissions](../../configuration/permissions/). |
 | `inbox` | List the messages sessions have received and not read yet, and say how many approvals are waiting. Omni vouches for who sent each one and how they stand to the session, and anything after `they say` is the sender's. `--session` narrows it to one session, and `--json` prints what the daemon sent. |
 | `escalation`, `escalation dismiss <id>` | List or dismiss the notifications sessions sent you. `omni escalations` is the old spelling: it still runs, with a warning. |
 | `activity <session>` | What a session's browser steps did, and those of the sessions it started, one line each in plain words. `--json` prints the log's entries. |

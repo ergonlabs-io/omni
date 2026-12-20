@@ -439,7 +439,9 @@ after `the agent says` is the model's, and proves nothing. Then:
 omni approve apr-c1-policy-3f9a1c0e
 ```
 
-says yes, once. `--reject` says no. The desktop and phone use the same approvals,
+says yes, once. `--reject` says no. `--stop` says no and asks the agent to stop
+trying: nothing more runs or is asked in that turn, and it tells you in words what
+it did and couldn't do. The desktop and phone use the same approvals,
 so whichever answers first is the one that counts.
 
 The list gives each request a digest. Pass it back with `--digest` to answer only the

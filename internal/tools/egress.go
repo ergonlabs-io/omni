@@ -49,7 +49,7 @@ func askEgress(ctx context.Context, call Call, command string, env Env) (string,
 		return fmt.Sprintf("omni's egress proxy refused %s, and this session has nobody to ask", strings.Join(hosts, ", ")), nil
 	}
 	var opened, shut, unasked []string
-	said := ""
+	var nos []event.ApprovalDecision
 	for i, host := range hosts {
 		if i >= maxEgressAsks {
 			unasked = append(unasked, host)
@@ -77,7 +77,7 @@ func askEgress(ctx context.Context, call Call, command string, env Env) (string,
 		if decision.Decision != event.AllowOnce {
 			e.Answer(host, false)
 			shut = append(shut, host)
-			said += decision.Said()
+			nos = append(nos, decision)
 			continue
 		}
 		if err := MarkTaint(env, TaintEgress(host)); err != nil {
@@ -92,7 +92,7 @@ func askEgress(ctx context.Context, call Call, command string, env Env) (string,
 		notes = append(notes, fmt.Sprintf("a person let this session's commands reach %s, so running the command again will get through", strings.Join(opened, ", ")))
 	}
 	if len(shut) > 0 {
-		notes = append(notes, fmt.Sprintf("a person said no to %s for this session.%s", strings.Join(shut, ", "), said))
+		notes = append(notes, fmt.Sprintf("a person said no to %s for this session.%s", strings.Join(shut, ", "), event.SaidOnce(nos)))
 	}
 	if len(unasked) > 0 {
 		notes = append(notes, fmt.Sprintf("omni's egress proxy refused %s, and nobody was asked yet: a command that tries again will be asked about", strings.Join(unasked, ", ")))

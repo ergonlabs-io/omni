@@ -24,3 +24,26 @@ func TestTheAppKnowsWhatTheAgentIsToldAfterANo(t *testing.T) {
 		}
 	}
 }
+
+// Several nos to one step tell the agent each thing the person said, and what a no
+// means once: the stop's meaning if any of them asked it to stop.
+func TestSeveralNosAreSaidOnce(t *testing.T) {
+	t.Parallel()
+	no := func(msg string, stop bool) ApprovalDecision {
+		return ApprovalDecision{Decision: RejectOnce, By: "7:omni-app:ab12", Message: msg, Stop: stop}
+	}
+	got := SaidOnce([]ApprovalDecision{no("not that site", false), no("", false), no("not that site", false), no("nor this", false)})
+	if strings.Count(got, RefusedText) != 1 || strings.Count(got, "not that site") != 1 || !strings.Contains(got, "nor this") {
+		t.Fatalf("%q", got)
+	}
+	got = SaidOnce([]ApprovalDecision{no("", false), no("stop now", true), no("", false)})
+	if strings.Contains(got, RefusedText) || strings.Count(got, StoppedText) != 1 || !strings.Contains(got, "stop now") {
+		t.Fatalf("%q", got)
+	}
+	if got := SaidOnce([]ApprovalDecision{{Decision: RejectOnce, IsAutomatic: true}, {Decision: AllowOnce}}); got != "" {
+		t.Fatalf("%q", got)
+	}
+	if d := no("why", true); d.Said() != SaidOnce([]ApprovalDecision{d}) {
+		t.Fatal(d.Said())
+	}
+}

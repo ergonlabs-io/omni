@@ -20,7 +20,7 @@ const approveHelp = `omni approve — list what sessions are waiting on, and ans
 
 USAGE
     omni approve [--session <session>] [--json | --whole]
-    omni approve <approval-id> [--reject | --always] [--response <json>] [--digest <digest>] [--session <session>]
+    omni approve <approval-id> [--reject | --stop | --always] [--response <json>] [--digest <digest>] [--session <session>]
 
 With no ID, approve lists the approvals waiting on someone. With one, it answers
 that approval: yes, once, unless a flag says otherwise. Any client can answer, and
@@ -41,6 +41,10 @@ no.
 
 FLAGS
     --reject             say no
+    --stop               say no, and ask the agent to stop trying: nothing more
+                         runs or is asked in this turn, and it tells you in words
+                         what it did and couldn't do. Only for omni's own sessions
+                         that no other session started
     --always             say yes, for as long as the approval says that lasts
     --response <json>    the answer to a question from an MCP server
     --session <session>  only this session: an ID, the start of one, or a name
@@ -58,6 +62,7 @@ type approveArgs struct {
 	session  string
 	decision event.ApprovalOption
 	response json.RawMessage
+	stop     bool
 	json     bool
 	whole    bool
 	digest   string
@@ -87,6 +92,8 @@ func parseApprove(args []string) (*approveArgs, int) {
 			a.whole = true
 		case arg == "--reject":
 			reject = true
+		case arg == "--stop":
+			reject, a.stop = true, true
 		case arg == "--always":
 			always = true
 		case arg == "--session":
@@ -121,7 +128,7 @@ func parseApprove(args []string) (*approveArgs, int) {
 	}
 	switch {
 	case reject && always:
-		return nil, usageErr(approveHelp, "--reject and --always say opposite things")
+		return nil, usageErr(approveHelp, "a no (--reject or --stop) and --always say opposite things")
 	case reject && a.response != nil:
 		return nil, usageErr(approveHelp, "a rejection takes no --response")
 	case a.id == "" && (reject || always || a.response != nil || a.digest != ""):
@@ -336,6 +343,7 @@ func answerFor(a *approveArgs, session event.SessionID, pending []api.PendingApp
 		SessionID:   session,
 		Response:    a.response,
 		Token:       token,
+		Stop:        a.stop,
 	}
 	if i := slices.IndexFunc(pending, func(p api.PendingApproval) bool { return p.Request.ApprovalID == a.id }); i >= 0 {
 		p.RequestDigest = pending[i].Digest
