@@ -20,10 +20,9 @@ import (
 // then; a project's PDF is compared only by omni doc check; what a check
 // found labels the next view of those bytes, and taints the session.
 func testPDFDrawn(t *testing.T, r *rig, client func(*testing.T, docs.Options) *docs.Client) {
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The worker plays the fake tesseract: Linux's sandbox lets it run only its own
+	// program.
+	self := workerBinary(t)
 	outside := filepath.Join(filepath.Dir(r.project), "downloads")
 	if err := os.MkdirAll(outside, 0o700); err != nil {
 		t.Fatal(err)
