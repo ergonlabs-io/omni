@@ -234,6 +234,9 @@ function options(argv) {
       // The browser the omni app carries (omni Browser), at the app's version, rather
       // than a Chrome: see APP_HOST below.
       case '--app-browser': out.app = argv[++i] || ''; break; // '' is refused below
+      // How long a sign-out waits for the cache clear, for tests of one that is late.
+      // Only shorter than the usual bound, which only makes a sign-out say more is left.
+      case '--signout-cache-ms': out.signoutCacheMs = Math.max(0, Number(argv[++i]) || 0); break;
       default: fatal(`unknown argument ${JSON.stringify(argv[i])}`);
     }
   }
@@ -4783,12 +4786,40 @@ function underSite(site) {
 // which go by domain.
 const STORES = 'local_storage,indexeddb,cache_storage,service_workers,websql,file_systems,shared_storage,storage_buckets';
 
+// SIGNOUT_MS bounds a sign-out, well inside the pane's own bound on a step (20 s), so it
+// always answers with what it could and couldn't take. Each DevTools call it makes
+// takes milliseconds but one: Network.clearBrowserCache, which waits on the browser's
+// whole cache and takes seconds, up to tens of seconds, while other browsers on the
+// computer are busy, even with nothing in the cache.
+const SIGNOUT_MS = 12000;
+
+// LATE is what within gives for a call that didn't answer in time.
+const LATE = Symbol('late');
+
+// within is what p gives, or LATE if it hasn't by the deadline. A call that is late
+// still runs; nothing waits for it.
+function within(deadline, p) {
+  const ms = deadline - Date.now();
+  p = Promise.resolve(p);
+  if (ms <= 0) {
+    p.catch(() => {});
+    return Promise.resolve(LATE);
+  }
+  let timer;
+  return Promise.race([p, new Promise((r) => (timer = setTimeout(() => r(LATE), ms)))]).finally(() => clearTimeout(timer));
+}
+
 // signOut forgets a site in this profile: its cookies, for it and every name under it,
 // and the storage of every origin under it that the profile keeps, that a frame was at
 // while this process ran, or that is open now. Other sites stay. The HTTP cache can't
 // be cleared by site, and may hold a signed-in page, so all of it goes.
+//
+// It answers with what is left, as read after the clears, never with what it asked
+// for: a cookie or storage clear that was late counts as left.
 async function signOut(site) {
   if (!SITE.test(site)) refuse('That isn\'t a site omni can sign out of.');
+  const began = Date.now();
+  const deadline = began + SIGNOUT_MS;
   const under = underSite(site);
   const ours = (origin) => {
     try {
@@ -4797,25 +4828,52 @@ async function signOut(site) {
       return false;
     }
   };
-  const before = (await state.ctx.cookies()).filter((c) => under.test(c.domain)).length;
-  await state.ctx.clearCookies({ domain: under });
+  const open = state.ctx.pages().filter((x) => !x.isClosed());
+  const counted = await within(deadline, state.ctx.cookies());
+  const before = counted === LATE ? 0 : counted.filter((c) => under.test(c.domain)).length;
+  await within(deadline, state.ctx.clearCookies({ domain: under }).catch(() => {}));
   const stored = [...storedOrigins().keys()].filter(ours);
   const origins = new Set(stored);
-  for (const scheme of ['https', 'http']) for (const host of [site, `www.${site}`]) origins.add(`${scheme}://${host}`);
+  // An address has no www. name, and Chrome refuses one as no origin at all.
+  const hosts = net.isIP(site) ? [site] : [site, `www.${site}`];
+  for (const scheme of ['https', 'http']) for (const host of hosts) origins.add(`${scheme}://${host}`);
   for (const o of visited) if (ours(o)) origins.add(o);
-  const open = state.ctx.pages().filter((x) => !x.isClosed());
   for (const pg of open) {
     const o = originOf(pg.url());
     if (o && ours(o)) origins.add(o);
   }
-  const cdp = await storageSession(open);
-  for (const origin of origins) await cdp.send('Storage.clearDataForOrigin', { origin, storageTypes: STORES }).catch(() => {});
-  await cdp.send('Network.clearBrowserCache').catch(() => {});
+  const cdp = await within(deadline, storageSession(open));
+  // What a page stored in the last few seconds may not be on disk yet, so a storage
+  // clear that didn't answer is taken as leaving something, whatever the disk says.
+  const storageCleared = cdp !== LATE &&
+    (await within(deadline, Promise.all([...origins].map((origin) => cdp.send('Storage.clearDataForOrigin', { origin, storageTypes: STORES }).catch(() => {}))))) !== LATE;
   // Chrome has written a clear to disk by the time it answers, so the profile says
   // what is left.
-  const storageLeft = [...storedOrigins().keys()].filter(ours).length;
-  const left = (await state.ctx.cookies()).filter((c) => under.test(c.domain)).length;
-  return { site, removed: before - left, left, storage: stored.length, storageLeft };
+  const onDisk = [...storedOrigins().keys()].filter(ours).length;
+  const storageLeft = storageCleared ? onDisk : Math.max(onDisk, 1);
+  const after = await within(deadline, state.ctx.cookies());
+  // Cookies that couldn't be counted are taken as left, so the person is told.
+  const left = after === LATE ? Math.max(before, 1) : after.filter((c) => under.test(c.domain)).length;
+  // The cache clear goes last: while it runs, the browser answers nothing else about
+  // cookies, so it would hold up the counts. It has what is left of the bound.
+  const cacheBy = Math.min(deadline, began + (opts.signoutCacheMs ?? SIGNOUT_MS));
+  const cleared = cdp === LATE ? LATE : await within(cacheBy, cdp.send('Network.clearBrowserCache').then(() => true, () => false));
+  // A cache clear that didn't answer is left only if the cache keeps anything: the
+  // browser starts with no room for one on disk (launchArgs), so it normally holds none.
+  const cacheLeft = cleared !== true && cacheKeepsPages();
+  return { site, removed: Math.max(0, before - left), left, storage: stored.length, storageLeft, cacheLeft };
+}
+
+// cacheKeepsPages says the profile's HTTP cache holds anything on disk: any file in its
+// folder but the index, which Chrome keeps even when the cache is empty. Only a folder
+// read whole and holding the index alone counts as empty: one that can't be read, or
+// isn't there, counts as holding pages, so the person is told.
+function cacheKeepsPages() {
+  try {
+    return fs.readdirSync(path.join(siteData(), 'Cache', 'Cache_Data')).some((n) => n !== 'index' && n !== 'index-dir');
+  } catch {
+    return true;
+  }
 }
 
 // storageSession is a page's DevTools session, which the Storage domain answers on for

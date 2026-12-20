@@ -453,3 +453,60 @@ func TestSigningOutTakesTheStorageOfEveryOriginOfTheSite(t *testing.T) {
 		}
 	}
 }
+
+// A sign-out whose cache clear doesn't answer in time still answers, within its bound,
+// with the cookies and storage gone. The browser keeps no HTTP cache on disk, so a late
+// clear leaves nothing; once its cache holds a page, the answer says so, and is never
+// taken as clean.
+func TestASignOutWhoseCacheClearIsLateSaysWhatIsLeft(t *testing.T) {
+	t.Parallel()
+	srv := storingSite(t)
+	port := srv.URL[strings.LastIndex(srv.URL, ":")+1:]
+	profile := filepath.Join(shortDir(t), "profile")
+	// A wait of none: the cache clear is late every time.
+	l := newLiveWith(t, newMockSite(t), profile, false, "--signout-cache-ms", "0")
+	if out := l.text("browser_navigate", map[string]any{"url": "http://localhost:" + port + "/"}); !strings.Contains(out, "Now at") {
+		t.Fatalf("navigate: %s", out)
+	}
+	waitFor(t, "localhost stores its token", func() bool {
+		return strings.Contains(l.text("browser_read", map[string]any{"full": true}), "stored")
+	})
+	v, err := l.launcher.View(browserName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	type answer struct {
+		Left        int  `json:"left"`
+		StorageLeft int  `json:"storageLeft"`
+		CacheLeft   bool `json:"cacheLeft"`
+	}
+	signOut := func() answer {
+		t.Helper()
+		began := time.Now()
+		raw, err := v.Do(context.Background(), map[string]any{"op": "signout", "site": "localhost"})
+		var out answer
+		if err != nil || json.Unmarshal(raw, &out) != nil {
+			t.Fatalf("signout: %s %v", raw, err)
+		}
+		if took := time.Since(began); took > 15*time.Second {
+			t.Errorf("the sign-out took %s", took)
+		}
+		return out
+	}
+	// The browser was started with no room for a cache on disk, so it holds none.
+	data := filepath.Join(profile, "Default", "Cache", "Cache_Data")
+	if _, _, ok := testAppBrowser(); ok {
+		data = filepath.Join(profile, "Cache", "Cache_Data")
+	}
+	if out := signOut(); out != (answer{}) {
+		t.Fatalf("a late cache clear with nothing cached: %+v", out)
+	}
+	// A page on disk, as an older profile's cache would hold, is said to be left.
+	if err := os.WriteFile(filepath.Join(data, "0123456789abcdef_0"), []byte("a page"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := signOut(); !out.CacheLeft || out.Left != 0 || out.StorageLeft != 0 {
+		t.Fatalf("a late cache clear with a page cached: %+v", out)
+	}
+}

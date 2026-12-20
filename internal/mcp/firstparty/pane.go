@@ -249,6 +249,10 @@ func (v *Viewer) running() *Process {
 // ErrNotRunning is a pane's step in a browser that isn't running.
 var ErrNotRunning = errors.New("this project's browser isn't running")
 
+// ErrNoAnswer is a step the running browser was sent and didn't answer, or answered
+// with something unreadable: nothing says how far it got.
+var ErrNoAnswer = errors.New("the browser didn't answer")
+
 // Refusal is the server's own no to a person's step, in words written to be shown.
 type Refusal string
 
@@ -312,7 +316,7 @@ func (v *Viewer) Do(ctx context.Context, args map[string]any) (json.RawMessage, 
 	defer client.CloseIdleConnections()
 	res, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("the browser didn't answer: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrNoAnswer, err)
 	}
 	defer res.Body.Close()
 	var reply struct {
@@ -328,7 +332,7 @@ func (v *Viewer) Do(ctx context.Context, args map[string]any) (json.RawMessage, 
 		} `json:"error"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&reply); err != nil {
-		return nil, fmt.Errorf("the browser's answer couldn't be read: %w", err)
+		return nil, fmt.Errorf("the browser's answer couldn't be read: %w: %w", ErrNoAnswer, err)
 	}
 	if reply.Error != nil || reply.Result == nil || len(reply.Result.Content) != 1 || reply.Result.IsError {
 		return nil, errors.New("the browser refused that")
