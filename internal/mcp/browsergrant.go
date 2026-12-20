@@ -154,6 +154,14 @@ func (m *Servers) judge(b *browsing, tool string, in input, plan stepPlan, actio
 		case plan.Offered || plan.OfferedBefore:
 			// A link is the page's own words.
 			flow, cost = event.FlowPage, 1
+			// A link to another site is one site's words about another: followed
+			// unasked only once that site is granted, and never the question a yes to
+			// the site is given by, since the page chose the site and the address.
+			if !granted && !plan.OfferedBefore {
+				if from, err := policy.Origin(plan.URL); err != nil || from != action.Origin {
+					return j
+				}
+			}
 		default:
 			// Every word of it is the site's own or the person's: it says only which of
 			// those the model chose, as a link does, and each word is counted as one.

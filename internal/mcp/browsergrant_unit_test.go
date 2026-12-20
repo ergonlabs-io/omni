@@ -358,3 +358,25 @@ func TestARedirectsLandingSiteCountsAsSeen(t *testing.T) {
 		t.Fatalf("the landing site wasn't counted: flow %s, seen %v", action.Flow, r.b.seen)
 	}
 }
+
+// A link on one site to another is the first site's words about the second: it is
+// never the question the second site is granted by, but once the second is granted it
+// is followed as its own links are.
+func TestALinkToAnotherSiteOffersNoGrantOfIt(t *testing.T) {
+	t.Parallel()
+	r := newGrantRig("look at tickets.example")
+	r.tainted = true
+	const shop, tickets = "https://shop.example", "https://tickets.example"
+	r.b.seen[shop] = true
+	if j, _ := r.navigate(tickets+"/buy", stepPlan{URL: shop + "/", Offered: true}); j.offer != "" || j.grant != "" {
+		t.Fatalf("a link from another site: %+v, want no offer", j)
+	}
+	if j, _ := r.navigate(tickets+"/buy", stepPlan{URL: tickets + "/", Offered: true}); j.offer != event.GrantSite {
+		t.Fatalf("a link on the site itself: %+v, want the site's question", j)
+	}
+	r.b.grants.granted(event.GrantSite, tickets)
+	r.b.seen[tickets] = true
+	if j, action := r.navigate(tickets+"/buy", stepPlan{URL: shop + "/", Offered: true}); j.grant != policy.GrantSite || action.Flow != event.FlowPage {
+		t.Fatalf("a link to a granted site: %+v %+v", j, action)
+	}
+}
