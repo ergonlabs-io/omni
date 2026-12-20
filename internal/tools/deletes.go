@@ -212,6 +212,15 @@ func commandDeletes(name string, args []string, at *shellPlace, d *Deletion, dep
 		for _, a := range operands(args) {
 			at.target(a, d)
 		}
+	case "dd":
+		// dd if=/dev/null of=file empties the file.
+		if slices.Contains(args, "if=/dev/null") {
+			for _, a := range args {
+				if f, ok := strings.CutPrefix(a, "of="); ok {
+					at.target(f, d)
+				}
+			}
+		}
 	case "cp":
 		// cp /dev/null file empties the file.
 		if ops := operands(args); len(ops) == 2 && ops[0] == "/dev/null" {
@@ -239,15 +248,32 @@ func commandDeletes(name string, args []string, at *shellPlace, d *Deletion, dep
 }
 
 // emptyRedirect is a redirect with no command, or with one that writes nothing
-// (: or true), which empties the file: "> notes.txt", ": > notes.txt". A command
-// that writes something (echo x > f) is an edit, which the checkpoint keeps.
-var emptyRedirect = regexp.MustCompile(`(?:^|[;&|(\n])\s*(?:(?::|true)\s*)?>\|?\s*("[^"]*"|'[^']*'|[^\s;&|<>()]+)`)
+// (:, true, cat /dev/null, printf ”), which empties the file: "> notes.txt",
+// ": > notes.txt", "{ > f; }", "then > f", "2> f". A command that writes something
+// (echo x > f) is an edit, which the checkpoint keeps.
+var emptyRedirect = regexp.MustCompile(`(?:^|[;&|({\n]|\b(?:then|do|else)\s|!\s)\s*(?:(?::|true|cat\s+/dev/null|printf\s+(?:''|""))\s*)?[0-9]?>\|?\s*("[^"]*"|'[^']*'|(?:\\.|[^\s;&|<>()\\])+)`)
 
 // emptiedByRedirect adds the files a command empties by redirecting nothing into
-// them, as deletes: their content is gone, as if deleted.
+// them, as deletes: their content is gone, as if deleted. A redirect after a cd is
+// in the folder the cd went to, as far as the text says; after a cd in a subshell or
+// behind ||, where the text can't say, it is unsure.
 func emptiedByRedirect(command string, at *shellPlace, d *Deletion) {
-	for _, m := range emptyRedirect.FindAllStringSubmatch(withoutHeredocs(command), -1) {
-		at.target(strings.Trim(m[1], `"'`), d)
+	text := withoutHeredocs(command)
+	for _, m := range emptyRedirect.FindAllStringSubmatchIndex(text, -1) {
+		before := text[:m[0]]
+		target := text[m[2]:m[3]]
+		if words, _ := lexShell(target); len(words) == 1 && len(words[0].words) == 1 {
+			target = words[0].words[0] // quotes and escapes, as the shell reads them
+		}
+		here := *at
+		var ignored Deletion
+		shellDeletes(before, &here, &ignored, 0)
+		upTo := text[:m[2]] // the separator the match starts with included
+		if here != *at && (strings.ContainsAny(upTo, "()`") || strings.Contains(upTo, "||")) {
+			d.Unsure = append(d.Unsure, strings.TrimSpace(text[m[0]:m[1]]))
+			continue
+		}
+		here.target(target, d)
 	}
 }
 

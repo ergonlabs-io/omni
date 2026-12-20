@@ -267,11 +267,30 @@ func TestDeletesReadsAFileEmptied(t *testing.T) {
 		"sort a >> b":             nil,
 		"cp a.txt b.txt":          nil,
 		"cat x 2>/dev/null":       nil,
+		// The folder a cd went to, escapes and the other ways of writing nothing.
+		"cd Drafts && > notes.txt": {"/w/Drafts/notes.txt"},
+		"> notes\\ x.txt":          {"/w/notes x.txt"},
+		"{ > f; }":                 {"/w/f"},
+		"if true; then > f; fi":    {"/w/f"},
+		"! > f":                    {"/w/f"},
+		"2> f":                     {"/w/f"},
+		"cat /dev/null > f":        {"/w/f"},
+		"printf '' > f":            {"/w/f"},
+		"dd if=/dev/null of=f":     {"/w/f"},
+		"ls 2>&1":                  nil,
+		"printf 'x' > f":           nil,
 	} {
 		input, _ := json.Marshal(map[string]string{"command": cmd})
 		d := Deletes("bash", input, "/w", "/h")
 		if !slices.Equal(d.Paths, want) || d.Trash {
 			t.Errorf("%s: %+v, want %v", cmd, d, want)
+		}
+	}
+	// After a cd the text can't follow, the redirect is unsure, not guessed.
+	for _, cmd := range []string{"(cd Drafts) ; > notes.txt", "cd Drafts || > notes.txt", "cd \"$D\" && > notes.txt"} {
+		input, _ := json.Marshal(map[string]string{"command": cmd})
+		if d := Deletes("bash", input, "/w", "/h"); len(d.Paths) != 0 || len(d.Unsure) == 0 {
+			t.Errorf("%s: %+v, want unsure", cmd, d)
 		}
 	}
 }
