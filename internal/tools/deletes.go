@@ -274,6 +274,12 @@ func emptiedByRedirect(command string, at *shellPlace, d *Deletion) {
 			continue
 		}
 		here.target(target, d)
+		if here != *at {
+			// The cd may not have gone where the text says (cd -, a cd that fails, a
+			// cd inside sh -c): the file where the command started is named too, as a
+			// question too many costs less than an emptied file not asked about.
+			at.target(target, d)
+		}
 	}
 }
 

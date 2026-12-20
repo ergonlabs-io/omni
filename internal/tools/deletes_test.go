@@ -268,7 +268,9 @@ func TestDeletesReadsAFileEmptied(t *testing.T) {
 		"cp a.txt b.txt":          nil,
 		"cat x 2>/dev/null":       nil,
 		// The folder a cd went to, escapes and the other ways of writing nothing.
-		"cd Drafts && > notes.txt": {"/w/Drafts/notes.txt"},
+		// Where the command started is named as well, in case the cd went elsewhere.
+		"cd Drafts && > notes.txt": {"/w/Drafts/notes.txt", "/w/notes.txt"},
+		"cd - && > notes.txt":      {"/w/-/notes.txt", "/w/notes.txt"},
 		"> notes\\ x.txt":          {"/w/notes x.txt"},
 		"{ > f; }":                 {"/w/f"},
 		"if true; then > f; fi":    {"/w/f"},
@@ -287,9 +289,17 @@ func TestDeletesReadsAFileEmptied(t *testing.T) {
 		}
 	}
 	// After a cd the text can't follow, the redirect is unsure, not guessed.
-	for _, cmd := range []string{"(cd Drafts) ; > notes.txt", "cd Drafts || > notes.txt", "cd \"$D\" && > notes.txt"} {
+	for _, cmd := range []string{"(cd Drafts) ; > notes.txt", "cd Drafts || > notes.txt"} {
 		input, _ := json.Marshal(map[string]string{"command": cmd})
 		if d := Deletes("bash", input, "/w", "/h"); len(d.Paths) != 0 || len(d.Unsure) == 0 {
+			t.Errorf("%s: %+v, want unsure", cmd, d)
+		}
+	}
+	// Into a folder nobody can name from the text, it is unsure there, and the file
+	// where the command started is named.
+	for _, cmd := range []string{"cd \"$D\" && > notes.txt"} {
+		input, _ := json.Marshal(map[string]string{"command": cmd})
+		if d := Deletes("bash", input, "/w", "/h"); !slices.Equal(d.Paths, []string{"/w/notes.txt"}) || len(d.Unsure) == 0 {
 			t.Errorf("%s: %+v, want unsure", cmd, d)
 		}
 	}
