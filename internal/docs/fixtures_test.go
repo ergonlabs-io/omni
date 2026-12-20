@@ -3,7 +3,9 @@ package docs_test
 import (
 	"archive/zip"
 	"bytes"
+	"compress/flate"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"regexp"
 	"strings"
@@ -253,16 +255,16 @@ func bomb(t testing.TB, p pkg, size int64, lie bool) []byte {
 		w, _ := z.Create(x.name)
 		w.Write(x.data)
 	}
-	w, err := z.CreateHeader(&zip.FileHeader{Name: "customXml/item9.xml", Method: zip.Deflate})
+	deflated, crc := spaces(t, size)
+	w, err := z.CreateRaw(&zip.FileHeader{
+		Name: "customXml/item9.xml", Method: zip.Deflate,
+		CRC32: crc, CompressedSize64: uint64(len(deflated)), UncompressedSize64: uint64(size),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	chunk := make([]byte, 1<<20)
-	for i := range chunk {
-		chunk[i] = ' '
-	}
-	for n := int64(0); n < size; n += int64(len(chunk)) {
-		w.Write(chunk[:min(int64(len(chunk)), size-n)])
+	if _, err := w.Write(deflated); err != nil {
+		t.Fatal(err)
 	}
 	if err := z.Close(); err != nil {
 		t.Fatal(err)
@@ -271,6 +273,49 @@ func bomb(t testing.TB, p pkg, size int64, lie bool) []byte {
 		return b.Bytes()
 	}
 	return lieAbout(t, b.Bytes(), "customXml/item9.xml", 1024)
+}
+
+// spaces is size bytes of spaces as a deflate stream, and their CRC-32. Compressing
+// that much takes a race-built test about a minute, so one chunk is compressed and
+// its compressed form repeated: every chunk after the first is only references to
+// the spaces before it, which are spaces wherever they came from.
+func spaces(t testing.TB, size int64) ([]byte, uint32) {
+	t.Helper()
+	const chunk = 1 << 20
+	whole, rest := size/chunk, size%chunk
+	if whole < 2 {
+		t.Fatalf("a bomb of %d bytes is too small to repeat", size)
+	}
+	var b bytes.Buffer
+	fw, err := flate.NewWriter(&b, flate.BestCompression)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := bytes.Repeat([]byte{' '}, chunk)
+	var ends [3]int
+	for i := range ends {
+		fw.Write(block)
+		if err := fw.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		ends[i] = b.Len()
+	}
+	// The third chunk is the first with all of the window before it spaces.
+	steady := bytes.Clone(b.Bytes()[ends[1]:ends[2]])
+	fw.Write(block[:rest])
+	if err := fw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	out := bytes.Clone(b.Bytes()[:ends[1]])
+	for range whole - 2 {
+		out = append(out, steady...)
+	}
+	out = append(out, b.Bytes()[ends[2]:]...)
+	crc := uint32(0)
+	for range whole {
+		crc = crc32.Update(crc, crc32.IEEETable, block)
+	}
+	return out, crc32.Update(crc, crc32.IEEETable, block[:rest])
 }
 
 // lieAbout rewrites an entry's inflated size in the central directory. Its
