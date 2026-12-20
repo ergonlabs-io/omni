@@ -52,13 +52,16 @@ func (s *Session) runTurn(ctx context.Context, resumed *startedTurn) error {
 	var stop bool
 	var priority capacity.Priority
 	var taken int
+	var heard heardFold
 	if err := s.look(func(v *view) {
 		// An urgent message that drive didn't deliver came in after it looked.
 		stop = v.turns.interrupted(id) || urgentWaiting(v.mail.Pending())
 		priority, taken = s.priorityOf(&v.turns), v.turns.stepsTaken(id)
+		heard = v.turns.heard.of(id)
 	}); err != nil {
 		return err
 	}
+	s.resumeHeard(id, heard)
 	if stop {
 		cancel()
 	}
@@ -179,8 +182,15 @@ func (s *Session) steps(ctx context.Context, turn event.TurnID, first int) endin
 		if ctx.Err() != nil {
 			return interrupted
 		}
+		// A turn the person asked to stop on its last allowed step still has its one
+		// response with no tools, to tell them in words: decided here, once, so that
+		// this step can't then run tools.
+		final := false
 		if n > s.lim.MaxSteps {
-			return failedTurn("stopped after %d model calls in one turn", s.lim.MaxSteps)
+			if n > s.lim.MaxSteps+1 || !s.stopped(turn) {
+				return failedTurn("stopped after %d model calls in one turn", s.lim.MaxSteps)
+			}
+			final = true
 		}
 		if end, stop := s.overLimit(ctx, turn, n); stop {
 			return end
@@ -193,7 +203,7 @@ func (s *Session) steps(ctx context.Context, turn event.TurnID, first int) endin
 		if ctx.Err() != nil {
 			return interrupted
 		}
-		end, more := s.step(ctx, turn, n)
+		end, more := s.step(ctx, turn, n, final)
 		if !more {
 			return end
 		}
@@ -212,15 +222,16 @@ func (s *Session) steps(ctx context.Context, turn event.TurnID, first int) endin
 //
 // A person's message sent now cuts a step off where it stands, and the turn goes
 // round again with it: see now.go. The step's own context is the one it ends.
-func (s *Session) step(ctx context.Context, turn event.TurnID, n int) (end ending, more bool) {
+func (s *Session) step(ctx context.Context, turn event.TurnID, n int, final bool) (end ending, more bool) {
 	stepCtx, uncut := s.cuttable(ctx)
 	defer uncut()
 	// Before the slot, as a steer would be: after the latest tool results.
 	if err := s.noteWaiting(turn, n); err != nil {
 		return failedTurn("%v", err), false
 	}
-	// A turn the person asked to stop has this one response left: see stop.go.
-	last := s.stopped(turn)
+	// A turn the person asked to stop has this one response left: see stop.go. final
+	// is that response past the turn's last allowed step.
+	last := final || s.stopped(turn)
 	if err := s.noteStopped(turn, n); err != nil {
 		return failedTurn("%v", err), false
 	}

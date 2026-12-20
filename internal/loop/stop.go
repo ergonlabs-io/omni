@@ -24,9 +24,8 @@ import (
 // Any no in a turn also means omni doesn't ask for full access to the machine for the
 // rest of it (tools.ErrFullAfterNo). Both only ever ask, and run, less.
 //
-// What a turn has heard lives with the turn, so a turn resumed after the daemon
-// restarts starts again without it: the agent still reads the no and the stop in the
-// refused call's result.
+// What a turn has heard lives with the turn, and a turn resumed after the daemon
+// restarts reads it again from the log (heardFold), so a stop holds across a restart.
 
 const (
 	// notRunStopped answers a call that hadn't started when the person asked to stop.
@@ -72,6 +71,21 @@ func (s *Session) heard(turn event.TurnID, d event.ApprovalDecision) {
 	if d.Stop {
 		t.stopped = true
 	}
+}
+
+// resumeHeard gives a turn what the log says it had heard before this run took it up.
+// A message sent now that follow has already let in since is newer than any no the
+// log had, and lifted it.
+func (s *Session) resumeHeard(turn event.TurnID, h heardFold) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.turn
+	if t == nil || t.id != turn || !h.refused || h.at <= t.now {
+		return
+	}
+	t.refused = true
+	t.stopped = t.stopped || h.stopped
+	t.stopNoted = t.stopNoted || h.noted
 }
 
 // errStoppedAsk is what a call that would ask after a stop reads: the call that heard

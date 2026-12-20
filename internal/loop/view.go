@@ -95,10 +95,13 @@ type turnFold struct {
 	// requests are the approvals still waiting, and tasks every task on the log.
 	requests unanswered
 	tasks    map[event.TaskID]bool
+	// heard is what the latest turn to ask anything has heard: see stop.go.
+	heard heardFold
 }
 
 func (t *turnFold) add(e event.Entry) {
 	t.requests.add(e)
+	t.heard.add(e)
 	switch b := e.Item.Body.(type) {
 	case event.Notice:
 		switch b.Code {
@@ -134,6 +137,63 @@ func (t *turnFold) add(e event.Entry) {
 		}
 		t.tasks[b.TaskID] = true
 	}
+}
+
+// heardFold is Session.heard of the log, for a turn resumed after the daemon stopped:
+// what it heard lived only in memory. It counts what heard counts, the first answer
+// to each of the turn's own questions that is a client's no, and a stop with it; a
+// person's message sent now after them lifts both, as cutInNow does. Nothing else
+// lifts them: no message of a program's undoes the person's stop.
+type heardFold struct {
+	turn  event.TurnID
+	asked map[event.ApprovalID]bool // the turn's questions not yet answered
+	// refused and stopped are as on activeTurn, noted that the stop note is on the
+	// log, and at the latest no they count.
+	refused, stopped, noted bool
+	at                      uint64
+}
+
+func (h *heardFold) add(e event.Entry) {
+	switch b := e.Item.Body.(type) {
+	case event.ApprovalRequest:
+		if e.TurnID == "" {
+			return
+		}
+		if e.TurnID != h.turn {
+			*h = heardFold{turn: e.TurnID}
+		}
+		if h.asked == nil {
+			h.asked = map[event.ApprovalID]bool{}
+		}
+		h.asked[b.ApprovalID] = true
+	case event.ApprovalDecision:
+		if !h.asked[b.ApprovalID] {
+			return
+		}
+		delete(h.asked, b.ApprovalID)
+		if b.IsAutomatic || (b.Decision != event.RejectOnce && b.Decision != event.RejectAlways) {
+			return
+		}
+		h.refused, h.at = true, e.Seq
+		if b.Stop {
+			h.stopped = true
+		}
+	case event.UserMessage:
+		switch {
+		case b.Now():
+			h.refused, h.stopped, h.noted = false, false, false
+		case h.turn != "" && strings.HasPrefix(string(e.Item.ID), stopItem+string(h.turn)+":"):
+			h.noted = true
+		}
+	}
+}
+
+// of is what turn has heard, and at which entry: nothing for any other turn.
+func (h *heardFold) of(turn event.TurnID) heardFold {
+	if turn == "" || turn != h.turn {
+		return heardFold{}
+	}
+	return heardFold{refused: h.refused, stopped: h.stopped, noted: h.noted, at: h.at}
 }
 
 // cutDown is an entry as turnFold keeps it: a message's text can be long, and

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -228,5 +229,101 @@ func TestAMessageSentNowLiftsTheStop(t *testing.T) {
 	s.cutInNow(event.Entry{Seq: 5})
 	if s.stopped("t1") || s.saidNo("t1") || s.withheld("t1", event.ApprovalRequest{Subject: event.Subject{Escalation: tools.EscalateFull}}) != nil {
 		t.Fatal("still held after the person spoke")
+	}
+}
+
+// A turn the daemon stopped in, after the person said no and asked it to stop, is
+// still stopped when it is taken up again: one response, no tools, and the turn ends.
+func TestAResumedTurnKeepsItsStop(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, reply(text("I stopped, as you asked."), call("c2", "bash", `{"command":"touch second"}`)), reply(text("unreachable")))
+	b.gate = true
+	b.crashWaiting(b.session())
+	b.sayNo("apr-c1", "stop it", true)
+	b.complete(1)
+
+	entries := b.entries()
+	if b.ran() || b.has("second") {
+		t.Fatalf("something ran after the stop:\n%s", dump(entries))
+	}
+	requests := b.backend.Requests()
+	if len(requests) != 1 || !strings.Contains(string(requests[0]), "asked you to stop. Don't call any tools") {
+		t.Fatalf("%d model calls: %s", len(requests), requests)
+	}
+	if c := finalCall(t, entries, "c2"); c.Status != event.ToolCancelled || callError(t, entries, "c2") != notRunStopped {
+		t.Fatalf("%+v", c)
+	}
+	if n := turnEnd(entries); n.Code != NoticeTurnCompleted {
+		t.Fatalf("the turn ended with %+v", n)
+	}
+}
+
+// After a restart, a turn that heard a no still doesn't ask for full access.
+func TestAResumedTurnKeepsItsNo(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, reply(call("c2", "bash", fullEscalation)), reply(text("I couldn't.")))
+	b.gate = true
+	b.crashWaiting(b.session())
+	b.sayNo("apr-c1", "", false)
+	b.complete(1)
+
+	entries := b.entries()
+	if got := requestsOn(entries); slices.ContainsFunc(got, func(r event.ApprovalRequest) bool { return r.Subject.Escalation == tools.EscalateFull }) {
+		t.Fatalf("asked %+v", got)
+	}
+	if got := callError(t, entries, "c2"); got != tools.ErrFullAfterNo.Error() {
+		t.Fatalf("the full-access call says %q", got)
+	}
+}
+
+// A message the person sent now after the stop lifts it, after a restart as before.
+func TestAResumedTurnHearsTheMessageAfterTheStop(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, reply(call("c2", "bash", `{"command":"touch second"}`)), reply(text("done")))
+	b.gate = true
+	b.crashWaiting(b.session())
+	b.sayNo("apr-c1", "", true)
+	b.sayNow("go on, but don't use the network")
+	b.complete(1)
+
+	entries := b.entries()
+	if !b.has("second") {
+		t.Fatalf("the step after the message didn't run:\n%s", dump(entries))
+	}
+	for _, r := range b.backend.Requests() {
+		if strings.Contains(string(r), "asked you to stop. Don't call any tools") {
+			t.Fatalf("the lifted stop was noted: %s", r)
+		}
+	}
+}
+
+// A stop on the turn's last allowed step still has its answer in words: the turn
+// ends as completed, not as failed for its length.
+func TestAStopOnTheLastStepIsAnswered(t *testing.T) {
+	t.Parallel()
+	b := newBench(t,
+		reply(call("c1", "bash", escalation)),
+		reply(text("I stopped."), call("c3", "bash", `{"command":"touch third"}`)),
+		reply(text("unreachable")),
+	)
+	b.gate = true
+	b.limits.MaxSteps = 1
+	stop := b.start(b.session())
+	b.say("fill in the form")
+	req := b.waitForRequest()
+	b.sayNo(req.ApprovalID, "", true)
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	entries := b.entries()
+	if b.ran() || b.has("third") {
+		t.Fatalf("something ran after the stop:\n%s", dump(entries))
+	}
+	if n := turnEnd(entries); n.Code != NoticeTurnCompleted {
+		t.Fatalf("the turn ended with %+v", n)
+	}
+	if got := len(b.backend.Requests()); got != 2 {
+		t.Fatalf("%d model calls, want 2", got)
 	}
 }
