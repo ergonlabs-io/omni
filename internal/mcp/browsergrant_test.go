@@ -527,3 +527,36 @@ func TestAPressThatChangesWhileAskedIsRefused(t *testing.T) {
 		t.Fatalf("%d asks: %s", n, out)
 	}
 }
+
+// A frame of another site is that site's page: a press in it is judged as that site's,
+// named with the page around it, and never goes unasked on the page's grant. A
+// srcdoc frame has no site of its own, and is the page's.
+func TestAPressInAnotherSitesFrameIsThatSitesAndAsks(t *testing.T) {
+	t.Parallel()
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.servers.opts.Said = func() []string { return []string{"Find the hours on " + strings.TrimPrefix(site.main.URL, "http://")} }
+	read := l.grantSite("/hidden")
+	l.gate.answer = event.RejectOnce
+	if n, out := l.asked("browser_click", map[string]any{"ref": ref(t, read, "Cross frame button")}); n != 1 {
+		t.Fatalf("a press in another site's frame went unasked on the page's grant: %s", out)
+	}
+	asked := l.gate.last()
+	if a := asked.Subject.Action; a == nil || a.Origin != site.other.URL {
+		t.Errorf("asked as %+v, want the frame's site %s", a, site.other.URL)
+	}
+	c := asked.Subject.Consequence
+	if c == nil || c.Site != site.other.URL || c.Inside != site.main.URL || c.Grants != "" {
+		t.Fatalf("asked with %+v", c)
+	}
+	if !strings.Contains(asked.Title, "inside a page of “"+site.main.URL+"”") {
+		t.Errorf("the question doesn't name the page: %s", asked.Title)
+	}
+	read = l.text("browser_read", map[string]any{})
+	if n, _ := l.asked("browser_click", map[string]any{"ref": ref(t, read, "Frame button")}); n != 1 {
+		t.Fatal("a button in the srcdoc frame wasn't asked about as a submit")
+	}
+	if c := l.gate.last().Subject.Consequence; c == nil || c.Site != site.main.URL || c.Inside != "" {
+		t.Errorf("the srcdoc frame asked as %+v", c)
+	}
+}

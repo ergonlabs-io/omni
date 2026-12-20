@@ -65,6 +65,13 @@ describe('ApprovalCard', () => {
     expect(ask.indexOf('Send answer')).toBeLessThan(ask.indexOf('Decline'))
   })
 
+  it('names the page around a frame of another site', () => {
+    const html = draw('approval-framed')
+    expect(html).toContain('Inside a page of')
+    expect(html).toContain('https://museum.example')
+    expect(draw('approval-click')).not.toContain('Inside a page of')
+  })
+
   it('shows a takeover’s reason as the agent’s own words, not as something sent', () => {
     const html = draw('approval-takeover')
     expect(html).toContain('Its reason, in its own words')

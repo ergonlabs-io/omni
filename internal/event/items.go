@@ -545,6 +545,9 @@ type Consequence struct {
 	Summary string `json:"summary"`
 	// Site is the origin the step acts on, or omni's words for one it couldn't read.
 	Site string `json:"site"`
+	// Inside is the origin of the page around the frame the step acts in, when that
+	// frame is another site's: Site is the frame's.
+	Inside string `json:"inside,omitempty"`
 	// SendsTo is another origin that what the step sends goes to.
 	SendsTo string `json:"sendsTo,omitempty"`
 	// Browser is which browser, and so whose sign-ins, in omni's words.

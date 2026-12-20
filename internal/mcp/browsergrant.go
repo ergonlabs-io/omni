@@ -118,7 +118,10 @@ func (g *grants) spend(origin string, n int) bool {
 func (m *Servers) judge(b *browsing, tool string, in input, plan stepPlan, action *event.Action) judged {
 	tainted := m.opts.Tainted == nil || m.opts.Tainted()
 	var j judged
-	if action.Tier != event.TierBrowse {
+	// A step in another site's frame neither rides a grant nor offers one: the page
+	// around it chose the frame, and the address it shows, so a grant of either site
+	// would be the page's choice.
+	if action.Tier != event.TierBrowse || plan.Frame != "" {
 		return j
 	}
 	g := &b.grants

@@ -380,3 +380,19 @@ func TestALinkToAnotherSiteOffersNoGrantOfIt(t *testing.T) {
 		t.Fatalf("a link to a granted site: %+v %+v", j, action)
 	}
 }
+
+// A step in another site's frame neither rides a grant nor offers one, of either site.
+func TestAFramedStepRidesNoGrant(t *testing.T) {
+	t.Parallel()
+	r := newGrantRig("look at shop.example")
+	r.tainted = true
+	const shop, pay = "https://shop.example", "https://pay.example"
+	r.b.grants.granted(event.GrantSite, shop)
+	r.b.grants.granted(event.GrantSite, pay)
+	r.b.seen[shop], r.b.seen[pay] = true, true
+	action := event.Action{Origin: pay, Tier: event.TierBrowse, Class: event.ClassPress, Flow: event.FlowNone}
+	j := r.m.judge(r.b, clickTool, input{}, stepPlan{URL: shop + "/", Frame: pay}, &action)
+	if j.grant != "" || j.offer != "" {
+		t.Fatalf("a framed step: %+v", j)
+	}
+}

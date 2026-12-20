@@ -79,6 +79,9 @@ type stepPlan struct {
 	// OfferedBefore says a navigation's address is exactly one a link on a page of its
 	// own site pointed to, in an earlier read.
 	OfferedBefore bool `json:"offeredBefore,omitempty"`
+	// Frame is the origin of the frame the element a step acts on is in, when it isn't
+	// the page's: the step is that site's, and is judged as both.
+	Frame string `json:"frame,omitempty"`
 	// Dismiss says a click is on a plain button by one of the browser's few names for
 	// closing a notice, which sends nowhere it can see; Label is that name, which the
 	// daemon checks against its own list. Neither is ever shown to anyone.
@@ -145,6 +148,20 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 	})
 	if err != nil {
 		return tools.Result{}, err
+	}
+	// A step in another site's frame happens on both sites: the page's rules speak
+	// too, and the stricter answer holds.
+	if top, ok := framedIn(def.Name, plan); ok {
+		around := action
+		around.Origin = top
+		v, err := env.Check(ctx, policy.Query{
+			Subject: event.Subject{Type: policy.SubjectTool, Tool: "mcp:" + s.Name + "/" + def.Name, Action: &around},
+			Server:  s.policyOrigin(),
+		})
+		if err != nil {
+			return tools.Result{}, err
+		}
+		verdict = policy.Strictest(verdict, v)
 	}
 	report := func(phase firstparty.StepPhase) {
 		conn.client.step(firstparty.Step{Action: action, Tool: def.Name, Phase: phase, Point: plan.Point})
@@ -324,8 +341,11 @@ func (m *Servers) action(conn *connection, tool string, in input, plan stepPlan,
 	if goesTo(tool) || tool == downloadTool {
 		where = plan.Target
 	}
+	if plan.Frame != "" && !goesTo(tool) && tool != downloadTool {
+		where = plan.Frame
+	}
 	origin, err := policy.Origin(where)
-	if err != nil {
+	if err != nil || (plan.Frame != "" && origin != plan.Frame) {
 		return event.Action{}, refused("omni couldn't tell which site %s would act on, so it did not happen", tool)
 	}
 	// The page open now has been seen, wherever the session's last step meant to go: a
@@ -345,6 +365,19 @@ func (m *Servers) action(conn *connection, tool string, in input, plan stepPlan,
 		Class:  policy.HighestClass(event.ActionClass(plan.Class)),
 		Flow:   m.flow(conn, tool, in, origin, plan),
 	}, nil
+}
+
+// framedIn is the origin of the page around a step's frame, when the step acts in a
+// frame of another site.
+func framedIn(tool string, plan stepPlan) (string, bool) {
+	if plan.Frame == "" || goesTo(tool) || tool == downloadTool {
+		return "", false
+	}
+	top, err := policy.Origin(plan.URL)
+	if err != nil || top == plan.Frame {
+		return "", false
+	}
+	return top, true
 }
 
 // goesTo reports whether a tool takes the agent to its plan's target, so the step acts
@@ -504,6 +537,9 @@ const scriptedAddress = "wherever the page's script sends it"
 // no more than the others do.
 func (m *Servers) consequence(conn *connection, tool string, in input, plan stepPlan, action event.Action, env tools.Env) *event.Consequence {
 	c := &event.Consequence{}
+	if top, ok := framedIn(tool, plan); ok {
+		c.Inside = top
+	}
 	var exact []event.ConsequenceValue
 	var control *event.ConsequenceValue
 	if !goesTo(tool) && plan.Target != "" {

@@ -2663,6 +2663,16 @@
             }
           ]
         },
+        "inside": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "personOnly": {
           "anyOf": [
             {

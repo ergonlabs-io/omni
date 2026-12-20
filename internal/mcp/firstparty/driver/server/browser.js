@@ -2230,6 +2230,18 @@ function loopback(host) {
   return h === 'localhost' || h.endsWith('.localhost') || h === '127.0.0.1';
 }
 
+// frameOriginOf is the site of the frame an element is in: that of the nearest frame
+// around it, itself first, at an http(s) address. A srcdoc, blob or data frame has
+// none of its own, and is its parent's.
+async function frameOriginOf(handle) {
+  let f = await handle.ownerFrame().catch(() => null);
+  for (; f; f = f.parentFrame()) {
+    const o = originOf(f.url());
+    if (o) return o;
+  }
+  return '';
+}
+
 function originOf(raw) {
   try {
     const u = new URL(raw);
@@ -3614,6 +3626,11 @@ async function plan(tool, args) {
     if (tool === 'browser_click' || tool === 'browser_check') notCovered(f, args.ref);
     notTypedByAnother(p, tool, args);
     out.handle = handle;
+    // A frame from another site is that site's page: the step is that site's, and
+    // the daemon judges it as both.
+    const framed = await frameOriginOf(handle);
+    if (!framed) refuse(`omni couldn't tell which site ${args.ref} is on. Read the page again.`);
+    if (framed !== out.origin) out.frame = framed;
     // Its words as the page has them now: a page that renames it while the person is
     // asked has changed the step (see approved).
     out.words = String(f.words || '');
@@ -4001,6 +4018,10 @@ async function approved(id, tool, args) {
       refuse('The element changed after this step was approved, so it wasn\'t taken. Read the page again.');
     }
     const same = await handle.evaluate((a, b) => a === b, p.handle).catch(() => false);
+    // The frame it is in may have gone to another site while the person was asked.
+    if ((tool === 'browser_click' || tool === 'browser_type' || tool === 'browser_select' || tool === 'browser_check') && (await frameOriginOf(handle)) !== (p.frame || p.origin)) {
+      refuse('The page changed after this step was approved, so it wasn\'t taken. Read the page again.');
+    }
     // A download is a link's click, judged as one (see plan).
     const as = tool === 'browser_download' ? 'browser_click' : tool;
     if (tool === 'browser_download' && (!f.href || !f.linked)) refuse('The element changed after this step was approved, so it wasn\'t taken. Read the page again.');
@@ -5432,6 +5453,7 @@ async function call(params, lease) {
         const out = { plan: id, url: hideTyped(p.url, 'typed-by-the-person'), target: hideTyped(p.target, 'typed-by-the-person'), class: p.class, element: hideTyped(p.element), takeover: p.takeover };
         if (p.offered) out.offered = true;
         if (p.offeredBefore) out.offeredBefore = true;
+        if (p.frame) out.frame = p.frame;
         if (p.dismiss) {
           out.dismiss = true;
           out.label = p.label;

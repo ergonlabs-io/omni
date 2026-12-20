@@ -352,9 +352,16 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 		// which holds no words of a page's or the model's and is read only by a client
 		// with the capture grant.
 		c.Detail = given.Detail
+		// A step in a frame of another site's page acts on the frame's site, and the
+		// page around it is named too: a person knows the page, not the frame. Never with
+		// a grant, which a frame's step neither rides nor offers.
+		if in, err := Origin(given.Inside); err == nil && in == given.Inside && in != origin && origin != unreadable && origin != filesSite {
+			c.Inside = in
+			c.Summary += ", inside a page of " + QuotedSite(in)
+		}
 		// A yes that covers more of the session is asked as such, and only in the
 		// signed-out browser, for the steps omni lets a grant cover.
-		if a.Tier == event.TierBrowse && given.Grants == event.GrantSite && Grantable(class) {
+		if a.Tier == event.TierBrowse && given.Grants == event.GrantSite && Grantable(class) && c.Inside == "" {
 			c.Grants = given.Grants
 			// The question is about the site: what a page calls the control it starts
 			// with is no part of it.

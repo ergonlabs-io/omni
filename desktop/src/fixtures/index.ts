@@ -184,7 +184,7 @@ const browserAsk = (id: string, site: string, title: string) =>
       command: `browser_navigate ${site}/`,
       action: { origin: site, tier: 'browse', class: 'navigate', flow: 'cross_origin' },
       consequence: {
-        summary: `Let omni use ${site} for this task`,
+        summary: `Let omni use “${site}” for this task`,
         site,
         browser: 'in the signed-out browser',
         undo: 'yes',
@@ -200,7 +200,7 @@ const browserAsk = (id: string, site: string, title: string) =>
 const siteAsk = browserAsk(
   'a30',
   'https://museum.example',
-  'Let omni use https://museum.example for this task, in the signed-out browser? It can open pages there, follow their links, tick boxes, choose options and type your own words, for the rest of this task. It asks before it types anything else, sends a form, downloads a file or goes to another site.',
+  'Let omni use “https://museum.example” for this task, in the signed-out browser? It can open pages there, follow their links, tick boxes, choose options and type your own words, for the rest of this task. It asks before it types anything else, sends a form, downloads a file or goes to another site.',
 )
 // A click asked about on its own, after other text was typed on the site: it says it
 // is a click, and quotes what it lands on, as the daemon words it.
@@ -211,7 +211,7 @@ const clickAsk = approval('a31', '', {
     command: 'browser_click {"ref":"f40e622"}',
     action: { origin: 'https://museum.example', tier: 'browse', class: 'type', flow: 'cross_origin' },
     consequence: {
-      summary: 'Click on a page on https://museum.example',
+      summary: 'Click on a page on “https://museum.example”',
       site: 'https://museum.example',
       browser: 'in the signed-out browser',
       data: 'It carries data from another site.',
@@ -220,7 +220,30 @@ const clickAsk = approval('a31', '', {
       values: [{ label: 'control', value: 'button "Visit us"' }],
     },
   },
-  title: 'Click on a page on https://museum.example, in the signed-out browser. The site can read what is typed as it is typed, before anything is submitted, so it may not be possible to take back. It carries data from another site.',
+  title: 'Click on a page on “https://museum.example”, in the signed-out browser. The site can read what is typed as it is typed, before anything is submitted, so it may not be possible to take back. It carries data from another site.',
+  reasonCode: 'action',
+  justification: undefined,
+})
+// A press in a frame of another site's page: the frame's site heads the question, and
+// the page around it is named too.
+const framedAsk = approval('a33', '', {
+  subject: {
+    type: 'tool',
+    tool: 'mcp',
+    command: 'browser_click {"ref":"f2e14"}',
+    action: { origin: 'https://pay.example', tier: 'browse', class: 'submit', flow: 'cross_origin' },
+    consequence: {
+      summary: 'Submit, send or publish something on “https://pay.example”, inside a page of “https://museum.example”',
+      site: 'https://pay.example',
+      inside: 'https://museum.example',
+      browser: 'in the signed-out browser',
+      data: 'It carries data from another site.',
+      undo: 'maybe_not',
+      undoText: 'Once sent, it may not be possible to take back.',
+      values: [{ label: 'control', value: 'button "Buy tickets"' }],
+    },
+  },
+  title: 'Submit, send or publish something on “https://pay.example”, inside a page of “https://museum.example”, in the signed-out browser. Once sent, it may not be possible to take back. It carries data from another site.',
   reasonCode: 'action',
   justification: undefined,
 })
@@ -233,7 +256,7 @@ const downloadAsk = approval('a32', '', {
     command: 'browser_download {"ref":"e88","save_as":"Museum floor plan"}',
     action: { origin: 'https://museum.example', tier: 'browse', class: 'download', flow: 'none' },
     consequence: {
-      summary: 'Download a file from https://museum.example',
+      summary: 'Download a file from “https://museum.example”',
       site: 'https://museum.example',
       browser: 'in the signed-out browser',
       undo: 'yes',
@@ -244,7 +267,7 @@ const downloadAsk = approval('a32', '', {
       ],
     },
   },
-  title: 'Download a file from https://museum.example, in the signed-out browser.',
+  title: 'Download a file from “https://museum.example”, in the signed-out browser.',
   reasonCode: 'action',
   justification: undefined,
 })
@@ -888,6 +911,15 @@ export const scenarios: Scenario[] = [
     session: session({ id: 'approval-site', name: 'museum-hours', state: 'requires_action', tainted: true, approvalRefused: refusal('approval-site') }),
     entries: log([you('u1', 'Find the opening hours at museum.example and the gallery next door.'), note('n1', 'turn_started'), ...browsed, siteAsk]),
     pending: [siteAsk],
+  },
+  {
+    id: 'approval-framed',
+    title: 'Asked about a press in another site’s frame',
+    note: 'The frame’s site heads the question, the page around it is named, and no grant of either rides on it.',
+    project: 'notes',
+    session: session({ id: 'approval-framed', name: 'museum-hours', state: 'requires_action', tainted: true, approvalRefused: refusal('approval-framed') }),
+    entries: log([you('u1', 'Buy two museum tickets.'), note('n1', 'turn_started'), ...browsed, framedAsk]),
+    pending: [framedAsk],
   },
   {
     id: 'approval-click',

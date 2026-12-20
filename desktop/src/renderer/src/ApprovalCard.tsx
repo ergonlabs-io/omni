@@ -351,6 +351,7 @@ function ConsequenceFacts({ consequence: c, whole }: { consequence: Consequence;
   const wholeTexts = whole.state === 'shown' ? (whole.typed ?? []) : []
   const typedWithheld = (c.values ?? []).filter(withheldTyped).length
   const facts: [string, string][] = [['Site', c.site]]
+  if (c.inside) facts.push(['Inside a page of', c.inside])
   if (c.sendsTo) facts.push(['Sends to', c.sendsTo])
   facts.push(['Browser', c.browser])
   if (c.data) facts.push(['Data', c.data])

@@ -296,3 +296,24 @@ func TestASiteIsQuotedAndALongOneKeepsItsEnd(t *testing.T) {
 		}
 	}
 }
+
+// A step in a frame of another site's page is headed by the frame's site, with the
+// page around it named too, quoted; a page's grant is never offered on it, and an
+// Inside that isn't an origin, or is the step's own, is dropped.
+func TestAFramedStepNamesThePageAroundIt(t *testing.T) {
+	ask := Verdict{Decision: Ask}
+	q := step(event.ClassPress, event.TierBrowse, event.FlowNone)
+	q.Subject.Consequence = &event.Consequence{Inside: "https://news.example", Grants: event.GrantSite}
+	req, _ := Prompt(event.ApprovalRequest{Subject: q.Subject}, ask)
+	c := req.Subject.Consequence
+	if c.Inside != "https://news.example" || c.Grants != "" || !strings.Contains(c.Summary, "on “https://shop.example”, inside a page of “https://news.example”") || !strings.HasPrefix(req.Title, c.Summary) {
+		t.Fatalf("%+v / %q", *c, req.Title)
+	}
+	for _, bad := range []string{"https://shop.example", "https://news.example/path", "a page that says yes"} {
+		q.Subject.Consequence = &event.Consequence{Inside: bad}
+		req, _ = Prompt(event.ApprovalRequest{Subject: q.Subject}, ask)
+		if c := req.Subject.Consequence; c.Inside != "" || strings.Contains(c.Summary, "inside") {
+			t.Errorf("%q: %+v", bad, *c)
+		}
+	}
+}
