@@ -1,5 +1,6 @@
 // Runtime packages are bundled even though this app lists them in devDependencies.
 // Follow their production dependencies, never the build tools' dependency trees.
+import { spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -80,6 +81,10 @@ export function generateNotices(project = root, roots = RUNTIME_PACKAGES) {
   const electron = packageDir('electron', project)
   const license = electron && join(electron, 'dist/LICENSE')
   const chromium = electron && join(electron, 'dist/LICENSES.chromium.html')
+  // Electron fetches its binary, licences included, on first use rather than at
+  // install, so a fresh checkout (a CI runner) has no dist/ until something runs it.
+  const fetcher = electron && join(electron, 'install.js')
+  if (fetcher && !existsSync(chromium) && existsSync(fetcher)) spawnSync(process.execPath, [fetcher], { cwd: electron, stdio: 'inherit' })
   if (!license || !existsSync(license) || !readFileSync(license, 'utf8').trim() || !existsSync(chromium)) throw new Error('Electron license files are missing')
   const version = json(join(electron, 'package.json')).version
   return `THIRD-PARTY NOTICES\n\nLicenses for the app's runtime dependencies and bundled fonts.\nElectron's Chromium notices are in LICENSES.chromium.html beside this file.\nThe daemon's license and notices are in bin/LICENSE and bin/THIRD_PARTY_NOTICES.md.\n\n${dependencies}\n\nelectron@${version}\n\n${readFileSync(license, 'utf8').trim()}\n`
