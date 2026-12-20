@@ -26,7 +26,15 @@ var (
 
 func newEnv(t *testing.T) *pdfeval.Env {
 	t.Helper()
-	e, err := pdfeval.New(pdfeval.Options{Dir: t.TempDir(), Tesseract: docs.FindTesseract(nil)})
+	return newEnvWith(t, docs.FindTesseract(nil))
+}
+
+// newEnvWith starts an Env that shares the package's home, its compiled PDF engine and
+// its worker, which is built without the race detector: see testdata/worker.
+func newEnvWith(t *testing.T, tesseract []string) *pdfeval.Env {
+	t.Helper()
+	home, stage, worker := sharedHome(t)
+	e, err := pdfeval.New(pdfeval.Options{Dir: t.TempDir(), Tesseract: tesseract, Home: home, Stage: stage, Self: worker})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,11 +395,7 @@ func TestPlanRun(t *testing.T) {
 
 // A machine without tesseract skips the cases that need it, and the report says so.
 func TestSkipsWithoutTesseract(t *testing.T) {
-	e, err := pdfeval.New(pdfeval.Options{Dir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer e.Close()
+	e := newEnvWith(t, nil)
 	cases := pick(pdfeval.Generated(), "layer-lies-font-map", "layer-private-use", "bd-invoice")
 	rep := run(t, e, cases)
 	if len(rep.Skipped) != 2 || rep.Skipped[0].Case != "layer-lies-font-map" || !strings.Contains(rep.Skipped[0].Reason, "tesseract") {

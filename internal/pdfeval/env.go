@@ -52,6 +52,12 @@ type Options struct {
 	// Self is the binary that runs as the document worker: it must call
 	// docs.Worker when started with docs.Arg. Empty is this process.
 	Self string
+	// Home and Stage let several Envs share one home and the PDF engine compiled in
+	// it, which is most of what starting one costs. Home is an existing folder, and
+	// Stage a docs.NewStage over its .omni; the caller closes the Stage. Empty is a
+	// home of the Env's own, in Dir.
+	Home  string
+	Stage *docs.Stage
 }
 
 // New starts an Env.
@@ -62,13 +68,16 @@ func New(o Options) (*Env, error) {
 	}
 	project := filepath.Join(root, "project")
 	home := filepath.Join(root, "home")
+	if o.Home != "" {
+		home = o.Home
+	}
 	for _, d := range []string{project, filepath.Join(home, ".omni")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
 		}
 	}
 	c := docs.New(docs.Options{
-		Home: home, OmniHome: filepath.Join(home, ".omni"), Self: o.Self, OCR: o.Tesseract,
+		Home: home, OmniHome: filepath.Join(home, ".omni"), Self: o.Self, OCR: o.Tesseract, Stage: o.Stage,
 		Folders: func() []event.Folder { return []event.Folder{{Path: project, Access: event.AccessRW}} },
 	})
 	svc := &docs.Service{
