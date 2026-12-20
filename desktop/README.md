@@ -115,14 +115,14 @@ The key is written to the runner's temp folder for the build and deleted after, 
 The daemon is stamped with the app's version, and an app expects to find that version running. An update replaces the app and the daemon inside it, but a daemon that was already running keeps running the old one. A person with omni's command line also has a second copy, and either may have started the daemon. The app follows omni's own rule (`omni daemon`): only an older daemon is restarted, never a newer one, so the two copies don't take turns. When the app finds a daemon it compares versions, ordered as omni orders them (a build such as `0.3.0-74-gabc1234` comes after `0.3.0`):
 
 - Same, or newer: left alone. A newer daemon is never replaced by an older app.
-- A version that can't be ordered, such as a build from source: left alone, unless you press **Restart the daemon**.
+- A version that can't be ordered, such as a build from source: left alone, unless you press **Restart the background helper**.
 - Older, and started by a copy of this app (its command is the `omni` inside an `omni.app`): restarted once nothing is working.
 - Older, and started outside the app, such as by omni's command line: once nothing is working, the app asks before restarting it, because your terminal may be using it. Choosing **Keep it** stands until the app is opened again.
 - Older and won't stop within 30 seconds, won't say what it is doing, or the new one won't start or something else starts the old one again: left, and the app says so. It never forces a daemon.
 
 "Working" is omni's rule: a session waiting for an answer, a native turn running or waiting for capacity, an unfinished background task, or an active schedule. An agent in a terminal doesn't count: it carries on without a daemon. While a restart waits, a note in the window says what it is waiting for, and it asks again every 30 seconds. **Settings > General > Version** shows both versions, which is older, and offers the restart or an update.
 
-The app finds out what a daemon is with `daemon.version`, which needs no handshake, and asks what it is doing in that daemon's own protocol, so an older or newer daemon can still be replaced or explained. When the protocols differ, the connection screen shows both versions and which side is older, with **Restart the daemon** (the app is newer) or **Check for Updates** (the daemon is newer), and keeps trying, so it connects as soon as either side is updated.
+The app finds out what a daemon is with `daemon.version`, which needs no handshake, and asks what it is doing in that daemon's own protocol, so an older or newer daemon can still be replaced or explained. When the protocols differ, the connection screen shows both versions and which side is older, with **Restart the background helper** (the app is newer) or **Check for Updates** (the daemon is newer), and keeps trying, so it connects as soon as either side is updated.
 
 ### Removing omni
 

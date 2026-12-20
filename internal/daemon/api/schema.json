@@ -11165,6 +11165,16 @@
     },
     "ScheduleTerms": {
       "properties": {
+        "awake": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "check": {
           "anyOf": [
             {
@@ -11176,6 +11186,16 @@
           ]
         },
         "cron": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limits": {
           "anyOf": [
             {
               "type": "string"
@@ -11198,8 +11218,28 @@
             }
           ]
         },
+        "watch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "when": {
           "type": "string"
+        },
+        "where": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

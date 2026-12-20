@@ -65,15 +65,25 @@ describe('ApprovalCard', () => {
     expect(ask.indexOf('Send answer')).toBeLessThan(ask.indexOf('Decline'))
   })
 
-  it('names what goes to the Trash, and lists a long list under Details', () => {
+  it('names what goes to the Trash, and lists exactly which, one a line, with the call under Details', () => {
     const one = draw('approval-trash')
     expect(one).toContain('Move “groceries.txt” from “Documents” to the Trash')
     expect(one).toContain('Exactly what it moves')
-    expect(one).not.toContain('Details:')
+    expect(one).toContain('Details: the exact call')
+    expect(one.indexOf('Exactly what it moves')).toBeLessThan(one.indexOf('Details: the exact call'))
+    expect(one.indexOf('paths')).toBeGreaterThan(one.indexOf('Details: the exact call'))
     const many = draw('approval-trash-many')
     expect(many).toContain('and 4 more')
-    expect(many).toContain('Details: all 7 items')
+    expect(many).toContain('Details: the exact call')
     expect(many).toContain('/Users/sam/Documents/IMG_2042.jpg')
+  })
+
+  it('says all of a schedule’s terms in omni’s words', () => {
+    const html = draw('approval-schedule')
+    expect(html).toContain('in this session')
+    expect(html).toContain('Each run can go on for up to 1 hour')
+    expect(html).toContain('first runs a command this session wrote')
+    expect(html).toContain('Your Mac is awake'.replace('Your', 'your'))
   })
 
   it('draws an edit omni could say as its exact pieces, with the call as sent under Details', () => {

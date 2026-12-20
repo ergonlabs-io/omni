@@ -395,7 +395,7 @@ const patchAsk = approval('a16', patchCommand, {
 })
 // A schedule: when it runs in words, its title as the agent's, its prompt and check
 // exactly, and the call as sent one press away.
-const scheduleTerms = { when: 'every Monday at 9:00, until Monday 18 January 2027', title: 'Monday inbox tidy', prompt: 'Look in Downloads for new invoices and move them to Documents/Invoices.', check: 'ls ~/Downloads | grep -i invoice', cron: '0 9 * * 1' }
+const scheduleTerms = { when: 'every Monday at 9:00, until Monday 18 January 2027', title: 'Monday inbox tidy', prompt: 'Look in Downloads for new invoices and move them to Documents/Invoices.', check: 'ls ~/Downloads | grep -i invoice', cron: '0 9 * * 1', where: 'in this session', limits: 'Each run can go on for up to 1 hour and use up to 1,000,000 tokens of the AI model, and all its runs together up to 10,000,000 tokens; omni stops a run that reaches either.', watch: 'At each of those times it first runs a command this session wrote, in this session\'s sandbox with nobody there, and the prompt only runs when its exit code or output changes.', awake: 'It only runs while omni is running and your Mac is awake. If omni restarts, it waits until you start it again.' }
 const scheduleCommand = `title "Monday inbox tidy" then timetable "0 9 * * 1" then check "ls ~/Downloads | grep -i invoice" then prompt "Look in Downloads for new invoices and move them to Documents/Invoices."`
 const scheduleAsk = approval('a17', scheduleCommand, {
   subject: { type: 'tool', tool: 'mcp', source: 'mcp:omni', command: scheduleCommand, schedule: scheduleTerms },

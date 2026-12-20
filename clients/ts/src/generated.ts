@@ -548,11 +548,15 @@ kind: string
 value: string
 }
 export interface ScheduleTerms {
+awake?: (string | null)
 check?: (string | null)
 cron?: (string | null)
+limits?: (string | null)
 prompt: string
 title?: (string | null)
+watch?: (string | null)
 when: string
+where?: (string | null)
 }
 export interface ServerStart {
 dir?: (string | null)

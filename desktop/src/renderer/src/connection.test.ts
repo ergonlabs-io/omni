@@ -15,7 +15,7 @@ describe('the mismatch screen', () => {
 
   it('names both versions, says the daemon is older, and offers a restart', () => {
     const s = mismatchState(older, status(), 1)
-    expect(s.title).toBe('The daemon is older than this app')
+    expect(s.title).toBe('The background helper is older than this app')
     expect(s.body).toContain('omni 0.3.0, and speaks protocol 0')
     expect(s.body).toContain('This app is 0.4.0, and speaks protocol 1')
     expect(s.body).toContain('started outside this app')
@@ -36,7 +36,7 @@ describe('the mismatch screen', () => {
 
   it('tells an older app to update itself, and never offers to replace a newer daemon', () => {
     const s = mismatchState({ message: 'x', update: 'client', range: { oldest: 2, newest: 3 } }, status({}, { version: '2.0.0', order: 'newer' }), 1)
-    expect(s.title).toBe('This app is older than the daemon')
+    expect(s.title).toBe('This app is older than the background helper')
     expect(s.body).toContain('omni 2.0.0, and speaks protocols 2 to 3')
     expect(s.act).toBe('update')
   })
@@ -119,7 +119,7 @@ describe('keepConnected and a mismatch', () => {
 describe('the version words', () => {
   it('names both copies and which is older', async () => {
     const { versionWords } = await import('./DaemonVersions')
-    expect(versionWords(status())).toMatchObject({ versions: 'This app is omni 0.4.0. The daemon is omni 0.3.0, started outside this app.', offer: 'restart' })
+    expect(versionWords(status())).toMatchObject({ versions: 'This app is omni 0.4.0. The background helper is omni 0.3.0, started outside this app.', offer: 'restart' })
     expect(versionWords(status({}, { version: '0.5.0', order: 'newer' }))).toMatchObject({ offer: 'update' })
     expect(versionWords(status({}, { version: '0.4.0', order: 'same', ours: true })).standing).toBe('They match.')
   })

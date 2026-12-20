@@ -480,6 +480,13 @@ type ScheduleTerms struct {
 	Prompt string `json:"prompt"`
 	Check  string `json:"check,omitempty"`
 	Cron   string `json:"cron,omitempty"`
+	// Where, Limits, Watch and Awake are omni's own words for the rest of what a yes
+	// agrees to: which session each run goes into, how long and how much a run can use,
+	// what the command run first decides (empty where there is none), and when it runs.
+	Where  string `json:"where,omitempty"`
+	Limits string `json:"limits,omitempty"`
+	Watch  string `json:"watch,omitempty"`
+	Awake  string `json:"awake,omitempty"`
 }
 
 // ServerStart is an MCP server as omni found it before asking to start one. omni

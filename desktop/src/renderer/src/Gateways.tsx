@@ -739,7 +739,7 @@ function GatewayForm({ api, editing, onCancel, onDone }: { api: GatewayApi; edit
         </label>
         <label>
           URL
-          <input value={url} placeholder="https://gateway.example.com" spellCheck={false} required onChange={(e) => setUrl(e.target.value)} />
+          <input value={url} placeholder="https://example.com" spellCheck={false} required onChange={(e) => setUrl(e.target.value)} />
           <span className="gw-hint">The address before /v1.</span>
         </label>
       </div>
@@ -766,7 +766,7 @@ function GatewayForm({ api, editing, onCancel, onDone }: { api: GatewayApi; edit
         <div className="sheet-row">
           <label>
             Program
-            <input value={helper} placeholder="/usr/local/bin/gateway-key" spellCheck={false} required onChange={(e) => setHelper(e.target.value)} />
+            <input value={helper} placeholder="/path/to/your-key-program" spellCheck={false} required onChange={(e) => setHelper(e.target.value)} />
             <span className="gw-hint">It prints a short-lived key. It runs as you, outside the sandbox.</span>
           </label>
           <label>

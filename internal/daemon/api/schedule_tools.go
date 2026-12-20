@@ -114,7 +114,8 @@ func (t *scheduleTools) vet(ctx context.Context, tool string, args json.RawMessa
 	if short {
 		return nil, nil
 	}
-	terms := &event.ScheduleTerms{When: sch.When(), Title: sch.Title, Prompt: sch.Prompt, Check: sch.Check, Cron: sch.Cron}
+	terms := &event.ScheduleTerms{When: sch.When(), Title: sch.Title, Prompt: sch.Prompt, Check: sch.Check, Cron: sch.Cron,
+		Where: sch.Where(), Limits: sch.Limit(), Watch: sch.Watch(), Awake: sch.Awake()}
 	return &mcp.Proposal{Title: sch.Terms(), Command: shown(sch), Schedule: terms}, nil
 }
 

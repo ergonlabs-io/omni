@@ -73,6 +73,9 @@ export function ApprovalCard({ request, decision, tainted, taintWhy, refusal, on
   // stays one press away. An edit in a form not drawn here keeps its JSON open.
   const parts = subject.tool === 'edit' && !subject.source && !subject.wrapped && request.described && subject.command ? editParts(subject.command) : undefined
   const plan = subject.schedule ?? undefined
+  // A Trash call omni could say is drawn as the exact paths, one a line, with the call as
+  // sent one press away.
+  const moves = trashed.length > 0 ? [{ label: 'Exactly what it moves', text: trashed.join('\n') }] : undefined
 
   return (
     <section className="card" aria-label="Approval request">
@@ -96,19 +99,6 @@ export function ApprovalCard({ request, decision, tainted, taintWhy, refusal, on
             </div>
           )}
         </div>
-        {trashed.length > MAX_TRASH_NAMED && (
-          // omni's line names the first few; this names the rest, one a line.
-          <details className="cmd-fold">
-            <summary>Details: all {trashed.length} items</summary>
-            <ul className="trash-list">
-              {trashed.map((p, i) => (
-                <li key={i}>
-                  <Marked text={p} />
-                </li>
-              ))}
-            </ul>
-          </details>
-        )}
         {tainted && (
           <div className="why-asked">
             <span className="why-asked-q">Why am I asked?</span> {WHY_ASKED_LEAD}
@@ -183,7 +173,8 @@ export function ApprovalCard({ request, decision, tainted, taintWhy, refusal, on
         {subject.consequence && <ConsequenceFacts consequence={subject.consequence} whole={whole} />}
         {plan && <ScheduleFacts terms={plan} />}
         {parts && <PartsView parts={parts} />}
-        {subject.command && (plan || parts) ? (
+        {moves && <PartsView parts={moves} />}
+        {subject.command && (plan || parts || moves) ? (
           <details className="cmd-fold">
             <summary>Details: the exact call</summary>
             <Command command={subject.command} name="Exactly what it sends" folds={false} />
@@ -465,6 +456,11 @@ function ScheduleFacts({ terms }: { terms: ScheduleTerms }) {
         <span className="label">Runs: </span>
         <Marked text={terms.when} />
       </div>
+      {/* omni's own words for the rest of what a yes agrees to, which only the request's
+          title said, and the card doesn't draw that where it shows a question. */}
+      {[terms.where && terms.where.charAt(0).toUpperCase() + terms.where.slice(1) + '.', terms.limits, terms.watch, terms.awake].filter(Boolean).map((line) => (
+        <div key={line}>{line}</div>
+      ))}
       <PartsView parts={[{ label: 'What it asks the agent to do, exactly', text: terms.prompt }, ...(terms.check ? [{ label: 'The command it runs first to see whether to go on, exactly', text: terms.check }] : []), ...(terms.cron ? [{ label: 'Timetable, as written', text: terms.cron }] : [])]} />
     </div>
   )
@@ -487,10 +483,6 @@ function PartsView({ parts }: { parts: Part[] }) {
     </div>
   )
 }
-
-// MAX_TRASH_NAMED is how many files omni's line names before it counts the rest
-// (describe's maxTrashNamed).
-const MAX_TRASH_NAMED = 5
 
 // trashPaths are the files a Trash call names, to list them. Only for a call omni could
 // say, which is one it has already read strictly.

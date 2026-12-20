@@ -659,16 +659,34 @@ func cronWords(expr string) (string, bool) {
 // Terms is everything a person is agreeing to, other than the prompt. Only omni's own
 // words and values it has checked go in here, as a model wrote the rest of the request.
 func (s Schedule) Terms() string {
-	target := "in this session"
+	return fmt.Sprintf("Let the agent run a message it wrote %s, %s. %s %s%s",
+		s.When(), s.Where(), s.Limit(), s.checkTerms(), s.Awake())
+}
+
+// Where is whether each run goes into the session that asked or a new one, in omni's words.
+func (s Schedule) Where() string {
 	if s.NewSession {
-		target = "each time in a new session with this session's folders and model"
+		return "each time in a new session with this session's folders and model"
 	}
-	// The caps are said in tokens, as that is what omni counts and stops a run at: what
-	// they cost in money depends on the model and its price, which omni can't promise.
-	return fmt.Sprintf("Let the agent run a message it wrote %s, %s. Each run can go on for up to %s and use up to %s tokens of the AI model, "+
-		"and all its runs together up to %s tokens; omni stops a run that reaches either. %s"+
-		"It only runs while omni is running and your Mac is awake. If omni restarts, it waits until you start it again.",
-		s.When(), target, spell(s.TimeLimit()), count(s.Limits.FiringTokens), count(s.Limits.TotalTokens), s.checkTerms())
+	return "in this session"
+}
+
+// Limit is how long and how much a run can use, in omni's words. The caps are said in
+// tokens, as that is what omni counts and stops a run at: what they cost in money depends
+// on the model and its price, which omni can't promise.
+func (s Schedule) Limit() string {
+	return fmt.Sprintf("Each run can go on for up to %s and use up to %s tokens of the AI model, "+
+		"and all its runs together up to %s tokens; omni stops a run that reaches either.",
+		spell(s.TimeLimit()), count(s.Limits.FiringTokens), count(s.Limits.TotalTokens))
+}
+
+// Watch is what a person is agreeing to of the command run first each time, or "" where
+// there is none.
+func (s Schedule) Watch() string { return strings.TrimSpace(s.checkTerms()) }
+
+// Awake is the condition every schedule runs under.
+func (s Schedule) Awake() string {
+	return "It only runs while omni is running and your Mac is awake. If omni restarts, it waits until you start it again."
 }
 
 // count is a whole number as a person reads it, with commas between thousands. Plan

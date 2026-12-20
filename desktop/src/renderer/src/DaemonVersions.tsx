@@ -27,20 +27,20 @@ const startedBy = (ours: boolean | undefined) => (ours === true ? ', started by 
 // versionWords is the two versions, and what follows from them.
 export function versionWords(s: DaemonStatus): { versions: string; standing: string; offer?: 'restart' | 'update' } {
   const d = s.daemon
-  if (!d) return { versions: `This app is omni ${s.app}. No daemon is answering.`, standing: 'omni starts one when it needs it.' }
-  const versions = `This app is omni ${s.app}. The daemon is omni ${d.version}${startedBy(d.ours)}.`
+  if (!d) return { versions: `This app is omni ${s.app}. Nothing is running in the background.`, standing: 'omni starts one when it needs it.' }
+  const versions = `This app is omni ${s.app}. The background helper is omni ${d.version}${startedBy(d.ours)}.`
   const o = s.outcome
   switch (d.order) {
     case 'same':
       return { versions, standing: 'They match.' }
     case 'newer':
-      return { versions, standing: 'The daemon is newer, so omni leaves it running. Update this app to match it.', offer: 'update' }
+      return { versions, standing: 'The background helper is newer, so omni leaves it running. Update this app to match it.', offer: 'update' }
     case 'unknown':
-      return { versions, standing: 'omni can’t tell which is newer, so it leaves the daemon as it is.', offer: s.bundled ? 'restart' : undefined }
+      return { versions, standing: 'omni can’t tell which is newer, so it leaves the background helper as it is.', offer: s.bundled ? 'restart' : undefined }
     case 'older':
-      if (o?.kind === 'waiting') return { versions, standing: `The daemon is older. It restarts with this app’s version once this is done: ${o.busy.join('; ')}.` }
-      if (!s.bundled) return { versions, standing: 'The daemon is older. Restart it from a newer omni with `omni daemon restart`.' }
-      return { versions, standing: 'The daemon is older. Restarting it with this app’s copy keeps your sessions.', offer: 'restart' }
+      if (o?.kind === 'waiting') return { versions, standing: `The background helper is older. It restarts with this app’s version once this is done: ${o.busy.join('; ')}.` }
+      if (!s.bundled) return { versions, standing: 'The background helper is older. Restart it from a newer omni with `omni daemon restart`.' }
+      return { versions, standing: 'The background helper is older. Restarting it with this app’s copy keeps your sessions.', offer: 'restart' }
   }
 }
 
@@ -55,7 +55,7 @@ export function DaemonVersions() {
   const restart = () => {
     setWorking(true)
     setProblem(undefined)
-    void (bridge?.restart?.() ?? Promise.resolve({ problem: 'This window can’t restart the daemon.' }))
+    void (bridge?.restart?.() ?? Promise.resolve({ problem: 'This window can’t restart the background helper.' }))
       .then(
         (r) => setProblem(r.problem),
         (e: unknown) => setProblem(e instanceof Error ? e.message : String(e)),
@@ -72,7 +72,7 @@ export function DaemonVersions() {
       {problem && <p role="status">{problem}</p>}
       {w.offer === 'restart' && (
         <button className="btn" disabled={working} onClick={restart}>
-          {working ? 'Restarting…' : 'Restart the daemon'}
+          {working ? 'Restarting…' : 'Restart the background helper'}
         </button>
       )}
       {w.offer === 'update' && (
@@ -91,8 +91,8 @@ export function RestartWait() {
   const o = status?.outcome
   if (!status || o?.kind !== 'waiting') return null
   return (
-    <aside className="restart-wait" role="status" aria-label="Daemon update waiting">
-      <strong>omni {status.app} is installed, and the daemon is still {o.from}</strong>
+    <aside className="restart-wait" role="status" aria-label="Background helper update waiting">
+      <strong>omni {status.app} is installed, and the background helper is still {o.from}</strong>
       <p>It restarts once this is done, and your sessions come back: {o.busy.join('; ')}.</p>
     </aside>
   )

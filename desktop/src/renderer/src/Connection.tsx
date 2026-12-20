@@ -26,9 +26,9 @@ export const connectionStates: ConnectionState[] = [
   },
   {
     id: 'mismatch',
-    title: 'The daemon is older than this app',
-    body: 'The daemon running now is omni 0.3.0, and speaks protocol 0. This app is 0.4.0, and speaks protocol 1. Restart the daemon with this app’s copy: your sessions are kept and come back. It was started outside this app, probably by omni’s command line. omni keeps trying, and connects once they match.',
-    action: 'Restart the daemon',
+    title: 'The background helper is older than this app',
+    body: 'The background helper running now is omni 0.3.0, and speaks protocol 0. This app is 0.4.0, and speaks protocol 1. Restart the background helper with this app’s copy: your sessions are kept and come back. It was started outside this app, probably by omni’s command line. omni keeps trying, and connects once they match.',
+    action: 'Restart the background helper',
     act: 'restart',
     detail: 'omni-desktop 0.4.0 speaks protocol 1, newer than this daemon (omni 0.3.0) serves (0): update omni',
     blocks: true,
@@ -123,8 +123,8 @@ export function mismatchState(refusal: Refusal, status: DaemonStatus | undefined
   if (refusal.update === 'client') {
     return {
       ...base,
-      title: 'This app is older than the daemon',
-      body: `The daemon running now is ${daemon}${daemonSpeaks}. ${app} Update this app. ${KEEPS_TRYING}`,
+      title: 'This app is older than the background helper',
+      body: `The background helper running now is ${daemon}${daemonSpeaks}. ${app} Update this app. ${KEEPS_TRYING}`,
       action: 'Check for Updates',
       act: 'update',
     }
@@ -135,23 +135,23 @@ export function mismatchState(refusal: Refusal, status: DaemonStatus | undefined
     if (status?.bundled && d?.order !== 'newer') {
       return {
         ...base,
-        title: 'The daemon is older than this app',
-        body: `The daemon running now is ${daemon}${daemonSpeaks}. ${app} Restart the daemon with this app’s copy: your sessions are kept and come back.${outside}${waiting} ${KEEPS_TRYING}`,
-        action: 'Restart the daemon',
+        title: 'The background helper is older than this app',
+        body: `The background helper running now is ${daemon}${daemonSpeaks}. ${app} Restart the background helper with this app’s copy: your sessions are kept and come back.${outside}${waiting} ${KEEPS_TRYING}`,
+        action: 'Restart the background helper',
         act: 'restart',
       }
     }
     return {
       ...base,
-      title: 'The daemon is older than this app',
-      body: `The daemon running now is ${daemon}${daemonSpeaks}. ${app} Update omni’s command line, then run \`omni daemon restart\`. ${KEEPS_TRYING}`,
+      title: 'The background helper is older than this app',
+      body: `The background helper running now is ${daemon}${daemonSpeaks}. ${app} Update omni’s command line, then run \`omni daemon restart\`. ${KEEPS_TRYING}`,
       action: 'Try now',
     }
   }
   return {
     ...base,
-    title: 'This app and the daemon speak different protocols',
-    body: `The daemon running now is ${daemon}${daemonSpeaks}. ${app} Update whichever is older. ${KEEPS_TRYING}`,
+    title: 'This app and the background helper don’t match',
+    body: `The background helper running now is ${daemon}${daemonSpeaks}. ${app} Update whichever is older. ${KEEPS_TRYING}`,
     action: 'Try now',
   }
 }

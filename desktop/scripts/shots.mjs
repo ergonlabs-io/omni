@@ -40,6 +40,7 @@ const SHOTS = [
   ['approval-sites', 'session=approval-sites'],
   ['approval-trash', 'session=approval-trash'],
   ['approval-trash-many', 'session=approval-trash-many'],
+  ['approval-schedule', 'session=approval-schedule'],
   ['approval-too-long', 'session=approval-too-long'],
   ['approval-cooldown', 'session=approval-cooldown'],
   ['approval-history', 'session=approval-history'],

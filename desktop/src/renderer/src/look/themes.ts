@@ -15,7 +15,7 @@ export const THEMES: { id: ThemeId; name: string; scheme: 'dark' | 'light'; note
   { id: 'mocha', name: 'Mocha', scheme: 'dark', note: 'Warm pastel dark, rounder corners, a peach accent.' },
   { id: 'terminal', name: 'Green on black', scheme: 'dark', note: 'Phosphor green on black, in one monospace face.' },
   { id: 'clear', name: 'Clear', scheme: 'dark', note: 'Colour-blind safe: blue, orange and pink mark the states.' },
-  { id: 'contrast', name: 'High contrast', scheme: 'dark', note: 'Black and white, strong edges. Text passes AAA.' },
+  { id: 'contrast', name: 'High contrast', scheme: 'dark', note: 'Black and white, strong edges.' },
 ]
 
 export const isThemeId = (v: unknown): v is ThemeId => typeof v === 'string' && (THEME_IDS as readonly string[]).includes(v)
