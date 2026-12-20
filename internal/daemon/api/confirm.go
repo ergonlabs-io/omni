@@ -344,7 +344,9 @@ func (c *call) approvalConfirm(p ConfirmParams) (SeqResult, error) {
 		return SeqResult{}, invalidParams("%q is not one of this request's options", p.Decision)
 	case len(p.Response) > 0 && w.req.Subject.Type != "ask":
 		return SeqResult{}, invalidParams("only a question takes a response")
-	case !w.tainted && w.req.ReasonCode != event.ReasonPersonOnly:
+	case !w.tainted && w.req.ReasonCode != event.ReasonPersonOnly && !typesWithheld(w.req):
+		// A clean step that types withheld text is answered here too: approval.decide
+		// refuses it, since only this dialog shows the text.
 		return SeqResult{}, invalidParams("this doesn't need a person to confirm it: approval.decide answers it")
 	case !showable(w.req):
 		return SeqResult{}, notConfirmed("this request doesn't say enough for omni to show you what it would do, so it can't be allowed here")

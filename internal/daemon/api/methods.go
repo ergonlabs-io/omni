@@ -2175,10 +2175,11 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 		hash = requestHash(*waiting)
 	}
 	person := p.Token != "" && c.holdsToken(p.Token)
-	// A token's yes is a person's, at a terminal, where typed text is withheld from
-	// view: a yes to typing they can't read would be given unseen. omni's own dialog
-	// (approval.confirm) shows the text whole, so that yes is given there.
-	if person && strings.HasPrefix(string(p.Decision), "allow") && waiting != nil && typesWithheld(*waiting) {
+	// Every client is shown typed text withheld: a token's yes is a person's at a
+	// terminal, and one without a token is any client's, in a clean session too. A yes
+	// to typing nobody read would be given unseen. omni's own dialog (approval.confirm)
+	// shows the text whole, so that yes is given there, clean session or not.
+	if strings.HasPrefix(string(p.Decision), "allow") && waiting != nil && typesWithheld(*waiting) {
 		return SeqResult{}, fail(rpcServerError, CodeNotPermitted, "this step types text that isn't shown here: allow it in omni's app, which shows the text whole, or reject it")
 	}
 	g := decisionGuard(person, hash)

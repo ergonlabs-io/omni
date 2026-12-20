@@ -497,6 +497,23 @@ func TestAPromptIsOnlyForWhatNeedsAPerson(t *testing.T) {
 		t.Fatalf("asked %d times", len(p.questions()))
 	}
 
+	// So does typing whose text is withheld: no client is shown it, so no client's yes
+	// goes in, and only omni's own dialog can take one.
+	typed := approval("apr_3")
+	typed.Subject = event.Subject{Type: "tool", Tool: "browser_type", Consequence: &event.Consequence{
+		Summary: "Type into the form", Site: "https://bank.example",
+		Values: []event.ConsequenceValue{{Label: event.ValueTyped, Value: event.WithheldLen(12)}},
+	}}
+	clean.append(t, typed)
+	listed = listedOf(t, app, clean.id, "apr_3")
+	dp := decideParams(clean.id, "typed", "")
+	dp.ApprovalID = "apr_3"
+	if e := refused(t, app, "approval.decide", dp, CodeNotPermitted); !strings.Contains(e.Message, "isn't shown here") {
+		t.Fatalf("refused with %q", e.Message)
+	}
+	if err := app.Call(context.Background(), "approval.confirm", confirmOf(listed, "typed"), nil); err != nil && strings.Contains(err.Error(), "approval.decide answers it") {
+		t.Fatalf("the dialog turned it away: %v", err)
+	}
 }
 
 // Where the system has no prompt there is none to ask for, and a terminal it is.
