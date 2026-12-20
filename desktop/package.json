@@ -53,7 +53,29 @@
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
     "typescript": "^7.0.2",
-    "vite": "^8.3.5",
-    "vitest": "^3.2.7"
+    "vite": "^8.4.4",
+    "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "tar": "^8.0.2",
+    "@electron/asar": "^4.3.4",
+    "minimatch": "^11.0.8",
+    "dir-compare": {
+      "minimatch": "^3.1.5"
+    },
+    "filelist": {
+      "minimatch": "^5.1.9"
+    },
+    "rimraf": {
+      "glob": {
+        "minimatch": "^3.1.5"
+      }
+    },
+    "app-builder-lib": {
+      "semver": "^7.8.6"
+    },
+    "electron-updater": {
+      "semver": "^7.8.6"
+    }
   }
 }
