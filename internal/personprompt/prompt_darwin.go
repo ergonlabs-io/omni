@@ -20,7 +20,7 @@ func Available() bool { return true }
 // nothing of the question is on a command line. The text is in a box of its own, wide
 // enough for a table of cells, that can't be edited or selected, with nothing cut:
 // the box is as tall as the system lays the text out. "Don't Allow" is the default
-// button, so Return says no; Escape says no too (an alert gives Escape only to a
+// button, so Return says no; Escape, with or without Shift or any other key held, and Cmd-. say no too (an alert gives Escape only to a
 // button titled Cancel, so the text's box takes it); so does giving up, and anything
 // that goes wrong. An Allow says how many milliseconds passed since the script asked
 // the system to show the alert, so the time it took the script to start isn't
@@ -43,7 +43,8 @@ const script = `function run(argv) {
 			var command = Number($.NSEventModifierFlagCommand);
 			var keys = Number(e.modifierFlags) & (Number($.NSEventModifierFlagShift) | Number($.NSEventModifierFlagControl) |
 				Number($.NSEventModifierFlagOption) | command);
-			if ((Number(e.keyCode) === 53 && keys === 0) || (Number(e.keyCode) === 47 && keys === command)) {
+			// Escape says no with any keys held, Shift-Escape among them: a no is always safe.
+			if (Number(e.keyCode) === 53 || (Number(e.keyCode) === 47 && keys === command)) {
 				$.NSApplication.sharedApplication.stopModalWithCode(dontAllow);
 				return true;
 			}

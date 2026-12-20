@@ -26,8 +26,8 @@ func TestTheDialogScriptCompilesAndDefaultsToNo(t *testing.T) {
 		"yes.keyEquivalent = $('');", "yes.refusesFirstResponder = true;", "alert.window.initialFirstResponder = no;",
 		"!alert.window.initialFirstResponder.isEqual(no)",
 		"var shown = Date.now();", "return r === allow ? 'allow ' + (Date.now() - shown) : 'no';",
-		// Escape ends it as Don't Allow, and giving up aborts it.
-		"Number(e.keyCode) === 53 && keys === 0", "keys === command", "stopModalWithCode(dontAllow)",
+		// Escape, with any keys held, ends it as Don't Allow, and giving up aborts it.
+		"if (Number(e.keyCode) === 53 || (Number(e.keyCode) === 47 && keys === command)) {", "stopModalWithCode(dontAllow)",
 		"performSelectorWithObjectAfterDelayInModes('abortModal'",
 		"var r = Number(alert.runModal);",
 		"fileHandleWithStandardInput", "return 'no'",
