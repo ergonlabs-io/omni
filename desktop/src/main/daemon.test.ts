@@ -31,6 +31,7 @@ vi.mock('./approve', async (original) => ({
 
 vi.mock('electron', () => ({
   app: { getVersion: () => '0' },
+  BrowserWindow: { fromWebContents: () => undefined },
   dialog: {},
   shell: { showItemInFolder: (path: string) => world.shown.push(path) },
   ipcMain: {
@@ -203,10 +204,20 @@ describe('daemon connections', () => {
   it('sends a frame only on the page’s current connection', async () => {
     const id = await connect()
     const send = world.ons.get('daemon:send')!
-    send({ sender: page }, id, '{"jsonrpc":"2.0","id":1,"method":"session.list"}')
-    send({ sender: page }, id + 1, '{"jsonrpc":"2.0","id":2,"method":"session.list"}')
-    send({ sender: new Page() }, id, '{"jsonrpc":"2.0","id":3,"method":"session.list"}')
-    expect(world.transports[0]!.sent).toEqual([RENOUNCE, '{"jsonrpc":"2.0","id":1,"method":"session.list"}'])
+    send({ sender: page }, id, '{"jsonrpc":"2.0","id":1,"method":"daemon.status","params":{}}')
+    send({ sender: page }, id + 1, '{"jsonrpc":"2.0","id":2,"method":"daemon.status","params":{}}')
+    send({ sender: new Page() }, id, '{"jsonrpc":"2.0","id":3,"method":"daemon.status","params":{}}')
+    expect(world.transports[0]!.sent).toEqual([RENOUNCE, '{"jsonrpc":"2.0","id":1,"method":"daemon.status","params":{}}'])
+  })
+
+  // A call the window doesn't make isn't passed on, and is answered so nothing hangs.
+  it('passes on only the calls the window makes', async () => {
+    const id = await connect()
+    const send = world.ons.get('daemon:send')!
+    send({ sender: page }, id, '{"jsonrpc":"2.0","id":7,"method":"session.grantNetwork","params":{}}')
+    send({ sender: page }, id, '{"jsonrpc":"2.0","id":8,"method":"gateway.setKey","params":{"name":"g","key":"k"}}')
+    expect(world.transports[0]!.sent).toEqual([RENOUNCE])
+    expect(page.received.filter(([c]) => c === 'daemon:frame').map(([, , f]) => JSON.parse(f as string).id)).toEqual([7, 8])
   })
 
   // The daemon won't ask the person for a connection that said this first, so a page

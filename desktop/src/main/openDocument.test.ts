@@ -21,9 +21,16 @@ function world() {
   const opened: string[] = []
   const asked: string[] = []
   const questions: string[] = []
+  const marked: string[] = []
   let answer = false
+  let during: (() => void) | undefined
   const deps: OpenDeps = {
     ...fileDeps,
+    quarantine: async (p) => {
+      marked.push(p)
+      during?.()
+      return ''
+    },
     workspace: async (id) => {
       asked.push(id)
       return id === 'ses_1' ? work : undefined
@@ -37,7 +44,7 @@ function world() {
       return answer
     },
   }
-  return { top, work, deps, opened, asked, questions, answer: (yes: boolean) => (answer = yes) }
+  return { top, work, deps, opened, asked, questions, marked, answer: (yes: boolean) => (answer = yes), whileMarking: (f: () => void) => (during = f) }
 }
 
 let tops: string[] = []
@@ -115,5 +122,34 @@ describe('openDocument', () => {
     expect(shownName('a\u200Bb\u0007.xlsm')).toBe('a[U+200B]b[U+0007].xlsm')
     expect(MACRO_NOTE.message('report\u2066.pptm')).toContain('report[U+2066].pptm')
     expect(MACRO_NOTE.detail).toContain('Protected View')
+  })
+})
+
+describe('what opens is marked, and is what was asked about', () => {
+  it('marks the file before it opens', async () => {
+    const w = world()
+    tops.push(w.top)
+    expect(await openDocument(w.deps, 'ses_1', 'docs/plan.docx')).toBeUndefined()
+    expect(w.marked).toEqual(w.opened)
+  })
+
+  it('opens nothing when the file is swapped for a link while it is checked', async () => {
+    const w = world()
+    tops.push(w.top)
+    const file = join(w.work, 'docs', 'plan.docx')
+    w.whileMarking(() => {
+      rmSync(file)
+      symlinkSync(join(w.work, 'docs', 'budget.xlsm'), file)
+    })
+    expect(await openDocument(w.deps, 'ses_1', 'docs/plan.docx')).toMatch(/changed|isn’t/)
+    expect(w.opened).toEqual([])
+  })
+
+  it('opens nothing it couldn’t mark', async () => {
+    const w = world()
+    tops.push(w.top)
+    w.deps.quarantine = async () => 'no room'
+    expect(await openDocument(w.deps, 'ses_1', 'docs/plan.docx')).toMatch(/couldn’t mark/)
+    expect(w.opened).toEqual([])
   })
 })

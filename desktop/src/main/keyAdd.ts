@@ -53,24 +53,26 @@ export async function addKey(connect: () => Promise<Transport>, input: unknown, 
   }
 }
 
-// keyFrame says whether a frame the renderer sent on the shared connection is a key.add,
-// which only addKey should make. It keeps the app's own code from sending a key there by
-// mistake. It is a text check and not a boundary: the daemon trusts the renderer in full,
-// and a frame can spell its method so this doesn't see it. The check is cheap for every
-// other frame.
-export function keyFrame(frame: string): number | null | false {
-  if (!frame.includes('key.add')) return false
+// GatewayKeyAnswer is what gateways:setKey gives back: never the key.
+export type GatewayKeyAnswer = { ok: true } | { ok: false; problem: string; code?: string }
+
+// setGatewayKey sets a gateway's key, the same way: the renderer hands it over the
+// bridge, this process sends gateway.setKey on a connection of its own, and the answer
+// comes back without it.
+export async function setGatewayKey(connect: () => Promise<Transport>, input: unknown, version = '0.0.0'): Promise<GatewayKeyAnswer> {
+  const { name, key } = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
+  if (typeof name !== 'string' || !name || name.length > 200) return { ok: false, problem: 'Choose a gateway.' }
+  if (typeof key !== 'string' || !key.trim()) return { ok: false, problem: 'Type or paste the key.' }
+  if (key.length > MAX_KEY) return { ok: false, problem: 'That’s too long to be a key.' }
+  let client: OmniClient | undefined
   try {
-    const message = JSON.parse(frame) as { id?: unknown; method?: unknown } | { method?: unknown }[]
-    // A batch holding one is dropped whole: the client never sends a batch.
-    if (Array.isArray(message)) return message.some((m) => m?.method === 'key.add') ? null : false
-    if (message.method !== 'key.add') return false
-    return typeof message.id === 'number' ? message.id : null
-  } catch {
-    return false
+    client = await OmniClient.connect(await connect(), { client: { name: 'omni-desktop-keys', version } })
+    await client.call('gateway.setKey', { name, key })
+    return { ok: true }
+  } catch (error) {
+    const said = error instanceof Error ? error.message : String(error)
+    return { ok: false, problem: scrub(said, key) || 'omni didn’t set the key.', code: error instanceof RpcError ? error.code : undefined }
+  } finally {
+    client?.close()
   }
 }
-
-// refusal answers a key.add the shared connection won't carry, so the call doesn't hang.
-export const refusal = (id: number) =>
-  JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32600, message: 'A key goes through the app’s own key call, not this connection.', data: { code: 'refused' } } })

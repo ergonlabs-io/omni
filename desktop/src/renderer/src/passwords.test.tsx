@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { checked, passwordFrame, scrub, unlock } from '../../main/documentPassword'
+import { checked, scrub, unlock } from '../../main/documentPassword'
+import { screen } from '../../main/frames'
 import { PasswordAsks } from './PasswordAsk'
 import { fileName, FIXTURE_PASSWORD, noticeAsks, opensAgain, takePassword, tryPassword, type PasswordApi } from './passwords'
 import { fixturePasswords } from './useScenarioLog'
@@ -83,10 +84,9 @@ describe('the main process', () => {
     expect(scrub(`bad ${PW} here`, PW)).toBe('bad [password] here')
   })
   it('keeps document.password off the shared connection', () => {
-    expect(passwordFrame(JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'document.password', params: { password: PW } }))).toBe(4)
-    expect(passwordFrame(JSON.stringify([{ method: 'document.password' }]))).toBe(null)
-    expect(passwordFrame(JSON.stringify({ id: 1, method: 'document.passwordAsks' }))).toBe(false)
-    expect(passwordFrame(JSON.stringify({ id: 1, method: 'session.submit' }))).toBe(false)
+    expect(screen(JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'document.password', params: { password: PW } }))).toMatchObject({ refuse: 4 })
+    expect(screen(JSON.stringify([{ jsonrpc: '2.0', method: 'document.password' }]))).toMatchObject({ refuse: null })
+    expect(screen(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'document.passwordAsks' }))).toHaveProperty('pass')
   })
   it('turns a failed connection into words without the password', async () => {
     const answer = await unlock(() => Promise.reject(new Error(`could not connect with ${PW}`)), { sessionId: 's', hash, password: PW })

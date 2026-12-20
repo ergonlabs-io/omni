@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { BrowserFrameParams, BrowserInput, BrowserSignIns, BrowserState, BrowserTab } from '@ergonlabs/omni-client'
 import { RpcError } from '@ergonlabs/omni-client'
-import { addressParts, type BrowserApi, type OtherSession, browserAgeNotice, buttonOf, chromeNotInstalled, clampWidth, fit, keptUntil, keyName, showStep, takeoverWords, toPage, typed } from './browser'
+import { addressParts, originParts, type BrowserApi, type OtherSession, browserAgeNotice, buttonOf, chromeNotInstalled, clampWidth, fit, keptUntil, keyName, showStep, takeoverWords, toPage, typed } from './browser'
 import { Icon, type IconName, Spinner } from './Icon'
 import { sentence } from './sentence'
 
@@ -431,7 +431,12 @@ function Address({ url, disabled, onGo, onDone }: { url: string; disabled?: bool
       />
       {editing === undefined && origin && (
         <span className="browser-address-shown" aria-hidden>
-          <span className="origin">{origin}</span>
+          <span className="origin">
+            <span className="head">
+              <bdi>{originParts(origin).head}</bdi>
+            </span>
+            <span className="site">{originParts(origin).site}</span>
+          </span>
           <span className="rest">{rest}</span>
         </span>
       )}

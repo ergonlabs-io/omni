@@ -22,6 +22,8 @@ const world = vi.hoisted(() => {
     clipboard: [] as unknown[],
     dialogs: [] as Record<string, unknown>[],
     dialogAnswer: 0,
+    pressed: true,
+    focused: true,
     ready: Promise.resolve(),
   }
   return w
@@ -55,6 +57,7 @@ vi.mock('electron', () => {
           web.url = url
         },
         isDestroyed: () => false,
+        isFocused: () => world.focused,
         show: () => {},
         close: () => {},
       })
@@ -112,13 +115,14 @@ vi.mock('electron', () => {
     },
   }
 })
-vi.mock('./daemon', () => ({ serveDaemon: () => {}, sessionWorkspace: async () => '/work' }))
+// A press is the daemon module's to see: here the test says whether there was one.
+vi.mock('./daemon', () => ({ serveDaemon: () => {}, sessionWorkspace: async () => '/work', watchPresses: () => {}, usePress: () => world.pressed }))
 vi.mock('./watch', () => ({ watchSessions: () => ({ running: () => false, waiting: () => false }) }))
 vi.mock('./updater', () => ({ startUpdates: async () => {} }))
 vi.mock('./sidecar', () => ({ launchedFrom: () => 'elsewhere' }))
 vi.mock('./openDocument', async (real) => ({
   ...(await real<typeof import('./openDocument')>()),
-  fileDeps: { realpath: async (p: string) => p, isFile: async () => true },
+  fileDeps: { realpath: async (p: string) => p, isFile: async () => true, identity: async (p: string) => p, quarantine: async () => '' },
 }))
 
 async function start({ packaged = false, devURL }: { packaged?: boolean; devURL?: string } = {}) {
@@ -132,6 +136,8 @@ async function start({ packaged = false, devURL }: { packaged?: boolean; devURL?
   world.opened.length = 0
   world.openedPaths.length = 0
   world.clipboard.length = 0
+  world.pressed = true
+  world.focused = true
   world.dialogs.length = 0
   world.dialogAnswer = 0
   if (devURL === undefined) delete process.env.ELECTRON_RENDERER_URL
@@ -222,6 +228,21 @@ describe('main process: IPC answers only the window’s own page', () => {
     expect(await call('clipboard:write-image', page, new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]))).toBe(true)
     expect(world.clipboard).toHaveLength(2)
     expect(world.clipboard[0]).toBe('copied')
+  })
+
+  // A page that ran someone else's script could send what it shows out in a link, so
+  // a link opens and a copy is made only just after a press in the focused window.
+  it('opens a link or copies only just after a press, in the focused window', async () => {
+    const { page, call } = await start()
+    world.pressed = false
+    await call('open-external', page, 'https://example.com/a')
+    expect(await call('clipboard:write-text', page, 'copied')).toBe(false)
+    world.pressed = true
+    world.focused = false
+    await call('open-external', page, 'https://example.com/a')
+    expect(await call('clipboard:write-text', page, 'copied')).toBe(false)
+    expect(world.opened).toEqual([])
+    expect(world.clipboard).toEqual([])
   })
 
   it('open-document refuses another sender, and asks before a macro file', async () => {

@@ -57,6 +57,30 @@ export function addressParts(url: string): { origin: string; rest: string } {
   }
 }
 
+// originParts splits an origin for showing so its registrable domain can't be pushed
+// out of sight: a long host such as accounts.example.com.many.labels.evil.test is drawn
+// with the start cut short, never the end. The site is the host's last two labels, or
+// three where the second-to-last is a common second level (co.uk, com.au), with the
+// port; an address that is an IP or a single label is all site. It is a guess without
+// the public suffix list, and a wrong one shows more of the host, not less.
+const SECOND_LEVEL = new Set(['co', 'com', 'org', 'net', 'ac', 'gov', 'edu', 'ne', 'or', 'go'])
+export function originParts(origin: string): { head: string; site: string } {
+  let u: URL
+  try {
+    u = new URL(origin)
+  } catch {
+    return { head: '', site: origin }
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return { head: '', site: origin }
+  const port = u.port ? `:${u.port}` : ''
+  const labels = u.hostname.split('.')
+  const ip = /^[\d.]+$/.test(u.hostname) || u.hostname.startsWith('[')
+  let keep = 2
+  if (labels.length >= 3 && SECOND_LEVEL.has(labels[labels.length - 2]!) && labels[labels.length - 1]!.length === 2) keep = 3
+  if (ip || labels.length <= keep) return { head: `${u.protocol}//`, site: u.hostname + port }
+  return { head: `${u.protocol}//${labels.slice(0, -keep).join('.')}.`, site: labels.slice(-keep).join('.') + port }
+}
+
 // typed is what a person typed in the address field, as an address. A bare host and
 // port reads as http, since the browser opens only this computer for now. The daemon
 // and the browser still judge it: this only saves typing.

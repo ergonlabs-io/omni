@@ -50,6 +50,10 @@ contextBridge.exposeInMainWorld('omni', {
   keys: {
     add: (input: unknown): Promise<unknown> => ipcRenderer.invoke('keys:add', input),
   },
+  // A gateway's key goes the same way, to gateway.setKey.
+  gateways: {
+    setKey: (input: unknown): Promise<unknown> => ipcRenderer.invoke('gateways:setKey', input),
+  },
   // A yes only a person may give goes to the main process, which asks the daemon to ask
   // the person in a system dialog of its own. Nothing comes back but whether it went.
   // Only macOS has that dialog, and run from source the app's own copy of omni may not

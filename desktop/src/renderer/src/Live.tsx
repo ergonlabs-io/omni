@@ -145,7 +145,12 @@ export function Live({ footer, onGallery, theme, onTheme }: { footer: ReactNode;
         gateways: {
           list: () => client.call('gateway.list', {}),
           save: (p) => client.call('gateway.save', p),
-          setKey: async (name, key) => void (await client.call('gateway.setKey', { name, key })),
+          // The key goes to the main process, as a provider's does: never on this connection.
+          setKey: async (name, key) => {
+            if (!window.omni?.gateways) throw new Error('This app can only set a key in its own window.')
+            const answer = await window.omni.gateways.setKey({ name, key })
+            if (!answer.ok) throw new Error(answer.problem)
+          },
           test: (name, model) => client.call('gateway.test', { name, model }),
           refresh: (name) => client.call('gateway.refresh', { name }),
           remove: async (name) => void (await client.call('gateway.remove', { name })),

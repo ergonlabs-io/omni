@@ -1,4 +1,5 @@
-import { realpath, stat } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { lstat, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 
 // Opening a document a turn changed, in the person's own app for it. The
@@ -15,6 +16,12 @@ export type OpenDeps = {
   open(path: string): Promise<string>
   // Asks the person before a macro-enabled file opens. True only when they said to open it.
   confirmMacros(path: string): Promise<boolean>
+  // Which file a path is, not following a link at its end: undefined when it isn't a
+  // regular file.
+  identity(path: string): Promise<string | undefined>
+  // Marks a file as come from outside (macOS's quarantine), unless it already is, not
+  // following a link at its end. It answers with an error's words, or '' when done.
+  quarantine(path: string): Promise<string>
 }
 
 const OFFICE = /\.(docx|docm|pptx|pptm|xlsx|xlsm)$/i
@@ -56,14 +63,46 @@ export async function openDocument(deps: OpenDeps, sessionId: unknown, path: unk
   // A link inside the folder can point out of it: what opens is where it ends up.
   const inside = relative(root, file)
   if (!inside || inside.startsWith(`..${sep}`) || inside === '..' || isAbsolute(inside) || !OFFICE.test(file)) return 'That file isn’t in the session’s folder.'
-  if (!(await deps.isFile(file))) return 'That file isn’t there any more.'
+  const was = await deps.identity(file)
+  if (!was || !(await deps.isFile(file))) return 'That file isn’t there any more.'
   // What opens is where the path ends up, so the question goes by that name.
   if (MACRO.test(file) && !(await deps.confirmMacros(file))) return 'It wasn’t opened.'
+  // An agent may have written it, so it opens as a download would: macOS's mark makes
+  // Office open it in Protected View, with its own guard on macros. The mark stays,
+  // and omni takes a file that carries one as outside content when a session reads it.
+  const unmarked = await deps.quarantine(file)
+  if (unmarked) return `It wasn’t opened, as omni couldn’t mark it as written by an agent: ${unmarked}`
+  // While the question was up, a running session could have put something else in its
+  // place: what opens has to be the file that was asked about and marked.
+  try {
+    if ((await deps.realpath(join(root, path))) !== file || (await deps.identity(file)) !== was) return 'That file changed while it was being opened, so it wasn’t.'
+  } catch {
+    return 'That file isn’t there any more.'
+  }
   const failed = await deps.open(file)
   return failed ? `It couldn’t be opened: ${failed}` : undefined
 }
 
+const XATTR = '/usr/bin/xattr'
+const QUARANTINE = 'com.apple.quarantine'
+const run = (args: string[]) =>
+  new Promise<string>((resolve) => execFile(XATTR, args, { timeout: 10_000 }, (error, _out, err) => resolve(error ? String(err || error.message).trim() || 'xattr failed' : '')))
+
 export const fileDeps = {
+  identity: async (p: string) => {
+    try {
+      const s = await lstat(p, { bigint: true })
+      return s.isFile() ? `${s.dev}:${s.ino}` : undefined
+    } catch {
+      return undefined
+    }
+  },
+  // A mark already there, such as a browser's, is kept as it is.
+  quarantine: async (p: string) => {
+    if (process.platform !== 'darwin') return ''
+    if ((await run(['-s', '-p', QUARANTINE, p])) === '') return ''
+    return run(['-s', '-w', QUARANTINE, `0083;${Math.floor(Date.now() / 1000).toString(16)};omni;`, p])
+  },
   realpath: (p: string) => realpath(p),
   isFile: async (p: string) => {
     try {

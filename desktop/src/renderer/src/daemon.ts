@@ -48,6 +48,7 @@ declare global {
       documents?: { unlock(input: UnlockInput): Promise<UnlockAnswer> }
       approvals?: { decide(input: ApproveInput): Promise<ApproveAnswer> }
       keys?: { add(input: KeyAddInput): Promise<KeyAddAnswer> }
+      gateways?: { setKey(input: { name: string; key: string }): Promise<{ ok: true } | { ok: false; problem: string; code?: string }> }
       diskImage?: { where(): Promise<string>; move(): Promise<string | undefined> }
     }
   }

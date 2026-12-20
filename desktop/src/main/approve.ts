@@ -9,7 +9,7 @@ import { OmniClient, RpcError, type Transport } from '@ergonlabs/omni-client'
 //     (daemon.ts). Each connection that carries the window's frames starts with
 //     approval.renounceApp, so the daemon won't take this kind of yes on it, and this
 //     process won't pass the page's approval.authenticate* or approval.confirm on
-//     (personFrame), as a second line.
+//     (frames.ts, which passes only the calls the window makes), as a second line.
 //   - This process reads the approval from the daemon, on a connection of its own, and
 //     asks the daemon to confirm it (approval.confirm), naming the request by the digest
 //     the daemon gave for it, and saying the person pressed in the window, with a
@@ -105,30 +105,3 @@ export async function approve(deps: ApproveDeps, input: unknown): Promise<Approv
 // sends.
 export const RENOUNCE = JSON.stringify({ jsonrpc: '2.0', method: 'approval.renounceApp' })
 
-// personFrame says whether a frame from the window asks for a person's token, for the
-// daemon to ask the person, or for the challenge a press is confirmed with, which only
-// this process should: its id to refuse, null to
-// drop it unanswered, false to pass it on. It looks at the parsed message, method names compared without case as the
-// daemon's decoder matches keys, and a frame it can't read is dropped. The daemon's
-// renounce is the line; this is a second one.
-export function personFrame(frame: string): number | null | false {
-  if (!/authenticate|confirm|challenge/i.test(frame) && !/\\u/i.test(frame)) return false
-  let message: unknown
-  try {
-    message = JSON.parse(frame)
-  } catch {
-    return null
-  }
-  const asks = (m: unknown) =>
-    !!m &&
-    typeof m === 'object' &&
-    Object.entries(m as Record<string, unknown>).some(([k, v]) => k.toLowerCase() === 'method' && typeof v === 'string' && /^approval\.(authenticate|confirm|challenge)/i.test(v))
-  if (Array.isArray(message)) return message.some(asks) ? null : false
-  if (!asks(message)) return false
-  const id = (message as { id?: unknown }).id
-  return typeof id === 'number' ? id : null
-}
-
-// personRefusal answers one, so the call doesn't hang.
-export const personRefusal = (id: number) =>
-  JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32600, message: 'A person’s yes goes through the app’s own approval, not this connection.', data: { code: 'refused' } } })

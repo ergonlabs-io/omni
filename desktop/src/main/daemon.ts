@@ -1,10 +1,12 @@
 import { existsSync } from 'node:fs'
-import { app, dialog, ipcMain, shell, type WebContents } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell, type WebContents } from 'electron'
 import { connectSocket } from '@ergonlabs/omni-client/node'
 import { OmniClient, type Transport } from '@ergonlabs/omni-client'
-import { approve, personFrame, personRefusal, RENOUNCE } from './approve'
-import { unlock, passwordFrame, passwordRefusal } from './documentPassword'
-import { addKey, keyFrame, refusal } from './keyAdd'
+import { approve, RENOUNCE } from './approve'
+import { type Ask, confirmHelper, confirmLoosening } from './confirmCall'
+import { unlock } from './documentPassword'
+import { refusalFor, screen } from './frames'
+import { addKey, setGatewayKey } from './keyAdd'
 import { daemonStatus, restartNow, settled } from './keepCurrent'
 import { browserSetup, checkDaemon, cliPath, daemonLog, daemonSocket, installChrome } from './sidecar'
 import { chromeKeeper } from './chromeReady'
@@ -38,6 +40,32 @@ const repeated = (input: { modifiers?: string[]; isAutoRepeat?: boolean }) =>
   input.isAutoRepeat === true || (input.modifiers ?? []).some((m) => m.toLowerCase() === 'isautorepeat')
 
 export const recentlyTouched = (web: WebContents, now = Date.now()) => now - (touched.get(web)?.at ?? -Infinity) <= GESTURE_MS
+
+// watchPresses starts counting a page's presses. The window does it as it opens, so a
+// press made before the page first connects counts too. Once a page.
+const pressWatched = new WeakSet<WebContents>()
+export function watchPresses(web: WebContents): void {
+  if (pressWatched.has(web)) return
+  pressWatched.add(web)
+  web.on('input-event', (_e, input) => {
+    if (GESTURES.has(input.type) && !repeated(input)) touched.set(web, { at: Date.now(), order: ++order })
+  })
+}
+
+// usePress takes the person's last press for one kind of thing a page may do only on a
+// press, such as opening a link or copying: once per press for each kind, so a page
+// can't turn one click into a run of them. It doesn't spend the press for a yes.
+const used = new WeakMap<WebContents, Map<string, number>>()
+// within is how long after the press it may come: an image to copy is drawn first.
+export const usePress = (web: WebContents, kind: string, within = GESTURE_MS, now = Date.now()): boolean => {
+  const press = touched.get(web)
+  if (!press || now - press.at > within) return false
+  let kinds = used.get(web)
+  if (!kinds) used.set(web, (kinds = new Map()))
+  if (kinds.get(kind) === press.order) return false
+  kinds.set(kind, press.order)
+  return true
+}
 
 // spendTouch takes the person's last press for one request, and says its order: a
 // press asks for one yes, so a page can't turn one click into a run of dialogs. Which
@@ -76,6 +104,16 @@ export const pressedFor = (web: WebContents, approvalId: unknown, at: number) =>
   const seen = typeof approvalId === 'string' ? shown.get(web)?.get(approvalId) : undefined
   return seen !== undefined && at > seen
 }
+
+// askIn puts up a dialog of this process's own over the page's window, Cancel first.
+const askIn =
+  (web: WebContents): Ask =>
+  async (message, detail, yes) => {
+    const win = BrowserWindow.fromWebContents(web)
+    if (!win || win.isDestroyed()) return false
+    const { response } = await dialog.showMessageBox(win, { type: 'warning', message, detail, buttons: ['Cancel', yes], defaultId: 0, cancelId: 0 })
+    return response === 1
+  }
 
 const drop = (webId: number) => {
   const c = connections.get(webId)
@@ -161,11 +199,9 @@ export function serveDaemon(trusted: () => WebContents | undefined): void {
     if (!fromApp(e.sender)) throw new Error('refused')
     const web = e.sender
     const webId = web.id
+    watchPresses(web)
     if (!watched.has(webId)) {
       watched.add(webId)
-      web.on('input-event', (_e, input) => {
-        if (GESTURES.has(input.type) && !repeated(input)) touched.set(web, { at: Date.now(), order: ++order })
-      })
       web.once('destroyed', () => {
         watched.delete(webId)
         drop(webId)
@@ -197,22 +233,37 @@ export function serveDaemon(trusted: () => WebContents | undefined): void {
   ipcMain.on('daemon:send', (e, id: unknown, frame: unknown) => {
     const c = connections.get(e.sender.id)
     if (!c || !fromApp(e.sender) || c.id !== id || typeof frame !== 'string') return
-    // A key travels only in keys:add, so this connection never carries one.
-    const refused = keyFrame(frame)
-    if (refused !== false) {
-      if (refused !== null && !e.sender.isDestroyed()) e.sender.send('daemon:frame', id, refusal(refused))
+    const web = e.sender
+    const answer = (reply: string) => {
+      if (!web.isDestroyed() && connections.get(web.id)?.id === id) web.send('daemon:frame', id, reply)
+    }
+    // Only the calls the window makes, read as the daemon reads them (frames.ts). A key,
+    // a password and a person's yes each have a call of this process's own instead.
+    const s = screen(frame)
+    if ('pass' in s) return c.transport.send(s.pass)
+    if ('refuse' in s) {
+      if (s.refuse !== null) answer(refusalFor(s.refuse, s.message))
       return
     }
-    // Nor does a person's yes: one goes in approvals:decide.
-    const person = personFrame(frame)
-    if (person !== false) {
-      if (person !== null && !e.sender.isDestroyed()) e.sender.send('daemon:frame', id, personRefusal(person))
-      return
-    }
-    // Nor does a PDF's password: it goes in documents:unlock.
-    const held = passwordFrame(frame)
-    if (held === false) c.transport.send(frame)
-    else if (held !== null && !e.sender.isDestroyed()) e.sender.send('daemon:frame', id, passwordRefusal(held))
+    // The two that give more than they show are asked about here too, after a press:
+    // one press, one dialog (confirmCall.ts).
+    const pressed = spendTouch(web) !== undefined
+    const ask = askIn(web)
+    const outcome =
+      s.ask === 'helper'
+        ? confirmHelper(s.call, pressed, ask)
+        : confirmLoosening({ connect: () => connectSocket(daemonSocket()), version: app.getVersion(), ask }, s.call, pressed)
+    void outcome.then((o) => {
+      if ('reply' in o) answer(o.reply)
+      else if ('send' in o && connections.get(web.id)?.id === id) c.transport.send(o.send)
+    })
+  })
+
+  // gateways:setKey is the one way a gateway's key leaves the renderer, as keys:add is
+  // for a provider's.
+  ipcMain.handle('gateways:setKey', (e, input: unknown) => {
+    if (!fromApp(e.sender)) return { ok: false, problem: 'refused' }
+    return setGatewayKey(() => connectSocket(daemonSocket()), input, app.getVersion())
   })
 
   // keys:add is the one way a provider key leaves the renderer. This process opens its

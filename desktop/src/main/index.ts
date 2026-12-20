@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process'
 import { basename, join } from 'node:path'
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeTheme, protocol, session, shell } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeTheme, protocol, session, shell, type WebContents } from 'electron'
 import { PAGE_URL, PRIVILEGES, rendererRoot, SCHEME, serveAsset } from './appProtocol'
 import { CLOSE_NOTE, explain, markNoteSeen, noteSeen } from './closeNote'
 import { type QuitNote, explainQuit, quitNoteSilenced, silenceQuitNote } from './quitNote'
-import { serveDaemon, sessionWorkspace } from './daemon'
+import { serveDaemon, sessionWorkspace, usePress, watchPresses } from './daemon'
 import { IMAGE_HOW } from './diskImage'
 import { fileDeps, MACRO_NOTE, openDocument } from './openDocument'
 import { backstop, NOTE_GRACE_MS, quitWatchdog } from './quitWatchdog'
@@ -79,6 +79,7 @@ app.on('before-quit', (e) => {
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow(windowOptions(join(__dirname, '../preload/index.js'), nativeTheme.shouldUseDarkColors, app.isPackaged))
   mainWindow = win
+  watchPresses(win.webContents)
   win.once('ready-to-show', () => win.show())
   // The first close with sessions running explains itself once, then closes.
   let explained = false
@@ -141,22 +142,27 @@ void app.whenReady().then(() => {
   sessionsRunning = watched.running
   asksWaiting = watched.waiting
 
+  // A page that ran someone else's script could send what it shows out in a link's
+  // address, or fill the clipboard, so both happen only from the focused window, just
+  // after the person pressed something in it, once a press (usePress).
+  const onPress = (sender: WebContents, kind: string, within?: number) => sender === mainWindow?.webContents && mainWindow.isFocused() && usePress(sender, kind, within)
+
   // Only the window's own page may open a link, and only an https one.
   ipcMain.handle('open-external', (e, url: unknown) => {
-    if (e.sender !== mainWindow?.webContents) return
+    if (!onPress(e.sender, 'open')) return
     const href = externalURL(url)
     if (href) void shell.openExternal(href)
   })
 
   // Copy, from the window's own page: text or a PNG, written and never read back.
   ipcMain.handle('clipboard:write-text', async (e, text: unknown) => {
-    const ok = e.sender === mainWindow?.webContents ? clipboardText(text) : undefined
+    const ok = onPress(e.sender, 'copy') ? clipboardText(text) : undefined
     if (ok === undefined) return false
     await clipboard.writeText(ok)
     return true
   })
   ipcMain.handle('clipboard:write-image', async (e, png: unknown) => {
-    const ok = e.sender === mainWindow?.webContents ? clipboardPng(png) : undefined
+    const ok = onPress(e.sender, 'copy-image', 15_000) ? clipboardPng(png) : undefined
     if (!ok) return false
     await clipboard.write([new ClipboardItem({ 'image/png': new Blob([ok as BlobPart], { type: 'image/png' }) })])
     return true

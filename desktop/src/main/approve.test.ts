@@ -1,6 +1,6 @@
 import type { ApprovalRequest, Transport } from '@ergonlabs/omni-client'
 import { describe, expect, it, vi } from 'vitest'
-import { approve, personFrame } from './approve'
+import { approve } from './approve'
 
 const DIGEST = 'a'.repeat(64)
 
@@ -104,24 +104,5 @@ describe('approve', () => {
       expect((await approve({ connect, version: '1' }, bad)).ok).toBe(false)
     }
     expect(connect).not.toHaveBeenCalled()
-  })
-})
-
-describe('personFrame', () => {
-  it('stops the page asking for a person’s yes, however it writes the method', () => {
-    expect(personFrame('{"jsonrpc":"2.0","id":4,"method":"approval.confirm","params":{}}')).toBe(4)
-    expect(personFrame('{"jsonrpc":"2.0","id":5,"METHOD":"Approval.Authenticate"}')).toBe(5)
-    expect(personFrame('{"jsonrpc":"2.0","id":6,"method":"approval.\\u0063onfirm"}')).toBe(6)
-    expect(personFrame('[{"jsonrpc":"2.0","id":7,"method":"approval.confirm"}]')).toBe(null)
-    expect(personFrame('{"jsonrpc":"2.0","id":8,"method":"approval.challenge"}')).toBe(8)
-    expect(personFrame('{"jsonrpc":"2.0","id":9,"method":"approval.\\u0063hallenge"}')).toBe(9)
-  })
-  it('passes everything else on', () => {
-    expect(personFrame('{"jsonrpc":"2.0","id":1,"method":"approval.decide","params":{"token":""}}')).toBe(false)
-    expect(personFrame('{"jsonrpc":"2.0","id":1,"method":"session.submit","params":{"text":"authenticate me, confirm it"}}')).toBe(false)
-    expect(personFrame('{"jsonrpc":"2.0","id":1,"method":"session.submit","params":{"text":"caf\\u00e9"}}')).toBe(false)
-  })
-  it('stops a frame it can’t read that might be one', () => {
-    expect(personFrame('{"method":"approval.confirm"')).toBe(null)
   })
 })

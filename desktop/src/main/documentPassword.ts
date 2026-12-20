@@ -52,20 +52,3 @@ export async function unlock(connect: () => Promise<Transport>, input: unknown, 
     client?.close()
   }
 }
-
-// passwordFrame says whether a frame the renderer sent on the shared connection is a
-// document.password, which only unlock may make. Same shape as keyFrame.
-export function passwordFrame(frame: string): number | null | false {
-  if (!frame.includes('document.password')) return false
-  try {
-    const message = JSON.parse(frame) as { id?: unknown; method?: unknown } | { method?: unknown }[]
-    if (Array.isArray(message)) return message.some((m) => m?.method === 'document.password') ? null : false
-    if (message.method !== 'document.password') return false
-    return typeof message.id === 'number' ? message.id : null
-  } catch {
-    return false
-  }
-}
-
-export const passwordRefusal = (id: number) =>
-  JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32600, message: 'A password goes through the app’s own unlock call, not this connection.', data: { code: 'refused' } } })

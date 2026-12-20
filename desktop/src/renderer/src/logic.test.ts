@@ -5,7 +5,7 @@ import { answerOf, askFields, fieldProblem, sourceName, startValues, type AskFie
 import { parsePatch, sideBySide, visible } from './diff'
 import { sameBut } from './SessionFrame'
 import { sentence } from './sentence'
-import { addressParts, clampWidth, fit, keptUntil, keyName, showStep, takeoverWords, toPage, typed } from './browser'
+import { addressParts, originParts, clampWidth, fit, keptUntil, keyName, showStep, takeoverWords, toPage, typed } from './browser'
 import { authorizeHost, latestOffer, type McpApi, openAgreed, shellArg } from './McpSignIn'
 import { keepWarm, numberNeeds, startedBy } from './lists'
 import { sessionProblem, setupProblem } from './readiness'
@@ -558,5 +558,16 @@ describe('sign-ins and takeovers', () => {
     expect(takeoverWords('you')).toBeUndefined()
     expect(takeoverWords('other')).toMatch(/another window or the terminal/)
     expect(takeoverWords('left')).toMatch(/has closed/)
+  })
+})
+
+describe('originParts', () => {
+  it('keeps the registrable domain apart, so a long host is cut from its start', () => {
+    expect(originParts('https://accounts.google.com.x.y.evil.example')).toEqual({ head: 'https://accounts.google.com.x.y.', site: 'evil.example' })
+    expect(originParts('https://www.bbc.co.uk')).toEqual({ head: 'https://www.', site: 'bbc.co.uk' })
+    expect(originParts('http://localhost:5281')).toEqual({ head: 'http://', site: 'localhost:5281' })
+    expect(originParts('http://127.0.0.1:8080')).toEqual({ head: 'http://', site: '127.0.0.1:8080' })
+    expect(originParts('https://example.com')).toEqual({ head: 'https://', site: 'example.com' })
+    expect(originParts('javascript:alert(1)')).toEqual({ head: '', site: 'javascript:alert(1)' })
   })
 })

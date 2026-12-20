@@ -1,6 +1,6 @@
 import type { Transport } from '@ergonlabs/omni-client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { addKey, checked, keyFrame, refusal, scrub } from './keyAdd'
+import { addKey, checked, scrub, setGatewayKey } from './keyAdd'
 
 // A fake key, the only kind these tests use. Nothing here touches a keychain.
 const KEY = 'sk-test-c519-0000000000000000000000000000'
@@ -115,19 +115,28 @@ describe('addKey', () => {
   })
 })
 
-describe('the shared connection', () => {
-  it('won’t carry key.add', () => {
-    expect(keyFrame(JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'key.add', params: { provider: 'anthropic', key: KEY } }))).toBe(7)
-    expect(keyFrame(JSON.stringify([{ jsonrpc: '2.0', id: 8, method: 'key.add', params: {} }]))).toBeNull()
-    expect(JSON.parse(refusal(7))).toMatchObject({ id: 7, error: { data: { code: 'refused' } } })
+describe('setGatewayKey', () => {
+  it('sends the key in gateway.setKey alone, and answers without it', async () => {
+    const d = fakeDaemon((s) => (s.method === 'gateway.setKey' ? { result: {} } : { error: { code: -32601, message: 'no' } }))
+    expect(await setGatewayKey(d.connect, { name: 'openrouter', key: KEY })).toEqual({ ok: true })
+    const holding = d.frames.filter((f) => f.includes(KEY))
+    expect(holding).toHaveLength(1)
+    expect(JSON.parse(holding[0] as string)).toMatchObject({ method: 'gateway.setKey', params: { name: 'openrouter', key: KEY } })
+    expect(d.closed()).toBe(true)
   })
 
-  it('carries everything else, key.list and gateway.setKey included', () => {
-    for (const method of ['key.list', 'key.scope', 'key.remove', 'budget.setDayCap', 'gateway.setKey', 'session.submit']) {
-      expect(keyFrame(JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: {} }))).toBe(false)
-    }
-    // A message that only mentions it.
-    expect(keyFrame(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'session.submit', params: { text: 'how does key.add work?' } }))).toBe(false)
+  it('takes the key out of a refusal that quotes it', async () => {
+    const d = fakeDaemon(() => ({ error: { code: -32000, message: `bad key ${KEY}`, data: { code: 'invalid' } } }))
+    const answer = await setGatewayKey(d.connect, { name: 'openrouter', key: KEY })
+    expect(answer).toMatchObject({ ok: false, code: 'invalid' })
+    expect(JSON.stringify(answer)).not.toContain(KEY)
+  })
+
+  it('sends nothing without a gateway and a key', async () => {
+    const d = fakeDaemon(() => ({ result: {} }))
+    expect(await setGatewayKey(d.connect, { name: '', key: KEY })).toMatchObject({ ok: false })
+    expect(await setGatewayKey(d.connect, { name: 'g', key: ' ' })).toMatchObject({ ok: false })
+    expect(d.frames).toHaveLength(0)
   })
 })
 
