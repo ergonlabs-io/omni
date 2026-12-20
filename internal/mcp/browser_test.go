@@ -1528,8 +1528,9 @@ func (s *mockSite) serve(w http.ResponseWriter, r *http.Request) {
 			if f, ok := w.(http.Flusher); ok {
 				f.Flush()
 			}
-			// sleep: a megabyte every 50ms, as a slow site sends, so the cap is seen
-			// passing while the file still comes.
+			// A megabyte every 50ms, as a slow site sends, so the cap is seen passing
+			// while the file still comes.
+			// sleep: paced like a slow site, so the cap is seen while the file comes.
 			time.Sleep(50 * time.Millisecond)
 		}
 		return
