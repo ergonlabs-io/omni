@@ -32,9 +32,9 @@ func office(t *testing.T, parts map[string]string) []byte {
 
 func TestOnlyFilesAPersonReadsAreKept(t *testing.T) {
 	t.Parallel()
-	docx := office(t, map[string]string{"[Content_Types].xml": "<Types/>", "word/document.xml": "<w:document/>", "_rels/.rels": `<Relationships/>`})
-	linked := office(t, map[string]string{"[Content_Types].xml": "<Types/>", "word/document.xml": "<w:document/>", "word/_rels/document.xml.rels": `<Relationship TargetMode="External" Target="https://x.example/t"/>`})
-	macro := office(t, map[string]string{"[Content_Types].xml": "<Types/>", "word/document.xml": "<w:document/>", "word/vbaProject.bin": "x"})
+	docx := office(t, map[string]string{"[Content_Types].xml": okTypes, "word/document.xml": "<w:document/>", "_rels/.rels": `<Relationships/>`})
+	linked := office(t, map[string]string{"[Content_Types].xml": okTypes, "word/document.xml": "<w:document/>", "word/_rels/document.xml.rels": `<Relationship TargetMode="External" Target="https://x.example/t"/>`})
+	macro := office(t, map[string]string{"[Content_Types].xml": okTypes, "word/document.xml": "<w:document/>", "word/vbaProject.bin": "x"})
 	plainZip := office(t, map[string]string{"a.txt": "a"})
 	for _, c := range []struct {
 		name  string

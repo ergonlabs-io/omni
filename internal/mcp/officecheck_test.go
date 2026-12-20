@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-const okTypes = `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/></Types>`
+const okTypes = `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="bin" ContentType="application/octet-stream"/><Default Extension="docx" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document"/><Default Extension="png" ContentType="image/png"/><Default Extension="html" ContentType="text/html"/></Types>`
 
 // docx is a minimal Word document with parts beside its main one.
 func docx(t *testing.T, extra map[string]string) []byte {
@@ -60,6 +60,7 @@ func TestAnOfficeDocumentIsParsedNotSearched(t *testing.T) {
 		kept  bool
 	}{
 		"plain":                {nil, true},
+		"part with no type":    {map[string]string{"word/media/a.emf": "data"}, false},
 		"internal link":        {rel(`Type="http://x/image" Target="media/a.png"`), true},
 		"hyperlink kept out":   {rel(`Type="http://x/hyperlink" TargetMode="External" Target="https://x.example"`), false},
 		"single quotes":        {rel(`Type='http://x/image' TargetMode='External' Target='https://x.example'`), false},

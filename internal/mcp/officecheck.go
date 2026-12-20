@@ -177,6 +177,10 @@ func (c *officeCheck) part(f *zip.File) error {
 	base := path.Base(lower)
 	ct := c.contentType(lower)
 	switch {
+	case ct == "" && lower != "[content_types].xml":
+		// Office won't open a part the package gives no type, and what the checks
+		// below know of a part they partly learn from its type.
+		return errRefused(whyUnreadable)
 	case base == "vbaproject.bin" || base == "vbadata.xml" || strings.Contains("/"+lower, "/activex/"):
 		return errRefused(whyMacros)
 	case strings.HasPrefix(lower, "xl/externallinks/") || strings.HasPrefix(lower, "xl/querytables/") || lower == "xl/connections.xml" || strings.HasPrefix(lower, "xl/macrosheets/"):
