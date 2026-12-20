@@ -80,7 +80,7 @@ func TestAShortDialogLeavesOutOnlyOmnisWords(t *testing.T) {
 	command := "mv Photos/IMG_2201.jpg Photos/2026-07-14_IMG_2201.jpg"
 	r := escalated(command, "full", strings.Repeat("because ", 20), title, 3)
 	var b strings.Builder
-	Head(&b, r, "Photos", "", true, Why{Reasons: []string{"read the web"}, Marks: 1}, true)
+	Head(&b, r, Session{Name: "Photos"}, true, Why{Reasons: []string{"read the web"}, Marks: 1}, true)
 	if err := Body(&b, r, true); err != nil {
 		t.Fatal(err)
 	}

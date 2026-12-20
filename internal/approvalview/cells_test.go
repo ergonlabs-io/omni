@@ -59,7 +59,7 @@ func museumAskOf(t *testing.T, preview bool, rows [][]string, first int) event.A
 func dialog(t *testing.T, r event.ApprovalRequest, short bool) string {
 	t.Helper()
 	var b strings.Builder
-	Head(&b, r, strings.Repeat("W", longestName), "", true, longestWhy, short)
+	Head(&b, r, longestSession, true, longestWhy, short)
 	if err := Body(&b, r, short); err != nil {
 		t.Fatal(err)
 	}

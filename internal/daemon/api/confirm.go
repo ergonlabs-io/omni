@@ -263,6 +263,7 @@ type waitingRequest struct {
 	req     event.ApprovalRequest
 	tainted bool
 	why     approvalview.Why
+	prompt  string // the start of the session's first message, as written
 }
 
 func (c *call) waitingRequest(session event.SessionID, id event.ApprovalID) (waitingRequest, error) {
@@ -288,7 +289,7 @@ func (c *call) waitingRequest(session event.SessionID, id event.ApprovalID) (wai
 			return false
 		}
 		found = true
-		out = waitingRequest{meta, f.pending[i], f.tainted, approvalview.Why{Reasons: slices.Clone(f.taintWhy), Marks: f.taintMarks}}
+		out = waitingRequest{meta, f.pending[i], f.tainted, approvalview.Why{Reasons: slices.Clone(f.taintWhy), Marks: f.taintMarks}, f.firstWords}
 		return false
 	})
 	switch {
@@ -468,13 +469,7 @@ func containsOption(options []event.ApprovalOption, o event.ApprovalOption) bool
 // allows is all there.
 func (c *call) consent(w waitingRequest, p ConfirmParams, short bool) (string, error) {
 	var b strings.Builder
-	name, addr := w.meta.Name, ""
-	if c.s.cfg.Names != nil {
-		if n, a := c.s.cfg.Names.Of(w.meta.ID, w.meta.ProjectID); n != "" {
-			name, addr = n, a
-		}
-	}
-	approvalview.Head(&b, w.req, name, addr, w.tainted, w.why, short)
+	approvalview.Head(&b, w.req, c.askingSession(w), w.tainted, w.why, short)
 	if err := approvalview.Body(&b, w.req, short); err != nil {
 		return "", fmt.Errorf("%w: omni can't show you all of this request, so it can't be allowed", err)
 	}
@@ -506,6 +501,22 @@ func (c *call) consent(w waitingRequest, p ConfirmParams, short bool) (string, e
 	}
 	approvalview.Tail(&b, w.req, p.Decision)
 	return approvalview.Visible(b.String()), nil
+}
+
+// askingSession is which session a dialog names: by its name, else by the start of
+// its first message, which is what a client shows for it, so a person with several
+// sessions waiting can tell which one asks.
+func (c *call) askingSession(w waitingRequest) approvalview.Session {
+	who := approvalview.Session{Name: w.meta.Name, Prompt: w.prompt, Age: -1}
+	if c.s.cfg.Names != nil {
+		if n, a := c.s.cfg.Names.Of(w.meta.ID, w.meta.ProjectID); n != "" {
+			who.Name, who.Address = n, a
+		}
+	}
+	if w.meta.CreatedAtMs > 0 {
+		who.Age = max(c.s.now().Sub(time.UnixMilli(w.meta.CreatedAtMs)), 0)
+	}
+	return who
 }
 
 // askPersonFor is the prompt this system has, or nil for none.

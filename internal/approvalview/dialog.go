@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/describe"
 	"github.com/ergonlabs-io/omni/internal/event"
@@ -103,25 +104,74 @@ func markUpTo(s string, max int) (string, int) {
 	return Mark(string(runes[:lo])), len(runes) - lo
 }
 
+// Session is which session asks, as a dialog names it: its name, else the start of
+// its first message (what a client shows for it), else how long ago it started; and
+// where it is.
+type Session struct {
+	Name    string
+	Address string
+	Prompt  string        // the start of its first message, as written: Mark shows it all
+	Age     time.Duration // since it started, for one with neither; below zero is not known
+}
+
+// MaxPromptShown is how much of a session's first message a dialog shows, in bytes as
+// shown (Mark): enough to tell several waiting sessions apart, and few rows however
+// the request is written.
+const MaxPromptShown = 60
+
+// SessionWords is the line that says which session asks, each value of the session's
+// quoted.
+func SessionWords(s Session) string {
+	var b strings.Builder
+	switch {
+	case s.Name != "":
+		fmt.Fprintf(&b, "In the session %s", Mark(s.Name))
+	case s.Prompt != "":
+		// "begins": what is shown is the start of it, however much more there is. It
+		// names the session and isn't what a yes allows, so the rest goes uncounted.
+		// "message", not "request": whoever sent it, it is quoted, not omni's word.
+		marked, _ := markUpTo(s.Prompt, MaxPromptShown)
+		fmt.Fprintf(&b, "In the session whose first message begins %s", marked)
+	case s.Age < 0:
+		b.WriteString("In a session with no name or message yet")
+	default:
+		fmt.Fprintf(&b, "In a session started %s, with no name or message yet", agoWords(s.Age))
+	}
+	if s.Address != "" {
+		fmt.Fprintf(&b, " on %s", Mark(s.Address))
+	}
+	b.WriteString(".")
+	return b.String()
+}
+
+// agoWords is how long ago, in words, to the minute, hour or day below it.
+func agoWords(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return "less than a minute ago"
+	case d < 2*time.Minute:
+		return "a minute ago"
+	case d < time.Hour:
+		return fmt.Sprintf("%d minutes ago", int(d/time.Minute))
+	case d < 2*time.Hour:
+		return "an hour ago"
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%d hours ago", int(d/time.Hour))
+	}
+	return fmt.Sprintf("%d days ago", int(d/(24*time.Hour)))
+}
+
 // Head is the question, one plain line of what a yes does (describe.Step, worked out
-// again here rather than taken from the request), the session by its name and where
-// it is, and why the person is asked, only when it is because the session took in
-// something from outside, naming what. A short dialog names nothing of what was
-// taken in: the task shows that.
-func Head(w io.Writer, r event.ApprovalRequest, name, addr string, tainted bool, why Why, short bool) {
+// again here rather than taken from the request), which session asks and where it is
+// (SessionWords), and why the person is asked, only when it is because the session
+// took in something from outside, naming what. A short dialog names nothing of what
+// was taken in: the task shows that.
+func Head(w io.Writer, r event.ApprovalRequest, who Session, tainted bool, why Why, short bool) {
 	fmt.Fprintln(w, describe.Question(r))
 	if summary, _ := describe.Step(r); summary != "" {
 		fmt.Fprintln(w, summary)
 	}
-	if name == "" {
-		fmt.Fprint(w, "In a session with no name yet")
-	} else {
-		fmt.Fprintf(w, "In the session %s", Mark(name))
-	}
-	if addr != "" {
-		fmt.Fprintf(w, " on %s", Mark(addr))
-	}
-	fmt.Fprintln(w, ".")
+	fmt.Fprintln(w, SessionWords(who))
 	if tainted && short {
 		fmt.Fprintln(w, shortWhy)
 	} else if tainted {
@@ -268,6 +318,16 @@ func Tail(w io.Writer, r event.ApprovalRequest, decision event.ApprovalOption) {
 // make a request that fits here too long to show, and the dialog then refuses it.
 const longestName = 60
 
+// longestSession is the session line Fits allows for: a name as long as most, or a
+// first message shown as far as it ever is, whichever is the longer line.
+var longestSession = func() Session {
+	named, began := Session{Name: strings.Repeat("W", longestName)}, Session{Prompt: strings.Repeat("W", 10*MaxPromptShown)}
+	if len(SessionWords(named)) > len(SessionWords(began)) {
+		return named
+	}
+	return began
+}()
+
 // longestWhy is as long a why as a dialog shows, for Fits.
 var longestWhy = func() Why {
 	w := Why{Marks: 99999}
@@ -326,7 +386,7 @@ func Fits(r event.ApprovalRequest, tainted bool) bool {
 	}
 	for _, short := range []bool{false, true} {
 		var b strings.Builder
-		Head(&b, r, strings.Repeat("W", longestName), "", tainted, longestWhy, short)
+		Head(&b, r, longestSession, tainted, longestWhy, short)
 		if Body(&b, r, short) != nil || Rest(&b, r) != nil {
 			return false
 		}

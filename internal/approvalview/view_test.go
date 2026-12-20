@@ -263,7 +263,7 @@ func TestAPersonOnlyScheduleShowsItsTerms(t *testing.T) {
 		r := event.ApprovalRequest{ApprovalID: "apr-s", ReasonCode: reason, Title: terms, Subject: event.Subject{Type: "tool", Tool: "mcp", Command: "x",
 			Schedule: &event.ScheduleTerms{When: "every day at 9:00, until Friday 1 January 2027", Prompt: "p", Cron: "0 9 * * *"}}}
 		var head, body strings.Builder
-		Head(&head, r, "s", "", false, Why{}, false)
+		Head(&head, r, Session{Name: "s"}, false, Why{}, false)
 		if err := Body(&body, r, false); err != nil {
 			t.Fatal(err)
 		}

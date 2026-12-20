@@ -115,6 +115,7 @@ type fold struct {
 
 	activityMs int64     // the latest entry's time
 	prompt     string    // an excerpt of the first human prompt
+	firstWords string    // the start of the first human message's text, as it is: not cleaned (approvalview.Session)
 	lastTurn   *LastTurn // how the latest turn to finish ended
 	turnOpen   bool      // the log is inside a turn, whatever is or isn't running it
 	cutShort   bool      // this turn's response stopped before it was finished
@@ -133,7 +134,7 @@ type fold struct {
 
 // checkpointVersion marks what a saved fold means. Change it whenever fold.apply
 // starts reading a log differently, because a saved fold holds the old reading.
-const checkpointVersion = 16
+const checkpointVersion = 17
 
 // titleLength is how long a title taken from a prompt can be, in characters.
 const titleLength = 80
@@ -179,6 +180,9 @@ func (f *fold) apply(e event.Entry) {
 	case event.UserMessage:
 		if f.prompt == "" && b.Source == event.SourceHuman {
 			f.prompt = promptExcerpt(b.Content)
+		}
+		if f.firstWords == "" && b.Source == event.SourceHuman {
+			f.firstWords = firstWords(b.Content)
 		}
 	case event.ApprovalRequest:
 		if _, done := f.decided[b.ApprovalID]; done {
@@ -327,6 +331,24 @@ func promptExcerpt(parts []event.Part) string {
 	return event.Excerpt(strings.Join(text, " "), titleLength)
 }
 
+// firstWordsLength is how much of a first message a fold keeps for a dialog, in
+// characters: more than a dialog shows of it (approvalview.MaxPromptShown bytes).
+const firstWordsLength = 200
+
+// firstWords is the start of a message's text, as it was written, for the daemon's
+// dialog to quote: nothing is cleaned out of it, so the dialog's own marking shows
+// all of what is there.
+func firstWords(parts []event.Part) string {
+	var text []string
+	for _, p := range parts {
+		if p.Artifact == nil && p.Type == event.PartText {
+			text = append(text, p.Text)
+		}
+	}
+	runes := []rune(strings.Join(text, " "))
+	return string(runes[:min(len(runes), firstWordsLength)])
+}
+
 // endTurn ends the requests of a turn that's over. The loop writes that down before
 // it says so, and this is what a log with no such decision folds to: the same
 // thing, so a request can't outlive its turn in any log.
@@ -382,6 +404,7 @@ type foldFile struct {
 	Loose      []looseCall                                 `json:"loose,omitempty"`
 	ActivityMs int64                                       `json:"activityMs,omitempty"`
 	Prompt     string                                      `json:"prompt,omitempty"`
+	FirstWords string                                      `json:"firstWords,omitempty"`
 	LastTurn   *LastTurn                                   `json:"lastTurn,omitempty"`
 	TurnOpen   bool                                        `json:"turnOpen,omitempty"`
 	CutShort   bool                                        `json:"cutShort,omitempty"`
@@ -409,7 +432,7 @@ func (f *fold) file() foldFile {
 		Pending: f.pending, Decided: f.decided, InTurn: f.inTurn, Todo: f.todo, Stale: f.stale, Tasks: f.tasks,
 		Children: children, ForkedAt: f.forkedAt, Grants: f.grants, Network: f.network, GitWrite: f.gitWrite, Switched: f.switched, Family: f.family, Context: f.context,
 		Spent: f.spent, SpentAt: f.spentAt, Days: f.days, Loose: f.loose,
-		ActivityMs: f.activityMs, Prompt: f.prompt, LastTurn: f.lastTurn,
+		ActivityMs: f.activityMs, Prompt: f.prompt, FirstWords: f.firstWords, LastTurn: f.lastTurn,
 		TurnOpen: f.turnOpen, CutShort: f.cutShort,
 		Work: f.work.State(), Mail: f.mail.Waiting(),
 		Ending: f.ending, Resulted: f.resulted, Result: f.result, Hop: f.hop.hop,
@@ -422,7 +445,7 @@ func (s foldFile) fold() *fold {
 		pending: s.Pending, decided: s.Decided, inTurn: s.InTurn, todo: s.Todo, stale: s.Stale, tasks: s.Tasks,
 		forkedAt: s.ForkedAt, grants: s.Grants, network: s.Network, gitWrite: s.GitWrite, switched: s.Switched, family: s.Family, context: s.Context,
 		spent: s.Spent, spentAt: s.SpentAt, days: s.Days, loose: s.Loose,
-		activityMs: s.ActivityMs, prompt: s.Prompt, lastTurn: s.LastTurn,
+		activityMs: s.ActivityMs, prompt: s.Prompt, firstWords: s.FirstWords, lastTurn: s.LastTurn,
 		turnOpen: s.TurnOpen, cutShort: s.CutShort,
 		work: s.Work.Work(), mail: inbox.TallyOf(s.Mail),
 		ending: s.Ending, resulted: s.Resulted, result: s.Result, hop: hops{s.Hop},
