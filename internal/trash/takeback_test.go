@@ -21,7 +21,7 @@ func TestAKeptItemIsTheItem(t *testing.T) {
 			t.Errorf("%+v was taken", k)
 		}
 	}
-	it := Item{Path: "/T/a", name: "a", info: "a.trashinfo", dev: 1, ino: 2}
+	it := Item{Path: "/T/a", name: "a", info: "a.trashinfo", file: File{Dev: 1, Ino: 2, Born: 3, Changed: 4}}
 	if back, err := it.Kept().Item(); err != nil || back != it {
 		t.Errorf("%+v, %v", back, err)
 	}

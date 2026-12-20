@@ -26,11 +26,15 @@ type Kept struct {
 	System bool   `json:"system,omitempty"`
 	Dev    uint64 `json:"dev"`
 	Ino    uint64 `json:"ino"`
+	// Born and Changed are File's second factor, where there is one (Linux).
+	Born    int64 `json:"born,omitempty"`
+	Changed int64 `json:"ctime,omitempty"`
 }
 
 // Kept is the item, to be written down.
 func (it Item) Kept() Kept {
-	return Kept{Path: it.Path, Name: it.name, Info: it.info, System: it.system, Dev: it.dev, Ino: it.ino}
+	return Kept{Path: it.Path, Name: it.name, Info: it.info, System: it.system,
+		Dev: it.file.Dev, Ino: it.file.Ino, Born: it.file.Born, Changed: it.file.Changed}
 }
 
 // Item is the item written down, or an error if it can't be one: a name that isn't
@@ -45,7 +49,8 @@ func (k Kept) Item() (Item, error) {
 	case k.System && !filepath.IsAbs(k.Path):
 		return Item{}, errors.New("trash: nothing says where in the Trash it is")
 	}
-	return Item{Path: k.Path, name: k.Name, info: k.Info, system: k.System, dev: k.Dev, ino: k.Ino}, nil
+	return Item{Path: k.Path, name: k.Name, info: k.Info, system: k.System,
+		file: File{Dev: k.Dev, Ino: k.Ino, Born: k.Born, Changed: k.Changed}}, nil
 }
 
 // ErrNotTheSame is a TakeBack of an item the Trash no longer holds as it went in:
@@ -61,10 +66,10 @@ var ErrCopyLeft = errors.New("the file was copied out of the Trash, but is still
 // opened, says it is as it was. Nothing is deleted from the Trash: the file leaves
 // it, as one file, or stays. Anything else is ErrNotTheSame, or the error moving it.
 func (t *Trash) TakeBack(it Item, dir *os.File, name string, same func(*os.File) bool) (err error) {
-	if it.dev == 0 && it.ino == 0 {
+	if it.file.Dev == 0 && it.file.Ino == 0 {
 		return ErrNotTheSame
 	}
-	want := File{Dev: it.dev, Ino: it.ino}
+	want := it.file
 	var (
 		fromfd int
 		from   string
@@ -100,8 +105,10 @@ func (t *Trash) TakeBack(it Item, dir *os.File, name string, same func(*os.File)
 	}
 	f := os.NewFile(uintptr(fd), from)
 	defer f.Close()
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || !want.is(&st) || !same(f) {
+	// f is held open from here on, so the file's number can't be handed on while it
+	// moves: what lands is told from what was opened by device and inode (pinnedAs).
+	held, kind, err := lookFd(fd)
+	if err != nil || kind != unix.S_IFREG || !want.is(held) || !same(f) {
 		return ErrNotTheSame
 	}
 	if it.system {
@@ -119,8 +126,7 @@ func (t *Trash) TakeBack(it Item, dir *os.File, name string, same func(*os.File)
 			return os.ErrExist
 		}
 		if err == nil {
-			var at unix.Stat_t
-			if unix.Fstatat(int(dir.Fd()), name, &at, unix.AT_SYMLINK_NOFOLLOW) != nil || !want.is(&at) {
+			if at, _, err := Look(int(dir.Fd()), name); err != nil || !held.pinnedAs(at) {
 				if err := restoreRename(int(dir.Fd()), name, unix.AT_FDCWD, it.Path); err != nil {
 					return fmt.Errorf("%w, and it couldn't go back (%v): it is at %s", ErrChanged, err, filepath.Join(dir.Name(), name))
 				}

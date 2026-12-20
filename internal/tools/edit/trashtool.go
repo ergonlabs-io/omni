@@ -68,7 +68,7 @@ func (t *TrashTool) Judged() (files []TrashFile, ok bool) {
 	}
 	for _, tg := range t.judged.targets {
 		for _, f := range tg.files {
-			files = append(files, TrashFile{Path: f.abs, Disk: f.disk, Link: f.link, Dev: f.self.dev, Ino: f.self.ino})
+			files = append(files, TrashFile{Path: f.abs, Disk: f.disk, Link: f.link, Dev: f.self.Dev, Ino: f.self.Ino})
 		}
 	}
 	return files, true
@@ -115,10 +115,16 @@ type trashFailed struct {
 	Why  string `json:"why"`
 }
 
-// ident is a file by its device and inode: what it is, whatever its name.
-type ident struct{ dev, ino uint64 }
+// ident is a file by its device and inode, and on Linux a second factor, since an
+// inode's number goes to the next file made there: what it is, whatever its name
+// (see trash.File).
+type ident = trash.File
 
-func identOf(st *unix.Stat_t) ident { return ident{uint64(st.Dev), st.Ino} }
+// lookAt is what is at path, not followed if it is a link.
+func lookAt(dirfd int, name string) (ident, bool, error) {
+	f, kind, err := trash.Look(dirfd, name)
+	return f, kind == unix.S_IFLNK, err
+}
 
 // judgedFile is a file or folder as it was judged: its path, itself, and the folder
 // it is in.
@@ -171,12 +177,12 @@ func judgeTrashPaths(workspace string, paths []string) *trashJudgment {
 		if id, ok := parents[dir]; ok {
 			return id, nil
 		}
-		var st unix.Stat_t
-		if err := unix.Lstat(dir, &st); err != nil {
+		id, _, err := lookAt(unix.AT_FDCWD, dir)
+		if err != nil {
 			return ident{}, err
 		}
-		parents[dir] = identOf(&st)
-		return parents[dir], nil
+		parents[dir] = id
+		return id, nil
 	}
 	spelled := map[string]string{}
 	diskName := func(abs string) string {
@@ -210,15 +216,15 @@ func judgeTrashPaths(workspace string, paths []string) *trashJudgment {
 			if err != nil {
 				return err
 			}
-			var st unix.Stat_t
-			if err := unix.Lstat(q, &st); err != nil {
+			self, link, err := lookAt(unix.AT_FDCWD, q)
+			if err != nil {
 				return err
 			}
 			parent, err := parentOf(q)
 			if err != nil {
 				return err
 			}
-			jf := judgedFile{abs: q, disk: diskName(q), self: identOf(&st), parent: parent, link: st.Mode&unix.S_IFMT == unix.S_IFLNK}
+			jf := judgedFile{abs: q, disk: diskName(q), self: self, parent: parent, link: link}
 			if d.IsDir() {
 				// Folders count toward the bound as well: a tree of empty folders
 				// is no cheaper to walk.
@@ -329,11 +335,11 @@ func (t *TrashTool) run(ctx context.Context, env tools.Env) (tools.Result, error
 		// a file put at its name since is never deleted.
 		for _, d := range tg.dirs {
 			_ = inJudgedParent(env.Sandbox, d, func(dir *os.File, base string) error {
-				var st unix.Stat_t
-				if err := unix.Fstatat(int(dir.Fd()), base, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+				got, _, err := lookAt(int(dir.Fd()), base)
+				if err != nil {
 					return err
 				}
-				if identOf(&st) != d.self {
+				if !d.self.SameFolder(got) {
 					return errChanged
 				}
 				return unix.Unlinkat(int(dir.Fd()), base, unix.AT_REMOVEDIR)
@@ -403,11 +409,11 @@ func inJudgedParent(sb tools.Sandbox, jf judgedFile, f func(dir *os.File, name s
 		return err
 	}
 	defer d.Close()
-	var st unix.Stat_t
-	if err := unix.Fstat(int(d.Fd()), &st); err != nil {
+	got, _, err := lookAt(int(d.Fd()), ".")
+	if err != nil {
 		return err
 	}
-	if identOf(&st) != jf.parent {
+	if !jf.parent.SameFolder(got) {
 		return errChanged
 	}
 	return f(d, filepath.Base(jf.abs))
@@ -424,15 +430,14 @@ const trashFailedNote = "Don't move them to the Trash another way, and never int
 func (t *TrashTool) move(sb tools.Sandbox, jf judgedFile) (*trash.Item, error) {
 	var it trash.Item
 	err := inJudgedParent(sb, jf, func(d *os.File, base string) error {
-		var st unix.Stat_t
-		if err := unix.Fstatat(int(d.Fd()), base, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		got, _, err := lookAt(int(d.Fd()), base)
+		if err != nil {
 			return err
 		}
-		if identOf(&st) != jf.self {
+		if !jf.self.Same(got) {
 			return errChanged
 		}
-		var err error
-		it, err = t.bin.MoveSame(d, base, jf.abs, trash.File{Dev: jf.self.dev, Ino: jf.self.ino})
+		it, err = t.bin.MoveSame(d, base, jf.abs, jf.self)
 		return err
 	})
 	return &it, err

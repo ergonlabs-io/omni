@@ -86,10 +86,13 @@ func (t *Trash) moveSystem(dir *os.File, name string, want *File) (Item, error) 
 	if err := moveIn(dir, name, stage, name, want); err != nil {
 		return Item{}, t.err(name, err)
 	}
-	var st unix.Stat_t
-	if err := unix.Fstatat(int(stage.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+	// Held open while the program moves it, so that its number can't be handed to
+	// another file before the place the program names is looked at (pinnedAs).
+	fd, staged, _, err := pin(int(stage.Fd()), name)
+	if err != nil {
 		return Item{}, t.back(stage, at, name, dir, err)
 	}
+	defer unpin(fd)
 	src := filepath.Join(at, name)
 	out, runErr := t.sys.run(src)
 	// Whatever the program said, the file is either still here or it went.
@@ -100,9 +103,12 @@ func (t *Trash) moveSystem(dir *os.File, name string, want *File) (Item, error) 
 		}
 		return Item{}, t.back(stage, at, name, dir, runErr)
 	}
-	it := Item{name: name, system: true, dev: uint64(st.Dev), ino: st.Ino}
-	if dest := movedTo(out, src); dest != "" && sameFile(dest, it) {
-		it.Path = dest
+	it := Item{name: name, system: true, file: staged}
+	if dest := movedTo(out, src); dest != "" {
+		// As it is there, which is what a put back will find.
+		if got, kind, err := Look(unix.AT_FDCWD, dest); err == nil && (kind == unix.S_IFREG || kind == unix.S_IFLNK) && staged.pinnedAs(got) {
+			it.Path, it.file = dest, got
+		}
 	}
 	return it, nil
 }
@@ -172,7 +178,7 @@ func (s *system) run(path string) (string, error) {
 // movedTo reads where the program says it put src: it prints
 // `# Moved "<src>" to "<dest>"`. Anything else is no answer. A name can hold a line
 // break, so the destination runs to the last quote of the output; what it says is
-// believed only once the file there is the one that went (sameFile), which is what
+// believed only once the file there is the one that went (pinnedAs), which is what
 // proves it, not how it was read.
 func movedTo(out, src string) string {
 	prefix := `# Moved "` + src + `" to "`
@@ -193,14 +199,10 @@ func movedTo(out, src string) string {
 	return dest
 }
 
-// sameFile says path is the item, by device and inode, as a file or a link.
+// sameFile says path is the item, as a file or a link (see File.Same).
 func sameFile(path string, it Item) bool {
-	var st unix.Stat_t
-	if err := unix.Lstat(path, &st); err != nil {
-		return false
-	}
-	kind := st.Mode & unix.S_IFMT
-	return (kind == unix.S_IFREG || kind == unix.S_IFLNK) && uint64(st.Dev) == it.dev && st.Ino == it.ino
+	got, kind, err := Look(unix.AT_FDCWD, path)
+	return err == nil && (kind == unix.S_IFREG || kind == unix.S_IFLNK) && it.file.Same(got)
 }
 
 // restoreSystem moves an item back out of the system's Trash, by the path it has

@@ -78,10 +78,10 @@ type Item struct {
 	name string
 	info string // its .trashinfo, on Linux
 	// system says the system put it there. Path is then what the system said, and
-	// empty if that couldn't be confirmed; dev and ino are the file's, so that what
-	// is taken out again is the same file.
-	system   bool
-	dev, ino uint64
+	// empty if that couldn't be confirmed; file is the file as it landed, so that
+	// what is taken out again is the same file.
+	system bool
+	file   File
 }
 
 // ErrNotAFile is a Move of something that isn't a file or a link.
@@ -94,8 +94,48 @@ func (t *Trash) Move(dir *os.File, name, original string) (Item, error) {
 	return t.move(dir, name, original, nil)
 }
 
-// File is a file by its device and inode.
-type File struct{ Dev, Ino uint64 }
+// File is a file by what tells it from every other: its device and inode and, where
+// an inode's number is handed to the next file made once a file is removed (Linux),
+// a second factor. That is when it was made (Born, in nanoseconds) where the
+// filesystem keeps it, and otherwise when its inode last changed (Changed), which
+// is stricter: a file written to, or chmodded, since it was looked at isn't the same
+// either. On macOS both are zero.
+type File struct {
+	Dev, Ino      uint64
+	Born, Changed int64
+}
+
+// Look is the file at name in the folder dirfd is open on (unix.AT_FDCWD for a
+// path), not followed if it is a link, and its kind (unix.S_IFREG and so on).
+func Look(dirfd int, name string) (File, uint32, error) {
+	return look(dirfd, name, unix.AT_SYMLINK_NOFOLLOW)
+}
+
+// Same says g is the file f is. Where a second factor is needed, a File without
+// one is the same as nothing: whatever wrote it down didn't say enough to tell.
+func (f File) Same(g File) bool {
+	if secondFactor && f.Born == 0 && f.Changed == 0 {
+		return false
+	}
+	return f == g
+}
+
+// SameFolder is Same for a folder, which leaves out when its inode last changed:
+// that changes each time a name in it comes or goes. Where its filesystem doesn't
+// keep when it was made, a folder is told by device and inode alone; what is in it
+// is still told by Same.
+func (f File) SameFolder(g File) bool {
+	return f.Dev == g.Dev && f.Ino == g.Ino && f.Born == g.Born
+}
+
+// pinnedAs says g, looked at after a rename, is f, looked at through a descriptor
+// still held open (pin): its number can't have been handed on, so device and inode
+// say it. The rename changes when its inode last changed, and on overlayfs a rename
+// that copies a file up to the upper layer gives it a new birth time, so neither is
+// compared.
+func (f File) pinnedAs(g File) bool {
+	return f.Dev == g.Dev && f.Ino == g.Ino
+}
 
 // ErrChanged is a MoveSame whose name no longer held the file it was to move.
 var ErrChanged = errors.New("it changed after you were asked, so it was left where it is")
@@ -112,14 +152,14 @@ func (t *Trash) move(dir *os.File, name, original string, want *File) (Item, err
 	if name == "" || strings.ContainsRune(name, '/') || name == "." || name == ".." {
 		return Item{}, fmt.Errorf("trash: %q isn't a name in a folder", name)
 	}
-	var st unix.Stat_t
-	if err := unix.Fstatat(int(dir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+	got, kind, err := Look(int(dir.Fd()), name)
+	if err != nil {
 		return Item{}, t.err(name, err)
 	}
-	if kind := st.Mode & unix.S_IFMT; kind != unix.S_IFREG && kind != unix.S_IFLNK {
+	if kind != unix.S_IFREG && kind != unix.S_IFLNK {
 		return Item{}, fmt.Errorf("trash: %s: %w", name, ErrNotAFile)
 	}
-	if !want.is(&st) {
+	if !want.is(got) {
 		return Item{}, t.err(name, ErrChanged)
 	}
 	if t.sys != nil {
@@ -156,9 +196,8 @@ func (t *Trash) move(dir *os.File, name, original string, want *File) (Item, err
 			return Item{}, t.err(name, err)
 		}
 		// What is in the Trash now, so that taking it back out takes this file only.
-		var in unix.Stat_t
-		if unix.Fstatat(int(files.Fd()), candidate, &in, unix.AT_SYMLINK_NOFOLLOW) == nil {
-			it.dev, it.ino = uint64(in.Dev), in.Ino
+		if in, _, err := Look(int(files.Fd()), candidate); err == nil {
+			it.file = in
 		}
 		return it, nil
 	}
@@ -302,17 +341,29 @@ func infoText(original string, at time.Time) string {
 // moveIn moves from, in fromDir, to to in toDir, and never over something already
 // there: that is os.ErrExist. Across disks it copies and then removes.
 //
-// With want, only that file moves: what a rename took is looked at where it landed,
-// and one that isn't want goes back, by a rename that can't replace anything (if even
-// that fails, the error says where it is); a copy checks the file it opened.
+// With want, only that file moves: it is held open and checked before the rename
+// (pin), what the rename took is looked at where it landed, and one that isn't the
+// file held goes back, by a rename that can't replace anything (if even that fails,
+// the error says where it is); a copy checks the file it opened.
 func moveIn(fromDir *os.File, from string, toDir *os.File, to string, want *File) error {
+	var held File
+	if want != nil {
+		fd, got, _, err := pin(int(fromDir.Fd()), from)
+		if err != nil {
+			return err
+		}
+		defer unpin(fd)
+		if !want.is(got) {
+			return ErrChanged
+		}
+		held = got
+	}
 	err := renameExcl(int(fromDir.Fd()), from, int(toDir.Fd()), to)
 	if errors.Is(err, unix.EEXIST) {
 		return os.ErrExist
 	}
 	if err == nil && want != nil {
-		var st unix.Stat_t
-		if err := unix.Fstatat(int(toDir.Fd()), to, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil || !want.is(&st) {
+		if got, _, err := Look(int(toDir.Fd()), to); err != nil || !held.pinnedAs(got) {
 			if err := renameExcl(int(toDir.Fd()), to, int(fromDir.Fd()), from); err != nil {
 				return fmt.Errorf("%w, and it couldn't go back (%v): it is at %s", ErrChanged, err, filepath.Join(toDir.Name(), to))
 			}
@@ -329,21 +380,21 @@ func moveIn(fromDir *os.File, from string, toDir *os.File, to string, want *File
 	return unix.Unlinkat(int(fromDir.Fd()), from, 0)
 }
 
-// is says st is the file wanted; any file is, with nothing wanted.
-func (w *File) is(st *unix.Stat_t) bool {
-	return w == nil || (uint64(st.Dev) == w.Dev && st.Ino == w.Ino)
+// is says got is the file wanted; any file is, with nothing wanted.
+func (w *File) is(got File) bool {
+	return w == nil || w.Same(got)
 }
 
 // copyIn copies a file or a link to a name that mustn't exist yet, durably.
 func copyIn(fromfd int, from string, toDir *os.File, to string, want *File) error {
-	var st unix.Stat_t
-	if err := unix.Fstatat(fromfd, from, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+	got, kind, err := look(fromfd, from, unix.AT_SYMLINK_NOFOLLOW)
+	if err != nil {
 		return err
 	}
-	if !want.is(&st) {
+	if !want.is(got) {
 		return ErrChanged
 	}
-	if st.Mode&unix.S_IFMT == unix.S_IFLNK {
+	if kind == unix.S_IFLNK {
 		buf := make([]byte, unix.PathMax)
 		n, err := unix.Readlinkat(fromfd, from, buf)
 		if err != nil {
@@ -361,10 +412,11 @@ func copyIn(fromfd int, from string, toDir *os.File, to string, want *File) erro
 	}
 	src := os.NewFile(uintptr(in), from)
 	defer src.Close()
+	var st unix.Stat_t
 	if err := unix.Fstat(in, &st); err != nil {
 		return err
 	}
-	if !want.is(&st) {
+	if got, _, err := lookFd(in); err != nil || !want.is(got) {
 		return ErrChanged
 	}
 	out, err := unix.Openat(int(toDir.Fd()), to, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, uint32(st.Mode&0o777))

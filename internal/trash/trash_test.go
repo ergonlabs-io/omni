@@ -307,11 +307,10 @@ func TestMoveSameMovesOnlyThatFile(t *testing.T) {
 	tr := New(filepath.Join(home, ".Trash"), runtime.GOOS == "linux")
 	dir, f := folder(t)
 	write(t, filepath.Join(dir, "notes.txt"), "asked about")
-	var st unix.Stat_t
-	if err := unix.Lstat(filepath.Join(dir, "notes.txt"), &st); err != nil {
+	judged, _, err := Look(unix.AT_FDCWD, filepath.Join(dir, "notes.txt"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	judged := File{Dev: uint64(st.Dev), Ino: st.Ino}
 	// Another file at the name now: it stays where it is.
 	if err := os.Rename(filepath.Join(dir, "notes.txt"), filepath.Join(dir, "kept.txt")); err != nil {
 		t.Fatal(err)
