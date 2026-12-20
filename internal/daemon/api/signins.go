@@ -292,14 +292,20 @@ func (c *call) browserSignOut(p BrowserSignOutParams) (BrowserSignOutResult, err
 		return BrowserSignOutResult{}, fail(rpcServerError, CodeBrowserRefused, "Signing out of %s didn't finish, as the browser didn't answer, so %s may still be signed in. Try again, or clear the project's browser to remove everything.", site, site)
 	}
 	var got struct {
-		Removed     int  `json:"removed"`
-		Left        int  `json:"left"`
-		Storage     int  `json:"storage"`
-		StorageLeft int  `json:"storageLeft"`
-		CacheLeft   bool `json:"cacheLeft"`
+		Site        string `json:"site"`
+		Unfinished  bool   `json:"unfinished"`
+		Removed     int    `json:"removed"`
+		Left        int    `json:"left"`
+		Storage     int    `json:"storage"`
+		StorageLeft int    `json:"storageLeft"`
+		CacheLeft   bool   `json:"cacheLeft"`
 	}
-	if err := json.Unmarshal(raw, &got); err != nil {
+	// An answer for another site, or none, says nothing about this one.
+	if err := json.Unmarshal(raw, &got); err != nil || got.Site != site {
 		return BrowserSignOutResult{}, fail(rpcServerError, CodeBrowserRefused, "Signing out of %s didn't finish, as the browser's answer couldn't be read, so %s may still be signed in. Try again, or clear the project's browser to remove everything.", site, site)
+	}
+	if got.Unfinished {
+		return BrowserSignOutResult{}, fail(rpcServerError, CodeBrowserRefused, "Signing out of %s stopped part way, so %s may still be signed in. Try again, or clear the project's browser to remove everything.", site, site)
 	}
 	if got.Left != 0 {
 		return BrowserSignOutResult{}, fail(rpcServerError, CodeBrowserRefused, "Some of %s's cookies couldn't be removed. Clear the project's browser to remove everything.", site)

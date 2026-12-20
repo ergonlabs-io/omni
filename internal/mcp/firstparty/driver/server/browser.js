@@ -4815,9 +4815,19 @@ function within(deadline, p) {
 // be cleared by site, and may hold a signed-in page, so all of it goes.
 //
 // It answers with what is left, as read after the clears, never with what it asked
-// for: a cookie or storage clear that was late counts as left.
+// for: a cookie or storage clear that was late or failed counts as left. One that
+// stopped part way answers unfinished, never as a clean sign-out.
 async function signOut(site) {
   if (!SITE.test(site)) refuse('That isn\'t a site omni can sign out of.');
+  try {
+    return await clearSite(site);
+  } catch (e) {
+    process.stderr.write(`omni.browser: signout: ${firstLine(e)}\n`);
+    return { site, unfinished: true };
+  }
+}
+
+async function clearSite(site) {
   const began = Date.now();
   const deadline = began + SIGNOUT_MS;
   const under = underSite(site);
@@ -4844,9 +4854,11 @@ async function signOut(site) {
   }
   const cdp = await within(deadline, storageSession(open));
   // What a page stored in the last few seconds may not be on disk yet, so a storage
-  // clear that didn't answer is taken as leaving something, whatever the disk says.
-  const storageCleared = cdp !== LATE &&
-    (await within(deadline, Promise.all([...origins].map((origin) => cdp.send('Storage.clearDataForOrigin', { origin, storageTypes: STORES }).catch(() => {}))))) !== LATE;
+  // clear that didn't answer, or failed, is taken as leaving something, whatever the
+  // disk says.
+  const done = cdp === LATE ? LATE :
+    await within(deadline, Promise.all([...origins].map((origin) => cdp.send('Storage.clearDataForOrigin', { origin, storageTypes: STORES }).then(() => true, () => false))));
+  const storageCleared = done !== LATE && done.every(Boolean);
   // Chrome has written a clear to disk by the time it answers, so the profile says
   // what is left.
   const onDisk = [...storedOrigins().keys()].filter(ours).length;

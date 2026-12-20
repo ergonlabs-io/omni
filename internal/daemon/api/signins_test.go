@@ -104,6 +104,18 @@ func TestASignOutThatDidntFinishNamesTheSite(t *testing.T) {
 	if e := refused(t, c, "browser.signOut", signOut, CodeBrowserRefused); !strings.Contains(e.Message, "storage couldn't be removed") {
 		t.Fatalf("storage left, refused with %q", e.Message)
 	}
+	// A sign-out that stopped part way, or an answer that isn't about the site, is
+	// never success.
+	f.signedOut = `{"site":"shop.example","unfinished":true}`
+	if e := refused(t, c, "browser.signOut", signOut, CodeBrowserRefused); !strings.Contains(e.Message, "Signing out of shop.example stopped part way") {
+		t.Fatalf("unfinished, refused with %q", e.Message)
+	}
+	for _, answer := range []string{`{}`, `null`, `{"site":"other.example","removed":1,"left":0}`} {
+		f.signedOut = answer
+		if e := refused(t, c, "browser.signOut", signOut, CodeBrowserRefused); !strings.Contains(e.Message, "may still be signed in") {
+			t.Fatalf("%s: refused with %q", answer, e.Message)
+		}
+	}
 	// A count that couldn't be read is never success.
 	f.signedOut = `{"site":"shop.example","removed":0,"left":-1,"storage":0,"storageLeft":0}`
 	refused(t, c, "browser.signOut", signOut, CodeBrowserRefused)

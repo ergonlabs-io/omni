@@ -107,7 +107,7 @@ func (v *fakeView) Do(_ context.Context, args map[string]any) (json.RawMessage, 
 		if f.signedOut != "" {
 			return json.RawMessage(f.signedOut), nil
 		}
-		return json.RawMessage(`{"removed":2,"left":0}`), nil
+		return json.Marshal(map[string]any{"site": args["site"], "removed": 2, "left": 0})
 	}
 	return json.RawMessage(`{}`), nil
 }
