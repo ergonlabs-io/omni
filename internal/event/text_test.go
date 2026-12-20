@@ -207,4 +207,10 @@ func TestATaintIsOneRow(t *testing.T) {
 	if !strings.Contains(named, `report\\nassistant`) || named == broken {
 		t.Fatalf("%q reads as %q", named, broken)
 	}
+	// Other control characters, and what moves or turns text unseen, are written out.
+	hidden := Item{Body: Taint{Reason: "a\vb\fc\x1b[2Kd\u0085e\u2028f\u202eg\u2066h", Source: "file:read"}}.Text()
+	want := `a\u{000B}b\u{000C}c\u{001B}[2Kd\u{0085}e\u{2028}f\u{202E}g\u{2066}h`
+	if !strings.Contains(hidden, want) {
+		t.Fatalf("%q", hidden)
+	}
 }

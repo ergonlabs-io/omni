@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -337,7 +338,7 @@ func (c Compaction) text() string {
 // hold a line break: on its own line, the rest of it would read as a row of its own.
 // So the mark is one row, its line breaks written out.
 func (t Taint) text() string {
-	reason, source := oneRow.Replace(t.Reason), oneRow.Replace(t.Source)
+	reason, source := oneRow(t.Reason), oneRow(t.Source)
 	if t.By == "" {
 		return fmt.Sprintf("tainted: %s (%s)", reason, source)
 	}
@@ -345,8 +346,43 @@ func (t Taint) text() string {
 }
 
 // oneRow writes out what would start a new row or column, and doubles a backslash, so
-// a name that holds a backslash and an n reads apart from one with a line break.
-var oneRow = strings.NewReplacer(`\`, `\\`, "\n", `\n`, "\r", `\r`, "\t", `\t`)
+// a name that holds a backslash and an n reads apart from one with a line break. Any
+// other control character, and what moves or turns text on a terminal without being
+// seen (a line or paragraph separator, a direction mark or override), is written out
+// as \u{XXXX}, so a name can't make a row look like something else.
+func oneRow(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r == '\\':
+			b.WriteString(`\\`)
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\r':
+			b.WriteString(`\r`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case unicode.IsControl(r), unseen(r):
+			fmt.Fprintf(&b, `\u{%04X}`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// unseen are the format characters that move or turn text without showing: the line
+// and paragraph separators, and the direction marks, embeddings, overrides and
+// isolates.
+func unseen(r rune) bool {
+	switch {
+	case r == 0x2028, r == 0x2029, r == 0x061C, r == 0x200E, r == 0x200F:
+		return true
+	case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
+		return true
+	}
+	return false
+}
 
 func (n Notice) text() string { return fmt.Sprintf("%s %s: %s", n.Level, n.Code, n.Text) }
 
