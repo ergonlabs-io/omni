@@ -324,12 +324,19 @@ func (c Compaction) text() string {
 	return fmt.Sprintf("compacted %d-%d: %s", c.Summarises.From, c.Summarises.To, c.Summary)
 }
 
+// A taint's reason names what was read, a file name among it, and a file name can
+// hold a line break: on its own line, the rest of it would read as a row of its own.
+// So the mark is one row, its line breaks written out.
 func (t Taint) text() string {
+	reason, source := oneRow.Replace(t.Reason), oneRow.Replace(t.Source)
 	if t.By == "" {
-		return fmt.Sprintf("tainted: %s (%s)", t.Reason, t.Source)
+		return fmt.Sprintf("tainted: %s (%s)", reason, source)
 	}
-	return fmt.Sprintf("tainted by a %s: %s (%s)", t.By, t.Reason, t.Source)
+	return fmt.Sprintf("tainted by a %s: %s (%s)", t.By, reason, source)
 }
+
+// oneRow writes out what would start a new row or column.
+var oneRow = strings.NewReplacer("\n", `\n`, "\r", `\r`, "\t", `\t`)
 
 func (n Notice) text() string { return fmt.Sprintf("%s %s: %s", n.Level, n.Code, n.Text) }
 

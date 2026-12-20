@@ -50,13 +50,35 @@ func TaintOutside(tool, path string) event.Taint {
 // TaintCommandReads is a command that could read folders of a person's outside the
 // project, by the tool that ran it. Omni can't see what it read, so the reason names
 // the folders it could.
+// The folders are named up to maxReadsNamed of them and maxReadsReason bytes, as the
+// reason is shown wherever the mark is, and a command's folders have no bound.
 func TaintCommandReads(tool string, reads []string) event.Taint {
 	reason := "a command that could read folders outside the project"
-	if len(reads) > 0 {
-		reason += ": " + strings.Join(reads, ", ")
+	named := 0
+	for i, r := range reads {
+		if i == maxReadsNamed || (i > 0 && len(reason)+len(r) > maxReadsReason) {
+			break
+		}
+		if len(r) > maxReadsReason {
+			r = strings.ToValidUTF8(r[:maxReadsReason], "") + "…"
+		}
+		if i == 0 {
+			reason += ": " + r
+		} else {
+			reason += ", " + r
+		}
+		named++
+	}
+	if more := len(reads) - named; more > 0 {
+		reason += fmt.Sprintf(", and %d more", more)
 	}
 	return event.Taint{Reason: reason, Source: "file:" + tool, By: event.TaintPeer, Via: event.TaintViaFile}
 }
+
+const (
+	maxReadsNamed  = 8
+	maxReadsReason = 600
+)
 
 // TaintDownloaded is a file a browser or a mail client saved, which carries the mark
 // they leave (see downloadmark), by the tool that showed it. Where it is doesn't

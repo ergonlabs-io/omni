@@ -5,6 +5,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 )
@@ -434,5 +436,26 @@ func TestReadingTheSystemsOwnFilesDoesNotTaint(t *testing.T) {
 	dir := t.TempDir()
 	if InCache(Caches(), dir) {
 		t.Errorf("a temp folder counted as the system's: %s", dir)
+	}
+}
+
+// A command's folders have no bound, and its mark's reason is shown wherever the mark
+// is: it names some of them and says how many more.
+func TestACommandsReadsAreNamedWithinABound(t *testing.T) {
+	t.Parallel()
+	var reads []string
+	for i := range 40 {
+		reads = append(reads, fmt.Sprintf("/Users/someone/folder-%02d", i))
+	}
+	got := TaintCommandReads("bash", reads).Reason
+	if !strings.Contains(got, "/Users/someone/folder-00") || !strings.HasSuffix(got, fmt.Sprintf(", and %d more", 40-maxReadsNamed)) || len(got) > maxReadsReason+100 {
+		t.Fatalf("%q", got)
+	}
+	long := TaintCommandReads("bash", []string{"/" + strings.Repeat("é", 2000), "/b"}).Reason
+	if len(long) > maxReadsReason+100 || !utf8.ValidString(long) || !strings.HasSuffix(long, ", and 1 more") {
+		t.Fatalf("%d bytes: %q", len(long), long)
+	}
+	if got := TaintCommandReads("bash", []string{"/a", "/b"}).Reason; got != "a command that could read folders outside the project: /a, /b" {
+		t.Fatalf("%q", got)
 	}
 }
