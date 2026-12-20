@@ -7,9 +7,11 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"unsafe"
 
+	"github.com/creack/pty"
 	"golang.org/x/sys/unix"
 )
 
@@ -43,6 +45,7 @@ var (
 
 const (
 	sandboxFilterNone       = 0
+	sandboxFilterPath       = 1
 	sandboxFilterGlobalName = 2
 	// sandboxCheckNoReport keeps the check out of the system log as a violation.
 	sandboxCheckNoReport = 0x40000000
@@ -117,8 +120,68 @@ func carries(pid int, mark, control string) (yes, unsure bool) {
 
 // answer is carries, and says as well whether pid had gone by the time it was asked.
 func answer(pid int, mark, control string) (yes, unsure, gone bool) {
-	lookup := func(name string) int {
-		return checkSandbox(pid, "mach-lookup", sandboxFilterGlobalName|sandboxCheckNoReport, name)
+	return answerTo(pid, lookupQuery(mark, control))
+}
+
+// sandboxQuery is one operation on a name asked of a process's sandbox, and a control
+// name like it that no profile of omni's allows, to tell a sandbox naming it from one
+// that allows anything of the kind.
+type sandboxQuery struct {
+	op      string
+	filter  uintptr
+	name    string
+	control string
+}
+
+// lookupQuery asks about a command's mark: see Command.Mark.
+func lookupQuery(mark, control string) sandboxQuery {
+	return sandboxQuery{op: "mach-lookup", filter: sandboxFilterGlobalName, name: mark, control: control}
+}
+
+// ttyQuery asks about writing to a terminal device. Only a command's own profile names
+// one (see Command.TTY), as a literal. The control is a real pty that omni opened and
+// keeps, and gives to no command: a sandbox that lets a process write to any terminal,
+// as many of the system's own do (by a pattern of names, or by the kind of file),
+// allows that one too, and so isn't one naming this device. A name that no device has
+// wouldn't do, as a sandbox may allow only what is a terminal. Without the control
+// there is no query: ok is false.
+func ttyQuery(path string) (q sandboxQuery, ok bool) {
+	control := controlTerminal()
+	if control == "" || control == path {
+		return sandboxQuery{}, false
+	}
+	return sandboxQuery{op: "file-write-data", filter: sandboxFilterPath, name: path, control: control}, true
+}
+
+// controlTerminal is the name of the pty ttyQuery asks about as its control, opened
+// once and kept open, so its name stays its own. It is opened apart from the cap on
+// held terminals, and tried again after a failure: without it no held terminal is
+// ever let go.
+func controlTerminal() string {
+	controlMu.Lock()
+	defer controlMu.Unlock()
+	if controlKept == nil {
+		master, tty, err := pty.Open()
+		if err != nil {
+			return ""
+		}
+		controlName = tty.Name()
+		tty.Close()
+		controlKept = master // the master stays open for as long as omni runs
+	}
+	return controlName
+}
+
+var (
+	controlMu   sync.Mutex
+	controlKept *os.File
+	controlName string
+)
+
+// answerTo is answer for any query.
+func answerTo(pid int, q sandboxQuery) (yes, unsure, gone bool) {
+	ask := func(name string) int {
+		return checkSandbox(pid, q.op, q.filter|sandboxCheckNoReport, name)
 	}
 	switch checkSandbox(pid, "", sandboxFilterNone, "") {
 	case 1:
@@ -127,13 +190,13 @@ func answer(pid int, mark, control string) (yes, unsure, gone bool) {
 	default:
 		return false, false, false
 	}
-	switch lookup(mark) {
+	switch ask(q.name) {
 	case 1:
 		return false, true, false
 	case -1:
 		return false, false, true
 	}
-	switch lookup(control) {
+	switch ask(q.control) {
 	case 1:
 		return true, false, false
 	case -1:
@@ -205,7 +268,13 @@ func scanMarked(mark string, found func(pid int, control string)) (seen int, who
 	if mark == "" {
 		return 0, true
 	}
-	control := controlFor(mark)
+	q := lookupQuery(mark, controlFor(mark))
+	return scanFor(q, func(pid int) { found(pid, q.control) })
+}
+
+// scanFor is scanMarked for any query: it calls found for each process whose sandbox
+// allows q's name and not its control.
+func scanFor(q sandboxQuery, found func(pid int)) (seen int, whole bool) {
 	uid, self := uint32(os.Getuid()), os.Getpid()
 	procs, err := readProcs()
 	if err != nil {
@@ -237,7 +306,7 @@ func scanMarked(mark string, found func(pid int, control string)) (seen int, who
 		if !ok || parent <= 1 || dying[parent] {
 			return false
 		}
-		if yes, unsure, gone := answer(parent, mark, control); yes || unsure || gone {
+		if yes, unsure, gone := answerTo(parent, q); yes || unsure || gone {
 			return false
 		}
 		p, err := readProc(parent)
@@ -246,11 +315,11 @@ func scanMarked(mark string, found func(pid int, control string)) (seen int, who
 	// ask returns those whose answer was unsure, or who had gone.
 	ask := func(pids []int) (doubt []int) {
 		for _, pid := range pids {
-			yes, unsure, gone := answer(pid, mark, control)
+			yes, unsure, gone := answerTo(pid, q)
 			switch {
 			case yes:
 				seen++
-				found(pid, control)
+				found(pid)
 			case (unsure || gone) && !vouched(pid):
 				doubt = append(doubt, pid)
 			}
@@ -282,6 +351,28 @@ func scanMarked(mark string, found func(pid int, control string)) (seen int, who
 			return seen, false
 		}
 	}
+}
+
+// terminalHolders counts the processes whose sandbox lets them write to the terminal
+// at path, and says whether the count is whole, as scanMarked does for a mark. A
+// process that left its command's group and outran the mark sweep is still in the
+// sandbox that names the device, open or not.
+func terminalHolders(path string) (seen int, whole bool) {
+	q, ok := ttyQuery(path)
+	if !ok {
+		return 0, false
+	}
+	return scanFor(q, func(int) {})
+}
+
+// stillMarked says something may still carry mark: it found one, or couldn't be sure.
+// It ends nothing.
+func stillMarked(mark string) bool {
+	if mark == "" {
+		return false
+	}
+	seen, whole := scanMarked(mark, func(int, string) {})
+	return seen > 0 || !whole
 }
 
 // markRounds is how many times scanMarked reads the table again for what is new.

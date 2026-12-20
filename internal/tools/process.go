@@ -67,7 +67,8 @@ type spawn struct {
 // starts can be signalled as one group. Its lifetime isn't tied to the call
 // that started it: the owner stops it, or it ends by itself.
 type process struct {
-	tty     bool // stream is a pty's master
+	tty     bool   // stream is a pty's master
+	ttyPath string // the pty's device, when a profile names it: see Command.TTY
 	cmd     *exec.Cmd
 	pgid    int
 	wrapped bool
@@ -122,6 +123,7 @@ func startProcess(s spawn) (*process, error) {
 	}
 	p := &process{
 		tty:     s.TTY,
+		ttyPath: s.terminal.name(),
 		cmd:     cmd,
 		pgid:    cmd.Process.Pid,
 		wrapped: s.Wrapped,
@@ -312,17 +314,32 @@ func (p *process) reap() {
 	p.leftRunning = !gone // never so when nothing was found: see endMarked
 
 	p.drain()
-	if p.tty && (p.leftRunning || p.escaped) {
-		// Something may still hold the terminal, and the profile it runs under names
-		// that device. Closed, its name could go to a person's next terminal, which
-		// that something could then write to, so it is kept for as long as omni runs.
-		holdTerminal(p.stream)
+	if p.tty && (p.leftRunning || p.escaped || p.ttyPath != "" && !terminalFree(p.ttyPath)) {
+		// Something may still hold the terminal, or open it again: the profile it
+		// runs under names that device. Closed, its name could go to a person's next
+		// terminal, which that something could then write to, so it is kept until
+		// nothing can (holdTerminal).
+		holdTerminal(p.stream, p.ttyPath, p.mark)
 	} else {
 		p.stream.Close()
 	}
 	if (p.leftRunning || p.escaped) && p.left != nil {
 		p.left()
 	}
+}
+
+// terminalFree says no process's sandbox lets it write to the terminal at path:
+// markQuiet whole answers in a row that find none, as endMarked asks of a mark.
+func terminalFree(path string) bool {
+	for i := range markQuiet {
+		if i > 0 {
+			time.Sleep(markGap) // sleep: what was unsure a moment ago has settled
+		}
+		if seen, whole := terminalHolders(path); seen > 0 || !whole {
+			return false
+		}
+	}
+	return true
 }
 
 func (p *process) groupGone(wait time.Duration) bool {

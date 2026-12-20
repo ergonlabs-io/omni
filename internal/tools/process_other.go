@@ -17,10 +17,10 @@ func setSession(*exec.Cmd) error { return errNoSessions }
 
 type terminal struct{}
 
-func openTerminal() (*terminal, error) { return nil, errNoSessions }
-func (*terminal) name() string         { return "" }
-func (*terminal) release()             {}
-func holdTerminal(f *os.File)          { f.Close() }
+func openTerminal() (*terminal, error)     { return nil, errNoSessions }
+func (*terminal) name() string             { return "" }
+func (*terminal) release()                 {}
+func holdTerminal(f *os.File, _, _ string) { f.Close() }
 
 func startTTY(*exec.Cmd, *terminal) (*os.File, error) { return nil, errNoSessions }
 

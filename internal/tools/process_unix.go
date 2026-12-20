@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/creack/pty"
 )
@@ -29,6 +30,9 @@ type terminal struct {
 }
 
 func openTerminal() (*terminal, error) {
+	if terminalsHeld() >= heldMost {
+		return nil, errTerminalsHeld
+	}
 	master, tty, err := pty.Open()
 	if err != nil {
 		return nil, err
@@ -80,16 +84,82 @@ func startTTY(cmd *exec.Cmd, t *terminal) (*os.File, error) {
 	return t.master, nil
 }
 
+// held are the ptys kept open because something may still write to them: see
+// holdTerminal.
 var held struct {
 	sync.Mutex
-	files []*os.File
+	terminals []heldTerminal
+	checking  bool // a goroutine is checking them
 }
 
-// holdTerminal keeps a pty's master open, and referenced, until omni exits.
-func holdTerminal(f *os.File) {
+type heldTerminal struct {
+	master *os.File
+	path   string // the device a profile named
+	mark   string // the command's mark
+}
+
+// heldMost is how many ptys may be held at once. Past it a command asking for a
+// terminal is refused, so that what commands left running can't take every pty the
+// system has from the person's own terminals.
+const heldMost = 32
+
+// heldRecheck is how often held ptys are asked about again. A test may shorten it.
+var heldRecheck = 30 * time.Second
+
+// errTerminalsHeld is a command's terminal refused with heldMost held.
+var errTerminalsHeld = errors.New("too many terminals are kept for programs earlier commands left running; stop those, or run the command without a terminal")
+
+// holdTerminal keeps a pty's master open, and referenced, while a process may still
+// write to the device at path: one whose sandbox names it, or one carrying mark.
+// Closed, the device's name could go to a person's next terminal. Each is asked about
+// again every heldRecheck, and closed once nothing can write to it.
+func holdTerminal(f *os.File, path, mark string) {
 	held.Lock()
 	defer held.Unlock()
-	held.files = append(held.files, f)
+	held.terminals = append(held.terminals, heldTerminal{master: f, path: path, mark: mark})
+	if !held.checking {
+		held.checking = true
+		wait := heldRecheck
+		go func() {
+			for {
+				time.Sleep(wait) // sleep: a timer between checks of what is held
+				if recheckHeld() == 0 {
+					return
+				}
+			}
+		}()
+	}
+}
+
+// recheckHeld closes each held pty nothing can write to any more, and says how many
+// are still held. With none left, the goroutine that calls it ends.
+func recheckHeld() int {
+	held.Lock()
+	terminals := held.terminals
+	held.terminals = nil
+	held.Unlock()
+	var keep []heldTerminal
+	for _, t := range terminals {
+		if t.path != "" && terminalFree(t.path) && !stillMarked(t.mark) {
+			t.master.Close()
+		} else {
+			keep = append(keep, t)
+		}
+	}
+	held.Lock()
+	defer held.Unlock()
+	held.terminals = append(held.terminals, keep...)
+	if len(held.terminals) == 0 {
+		held.checking = false
+	}
+	return len(held.terminals)
+}
+
+// terminalsHeld is how many ptys are held.
+func terminalsHeld() int {
+	held.Lock()
+	defer held.Unlock()
+	return len(held.terminals)
 }
 
 func exitSignal(state *os.ProcessState) string {
