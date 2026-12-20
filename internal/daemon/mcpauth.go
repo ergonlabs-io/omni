@@ -98,7 +98,7 @@ func (c StdioCommands) FindCommand(path, server string) (api.MCPCommand, error) 
 	if err != nil {
 		return api.MCPCommand{}, err
 	}
-	return api.MCPCommand{Project: string(p.ID), ProjectName: p.Name, Server: s.Name, Command: s.Launch()}, nil
+	return api.MCPCommand{Project: string(p.ID), ProjectName: p.Name, Server: s.Name, Command: s.Launch(), Dir: s.LaunchDir()}, nil
 }
 
 // userSettings is the user's Claude Code settings, where sessions find the servers

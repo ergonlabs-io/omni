@@ -29,7 +29,7 @@ func (m *Servers) secretsFor(s Server) ([]auth.EnvSecret, error) {
 	if launch == nil || !ok || m.opts.Project == "" {
 		return nil, nil
 	}
-	secrets := bound.Env(auth.Command{Project: m.opts.Project, Argv: launch})
+	secrets := bound.Env(auth.Command{Project: m.opts.Project, Argv: launch, Dir: s.LaunchDir()})
 	if len(secrets) == 0 {
 		return nil, nil
 	}

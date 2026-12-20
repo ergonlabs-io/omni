@@ -403,6 +403,9 @@ func runMCPSecret(args []string) int {
 	fmt.Fprintf(os.Stderr, "Give MCP server %s a secret as %s\n", cell(found.Server), cell(name))
 	fmt.Fprintf(os.Stderr, "  project  %s\n", cell(found.ProjectName))
 	fmt.Fprintf(os.Stderr, "  command  %s\n", cell(strings.Join(found.Command, " ")))
+	if found.Dir != "" {
+		fmt.Fprintf(os.Stderr, "  in       %s\n", cell(found.Dir))
+	}
 	if len(found.Names) > 0 {
 		fmt.Fprintf(os.Stderr, "  bound    %s\n", cell(strings.Join(found.Names, ", ")))
 	}
@@ -421,7 +424,7 @@ func runMCPSecret(args []string) int {
 		return exitUsage
 	}
 	var bound auth.BoundCommand
-	params := api.MCPEnvParams{Path: dir, Server: server, Command: found.Command, Name: name, Value: value}
+	params := api.MCPEnvParams{Path: dir, Server: server, Command: found.Command, Dir: found.Dir, Name: name, Value: value}
 	if err := d.call(ctx, "mcpAuth.setEnv", params, &bound); err != nil {
 		return report(err)
 	}

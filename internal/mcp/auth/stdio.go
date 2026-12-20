@@ -15,10 +15,12 @@ import (
 // into the sandbox, which is what an HTTP server's never does. The rules for that:
 //
 //   - A person binds a secret to one command in one project: the project's ID, and
-//     the exact words the server is launched with, its own environment included.
-//     Change any of them and the binding no longer matches, so it isn't used. A
-//     project's ID covers its worktrees, and no other repository can match it, however
-//     its file names the same command.
+//     the exact words the server is launched with, its own environment included,
+//     and the folder it starts in, when its entry names one (cwd): a program named
+//     by a relative path is whatever is in that folder. Change any of them and the
+//     binding no longer matches, so it isn't used. A project's ID covers its
+//     worktrees, and no other repository can match it, however its file names the
+//     same command.
 //   - The value is put under one name, which has to be named like a credential. That
 //     keeps a binding from setting what changes how a program loads or a shell starts,
 //     or anything omni sets for every command.
@@ -33,6 +35,8 @@ type Command struct {
 	Project string
 	// Argv is how the server is launched, environment and all.
 	Argv []string
+	// Dir is the folder it starts in, when its entry names one.
+	Dir string
 }
 
 // key is a Command in the form bindings are kept under.
@@ -43,10 +47,23 @@ func (c Command) key() (string, error) {
 	if len(c.Argv) == 0 || c.Argv[0] == "" {
 		return "", refusal("that server has no command")
 	}
-	data, err := json.Marshal(struct {
-		Project string
-		Argv    []string
-	}{c.Project, c.Argv})
+	// A command with no folder of its own is kept under the key it always was, so
+	// what was bound to it before still is. One with a folder never was: a binding
+	// made for it before the folder counted no longer matches, and is made again.
+	var data []byte
+	var err error
+	if c.Dir == "" {
+		data, err = json.Marshal(struct {
+			Project string
+			Argv    []string
+		}{c.Project, c.Argv})
+	} else {
+		data, err = json.Marshal(struct {
+			Project string
+			Argv    []string
+			Dir     string
+		}{c.Project, c.Argv, c.Dir})
+	}
 	if err != nil {
 		return "", refusal("that command can't be bound")
 	}
@@ -135,6 +152,7 @@ type commandMeta struct {
 	Project string
 	Server  string // what the server was called when it was bound, for a person
 	Argv    []string
+	Dir     string `json:",omitempty"`
 }
 
 func (b *commandBinding) clone() *commandBinding {
@@ -150,13 +168,15 @@ type BoundCommand struct {
 	Project string   `json:"project"`
 	Server  string   `json:"server"`
 	Command []string `json:"command"`
-	Names   []string `json:"names"`
+	// Dir is the folder the command starts in, when its entry names one.
+	Dir   string   `json:"dir,omitempty"`
+	Names []string `json:"names"`
 }
 
 func (b *commandBinding) bound(key string) BoundCommand {
 	return BoundCommand{
 		ID: shortID(key), Project: b.Project, Server: b.Server,
-		Command: slices.Clone(b.Argv), Names: slices.Sorted(maps.Keys(b.values)),
+		Command: slices.Clone(b.Argv), Dir: b.Dir, Names: slices.Sorted(maps.Keys(b.values)),
 	}
 }
 
@@ -182,7 +202,7 @@ func (m *Manager) SetEnv(c Command, server, name, value string) (BoundCommand, e
 	m.ensure()
 	m.mu.Lock()
 	old := m.data.Commands[key]
-	next := &commandBinding{commandMeta: commandMeta{Project: c.Project, Server: server, Argv: slices.Clone(c.Argv)}, values: map[string]Secret{}}
+	next := &commandBinding{commandMeta: commandMeta{Project: c.Project, Server: server, Argv: slices.Clone(c.Argv), Dir: c.Dir}, values: map[string]Secret{}}
 	if old != nil {
 		next = old.clone()
 		next.Server = server

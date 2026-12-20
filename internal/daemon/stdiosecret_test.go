@@ -282,6 +282,34 @@ func TestAStdioSecretFollowsTheCommand(t *testing.T) {
 			t.Errorf("%s kept the secret: %+v", changed, c)
 		}
 	}
+	// One started in a folder is bound to that folder, and a yes to what was shown
+	// before the folder changed binds nothing.
+	for _, dir := range []string{"tools", "other-tools"} {
+		if err := os.Mkdir(filepath.Join(workspace, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(workspace, `{"mcpServers":{"vault":{"command":"/usr/bin/true","args":["serve"],"cwd":"tools"}}}`)
+	inTools := nativeCall[api.MCPCommand](t, d.client, "mcpAuth.findCommand", api.MCPCommandRef{Path: workspace, Server: "vault"})
+	if inTools.Dir != filepath.Join(workspace, "tools") {
+		t.Fatalf("the folder isn't shown: %+v", inTools)
+	}
+	write(workspace, `{"mcpServers":{"vault":{"command":"/usr/bin/true","args":["serve"],"cwd":"other-tools"}}}`)
+	var stale *api.Error
+	if err := d.client.Call(context.Background(), "mcpAuth.setEnv", api.MCPEnvParams{
+		Path: workspace, Server: "vault", Command: inTools.Command, Dir: inTools.Dir, Name: "VAULT_TOKEN", Value: "a-fine-secret-value",
+	}, nil); !errors.As(err, &stale) {
+		t.Errorf("a yes to another folder bound: %v", err)
+	}
+	write(workspace, `{"mcpServers":{"vault":{"command":"/usr/bin/true","args":["serve"],"cwd":"tools"}}}`)
+	nativeCall[auth.BoundCommand](t, d.client, "mcpAuth.setEnv", api.MCPEnvParams{
+		Path: workspace, Server: "vault", Command: inTools.Command, Dir: inTools.Dir, Name: "VAULT_TOKEN", Value: "a-fine-secret-value",
+	})
+	write(workspace, `{"mcpServers":{"vault":{"command":"/usr/bin/true","args":["serve"],"cwd":"other-tools"}}}`)
+	if c := nativeCall[api.MCPCommand](t, d.client, "mcpAuth.findCommand", api.MCPCommandRef{Path: workspace, Server: "vault"}); len(c.Names) != 0 {
+		t.Errorf("another folder kept the secret: %+v", c)
+	}
+
 	// A provider's key, or a provider's name for one, is never bound.
 	write(workspace, cfg)
 	for _, p := range []api.MCPEnvParams{

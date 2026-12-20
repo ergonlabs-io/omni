@@ -43,6 +43,9 @@ type MCPCommand struct {
 	ProjectName string   `json:"projectName"`
 	Server      string   `json:"server"`
 	Command     []string `json:"command"`
+	// Dir is the folder it starts in, when its entry names one: part of what a
+	// secret is bound to.
+	Dir string `json:"dir,omitempty"`
 	// Names are the secrets already bound to exactly this command.
 	Names []string `json:"names"`
 }
@@ -59,8 +62,10 @@ type MCPEnvParams struct {
 	Path    string   `json:"path"`
 	Server  string   `json:"server"`
 	Command []string `json:"command"`
-	Name    string   `json:"name"`
-	Value   string   `json:"value"`
+	// Dir is the folder the person was shown it starts in, if any.
+	Dir   string `json:"dir,omitempty"`
+	Name  string `json:"name"`
+	Value string `json:"value"`
 }
 
 // MCPUnsetEnvParams forgets a stdio server's secret, or all of them with no name.
@@ -158,7 +163,7 @@ func (c *call) mcpCommand(a MCPAuth, path, server string) (MCPCommand, auth.Comm
 	if err != nil {
 		return MCPCommand{}, auth.Command{}, signInErr(err)
 	}
-	cmd := auth.Command{Project: found.Project, Argv: found.Command}
+	cmd := auth.Command{Project: found.Project, Argv: found.Command, Dir: found.Dir}
 	found.Names = []string{}
 	if bound, ok := a.EnvFor(cmd); ok {
 		found.Names = bound.Names
@@ -178,7 +183,7 @@ func (c *call) mcpAuthSetEnv(p MCPEnvParams) (auth.BoundCommand, error) {
 	if err != nil {
 		return auth.BoundCommand{}, err
 	}
-	if !slices.Equal(found.Command, p.Command) {
+	if !slices.Equal(found.Command, p.Command) || found.Dir != p.Dir {
 		return auth.BoundCommand{}, fail(rpcServerError, CodeSignInFailed, "%s", "that server's command isn't the one you were shown any more, so nothing was bound: look at it again")
 	}
 	out, err := a.SetEnv(cmd, found.Server, p.Name, p.Value)

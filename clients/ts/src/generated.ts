@@ -674,6 +674,7 @@ tainted?: (boolean | null)
 }
 export interface BoundCommand {
 command: (string[] | null)
+dir?: (string | null)
 id: string
 names: (string[] | null)
 project: string
@@ -1768,6 +1769,7 @@ url: string
 }
 export interface MCPCommand {
 command: (string[] | null)
+dir?: (string | null)
 names: (string[] | null)
 project: string
 projectName: string
@@ -1779,6 +1781,7 @@ server: string
 }
 export interface MCPEnvParams {
 command: (string[] | null)
+dir?: (string | null)
 name: string
 path: string
 server: string

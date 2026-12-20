@@ -56,6 +56,37 @@ func TestAStdioSecretIsBoundToOneCommandInOneProject(t *testing.T) {
 	}
 }
 
+func TestAStdioSecretIsBoundToTheFolderItsServerStartsIn(t *testing.T) {
+	k := authtest.NewKeychain()
+	m := auth.New(auth.Options{Keychain: k})
+
+	// One bound before folders counted still matches the same command with none.
+	if _, err := m.SetEnv(vault, "vault", "VAULT_TOKEN", stdioSecret); err != nil {
+		t.Fatal(err)
+	}
+	inTools := vault
+	inTools.Dir = "/work/tools"
+	if got := m.Env(inTools); len(got) != 0 {
+		t.Fatalf("a command started in a folder got the secret bound without one: %+v", got)
+	}
+
+	relative := auth.Command{Project: vault.Project, Argv: []string{"./vault-mcp"}, Dir: "/work/tools"}
+	if _, err := m.SetEnv(relative, "vault", "VAULT_TOKEN", stdioSecret); err != nil {
+		t.Fatal(err)
+	}
+	if got := auth.New(auth.Options{Keychain: k}).Env(relative); len(got) != 1 {
+		t.Fatalf("after a restart: %+v", got)
+	}
+	for _, other := range []auth.Command{
+		{Project: vault.Project, Argv: relative.Argv},
+		{Project: vault.Project, Argv: relative.Argv, Dir: "/work/elsewhere"},
+	} {
+		if got := m.Env(other); len(got) != 0 {
+			t.Errorf("%+v got %+v", other, got)
+		}
+	}
+}
+
 func TestOnlyACredentialsNameCarriesAStdioSecret(t *testing.T) {
 	m := auth.New(auth.Options{Keychain: authtest.NewKeychain()})
 	for _, name := range []string{

@@ -160,6 +160,15 @@ func (s Server) Launch() []string {
 	return argv(s)
 }
 
+// LaunchDir is the folder a stdio server starts in, when its entry names one, as a
+// secret is bound to it. Empty is omni's own start, which nothing can change.
+func (s Server) LaunchDir() string {
+	if s.Launch() == nil || s.Dir == "" {
+		return ""
+	}
+	return filepath.Clean(s.Dir)
+}
+
 // argv is what runs inside the sandbox, which is what an approval shows.
 func argv(s Server) []string {
 	var out []string

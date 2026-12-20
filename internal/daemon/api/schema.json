@@ -1021,6 +1021,16 @@
             }
           ]
         },
+        "dir": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "id": {
           "type": "string"
         },
@@ -7110,6 +7120,16 @@
             }
           ]
         },
+        "dir": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "names": {
           "anyOf": [
             {
@@ -7166,6 +7186,16 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dir": {
+          "anyOf": [
+            {
+              "type": "string"
             },
             {
               "type": "null"
