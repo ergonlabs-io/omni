@@ -110,11 +110,13 @@ func removedText(before, after []string) []string {
 	// The paragraphs of after that aren't in before as they were: what a gone
 	// paragraph may have become.
 	var changed [][]string
+	var bags []map[string]int // changed's words, counted once, not for every paragraph compared
 	for _, p := range after {
 		w := strings.Join(textWords(p), " ")
 		if left[w] > 0 {
 			left[w]--
 			changed = append(changed, strings.Fields(w))
+			bags = append(bags, wordCounts(changed[len(changed)-1]))
 		}
 	}
 	var out []string
@@ -122,11 +124,12 @@ func removedText(before, after []string) []string {
 		gw := strings.Fields(g)
 		best, bestShared := -1, 0
 		if i < maxTextCompare {
+			gone := wordCounts(gw)
 			for j, c := range changed {
 				if c == nil {
 					continue
 				}
-				if s := shared(gw, c); s > bestShared {
+				if s := sharedCounts(gone, bags[j]); s > bestShared {
 					best, bestShared = j, s
 				}
 			}
@@ -150,18 +153,24 @@ func removedText(before, after []string) []string {
 	return out
 }
 
-// shared is how many words of a are in b, each word of b counted once.
-func shared(a, b []string) int {
-	have := map[string]int{}
-	for _, w := range b {
+// wordCounts is how many times each word is in ws.
+func wordCounts(ws []string) map[string]int {
+	have := make(map[string]int, len(ws))
+	for _, w := range ws {
 		have[w]++
 	}
+	return have
+}
+
+// sharedCounts is how many words two paragraphs share, each word counted as often as
+// both have it: what shared of their words in order would find.
+func sharedCounts(a, b map[string]int) int {
+	if len(b) < len(a) {
+		a, b = b, a
+	}
 	n := 0
-	for _, w := range a {
-		if have[w] > 0 {
-			have[w]--
-			n++
-		}
+	for w, c := range a {
+		n += min(c, b[w])
 	}
 	return n
 }
