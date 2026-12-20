@@ -66,6 +66,8 @@ vi.mock('electron', () => {
         return world.packaged
       },
       on: () => {},
+      quit: () => {},
+      exit: () => {},
       whenReady: () => world.ready,
       getPath: () => '/nowhere',
       dock: { setIcon: () => {} },

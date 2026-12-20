@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process'
 import { basename, join } from 'node:path'
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeTheme, protocol, session, shell } from 'electron'
 import { PAGE_URL, PRIVILEGES, rendererRoot, SCHEME, serveAsset } from './appProtocol'
@@ -6,6 +7,7 @@ import { type QuitNote, explainQuit, quitNoteSilenced, silenceQuitNote } from '.
 import { serveDaemon, sessionWorkspace } from './daemon'
 import { IMAGE_HOW } from './diskImage'
 import { fileDeps, MACRO_NOTE, openDocument } from './openDocument'
+import { backstop, NOTE_GRACE_MS, quitWatchdog } from './quitWatchdog'
 import { launchedFrom } from './sidecar'
 import { startUpdates } from './updater'
 import { watchSessions } from './watch'
@@ -24,9 +26,20 @@ let quitting = false
 // dialog the person answers; the daemon is never asked and never waited on, and the quit
 // goes ahead whatever happens to it.
 let quitExplained = false
+// Once a quit is really going ahead, the process leaves within seconds even if a window or
+// helper stalls it (a quit was seen to hang on a blank window). A note waiting for a person has a longer limit.
+const watchdog = quitWatchdog(() => app.exit(0), {
+  set: (leave, ms) => {
+    setTimeout(leave, ms)
+    backstop(spawn, process.pid, process.execPath, ms / 1000 + 5)
+  },
+})
 app.on('before-quit', (e) => {
   quitting = true
-  if (quitExplained) return
+  if (quitExplained) {
+    watchdog.arm()
+    return
+  }
   quitExplained = true
   let running = false
   let waiting = false
@@ -36,7 +49,13 @@ app.on('before-quit', (e) => {
   } catch {
     // The quit isn't held up by a watcher that failed.
   }
-  if (!running) return
+  if (!running) {
+    watchdog.arm()
+    return
+  }
+  // Electron turns a SIGTERM into this same quit, so a note can be up with no person to
+  // answer it. It is left a while for a person to read, then the quit goes ahead.
+  watchdog.arm(NOTE_GRACE_MS)
   e.preventDefault()
   const state = app.getPath('userData')
   const parent = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() ? mainWindow : undefined
