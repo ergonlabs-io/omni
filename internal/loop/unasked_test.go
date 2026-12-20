@@ -304,6 +304,25 @@ func TestNothingRunsUnaskedAfterACommandLeftSomethingRunning(t *testing.T) {
 	if unasked, _ := sb.held(); unasked != 0 {
 		t.Fatalf("held %d unasked", unasked)
 	}
+	// It is on the session's log, once, as it happened: a later run, of this daemon or
+	// one started after a crash, reads it there and runs nothing unasked either.
+	if n := len(notices(b.entries(), NoticeLeftRunning)); n != 1 {
+		t.Fatalf("%d left-running notices", n)
+	}
+	next := b.session()
+	if next.procs.LeftBehind() {
+		t.Fatal("a new run knew before it read the log")
+	}
+	stop = b.start(next)
+	if !poll(testTimeout, next.procs.LeftBehind) {
+		t.Error("the next run doesn't know what the last one left")
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(notices(b.entries(), NoticeLeftRunning)); n != 1 {
+		t.Errorf("the next run wrote it again: %d notices", n)
+	}
 }
 
 // A command's question says how many files steps nobody was asked about left in the

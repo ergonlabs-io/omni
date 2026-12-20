@@ -459,7 +459,8 @@ type Server struct {
 	tasks           map[event.SessionID]*tools.Processes // the background commands of those
 	// leftBehind are the sessions a run of which left something running out of omni's
 	// sight. The next run of the session starts knowing it: what outlived a command
-	// still has what that command was approved with, whichever run it was.
+	// still has what that command was approved with, whichever run it was. The session's
+	// log says so too, for the next daemon; this is for a log that couldn't be written.
 	leftBehind map[event.SessionID]bool
 	stops      map[event.SessionID]*runStop
 	// children are the sessions started by a spawn that have yet to have a result.

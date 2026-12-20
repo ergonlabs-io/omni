@@ -451,8 +451,10 @@ func (s *Session) orphan(c event.ToolCall) string {
 	case tools.OrphanStopped:
 		return "It was still running after the session stopped, and has now been stopped."
 	case tools.OrphanStuck:
+		s.procs.Outlived()
 		return fmt.Sprintf("It is still running as process group %d, and could not be stopped.", c.Process.PGID)
 	case tools.OrphanUnproven:
+		s.procs.Outlived()
 		return fmt.Sprintf("Its main process has gone, but something in process group %d is still running. It was left alone, as it can't be shown to be this command.", c.Process.PGID)
 	}
 	return "It is no longer running."

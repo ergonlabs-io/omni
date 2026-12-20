@@ -58,6 +58,10 @@ type Processes struct {
 	// that goes at Shutdown, and the output doesn't outlive the table.
 	Dir string
 	// Wake is told when there is something for TakeEvents.
+	// Left is told, once, when something a command of this run started first outlives
+	// it (not for LeftBefore), so the session can record that where a later run, or a
+	// later daemon, reads it. It is called without the table's lock held.
+	Left func()
 	Wake func()
 
 	mu      sync.Mutex
@@ -534,13 +538,30 @@ func (t *Processes) leftBehind() {
 		return
 	}
 	t.mu.Lock()
+	first := !t.left
+	t.left = true
+	tell := t.Left
+	t.mu.Unlock()
+	if first && tell != nil {
+		tell()
+	}
+}
+
+// Outlived records that a command of an earlier run, found still running as this
+// one starts, couldn't be stopped or shown to be gone: as leftBehind, Left is told.
+func (t *Processes) Outlived() { t.leftBehind() }
+
+// LeftBefore records that an earlier run of the session left something running out
+// of omni's sight, which this run inherits: like leftBehind, it is never cleared. It
+// tells Left nothing: that run recorded it already.
+func (t *Processes) LeftBefore() {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
 	t.left = true
 	t.mu.Unlock()
 }
-
-// LeftBefore records that an earlier run of the session left something running out
-// of omni's sight, which this run inherits: like leftBehind, it is never cleared.
-func (t *Processes) LeftBefore() { t.leftBehind() }
 
 // LeftBehind says something a command started may have outlived it, in this run or
 // an earlier one of the session (LeftBefore):

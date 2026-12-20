@@ -68,6 +68,7 @@ const (
 	NoticeWaiting         = "waiting_for_capacity"     // a request is queued; its model_call ends the wait
 	NoticeStopped         = "response_stopped"         // it ended early, and the turn with it
 	NoticeCommandsEnded   = "child_commands_ended"     // a child stopped waiting for its background commands
+	NoticeLeftRunning     = "commands_left_running"    // something a command started outlived it: every later step asks
 	NoticeEmptyAnswer     = "response_empty"           // a response after tool results had nothing in it, and the turn ended there
 	NoticeInstructions    = "project_instructions"     // something is wrong with them
 	NoticeMCPConfig       = "mcp_config"               // something is wrong with the project's MCP servers
@@ -330,15 +331,18 @@ type Config struct {
 
 // Session runs one session. It is good for one Run.
 type Session struct {
-	cfg         Config
-	lim         Limits
-	workspace   string
-	model       string
-	family      string
-	tools       map[string]tools.Tool
-	extra       []tools.Tool // added to the set, for tests
-	ledger      *edit.Ledger
-	procs       *tools.Processes
+	cfg       Config
+	lim       Limits
+	workspace string
+	model     string
+	family    string
+	tools     map[string]tools.Tool
+	extra     []tools.Tool // added to the set, for tests
+	ledger    *edit.Ledger
+	procs     *tools.Processes
+	// leftNoted says the log holds NoticeLeftRunning: read there as the run started,
+	// or written by this run.
+	leftNoted   atomic.Bool
 	mcp         *mcp.Servers
 	skills      atomic.Pointer[skills.Catalog]        // as of the latest refresh
 	callNames   map[event.ToolCallID]event.ToolCallID // what the latest response's calls go by
@@ -445,7 +449,7 @@ func New(cfg Config) (*Session, error) {
 	if s.procs == nil {
 		s.procs = &tools.Processes{}
 	}
-	s.procs.Dir, s.procs.Wake = cfg.TaskDir, s.nudge
+	s.procs.Dir, s.procs.Wake, s.procs.Left = cfg.TaskDir, s.nudge, s.leftRunning
 	s.mcp = mcp.New(mcp.Options{
 		OutputDir: cfg.OutputDir,
 		Secrets:   cfg.Secrets,
@@ -769,11 +773,12 @@ func (s *Session) Run(ctx context.Context) (err error) {
 			return errEnough
 		}
 		restore(e.Item)
+		s.leftBefore(e.Item)
 		return nil
 	}); err != nil && !errors.Is(err, errEnough) {
 		return s.ending(ctx, err)
 	}
-	o.also = func(e event.Entry) { restore(e.Item) }
+	o.also = func(e event.Entry) { restore(e.Item); s.leftBefore(e.Item) }
 	if err := o.catchUp(ctx, s.cfg.Log); err != nil {
 		return s.ending(ctx, err)
 	}
@@ -1045,11 +1050,45 @@ func (s *Session) shutdown() error {
 	defer cancel()
 	s.mcp.Close()
 	if !s.stopping() {
-		return s.procs.Shutdown(ctx)
+		err := s.procs.Shutdown(ctx)
+		return errors.Join(err, s.noteLeft())
 	}
 	err := s.procs.Abandon(ctx)
 	_, posted := s.postTaskEvents()
-	return errors.Join(err, posted)
+	return errors.Join(err, posted, s.noteLeft())
+}
+
+// leftRunningText is NoticeLeftRunning's words.
+const leftRunningText = "A command this session ran left something running that omni couldn't stop. omni asks before every command and edit for the rest of this session."
+
+// leftRunning is the session's Processes' Left: something a command started outlived
+// it. It goes on the log as it happens, so the next run, of this daemon or the next,
+// reads it there (leftBefore), whatever becomes of this one. The log refuses writes
+// once one failed, so a daemon also keeps what its runs left for their next run.
+func (s *Session) leftRunning() {
+	_ = s.noteLeft()
+}
+
+// noteLeft writes NoticeLeftRunning if something was left running and the log
+// doesn't say so yet.
+func (s *Session) noteLeft() error {
+	if !s.procs.LeftBehind() || s.leftNoted.Load() {
+		return nil
+	}
+	if _, err := s.notify("", "warn", NoticeLeftRunning, leftRunningText); err != nil {
+		return err
+	}
+	s.leftNoted.Store(true)
+	return nil
+}
+
+// leftBefore takes in an earlier run's NoticeLeftRunning: what it left may still run,
+// with what it was approved with, so nothing goes unasked beside it.
+func (s *Session) leftBefore(item event.Item) {
+	if n, ok := item.Body.(event.Notice); ok && n.Code == NoticeLeftRunning {
+		s.procs.LeftBefore()
+		s.leftNoted.Store(true)
+	}
 }
 
 // follow watches the log for what concerns a running session. Everything comes
