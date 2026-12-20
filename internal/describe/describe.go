@@ -51,7 +51,7 @@ func Step(r event.ApprovalRequest) (string, bool) {
 			return line, true
 		}
 		return "Change the document " + quote(s.Document.Path), true
-	case s.Schedule != nil && r.ReasonCode == event.ReasonSchedule:
+	case s.Schedule != nil:
 		return schedule(*s.Schedule), true
 	case onlyHosts(s):
 		sites, ok := siteNames(s.Hosts)
@@ -174,7 +174,7 @@ func Question(r event.ApprovalRequest) string {
 		return "Allow omni to do this?"
 	case s.Document != nil:
 		return "Allow omni to change this document?"
-	case s.Schedule != nil && r.ReasonCode == event.ReasonSchedule:
+	case s.Schedule != nil:
 		return "Allow omni to set up this task?"
 	case onlyHosts(s):
 		if sites, ok := siteNames(s.Hosts); ok {

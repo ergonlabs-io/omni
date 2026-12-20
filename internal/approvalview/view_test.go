@@ -254,3 +254,31 @@ func TestASiteGrantsYesSaysItLastsTheTask(t *testing.T) {
 		t.Fatalf("%q", b.String())
 	}
 }
+
+// A schedule a rule made the person's alone is shown as one asked plainly: the
+// question, what it sets up and the terms they agree to.
+func TestAPersonOnlyScheduleShowsItsTerms(t *testing.T) {
+	terms := "Runs every day at 9:00, until Friday 1 January 2027, and can use up to 1,000,000 tokens of the AI model"
+	for _, reason := range []event.ApprovalReason{event.ReasonSchedule, event.ReasonPersonOnly} {
+		r := event.ApprovalRequest{ApprovalID: "apr-s", ReasonCode: reason, Title: terms, Subject: event.Subject{Type: "tool", Tool: "mcp", Command: "x",
+			Schedule: &event.ScheduleTerms{When: "every day at 9:00, until Friday 1 January 2027", Prompt: "p", Cron: "0 9 * * *"}}}
+		var head, body strings.Builder
+		Head(&head, r, "s", "", false, Why{}, false)
+		if err := Body(&body, r, false); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(head.String(), "Allow omni to set up this task?") || !strings.Contains(head.String(), "Set up a task to run every day at 9:00") {
+			t.Errorf("%s: %s", reason, head.String())
+		}
+		if !strings.Contains(body.String(), "what you agree to: ") || !strings.Contains(body.String(), "1,000,000 tokens") {
+			t.Errorf("%s: %s", reason, body.String())
+		}
+	}
+	// A rule's ask with no terms has no terms line, whatever its title says.
+	r := event.ApprovalRequest{ReasonCode: event.ReasonSchedule, Title: "Local policy asks before this session uses x (rule).", Subject: event.Subject{Type: "tool", Tool: "mcp", Command: "x"}}
+	var body strings.Builder
+	_ = Body(&body, r, false)
+	if strings.Contains(body.String(), "what you agree to") {
+		t.Error(body.String())
+	}
+}

@@ -144,7 +144,7 @@
           "type": "tool"
         },
         "status": "pending",
-        "title": "approval needed: Allow greeting edit? (policy)",
+        "title": "Allow omni to change this file?\nomni can't say in plain words what this change does. The exact change is below.\napproval needed: Allow greeting edit? (policy)",
         "toolCallId": "t1"
       }
     }

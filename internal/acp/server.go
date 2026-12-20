@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ergonlabs-io/omni/internal/daemon/api"
+	"github.com/ergonlabs-io/omni/internal/describe"
 	"github.com/ergonlabs-io/omni/internal/event"
 )
 
@@ -589,7 +590,13 @@ func (s *Server) permission(id event.SessionID, seq uint64, r event.ApprovalRequ
 	if len(opts) == 0 {
 		return
 	}
-	title := event.Item{Body: r}.Text()
+	// omni's own plain question and what a yes does lead, as in its dialog and in
+	// omni approve; the request as the log has it follows, whole.
+	title := describe.Question(r)
+	if step, _ := describe.Step(r); step != "" {
+		title += "\n" + step
+	}
+	title += "\n" + event.Item{Body: r}.Text()
 	if r.Subject.Type == "ask" {
 		title += "\nThis question needs a structured answer: use omni approve --response. ACP can only reject it."
 	}

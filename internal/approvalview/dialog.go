@@ -176,8 +176,9 @@ func Body(w io.Writer, r event.ApprovalRequest, short bool) error {
 	case s.Unasked > 0:
 		fmt.Fprintf(w, "and it can run or read %s: what they do isn't shown here\n", UnaskedWords(s.Unasked))
 	}
-	if r.ReasonCode == event.ReasonSchedule && r.Title != "" {
-		// omni's own words for when the task runs and what holds it back.
+	if s.Schedule != nil && r.Title != "" {
+		// omni's own words for when the task runs and what holds it back: the terms are
+		// only ever the daemon's, whether a rule makes the ask the person's alone or not.
 		fmt.Fprintf(w, "what you agree to: %s\n", Mark(r.Title))
 	}
 	if s.Escalation == "full" && r.Title != "" {

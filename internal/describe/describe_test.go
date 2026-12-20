@@ -196,6 +196,10 @@ func TestOtherKindsOfRequest(t *testing.T) {
 		{event.ApprovalRequest{ReasonCode: event.ReasonSchedule, Subject: event.Subject{Type: "tool", Tool: "mcp", Command: "x",
 			Schedule: &event.ScheduleTerms{When: "every day at 8:00, until Friday 1 January 2027", Prompt: "p", Check: "ls", Cron: "0 8 * * *"}}},
 			"Set up a task to run every day at 8:00, until Friday 1 January 2027, first running a command the agent wrote to see whether to go on", "Allow omni to set up this task?", true},
+		// A rule that makes setting one up the person's alone doesn't change what it is.
+		{event.ApprovalRequest{ReasonCode: event.ReasonPersonOnly, Subject: event.Subject{Type: "tool", Tool: "mcp", Command: "x",
+			Schedule: &event.ScheduleTerms{When: "every day at 8:00, until Friday 1 January 2027", Prompt: "p", Cron: "0 8 * * *"}}},
+			"Set up a task to run every day at 8:00, until Friday 1 January 2027", "Allow omni to set up this task?", true},
 		// A wrapped agent's tool that shares a name with one of omni's is its own.
 		{event.ApprovalRequest{Subject: event.Subject{Type: "tool", Tool: "trash", Wrapped: true, Command: `{"paths":["a.txt"]}`}},
 			Unknown, "Allow omni to use this tool?", false},
