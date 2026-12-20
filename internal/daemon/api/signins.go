@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"golang.org/x/net/publicsuffix"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
 )
 
@@ -282,22 +284,32 @@ func (c *call) browserSignOut(p BrowserSignOutParams) (BrowserSignOutResult, err
 	defer v.Close()
 	raw, err := v.Do(c.ctx, map[string]any{"op": "signout", "site": site})
 	if err != nil {
-		return BrowserSignOutResult{}, refusedStep(err)
+		if !errors.Is(err, firstparty.ErrNoAnswer) && !errors.Is(err, context.DeadlineExceeded) {
+			return BrowserSignOutResult{}, refusedStep(err)
+		}
+		// The browser was asked and didn't answer in time: nothing says what went, so
+		// the person is told the site may still be signed in, never the transport's words.
+		return BrowserSignOutResult{}, fail(rpcServerError, CodeBrowserRefused, "Signing out of %s didn't finish, as the browser didn't answer, so %s may still be signed in. Try again, or clear the project's browser to remove everything.", site, site)
 	}
 	var got struct {
-		Removed     int `json:"removed"`
-		Left        int `json:"left"`
-		Storage     int `json:"storage"`
-		StorageLeft int `json:"storageLeft"`
+		Removed     int  `json:"removed"`
+		Left        int  `json:"left"`
+		Storage     int  `json:"storage"`
+		StorageLeft int  `json:"storageLeft"`
+		CacheLeft   bool `json:"cacheLeft"`
 	}
 	if err := json.Unmarshal(raw, &got); err != nil {
-		return BrowserSignOutResult{}, fmt.Errorf("the browser's answer couldn't be read: %w", err)
+		return BrowserSignOutResult{}, fail(rpcServerError, CodeBrowserRefused, "Signing out of %s didn't finish, as the browser's answer couldn't be read, so %s may still be signed in. Try again, or clear the project's browser to remove everything.", site, site)
 	}
-	if got.Left > 0 {
+	if got.Left != 0 {
 		return BrowserSignOutResult{}, fail(rpcServerError, CodeBrowserRefused, "Some of %s's cookies couldn't be removed. Clear the project's browser to remove everything.", site)
 	}
-	if got.StorageLeft > 0 {
+	if got.StorageLeft != 0 {
 		return BrowserSignOutResult{}, fail(rpcServerError, CodeBrowserRefused, "Some of what %s keeps in storage couldn't be removed. Clear the project's browser to remove everything.", site)
+	}
+	// Checked last, so that its first words are true: the cookies and storage went.
+	if got.CacheLeft {
+		return BrowserSignOutResult{}, fail(rpcServerError, CodeBrowserRefused, "%s's cookies and storage were removed, but copies of pages the browser kept, which may include %s's, couldn't be. Clear the project's browser to remove everything.", site, site)
 	}
 	c.s.panes().poke(meta.ProjectID)
 	return BrowserSignOutResult{Site: site, Removed: got.Removed, Storage: got.Storage}, nil

@@ -1,11 +1,13 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty/driver"
 )
 
@@ -65,6 +67,46 @@ func TestSigningOutFailsWhenStorageIsLeft(t *testing.T) {
 	if !strings.Contains(e.Message, "storage couldn't be removed") || !strings.Contains(e.Message, "Clear the project's browser") {
 		t.Fatalf("refused with %q", e.Message)
 	}
+}
+
+// A sign-out that doesn't finish, or leaves the browser's cached pages, says plainly
+// which site may still be there, and never reports success: not the transport's error,
+// and cookies or storage left come first, as the cache's sentence says they went.
+func TestASignOutThatDidntFinishNamesTheSite(t *testing.T) {
+	h, f, _ := newBrowsing(t)
+	c := h.client("desktop")
+	s := h.session(c, "m1")
+	signOut := BrowserSignOutParams{SessionID: s.ID, Site: "shop.example"}
+
+	f.failStep = fmt.Errorf("%w: %w", firstparty.ErrNoAnswer, fmt.Errorf(`Post "http://omni.invalid/mcp": %w`, context.DeadlineExceeded))
+	e := refused(t, c, "browser.signOut", signOut, CodeBrowserRefused)
+	if !strings.Contains(e.Message, "Signing out of shop.example didn't finish") || !strings.Contains(e.Message, "shop.example may still be signed in") ||
+		strings.Contains(e.Message, "omni.invalid") || strings.Contains(e.Message, "deadline") {
+		t.Fatalf("refused with %q", e.Message)
+	}
+	f.failStep = nil
+
+	f.signedOut = `not json`
+	if e := refused(t, c, "browser.signOut", signOut, CodeBrowserRefused); !strings.Contains(e.Message, "shop.example may still be signed in") {
+		t.Fatalf("refused with %q", e.Message)
+	}
+
+	f.signedOut = `{"site":"shop.example","removed":2,"left":0,"storage":1,"storageLeft":0,"cacheLeft":true}`
+	e = refused(t, c, "browser.signOut", signOut, CodeBrowserRefused)
+	if !strings.Contains(e.Message, "shop.example's cookies and storage were removed, but copies of pages") || !strings.Contains(e.Message, "Clear the project's browser") {
+		t.Fatalf("refused with %q", e.Message)
+	}
+	f.signedOut = `{"site":"shop.example","removed":2,"left":1,"storage":1,"storageLeft":0,"cacheLeft":true}`
+	if e := refused(t, c, "browser.signOut", signOut, CodeBrowserRefused); !strings.Contains(e.Message, "cookies couldn't be removed") {
+		t.Fatalf("cookies left, refused with %q", e.Message)
+	}
+	f.signedOut = `{"site":"shop.example","removed":2,"left":0,"storage":1,"storageLeft":1,"cacheLeft":true}`
+	if e := refused(t, c, "browser.signOut", signOut, CodeBrowserRefused); !strings.Contains(e.Message, "storage couldn't be removed") {
+		t.Fatalf("storage left, refused with %q", e.Message)
+	}
+	// A count that couldn't be read is never success.
+	f.signedOut = `{"site":"shop.example","removed":0,"left":-1,"storage":0,"storageLeft":0}`
+	refused(t, c, "browser.signOut", signOut, CodeBrowserRefused)
 }
 
 // On a Mac the sentence names the Keychain item omni's own Chrome for Testing made,
