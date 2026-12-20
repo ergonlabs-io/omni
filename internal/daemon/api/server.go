@@ -457,7 +457,11 @@ type Server struct {
 	wrappedBrowsers map[event.SessionID]*wrappedBrowser
 	running         map[event.SessionID]bool             // sessions Native is running
 	tasks           map[event.SessionID]*tools.Processes // the background commands of those
-	stops           map[event.SessionID]*runStop
+	// leftBehind are the sessions a run of which left something running out of omni's
+	// sight. The next run of the session starts knowing it: what outlived a command
+	// still has what that command was approved with, whichever run it was.
+	leftBehind map[event.SessionID]bool
+	stops      map[event.SessionID]*runStop
 	// children are the sessions started by a spawn that have yet to have a result.
 	children map[event.SessionID]*childRun
 	// spawns is a tree's turn to start a child: see oneSpawn.
@@ -482,6 +486,7 @@ func New(cfg Config) *Server {
 		searching:     newSearching(),
 		running:       map[event.SessionID]bool{},
 		tasks:         map[event.SessionID]*tools.Processes{},
+		leftBehind:    map[event.SessionID]bool{},
 		stops:         map[event.SessionID]*runStop{},
 		children:      map[event.SessionID]*childRun{},
 		cancelGrace:   cancelGrace,
@@ -742,6 +747,9 @@ func (s *Server) drive(l *live) bool {
 		session.Tasks = &tools.Processes{}
 		s.mu.Lock()
 		s.tasks[l.id] = session.Tasks
+		if s.leftBehind[l.id] {
+			session.Tasks.LeftBefore()
+		}
 		s.mu.Unlock()
 		err := s.cfg.Native.Run(ctx, session)
 		if err != nil {
@@ -749,6 +757,9 @@ func (s *Server) drive(l *live) bool {
 		}
 		s.mu.Lock()
 		delete(s.tasks, l.id)
+		if session.Tasks.LeftBehind() {
+			s.leftBehind[l.id] = true
+		}
 		s.mu.Unlock()
 		again := s.finishRun(run, w, stop, err)
 		close(stop.done)

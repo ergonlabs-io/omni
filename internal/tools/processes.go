@@ -538,7 +538,12 @@ func (t *Processes) leftBehind() {
 	t.mu.Unlock()
 }
 
-// LeftBehind says something a command started may have outlived it, in this run:
+// LeftBefore records that an earlier run of the session left something running out
+// of omni's sight, which this run inherits: like leftBehind, it is never cleared.
+func (t *Processes) LeftBefore() { t.leftBehind() }
+
+// LeftBehind says something a command started may have outlived it, in this run or
+// an earlier one of the session (LeftBefore):
 // a process that couldn't be stopped, one that left its group and kept its output
 // open, or a command that couldn't be stopped at all. What still runs from an
 // approved command has what it was approved with, so nothing may run beside it

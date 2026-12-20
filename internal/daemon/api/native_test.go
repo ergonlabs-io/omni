@@ -689,3 +689,24 @@ func waitOn(t *testing.T, ch chan struct{}) {
 		t.Fatal("no run started")
 	}
 }
+
+// What a run left running out of omni's sight is known to the session's next run:
+// it still has what its command was approved with, so nothing runs beside it unasked.
+func TestTheNextRunKnowsWhatALastRunLeft(t *testing.T) {
+	h := newNativeHarness(t, newFakeNative())
+	c := h.client("a")
+	s, f := h.nativeSession(c)
+	say(t, c, s.ID, "m1", "go")
+	first := started(t, f)
+	if first.Tasks.LeftBehind() {
+		t.Fatal("a first run starts with something left")
+	}
+	first.Tasks.LeftBefore() // as a command whose process outlived it would
+	f.finish <- nil
+	waitState(t, c, s.ID, StateIdle)
+	say(t, c, s.ID, "m2", "more")
+	if !started(t, f).Tasks.LeftBehind() {
+		t.Error("the next run doesn't know what the last one left")
+	}
+	f.finish <- nil
+}

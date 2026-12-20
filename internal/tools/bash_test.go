@@ -1084,3 +1084,15 @@ func TestBashWaitEndsWhenTheCallIsCancelled(t *testing.T) {
 		t.Error("the wait outlived its call")
 	}
 }
+
+// What an earlier run of the session left running is this run's too, and stays.
+func TestWhatAnEarlierRunLeftIsKnown(t *testing.T) {
+	var p Processes
+	if p.LeftBehind() {
+		t.Fatal("a new run starts with something left")
+	}
+	p.LeftBefore()
+	if !p.LeftBehind() {
+		t.Fatal("an earlier run's leftovers weren't kept")
+	}
+}
