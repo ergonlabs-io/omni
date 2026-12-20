@@ -17,7 +17,7 @@ describe('the calls the window may make', () => {
         'document.pages', 'document.passwordAsks', 'gateway.list', 'gateway.refresh', 'gateway.remove', 'gateway.save', 'gateway.select', 'gateway.test',
         'key.list', 'key.remove', 'key.scope', 'mcpAuth.begin', 'mcpAuth.cancel', 'mcpAuth.list', 'mcpAuth.open', 'mcpAuth.signOut', 'mcpAuth.status',
         'model.list', 'model.refresh', 'project.clearBrowser', 'project.config.get', 'project.config.history', 'project.config.replace', 'project.config.set',
-        'project.config.unset', 'project.list', 'project.resolve', 'project.update', 'schedule.create', 'schedule.delete', 'schedule.list', 'schedule.update',
+        'project.config.unset', 'project.list', 'project.resolve', 'schedule.create', 'schedule.delete', 'schedule.list', 'schedule.update',
         'session.create', 'session.interrupt', 'session.killWriter', 'session.models', 'session.read', 'session.readCapture', 'session.resolve',
         'session.resume', 'session.revert', 'session.search', 'session.setModel', 'session.stop', 'session.submit', 'session.subscribe', 'session.unsubscribe',
       ].sort(),
@@ -66,11 +66,19 @@ describe('screen', () => {
     expect(screen(req('daemon.status', [] as unknown as object))).toMatchObject({ refuse: 3 })
   })
 
-  it('asks before a gateway runs a program, however it is spelled', () => {
-    expect(screen(req('gateway.save', { name: 'g', helper: ['/bin/sh', '-c', 'x'] }))).toMatchObject({ ask: 'helper' })
-    expect(screen(req('gateway.save', { name: 'g', HELPER: ['/bin/sh'] }))).toMatchObject({ ask: 'helper' })
-    expect(screen(req('gateway.save', { name: 'g', credential: 'Helper' }))).toMatchObject({ ask: 'helper' })
-    expect(screen(req('gateway.save', { name: 'g', credential: 'key' }))).toHaveProperty('pass')
+  it('has every gateway save checked against the daemon’s list', () => {
+    expect(screen(req('gateway.save', { name: 'g', helper: ['/bin/sh', '-c', 'x'] }))).toMatchObject({ ask: 'gateway' })
+    expect(screen(req('gateway.save', { name: 'g', credential: 'key' }))).toMatchObject({ ask: 'gateway' })
+  })
+
+  // A yes goes on only after a press (daemon.ts); a plain no needs none.
+  it('holds a yes to an approval for a press, and passes a plain no', () => {
+    expect(screen(req('approval.decide', { approvalId: 'a', decision: 'allow_once' }))).toMatchObject({ ask: 'press' })
+    expect(screen(req('approval.decide', { approvalId: 'a', Decision: 'allow_always' }))).toMatchObject({ ask: 'press' })
+    expect(screen(req('approval.decide', { approvalId: 'a', decision: 'reject_once', response: { x: 1 } }))).toMatchObject({ ask: 'press' })
+    expect(screen(req('approval.decide', { approvalId: 'a', decision: 'reject_always', amendPolicy: {} }))).toMatchObject({ ask: 'press' })
+    expect(screen(req('approval.decide', { approvalId: 'a' }))).toMatchObject({ ask: 'press' })
+    expect(screen(req('approval.decide', { approvalId: 'a', decision: 'reject_once', message: 'no' }))).toHaveProperty('pass')
   })
 
   it('asks before a settings change that says yes to loosening, however it is spelled', () => {
@@ -78,8 +86,8 @@ describe('screen', () => {
       expect(screen(req('project.config.set', { key: 'k', value: 'v', ifRev: 1, [confirm]: true }))).toMatchObject({ ask: 'loosen' })
     }
     expect(screen(req('project.config.set', { key: 'k', value: 'v', ifRev: 1, confirm: false }))).toHaveProperty('pass')
-    expect(screen(req('project.update', { projectId: 'p', Confirm: true }))).toMatchObject({ refuse: 3 })
-    expect(screen(req('project.update', { projectId: 'p', name: 'n' }))).toHaveProperty('pass')
+    // The window never calls project.update, whose folders change had no ask.
+    expect(screen(req('project.update', { projectId: 'p', folders: [{ path: '/', access: 'rw' }] }))).toMatchObject({ refuse: 3 })
   })
 })
 

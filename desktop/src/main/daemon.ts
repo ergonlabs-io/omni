@@ -3,9 +3,9 @@ import { app, BrowserWindow, dialog, ipcMain, shell, type WebContents } from 'el
 import { connectSocket } from '@ergonlabs/omni-client/node'
 import { OmniClient, type Transport } from '@ergonlabs/omni-client'
 import { approve, RENOUNCE } from './approve'
-import { type Ask, confirmHelper, confirmLoosening } from './confirmCall'
+import { type Ask, confirmGateway, confirmLoosening } from './confirmCall'
 import { unlock } from './documentPassword'
-import { refusalFor, screen } from './frames'
+import { field, refusalFor, screen, write } from './frames'
 import { addKey, setGatewayKey } from './keyAdd'
 import { daemonStatus, restartNow, settled } from './keepCurrent'
 import { browserSetup, checkDaemon, cliPath, daemonLog, daemonSocket, installChrome } from './sidecar'
@@ -23,7 +23,7 @@ let nextId = 1
 // a script in the page can make events of its own, but not these. A yes only a person
 // may give is asked for only just after one, so a page can't put up omni's dialog at
 // will (approvals:decide).
-const touched = new WeakMap<WebContents, { at: number; order: number }>()
+const touched = new WeakMap<WebContents, { at: number; order: number; activates: boolean }>()
 const GESTURE_MS = 3000
 // order counts what this process saw, presses and approvals alike, so which came
 // first is known even within one millisecond.
@@ -41,6 +41,11 @@ const repeated = (input: { modifiers?: string[]; isAutoRepeat?: boolean }) =>
 
 export const recentlyTouched = (web: WebContents, now = Date.now()) => now - (touched.get(web)?.at ?? -Infinity) <= GESTURE_MS
 
+// activates says a press is one that works a button or a link: a click, Return or the
+// space bar. Typing a letter in the message box is a press too, but not one that means
+// open this or copy that.
+const activates = (input: { type: string; key?: string }) => input.type === 'mouseDown' || input.key === 'Enter' || input.key === ' '
+
 // watchPresses starts counting a page's presses. The window does it as it opens, so a
 // press made before the page first connects counts too. Once a page.
 const pressWatched = new WeakSet<WebContents>()
@@ -48,33 +53,40 @@ export function watchPresses(web: WebContents): void {
   if (pressWatched.has(web)) return
   pressWatched.add(web)
   web.on('input-event', (_e, input) => {
-    if (GESTURES.has(input.type) && !repeated(input)) touched.set(web, { at: Date.now(), order: ++order })
+    if (GESTURES.has(input.type) && !repeated(input)) touched.set(web, { at: Date.now(), order: ++order, activates: activates(input) })
   })
 }
 
-// usePress takes the person's last press for one kind of thing a page may do only on a
-// press, such as opening a link or copying: once per press for each kind, so a page
-// can't turn one click into a run of them. It doesn't spend the press for a yes.
-const used = new WeakMap<WebContents, Map<string, number>>()
+// spent is the order of the press each page last used up. One press is one thing the
+// page may do only on a press: opening a link, a copy, an image copy, a dialog of this
+// process's or a yes, whichever asks first. Counted apart, a page's script could
+// open a link with the press the person made to copy, or to say yes.
+const spent = new WeakMap<WebContents, number>()
+
+// usePress takes the person's last press for one thing a page may do only on a press,
+// such as opening a link or copying, if it was a click, Return or space and nothing
+// has used it yet.
 // within is how long after the press it may come: an image to copy is drawn first.
-export const usePress = (web: WebContents, kind: string, within = GESTURE_MS, now = Date.now()): boolean => {
+export const usePress = (web: WebContents, within = GESTURE_MS, now = Date.now()): boolean => {
   const press = touched.get(web)
-  if (!press || now - press.at > within) return false
-  let kinds = used.get(web)
-  if (!kinds) used.set(web, (kinds = new Map()))
-  if (kinds.get(kind) === press.order) return false
-  kinds.set(kind, press.order)
+  if (!press || !press.activates || now - press.at > within || spent.get(web) === press.order) return false
+  spent.set(web, press.order)
   return true
 }
 
 // spendTouch takes the person's last press for one request, and says its order: a
-// press asks for one yes, so a page can't turn one click into a run of dialogs. Which
-// button was pressed is the page's to say, so it isn't checked here beyond pressedFor.
+// press asks for one yes, so a page can't turn one click into a run of dialogs, and
+// one already used for something else asks for none. Only a click, Return or space
+// is one: a letter typed into the message box is no yes, or a page could take each
+// keystroke for one. Which button was pressed is the page's to say, so it isn't
+// checked here beyond pressedFor.
 export const spendTouch = (web: WebContents, now = Date.now()): number | undefined => {
   if (!recentlyTouched(web, now)) return undefined
   const press = touched.get(web)
   touched.delete(web)
-  return press?.order
+  if (!press || !press.activates || spent.get(web) === press.order) return undefined
+  spent.set(web, press.order)
+  return press.order
 }
 
 // shown is the order in which each approval first reached a page, read from the daemon's own frames
@@ -245,14 +257,25 @@ export function serveDaemon(trusted: () => WebContents | undefined): void {
       if (s.refuse !== null) answer(refusalFor(s.refuse, s.message))
       return
     }
-    // The two that give more than they show are asked about here too, after a press:
+    // A yes to an approval goes on only just after a press, and for an approval the
+    // page was sent before it, as through approvals:decide: a page's script can't
+    // answer a session's question for the person.
+    if (s.ask === 'press') {
+      const at = spendTouch(web)
+      const approvalId = field(s.call.params, 'approvalId')
+      if (at === undefined || !pressedFor(web, approvalId, at)) {
+        if (s.call.id !== undefined) answer(refusalFor(s.call.id, 'Press Allow to say yes.'))
+        return
+      }
+      return c.transport.send(write(s.call))
+    }
+    // The ones that give more than they show are asked about here too, after a press:
     // one press, one dialog (confirmCall.ts).
-    const pressed = spendTouch(web) !== undefined
-    const ask = askIn(web)
+    const deps = { connect: () => connectSocket(daemonSocket()), version: app.getVersion(), ask: askIn(web) }
     const outcome =
-      s.ask === 'helper'
-        ? confirmHelper(s.call, pressed, ask)
-        : confirmLoosening({ connect: () => connectSocket(daemonSocket()), version: app.getVersion(), ask }, s.call, pressed)
+      s.ask === 'gateway'
+        ? confirmGateway(deps, s.call, () => spendTouch(web) !== undefined)
+        : confirmLoosening(deps, s.call, spendTouch(web) !== undefined)
     void outcome.then((o) => {
       if ('reply' in o) answer(o.reply)
       else if ('send' in o && connections.get(web.id)?.id === id) c.transport.send(o.send)

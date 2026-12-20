@@ -280,20 +280,67 @@ describe('approvals:decide', () => {
     expect(await decide({ sender: page }, input)).toEqual({ ok: true })
     expect(await decide({ sender: page }, input)).toEqual({ ok: false, problem: 'Press Allow to say yes.' })
     expect(world.approved).toBe(1)
-    page.emit('input-event', {}, { type: 'rawKeyDown' })
+    // A letter typed into the message box is no yes; Return is.
+    page.emit('input-event', {}, { type: 'rawKeyDown', key: 'a' })
+    expect(await decide({ sender: page }, input)).toEqual({ ok: false, problem: 'Press Allow to say yes.' })
+    page.emit('input-event', {}, { type: 'rawKeyDown', key: 'Enter' })
     expect(await decide({ sender: page }, input)).toEqual({ ok: true })
     expect(world.approved).toBe(2)
     // A key held down repeats, but a repeat isn't another press.
-    page.emit('input-event', {}, { type: 'rawKeyDown', modifiers: ['isAutoRepeat'] })
-    page.emit('input-event', {}, { type: 'keyDown', modifiers: ['isautorepeat'] })
-    page.emit('input-event', {}, { type: 'keyDown', isAutoRepeat: true })
+    page.emit('input-event', {}, { type: 'rawKeyDown', key: 'Enter', modifiers: ['isAutoRepeat'] })
+    page.emit('input-event', {}, { type: 'keyDown', key: ' ', modifiers: ['isautorepeat'] })
+    page.emit('input-event', {}, { type: 'keyDown', key: ' ', isAutoRepeat: true })
     expect(await decide({ sender: page }, input)).toEqual({ ok: false, problem: 'Press Allow to say yes.' })
-    page.emit('input-event', {}, { type: 'keyDown', modifiers: [] })
+    page.emit('input-event', {}, { type: 'keyDown', key: ' ', modifiers: [] })
     expect(await decide({ sender: page }, input)).toEqual({ ok: true })
     expect(world.approved).toBe(3)
     const { recentlyTouched } = await import('./daemon')
     page.emit('input-event', {}, { type: 'mouseDown' })
     expect(recentlyTouched(page as never, Date.now() + 5000)).toBe(false)
+  })
+
+  // One press is one thing: a link opened, a copy, or a yes, whichever asks first. A
+  // page's script can't ride the click the person made to say yes to open a link too,
+  // nor take a yes with the one they made to copy.
+  it('serves a press to one thing only', async () => {
+    await connect()
+    showApproval()
+    world.transports.length = 0
+    const decide = world.handles.get('approvals:decide')!
+    const { usePress } = await import('./daemon')
+    page.emit('input-event', {}, { type: 'mouseDown' })
+    expect(usePress(page as never)).toBe(true)
+    expect(usePress(page as never)).toBe(false)
+    expect(usePress(page as never, 15_000)).toBe(false)
+    expect(await decide({ sender: page }, input)).toEqual({ ok: false, problem: 'Press Allow to say yes.' })
+    page.emit('input-event', {}, { type: 'mouseDown' })
+    expect(await decide({ sender: page }, input)).toEqual({ ok: true })
+    expect(usePress(page as never)).toBe(false)
+    expect(world.approved).toBe(1)
+    // A letter typed is a press, but not one that opens or copies; Return is.
+    page.emit('input-event', {}, { type: 'rawKeyDown', key: 'a' })
+    expect(usePress(page as never)).toBe(false)
+    page.emit('input-event', {}, { type: 'rawKeyDown', key: 'Enter' })
+    expect(usePress(page as never)).toBe(true)
+  })
+
+  // On the page's own connection too: a script there can say no, but not yes.
+  it('passes a yes on the page’s connection only after a press', async () => {
+    const id = await connect()
+    showApproval()
+    const send = world.ons.get('daemon:send')!
+    const yes = '{"jsonrpc":"2.0","id":5,"method":"approval.decide","params":{"approvalId":"apr_1","decision":"allow_once","clientMsgId":"m"}}'
+    const no = '{"jsonrpc":"2.0","id":6,"method":"approval.decide","params":{"approvalId":"apr_1","decision":"reject_once","clientMsgId":"m"}}'
+    send({ sender: page }, id, yes)
+    expect(world.transports[0]!.sent).toEqual([RENOUNCE])
+    expect(page.received.filter(([c]) => c === 'daemon:frame').map(([, , f]) => JSON.parse(f as string)).at(-1)).toMatchObject({ id: 5, error: { message: 'Press Allow to say yes.' } })
+    send({ sender: page }, id, no)
+    expect(world.transports[0]!.sent).toEqual([RENOUNCE, no])
+    page.emit('input-event', {}, { type: 'mouseDown' })
+    send({ sender: page }, id, yes)
+    expect(world.transports[0]!.sent).toEqual([RENOUNCE, no, yes])
+    send({ sender: page }, id, yes)
+    expect(world.transports[0]!.sent).toHaveLength(3)
   })
 
   // The page says which approval a press is for. With the signed app the press is the

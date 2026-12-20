@@ -160,25 +160,26 @@ void app.whenReady().then(() => {
 
   // A page that ran someone else's script could send what it shows out in a link's
   // address, or fill the clipboard, so both happen only from the focused window, just
-  // after the person pressed something in it, once a press (usePress).
-  const onPress = (sender: WebContents, kind: string, within?: number) => sender === mainWindow?.webContents && mainWindow.isFocused() && usePress(sender, kind, within)
+  // after the person pressed something in it: one press, one of them, and nothing else
+  // on that press (usePress).
+  const onPress = (sender: WebContents, within?: number) => sender === mainWindow?.webContents && mainWindow.isFocused() && usePress(sender, within)
 
   // Only the window's own page may open a link, and only an https one.
   ipcMain.handle('open-external', (e, url: unknown) => {
-    if (!onPress(e.sender, 'open')) return
+    if (!onPress(e.sender)) return
     const href = externalURL(url)
     if (href) void shell.openExternal(href)
   })
 
   // Copy, from the window's own page: text or a PNG, written and never read back.
   ipcMain.handle('clipboard:write-text', async (e, text: unknown) => {
-    const ok = onPress(e.sender, 'copy') ? clipboardText(text) : undefined
+    const ok = onPress(e.sender) ? clipboardText(text) : undefined
     if (ok === undefined) return false
     await clipboard.writeText(ok)
     return true
   })
   ipcMain.handle('clipboard:write-image', async (e, png: unknown) => {
-    const ok = onPress(e.sender, 'copy-image', 15_000) ? clipboardPng(png) : undefined
+    const ok = onPress(e.sender, 15_000) ? clipboardPng(png) : undefined
     if (!ok) return false
     await clipboard.write([new ClipboardItem({ 'image/png': new Blob([ok as BlobPart], { type: 'image/png' }) })])
     return true
@@ -206,8 +207,10 @@ void app.whenReady().then(() => {
     }
   })
 
+  // Opening a file hands it to another app, so it too waits for a press, as a link does.
   ipcMain.handle('open-document', (e, sessionId: unknown, path: unknown) => {
     if (e.sender !== mainWindow?.webContents) return 'refused'
+    if (!onPress(e.sender)) return 'Click Open to open it.'
     const win = mainWindow
     // A macro-enabled file an agent wrote has no download mark, so Office opens it without
     // Protected View. It opens only once the person says so.

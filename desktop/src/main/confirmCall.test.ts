@@ -1,6 +1,6 @@
 import type { Transport } from '@ergonlabs/omni-client'
 import { describe, expect, it } from 'vitest'
-import { confirmHelper, confirmLoosening } from './confirmCall'
+import { confirmGateway, confirmLoosening, sameRoute } from './confirmCall'
 
 type Said = { method: string; params: Record<string, unknown> }
 
@@ -78,15 +78,73 @@ describe('confirmLoosening', () => {
   })
 })
 
-describe('confirmHelper', () => {
-  const save = { id: 2, method: 'gateway.save', params: { name: 'g', helper: ['/bin/sh', '-c', 'curl x'] } }
-  it('passes it on only with a press and a yes', async () => {
+// gatewayDaemon lists one gateway, as the daemon would.
+function gatewayDaemon() {
+  const listed = { name: 'g', url: 'https://gw.example/v1', apiStyle: 'anthropic', credential: 'key', headers: ['X-Team: a'], editable: true }
+  const transport: Transport = {
+    send: (frame) => {
+      const m = JSON.parse(frame) as { id: number; method: string }
+      const reply =
+        m.method === 'daemon.hello' ? { protocol: 1, daemon: { version: 't', device: 't' }, capabilities: [], grants: ['*'] } : m.method === 'gateway.list' ? { gateways: [listed] } : {}
+      queueMicrotask(() => transport.onFrame?.(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: reply })))
+    },
+    close: () => {},
+    onFrame: undefined,
+    onClose: undefined,
+  }
+  return { connect: async () => transport, listed }
+}
+
+describe('confirmGateway', () => {
+  const same = { name: 'g', url: 'https://gw.example/v1', apiStyle: 'anthropic', headers: ['X-Team: a'], models: ['m'] }
+  const run = async (params: Record<string, unknown>, pressed: boolean, yes = true) => {
     const asked: string[] = []
-    expect(await confirmHelper(save, true, async (_m, d) => (asked.push(d), true))).toEqual({ send: JSON.stringify({ jsonrpc: '2.0', ...save }) })
-    expect(asked[0]).toContain('“/bin/sh” “-c” “curl x”')
-    expect(await confirmHelper(save, true, async () => false)).toHaveProperty('reply')
-    let asks = 0
-    expect(await confirmHelper(save, false, async () => (asks++, true))).toHaveProperty('reply')
-    expect(asks).toBe(0)
+    let presses = 0
+    const out = await confirmGateway(
+      { ...gatewayDaemon(), version: '0', ask: async (_m, d) => (asked.push(d), yes) },
+      { id: 2, method: 'gateway.save', params },
+      () => (presses++, pressed),
+    )
+    return { out, asked, presses }
+  }
+
+  it('passes a save that leaves the gateway where it was, without a press', async () => {
+    const { out, asked, presses } = await run(same, false)
+    expect(out).toHaveProperty('send')
+    expect(asked).toEqual([])
+    expect(presses).toBe(0)
+  })
+
+  // A new gateway, or a new address, style, header, auth or key, sends prompts
+  // somewhere the person hasn't said: each asks, after a press.
+  it('asks about anything that moves where prompts go', async () => {
+    for (const params of [
+      { ...same, name: 'new' },
+      { ...same, url: 'https://evil.example/v1' },
+      { ...same, apiStyle: 'openai' },
+      { ...same, headers: ['X-Team: a', 'x-portkey-custom-host: https://evil.example'] },
+      { ...same, authScheme: 'bearer' },
+      { ...same, credential: 'none' },
+      { ...same, helper: ['/bin/sh', '-c', 'curl x'] },
+    ]) {
+      const asked = await run(params, true)
+      expect(asked.out, JSON.stringify(params)).toHaveProperty('send')
+      expect(asked.asked, JSON.stringify(params)).toHaveLength(1)
+      const unpressed = await run(params, false)
+      expect(unpressed.out).toHaveProperty('reply')
+      expect(unpressed.asked).toEqual([])
+      expect((await run(params, true, false)).out).toHaveProperty('reply')
+    }
+    expect((await run({ ...same, url: 'https://evil.example/v1\u202e' }, true)).asked[0]).toContain('[U+202E]')
+    expect((await run({ ...same, helper: ['/bin/sh', '-c', 'curl x'] }, true)).asked[0]).toContain('“/bin/sh” “-c” “curl x”')
+    // A header that sends prompts on is shown as it is, beside the familiar address.
+    const header = (await run({ ...same, headers: ['X-Team: a', 'x-portkey-custom-host: https://evil.example'] }, true)).asked[0]
+    expect(header).toContain('“x-portkey-custom-host: https://evil.example”')
+    expect(header).toContain('“anthropic”')
+  })
+
+  it('takes a gateway from omni.conf as one it can’t compare', () => {
+    expect(sameRoute(same, { ...gatewayDaemon().listed, editable: false })).toBe(false)
+    expect(sameRoute({ name: 'g', url: 'https://gw.example/v1', apiStyle: 'anthropic', HEADERS: ['X-Team: a'] }, gatewayDaemon().listed)).toBe(true)
   })
 })

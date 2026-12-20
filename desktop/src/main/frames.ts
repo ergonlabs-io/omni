@@ -66,7 +66,6 @@ export const METHODS: ReadonlySet<string> = new Set([
   'project.config.unset',
   'project.list',
   'project.resolve',
-  'project.update',
   'schedule.create',
   'schedule.delete',
   'schedule.list',
@@ -108,7 +107,7 @@ export type Call = { id: number | undefined; method: string; params: Record<stri
 export type Screened =
   | { pass: string; call: Call }
   | { refuse: number | null; message: string }
-  | { ask: 'helper' | 'loosen'; call: Call }
+  | { ask: 'gateway' | 'loosen' | 'press'; call: Call }
 
 const TOP = new Set(['jsonrpc', 'id', 'method', 'params'])
 
@@ -150,12 +149,18 @@ export function screen(frame: string): Screened {
     return { refuse: answer, message: ELSEWHERE[method] ?? NOT_HERE }
   }
   const call: Call = { id, method, params }
-  if (method === 'gateway.save' && helperOf(params) !== undefined) return { ask: 'helper', call }
-  if (method === 'project.update' && field(params, 'confirm') !== undefined && field(params, 'confirm') !== false) {
-    return { refuse: answer, message: 'A change that loosens a project’s settings goes through its settings, not this call.' }
-  }
+  if (method === 'gateway.save') return { ask: 'gateway', call }
+  if (method === 'approval.decide' && !noOnly(params)) return { ask: 'press', call }
   if (LOOSENING.has(method) && field(params, 'confirm') !== undefined && field(params, 'confirm') !== false) return { ask: 'loosen', call }
   return { pass: write(call), call }
+}
+
+// noOnly says an approval.decide says no and nothing more: no policy changed, no
+// question answered. Anything else is a yes, which goes on only just after a press.
+function noOnly(params: Record<string, unknown> | undefined): boolean {
+  const decision = field(params, 'decision')
+  if (decision !== 'reject_once' && decision !== 'reject_always') return false
+  return field(params, 'amendPolicy') == null && field(params, 'response') == null
 }
 
 // write is a call as this process sends it.
