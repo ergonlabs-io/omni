@@ -70,7 +70,18 @@ describe('omni Browser, the app’s Chromium for the daemon’s browser', () => 
     expect(rules.headers('mainFrame', { 'content-type': ['application/pdf'] })).toEqual({ 'content-type': ['application/pdf'], 'Content-Disposition': ['attachment'], 'Content-Security-Policy': [SANDBOX] })
     const script = { 'content-type': ['text/javascript'] }
     expect(rules.headers('script', script)).toBe(script)
-    expect(src('browserHost.ts')).toMatch(/onHeadersReceived\(\(d, callback\) => callback\(\{ responseHeaders: rules\.headers\(d\.resourceType, d\.responseHeaders\) \}\)\)/)
+    expect(src('browserHost.ts')).toMatch(/onHeadersReceived\(\(d, callback\) => callback\(rules\.refused\(d\.responseHeaders\) \? \{ cancel: true \} : \{ responseHeaders: rules\.headers\(d\.resourceType, d\.responseHeaders\) \}\)\)/)
+  })
+
+  it('refuses a Signed HTTP Exchange of any type, and runs without the feature', () => {
+    const rules = hostRules({ version: '1' })
+    expect(rules.refused({ 'Content-Type': ['application/signed-exchange;v=b3'] })).toBe(true)
+    expect(rules.refused({ 'content-type': ['text/html'] })).toBe(false)
+    expect(rules.refused({ 'Content-Type': ['text/html, application/signed-exchange;v=b3'] })).toBe(true)
+    expect(rules.refused(undefined)).toBe(false)
+    expect(rules.featuresOff('A,B')).toBe('A,B,SignedHTTPExchange')
+    expect(rules.featuresOff('SignedHTTPExchange')).toBe('SignedHTTPExchange')
+    expect(src('browserHost.ts')).toMatch(/appendSwitch\('disable-features', rules\.featuresOff\(/)
   })
 
   it('turns the file pickers off, keeping what the driver turned off', () => {

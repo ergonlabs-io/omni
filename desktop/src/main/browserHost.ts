@@ -32,6 +32,7 @@ if (!profile || !app.commandLine.hasSwitch(HOST_SWITCH.slice(2)) || !egress) {
   // The file pickers a page could open, whatever the driver passed besides (the last
   // value of a switch is the one Chromium reads, so the driver's are kept in it).
   app.commandLine.appendSwitch('disable-blink-features', rules.blinkOff(app.commandLine.getSwitchValue('disable-blink-features')))
+  app.commandLine.appendSwitch('disable-features', rules.featuresOff(app.commandLine.getSwitchValue('disable-features')))
   // Everything Electron would write goes under the driver's profile, which the daemon
   // empties before each launch, never under the app's own folder.
   app.setPath('userData', profile)
@@ -142,7 +143,8 @@ function lockDown(s: Session): void {
   s.setDisplayMediaRequestHandler((_req, callback) => callback({}))
   s.setSpellCheckerEnabled(false)
   // Every document is sandboxed without modals, so nothing on a page can print (SANDBOX).
-  s.webRequest.onHeadersReceived((d, callback) => callback({ responseHeaders: rules.headers(d.resourceType, d.responseHeaders) }))
+  // A Signed HTTP Exchange, of any type, is refused (FEATURES_OFF).
+  s.webRequest.onHeadersReceived((d, callback) => callback(rules.refused(d.responseHeaders) ? { cancel: true } : { responseHeaders: rules.headers(d.resourceType, d.responseHeaders) }))
   // A download goes where the driver's DevTools download rules put it. If they haven't
   // claimed one, Electron would ask the person where to save it: instead it lands in the
   // profile, which the daemon empties, under a name the page didn't choose.

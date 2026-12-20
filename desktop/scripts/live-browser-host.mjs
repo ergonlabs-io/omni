@@ -71,8 +71,49 @@ try {
   try { navigator.sendBeacon('http://127.0.0.1:${port}/beacon', 'x') } catch {}
   fetch('http://127.0.0.1:${port}/fetch', { mode: 'no-cors' }).catch(() => {})
 </script>`
+  // Documents that come some other way than a fresh response: from the cache, after a
+  // 304, nested in frames the page wrote; a PDF in a frame or an embed (a sandboxed
+  // document gets no plugins, so no viewer to print from); a Signed HTTP Exchange.
+  const printer = '<button id=p onclick="window.print()">p</button>'
+  const pdf = '%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R /OpenAction 3 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [] /Count 0 >> endobj\n3 0 obj << /S /JavaScript /JS (this.print\\(\\);) >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n'
   const proxy = createServer((q, r) => {
     viaProxy.push(q.url)
+    const path = new URL(q.url).pathname
+    if (path === '/cached') {
+      r.setHeader('cache-control', 'max-age=600')
+      r.setHeader('content-type', 'text/html')
+      return r.end(`<title>cached</title>${printer}`)
+    }
+    if (path === '/etag') {
+      r.setHeader('etag', '"v1"')
+      if (q.headers['if-none-match'] === '"v1"') {
+        r.statusCode = 304
+        return r.end()
+      }
+      r.setHeader('cache-control', 'no-cache')
+      r.setHeader('content-type', 'text/html')
+      return r.end(`<title>etag</title>${printer}`)
+    }
+    if (path === '/nested') {
+      r.setHeader('content-type', 'text/html')
+      return r.end(`<title>nested</title><iframe srcdoc="<iframe id=b></iframe><button id=p onclick=&quot;document.getElementById('b').contentWindow.print()&quot;>p</button>"></iframe>`)
+    }
+    if (path === '/doc.pdf') {
+      r.setHeader('content-type', 'application/pdf')
+      return r.end(pdf)
+    }
+    if (path === '/framed-pdf') {
+      r.setHeader('content-type', 'text/html')
+      return r.end('<title>framed pdf</title><iframe src="/doc.pdf"></iframe><embed src="/doc.pdf" type="application/pdf">')
+    }
+    if (path === '/sw.js') {
+      r.setHeader('content-type', 'text/javascript')
+      return r.end(`self.addEventListener('install', () => self.skipWaiting()); self.addEventListener('activate', (e) => e.waitUntil(clients.claim())); self.addEventListener('fetch', (e) => { if (e.request.url.endsWith('/sw-page')) e.respondWith(new Response('<title>sw</title>${printer}', { headers: { 'content-type': 'text/html' } })) })`)
+    }
+    if (path === '/sxg') {
+      r.setHeader('content-type', 'application/signed-exchange;v=b3')
+      return r.end('sxg1-b3\0')
+    }
     if (q.url.endsWith('/dl')) {
       r.setHeader('content-disposition', 'attachment; filename="a.txt"')
       return r.end('downloaded')
@@ -130,6 +171,56 @@ try {
       const answered = await Promise.race([tab.evaluate(() => 'answered'), sleep(4_000).then(() => 'held')]).catch(() => 'held')
       check(answered === 'answered', `a page can't print (${id})`, answered)
     }
+    // In a tab of its own: the hostile page goes on navigating itself.
+    const [own] = await Promise.all([ctx.waitForEvent('page'), control.evaluate(() => { window.open('about:blank', '_blank', 'noopener') })])
+    // sandboxed: a sandboxed document can't set document.domain.
+    const sandboxed = (f) => f.evaluate(() => { try { document.domain = document.domain; return false } catch { return true } }).catch(() => false)
+    const answers = async () => (await Promise.race([own.evaluate(() => 'answered'), sleep(4_000).then(() => 'held')]).catch(() => 'held')) === 'answered'
+    const printsNothing = async (f, what) => {
+      check(await sandboxed(f), `${what} is sandboxed`)
+      await f.click('#p', { noWaitAfter: true, timeout: 5_000 }).catch(() => {})
+      await sleep(1_500)
+      check(await answers(), `${what} can't print`)
+    }
+    const hits = (path) => viaProxy.filter((u) => u === `http://site.test${path}`).length
+    for (const path of ['/cached', '/etag']) {
+      await own.goto(`http://site.test${path}`)
+      await own.goto('http://site.test/other')
+      await own.goto(`http://site.test${path}`)
+    }
+    check(hits('/cached') === 1, 'a page comes from the cache', String(hits('/cached')))
+    await own.goto('http://site.test/cached')
+    await printsNothing(own.mainFrame(), 'a page from the cache')
+    await own.goto('http://site.test/etag')
+    await printsNothing(own.mainFrame(), 'a page after a 304')
+    await own.goto('http://site.test/other')
+    await own.goBack()
+    await printsNothing(own.mainFrame(), 'a page back from the back/forward cache')
+    await own.goto('http://site.test/nested')
+    await sleep(500)
+    const srcdoc = own.frames().find((f) => f.url() === 'about:srcdoc')
+    check(srcdoc && (await sandboxed(own.frames().find((f) => f.url() === 'about:blank'))), 'a blank frame in a srcdoc frame is sandboxed')
+    if (srcdoc) await printsNothing(srcdoc, 'a srcdoc frame')
+    await own.goto('http://site.test/framed-pdf')
+    await sleep(2_000)
+    check(!own.frames().some((f) => f.url().startsWith('chrome-extension:')), 'a PDF in a frame or an embed gets no viewer', JSON.stringify(own.frames().map((f) => f.url())))
+    check(await answers(), "and so can't print")
+    // A service worker makes documents no response header reached, so none with the
+    // sandbox. The driver launches with service workers blocked; a page that reaches
+    // for register through another frame's prototype still gets none.
+    await own.goto('http://site.test/other')
+    const sw = await own.evaluate(() => {
+      const f = document.body.appendChild(document.createElement('iframe'))
+      const register = f.contentWindow.ServiceWorkerContainer.prototype.register
+      return register.call(navigator.serviceWorker, '/sw.js').then((r) => (r ? 'registered' : 'stubbed'), (e) => 'refused ' + e.name)
+    })
+    check(sw !== 'registered', 'a page registers no service worker, which could make documents no header reached', sw)
+    await sleep(1_000)
+    await own.goto('http://site.test/sw-page').catch(() => {})
+    check((await own.title()) !== 'sw' && (await sandboxed(own.mainFrame())), 'and no worker makes the next document')
+    const sxg = await own.goto('http://site.test/sxg').then(() => own.url(), (e) => String(e.message))
+    check(!(await own.title().catch(() => '')).includes('sxg') && /ERR_|chrome-error/.test(sxg + own.url()), 'a Signed HTTP Exchange is refused', sxg)
+    await own.close()
     check((await tab.evaluate(() => window.isSecureContext)) === true, 'the test page is a secure context')
     check((await tab.evaluate(() => [typeof window.showOpenFilePicker, typeof window.showSaveFilePicker, typeof window.showDirectoryPicker].join())) === 'undefined,undefined,undefined', 'no file picker is there to open')
     const [download] = await Promise.all([tab.waitForEvent('download', { timeout: 5_000 }).catch(() => null), tab.click('#dl')])

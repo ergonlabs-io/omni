@@ -67,6 +67,11 @@ const DOCUMENTS = new Set(['mainFrame', 'subFrame', 'object'])
 // DevTools interception doesn't hold (a frame not yet watched, say).
 export const BLINK_OFF = ['FileSystemAccessLocal']
 
+// FEATURES_OFF are Chromium features the host runs without: Signed HTTP Exchanges, whose
+// inner response becomes a document with headers no onHeadersReceived saw, so without
+// SANDBOX. Any response that is one is refused as well (refused).
+export const FEATURES_OFF = ['SignedHTTPExchange']
+
 export function hostRules(o: { version: string }) {
   return {
     controlTitle: `${CONTROL_TITLE} ${o.version}`,
@@ -126,6 +131,20 @@ export function hostRules(o: { version: string }) {
     blinkOff(given: string): string {
       const have = given.split(',').map((f) => f.trim()).filter(Boolean)
       return [...have, ...BLINK_OFF.filter((f) => !have.includes(f))].join(',')
+    },
+    // featuresOff is --disable-features as the host runs with it: whatever the driver
+    // passed, and FEATURES_OFF.
+    featuresOff(given: string): string {
+      const have = given.split(',').map((f) => f.trim()).filter(Boolean)
+      return [...have, ...FEATURES_OFF.filter((f) => !have.includes(f))].join(',')
+    },
+    // refused is a response the host cancels whatever it is for: a Signed HTTP Exchange,
+    // of any resource type, as a prefetched one can become a document later.
+    refused(headers: Record<string, string[]> | undefined): boolean {
+      if (!headers) return false
+      // A value can join types with commas, the last of which Chromium uses: any of them
+      // being one is enough.
+      return Object.entries(headers).some(([k, v]) => k.toLowerCase() === 'content-type' && v.some((t) => t.split(',').some((one) => (one.split(';')[0] ?? '').trim().toLowerCase() === 'application/signed-exchange')))
     },
     // relaunch is how a LaunchServices request the host was given goes to the app: the
     // host carries the app's bundle identifier (it is a program in the app's own bundle),
