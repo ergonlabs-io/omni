@@ -99,6 +99,10 @@ type Record struct {
 	// whether that brings outside content to the model.
 	Marked      []string `json:"marked,omitempty"`
 	MarkedKnown bool     `json:"markedKnown,omitempty"`
+	// Trashed is what the call moved to the person's Trash, and where it went, so
+	// that putting it back can take the same file back out rather than leave a
+	// second copy there.
+	Trashed []Trashed `json:"trashed,omitempty"`
 
 	n    int
 	tree oid
@@ -379,8 +383,21 @@ func (s *Store) Before(ctx context.Context, turn event.TurnID, call event.ToolCa
 	return err
 }
 
+// Trashed is a file a call moved to the person's Trash: its path in the working
+// tree, with / between names, and where in the Trash it went.
+type Trashed struct {
+	Path string     `json:"path"`
+	Item trash.Kept `json:"item"`
+}
+
 // After is the walk after a call. A call that changed nothing leaves no state.
 func (s *Store) After(ctx context.Context, turn event.TurnID, call event.ToolCallID) error {
+	return s.AfterTrashing(ctx, turn, call, nil)
+}
+
+// AfterTrashing is After for a call that moved files to the Trash: the state it
+// leaves says where they went. A file outside the working tree isn't kept.
+func (s *Store) AfterTrashing(ctx context.Context, turn event.TurnID, call event.ToolCallID, moved []trash.Moved) error {
 	unlock, err := s.lock(ctx)
 	if err != nil {
 		return err
@@ -398,9 +415,33 @@ func (s *Store) After(ctx context.Context, turn event.TurnID, call event.ToolCal
 		return err
 	}
 	if head.tree != snap.tree {
-		_, err = s.add(Record{Kind: KindCall, Turn: turn, ToolCallID: call}, snap)
+		_, err = s.add(Record{Kind: KindCall, Turn: turn, ToolCallID: call, Trashed: s.inTree(moved)}, snap)
 	}
 	return err
+}
+
+// inTree is what of moved was in the working tree, by its path there. A path is
+// compared as given and with the tree's links resolved, as a tool resolves them.
+func (s *Store) inTree(moved []trash.Moved) []Trashed {
+	if len(moved) == 0 {
+		return nil
+	}
+	roots := []string{filepath.Clean(s.root)}
+	if r, err := filepath.EvalSymlinks(s.root); err == nil && r != roots[0] {
+		roots = append(roots, r)
+	}
+	var out []Trashed
+	for _, m := range moved {
+		for _, root := range roots {
+			rel, err := filepath.Rel(root, filepath.Clean(m.Abs))
+			if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+				continue
+			}
+			out = append(out, Trashed{Path: filepath.ToSlash(rel), Item: m.Item.Kept()})
+			break
+		}
+	}
+	return out
 }
 
 // List returns the session's states, oldest first.

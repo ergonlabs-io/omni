@@ -10,6 +10,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/checkpoint"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/tools"
+	"github.com/ergonlabs-io/omni/internal/trash"
 )
 
 // checkpoint walks the working tree around a call that may change it, and returns
@@ -17,16 +18,19 @@ import (
 // still records what its call did. A snapshot that fails stops nothing: the next one
 // sees the difference and counts it as someone else's, which only makes a revert
 // more careful, and the session says what happened.
-func (s *Session) checkpoint(p *pending) func() {
+// The call's result says what it moved to the Trash, which the state after it keeps.
+func (s *Session) checkpoint(p *pending) func(trashed []trash.Moved) {
 	store := s.cfg.Checkpoints
 	_, cannotRun := p.tool.(unavailable)
 	_, listOnly := p.tool.(tools.Todo)
 	if cannotRun || listOnly || store == nil || p.effect == tools.ReadOnly || s.noCheckpoints.Load() {
-		return func() {}
+		return func([]trash.Moved) {}
 	}
 	turn, id := p.sink.turn, p.call.ID
 	s.checkpointFailed(turn, store.Before(s.logCtx, turn, id))
-	return func() { s.checkpointFailed(turn, store.After(s.logCtx, turn, id)) }
+	return func(trashed []trash.Moved) {
+		s.checkpointFailed(turn, store.AfterTrashing(s.logCtx, turn, id, trashed))
+	}
 }
 
 func (s *Session) checkpointFailed(turn event.TurnID, err error) {

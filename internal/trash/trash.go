@@ -155,6 +155,11 @@ func (t *Trash) move(dir *os.File, name, original string, want *File) (Item, err
 			t.unreserve(info, it.info)
 			return Item{}, t.err(name, err)
 		}
+		// What is in the Trash now, so that taking it back out takes this file only.
+		var in unix.Stat_t
+		if unix.Fstatat(int(files.Fd()), candidate, &in, unix.AT_SYMLINK_NOFOLLOW) == nil {
+			it.dev, it.ino = uint64(in.Dev), in.Ino
+		}
 		return it, nil
 	}
 }

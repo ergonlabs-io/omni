@@ -19,6 +19,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/provider"
 	"github.com/ergonlabs-io/omni/internal/tools"
 	"github.com/ergonlabs-io/omni/internal/tools/edit"
+	"github.com/ergonlabs-io/omni/internal/trash"
 )
 
 // callSink is a call's way onto the log. Once a turn has given up on a call, its
@@ -431,7 +432,9 @@ func (s *Session) run(turn, ctx context.Context, p *pending) {
 		p.finish(event.ToolCancelled, notRun)
 		return
 	}
-	defer s.checkpoint(p)()
+	var trashed []trash.Moved
+	after := s.checkpoint(p)
+	defer func() { after(trashed) }()
 	err = func() (err error) {
 		defer func() {
 			if r := recover(); r != nil {
@@ -443,7 +446,9 @@ func (s *Session) run(turn, ctx context.Context, p *pending) {
 			_, err = bash.RunPreviewed(ctx, p.call, env, preview)
 			return err
 		}
-		_, err = p.tool.Run(runCtx, p.call, env)
+		var res tools.Result
+		res, err = p.tool.Run(runCtx, p.call, env)
+		trashed = res.Trashed
 		return err
 	}()
 	cancelled := errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)

@@ -69,7 +69,7 @@ func (s *Store) Export(ctx context.Context, t Target, turns []event.TurnID, dest
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
-		if err := s.restore(tw, write{path: path, want: tree[path]}); err != nil {
+		if err := s.restore(tw, write{path: path, want: tree[path]}, nil, nil); err != nil {
 			return out, fmt.Errorf("checkpoint: writing %s: %w", path, err)
 		}
 		out.Files++

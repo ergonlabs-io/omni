@@ -263,6 +263,8 @@ func revertText(o ckpt.Outcome, p RevertParams, request string) string {
 	named("Restored", quote(o.Restored))
 	named("Removed", quote(o.Removed))
 	named("Moved to the person's Trash rather than deleted", quote(o.Trashed))
+	named("Taken back out of the person's Trash, where this session had moved them", quote(o.FromTrash))
+	named("Restored from the checkpoint, as the Trash no longer held them as they went in; anything still in the Trash is left there", quote(o.TrashLeft))
 	named("Left as they were", quote(o.Kept))
 	named("Not put back, since checkpoints don't hold them", quote(o.NotKept))
 	return b.String()
@@ -315,12 +317,25 @@ func putBackLine(o ckpt.Outcome) string {
 	case 0:
 		return "You put back nothing: the files were already as they were."
 	case 1:
-		return "You put back 1 file: " + names[0] + "."
+		return "You put back 1 file: " + names[0] + "." + trashLeftLine(o)
 	}
 	shown := names[:min(len(names), 3)]
 	line := fmt.Sprintf("You put back %d files: %s", len(names), strings.Join(shown, ", "))
 	if len(shown) < len(names) {
 		line += fmt.Sprintf(" and %d more", len(names)-len(shown))
 	}
-	return line + "."
+	return line + "." + trashLeftLine(o)
+}
+
+// trashLeftLine says when a file a turn had moved to the Trash came back from the
+// checkpoint instead, so that the person knows a copy may still be in their Trash.
+func trashLeftLine(o ckpt.Outcome) string {
+	switch n := len(o.TrashLeft); n {
+	case 0:
+		return ""
+	case 1:
+		return " " + oneLine(path.Base(o.TrashLeft[0])) + " came back from omni's copy, as the Trash no longer held it as it was; anything in the Trash is left there."
+	default:
+		return fmt.Sprintf(" %d came back from omni's copies, as the Trash no longer held them as they were; anything in the Trash is left there.", n)
+	}
 }

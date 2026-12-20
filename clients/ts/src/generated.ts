@@ -1994,6 +1994,7 @@ export interface Outcome {
 conflicts?: (Conflict[] | null)
 exact: boolean
 folders?: (string[] | null)
+fromTrash?: (string[] | null)
 kept?: (string[] | null)
 later?: (string[] | null)
 moved?: (Move[] | null)
@@ -2003,6 +2004,7 @@ repeat?: (boolean | null)
 restored?: (string[] | null)
 reverted: boolean
 to: string
+trashLeft?: (string[] | null)
 trashed?: (string[] | null)
 undo?: (string | null)
 }

@@ -1,11 +1,13 @@
 package checkpoint
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -19,6 +21,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/trash"
 )
 
 // Target says where a revert goes. The zero Target undoes the latest turn that
@@ -89,6 +92,13 @@ type Outcome struct {
 	// turn left it back to where it was, which needs no Trash and leaves no second
 	// copy. Both ends are in Restored and Removed too, and neither is in Trashed.
 	Moved []Move `json:"moved,omitempty"`
+	// FromTrash is what of Restored a turn had moved to the person's Trash and went
+	// back as that same file, taken out of the Trash, so no copy is left there.
+	// TrashLeft is what a turn had moved to the Trash and came back from the store
+	// instead, because the Trash no longer held it as it went in: any copy still
+	// there is left alone. Neither is known before a revert runs.
+	FromTrash []string `json:"fromTrash,omitempty"`
+	TrashLeft []string `json:"trashLeft,omitempty"`
 	// Later is what of an UndoTurn's paths a later turn changed too: putting them
 	// back undoes that as well.
 	Later []string `json:"later,omitempty"`
@@ -278,6 +288,7 @@ func (s *Store) Revert(ctx context.Context, o RevertOptions) (Outcome, error) {
 		out.Exact = len(p.kept) == 0
 		return out, nil
 	}
+	p.trashed = trashedSince(chain[at+1:])
 	// Everything has to be readable before anything is written.
 	for _, w := range p.writes {
 		if w.want.exists() && !w.want.isDir() {
@@ -502,9 +513,12 @@ type revertPlan struct {
 	// moves pairs a write that brings a file back (the key) with one that takes the
 	// same file away from where a turn moved it (the value): see pairMoves. sources
 	// are the values.
-	moves     map[string]string
-	sources   map[string]bool
-	held      []write // already right, as long as a write doesn't take them away
+	moves   map[string]string
+	sources map[string]bool
+	held    []write // already right, as long as a write doesn't take them away
+	// trashed is where in the Trash the turns being put back sent each path's
+	// file, the latest first: see Store.fromTrash.
+	trashed   map[string][]trash.Item
 	kept      []string
 	conflicts []Conflict
 	target    map[string]entry
@@ -852,7 +866,7 @@ func (s *Store) apply(root *os.Root, tw *treeWriter, p *revertPlan, force bool, 
 	// put restores a path. One a link or the check stopped, when it came to it, is
 	// a conflict like any other, and isn't counted as put back.
 	put := func(w write) {
-		err := s.restore(tw, w)
+		err := s.restore(tw, w, p.trashed[w.path], out)
 		switch {
 		case err == nil:
 		case errors.Is(err, errNotAFolder), errors.Is(err, errRefused):
@@ -1122,7 +1136,63 @@ func (s *Store) tidy(tw *treeWriter, dir string, target map[string]entry) {
 // restore puts one path back. A file arrives whole, under a name of its own first,
 // so that nothing sees half of it and a failure leaves what was there. The folders
 // it needs are made, and a link in place of one stops it.
-func (s *Store) restore(tw *treeWriter, w write) error {
+// trashedSince is where in the Trash the calls of these states sent files, by path,
+// the latest first.
+func trashedSince(chain []Record) map[string][]trash.Item {
+	out := map[string][]trash.Item{}
+	for i := len(chain) - 1; i >= 0; i-- {
+		for _, t := range chain[i].Trashed {
+			if it, err := t.Item.Item(); err == nil {
+				out[t.Path] = append(out[t.Path], it)
+			}
+		}
+	}
+	return out
+}
+
+// fromTrash brings a file a turn moved to the Trash back to tmp in dir by taking
+// it back out of the Trash, if the Trash still holds that very file with the bytes
+// and permissions the store has for it. It says whether it did. Nothing is deleted
+// from the Trash either way.
+func (s *Store) fromTrash(dir *treeDir, tmp string, w write, data []byte, items []trash.Item) bool {
+	if s.opts.Trash == nil || len(items) == 0 {
+		return false
+	}
+	d, err := dir.file()
+	if err != nil {
+		return false
+	}
+	defer d.Close()
+	same := func(f *os.File) bool {
+		info, err := f.Stat()
+		if err != nil || uint32(info.Mode().Perm()) != w.want.mode&modePerm {
+			return false
+		}
+		got, err := io.ReadAll(io.LimitReader(f, int64(len(data))+1))
+		return err == nil && bytes.Equal(got, data)
+	}
+	for _, it := range items {
+		err := s.opts.Trash.TakeBack(it, d, tmp, same)
+		if err == nil {
+			return true
+		}
+		if errors.Is(err, trash.ErrChanged) || !errors.Is(err, trash.ErrCopyLeft) {
+			// Whatever is at tmp now, if anything, isn't a copy this made: it stays,
+			// and the store's file can't be written there.
+			var st unix.Stat_t
+			if unix.Fstatat(dir.fd, tmp, &st, unix.AT_SYMLINK_NOFOLLOW) == nil {
+				return false
+			}
+			continue
+		}
+		// A copy across disks that couldn't take the Trash's file away after it
+		// leaves a second copy here: that one goes, and the store's is written.
+		unix.Unlinkat(dir.fd, tmp, 0)
+	}
+	return false
+}
+
+func (s *Store) restore(tw *treeWriter, w write, trashed []trash.Item, out *Outcome) error {
 	var data []byte
 	if !w.want.isDir() {
 		var err error
@@ -1146,11 +1216,12 @@ func (s *Store) restore(tw *treeWriter, w write) error {
 		return err
 	}
 	tmp := ".omni-revert-" + hex.EncodeToString(unique[:])
+	fromTrash := false
 	if w.want.isLink() {
 		if err := dir.symlink(string(data), tmp); err != nil {
 			return err
 		}
-	} else {
+	} else if fromTrash = s.fromTrash(dir, tmp, w, data, trashed); !fromTrash {
 		f, err := dir.create(tmp, 0o600)
 		if err != nil {
 			return err
@@ -1168,8 +1239,19 @@ func (s *Store) restore(tw *treeWriter, w write) error {
 		}
 	}
 	if err := dir.rename(tmp, name); err != nil {
+		if fromTrash {
+			// It left the Trash and can't be put in place: it stays where it is, and
+			// the error says where, rather than anything deleting it.
+			return fmt.Errorf("%w; the file taken out of the Trash is at %s", err, path.Join(path.Dir(w.path), tmp))
+		}
 		unix.Unlinkat(dir.fd, tmp, 0)
 		return err
+	}
+	switch {
+	case fromTrash:
+		out.FromTrash = append(out.FromTrash, w.path)
+	case len(trashed) > 0 && !w.want.isLink():
+		out.TrashLeft = append(out.TrashLeft, w.path)
 	}
 	return nil
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/ergonlabs-io/omni/internal/describe"
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/policy"
+	"github.com/ergonlabs-io/omni/internal/trash"
 )
 
 // Tool is one capability offered to the model.
@@ -96,6 +97,9 @@ type Result struct {
 	Capture bool
 	// Seen is the file a read showed, for the log: see event.ToolCall.Seen.
 	Seen *event.FileSeen
+	// Trashed is what the call moved to the person's Trash, so that the checkpoint
+	// can say where, and putting the turn back can take those files back out.
+	Trashed []trash.Moved
 }
 
 // Env is what a tool runs against. Tools report through Sink and never touch

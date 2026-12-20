@@ -168,6 +168,7 @@ describe('the words and the calls', () => {
     expect(planParts(plan).map((p) => p.text)).toEqual(['Go back to how it was before this turn', 'Made by this turn, so it goes to the Trash'])
     expect(resultLine({ reverted: false, exact: false, to: 'x', conflicts: [{ path: 'a', why: 'b' }] })).toContain('Nothing was changed')
     expect(resultLine({ ...done, repeat: true })).toBe('That was already put back.')
+    expect(resultLine({ reverted: true, exact: true, to: 'x', restored: ['a', 'b'], fromTrash: ['a'], trashLeft: ['b'] })).toBe("Put back 2 files. 1 file came back from omni's copy, so the Trash may still hold another.")
     // A turn's moves go back as moves, not as files made and files to the Trash.
     const moves: Outcome = { reverted: false, exact: false, to: 'cp1', restored: ['a.pdf', 'b.txt'], removed: ['Sorted/a.pdf', 'made.txt'], trashed: ['made.txt'], moved: [{ from: 'Sorted/a.pdf', to: 'a.pdf' }] }
     expect(planParts(moves).map((p) => [p.text, p.paths.map((x) => x.path)])).toEqual([

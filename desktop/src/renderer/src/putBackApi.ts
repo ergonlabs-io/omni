@@ -121,7 +121,11 @@ export function resultLine(o: Outcome): string {
     return list(o.conflicts).length ? 'Nothing was put back.' : 'Nothing needed putting back: the files were already as they were before this turn.'
   }
   const s = done.join(', and ')
-  return s[0]!.toUpperCase() + s.slice(1) + '.'
+  // A file the turn moved to the Trash comes back out of it when it is still there as
+  // it went; one that isn't came back from omni's copy, and the Trash may hold another.
+  const left = list(o.trashLeft).length
+  const more = left ? ` ${left === 1 ? '1 file' : `${left} files`} came back from omni's copy, so the Trash may still hold another.` : ''
+  return s[0]!.toUpperCase() + s.slice(1) + '.' + more
 }
 
 const folderWords = (n: number) => (n === 1 ? '1 folder' : `${n} folders`)

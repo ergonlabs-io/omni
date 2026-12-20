@@ -304,6 +304,7 @@ func (t *TrashTool) run(ctx context.Context, env tools.Env) (tools.Result, error
 	}
 
 	var out trashOutcome
+	var moved []trash.Moved
 	name := func(abs string) string {
 		if r, err := filepath.Rel(root, abs); err == nil && !strings.HasPrefix(r, "..") {
 			return r
@@ -321,6 +322,7 @@ func (t *TrashTool) run(ctx context.Context, env tools.Env) (tools.Result, error
 				continue
 			}
 			out.Trashed = append(out.Trashed, trashedFile{Path: name(file.abs), Trash: it.Path})
+			moved = append(moved, trash.Moved{Abs: file.abs, Item: *it})
 		}
 		// The folders the files left go too, when nothing is left in them: by a call
 		// that removes only an empty folder, and only the folder that was judged, so
@@ -353,7 +355,7 @@ func (t *TrashTool) run(ctx context.Context, env tools.Env) (tools.Result, error
 	if err != nil {
 		return tools.Result{}, err
 	}
-	return tools.Result{Output: raw, IsError: len(out.Failed) > 0}, nil
+	return tools.Result{Output: raw, IsError: len(out.Failed) > 0, Trashed: moved}, nil
 }
 
 // errChanged is a file or folder that isn't the one judged any more.

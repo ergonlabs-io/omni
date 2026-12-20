@@ -357,7 +357,13 @@ func (t *Tool) run(ctx context.Context, call tools.Call, env tools.Env) (tools.R
 		out.Message = strings.TrimSpace(out.Message + " " + fmt.Sprintf("Moved %d deleted %s to the Trash. The person can take %s back from the Trash, or by putting this turn back.",
 			trashed, plural(trashed, "file", "files"), plural(trashed, "it", "them")))
 	}
-	return result(out)
+	r, err := result(out)
+	for _, c := range plan.changes {
+		if c.trashed != nil {
+			r.Trashed = append(r.Trashed, trash.Moved{Abs: c.abs, Item: *c.trashed})
+		}
+	}
+	return r, err
 }
 
 // plan is a verified call: either the changes to write, or done when the call

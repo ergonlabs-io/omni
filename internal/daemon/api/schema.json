@@ -8406,6 +8406,19 @@
             }
           ]
         },
+        "fromTrash": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "kept": {
           "anyOf": [
             {
@@ -8499,6 +8512,19 @@
         },
         "to": {
           "type": "string"
+        },
+        "trashLeft": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "trashed": {
           "anyOf": [
