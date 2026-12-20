@@ -37,6 +37,9 @@ func classifyCommand(command string) Effect {
 type simpleCommand struct {
 	words []string
 	glob  bool // an unquoted glob, which can expand into flags
+	// sep is what ended it: "&&", "||", ";", "|", "&", a line break, "(", ")", "`",
+	// or "" at the end of the line.
+	sep string
 }
 
 // lexShell splits a line into its commands, honouring quotes. opaque is true
@@ -56,9 +59,10 @@ func lexShell(s string) (commands []simpleCommand, opaque bool) {
 			inWord = false
 		}
 	}
-	endCommand := func() {
+	endCommand := func(sep string) {
 		endWord()
 		if len(cur.words) > 0 {
+			cur.sep = sep
 			commands = append(commands, cur)
 		}
 		cur = simpleCommand{}
@@ -68,18 +72,26 @@ func lexShell(s string) (commands []simpleCommand, opaque bool) {
 		switch c := s[i]; c {
 		case ' ', '\t':
 			endWord()
-		case '\n', ';', '|':
-			endCommand()
+		case '\n', ';':
+			endCommand(string(c))
+		case '|':
+			if i+1 < len(s) && s[i+1] == '|' {
+				i++
+				endCommand("||")
+			} else {
+				endCommand("|")
+			}
 		case '&':
-			endCommand()
 			if i+1 < len(s) && s[i+1] == '&' {
 				i++
+				endCommand("&&")
 			} else {
+				endCommand("&")
 				opaque = true
 			}
 		case '(', ')', '`':
 			opaque = true
-			endCommand()
+			endCommand(string(c))
 		case '<', '>':
 			opaque = true
 			endWord()
@@ -95,7 +107,7 @@ func lexShell(s string) (commands []simpleCommand, opaque bool) {
 			for i < len(s) && s[i] != '\n' {
 				i++
 			}
-			endCommand()
+			endCommand("\n")
 		case '\\':
 			inWord = true
 			if i++; i < len(s) {
@@ -142,7 +154,7 @@ func lexShell(s string) (commands []simpleCommand, opaque bool) {
 			word.WriteByte(c)
 		}
 	}
-	endCommand()
+	endCommand("")
 	return commands, opaque
 }
 

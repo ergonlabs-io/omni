@@ -43,7 +43,10 @@ func TestDeletesReadsWhatACommandRemoves(t *testing.T) {
 		{"timeout 5 rm a", []string{"/Users/p/Documents/a"}, false},
 		{"env A=1 rm a", []string{"/Users/p/Documents/a"}, false},
 		{"sh -c 'rm a'", []string{"/Users/p/Documents/a"}, false},
-		{`bash -lc "cd Work; rm b"`, []string{"/Users/p/Documents/Work/b"}, false},
+		// A cd that fails leaves the next command where it was, unless it is behind
+		// the cd's &&.
+		{`bash -lc "cd Work; rm b"`, []string{"/Users/p/Documents/Work/b", "/Users/p/Documents/b"}, false},
+		{`bash -lc "cd Work && rm b"`, []string{"/Users/p/Documents/Work/b"}, false},
 		{"git clean -fdx", nil, true},
 		{"git reset --hard", nil, true},
 		{"git status", nil, false},
@@ -270,7 +273,7 @@ func TestDeletesReadsAFileEmptied(t *testing.T) {
 		// The folder a cd went to, escapes and the other ways of writing nothing.
 		// Where the command started is named as well, in case the cd went elsewhere.
 		"cd Drafts && > notes.txt": {"/w/Drafts/notes.txt", "/w/notes.txt"},
-		"cd - && > notes.txt":      {"/w/-/notes.txt", "/w/notes.txt"},
+		"cd ./- && > notes.txt":    {"/w/-/notes.txt", "/w/notes.txt"},
 		"> notes\\ x.txt":          {"/w/notes x.txt"},
 		"{ > f; }":                 {"/w/f"},
 		"if true; then > f; fi":    {"/w/f"},
@@ -281,6 +284,10 @@ func TestDeletesReadsAFileEmptied(t *testing.T) {
 		"dd if=/dev/null of=f":     {"/w/f"},
 		"ls 2>&1":                  nil,
 		"printf 'x' > f":           nil,
+		// The target is the word the shell reads, quotes joined.
+		"> 'a'\"b\"":      {"/w/ab"},
+		"> a\"b c\"":      {"/w/ab c"},
+		": > 'x y'z;rm q": {"/w/q", "/w/x yz"},
 	} {
 		input, _ := json.Marshal(map[string]string{"command": cmd})
 		d := Deletes("bash", input, "/w", "/h")
@@ -297,10 +304,50 @@ func TestDeletesReadsAFileEmptied(t *testing.T) {
 	}
 	// Into a folder nobody can name from the text, it is unsure there, and the file
 	// where the command started is named.
-	for _, cmd := range []string{"cd \"$D\" && > notes.txt"} {
+	for _, cmd := range []string{"cd \"$D\" && > notes.txt", "cd - && > notes.txt", "popd && > notes.txt"} {
 		input, _ := json.Marshal(map[string]string{"command": cmd})
 		if d := Deletes("bash", input, "/w", "/h"); !slices.Equal(d.Paths, []string{"/w/notes.txt"}) || len(d.Unsure) == 0 {
 			t.Errorf("%s: %+v, want unsure", cmd, d)
+		}
+	}
+}
+
+// cd tracking: a folder the text can't name is unsure, a cd that may fail leaves
+// the commands after it where they were as well, and another shell's cd doesn't
+// move this one.
+func TestDeletesFollowsCdAsFarAsTheTextSays(t *testing.T) {
+	for _, c := range []struct {
+		cmd    string
+		paths  []string
+		unsure bool
+	}{
+		{"cd - ; rm a", []string{"/w/a"}, true},
+		{"cd a && cd - && rm b", nil, true},
+		{"pushd a && popd && rm b", nil, true},
+		{"pushd a && rm b", []string{"/w/a/b"}, false},
+		{"pushd && rm b", nil, true},
+		{"builtin cd a && rm b", []string{"/w/a/b"}, false},
+		{"sh -c 'cd a' && rm b", []string{"/w/b"}, false},
+		{"sh -c 'cd a; rm b'", []string{"/w/a/b", "/w/b"}, false},
+		// eval's cd moves this shell; a cd inside it is read as one that may fail.
+		{"eval 'cd a' && rm b", []string{"/w/a/b", "/w/b"}, false},
+		{"cd a; cd b && rm c", []string{"/w/a/b/c", "/w/b/c"}, false},
+		{"cd a && rm b; rm c", []string{"/w/a/b", "/w/a/c", "/w/c"}, false},
+		{"cd x && cd y || rm f", []string{"/w/x/y/f", "/w/x/f", "/w/f"}, false},
+		{"! cd x && rm f", []string{"/w/x/f", "/w/f"}, false},
+		{"cd /abs; mv f $TMPDIR/", []string{"/abs/f", "/w/f"}, false},
+		{"cd x; find . -delete", []string{"/w/x", "/w"}, false},
+		{"cd a || cd b && rm f", []string{"/w/a/b/f", "/w/b/f", "/w/a/f", "/w/f"}, false},
+		{"true | cd a && rm f", []string{"/w/f"}, false},
+	} {
+		input, _ := json.Marshal(map[string]string{"command": c.cmd})
+		d := Deletes("bash", input, "/w", "/h")
+		got := slices.Clone(d.Paths)
+		slices.Sort(got)
+		want := slices.Clone(c.paths)
+		slices.Sort(want)
+		if !slices.Equal(got, want) || (len(d.Unsure) > 0) != c.unsure {
+			t.Errorf("%s: %+v, want %v unsure=%v", c.cmd, d, c.paths, c.unsure)
 		}
 	}
 }

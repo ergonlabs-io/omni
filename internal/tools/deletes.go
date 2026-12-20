@@ -67,8 +67,8 @@ func Deletes(tool string, input json.RawMessage, dir, home string) Deletion {
 			return Deletion{}
 		}
 		var d Deletion
-		shellDeletes(in.Command, &shellPlace{dir: dir, home: home}, &d, 0)
-		emptiedByRedirect(in.Command, &shellPlace{dir: dir, home: home}, &d)
+		shellDeletes(in.Command, newShellPlace(dir, home), &d, 0)
+		emptiedByRedirect(in.Command, newShellPlace(dir, home), &d)
 		return d
 	}
 	return Deletion{}
@@ -130,12 +130,71 @@ func editDeletes(input json.RawMessage, dir string) Deletion {
 	return d
 }
 
-// shellPlace is where a line's commands run, as far as the text says. dir is empty
+// place is one folder a command may run in, as far as the text says. dir is empty
 // once that can't be told, as after cd "$SOMEWHERE"; scratch says it is the
 // session's own temporary folder.
-type shellPlace struct {
+type place struct {
 	dir, home string
 	scratch   bool
+}
+
+// shellPlace is where a line's commands run, as far as the text says: the place
+// every cd so far went to, and the places they run in if a cd failed. A cd can fail
+// (a folder that isn't there), and the commands after it still run unless they are
+// behind its &&: so each cd keeps the place before it as another place. One kept
+// behind && sleeps, its commands skipped, until the && chain ends; an awake one is
+// where the next commands may run as well, and a later cd is followed from it too.
+// What a command deletes is read in every awake place.
+type shellPlace struct {
+	place
+	alts []altPlace
+	// ending is what ends the command being read now (lexShell's sep), "!" for
+	// one that is negated: a cd behind && goes on only once it worked. after is
+	// what ended the command before it: behind || a cd may not run at all, and
+	// after | it runs in a pipeline's own shell.
+	ending, after string
+}
+
+type altPlace struct {
+	place
+	awake bool
+}
+
+// maxAltPlaces bounds the places kept: past it the place can't be told.
+const maxAltPlaces = 16
+
+func newShellPlace(dir, home string) *shellPlace {
+	return &shellPlace{place: place{dir: dir, home: home}}
+}
+
+// fork is a copy to read with that doesn't change this one.
+func (at *shellPlace) fork() *shellPlace {
+	c := *at
+	c.alts = slices.Clone(at.alts)
+	return &c
+}
+
+// moved says the place isn't where it was in was: a cd went somewhere.
+func (at *shellPlace) moved(was *shellPlace) bool {
+	return at.place != was.place || !slices.Equal(at.alts, was.alts)
+}
+
+// live is every place the next command may run in.
+func (at *shellPlace) live() []place {
+	out := []place{at.place}
+	for _, a := range at.alts {
+		if a.awake && !slices.Contains(out, a.place) {
+			out = append(out, a.place)
+		}
+	}
+	return out
+}
+
+// wake wakes every place kept behind a && chain, which has ended.
+func (at *shellPlace) wake() {
+	for i := range at.alts {
+		at.alts[i].awake = true
+	}
 }
 
 // maxShellDepth bounds sh -c inside sh -c.
@@ -143,29 +202,53 @@ const maxShellDepth = 4
 
 func shellDeletes(line string, at *shellPlace, d *Deletion, depth int) {
 	commands, _ := lexShell(line)
-	for _, c := range commands {
+	at.after = ""
+	for i, c := range commands {
 		words := c.words
+		at.ending = c.sep
+		if i > 0 {
+			at.after = commands[i-1].sep
+		}
 		for len(words) > 0 && shellKeywords[words[0]] {
+			if words[0] == "!" {
+				// ! cd x && rm f runs rm only when the cd failed.
+				at.ending = "!"
+			}
 			words = words[1:]
 		}
 		name, args := program(simpleCommand{words: words})
 		commandDeletes(name, args, at, d, depth)
+		if c.sep != "&&" {
+			at.wake()
+		}
 	}
 }
 
 func commandDeletes(name string, args []string, at *shellPlace, d *Deletion, depth int) {
 	base := path.Base(name)
 	if text, ok := shellText(base, args); ok {
-		if depth < maxShellDepth {
-			shellDeletes(text, at, d, depth+1)
-		} else {
+		if depth >= maxShellDepth {
 			d.Unsure = append(d.Unsure, name+" "+strings.Join(args, " "))
+			return
 		}
+		if base == "eval" {
+			// eval runs in this shell: its cd moves it.
+			shellDeletes(text, at, d, depth+1)
+			return
+		}
+		// Another shell: a cd in it doesn't move this one.
+		shellDeletes(text, at.fork(), d, depth+1)
 		return
 	}
 	switch base {
-	case "cd", "pushd":
-		at.cd(args)
+	case "cd", "pushd", "popd", "builtin":
+		if base == "builtin" {
+			if len(args) == 0 || (args[0] != "cd" && args[0] != "pushd" && args[0] != "popd") {
+				return
+			}
+			base, args = args[0], args[1:]
+		}
+		at.cd(base, args)
 	case "xargs", "parallel":
 		for _, a := range args {
 			if b := path.Base(a); b == "rm" || b == "unlink" || b == "shred" || b == TrashToolName {
@@ -261,26 +344,53 @@ func emptiedByRedirect(command string, at *shellPlace, d *Deletion) {
 	text := withoutHeredocs(command)
 	for _, m := range emptyRedirect.FindAllStringSubmatchIndex(text, -1) {
 		before := text[:m[0]]
-		target := text[m[2]:m[3]]
-		if words, _ := lexShell(target); len(words) == 1 && len(words[0].words) == 1 {
-			target = words[0].words[0] // quotes and escapes, as the shell reads them
-		}
-		here := *at
-		var ignored Deletion
-		shellDeletes(before, &here, &ignored, 0)
-		upTo := text[:m[2]] // the separator the match starts with included
-		if here != *at && (strings.ContainsAny(upTo, "()`") || strings.Contains(upTo, "||")) {
+		// The regular expression finds where the target starts; the target is the
+		// first word the shell reads from there, quotes joined and escapes taken as
+		// it takes them ('a'"b" is ab). A word that can't be read is unsure.
+		target, ok := redirectTarget(text[m[2]:])
+		if !ok {
 			d.Unsure = append(d.Unsure, strings.TrimSpace(text[m[0]:m[1]]))
 			continue
 		}
+		here := at.fork()
+		var ignored Deletion
+		shellDeletes(before, here, &ignored, 0)
+		upTo := text[:m[2]] // the separator the match starts with included
+		if here.moved(at) && (strings.ContainsAny(upTo, "()`") || strings.Contains(upTo, "||")) {
+			d.Unsure = append(d.Unsure, strings.TrimSpace(text[m[0]:m[1]]))
+			continue
+		}
+		here.wake()
 		here.target(target, d)
-		if here != *at {
-			// The cd may not have gone where the text says (cd -, a cd that fails, a
-			// cd inside sh -c): the file where the command started is named too, as a
-			// question too many costs less than an emptied file not asked about.
-			at.target(target, d)
+		if here.moved(at) {
+			// Even behind its &&, a cd may not have gone where the text says (a
+			// folder named by a variable, a cd inside a function): the file where the
+			// command started is named too, as a question too many costs less than an
+			// emptied file not asked about.
+			for _, p := range at.live() {
+				if !slices.Contains(here.live(), p) {
+					p.target(target, d)
+				}
+			}
 		}
 	}
+}
+
+// redirectTarget is the first word the shell reads of rest, which starts where a
+// redirect's target does: one word, ended by a space or by anything that ends a
+// command, never a word past them.
+func redirectTarget(rest string) (string, bool) {
+	commands, _ := lexShell(rest)
+	if len(commands) == 0 || len(commands[0].words) == 0 {
+		return "", false
+	}
+	// A quote left open, or a redirect right after the target (> a>b), leaves the
+	// lexer's first word not where the target started: then it can't be told.
+	first := commands[0].words[0]
+	if first == "" {
+		return "", false
+	}
+	return first, true
 }
 
 // finderDeletes says an osascript asks the Finder to delete something, which moves it
@@ -305,22 +415,67 @@ func operands(args []string) []string {
 	return out
 }
 
-// cd follows a cd: to a folder the text names, to the session's temporary folder,
-// or somewhere that can't be told.
-func (at *shellPlace) cd(args []string) {
-	ops := operands(args)
-	if len(ops) == 0 {
-		at.dir, at.scratch = at.home, false
+// cd follows a cd, pushd or popd (which), from every place it may run in: to a
+// folder the text names, to the session's temporary folder, or somewhere that
+// can't be told. Each place it ran from is kept as well, for a cd that fails.
+func (at *shellPlace) cd(which string, args []string) {
+	// Behind &&, what follows runs only once the cd worked; negated, only once it
+	// failed, which the places kept awake cover.
+	if at.after == "|" {
+		// A pipeline's command runs in a shell of its own: its cd moves nothing here.
 		return
 	}
-	switch kind, p := at.word(ops[0]); kind {
-	case wordPath:
-		at.dir, at.scratch = p, false
-	case wordScratch:
-		at.dir, at.scratch = "", true
-	default:
-		at.dir, at.scratch = "", false
+	// Behind ||, the cd runs only if what came before failed, so the place before it
+	// stays awake as well, as for a cd that fails.
+	failedAwake := at.ending != "&&" || at.after == "||"
+	var alts []altPlace
+	add := func(p place, awake bool) {
+		for i, a := range alts {
+			if a.place == p {
+				alts[i].awake = a.awake || awake
+				return
+			}
+		}
+		alts = append(alts, altPlace{p, awake})
 	}
+	for _, a := range at.alts {
+		if !a.awake {
+			add(a.place, false) // its commands are skipped, cds included
+			continue
+		}
+		add(a.cd(which, args), true)
+		add(a.place, failedAwake)
+	}
+	add(at.place, failedAwake)
+	at.place = at.place.cd(which, args)
+	alts = slices.DeleteFunc(alts, func(a altPlace) bool { return a.place == at.place })
+	if len(alts) > maxAltPlaces {
+		at.place, alts = place{home: at.home}, nil
+	}
+	at.alts = alts
+}
+
+// cd is where a cd, pushd or popd from p goes.
+func (p place) cd(which string, args []string) place {
+	ops := operands(args)
+	switch {
+	case which == "popd":
+		// The folder it goes back to is the stack's, which the text may not say.
+		return place{home: p.home}
+	case len(ops) == 0 && which == "cd":
+		return place{dir: p.home, home: p.home}
+	case len(ops) == 0, ops[0] == "-", strings.HasPrefix(ops[0], "+"), which == "pushd" && strings.HasPrefix(ops[0], "-"):
+		// cd - goes back to where the shell was; pushd with no folder, +N or -N to a
+		// folder on the stack: neither is in the text.
+		return place{home: p.home}
+	}
+	switch kind, q := p.word(ops[0]); kind {
+	case wordPath:
+		return place{dir: q, home: p.home}
+	case wordScratch:
+		return place{scratch: true, home: p.home}
+	}
+	return place{home: p.home}
 }
 
 type wordKind int
@@ -335,7 +490,7 @@ const (
 var scratchVars = []string{"$TMPDIR", "${TMPDIR}", "$TMP", "${TMP}", "$TEMP", "${TEMP}"}
 
 // word says what a word names, and as an absolute path, when it does.
-func (at *shellPlace) word(w string) (wordKind, string) {
+func (at place) word(w string) (wordKind, string) {
 	for _, v := range scratchVars {
 		if w == v || strings.HasPrefix(w, v+"/") {
 			return wordScratch, ""
@@ -365,7 +520,7 @@ func (at *shellPlace) word(w string) (wordKind, string) {
 const maxGlob = 1000
 
 // paths is what a word names now: the files a pattern matches, or a path.
-func (at *shellPlace) paths(w string) (wordKind, []string) {
+func (at place) paths(w string) (wordKind, []string) {
 	kind, p := at.word(w)
 	if kind != wordPath || !strings.ContainsAny(w, "*?[") {
 		return kind, []string{p}
@@ -377,8 +532,15 @@ func (at *shellPlace) paths(w string) (wordKind, []string) {
 	return wordPath, matches
 }
 
-// target adds what a word deletes, or a note that it can't be told.
+// target adds what a word deletes in every place it may run in, or a note that it
+// can't be told.
 func (at *shellPlace) target(w string, d *Deletion) {
+	for _, p := range at.live() {
+		p.target(w, d)
+	}
+}
+
+func (at place) target(w string, d *Deletion) {
 	switch kind, ps := at.paths(w); kind {
 	case wordUnknown:
 		d.Unsure = append(d.Unsure, w)
@@ -425,6 +587,12 @@ func findDeletes(args []string, at *shellPlace, d *Deletion) {
 // person's folders deletes nothing, and a put back moves it back. A move to the
 // session's temporary folder takes the files away from the person.
 func mvDeletes(args []string, at *shellPlace, d *Deletion) {
+	for _, p := range at.live() {
+		mvDeletesIn(args, p, d)
+	}
+}
+
+func mvDeletesIn(args []string, at place, d *Deletion) {
 	ops := operands(args)
 	target := ""
 	for i, a := range args {
@@ -569,7 +737,7 @@ func TrashMisuse(command string) (string, bool) {
 		return TrashFolderRefused, true
 	}
 	var d Deletion
-	shellDeletes(command, &shellPlace{}, &d, 0)
+	shellDeletes(command, newShellPlace("", ""), &d, 0)
 	if d.Trash {
 		// A trash on its own that InterceptTrash still couldn't take has flags, a
 		// variable or a redirect: the agent is told that, not that it chained.
