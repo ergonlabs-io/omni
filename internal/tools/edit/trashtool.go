@@ -46,6 +46,29 @@ func JudgeTrash(bin *trash.Trash, workspace string, input json.RawMessage) *Tras
 	return &TrashTool{bin: bin, judged: judgeTrash(workspace, input)}
 }
 
+// TrashFile is a file a call will move, as it was judged.
+type TrashFile struct {
+	Path     string // absolute, links in the folders above it resolved
+	Link     bool   // the name is a link: the link goes, not what it leads to
+	Dev, Ino uint64
+}
+
+// Judged is every file the call will move, as it was judged: what the person is
+// asked about, so that the question names exactly what can go. Folders aren't in it:
+// one goes only once it is empty. ok is false when nothing was judged, or the
+// judgment refused the call: then nothing moves at all.
+func (t *TrashTool) Judged() (files []TrashFile, ok bool) {
+	if t.judged == nil || t.judged.refused != "" {
+		return nil, false
+	}
+	for _, tg := range t.judged.targets {
+		for _, f := range tg.files {
+			files = append(files, TrashFile{Path: f.abs, Link: f.link, Dev: f.self.dev, Ino: f.self.ino})
+		}
+	}
+	return files, true
+}
+
 // maxTrashFiles bounds the files one call takes, a folder's included.
 const maxTrashFiles = 1000
 
@@ -97,6 +120,7 @@ func identOf(st *unix.Stat_t) ident { return ident{uint64(st.Dev), st.Ino} }
 type judgedFile struct {
 	abs          string
 	self, parent ident
+	link         bool
 }
 
 // judgedTarget is one path of a call, and what it held.
@@ -111,6 +135,7 @@ type judgedTarget struct {
 type trashJudgment struct {
 	targets []judgedTarget
 	refused string
+	paths   []string // every path the call named, as written
 }
 
 // judgeTrash looks at what a call names. Every path is looked at, and every file
@@ -122,6 +147,12 @@ func judgeTrash(workspace string, input json.RawMessage) *trashJudgment {
 	if err := json.Unmarshal(input, &in); err != nil || len(in.Paths) == 0 {
 		return &trashJudgment{refused: "Send {\"paths\": [...]}, the files or folders to move to the Trash."}
 	}
+	j := judgeTrashPaths(workspace, in.Paths)
+	j.paths = in.Paths
+	return j
+}
+
+func judgeTrashPaths(workspace string, paths []string) *trashJudgment {
 	if !filepath.IsAbs(workspace) {
 		return &trashJudgment{refused: "The working folder isn't an absolute path, so nothing was deleted."}
 	}
@@ -143,8 +174,8 @@ func judgeTrash(workspace string, input json.RawMessage) *trashJudgment {
 		return parents[dir], nil
 	}
 	j := &trashJudgment{}
-	count := 0
-	for _, p := range in.Paths {
+	count, dirs := 0, 0
+	for _, p := range paths {
 		refuse := func(why any) *trashJudgment {
 			return &trashJudgment{refused: fmt.Sprintf("%s: %v. Nothing was moved to the Trash.", p, why)}
 		}
@@ -167,8 +198,13 @@ func judgeTrash(workspace string, input json.RawMessage) *trashJudgment {
 			if err != nil {
 				return err
 			}
-			jf := judgedFile{abs: q, self: identOf(&st), parent: parent}
+			jf := judgedFile{abs: q, self: identOf(&st), parent: parent, link: st.Mode&unix.S_IFMT == unix.S_IFLNK}
 			if d.IsDir() {
+				// Folders count toward the bound as well: a tree of empty folders
+				// is no cheaper to walk.
+				if dirs++; dirs > maxTrashFiles {
+					return errTooMany
+				}
 				tg.dirs = append(tg.dirs, jf)
 				return nil
 			}
@@ -218,15 +254,23 @@ func (t *TrashTool) run(ctx context.Context, env tools.Env) (tools.Result, error
 		// Fail closed: what wasn't looked at before the ask isn't moved.
 		return trashRefused("omni didn't look at these files before asking, so nothing was moved to the Trash."), nil
 	}
-	if t.judged.refused != "" {
-		return trashRefused(t.judged.refused), nil
-	}
 	if env.Sandbox == nil {
 		return tools.Result{}, errNoSandbox
 	}
 	root, err := realPath(env.Workspace)
 	if err != nil {
 		return trashRefused(fmt.Sprintf("The working folder can't be used: %v", err)), nil
+	}
+	if t.judged.refused != "" {
+		// The judgment looked at the disk before the sandbox was asked: what it says
+		// of a path the session can't reach (that it isn't there, or holds too many
+		// files) isn't the agent's to hear. The sandbox speaks first.
+		for _, p := range t.judged.paths {
+			if _, _, f := resolveName(env.Sandbox, root, p); f != nil {
+				return trashRefused(fmt.Sprintf("%s: %s. Nothing was moved to the Trash.", p, f.Message)), nil
+			}
+		}
+		return trashRefused(t.judged.refused), nil
 	}
 	// The sandbox is asked about every path before anything moves.
 	for _, tg := range t.judged.targets {
@@ -366,7 +410,7 @@ func (t *TrashTool) move(sb tools.Sandbox, jf judgedFile) (*trash.Item, error) {
 			return errChanged
 		}
 		var err error
-		it, err = t.bin.Move(d, base, jf.abs)
+		it, err = t.bin.MoveSame(d, base, jf.abs, trash.File{Dev: jf.self.dev, Ino: jf.self.ino})
 		return err
 	})
 	return &it, err

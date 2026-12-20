@@ -591,7 +591,7 @@ func (s *Session) authorize(ctx context.Context, p *pending, env tools.Env) (too
 				// The person was shown the whole call, deletes and all: one press, one yes.
 				return nil, ctx, nil
 			}
-			return nil, ctx, s.askBeforeDeleting(ctx, p.call, env)
+			return nil, ctx, s.askBeforeDeleting(ctx, p.call, p.tool, env)
 		}
 	}
 	preview, asked, err := authorizeCall(ctx, p.call, p.tool, env, bash)
@@ -600,7 +600,7 @@ func (s *Session) authorize(ctx context.Context, p *pending, env tools.Env) (too
 		// and one press is one yes: they aren't asked about it twice.
 		return preview, ctx, err
 	}
-	if err := s.askBeforeDeleting(ctx, p.call, env); err != nil {
+	if err := s.askBeforeDeleting(ctx, p.call, p.tool, env); err != nil {
 		if preview != nil {
 			preview.Discard()
 		}

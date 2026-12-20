@@ -12,6 +12,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/tools"
+	"github.com/ergonlabs-io/omni/internal/tools/edit"
 	"github.com/ergonlabs-io/omni/internal/trash"
 )
 
@@ -171,7 +172,7 @@ func TestATrashCommandMovesFilesToTheTrash(t *testing.T) {
 	stop := b.start(b.session())
 	b.say("go")
 	req := b.waitForRequest()
-	if req.Subject.Tool != "trash" || !strings.Contains(req.Title, "Move to the Trash 2 of your files?") || !strings.Contains(req.Title, `"Old/a.txt"`) {
+	if req.Subject.Tool != "trash" || !strings.Contains(req.Title, "Move 2 of your files to the Trash?") || !strings.Contains(req.Title, `"Old/a.txt"`) {
 		t.Fatalf("%+v", req)
 	}
 	// Taking them back is said once they are in the Trash, not before.
@@ -365,5 +366,50 @@ func TestAfterOmniDocRefusesAHuntForAnotherProgramIsRefused(t *testing.T) {
 	out := finalCall(t, b.entries(), "c2")
 	if out.Status != event.ToolFailed || !strings.Contains(string(out.RawOutput), "no other program is looked for or installed") {
 		t.Errorf("%s: %s", out.Status, out.RawOutput)
+	}
+}
+
+// The trash ask is built from what the trash tool judged, not from another look at
+// the disk: a file moved out of the folder before the ask, or a folder swapped for a
+// link, is still named, as the move would still find it if it came back.
+func TestTheTrashAskNamesWhatWasJudged(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.file("Old/a.txt", "a\n")
+	b.file("Old/b.txt", "b\n")
+	s := b.session()
+	raw, _ := json.Marshal(map[string][]string{"paths": {"Old"}})
+	tool := edit.JudgeTrash(nil, b.workspace, raw)
+	away := t.TempDir()
+	if err := os.Rename(filepath.Join(b.workspace, "Old"), filepath.Join(away, "Old")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(away, "Old"), filepath.Join(b.workspace, "Old")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(away, "Old", "a.txt"), filepath.Join(away, "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	files, ok := tool.Judged()
+	if !ok {
+		t.Fatal("nothing judged")
+	}
+	ask := s.judgedDeletion(context.Background(), files, tools.Env{Workspace: b.workspace})
+	if !slices.Equal(ask.files, []string{"Old/a.txt", "Old/b.txt"}) {
+		t.Fatalf("asked about %v", ask.files)
+	}
+	if got := ask.title(); !strings.HasPrefix(got, "Move 2 of your files to the Trash?") {
+		t.Errorf("%q", got)
+	}
+}
+
+// An ask that trashes some files and moves others out of the folders says which is
+// which, and says that the moved ones come back by putting the turn back.
+func TestAMixedDeleteSaysWhichFilesGoWhere(t *testing.T) {
+	t.Parallel()
+	a := deleteAsk{files: []string{"gone.txt", "moved.txt"}, trash: true, away: map[string]bool{"moved.txt": true}}
+	want := "Move 2 of your files to the Trash or out of your folders?\n\"gone.txt\"\n\"moved.txt\" (moved out of your folders)\nPutting this turn back can bring them back."
+	if got := a.title(); got != want {
+		t.Errorf("%q", got)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/tools"
@@ -130,5 +131,48 @@ func TestTheTrashToolUnjudgedMovesNothing(t *testing.T) {
 	b.wantContent("old.txt", "old")
 	if _, err := os.Stat(filepath.Join(b.bin.Dir(), "old.txt")); err == nil {
 		t.Error("it is in the Trash")
+	}
+}
+
+// What the person is asked about is the judged list: a file that left the folder
+// before the ask is still in it, and a folder swapped since changes nothing.
+func TestTheTrashToolsJudgedListIsWhatWasLookedAt(t *testing.T) {
+	b := newBench(t)
+	b.write("Drafts/a.txt", "a")
+	b.write("Drafts/b.txt", "b")
+	b.link("a.txt", "Drafts/l")
+	raw, _ := json.Marshal(trashInput{Paths: []string{"Drafts"}})
+	tool := JudgeTrash(b.bin, b.dir, raw)
+	if err := os.Rename(b.path("Drafts/a.txt"), b.path("a away.txt")); err != nil {
+		t.Fatal(err)
+	}
+	files, ok := tool.Judged()
+	if !ok || len(files) != 3 {
+		t.Fatalf("%v %+v", ok, files)
+	}
+	links := 0
+	for _, f := range files {
+		if f.Link {
+			links++
+		}
+	}
+	if links != 1 || filepath.Base(files[0].Path) != "a.txt" {
+		t.Errorf("%+v", files)
+	}
+	// A call it refused moves nothing, so there is nothing to judge.
+	raw, _ = json.Marshal(trashInput{Paths: []string{"nowhere"}})
+	if _, ok := JudgeTrash(b.bin, b.dir, raw).Judged(); ok {
+		t.Error("a refused judgment has files")
+	}
+}
+
+// A judgment that refused a path the session can't reach says what the sandbox says,
+// never what the judge found on the disk there.
+func TestTheTrashToolsRefusalOutsideTheFoldersIsTheSandboxs(t *testing.T) {
+	b := newBench(t)
+	hidden := t.TempDir()
+	out := b.judgedThenRun(bound(t, b.dir), func() {}, filepath.Join(hidden, "missing.txt"))
+	if out.Status != StatusRejected || !strings.Contains(out.Message, "outside the session's folders") || strings.Contains(out.Message, "no such file") {
+		t.Errorf("%+v", out)
 	}
 }

@@ -14,6 +14,8 @@ import (
 	"github.com/ergonlabs-io/omni/internal/policy"
 	folders "github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/tools"
+	"github.com/ergonlabs-io/omni/internal/tools/edit"
+	"golang.org/x/text/unicode/norm"
 )
 
 // The delete check. Before a call deletes files in the person's folders that this
@@ -45,17 +47,34 @@ type deleteAsk struct {
 	more   bool            // more than the check counted
 	unsure []string        // what deletes files the call doesn't name, as written
 	trash  bool            // they go to the Trash
+	away   map[string]bool // of files, those a move takes out of the folders, not to the Trash
 }
+
+// trashes says f goes to the Trash.
+func (a deleteAsk) trashes(f string) bool { return a.trash && !a.away[f] }
 
 func (a deleteAsk) empty() bool { return len(a.files) == 0 && len(a.unsure) == 0 && !a.more }
 
 // askBeforeDeleting is the delete check on one call.
-func (s *Session) askBeforeDeleting(ctx context.Context, call tools.Call, env tools.Env) error {
-	d := tools.Deletes(call.Name, call.Input, env.Workspace, s.home())
-	if d.Empty() {
-		return nil
+func (s *Session) askBeforeDeleting(ctx context.Context, call tools.Call, tool tools.Tool, env tools.Env) error {
+	var ask deleteAsk
+	if tt, ok := tool.(*edit.TrashTool); ok {
+		// The trash tool moves only what it judged before this ask, so the ask is
+		// built from that, not from another look at the disk: a file that left a
+		// folder before this look and came back before the yes would otherwise go
+		// unnamed. A judgment that refused moves nothing, so nobody is asked.
+		files, ok := tt.Judged()
+		if !ok {
+			return nil
+		}
+		ask = s.judgedDeletion(ctx, files, env)
+	} else {
+		d := tools.Deletes(call.Name, call.Input, env.Workspace, s.home())
+		if d.Empty() {
+			return nil
+		}
+		ask = s.deletion(ctx, d, env)
 	}
-	ask := s.deletion(ctx, d, env)
 	if ask.empty() {
 		return nil
 	}
@@ -103,8 +122,16 @@ func (s *Session) deletion(ctx context.Context, d tools.Deletion, env tools.Env)
 	mine := s.madeThisTurn(ctx, env.Turn)
 	theirs := map[string]bool{}
 	links := map[string]bool{}
+	away := map[string]bool{} // taken out of the folders by a move
+	gone := map[string]bool{} // deleted or trashed, which a move doesn't undo
 	counted := 0
+	moving := false
 	add := func(p string) {
+		if moving {
+			away[p] = true
+		} else {
+			gone[p] = true
+		}
 		if !theirs[p] && !mine(p) {
 			theirs[p] = true
 			if st, err := os.Lstat(p); err == nil && st.Mode()&fs.ModeSymlink != 0 {
@@ -156,7 +183,9 @@ func (s *Session) deletion(ctx context.Context, d tools.Deletion, env tools.Env)
 			ask.unsure = append(ask.unsure, "mv "+m.Word)
 			continue
 		}
+		moving = true
 		take(m.From)
+		moving = false
 	}
 	for _, p := range d.Replaced {
 		if st, err := os.Lstat(p); err == nil && !st.IsDir() && s.inFolders(p) {
@@ -164,10 +193,58 @@ func (s *Session) deletion(ctx context.Context, d tools.Deletion, env tools.Env)
 		}
 	}
 	ask.links = map[string]bool{}
+	ask.away = map[string]bool{}
 	for p := range theirs {
 		ask.files = append(ask.files, s.shown(p, env.Workspace))
 		if links[p] {
 			ask.links[s.shown(p, env.Workspace)] = true
+		}
+		if away[p] && !gone[p] {
+			ask.away[s.shown(p, env.Workspace)] = true
+		}
+	}
+	slices.Sort(ask.files)
+	return ask
+}
+
+// judgedDeletion is what of a trash call's judged files is the person's to be asked
+// about. A file is the turn's own only if the file at its name now is the very one
+// judged: otherwise a file of the turn's put in its place between the judgment and
+// this ask would pass a judged file of the person's off as the turn's.
+func (s *Session) judgedDeletion(ctx context.Context, files []edit.TrashFile, env tools.Env) deleteAsk {
+	ask := deleteAsk{trash: true, links: map[string]bool{}}
+	mine := s.madeThisTurnAs(ctx, env.Turn)
+	seen := map[string]bool{}
+	// Whose a file is is read from the judged path as it is, which was resolved when
+	// it was judged: resolving it again here would let a folder swapped for a link
+	// since then take a file out of the question that the move still finds. A file is
+	// left out only when it is plainly in the session's temporary folder, or outside
+	// every folder however the disk spells names (the sandbox refuses it then); any
+	// doubt names it.
+	// The scratch folder is the sandbox's, spelled as the sandbox spells it, and not
+	// resolved here: its tmp folder can be swapped for a link by any command.
+	scratch := ""
+	if s.cfg.Scratch != "" {
+		scratch = filepath.Dir(filepath.Clean(s.cfg.Scratch))
+	}
+	for _, f := range files {
+		if scratch != "" && strings.HasPrefix(f.Path, scratch+string(filepath.Separator)) {
+			continue
+		}
+		if !s.mayBeInFolders(f.Path) {
+			continue
+		}
+		if mine(f.Path, func(dev, ino uint64) bool { return dev == f.Dev && ino == f.Ino }) {
+			continue
+		}
+		name := shownAsJudged(f.Path, env.Workspace)
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		ask.files = append(ask.files, name)
+		if f.Link {
+			ask.links[name] = true
 		}
 	}
 	slices.Sort(ask.files)
@@ -178,7 +255,14 @@ func (s *Session) deletion(ctx context.Context, d tools.Deletion, env tools.Env)
 // since the turn began, and the file says it was made since this run of it started.
 // Without a checkpoint nothing is, and the person is asked.
 func (s *Session) madeThisTurn(ctx context.Context, turn event.TurnID) func(string) bool {
-	no := func(string) bool { return false }
+	made := s.madeThisTurnAs(ctx, turn)
+	return func(p string) bool { return made(p, nil) }
+}
+
+// madeThisTurnAs is madeThisTurn, asking is of the file it looks at as well (see
+// bornSince).
+func (s *Session) madeThisTurnAs(ctx context.Context, turn event.TurnID) func(string, func(dev, ino uint64) bool) bool {
+	no := func(string, func(dev, ino uint64) bool) bool { return false }
 	store := s.cfg.Checkpoints
 	s.mu.Lock()
 	var started time.Time
@@ -201,8 +285,8 @@ func (s *Session) madeThisTurn(ctx context.Context, turn event.TurnID) func(stri
 	for _, rel := range added {
 		made[filepath.Join(root, filepath.FromSlash(rel))] = true
 	}
-	return func(p string) bool {
-		return made[realish(p)] && bornSince(p, started)
+	return func(p string, is func(dev, ino uint64) bool) bool {
+		return made[realish(p)] && bornSince(p, started, is)
 	}
 }
 
@@ -213,6 +297,25 @@ func (s *Session) inFolders(p string) bool {
 		root := realish(f.Path)
 		if p == root || strings.HasPrefix(p, root+string(filepath.Separator)) {
 			return true
+		}
+	}
+	return false
+}
+
+// mayBeInFolders says p, a path already resolved, may be in one of the person's
+// folders: it is compared as it is, with no look at the disk, ignoring case and
+// Unicode normalization, so that a disk that ignores either can't hide a file of
+// theirs behind another spelling. A false yes costs a question; a false no would
+// cost one.
+func (s *Session) mayBeInFolders(p string) bool {
+	fold := func(x string) string { return strings.ToLower(norm.NFC.String(filepath.Clean(x))) }
+	p = fold(p)
+	for _, f := range s.folders() {
+		for _, root := range []string{f.Path, realish(f.Path)} {
+			r := fold(root)
+			if p == r || strings.HasPrefix(p, r+string(filepath.Separator)) {
+				return true
+			}
 		}
 	}
 	return false
@@ -239,6 +342,14 @@ func (s *Session) shown(p, workspace string) string {
 	return p
 }
 
+// shownAsJudged is shown for a path already resolved, which isn't looked at again.
+func shownAsJudged(p, workspace string) string {
+	if rel, err := filepath.Rel(realish(workspace), p); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+		return rel
+	}
+	return p
+}
+
 func (s *Session) home() string {
 	h, _ := os.UserHomeDir()
 	return h
@@ -259,10 +370,15 @@ func (a deleteAsk) summary() string {
 // reads what would go.
 func (a deleteAsk) title() string {
 	var b strings.Builder
-	verb := "Delete"
-	if a.trash {
-		verb = "Move to the Trash"
+	trashed, away := 0, 0
+	for _, f := range a.files {
+		if a.trashes(f) {
+			trashed++
+		} else {
+			away++
+		}
 	}
+	mixed := trashed > 0 && away > 0
 	switch n := len(a.files); {
 	case n == 1 && !a.more:
 		// A link is named as one: it is the link that goes, not the file it leads to.
@@ -270,7 +386,7 @@ func (a deleteAsk) title() string {
 		if a.links[a.files[0]] {
 			what = "the link"
 		}
-		if a.trash {
+		if a.trashes(a.files[0]) {
 			fmt.Fprintf(&b, "Move %s %q to the Trash?", what, a.files[0])
 		} else {
 			fmt.Fprintf(&b, "Delete %s %q?", what, a.files[0])
@@ -280,9 +396,19 @@ func (a deleteAsk) title() string {
 		if a.more {
 			more = " or more"
 		}
-		fmt.Fprintf(&b, "%s %d%s of your files?", verb, n, more)
+		switch {
+		case mixed:
+			fmt.Fprintf(&b, "Move %d%s of your files to the Trash or out of your folders?", n, more)
+		case trashed > 0:
+			fmt.Fprintf(&b, "Move %d%s of your files to the Trash?", n, more)
+		default:
+			fmt.Fprintf(&b, "Delete %d%s of your files?", n, more)
+		}
 		for _, f := range a.files[:min(n, deleteShown)] {
 			fmt.Fprintf(&b, "\n%q", f)
+			if mixed && !a.trashes(f) {
+				b.WriteString(" (moved out of your folders)")
+			}
 		}
 		if n > deleteShown {
 			fmt.Fprintf(&b, "\nand %d more", n-deleteShown)
@@ -295,10 +421,11 @@ func (a deleteAsk) title() string {
 	}
 	// That a file can be taken back from the Trash is said once it is there (the
 	// trash tool's result), not here: the move can still fail, and the person's answer
-	// stays on the log as this question.
-	if !a.trash {
+	// stays on the log as this question. What doesn't go to the Trash comes back by
+	// putting the turn back.
+	if away > 0 || (len(a.files) == 0 && !a.trash) {
 		them := "them"
-		if len(a.files) == 1 && !a.more && len(a.unsure) == 0 {
+		if away == 1 && len(a.files) == 1 && !a.more && len(a.unsure) == 0 {
 			them = "it"
 		}
 		fmt.Fprintf(&b, "\nPutting this turn back can bring %s back.", them)

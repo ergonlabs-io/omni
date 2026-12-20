@@ -77,13 +77,13 @@ func accountHome(home string) bool {
 }
 
 // moveSystem is Move through the system's Trash.
-func (t *Trash) moveSystem(dir *os.File, name string) (Item, error) {
+func (t *Trash) moveSystem(dir *os.File, name string, want *File) (Item, error) {
 	stage, at, err := t.sys.stage()
 	if err != nil {
 		return Item{}, t.unusable(err)
 	}
 	defer t.sys.unstage(stage)
-	if err := moveIn(dir, name, stage, name); err != nil {
+	if err := moveIn(dir, name, stage, name, want); err != nil {
 		return Item{}, t.err(name, err)
 	}
 	var st unix.Stat_t
@@ -110,7 +110,7 @@ func (t *Trash) moveSystem(dir *os.File, name string) (Item, error) {
 // back puts a file that didn't go to the Trash back where it was. If even that
 // fails, the error says where it is.
 func (t *Trash) back(stage *os.File, at, name string, dir *os.File, why error) error {
-	if err := moveIn(stage, name, dir, name); err != nil {
+	if err := moveIn(stage, name, dir, name, nil); err != nil {
 		return fmt.Errorf("couldn't move %s to the Trash (%v), nor back to its folder (%v): it is in %s", name, why, err, filepath.Join(at, name))
 	}
 	return t.err(name, why)
@@ -221,7 +221,7 @@ func (t *Trash) restoreSystem(it Item, dir *os.File, name string) error {
 		// The folder is on another disk than the Trash: it is copied back, and only
 		// then taken out of the Trash. Both work by the path, which needs no Full Disk
 		// Access, where the Trash's folder would.
-		if err := copyIn(unix.AT_FDCWD, it.Path, dir, name); err != nil {
+		if err := copyIn(unix.AT_FDCWD, it.Path, dir, name, nil); err != nil {
 			if errors.Is(err, os.ErrExist) {
 				return t.err(name, os.ErrExist)
 			}

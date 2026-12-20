@@ -4,9 +4,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // Every test here works in a fake home under t.TempDir, never the person's Trash.
@@ -254,14 +257,14 @@ func TestCopyInKeepsBytesAndMode(t *testing.T) {
 	if err := os.Chmod(filepath.Join(dir, "x"), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	if err := copyIn(int(f.Fd()), "x", tf, "y"); err != nil {
+	if err := copyIn(int(f.Fd()), "x", tf, "y", nil); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(filepath.Join(to, "y"))
 	if err != nil || info.Mode().Perm() != 0o640 || read(t, filepath.Join(to, "y")) != "bytes" {
 		t.Errorf("copy: %v %v", info, err)
 	}
-	if err := copyIn(int(f.Fd()), "x", tf, "y"); !errors.Is(err, os.ErrExist) {
+	if err := copyIn(int(f.Fd()), "x", tf, "y", nil); !errors.Is(err, os.ErrExist) {
 		t.Errorf("copy over a file: %v", err)
 	}
 }
@@ -295,5 +298,55 @@ func TestNumbered(t *testing.T) {
 		if got := numbered(c.name, c.n, c.fd); got != c.want {
 			t.Errorf("numbered(%q, %d) = %q, want %q", c.name, c.n, got, c.want)
 		}
+	}
+}
+
+// MoveSame moves only the file it is given, by device and inode.
+func TestMoveSameMovesOnlyThatFile(t *testing.T) {
+	home := t.TempDir()
+	tr := New(filepath.Join(home, ".Trash"), runtime.GOOS == "linux")
+	dir, f := folder(t)
+	write(t, filepath.Join(dir, "notes.txt"), "asked about")
+	var st unix.Stat_t
+	if err := unix.Lstat(filepath.Join(dir, "notes.txt"), &st); err != nil {
+		t.Fatal(err)
+	}
+	judged := File{Dev: uint64(st.Dev), Ino: st.Ino}
+	// Another file at the name now: it stays where it is.
+	if err := os.Rename(filepath.Join(dir, "notes.txt"), filepath.Join(dir, "kept.txt")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "notes.txt"), "never asked about")
+	if _, err := tr.MoveSame(f, "notes.txt", filepath.Join(dir, "notes.txt"), judged); !errors.Is(err, ErrChanged) {
+		t.Fatalf("moved another file: %v", err)
+	}
+	if got := read(t, filepath.Join(dir, "notes.txt")); got != "never asked about" {
+		t.Errorf("left %q", got)
+	}
+	// The judged file at the name goes.
+	if err := os.Rename(filepath.Join(dir, "kept.txt"), filepath.Join(dir, "notes.txt")); err != nil {
+		t.Fatal(err)
+	}
+	it, err := tr.MoveSame(f, "notes.txt", filepath.Join(dir, "notes.txt"), judged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, it.Path); got != "asked about" {
+		t.Errorf("the Trash holds %q", got)
+	}
+}
+
+// A move whose file turns out not to be the one wanted, once it has landed, goes
+// back to its name.
+func TestMoveInPutsBackAFileThatIsntTheOneWanted(t *testing.T) {
+	from, ff := folder(t)
+	_, tf := folder(t)
+	write(t, filepath.Join(from, "x"), "swapped in")
+	err := moveIn(ff, "x", tf, "x", &File{Dev: 1, Ino: 1})
+	if !errors.Is(err, ErrChanged) {
+		t.Fatalf("%v", err)
+	}
+	if got := read(t, filepath.Join(from, "x")); got != "swapped in" {
+		t.Errorf("not put back: %q", got)
 	}
 }
