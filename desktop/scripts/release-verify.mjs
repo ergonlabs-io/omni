@@ -137,6 +137,8 @@ for (const arch of archs) {
 
   console.log(`\n== signature (${arch})`)
   const sig = describe(app)
+  // Ad hoc too: a program in the bundle that isn't signed is what codesign refuses.
+  check('the seal holds, daemon and omni Browser included', tool('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]).ok)
   const adhoc = /Signature=adhoc/.test(sig) || /TeamIdentifier=not set/.test(sig)
   if (adhoc) {
     console.log('note ad-hoc signed: it runs on this Mac, and it has updates turned off. That is right without a certificate.')
@@ -144,7 +146,6 @@ for (const arch of archs) {
   } else {
     check('signed with a Developer ID', /Authority=Developer ID Application:/.test(sig))
     check('with the hardened runtime', /flags=0x[0-9a-f]+\([^)]*runtime/.test(sig))
-    check('and the seal holds, daemon included', tool('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]).ok)
     // The daemon takes this app's own press as the yes for a browser step only from an
     // app no other program can run code in or attach to (scripts/lib/entitlements.mjs).
     for (const [what, path] of [['the app', app], ['the daemon', sidecar], ['omni Browser', host], ...helpers(app)]) {
