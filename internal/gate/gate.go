@@ -77,15 +77,15 @@ type Config struct {
 	// Folders are the session's folders. A read that names a file outside them and
 	// Dir, and outside the toolchains' caches, taints the session.
 	Folders []string
+	// Marked is told after a call has marked the session, before the call is
+	// allowed, so whatever else has to say the session is tainted does. An error
+	// refuses the call. Nil for nobody.
+	Marked func(ctx context.Context) error
 	// Conversation is told the agent's conversation each call comes from, before the
 	// call is decided, so a conversation an earlier session took untrusted content
 	// into taints this one first. A call that names none is told with "", which
 	// Conversation takes as one it can't tell. An error refuses the call. Nil for
 	// nobody.
-	// Marked is told after a call has marked the session, before the call is
-	// allowed, so whatever else has to say the session is tainted does. An error
-	// refuses the call. Nil for nobody.
-	Marked       func(ctx context.Context) error
 	Conversation func(ctx context.Context, id string) error
 	// Started is told each SessionStart and SubagentStart the agent's hooks report:
 	// a conversation starting, and how. Nil for nobody.

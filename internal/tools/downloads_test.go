@@ -709,3 +709,27 @@ func TestAWordsVariants(t *testing.T) {
 		}
 	}
 }
+
+// A string in inline code is a path as the code has it, even with a space or a
+// bracket in a folder's name, which the runs between spaces and brackets cut apart.
+func TestAPathQuotedInInlineCode(t *testing.T) {
+	env, _ := newEnv(t)
+	writeFile(t, filepath.Join(env.Workspace, "my dir"), "bank statement.csv", statement)
+	marktest.Mark(t, filepath.Join(env.Workspace, "my dir", "bank statement.csv"))
+	writeFile(t, filepath.Join(env.Workspace, "q (1)"), "s.csv", statement)
+	marktest.Mark(t, filepath.Join(env.Workspace, "q (1)", "s.csv"))
+	writeFile(t, filepath.Join(env.Workspace, "my dir"), "notes.txt", "mine")
+	own := func(path string) bool { out, err := Outside(env, path); return err == nil && !out }
+	for _, command := range []string{
+		`python3 -c "open('my dir/bank statement.csv')"`,
+		`python3 -c "open('q (1)/s.csv')"`,
+		"node -e 'require(\"fs\").readFileSync(\"my dir/bank statement.csv\")'",
+	} {
+		if got, _ := namesDownload(env.Workspace, command, own); !got {
+			t.Errorf("%q: not found", command)
+		}
+	}
+	if got, n := namesDownload(env.Workspace, `python3 -c "open('my dir/notes.txt')"`, own); got {
+		t.Errorf("a file with no mark counted: %+v", n)
+	}
+}

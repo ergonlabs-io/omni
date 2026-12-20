@@ -100,6 +100,12 @@ func namesDownload(dir, command string, own func(path string) bool) (bool, *name
 		}
 	}
 	words = append(words, splitLoose(outer)...)
+	// A string in a script given inline is a path as its code has it, spaces and
+	// brackets and all, as in python3 -c "open('my dir/bank statement.csv')", which
+	// the runs above cut apart.
+	for _, w := range slices.Concat(words, scripts) {
+		words = append(words, quotedRuns(w)...)
+	}
 	for _, w := range splitLoose(bodies) {
 		for _, v := range variants(dir, w) {
 			if !n.tried[v] && !strings.ContainsAny(v, "*?[") {
@@ -163,6 +169,19 @@ func namesDownload(dir, command string, own func(path string) bool) (bool, *name
 		return true, &n
 	}
 	return n.mentioned(text), &n
+}
+
+// quotedRun is a string in code: what is between a pair of quotes of one kind, on
+// one line.
+var quotedRun = regexp.MustCompile(`'([^'\n]+)'|"([^"\n]+)"`)
+
+// quotedRuns are the strings in a word that holds code, without their quotes.
+func quotedRuns(word string) []string {
+	var out []string
+	for _, m := range quotedRun.FindAllStringSubmatch(word, -1) {
+		out = append(out, m[1]+m[2])
+	}
+	return out
 }
 
 // NamesDownload reports whether a shell command's text names a file with a download
