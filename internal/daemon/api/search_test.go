@@ -894,3 +894,30 @@ func TestSearchCanBeCancelled(t *testing.T) {
 		t.Errorf("the cancelled search = %+v %v", got.got, got.err)
 	}
 }
+
+// A title made from a prompt goes with what is scrubbed from it, in the list and the
+// view alike, as soon as the scrub returns.
+func TestScrubRefreshesThePromptTitle(t *testing.T) {
+	h, f := terminalHarness(t)
+	c := h.client("setup")
+	s := h.session(c, "s")
+	secret := "hunter2-fake-secret-9911"
+	h.seed(s.ID, typed("log in with "+secret+" please"))
+	listed := rpc[ListSessionsResult](t, c, "session.list", ListSessionsParams{}).Sessions
+	if len(listed) != 1 || !strings.Contains(listed[0].Title.Text, secret) {
+		t.Fatalf("before the scrub the list shows %+v", listed)
+	}
+	f.connectAs(theirClient)
+	person := h.client("person")
+	rpc[ScrubResult](t, person, "session.scrub", ScrubParams{SessionID: s.ID, Secret: secret, Token: tokenOf(t, person)})
+	listed = rpc[ListSessionsResult](t, c, "session.list", ListSessionsParams{}).Sessions
+	read := rpc[SessionResult](t, c, "session.get", SessionRef{SessionID: s.ID}).Session
+	if len(listed) != 1 {
+		t.Fatalf("listed %+v", listed)
+	}
+	for _, title := range []Title{listed[0].Title, read.Title} {
+		if strings.Contains(title.Text, secret) {
+			t.Errorf("the title still holds what was scrubbed: %+v", title)
+		}
+	}
+}
