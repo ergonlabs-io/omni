@@ -335,7 +335,7 @@ func (v *Viewer) Do(ctx context.Context, args map[string]any) (json.RawMessage, 
 		return nil, fmt.Errorf("the browser's answer couldn't be read: %w: %w", ErrNoAnswer, err)
 	}
 	if reply.Error != nil || reply.Result == nil || len(reply.Result.Content) != 1 || reply.Result.IsError {
-		return nil, errors.New("the browser refused that")
+		return nil, errors.New("the browser couldn't do that")
 	}
 	out := json.RawMessage(reply.Result.Content[0].Text)
 	var no struct {

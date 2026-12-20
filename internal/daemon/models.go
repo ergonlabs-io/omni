@@ -974,10 +974,9 @@ func backendHold(b config.Backend) error {
 			return nil
 		}
 		if b.HasClientCert() && b.APIKeyEnv == "" && b.APIKeyHelper.Source == "" {
-			return fmt.Errorf("omni didn't call %s, because it presents a client certificate, which counts as a real credential, "+
-				"and omni isn't using real credentials yet: native sessions can't reach anything that takes one until their sandbox "+
-				"has had an independent review. The gateway and its certificate stay saved. "+
-				"It works once you set native.allow_real_credentials in omni.conf yourself.", b.Name)
+			return fmt.Errorf("omni didn't call %s. It signs in with a client certificate, and omni keeps real sign-ins away from its own sessions "+
+				"until their safety box has been reviewed by someone outside the team. The gateway and its certificate stay saved. "+
+				"To use it now, set native.allow_real_credentials in omni.conf yourself.", b.Name)
 		}
 		return fmt.Errorf("omni didn't call %s, because it isn't using real provider keys yet from a key helper or an organization-restricted "+
 			"setup: native sessions can't reach those until their sandbox has had an independent review. The gateway stays saved. "+
@@ -993,7 +992,7 @@ func backendHold(b config.Backend) error {
 		return fmt.Errorf("native.backend %q names api_key_helper: %s", b.Name, holdFix)
 	}
 	if b.HasClientCert() {
-		return fmt.Errorf("native.backend %q presents a client certificate, which is a real credential: %s, and no client_cert_file", b.Name, holdFix)
+		return fmt.Errorf("native.backend %q signs in with a client certificate, which is a real sign-in: %s, and no client_cert_file", b.Name, holdFix)
 	}
 	return nil
 }

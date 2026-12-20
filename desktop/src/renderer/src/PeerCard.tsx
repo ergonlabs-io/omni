@@ -35,9 +35,9 @@ export function PeerCard({ item, row, log, sender, state }: Props) {
         </span>
         {item.urgent && <span className="tag">Urgent</span>}
         {item.senderTainted && (
-          <span className="tag taint" title="omni says the sender had read untrusted content before it wrote this, so this session is marked as having read some too.">
+          <span className="tag taint" title="The sender had read something omni doesn’t trust before it wrote this, so this session now counts as having read some too.">
             <Icon name="shieldOff" size={12} />
-            Sender tainted
+            Sender read untrusted content
           </span>
         )}
       </header>

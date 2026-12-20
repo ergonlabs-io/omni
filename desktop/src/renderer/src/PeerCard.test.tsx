@@ -51,8 +51,8 @@ describe('PeerCard', () => {
   })
 
   it('makes a tainted sender visible', () => {
-    expect(draw('peer-session')[0]).toContain('Sender tainted')
-    expect(draw('peer-child')[0]).not.toContain('Sender tainted')
+    expect(draw('peer-session')[0]).toContain('Sender read untrusted content')
+    expect(draw('peer-child')[0]).not.toContain('Sender read untrusted content')
   })
 
   it('says a message nothing has read is waiting', () => {
