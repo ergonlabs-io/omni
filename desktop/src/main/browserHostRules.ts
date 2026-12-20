@@ -47,6 +47,26 @@ export const WINDOW = Object.freeze({ show: false, focusable: false, skipTaskbar
 // page tried to open, which the host refused.
 export type Note = { tab: number } | { url: string; opener: number; post: boolean }
 
+// SANDBOX is a content policy every document the host loads is given: Chromium's sandbox
+// flags for a frame, with everything a page needs and nothing that is modal. Electron
+// answers print(), from window.print, document.execCommand('print') or a fresh frame's
+// window alike, with the system's print panel on the person's screen, and has no hook to
+// stop it; a document without allow-modals can't print at all, and the frames it makes
+// inherit that. The origin stays the site's (allow-same-origin), so cookies and storage
+// are as they were. Dialogs are off already (disableDialogs), so this takes nothing more.
+export const SANDBOX =
+  'sandbox allow-scripts allow-same-origin allow-forms allow-popups allow-downloads ' +
+  'allow-top-navigation allow-top-navigation-by-user-activation allow-pointer-lock allow-presentation allow-orientation-lock allow-storage-access-by-user-activation'
+
+// DOCUMENTS are the responses Electron names that become a document: a tab's, a frame's,
+// and an object's or embed's.
+const DOCUMENTS = new Set(['mainFrame', 'subFrame', 'object'])
+
+// BLINK_OFF are the web platform's parts a page never gets here: the File System Access
+// pickers, which would put a file panel on the person's screen whenever the driver's
+// DevTools interception doesn't hold (a frame not yet watched, say).
+export const BLINK_OFF = ['FileSystemAccessLocal']
+
 export function hostRules(o: { version: string }) {
   return {
     controlTitle: `${CONTROL_TITLE} ${o.version}`,
@@ -89,6 +109,34 @@ export function hostRules(o: { version: string }) {
       const line = JSON.stringify(JSON.stringify(this.note(n)))
       const room = 'tab' in n ? 'true' : `q.filter((s) => !s.startsWith('{"tab"')).length < ${QUEUE_MAX}`
       return `(() => { const q = (window.__omniNotes ||= []); if (${room}) q.push(${line}); return 0 })()`
+    },
+    // headers is what the host makes of a response's headers: asFile, then, for anything
+    // that becomes a document, SANDBOX beside whatever policy the site sent. Policies are
+    // enforced together, so the site's own can only add to it.
+    headers(resourceType: string, headers: Record<string, string[]> | undefined): Record<string, string[]> | undefined {
+      const out = this.asFile(resourceType, headers)
+      if (!DOCUMENTS.has(resourceType)) return out
+      const next: Record<string, string[]> = { ...(out ?? {}) }
+      const key = Object.keys(next).find((k) => k.toLowerCase() === 'content-security-policy') ?? 'Content-Security-Policy'
+      next[key] = [...(next[key] ?? []), SANDBOX]
+      return next
+    },
+    // blinkOff is --disable-blink-features as the host runs with it: whatever the driver
+    // passed, and BLINK_OFF.
+    blinkOff(given: string): string {
+      const have = given.split(',').map((f) => f.trim()).filter(Boolean)
+      return [...have, ...BLINK_OFF.filter((f) => !have.includes(f))].join(',')
+    },
+    // relaunch is how a LaunchServices request the host was given goes to the app: the
+    // host carries the app's bundle identifier (it is a program in the app's own bundle),
+    // so with the browser running, opening omni from the Finder, the Dock or Spotlight
+    // reaches it rather than starting the app. `open -n` on the bundle starts the app's
+    // own program from LaunchServices, in the person's own environment, not the host's.
+    // Null where the host isn't in a bundle (a test's).
+    relaunch(execPath: string): { command: string; args: string[] } | null {
+      const parts = execPath.split('/')
+      if (parts.length < 4 || parts.at(-2) !== 'MacOS' || parts.at(-3) !== 'Contents' || !parts.at(-4)!.endsWith('.app')) return null
+      return { command: '/usr/bin/open', args: ['-n', parts.slice(0, -3).join('/')] }
     },
     // asFile is a top-level page's response headers, with a PDF made a download. Chrome
     // shows a PDF in its viewer unless the profile says to save it (the driver sets that

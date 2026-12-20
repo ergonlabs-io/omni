@@ -18,6 +18,19 @@ const devURL = rendererURL(process.env.ELECTRON_RENDERER_URL, app.isPackaged)
 // Before ready, as Electron requires: the scheme the built page is served from.
 protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: PRIVILEGES }])
 
+// One app at a time. LaunchServices usually sees to that, but while omni Browser runs it
+// holds the app's bundle identifier, and it passes an open of omni on as `open -n`
+// (browserHost.ts): a second instance then only brings the first one's window forward.
+const first = app.requestSingleInstanceLock()
+if (!first) app.exit(0)
+app.on('second-instance', () => {
+  if (!app.isReady()) return
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : createWindow()
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+})
+
 let mainWindow: BrowserWindow | undefined
 let sessionsRunning: () => boolean = () => false
 let asksWaiting: () => boolean = () => false

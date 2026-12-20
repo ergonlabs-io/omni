@@ -60,6 +60,9 @@ try {
 <link rel=dns-prefetch href="//prefetch.example.test"><link rel=preconnect href="http://127.0.0.1:${port}/pre">
 <h1>hostile</h1><a id=blank href="http://site.test/blank" target=_blank>blank</a>
 <a id=dl href="http://site.test/dl">dl</a><input id=f type=file>
+<button id=print-exec onclick="document.execCommand('print')">print</button>
+<button id=print-frame onclick="const f = document.createElement('iframe'); document.body.append(f); f.contentWindow.print()">print</button>
+<button id=print-window onclick="window.print()">print</button>
 <img src="http://127.0.0.1:${port}/ip"><img src="http://leak.localhost:${port}/localhost"><img src="http://[::1]:${port}/v6">
 <script>
   window.open('http://site.test/nogesture')
@@ -85,7 +88,8 @@ try {
     executablePath: host,
     headless: true,
     chromiumSandbox: true,
-    args: ['--omni-browser-host', '--disable-quic', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
+    // A secure context for the test page, where the File System Access pickers would be.
+    args: ['--omni-browser-host', '--disable-quic', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--unsafely-treat-insecure-origin-as-secure=http://site.test'],
     proxy: { server: `http://127.0.0.1:${proxyPort}`, bypass: '<-loopback>' },
     serviceWorkers: 'block',
     acceptDownloads: true,
@@ -118,6 +122,16 @@ try {
     check((await tab.evaluate(() => confirm('page words'))) === false, 'a dialog shows nothing and answers no')
     const [chooser] = await Promise.all([tab.waitForEvent('filechooser', { timeout: 5_000 }).catch(() => null), tab.click('#f')])
     check(chooser !== null, 'a file chooser reaches the driver, which cancels it')
+    // A print panel is modal: it would be on the person's screen and hold the browser's
+    // main thread, so a page that printed leaves the browser unable to answer.
+    for (const id of ['print-exec', 'print-frame', 'print-window']) {
+      await tab.click(`#${id}`, { noWaitAfter: true, timeout: 5_000 }).catch(() => {})
+      await sleep(1_500)
+      const answered = await Promise.race([tab.evaluate(() => 'answered'), sleep(4_000).then(() => 'held')]).catch(() => 'held')
+      check(answered === 'answered', `a page can't print (${id})`, answered)
+    }
+    check((await tab.evaluate(() => window.isSecureContext)) === true, 'the test page is a secure context')
+    check((await tab.evaluate(() => [typeof window.showOpenFilePicker, typeof window.showSaveFilePicker, typeof window.showDirectoryPicker].join())) === 'undefined,undefined,undefined', 'no file picker is there to open')
     const [download] = await Promise.all([tab.waitForEvent('download', { timeout: 5_000 }).catch(() => null), tab.click('#dl')])
     check(download !== null, 'a download reaches the driver, which decides')
     await download?.cancel().catch(() => {})

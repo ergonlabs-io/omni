@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import { app, BrowserWindow, session } from 'electron'
 import type { Session, WebContents } from 'electron'
@@ -28,6 +29,9 @@ if (!profile || !app.commandLine.hasSwitch(HOST_SWITCH.slice(2)) || !egress) {
 } else {
   // QUIC is UDP, which the proxy can't carry; set here as well as by the driver.
   app.commandLine.appendSwitch('disable-quic')
+  // The file pickers a page could open, whatever the driver passed besides (the last
+  // value of a switch is the one Chromium reads, so the driver's are kept in it).
+  app.commandLine.appendSwitch('disable-blink-features', rules.blinkOff(app.commandLine.getSwitchValue('disable-blink-features')))
   // Everything Electron would write goes under the driver's profile, which the daemon
   // empties before each launch, never under the app's own folder.
   app.setPath('userData', profile)
@@ -49,6 +53,32 @@ let lastTab = 0
 
 // Never quit for want of windows: the driver closes the browser by closing the pipe.
 app.on('window-all-closed', () => {})
+
+// The host is a program in the app's bundle, so LaunchServices knows it by the app's
+// identifier: while it runs, opening omni from the Finder, the Dock or Spotlight comes
+// here (as a reopen, a file or an address) instead of starting the app. Each is passed
+// on by starting the app's own program (rules.relaunch); the app keeps to one instance
+// itself. Nothing from the request goes with it, and a page can send none of these.
+let relayed = 0
+function relay(): void {
+  const to = rules.relaunch(process.execPath)
+  if (!to || Date.now() - relayed < 2000) return
+  relayed = Date.now()
+  try {
+    spawn(to.command, to.args, { detached: true, stdio: 'ignore', env: { PATH: '/usr/bin:/bin' } }).unref()
+  } catch {
+    // Nothing more the host can do: the person opens omni again.
+  }
+}
+app.on('activate', relay)
+app.on('open-file', (e) => {
+  e.preventDefault()
+  relay()
+})
+app.on('open-url', (e) => {
+  e.preventDefault()
+  relay()
+})
 app.on('web-contents-created', (_e, wc) => guard(wc))
 
 // The proxy's challenge is answered by the driver over DevTools, as for Chrome. Nothing here
@@ -111,7 +141,8 @@ function lockDown(s: Session): void {
   s.setDevicePermissionHandler(() => false)
   s.setDisplayMediaRequestHandler((_req, callback) => callback({}))
   s.setSpellCheckerEnabled(false)
-  s.webRequest.onHeadersReceived((d, callback) => callback({ responseHeaders: rules.asFile(d.resourceType, d.responseHeaders) }))
+  // Every document is sandboxed without modals, so nothing on a page can print (SANDBOX).
+  s.webRequest.onHeadersReceived((d, callback) => callback({ responseHeaders: rules.headers(d.resourceType, d.responseHeaders) }))
   // A download goes where the driver's DevTools download rules put it. If they haven't
   // claimed one, Electron would ask the person where to save it: instead it lands in the
   // profile, which the daemon empties, under a name the page didn't choose.

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { HOST_EXECUTABLE, HOST_SWITCH, hostRules, QUEUE_MAX, WEB_PREFERENCES, WINDOW } from './browserHostRules'
+import { BLINK_OFF, HOST_EXECUTABLE, HOST_SWITCH, hostRules, QUEUE_MAX, SANDBOX, WEB_PREFERENCES, WINDOW } from './browserHostRules'
 
 const rules = hostRules({ version: '1.2.3' })
 const src = (name: string) => readFileSync(join(__dirname, name), 'utf8')
@@ -55,6 +55,41 @@ describe('omni Browser, the app’s Chromium for the daemon’s browser', () => 
     const page = { 'content-type': ['text/html'] }
     expect(rules.asFile('mainFrame', page)).toBe(page)
     expect(rules.asFile('mainFrame', undefined)).toBeUndefined()
+  })
+
+  it('sandboxes every document without modals, so no page can print', () => {
+    expect(SANDBOX).toMatch(/^sandbox /)
+    expect(SANDBOX).not.toMatch(/allow-modals/)
+    // The site keeps its own origin, scripts and forms.
+    for (const flag of ['allow-same-origin', 'allow-scripts', 'allow-forms', 'allow-downloads']) expect(SANDBOX).toContain(flag)
+    const site = { 'content-security-policy': ["default-src 'self'"], 'content-type': ['text/html'] }
+    for (const kind of ['mainFrame', 'subFrame', 'object'])
+      expect(rules.headers(kind, site)).toEqual({ 'content-security-policy': ["default-src 'self'", SANDBOX], 'content-type': ['text/html'] })
+    expect(rules.headers('mainFrame', undefined)).toEqual({ 'Content-Security-Policy': [SANDBOX] })
+    // A PDF tab is still a download, and sandboxed besides.
+    expect(rules.headers('mainFrame', { 'content-type': ['application/pdf'] })).toEqual({ 'content-type': ['application/pdf'], 'Content-Disposition': ['attachment'], 'Content-Security-Policy': [SANDBOX] })
+    const script = { 'content-type': ['text/javascript'] }
+    expect(rules.headers('script', script)).toBe(script)
+    expect(src('browserHost.ts')).toMatch(/onHeadersReceived\(\(d, callback\) => callback\(\{ responseHeaders: rules\.headers\(d\.resourceType, d\.responseHeaders\) \}\)\)/)
+  })
+
+  it('turns the file pickers off, keeping what the driver turned off', () => {
+    expect(BLINK_OFF).toEqual(['FileSystemAccessLocal'])
+    expect(rules.blinkOff('')).toBe('FileSystemAccessLocal')
+    expect(rules.blinkOff('AutomationControlled')).toBe('AutomationControlled,FileSystemAccessLocal')
+    expect(rules.blinkOff('FileSystemAccessLocal,X')).toBe('FileSystemAccessLocal,X')
+    expect(code('browserHost.ts')).toMatch(/appendSwitch\('disable-blink-features', rules\.blinkOff\(app\.commandLine\.getSwitchValue\('disable-blink-features'\)\)\)/)
+  })
+
+  it('passes an open of omni that reached it on to the app’s own program', () => {
+    expect(rules.relaunch('/Applications/omni.app/Contents/MacOS/omni Browser')).toEqual({ command: '/usr/bin/open', args: ['-n', '/Applications/omni.app'] })
+    expect(rules.relaunch('/tmp/x/omni Browser')).toBeNull()
+    expect(rules.relaunch('/tmp/Contents/MacOS/omni Browser')).toBeNull()
+    const host = code('browserHost.ts')
+    for (const event of ['activate', 'open-file', 'open-url']) expect(host).toContain(`app.on('${event}'`)
+    // Nothing of the request goes on: only the bundle, opened anew.
+    expect(host).toMatch(/spawn\(to\.command, to\.args, \{ detached: true, stdio: 'ignore', env: \{ PATH: '\/usr\/bin:\/bin' \} \}\)/)
+    expect(code('index.ts')).toMatch(/requestSingleInstanceLock\(\)[\s\S]*app\.exit\(0\)[\s\S]*second-instance/)
   })
 
   it('puts notes on the control page as data, never as code, and caps the list', () => {
@@ -112,7 +147,7 @@ describe('omni Browser, the app’s Chromium for the daemon’s browser', () => 
   it('loads nothing of the app: no daemon client, preload, window or approvals', () => {
     const host = code('browserHost.ts')
     const imports = [...host.matchAll(/^import .* from '([^']+)'/gm)].map((m) => m[1])
-    expect(imports.sort()).toEqual(['./browserHostRules', './browserHostRules', 'electron', 'electron', 'node:path'])
+    expect(imports.sort()).toEqual(['./browserHostRules', './browserHostRules', 'electron', 'electron', 'node:child_process', 'node:path'])
     expect(src('browserHostRules.ts')).not.toMatch(/^import (?!type )/m)
     expect(host).not.toMatch(/ipcMain|preload|safeStorage|setAsDefaultProtocolClient|registerSchemesAsPrivileged|autoUpdater|crashReporter\.start|openExternal/)
   })
