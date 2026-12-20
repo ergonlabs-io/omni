@@ -24,9 +24,10 @@ import (
 //
 // Only tmp is kept. The rest of a sandbox's scratch (the home and caches its
 // commands get, the unasked folder, and the folders the daemon itself writes
-// renders and output to) is made afresh at the start of each run: a file one
-// command planted there, such as a shell's or git's config in its home, or a link
-// where the daemon writes, would otherwise reach every later run of the session.
+// renders and output to) is made afresh at the start of each run, and taken away
+// again at its end: a file one command planted there, such as a shell's or git's
+// config in its home, or a link where the daemon writes, would otherwise reach every
+// later run of the session, or the sandboxes made between runs.
 //
 // The folders are in a folder of the daemon's own in the temporary folder, one for
 // each sessions directory, which only it can write: a session's commands can write
@@ -106,6 +107,50 @@ func (n *Native) sessionScratch(id event.SessionID, fresh bool) (string, error) 
 		}
 	}
 	return dir, nil
+}
+
+// clearScratch takes away what of a session's scratch isn't kept between runs, at
+// a run's end, so that only tmp is left between runs whatever reads the folder
+// next (a Prepare, Settle or Check reuses it as it is). used is the scratch the run
+// had: one of its own, when the session's couldn't be used, is not the session's.
+// A folder that isn't there any more, as after the session was removed, isn't made
+// again, and one that isn't plainly the daemon's own is left alone.
+func (n *Native) clearScratch(id event.SessionID, used string) error {
+	parent, err := n.scratchParent()
+	if err != nil {
+		return err
+	}
+	name, err := scratchName(id)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(parent, name)
+	if used == "" || filepath.Clean(used) != dir {
+		return nil
+	}
+	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.ENOENT) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("scratch: %w", err)
+	}
+	var st unix.Stat_t
+	err = unix.Fstat(fd, &st)
+	unix.Close(fd)
+	if err != nil {
+		return fmt.Errorf("scratch: %w", err)
+	}
+	if int(st.Uid) != os.Geteuid() || st.Mode&0o077 != 0 {
+		return fmt.Errorf("scratch: %s isn't a folder only this user can reach", dir)
+	}
+	// RemoveAll takes a link away, not what it leads to.
+	for _, sub := range scratchPerRun {
+		if err := os.RemoveAll(filepath.Join(dir, sub)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ownFolder makes path a folder only this user can reach, if it isn't there, and

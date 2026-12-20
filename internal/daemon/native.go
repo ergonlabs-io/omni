@@ -745,6 +745,17 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 	if err != nil {
 		return refuse(ctx, s, noticeSandbox, err)
 	}
+	// Once the sandbox is closed (defers run last first), what isn't kept between
+	// runs goes, unless a background task the run started is still running and
+	// may be using its home or cache.
+	defer func() {
+		if s.Tasks != nil && s.Tasks.Running() > 0 {
+			return
+		}
+		if err := n.clearScratch(s.Meta.ID, sb.Scratch()); err != nil {
+			fmt.Fprintf(os.Stderr, "omni: session %s: clearing its scratch at the end of a run: %v\n", s.Meta.ID, err)
+		}
+	}()
 	defer sb.Close()
 	requests := sessionlog.OpenRequests(dir)
 	defer requests.Close()

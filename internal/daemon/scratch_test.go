@@ -194,3 +194,56 @@ func TestASessionsSandboxUsesItsScratchFolder(t *testing.T) {
 		t.Errorf("Close took the session's folder: %v", err)
 	}
 }
+
+// At a run's end what isn't kept goes, so the sandboxes made between runs find only
+// tmp; a scratch the run didn't get from the session, or one gone since, is left.
+func TestARunsEndClearsWhatIsntKept(t *testing.T) {
+	n := scratchNative(t)
+	dir, err := n.sessionScratch("ses_a", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range []string{"tmp", "home", "cache", "renders"} {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "kept"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "output")); err != nil {
+		t.Fatal(err)
+	}
+	// Another scratch than the session's: nothing of the session's goes.
+	if err := n.clearScratch("ses_a", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "home")); err != nil {
+		t.Fatalf("cleared for another scratch: %v", err)
+	}
+	if err := n.clearScratch("ses_a", dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "tmp")); err != nil {
+		t.Errorf("tmp went: %v", err)
+	}
+	for _, sub := range []string{"home", "cache", "renders", "output"} {
+		if _, err := os.Lstat(filepath.Join(dir, sub)); !os.IsNotExist(err) {
+			t.Errorf("%s outlived the run: %v", sub, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(outside, "kept")); err != nil {
+		t.Errorf("a link's target went: %v", err)
+	}
+	// A session removed meanwhile: its folder isn't made again.
+	if err := n.RemoveScratch("ses_a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.clearScratch("ses_a", dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Errorf("the scratch came back: %v", err)
+	}
+}
