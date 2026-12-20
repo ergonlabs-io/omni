@@ -202,6 +202,11 @@ func TestFetchedMarksOnlyWhatChangedSinceItStarted(t *testing.T) {
 	}
 	dir := t.TempDir()
 	old := writeFile(t, dir, "old.txt", "before")
+	// On Linux the start is read from the kernel's coarse clock, which can be
+	// behind old.txt's change time for a tick: the command starts once it's past.
+	written := changeTimeOf(t, old)
+	for !changeClockNow().After(written) {
+	}
 	f := fetchesOf(dir, "curl -O https://x.example/new.txt")
 	// The fetch writes new.txt, and sets old.txt's time back as -R would: only its
 	// change time, which nothing sets, tells them apart.
@@ -215,4 +220,19 @@ func TestFetchedMarksOnlyWhatChangedSinceItStarted(t *testing.T) {
 	if !marktest.Marked(t, newer) || marktest.Marked(t, old) {
 		t.Errorf("new marked %v, old marked %v", marktest.Marked(t, newer), marktest.Marked(t, old))
 	}
+}
+
+// changeTimeOf is a file's change time, as markFetched reads it.
+func changeTimeOf(t *testing.T, path string) time.Time {
+	t.Helper()
+	f, err := openUnfollowed(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	changed, ok := changeTime(f)
+	if !ok {
+		t.Fatal("no change time")
+	}
+	return changed
 }

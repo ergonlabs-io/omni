@@ -734,3 +734,25 @@ func TestAPathQuotedInInlineCode(t *testing.T) {
 		t.Errorf("a file with no mark counted: %+v", n)
 	}
 }
+
+// A file the person's account may not open names no download: a command run as
+// that account can't read it either. A glob such as the /* in a code comment
+// reaches root-only files, as Linux's swap file at the top of the disk.
+func TestAFileTheAccountMayNotOpenIsNoDownload(t *testing.T) {
+	env, _ := newEnv(t)
+	locked := writeFile(t, env.Workspace, "locked/swap.img", "x")
+	marktest.Mark(t, locked)
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o600) })
+	if f, err := os.Open(locked); err == nil {
+		f.Close()
+		t.Skip("this account opens any file")
+	}
+	for _, command := range []string{"cat locked/swap.img", `node -e "/* a block */" && cat locked/*`} {
+		if NamesDownload(env.Workspace, command, nil) {
+			t.Errorf("%q: counted", command)
+		}
+	}
+}

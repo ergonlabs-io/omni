@@ -42,7 +42,7 @@ type fetches struct {
 func fetchesOf(dir, command string) *fetches {
 	text := strings.ReplaceAll(command, "\\\n", "")
 	commands, _ := lexShell(text)
-	f := &fetches{started: time.Now(), root: filepath.Clean(dir)}
+	f := &fetches{started: changeClockNow(), root: filepath.Clean(dir)}
 	cwd := filepath.Clean(dir)
 	var origins []string
 	fetched, rerouted := false, false
