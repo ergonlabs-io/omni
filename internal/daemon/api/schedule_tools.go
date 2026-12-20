@@ -52,6 +52,7 @@ func newScheduleTools(e *scheduler, id event.SessionID) mcp.Server {
 		Vet:      t.vet,
 		Approved: t.approved,
 		Quotes:   t.quoted.Load,
+		Doing:    bridge.ScheduleDoing,
 	})
 }
 

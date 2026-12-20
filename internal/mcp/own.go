@@ -54,6 +54,10 @@ type Own struct {
 	// as pending: nobody is asked now, and nothing takes effect until somebody accepts.
 	// It is only asked when the ask is the floor's own. A rule that asks is a person's.
 	Holds func(tool string) bool
+	// Doing is what a call of a tool is, in plain words, as its row says: "Setting up a
+	// schedule", not "mcp omni.schedule schedule_create". "" for a tool it has no words
+	// for, whose row then keeps the call's own name.
+	Doing func(tool string) string
 }
 
 // OwnServer is a server of the daemon's own, as a session has it.

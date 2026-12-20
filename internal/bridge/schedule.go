@@ -51,6 +51,22 @@ const (
 	scheduleRefSchema = `{"type":"object","additionalProperties":false,"required":["id"],"properties":{"id":{"type":"string"}}}`
 )
 
+// ScheduleDoing is what a call of one of the schedule tools is, in plain words, for
+// its row. "" for a name that is not one of them.
+func ScheduleDoing(tool string) string {
+	switch tool {
+	case ToolScheduleCreate:
+		return "Setting up a schedule"
+	case toolScheduleList:
+		return "Looking at its schedules"
+	case toolSchedulePause:
+		return "Pausing a schedule"
+	case toolScheduleDelete:
+		return "Deleting a schedule"
+	}
+	return ""
+}
+
 // scheduleTools is all of it. Nothing here resumes or extends a schedule: those are
 // approving it again, which is a person's.
 var scheduleTools = []struct {

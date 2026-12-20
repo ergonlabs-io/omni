@@ -504,10 +504,29 @@ func (m *Servers) LogInput(raw json.RawMessage) json.RawMessage {
 
 func (m *Servers) Run(ctx context.Context, call tools.Call, env tools.Env) (tools.Result, error) {
 	in, err := decode(call.Input)
+	title := strings.TrimSpace(strings.Join(strings.Fields("mcp "+in.Server+" "+in.Tool+" "+in.Prompt), " "))
+	if words := m.ownDoing(in.Server, in.Tool); words != "" {
+		title = words
+	}
 	// decode fills in what it can before it fails on a field it doesn't know, so a call
 	// with a mistyped option still names its server, and is logged as a browser's all
 	// the same.
-	return m.runAs(ctx, call, env, in, err, strings.TrimSpace(strings.Join(strings.Fields("mcp "+in.Server+" "+in.Tool+" "+in.Prompt), " ")), m.LogInput)
+	return m.runAs(ctx, call, env, in, err, title, m.LogInput)
+}
+
+// ownDoing is the plain words for a call of one of the daemon's own servers, or "".
+func (m *Servers) ownDoing(server, tool string) string {
+	if server == "" || tool == "" {
+		return ""
+	}
+	m.load()
+	m.mu.Lock()
+	s := m.all[server]
+	m.mu.Unlock()
+	if s == nil || s.own == nil || s.own.Doing == nil {
+		return ""
+	}
+	return s.own.Doing(tool)
 }
 
 // runAs runs a call of the mcp tool, or of a browser tool offered directly, which is

@@ -56,6 +56,22 @@ const (
 	memoryIDSchema = `"id":{"type":"string","description":"A note's id, as the index and recall show it."}`
 )
 
+// MemoryDoing is what a call of one of the memory tools is, in plain words, for its
+// row. "" for a name that is not one of them.
+func MemoryDoing(tool string) string {
+	switch tool {
+	case ToolMemoryRead:
+		return "Reading a note"
+	case ToolMemoryRecall:
+		return "Looking through its notes"
+	case ToolMemoryWrite:
+		return "Writing a note"
+	case ToolMemoryForget:
+		return "Forgetting a note"
+	}
+	return ""
+}
+
 var memoryTools = []struct {
 	name, description, schema string
 	run                       func(context.Context, Memories, event.ToolCallID, json.RawMessage) (string, error)

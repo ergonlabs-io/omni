@@ -57,6 +57,7 @@ func (s *Server) memoryServers(id event.SessionID) []mcp.Server {
 		// owner's, as AGENTS.md is, because nothing from outside got in without a person.
 		Quotes: func() bool { return false },
 		Memory: t.fact,
+		Doing:  bridge.MemoryDoing,
 		Holds:  func(tool string) bool { return tool == bridge.ToolMemoryWrite },
 	})}
 }
