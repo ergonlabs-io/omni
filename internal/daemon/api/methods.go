@@ -1475,14 +1475,11 @@ func (c *call) sessionSubmit(p SubmitParams) (SubmitResult, error) {
 	if err != nil {
 		return SubmitResult{}, err
 	}
-	item := userMessage(itemIDFor(key), in)
-	msg := item.Body.(event.UserMessage)
-	if c.c.taints() {
-		if err := l.w.SetTaint(c.ctx, event.Taint{Reason: "message from shared client", Source: c.c.identity, By: event.TaintPeer, Via: event.TaintViaMessage}); err != nil {
-			return SubmitResult{}, err
-		}
-		msg.Source = event.SourcePeer
+	item, err := c.sharedInput(l, itemIDFor(key), in)
+	if err != nil {
+		return SubmitResult{}, err
 	}
+	msg := item.Body.(event.UserMessage)
 	msg.Mode = mode
 	item.Body = msg
 	seq, err := l.w.once(c.ctx, item, guardOpen)

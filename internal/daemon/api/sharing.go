@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -648,17 +649,49 @@ func (c *conn) projectSharingLevel(id event.ProjectID) string {
 // paired device's not marked as the person's own.
 func (c *conn) taints() bool { return c.scoped() && !c.ownDevice() }
 
+// sharedInput is a client's message as the session's log takes it. Only the person's
+// own words are the person's (event.SourceHuman): a named client's, a paired device's
+// not marked as theirs, and a program's that a session started are a peer's, and
+// taint the session first, as another session's message does. A peer's message
+// can't cut in or lift a stop (event.UserMessage.Now), isn't what omni's browser may
+// type, and doesn't start the mail hop count again.
 func (c *call) sharedInput(l *live, id event.ItemID, in Input) (event.Item, error) {
 	item := userMessage(id, in)
-	if c.c.taints() {
-		if err := l.w.SetTaint(c.ctx, event.Taint{Reason: "message from shared client", Source: c.c.identity, By: event.TaintPeer, Via: event.TaintViaMessage}); err != nil {
-			return event.Item{}, err
-		}
-		msg := item.Body.(event.UserMessage)
-		msg.Source = event.SourcePeer
-		item.Body = msg
+	taint, err := c.inputTaint()
+	if err != nil || taint == nil {
+		return item, err
 	}
+	if err := l.w.SetTaint(c.ctx, *taint); err != nil {
+		return event.Item{}, err
+	}
+	msg := item.Body.(event.UserMessage)
+	msg.Source = event.SourcePeer
+	item.Body = msg
 	return item, nil
+}
+
+// inputTaint is the mark a message from this client puts on the session, or nil for
+// the person's own. A client on this device's socket is the person's unless a session
+// reaches it (sessionsReach): an agent's command, or what one left behind, would
+// otherwise speak as the person, and pass on a tainted session's words untainted. Any
+// session may have started it, a native one's commands all being the daemon's, so the
+// message taints whether or not that session was tainted. When the daemon can't tell,
+// the message is refused rather than taken as the person's or marked for good.
+func (c *call) inputTaint() (*event.Taint, error) {
+	if c.c.taints() {
+		return &event.Taint{Reason: "message from shared client", Source: c.c.identity, By: event.TaintPeer, Via: event.TaintViaMessage}, nil
+	}
+	if c.c.scoped() {
+		return nil, nil // a paired device marked as the person's own
+	}
+	why, err := c.sessionReach()
+	if err != nil {
+		return nil, fail(rpcServerError, CodeNotPermitted, "%s, so omni can't tell whether this message is the person's; send it again", err)
+	}
+	if why == "" {
+		return nil, nil
+	}
+	return &event.Taint{Reason: "a message from a program a session started", Source: fmt.Sprintf("process %d: %s", c.c.peer.pid, why), By: event.TaintPeer, Via: event.TaintViaMessage}, nil
 }
 
 // The hello grant list is a ceiling across the client's current project/session

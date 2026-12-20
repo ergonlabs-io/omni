@@ -266,22 +266,32 @@ func (c *call) mayAsk() error {
 // outsideSessions says whether this client is a process on this device that no
 // session started: no agent's command, and nothing such a command left behind.
 func (c *call) outsideSessions() error {
-	who := c.c.peer
-	if who.pid <= 0 {
-		return errors.New("the daemon can't tell which process this client is")
-	}
-	table, err := c.s.procs.Snapshot()
+	why, err := c.sessionReach()
 	if err != nil {
-		return fmt.Errorf("the daemon can't read the process table: %v", err)
+		return err
 	}
-	me, ok := table[who.pid]
-	if !ok || me.Start != who.start {
-		return errors.New("the process that opened this connection has gone")
-	}
-	if why := c.s.sessionsReach(c.ctx, table, me); why != "" {
+	if why != "" {
 		return errors.New(why)
 	}
 	return nil
+}
+
+// sessionReach says how a session reaches this client, or "" if none does; the error
+// is the daemon not being able to tell.
+func (c *call) sessionReach() (string, error) {
+	who := c.c.peer
+	if who.pid <= 0 {
+		return "", errors.New("the daemon can't tell which process this client is")
+	}
+	table, err := c.s.procs.Snapshot()
+	if err != nil {
+		return "", fmt.Errorf("the daemon can't read the process table: %v", err)
+	}
+	me, ok := table[who.pid]
+	if !ok || me.Start != who.start {
+		return "", errors.New("the process that opened this connection has gone")
+	}
+	return c.s.reachOf(c.ctx, table, me)
 }
 
 // waitingRequest is one request still waiting, where it is, and whether its session

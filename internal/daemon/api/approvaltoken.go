@@ -119,9 +119,19 @@ func (c *call) terminal() (terminal, error) {
 // the launch's tree and stay on its terminal, so the terminals count as well as the
 // tree. A process with no terminal is judged by the tree alone.
 func (s *Server) sessionsReach(ctx context.Context, table map[int]peer.Process, me peer.Process) string {
+	why, err := s.reachOf(ctx, table, me)
+	if err != nil {
+		return err.Error()
+	}
+	return why
+}
+
+// reachOf is sessionsReach, with the daemon not being able to tell kept apart, as an
+// error, from a session reaching me.
+func (s *Server) reachOf(ctx context.Context, table map[int]peer.Process, me peer.Process) (string, error) {
 	holders, err := s.launches(ctx)
 	if err != nil {
-		return fmt.Sprintf("the daemon can't read which sessions are running: %v", err)
+		return "", fmt.Errorf("the daemon can't read which sessions are running: %v", err)
 	}
 	inside := make(map[int]bool, len(holders)+1)
 	inside[s.self] = true
@@ -129,17 +139,17 @@ func (s *Server) sessionsReach(ctx context.Context, table map[int]peer.Process, 
 		inside[pid] = true
 	}
 	if descends(table, me.PID, inside) {
-		return "this client was started by a session"
+		return "this client was started by a session", nil
 	}
 	if me.TTY == 0 {
-		return ""
+		return "", nil
 	}
 	for _, p := range table {
 		if p.TTY == me.TTY && descends(table, p.PID, holders) {
-			return "a session is running on this client's terminal"
+			return "a session is running on this client's terminal", nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // descends reports whether anything above pid is in roots.

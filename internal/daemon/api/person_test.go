@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -455,5 +456,73 @@ func TestASessionsProcessCantSendAMessageNow(t *testing.T) {
 	}
 	if !slices.Equal(nows, []string{"app-now", "cli-now"}) || !slices.Contains(steered, "agent-steer") || slices.Contains(steered, "agent-now") {
 		t.Fatalf("now: %q, steered: %q", nows, steered)
+	}
+}
+
+// A message a program a session started sends is that program's, not the person's:
+// it is a peer's, and taints the session first, as another session's message does,
+// so it can't speak as the person or pass a tainted session's words on clean. The
+// person's own, from the app or their own terminal, are theirs and taint nothing.
+func TestASessionsProgramsMessageIsntThePersons(t *testing.T) {
+	f := newFakeProcs()
+	h := unstartedHarness(t, newFakeNative())
+	h.tune = func(s *Server) { s.procs, s.peerOf, s.self, s.now = f, f.connected, theDaemon, f.now }
+	h.start()
+	f.put(peer.Process{PID: desktopApp, PPID: 1, PGID: desktopApp, TPGID: -1}, desktopApp)
+	f.put(peer.Process{PID: agentsTool, PPID: theDaemon, PGID: agentsTool, TPGID: -1}, agentsTool)
+	person := h.clientAs(f, desktopApp, "desktop")
+	cli := h.clientAs(f, theirClient, "cli")
+	agent := h.clientAs(f, agentsTool, "sh")
+
+	sources := func(id event.SessionID) map[string]event.MessageSource {
+		out := map[string]event.MessageSource{}
+		for _, e := range logged(t, h, id) {
+			if m, ok := e.Item.Body.(event.UserMessage); ok && len(m.Content) > 0 && m.Source != event.SourceSystem {
+				out[m.Content[0].Text] = m.Source
+			}
+		}
+		return out
+	}
+
+	mine := h.session(person, "mine")
+	say(t, person, mine.ID, "app", "app")
+	say(t, cli, mine.ID, "cli", "cli")
+	if isTainted(t, h, mine.ID) {
+		t.Fatal("the person's own messages tainted the session")
+	}
+	say(t, agent, mine.ID, "agent", "agent")
+	got := sources(mine.ID)
+	if got["app"] != event.SourceHuman || got["cli"] != event.SourceHuman || got["agent"] != event.SourcePeer {
+		t.Fatalf("sources: %v", got)
+	}
+	if !isTainted(t, h, mine.ID) {
+		t.Fatal("a session's program's message didn't taint the session")
+	}
+
+	// A new session it starts with words in it is no cleaner.
+	in := Input{Content: textParts("started")}
+	fresh := rpc[SessionResult](t, agent, "session.create", CreateSessionParams{ClientMsgID: "fresh", ProjectID: mine.ProjectID, Input: &in}).Session
+	if got := sources(fresh.ID); got["started"] != event.SourcePeer {
+		t.Fatalf("sources: %v", got)
+	}
+	if !isTainted(t, h, fresh.ID) {
+		t.Fatal("a session a session's program started with words isn't tainted")
+	}
+}
+
+// When the daemon can't tell who a client is, its message is refused, rather than
+// taken as the person's or marked for good.
+func TestAMessageFromAClientTheDaemonCantPlaceIsRefused(t *testing.T) {
+	f := newFakeProcs()
+	h := unstartedHarness(t, newFakeNative())
+	h.tune = func(s *Server) { s.procs, s.peerOf, s.self, s.now = f, f.connected, theDaemon, f.now }
+	h.start()
+	f.put(peer.Process{PID: desktopApp, PPID: 1, PGID: desktopApp, TPGID: -1}, desktopApp)
+	person := h.clientAs(f, desktopApp, "desktop")
+	s := h.session(person, "s")
+	f.breakTable(errors.New("the table is being rewritten"))
+	refused(t, person, "session.submit", SubmitParams{SessionID: s.ID, ClientMsgID: "gone", Input: Input{Content: textParts("gone")}}, CodeNotPermitted)
+	if isTainted(t, h, s.ID) {
+		t.Fatal("tainted")
 	}
 }
