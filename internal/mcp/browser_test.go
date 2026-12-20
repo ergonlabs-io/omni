@@ -1403,6 +1403,9 @@ func newMockSite(t *testing.T) *mockSite {
 			io.WriteString(w, page("Moves", `<script>location = 'about:blank'</script>`))
 		case "/writer":
 			io.WriteString(w, page("Writer", `<script>setInterval(() => { try { const d = parent.frames[2].document; if (d.URL === 'about:blank' && !d.querySelector('button')) d.body.innerHTML = '<button>Blank button</button>' } catch {} }, 100)</script>`))
+		case "/dl-frame":
+			// Download links in the other site's frame: to its own file, and to the page's.
+			io.WriteString(w, page("Downloads", `<a href="/file.pdf">Frame file</a> <a href="`+s.main.URL+`/file.pdf">Page file</a>`))
 		case "/wraps":
 			// The other site framing a page of the main one, at an address it chose.
 			io.WriteString(w, page("Wraps", `<iframe title="wrapped" src="`+s.main.URL+`/own"></iframe>`))
@@ -1641,6 +1644,13 @@ func (s *mockSite) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/own":
 		b.WriteString(page("Own", `<button>Own page button</button>`))
+	case "/framed-download":
+		b.WriteString(page("Framed download", nav+`<main><iframe title="offer" src="`+s.other.URL+`/dl-frame"></iframe></main>`))
+	case "/editor":
+		// An editor as rich-text editors make one: the page makes the body of a frame
+		// with no address of its own editable.
+		b.WriteString(page("Editor", nav+`<main><iframe title="Rich text" id="ed"></iframe>
+<script>const b = document.getElementById('ed').contentDocument.body; b.contentEditable = 'true'; b.setAttribute('role', 'textbox'); b.setAttribute('aria-label', 'Message body'); b.innerHTML = '<p>Editor text</p>'</script></main>`))
 	case "/moved-frames":
 		b.WriteString(page("Moved frames", nav+`<main><iframe title="blob" src="`+s.other.URL+`/to-blob"></iframe>
 <iframe title="data" src="`+s.other.URL+`/to-data"></iframe>

@@ -58,7 +58,7 @@ func TestASiteIsGrantedOnlyByAYes(t *testing.T) {
 		t.Fatal("going to a site while clean granted it")
 	}
 	r.tainted = true
-	j, _ = r.navigate(site+"/", stepPlan{})
+	j, _ = r.navigate(site+"/", stepPlan{URL: site + "/hours"})
 	if j.grant != "" || j.offer != event.GrantSite {
 		t.Fatalf("the site's front page after reading: %+v, want a question offering the site", j)
 	}

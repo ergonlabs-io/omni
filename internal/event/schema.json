@@ -692,6 +692,16 @@
             }
           ]
         },
+        "frame": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "grants": {
           "anyOf": [
             {

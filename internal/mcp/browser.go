@@ -150,12 +150,13 @@ func (m *Servers) step(ctx context.Context, call tools.Call, s *server, conn *co
 		return tools.Result{}, err
 	}
 	// A step in another site's frame happens on both sites: the page's rules speak
-	// too, and the stricter answer holds.
-	if top, ok := framedIn(def.Name, plan); ok {
-		around := action
-		around.Origin = top
+	// too, and the stricter answer holds. A download from a link in a frame happens on
+	// the frame's site and the page's as well as the file's.
+	for _, o := range around(def.Name, plan, action.Origin) {
+		also := action
+		also.Origin = o
 		v, err := env.Check(ctx, policy.Query{
-			Subject: event.Subject{Type: policy.SubjectTool, Tool: "mcp:" + s.Name + "/" + def.Name, Action: &around},
+			Subject: event.Subject{Type: policy.SubjectTool, Tool: "mcp:" + s.Name + "/" + def.Name, Action: &also},
 			Server:  s.policyOrigin(),
 		})
 		if err != nil {
@@ -345,8 +346,17 @@ func (m *Servers) action(conn *connection, tool string, in input, plan stepPlan,
 		where = plan.Frame
 	}
 	origin, err := policy.Origin(where)
-	if err != nil || (plan.Frame != "" && origin != plan.Frame) {
+	if err != nil || (plan.Frame != "" && where == plan.Frame && origin != plan.Frame) {
 		return event.Action{}, refused("omni couldn't tell which site %s would act on, so it did not happen", tool)
+	}
+	// A download's frame is asked about by name and judged too (see around), with the
+	// page around it: both must be origins as policy spells one, or neither is.
+	if plan.Frame != "" && tool == downloadTool {
+		f, err := policy.Origin(plan.Frame)
+		_, top := policy.Origin(plan.URL)
+		if err != nil || top != nil || f != plan.Frame || goesTo(tool) {
+			return event.Action{}, refused("omni couldn't tell which site %s would act on, so it did not happen", tool)
+		}
 	}
 	// The page open now has been seen, wherever the session's last step meant to go: a
 	// redirect lands on a site that took (below) never heard of, and its words were in
@@ -368,9 +378,9 @@ func (m *Servers) action(conn *connection, tool string, in input, plan stepPlan,
 }
 
 // framedIn is the origin of the page around a step's frame, when the step acts in a
-// frame of another site.
+// frame of another site, or a download's link is in one.
 func framedIn(tool string, plan stepPlan) (string, bool) {
-	if plan.Frame == "" || goesTo(tool) || tool == downloadTool {
+	if plan.Frame == "" || goesTo(tool) {
 		return "", false
 	}
 	top, err := policy.Origin(plan.URL)
@@ -378,6 +388,23 @@ func framedIn(tool string, plan stepPlan) (string, bool) {
 		return "", false
 	}
 	return top, true
+}
+
+// around is the other sites a step happens on besides its action's origin, whose
+// rules speak too: the page around a frame the step acts in, and for a download whose
+// link is in another site's frame, that frame's site and the page's.
+func around(tool string, plan stepPlan, origin string) []string {
+	top, ok := framedIn(tool, plan)
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, o := range []string{plan.Frame, top} {
+		if o != origin && !slices.Contains(out, o) {
+			out = append(out, o)
+		}
+	}
+	return out
 }
 
 // goesTo reports whether a tool takes the agent to its plan's target, so the step acts
@@ -539,6 +566,9 @@ func (m *Servers) consequence(conn *connection, tool string, in input, plan step
 	c := &event.Consequence{}
 	if top, ok := framedIn(tool, plan); ok {
 		c.Inside = top
+		if tool == downloadTool {
+			c.Frame = plan.Frame
+		}
 	}
 	var exact []event.ConsequenceValue
 	var control *event.ConsequenceValue

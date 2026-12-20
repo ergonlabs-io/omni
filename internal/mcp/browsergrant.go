@@ -141,6 +141,16 @@ func (m *Servers) judge(b *browsing, tool string, in input, plan stepPlan, actio
 		if !tainted {
 			return j
 		}
+		// Leaving a page of one site for another never offers the other: what the page
+		// shows chose the site, as a link, a front page it names or an address it shows
+		// as text, so the yes would be to the page's choice. The step is asked on its
+		// own, and the site's own next step offers it. Before any page, the first site of
+		// a task is still asked about by its first step.
+		// A tab that isn't on a web page is a task's first only while nothing has been
+		// read yet: a page can send its own tab to about:blank.
+		if from, err := policy.Origin(plan.URL); (err == nil && from != action.Origin) || (err != nil && len(b.seen) > 0) {
+			offer = func() {}
+		}
 		root := frontPage(plan.Target)
 		// However the step would have gone unasked, a site has one budget for the task,
 		// and past it every address asks.

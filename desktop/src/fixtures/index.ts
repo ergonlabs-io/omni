@@ -304,6 +304,29 @@ const downloadAsk = approval('a32', '', {
   reasonCode: 'action',
   justification: undefined,
 })
+// A download from a link in a frame of another site: the file's site heads it, then the
+// frame's, then the page around it.
+const framedDownloadAsk = approval('a35', '', {
+  subject: {
+    type: 'tool',
+    tool: 'mcp',
+    command: 'browser_download {"ref":"f3e9"}',
+    action: { origin: 'https://files.example', tier: 'browse', class: 'download', flow: 'none' },
+    consequence: {
+      summary: 'Download a file from “https://files.example”, from a link in a frame of “https://ads.example”, inside a page of “https://museum.example”',
+      site: 'https://files.example',
+      frame: 'https://ads.example',
+      inside: 'https://museum.example',
+      browser: 'in the signed-out browser',
+      undo: 'yes',
+      undoText: 'You can delete the file afterwards.',
+      values: [{ label: 'control', value: 'link "Free museum guide"' }],
+    },
+  },
+  title: 'Download a file from “https://files.example”, from a link in a frame of “https://ads.example”, inside a page of “https://museum.example”, in the signed-out browser. You can delete the file afterwards.',
+  reasonCode: 'action',
+  justification: undefined,
+})
 // Browser steps as they ran: each row reads the daemon's words for what it did.
 const browsed = [
   tool('b1', 'browser_navigate', 'Opening a page'),
@@ -989,6 +1012,15 @@ export const scenarios: Scenario[] = [
     session: session({ id: 'approval-download', name: 'museum-hours', state: 'requires_action', tainted: true, approvalRefused: refusal('approval-download') }),
     entries: log([you('u1', 'Save the museum’s floor plan here.'), note('n1', 'turn_started'), ...browsed, downloadAsk]),
     pending: [downloadAsk],
+  },
+  {
+    id: 'approval-download-framed',
+    title: 'Asked about a download from another site’s frame',
+    note: 'The file’s site heads the question, then the site of the frame whose link offers it, then the page around it.',
+    project: 'notes',
+    session: session({ id: 'approval-download-framed', name: 'museum-hours', state: 'requires_action', tainted: true, approvalRefused: refusal('approval-download-framed') }),
+    entries: log([you('u1', 'Save the museum’s floor plan here.'), note('n1', 'turn_started'), ...browsed, framedDownloadAsk]),
+    pending: [framedDownloadAsk],
   },
   {
     id: 'browser-steps',

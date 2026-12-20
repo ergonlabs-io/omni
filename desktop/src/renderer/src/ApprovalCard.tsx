@@ -359,6 +359,8 @@ function ConsequenceFacts({ consequence: c, whole }: { consequence: Consequence;
   const wholeTexts = whole.state === 'shown' ? (whole.typed ?? []) : []
   const typedWithheld = (c.values ?? []).filter(withheldTyped).length
   const facts: [string, string][] = [['Site', c.site]]
+  // A download's link in another site's frame: that site offers the file.
+  if (c.frame) facts.push(['From a link in a frame of', c.frame])
   if (c.inside) facts.push(['Inside a page of', c.inside])
   if (c.sendsTo) facts.push(['Sends to', c.sendsTo])
   // How many steps omni took on the site unasked, under the person's yes to it: what

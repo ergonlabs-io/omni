@@ -239,3 +239,44 @@ func TestADownloadIsStoppedAtTheCapAsItComes(t *testing.T) {
 		t.Errorf("left on disk: %v", entries)
 	}
 }
+
+// A download link in another site's frame is that site's offer of the file: the
+// question names the frame's site and the page around it, whichever site the file is
+// from, and no grant rides on it.
+func TestADownloadInAnotherSitesFrameNamesTheFrame(t *testing.T) {
+	t.Parallel()
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.env.Workspace = t.TempDir()
+	l.gate.answer = event.RejectOnce
+	l.text("browser_navigate", map[string]any{"url": site.url("/framed-download")})
+	var read string
+	for range 50 {
+		if read = l.text("browser_read", map[string]any{}); strings.Contains(read, "Page file") {
+			break
+		}
+	}
+	// The frame's own file: its site heads the question, the page is named around it.
+	if n, out := l.asked("browser_download", map[string]any{"ref": ref(t, read, "Frame file")}); n != 1 {
+		t.Fatalf("asked %d: %s", n, out)
+	}
+	asked := l.gate.last()
+	if c := asked.Subject.Consequence; c == nil || c.Site != site.other.URL || c.Frame != "" || c.Inside != site.main.URL || c.Grants != "" {
+		t.Errorf("the frame's file asked with %+v", c)
+	}
+	if !strings.Contains(asked.Title, "inside a page of “"+site.main.URL+"”") {
+		t.Errorf("%s", asked.Title)
+	}
+	// The page's file, by the frame's link: the frame is named, not passed over.
+	read = l.text("browser_read", map[string]any{})
+	if n, out := l.asked("browser_download", map[string]any{"ref": ref(t, read, "Page file")}); n != 1 {
+		t.Fatalf("asked %d: %s", n, out)
+	}
+	asked = l.gate.last()
+	if c := asked.Subject.Consequence; c == nil || c.Site != site.main.URL || c.Frame != site.other.URL || c.Grants != "" {
+		t.Errorf("the page's file asked with %+v", c)
+	}
+	if !strings.Contains(asked.Title, "Download a file from “"+site.main.URL+"”, from a link in a frame of “"+site.other.URL+"”") {
+		t.Errorf("%s", asked.Title)
+	}
+}

@@ -199,9 +199,19 @@ func TestAYesToASiteCoversItsOwnWordsAndLinks(t *testing.T) {
 			t.Errorf("%s offered a grant: %+v", u, c)
 		}
 	}
-	// Another site is asked about as a site for the task, and a no grants nothing.
+	// Another site, gone to from this one's page, is asked about on its own: the page
+	// may have chosen it, so the question offers nothing.
+	l.gate.answer = event.AllowOnce
 	if n, _ := l.asked("browser_navigate", map[string]any{"url": site.other.URL + "/"}); n != 1 {
 		t.Fatal("a new site didn't ask")
+	}
+	if c := l.gate.last().Subject.Consequence; c == nil || c.Grants != "" {
+		t.Fatalf("leaving the site's page offered the other: %+v", c)
+	}
+	// On it, the site is asked about as a site for the task, and a no grants nothing.
+	l.gate.answer = event.RejectOnce
+	if n, _ := l.asked("browser_navigate", map[string]any{"url": site.other.URL + "/"}); n != 1 {
+		t.Fatal("the other site's own step didn't ask")
 	}
 	if c := l.gate.last().Subject.Consequence; c == nil || c.Grants != event.GrantSite {
 		t.Fatalf("the other site's question: %+v", c)
@@ -600,5 +610,54 @@ func TestAFrameThatHidesItsSiteRidesNoGrant(t *testing.T) {
 			t.Errorf("%s: asked %d, %s", name, n, out)
 		}
 		read = l.text("browser_read", map[string]any{})
+	}
+}
+
+// Leaving a page of one site for another's front page, or for an address the page
+// shows, is asked on its own and never offers the other site: the page chose it. The
+// site's own next step offers it.
+func TestLeavingASitesPageNeverOffersTheNextSite(t *testing.T) {
+	t.Parallel()
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.servers.opts.Said = func() []string { return []string{"Find the hours"} }
+	l.grantSite("/hidden")
+	l.gate.answer = event.AllowOnce
+	if n, _ := l.asked("browser_navigate", map[string]any{"url": site.other.URL + "/"}); n != 1 {
+		t.Fatal("another site's front page went unasked")
+	}
+	if c := l.gate.last().Subject.Consequence; c == nil || c.Grants != "" {
+		t.Fatalf("leaving the page offered %+v", c)
+	}
+	// On that site now, its own front page is the question the site is asked by.
+	l.text("browser_read", map[string]any{})
+	if n, _ := l.asked("browser_navigate", map[string]any{"url": site.other.URL + "/"}); n != 1 {
+		t.Fatal("the site's own step wasn't asked")
+	}
+	if c := l.gate.last().Subject.Consequence; c == nil || c.Grants != event.GrantSite {
+		t.Errorf("the site's own step offered %+v", c)
+	}
+}
+
+// A rich-text editor in a frame with no address of its own can't be told apart from
+// another site's frame that went to about:blank, so a step in it is refused: fail
+// closed, measured here so a change to it is seen.
+func TestAnEditorInABlankFrameIsRefused(t *testing.T) {
+	t.Parallel()
+	site := newMockSite(t)
+	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
+	l.text("browser_navigate", map[string]any{"url": site.url("/editor")})
+	var read string
+	for range 50 {
+		if read = l.text("browser_read", map[string]any{}); strings.Contains(read, "Message body") {
+			break
+		}
+	}
+	if !strings.Contains(read, "Message body") {
+		t.Fatalf("the editor isn't read:\n%s", read)
+	}
+	n, out := l.asked("browser_type", map[string]any{"ref": ref(t, read, "Message body"), "text": "hello"})
+	if n != 0 || !strings.Contains(out, "couldn't tell which site") {
+		t.Errorf("asked %d: %s", n, out)
 	}
 }

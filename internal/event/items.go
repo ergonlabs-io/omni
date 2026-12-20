@@ -548,6 +548,9 @@ type Consequence struct {
 	// Inside is the origin of the page around the frame the step acts in, when that
 	// frame is another site's: Site is the frame's.
 	Inside string `json:"inside,omitempty"`
+	// Frame is the origin of the frame a download's link is in, when that frame is
+	// another site's than the page around it (Inside): Site is where the file comes from.
+	Frame string `json:"frame,omitempty"`
 	// SendsTo is another origin that what the step sends goes to.
 	SendsTo string `json:"sendsTo,omitempty"`
 	// Unasked is how many steps omni took on Site without asking, under the person's

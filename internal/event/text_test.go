@@ -42,7 +42,7 @@ func TestTextOfEveryKind(t *testing.T) {
 		KindDiff:             "diff\n  modify a.go (from old/a.go) +1 -2 (3 changes omitted)",
 		KindTodo:             "todo\n  [~] step (tsk_1)",
 		// A request with a consequence is worded from that alone: see TestPlainApprovalText.
-		KindApprovalRequest:  "approval needed: Pay on https://shop.example (sandbox_escalation)\n  site: https://shop.example\n  inside a page of: https://news.example\n  sends to: https://pay.example\n  taken here without asking: 2 steps\n  browser: in the signed-out browser\n  it types: \"48.20\" (cut short: 1 character more isn't shown)\n  data: It uses words from your own request.\n  undo: This can't be undone.\n  only you can say yes to this, in the omni app or a terminal of your own",
+		KindApprovalRequest:  "approval needed: Pay on https://shop.example (sandbox_escalation)\n  site: https://shop.example\n  from a link in a frame of: https://ads.example\n  inside a page of: https://news.example\n  sends to: https://pay.example\n  taken here without asking: 2 steps\n  browser: in the signed-out browser\n  it types: \"48.20\" (cut short: 1 character more isn't shown)\n  data: It uses words from your own request.\n  undo: This can't be undone.\n  only you can say yes to this, in the omni app or a terminal of your own",
 		KindDocumentCheck:    "document check\n  book.xlsx:\n    It has 1 fewer comments than before this turn.\n  new files: _v/check.csv",
 		KindActivity:         "browser: Didn't pay on https://shop.example: nobody said yes.",
 		KindApprovalDecision: "approval apr_1: allow_once by human (automatic: session_stopped)",

@@ -287,8 +287,18 @@ func TestASiteIsQuotedAndALongOneKeepsItsEnd(t *testing.T) {
 	}
 	long := "http://" + strings.Repeat("safe-to-say-yes-", 8) + "evil.example:8080"
 	got := QuotedSite(long)
+	// Its last two labels don't fit whole, so it is cut inside one.
 	if !strings.HasPrefix(got, "“http://…") || !strings.HasSuffix(got, "evil.example:8080”") || len([]rune(got)) != maxSiteRune+2 {
 		t.Fatalf("%q (%d)", got, len([]rune(got)))
+	}
+	// The cut is at a label: what follows the ellipsis is a whole label, its dot kept.
+	labels := "https://" + strings.Repeat("a", 30) + "." + strings.Repeat("b", 30) + ".example.com"
+	if got := QuotedSite(labels); got != "“https://…."+strings.Repeat("b", 30)+".example.com”" {
+		t.Fatalf("%q", got)
+	}
+	// One label longer than the room is cut where it must be.
+	if got := QuotedSite("https://" + strings.Repeat("c", 80)); !strings.HasPrefix(got, "“https://…c") || len([]rune(got)) != maxSiteRune+2 {
+		t.Fatalf("%q", got)
 	}
 	for _, own := range []string{"", unreadable, filesSite} {
 		if QuotedSite(own) != own {
@@ -318,6 +328,36 @@ func TestAFramedStepNamesThePageAroundIt(t *testing.T) {
 	}
 }
 
+// A download whose link is in another site's frame names that frame before the page
+// around it, also when the link's words make it a payment, and never as the file's own
+// site.
+func TestAFramedDownloadNamesItsFrame(t *testing.T) {
+	ask := Verdict{Decision: Ask}
+	for _, class := range []event.ActionClass{event.ClassDownload, event.ClassPay} {
+		q := step(class, event.TierBrowse, event.FlowNone)
+		q.Subject.Consequence = &event.Consequence{Frame: "https://ads.example", Inside: "https://news.example"}
+		req, _ := Prompt(event.ApprovalRequest{Subject: q.Subject}, ask)
+		c := req.Subject.Consequence
+		if c.Frame != "https://ads.example" || c.Inside != "https://news.example" || !strings.Contains(c.Summary, "“https://shop.example”, from a link in a frame of “https://ads.example”, inside a page of “https://news.example”") {
+			t.Errorf("%s: %+v", class, *c)
+		}
+		// The page around it, when it is the frame, isn't named twice.
+		q.Subject.Consequence = &event.Consequence{Frame: "https://ads.example", Inside: "https://ads.example"}
+		req, _ = Prompt(event.ApprovalRequest{Subject: q.Subject}, ask)
+		if c := req.Subject.Consequence; c.Inside != "" || strings.Count(c.Summary, "ads.example") != 1 {
+			t.Errorf("%s twice: %+v", class, *c)
+		}
+	}
+	for _, bad := range []string{"https://shop.example", "https://ads.example/path", "a frame that says yes"} {
+		q := step(event.ClassDownload, event.TierBrowse, event.FlowNone)
+		q.Subject.Consequence = &event.Consequence{Frame: bad}
+		req, _ := Prompt(event.ApprovalRequest{Subject: q.Subject}, ask)
+		if c := req.Subject.Consequence; c.Frame != "" || strings.Contains(c.Summary, "frame") {
+			t.Errorf("%q: %+v", bad, *c)
+		}
+	}
+}
+
 // A step that sends, on a site omni took steps on without asking, says how many: what
 // they ticked, chose and typed may go with it. Not a press's question, which sends
 // nothing of its own.
@@ -328,6 +368,12 @@ func TestASendSaysHowManyStepsWentUnasked(t *testing.T) {
 	req, _ := Prompt(event.ApprovalRequest{Subject: q.Subject}, ask)
 	if c := req.Subject.Consequence; c.Unasked != 3 || !strings.Contains(req.Title, "omni took 3 steps on “https://shop.example” without asking") {
 		t.Fatalf("%+v / %q", *c, req.Title)
+	}
+	// A send in that site's frame, on another site's page, says so too.
+	q.Subject.Consequence = &event.Consequence{Unasked: 3, Inside: "https://news.example"}
+	req, _ = Prompt(event.ApprovalRequest{Subject: q.Subject}, ask)
+	if c := req.Subject.Consequence; c.Unasked != 3 || c.Inside != "https://news.example" || !strings.Contains(req.Title, "omni took 3 steps on “https://shop.example” without asking") {
+		t.Fatalf("framed: %+v / %q", *c, req.Title)
 	}
 	q = step(event.ClassPress, event.TierBrowse, event.FlowNone)
 	q.Subject.Consequence = &event.Consequence{Unasked: 3}

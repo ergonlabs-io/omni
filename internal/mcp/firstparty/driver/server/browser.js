@@ -2466,15 +2466,23 @@ function inPage(el, req) {
       };
       let count = 0;
       const seen = (e) => e.getClientRects().length > 0;
+      const sel = 'button, a[href], [role=button], [role=link], input[type=button], input[type=submit], input[type=reset], input[type=image], summary, [onclick], [tabindex]';
       const walk = (root) => {
         for (const e of root.querySelectorAll('*')) {
           if (e.shadowRoot) walk(e.shadowRoot);
-          const sel = 'button, a[href], [role=button], [role=link], input[type=button], input[type=submit], input[type=reset], input[type=image], summary, [onclick], [tabindex]';
-          // A box around a button is counted as the button, not again.
-          if (e.matches(sel) && !e.querySelector(sel) && seen(e) && names.has(nameOf(e))) count++;
+          if (!e.matches(sel) || !seen(e)) continue;
+          const name = nameOf(e);
+          if (!names.has(name)) continue;
+          // A box around a button is counted as the button, not again: only where
+          // something pressable inside it goes by the same name. A button with
+          // something focusable of another name inside it is still a button.
+          if ([...e.querySelectorAll(sel)].some((d) => seen(d) && nameOf(d) === name)) continue;
+          count++;
         }
       };
       walk(doc);
+      // In another frame of the page there is no element of the step's: only the count.
+      if (!el) return { own: '', count };
       const press = el.closest('button, a[href], [role=button], [role=link], input, summary') || el;
       return { own: nameOf(press), count };
     }
@@ -3643,6 +3651,11 @@ async function plan(tool, args) {
     notCovered(f, args.ref);
     notTypedByAnother(p, 'browser_download', args);
     out.handle = handle;
+    // A link in another site's frame is that site's offer of the file, and the question
+    // names it, with the page around it.
+    const framed = await frameOriginOf(handle);
+    if (!framed) refuse(`omni couldn't tell which site ${args.ref} is on. Read the page again.`);
+    if (framed !== out.origin) out.frame = framed;
     // Its words as the page has them now: a page that renames it while the person is
     // asked has changed the step (see approved).
     out.words = String(f.words || '');
@@ -4107,7 +4120,7 @@ async function approved(id, tool, args) {
     }
     const same = await handle.evaluate((a, b) => a === b, p.handle).catch(() => false);
     // The frame it is in may have gone to another site while the person was asked.
-    if ((tool === 'browser_click' || tool === 'browser_type' || tool === 'browser_select' || tool === 'browser_check') && (await frameOriginOf(handle)) !== (p.frame || p.origin)) {
+    if ((tool === 'browser_click' || tool === 'browser_type' || tool === 'browser_select' || tool === 'browser_check' || tool === 'browser_download') && (await frameOriginOf(handle)) !== (p.frame || p.origin)) {
       refuse('The page changed after this step was approved, so it wasn\'t taken. Read the page again.');
     }
     // A download is a link's click, judged as one (see plan).
@@ -4133,6 +4146,16 @@ async function approved(id, tool, args) {
       // The last read is not the page as the click lands, so its name and how many
       // share it are read again from the live page.
       const live = await handle.evaluate(inPage, ['dismissnames', JSON.stringify(DISMISS)]).catch(() => null);
+      // Every other frame of the page counts too, as a person sees them all at once.
+      // One that can't be read counts as too many: what it shows can't be told.
+      if (live) {
+        const own = await handle.ownerFrame().catch(() => null);
+        for (const f of now.frames()) {
+          if (f === own || f.isDetached()) continue;
+          const other = await inFrame(f, 'dismissnames', JSON.stringify(DISMISS)).catch(() => null);
+          live.count += other && Number.isInteger(other.count) ? other.count : DISMISS_SHOWN + 1;
+        }
+      }
       if (!shownAs || label !== p.label || !dismissable(f, cls, shownAs.name) || !live || live.own !== p.label || live.count < 1 || live.count > DISMISS_SHOWN) {
         refuse('The element changed after this step was approved, so it wasn\'t taken. Read the page again.');
       }

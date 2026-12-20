@@ -506,6 +506,7 @@ export interface Consequence {
 browser: string
 data?: (string | null)
 detail?: (Capture | null)
+frame?: (string | null)
 grants?: (string | null)
 inside?: (string | null)
 personOnly?: (boolean | null)

@@ -355,15 +355,23 @@ func Prompt(req event.ApprovalRequest, v Verdict) (event.ApprovalRequest, bool) 
 		// A step in a frame of another site's page acts on the frame's site, and the
 		// page around it is named too: a person knows the page, not the frame. Never with
 		// a grant, which a frame's step neither rides nor offers.
-		if in, err := Origin(given.Inside); err == nil && in == given.Inside && in != origin && origin != unreadable && origin != filesSite {
+		// A download's link in a frame of another site is that site's offer of the file:
+		// named before the page around it, unless it is where the file comes from. Only a
+		// download carries one, whatever class its link's words raise it to.
+		if fr, err := Origin(given.Frame); err == nil && fr == given.Frame && fr != origin && origin != unreadable && origin != filesSite {
+			c.Frame = fr
+			c.Summary += ", from a link in a frame of " + QuotedSite(fr)
+		}
+		if in, err := Origin(given.Inside); err == nil && in == given.Inside && in != origin && in != c.Frame && origin != unreadable && origin != filesSite {
 			c.Inside = in
 			c.Summary += ", inside a page of " + QuotedSite(in)
 		}
 		// A yes that covers more of the session is asked as such, and only in the
 		// signed-out browser, for the steps omni lets a grant cover.
 		// A step that sends, on a site a yes let omni use, says how many steps it took
-		// there unasked: what they ticked, chose and typed may go with it.
-		if given.Unasked > 0 && ClassRank(class) >= ClassRank(event.ClassSubmit) && c.Inside == "" {
+		// there unasked: what they ticked, chose and typed may go with it. In a frame too:
+		// the frame is that site's page, and has what the site was given.
+		if given.Unasked > 0 && ClassRank(class) >= ClassRank(event.ClassSubmit) {
 			c.Unasked = given.Unasked
 		}
 		if a.Tier == event.TierBrowse && given.Grants == event.GrantSite && Grantable(class) && c.Inside == "" {
@@ -508,7 +516,15 @@ func QuotedSite(origin string) string {
 		}
 		keep := maxSiteRune - 1 - len([]rune(scheme)) - len([]rune(port))
 		if h := []rune(host); keep > 0 && len(h) > keep {
-			host = "…" + string(h[len(h)-keep:])
+			// The cut lands where a label starts, its dot kept, so no label shows only its
+			// end, which could read as another name: unless that would leave fewer than
+			// the last two labels, where the name a person knows a site by is, and then it
+			// is cut where it must be.
+			tail := h[len(h)-keep:]
+			if i := slices.Index(tail, '.'); i >= 0 && strings.Count(string(tail[i+1:]), ".") >= 1 {
+				tail = tail[i:]
+			}
+			host = "…" + string(tail)
 		}
 		origin = scheme + host + port
 	}

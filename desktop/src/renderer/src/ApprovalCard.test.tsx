@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { type ApprovalRequest, initial, isKind, replay } from '@ergonlabs/omni-client'
@@ -72,6 +74,30 @@ describe('ApprovalCard', () => {
     const ask = draw('ask-terminal', undefined, undefined, true)
     expect(ask).toContain('Send answer')
     expect(ask.indexOf('Send answer')).toBeLessThan(ask.indexOf('Decline'))
+  })
+
+  // omni Browser can bring omni's window forward (a page's open request relayed to the
+  // app), so a card must never be one Return away from a yes: no card, in any fixture's
+  // state, here or not, has anything that takes focus as it is drawn, and the files that
+  // draw an answer to a question focus nothing of their own.
+  it('focuses nothing in any approval card, so Return is never a yes', () => {
+    const withRequest = scenarios.filter((s) => replay(initial(s.session, 0), s.entries).rows.some((r) => isKind(r.item, 'approval_request')))
+    expect(withRequest.length).toBeGreaterThan(10)
+    for (const s of withRequest) {
+      for (const here of [false, true]) expect(draw(s.id, undefined, undefined, here), s.id).not.toMatch(/autofocus/i)
+    }
+    for (const file of ['ApprovalCard.tsx', 'AtATerminal.tsx', 'AskCard.tsx']) {
+      const text = readFileSync(join(__dirname, file), 'utf8')
+      expect(text, file).not.toMatch(/autoFocus|\.focus\(/)
+    }
+  })
+
+  it('names the frame a download’s link is in, and the page around it', () => {
+    const html = draw('approval-download-framed')
+    expect(html).toContain('From a link in a frame of')
+    expect(html).toContain('https://ads.example')
+    expect(html).toContain('Inside a page of')
+    expect(html.indexOf('From a link in a frame of')).toBeLessThan(html.indexOf('Inside a page of'))
   })
 
   it('names the page around a frame of another site', () => {

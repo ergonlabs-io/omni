@@ -178,6 +178,9 @@ func (c Consequence) text(reason ApprovalReason) string {
 		row += " (" + string(reason) + ")"
 	}
 	row += "\nsite: " + one(c.Site)
+	if c.Frame != "" {
+		row += "\nfrom a link in a frame of: " + one(c.Frame)
+	}
 	if c.Inside != "" {
 		row += "\ninside a page of: " + one(c.Inside)
 	}
