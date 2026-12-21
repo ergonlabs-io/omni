@@ -1010,6 +1010,11 @@ func TestWhatNeedsAPerson(t *testing.T) {
 	if err := h.c.Call(ctx, "session.subscribe", SubscribeParams{SessionID: s.ID}, &sub); err != nil {
 		t.Fatal(err)
 	}
+	// The subscription is armed just after its reply goes out, so it counts as
+	// someone being there a moment later.
+	if !pollUntil(testTimeout, func() bool { return h.srv.hub.attached(s.ID) }) {
+		t.Fatal("never followed")
+	}
 	if needs(short) {
 		t.Fatal("a short one-shot with a person there asked")
 	}
@@ -1059,6 +1064,11 @@ func TestAShortOneIsCheckedAgainAsItIsMade(t *testing.T) {
 	var sub SubscribeResult
 	if err := follower.Call(ctx, "session.subscribe", SubscribeParams{SessionID: s.ID}, &sub); err != nil {
 		t.Fatal(err)
+	}
+	// The subscription is armed just after its reply goes out, so it counts as
+	// someone being there a moment later.
+	if !pollUntil(testTimeout, func() bool { return h.srv.hub.attached(s.ID) }) {
+		t.Fatal("never followed")
 	}
 	tools := &scheduleTools{e: h.srv.sched, id: s.ID, allowed: map[event.ToolCallID]allowedCall{}}
 	args := json.RawMessage(`{"prompt":"p","in":"10m"}`)
