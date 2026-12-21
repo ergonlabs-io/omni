@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -245,5 +246,113 @@ func TestARunsEndClearsWhatIsntKept(t *testing.T) {
 	}
 	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
 		t.Errorf("the scratch came back: %v", err)
+	}
+}
+
+// tasksFake is a run's task table with n tasks running.
+type tasksFake struct{ n atomic.Int32 }
+
+func (f *tasksFake) Running() int { return int(f.n.Load()) }
+
+// Neither a run's start nor its end clears what a check or a background task of
+// the session is using; once they are done, the next run's start does.
+func TestARunLeavesTheScratchOfALiveCheckOrTask(t *testing.T) {
+	n := scratchNative(t)
+	dir, err := n.sessionScratch("ses_a", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(dir, "home")
+	mk := func() {
+		t.Helper()
+		if err := os.MkdirAll(home, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	there := func(want bool, why string) {
+		t.Helper()
+		if _, err := os.Stat(home); (err == nil) != want {
+			t.Errorf("%s: home there is %v, want %v", why, err == nil, want)
+		}
+	}
+
+	// A check holds it: a run's start and end leave it.
+	mk()
+	release := n.holdScratch("ses_a")
+	if _, err := n.sessionScratch("ses_a", true); err != nil {
+		t.Fatal(err)
+	}
+	there(true, "run start during a check")
+	if err := n.endRunScratch("ses_a", dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	there(true, "run end during a check")
+	release()
+	if err := n.endRunScratch("ses_a", dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	there(false, "run end after the check")
+
+	// A run ends with a task running: its end and the next run's start leave it.
+	mk()
+	tasks := &tasksFake{}
+	tasks.n.Store(1)
+	if err := n.endRunScratch("ses_a", dir, tasks); err != nil {
+		t.Fatal(err)
+	}
+	there(true, "run end with a task running")
+	if _, err := n.sessionScratch("ses_a", true); err != nil {
+		t.Fatal(err)
+	}
+	there(true, "run start with an earlier run's task running")
+	// A later run ends with a task of its own: the first run's still counts once
+	// the later one's has ended.
+	later := &tasksFake{}
+	later.n.Store(1)
+	if err := n.endRunScratch("ses_a", dir, later); err != nil {
+		t.Fatal(err)
+	}
+	later.n.Store(0)
+	if _, err := n.sessionScratch("ses_a", true); err != nil {
+		t.Fatal(err)
+	}
+	there(true, "run start with the first run's task still running")
+	tasks.n.Store(0)
+	if _, err := n.sessionScratch("ses_a", true); err != nil {
+		t.Fatal(err)
+	}
+	there(false, "run start once the task ended")
+	// Another session's check holds nothing of this one's.
+	mk()
+	defer n.holdScratch("ses_b")()
+	if _, err := n.sessionScratch("ses_a", true); err != nil {
+		t.Fatal(err)
+	}
+	there(false, "run start during another session's check")
+}
+
+// The sweep at a daemon's start takes the folders of gone sessions however new,
+// as long as they were last changed before it started.
+func TestTheScratchSweepAtStartTakesWhatAnEarlierDaemonLeft(t *testing.T) {
+	n := scratchNative(t)
+	for _, id := range []event.SessionID{"ses_gone", "ses_here"} {
+		if _, err := n.sessionScratch(id, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gone := func(id event.SessionID) bool { return id != "ses_here" }
+	// Made since this daemon started: too new to take.
+	n.Started = time.Now().Add(-time.Hour)
+	if removed, err := n.SweepScratch(context.Background(), gone); err != nil || removed != 0 {
+		t.Fatalf("%d %v", removed, err)
+	}
+	// Left by an earlier daemon: taken at once.
+	n.Started = time.Now().Add(time.Minute)
+	if removed, err := n.SweepScratch(context.Background(), gone); err != nil || removed != 1 {
+		t.Fatalf("%d %v", removed, err)
+	}
+	parent, _ := n.scratchParent()
+	if _, err := os.Lstat(filepath.Join(parent, "ses_here")); err != nil {
+		t.Errorf("a session still here lost its folder: %v", err)
 	}
 }

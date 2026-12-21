@@ -164,6 +164,17 @@ type Native struct {
 	// ScratchRoot is where the folder of sessions' scratch folders goes. Empty means
 	// the temporary folder.
 	ScratchRoot string
+	// Started is when this daemon started, for the scratch sweep (SweepScratch).
+	// Zero means when this process did.
+	Started time.Time
+
+	// scratch is what is using each session's scratch folder outside a run's own
+	// sandbox, so that a run's start or end doesn't clear it under them: the
+	// sandboxes of checks, prepares, settles and reverts (holds), and the task
+	// tables of runs that ended with background tasks still running (tasks).
+	scratchMu    sync.Mutex
+	scratchHolds map[event.SessionID]int
+	scratchTasks map[event.SessionID][]runningTasks
 
 	// egress holds each session's answers about hosts for its commands, across its
 	// runs, for as long as the daemon is up.
@@ -644,6 +655,7 @@ func (n *Native) Check(ctx context.Context, s api.NativeSession, command string)
 	if err != nil {
 		return tools.CheckResult{}, err
 	}
+	defer n.holdScratch(s.Meta.ID)()
 	sb, err := n.confine(s)
 	if err != nil {
 		return tools.CheckResult{}, err
@@ -680,6 +692,7 @@ func (n *Native) Prepare(ctx context.Context, s api.NativeSession) error {
 	if err != nil {
 		return note(ctx, s, loop.NoticeCannotRun, err)
 	}
+	defer n.holdScratch(s.Meta.ID)()
 	sb, err := n.confineWith(rc, s, false)
 	if err != nil {
 		return err
@@ -700,6 +713,7 @@ func (n *Native) Settle(ctx context.Context, s api.NativeSession) error {
 	if err != nil {
 		return err
 	}
+	defer n.holdScratch(s.Meta.ID)()
 	sb, err := n.confineWith(rc, s, false)
 	if err != nil {
 		return err
@@ -746,13 +760,10 @@ func (n *Native) Run(ctx context.Context, s api.NativeSession) error {
 		return refuse(ctx, s, noticeSandbox, err)
 	}
 	// Once the sandbox is closed (defers run last first), what isn't kept between
-	// runs goes, unless a background task the run started is still running and
-	// may be using its home or cache.
+	// runs goes, unless a background task the run started is still running, or a
+	// check of the session's is, and may be using its home or cache.
 	defer func() {
-		if s.Tasks != nil && s.Tasks.Running() > 0 {
-			return
-		}
-		if err := n.clearScratch(s.Meta.ID, sb.Scratch()); err != nil {
+		if err := n.endRunScratch(s.Meta.ID, sb.Scratch(), taskTable(s.Tasks)); err != nil {
 			fmt.Fprintf(os.Stderr, "omni: session %s: clearing its scratch at the end of a run: %v\n", s.Meta.ID, err)
 		}
 	}()

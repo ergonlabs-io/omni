@@ -110,6 +110,7 @@ func (n *Native) Checkpoints(ctx context.Context, meta event.SessionMeta) ([]che
 // so it asks the session's own sandbox before it writes anything: a revert can't do
 // what the session couldn't.
 func (n *Native) Revert(ctx context.Context, s api.NativeSession, o checkpoint.RevertOptions) (checkpoint.Outcome, error) {
+	defer n.holdScratch(s.Meta.ID)()
 	sb, err := n.confine(s)
 	if err != nil {
 		return checkpoint.Outcome{}, err
