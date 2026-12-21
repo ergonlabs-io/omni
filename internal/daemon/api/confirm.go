@@ -276,9 +276,7 @@ func (c *call) outsideSessions() error {
 	return nil
 }
 
-// sessionReach says how a session reaches this client, or "" if none does; the error
-// is the daemon not being able to tell.
-// reachPid is the process sessionReach looked at.
+// reachPid is the process sessionReach looks at.
 func (c *conn) reachPid() int {
 	if c.sharingOnly {
 		return c.sharingPeer.pid
@@ -286,8 +284,15 @@ func (c *conn) reachPid() int {
 	return c.peer.pid
 }
 
+// sessionReach says how a session reaches this client, or "" if none does; the error
+// is the daemon not being able to tell.
+//
+// On a sharing connection it looks at the process that opened it. A process no
+// session started passes here, so every caller that guards what only the person's
+// own client may do checks the client's scope (scoped, taints) first: this check
+// never lets a named client in (TestSharingClientsAreScopedBeforeReach).
 func (c *call) sessionReach() (string, error) {
-	who := c.c.peer
+	who := procID{c.c.peer.pid, c.c.peer.start}
 	if c.c.sharingOnly {
 		who = c.c.sharingPeer
 	}

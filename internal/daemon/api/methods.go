@@ -2211,7 +2211,9 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 	// A yes is the person's alone: a program a session started (an agent's command,
 	// or something it left behind) may not give one, to its own session or any other,
 	// tainted or clean. The session is marked, as for its messages, and the yes is
-	// refused. A plain no only stops, so it stays anyone's here. Every client on
+	// refused. A client on a terminal a session runs on is refused too, as it can't
+	// be told from such a program, but marks nothing: it may be the person's own
+	// shell, with a wrapped agent suspended or running in the background. A plain no only stops, so it stays anyone's here. Every client on
 	// this device's sockets is looked at, a named one and the sharing socket's too:
 	// a session's program may hold a client's credential. Only a relay's connection, which has no process
 	// here, is left to the limits above. The token and approval.confirm refuse such
@@ -2220,6 +2222,9 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 		why, err := c.sessionReach()
 		if err != nil {
 			return SeqResult{}, fail(rpcServerError, CodeNotPermitted, "%s, so omni can't tell whether this yes is the person's", err)
+		}
+		if why == reachTerminal {
+			return SeqResult{}, fail(rpcServerError, CodeNotPermitted, "%s, so omni can't tell this yes is yours: answer in the omni app, or from a terminal no session runs on", why)
 		}
 		if why != "" {
 			taint := event.Taint{Reason: "a yes to an approval from a program a session started", Source: fmt.Sprintf("process %d: %s", c.c.reachPid(), why), By: event.TaintPeer, Via: event.TaintViaMessage}

@@ -311,16 +311,21 @@ func (c *hostConn) prove(p writerProof) error {
 
 // guardFor is the guard an item goes in with. The daemon's own process names its
 // own, and so does this one's. A proved connection from anything else, which an agent
-// that read the secret could make, gets only what is on the list below, and that only
-// as a client with no approval token would: everything else it could write, a notice
-// of how a person cleared a cap, a sign-in, a message or a request a later yes could
-// match among them, is the daemon's alone.
+// that read the secret could make, gets only what is on the list below: a plain no
+// to an approval (a yes is the person's alone, in a clean session too, as
+// approval.decide holds for a program a session started), a grant only as a client
+// with no approval token could make it, and more taint. Everything else it could
+// write, a notice of how a person cleared a cap, a sign-in, a message or a request
+// a later yes could match among them, is the daemon's alone.
 func (c *hostConn) guardFor(b event.Body, g guard, why string) (guard, error) {
 	if why == "" {
 		return g, nil
 	}
-	switch b.(type) {
+	switch d := b.(type) {
 	case event.ApprovalDecision:
+		if !plainNo(d) {
+			return guardNone, fail(rpcServerError, CodeNotPermitted, "%s (This writer can't tell this connection is the daemon's: %s)", personOnlyReason, why)
+		}
 		return guardCleanDecision, nil
 	case event.FolderGrant, event.NetworkGrant, event.GitWriteGrant:
 		return guardCleanGrant, nil

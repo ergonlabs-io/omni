@@ -82,7 +82,7 @@ type conn struct {
 	// sharingPeer is who opened a sharing socket's connection. It is read only to
 	// ask whether a session started that process (sessionReach), and grants
 	// nothing: peer stays empty there, so no token or one-press reaches it.
-	sharingPeer connPeer
+	sharingPeer procID
 	// renounced is set for good by approval.renounceApp: the desktop app's main
 	// process says so first thing on each connection it carries its window's frames
 	// on, so nothing a page sends there can have omni ask the person (confirm.go).

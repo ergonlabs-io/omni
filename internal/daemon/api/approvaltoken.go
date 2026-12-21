@@ -59,6 +59,13 @@ type connPeer struct {
 	nc net.Conn
 }
 
+// procID is a process as sessionReach knows it: its PID and when it started, so a
+// reused PID isn't taken for it.
+type procID struct {
+	pid   int
+	start string
+}
+
 type connPeerKey struct{}
 
 // connContext notes who connected as the connection arrives, which is the only time
@@ -128,6 +135,15 @@ func (s *Server) sessionsReach(ctx context.Context, table map[int]peer.Process, 
 
 // reachOf is sessionsReach, with the daemon not being able to tell kept apart, as an
 // error, from a session reaching me.
+// What reachOf says. A client a session started is inside its process tree. One
+// on a terminal a session runs on may be the person's own, as with a shell they
+// went back to after suspending a wrapped agent, so it can't be told apart and
+// is refused, but nothing is held against the session for it.
+const (
+	reachStarted  = "this client was started by a session"
+	reachTerminal = "a session is running on this client's terminal"
+)
+
 func (s *Server) reachOf(ctx context.Context, table map[int]peer.Process, me peer.Process) (string, error) {
 	holders, err := s.launches(ctx)
 	if err != nil {
@@ -139,14 +155,14 @@ func (s *Server) reachOf(ctx context.Context, table map[int]peer.Process, me pee
 		inside[pid] = true
 	}
 	if descends(table, me.PID, inside) {
-		return "this client was started by a session", nil
+		return reachStarted, nil
 	}
 	if me.TTY == 0 {
 		return "", nil
 	}
 	for _, p := range table {
 		if p.TTY == me.TTY && descends(table, p.PID, holders) {
-			return "a session is running on this client's terminal", nil
+			return reachTerminal, nil
 		}
 	}
 	return "", nil

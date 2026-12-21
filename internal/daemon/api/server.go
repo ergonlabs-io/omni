@@ -553,7 +553,7 @@ func New(cfg Config) *Server {
 		Handler: websocket.Server{Handshake: checkOrigin, Handler: func(ws *websocket.Conn) {
 			ws.MaxPayloadBytes = maxFrame
 			who, _ := ws.Request().Context().Value(connPeerKey{}).(connPeer)
-			s.serveFrames(wsFrames{ws}, func(c *conn) { c.sharingOnly, c.sharingPeer = true, who })
+			s.serveFrames(wsFrames{ws}, func(c *conn) { c.sharingOnly, c.sharingPeer = true, procID{who.pid, who.start} })
 		}}, ReadHeaderTimeout: headerTimeout, ErrorLog: cfg.Logger,
 		ConnContext: s.connContext,
 	}

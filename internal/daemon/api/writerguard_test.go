@@ -584,6 +584,37 @@ func TestAChildOfTheAgentWithTheSecretIsntTheDaemon(t *testing.T) {
 	}
 }
 
+// In a clean session too, the agent's child with the secret can only say no: a yes
+// is the person's, whichever guard it names.
+func TestAChildOfTheAgentWithTheSecretCantSayYesInACleanSession(t *testing.T) {
+	h := newHarness(t)
+	lock := filepath.Join(h.home, "daemon.owner")
+	w := h.wrapAs("wrapped", expectingAt(lock, "", os.Getpid()))
+	w.append(t, approval("apr_plain"))
+	w.append(t, approval("apr_no"))
+	for _, d := range []event.ApprovalOption{event.AllowOnce, event.AllowAlways, event.RejectAlways} {
+		for _, g := range []guard{guardDecision, guardCleanDecision, guardNone} {
+			yes := event.Item{ID: event.ItemID("dec_" + string(d) + string(g)), Version: event.Version, Body: event.ApprovalDecision{ApprovalID: "apr_plain", Decision: d, By: "the person"}}
+			if got := run(t, helperDaemonFlag, writerSocketOf(h, w.id), string(w.id), hex.EncodeToString(testSecret), string(g), itemJSON(t, yes), lock); got != CodeNotPermitted {
+				t.Fatalf("%s with guard %q from the agent's child: %s", d, g, got)
+			}
+		}
+	}
+	if w.host.Tainted() {
+		t.Fatal("the session is tainted, which isn't what this tests")
+	}
+	if _, ok := decided(w, "apr_plain"); ok {
+		t.Fatal("answered")
+	}
+	no := event.Item{ID: "dec_no", Version: event.Version, Body: event.ApprovalDecision{ApprovalID: "apr_no", Decision: event.RejectOnce, By: "anyone"}}
+	if got := run(t, helperDaemonFlag, writerSocketOf(h, w.id), string(w.id), hex.EncodeToString(testSecret), string(guardDecision), itemJSON(t, no), lock); got != "ok" {
+		t.Fatalf("a no from the agent's child: %s", got)
+	}
+	if d, ok := decided(w, "apr_no"); !ok || d.Decision != event.RejectOnce {
+		t.Fatalf("the no: %+v %v", d, ok)
+	}
+}
+
 // The daemon is whoever the kernel says holds the owner lock. A process that
 // only writes its PID into the file, as anything that can write the run directory can,
 // isn't it, while the lock is another's.
