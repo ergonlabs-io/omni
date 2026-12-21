@@ -163,9 +163,10 @@ func TestOnlyWhatItsParentSaysAfterTheQuestionEndsTheWait(t *testing.T) {
 	mail := &fakeMail{posted: make(chan struct{}, 4)}
 	s := b.session()
 	s.cfg.Mail = mail
+	// A child with nothing to do is over as soon as it runs, so its task is on the log first.
+	b.say("go")
 	stop := b.startWith(s, held)
 	defer stop()
-	b.say("go")
 	<-held.entered
 	early := b.fromParent("a0", "from before", false)
 	close(held.release)
@@ -272,9 +273,10 @@ func TestTheTreesLimitsEndAWaitNobodyEnds(t *testing.T) {
 	b.nest = &admitNest{left: 1, err: &LimitError{Limit: "time", Text: "out of time: finish with what you have"}}
 	s := b.session()
 	s.cfg.Mail = &fakeMail{}
+	// A child with nothing to do is over as soon as it runs, so its task is on the log first.
+	b.say("go")
 	stop := b.start(s)
 	defer stop()
-	b.say("go")
 	b.waitTurns(1)
 	entries := b.entries()
 	if got := finalCall(t, entries, "c1"); !strings.Contains(string(got.RawOutput), "out of time") {
@@ -327,9 +329,10 @@ func TestARefusedQuestionWaitsForNothing(t *testing.T) {
 	s := b.session()
 	s.cfg.Mail = mail
 	s.cfg.Policy = policyOf(t, "peer parent * deny")
+	// A child with nothing to do is over as soon as it runs, so its task is on the log first.
+	b.say("go")
 	stop := b.start(s)
 	defer stop()
-	b.say("go")
 	b.waitTurns(1)
 	if len(mail.sent) != 0 {
 		t.Fatal("it was sent")

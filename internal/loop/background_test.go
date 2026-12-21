@@ -337,8 +337,9 @@ func TestAChildsTasksOutliveItsTurnAndEndWithItsRun(t *testing.T) {
 	)
 	b.parent = true
 	s := b.session()
-	stop := b.start(s)
+	// A child with nothing to do is over as soon as it runs, so its task is on the log first.
 	b.say("go")
+	stop := b.start(s)
 	b.waitTurns(1)
 	b.waitFile("leader")
 	b.cycled(s) // the loop has been round since the turn ended, and found the command
