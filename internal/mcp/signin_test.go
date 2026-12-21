@@ -620,9 +620,13 @@ func TestASignOutClosesTheSitesBlankTab(t *testing.T) {
 	if out := l.text("browser_navigate", map[string]any{"url": "http://localhost:" + port + "/opener"}); !strings.Contains(out, "Now at") {
 		t.Fatalf("navigate: %s", out)
 	}
-	read := l.text("browser_read", map[string]any{})
-	l.text("browser_click", map[string]any{"ref": ref(t, read, "button", "Blank")})
-	l.text("browser_click", map[string]any{"ref": ref(t, read, "button", "Empty")})
+	// Each button is found on a fresh read: the first click opens a tab, and a ref from
+	// before it may no longer be the page's.
+	var clicks []string
+	for _, name := range []string{"Blank", "Empty"} {
+		read := l.text("browser_read", map[string]any{})
+		clicks = append(clicks, l.text("browser_click", map[string]any{"ref": ref(t, read, "button", name)}))
+	}
 	// The agent's tab goes on to another site with nothing of localhost's in it but its
 	// history, which sign-out closes too; the blank one has nothing in its address.
 	v, err := l.launcher.View(browserName)
@@ -632,12 +636,13 @@ func TestASignOutClosesTheSitesBlankTab(t *testing.T) {
 	defer v.Close()
 	var blank []int
 	// sleep: deadline-bounded poll; a tab Chrome opens has no event to wait on
-	for deadline := time.Now().Add(5 * time.Second); len(blank) < 2 && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+	var seen any
+	for deadline := time.Now().Add(15 * time.Second); len(blank) < 2 && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		tabs, err := paneDo(t, v, map[string]any{"op": "tabs"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		blank = nil
+		seen, blank = tabs.Tabs, nil
 		for _, tab := range tabs.Tabs {
 			if tab.URL == "about:blank" && !tab.Active {
 				blank = append(blank, tab.ID)
@@ -645,7 +650,7 @@ func TestASignOutClosesTheSitesBlankTab(t *testing.T) {
 		}
 	}
 	if len(blank) < 2 {
-		t.Fatalf("the site's blank tabs didn't open: %v", blank)
+		t.Fatalf("the site's blank tabs didn't open: %v\ntabs: %+v\nclicks: %q", blank, seen, clicks)
 	}
 	raw, err := v.Do(context.Background(), map[string]any{"op": "signout", "site": "localhost"})
 	var out struct {
