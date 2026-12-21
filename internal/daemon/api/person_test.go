@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -575,6 +577,127 @@ func TestASessionsProgramsTaskInputAndFormAnswersTaint(t *testing.T) {
 	for _, e := range logged(t, h, form.ID) {
 		if _, ok := e.Item.Body.(event.ApprovalDecision); ok {
 			t.Fatalf("an answer went in: %+v", e.Item.Body)
+		}
+	}
+}
+
+// A yes is the person's alone: a program a session started can't allow its own
+// clean session's ask, or any other, in any form. It is refused and the session
+// is marked, and nothing is answered. A no from it still stops, and the person's
+// own app allows as before.
+func TestASessionsProgramCantSayYes(t *testing.T) {
+	f := newFakeProcs()
+	h := unstartedHarness(t, newFakeNative())
+	h.tune = func(s *Server) { s.procs, s.peerOf, s.self, s.now = f, f.connected, theDaemon, f.now }
+	h.start()
+	f.put(peer.Process{PID: desktopApp, PPID: 1, PGID: desktopApp, TPGID: -1}, desktopApp)
+	f.put(peer.Process{PID: agentsTool, PPID: theDaemon, PGID: agentsTool, TPGID: -1}, agentsTool)
+	person := h.clientAs(f, desktopApp, "desktop")
+	agent := h.clientAs(f, agentsTool, "sh")
+
+	decisions := func(id event.SessionID) map[event.ApprovalID]event.ApprovalOption {
+		out := map[event.ApprovalID]event.ApprovalOption{}
+		for _, e := range logged(t, h, id) {
+			if d, ok := e.Item.Body.(event.ApprovalDecision); ok {
+				out[d.ApprovalID] = d.Decision
+			}
+		}
+		return out
+	}
+
+	s := h.session(person, "yes")
+	asks := []event.ApprovalID{"a1", "a2", "a3", "a4"}
+	for _, id := range asks {
+		r := approval(string(id))
+		r.Options = []event.ApprovalOption{event.AllowOnce, event.AllowAlways, event.RejectOnce}
+		h.seed(s.ID, r)
+	}
+	if isTainted(t, h, s.ID) {
+		t.Fatal("tainted before anything was asked")
+	}
+	for i, d := range []DecideParams{
+		{ApprovalID: "a1", Decision: event.AllowOnce},
+		{ApprovalID: "a1", Decision: event.AllowAlways},
+		{ApprovalID: "a1", Decision: "something_new"},
+		{ApprovalID: "a1", Decision: event.RejectAlways},
+		{ApprovalID: "a1", Decision: event.RejectOnce, AmendPolicy: json.RawMessage(`{"allow":["bash"]}`)},
+	} {
+		d.SessionID, d.ClientMsgID = s.ID, fmt.Sprint("agent", i)
+		refused(t, agent, "approval.decide", d, CodeNotPermitted)
+	}
+	if !isTainted(t, h, s.ID) {
+		t.Fatal("a session's program's yes didn't mark the session")
+	}
+	if got := decisions(s.ID); len(got) != 0 {
+		t.Fatalf("answered: %v", got)
+	}
+	// A no from it stops, as anyone's may.
+	rpc[SeqResult](t, agent, "approval.decide", DecideParams{SessionID: s.ID, ApprovalID: "a2", ClientMsgID: "no", Decision: event.RejectOnce})
+
+	// The person's own app allows a clean session's ask as before.
+	clean := h.session(person, "clean")
+	h.seed(clean.ID, approval("p1"))
+	rpc[SeqResult](t, person, "approval.decide", DecideParams{SessionID: clean.ID, ApprovalID: "p1", ClientMsgID: "p", Decision: event.AllowOnce})
+	cli := h.clientAs(f, theirClient, "cli")
+	h.seed(clean.ID, approval("p2"))
+	rpc[SeqResult](t, cli, "approval.decide", DecideParams{SessionID: clean.ID, ApprovalID: "p2", ClientMsgID: "c", Decision: event.AllowOnce})
+	if got := decisions(clean.ID); got["p1"] != event.AllowOnce || got["p2"] != event.AllowOnce || isTainted(t, h, clean.ID) {
+		t.Fatalf("the person's yes: %v, tainted %v", got, isTainted(t, h, clean.ID))
+	}
+	if got := decisions(s.ID); got["a2"] != event.RejectOnce || len(got) != 1 {
+		t.Fatalf("decisions: %v", got)
+	}
+}
+
+// A named client with its own credential is no different: run by a session's
+// program, its yes is refused on the sharing socket as on the person's own.
+func TestASessionsProgramCantSayYesWithACredential(t *testing.T) {
+	f := newFakeProcs()
+	h := unstartedHarness(t, nil)
+	h.tune = func(s *Server) {
+		s.procs, s.peerOf, s.self, s.now = f, f.connected, theDaemon, f.now
+		s.cfg.Projects = &sharingProjects{s.cfg.Projects.(*fakeProjects), h.home}
+		s.cfg.SharingClients = NewSharingClients(filepath.Join(h.home, "clients.json"))
+	}
+	h.start()
+	socket := filepath.Join(h.home, "shared.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := h.srv.ServeSharing(ln); err != nil {
+			t.Error(err)
+		}
+	}()
+	t.Cleanup(func() { ln.Close(); <-done })
+	f.put(peer.Process{PID: desktopApp, PPID: 1, PGID: desktopApp, TPGID: -1}, desktopApp)
+	f.put(peer.Process{PID: agentsTool, PPID: theDaemon, PGID: agentsTool, TPGID: -1}, agentsTool)
+	owner := h.clientAs(f, desktopApp, "owner")
+	sh := &sharingHarness{h, socket, owner}
+	r := sh.enroll(owner, "controller")
+	for i, at := range []string{h.socket, socket} {
+		s := h.session(owner, fmt.Sprint("s", i))
+		h.seed(s.ID, approval("a1"))
+		sh.shareProject(s.ProjectID, entry(r.Name, "control"))
+		f.connectAs(agentsTool)
+		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+		c, _, err := Dial(ctx, at, HelloParams{Protocol: ProtocolVersion, Client: ClientInfo{Name: r.Name}, Credential: r.Credential})
+		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		refused(t, c, "approval.decide", DecideParams{SessionID: s.ID, ApprovalID: "a1", ClientMsgID: "yes", Decision: event.AllowOnce}, CodeNotPermitted)
+		if !isTainted(t, h, s.ID) {
+			t.Fatalf("on %s, the yes didn't mark the session", at)
+		}
+		for _, e := range logged(t, h, s.ID) {
+			if _, ok := e.Item.Body.(event.ApprovalDecision); ok {
+				t.Fatalf("answered: %+v", e.Item.Body)
+			}
 		}
 	}
 }

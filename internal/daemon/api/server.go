@@ -552,8 +552,10 @@ func New(cfg Config) *Server {
 	s.sharingHTTP = &http.Server{
 		Handler: websocket.Server{Handshake: checkOrigin, Handler: func(ws *websocket.Conn) {
 			ws.MaxPayloadBytes = maxFrame
-			s.serveFrames(wsFrames{ws}, func(c *conn) { c.sharingOnly = true })
+			who, _ := ws.Request().Context().Value(connPeerKey{}).(connPeer)
+			s.serveFrames(wsFrames{ws}, func(c *conn) { c.sharingOnly, c.sharingPeer = true, who })
 		}}, ReadHeaderTimeout: headerTimeout, ErrorLog: cfg.Logger,
+		ConnContext: s.connContext,
 	}
 	return s
 }

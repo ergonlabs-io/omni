@@ -696,7 +696,7 @@ func (c *call) inputTaintOf(what string) (*event.Taint, error) {
 	if why == "" {
 		return nil, nil
 	}
-	return &event.Taint{Reason: "a " + what + " from a program a session started", Source: fmt.Sprintf("process %d: %s", c.c.peer.pid, why), By: event.TaintPeer, Via: event.TaintViaMessage}, nil
+	return &event.Taint{Reason: "a " + what + " from a program a session started", Source: fmt.Sprintf("process %d: %s", c.c.reachPid(), why), By: event.TaintPeer, Via: event.TaintViaMessage}, nil
 }
 
 // markInput puts on the session at l the mark what this client sends it carries,

@@ -278,8 +278,19 @@ func (c *call) outsideSessions() error {
 
 // sessionReach says how a session reaches this client, or "" if none does; the error
 // is the daemon not being able to tell.
+// reachPid is the process sessionReach looked at.
+func (c *conn) reachPid() int {
+	if c.sharingOnly {
+		return c.sharingPeer.pid
+	}
+	return c.peer.pid
+}
+
 func (c *call) sessionReach() (string, error) {
 	who := c.c.peer
+	if c.c.sharingOnly {
+		who = c.c.sharingPeer
+	}
 	if who.pid <= 0 {
 		return "", errors.New("the daemon can't tell which process this client is")
 	}

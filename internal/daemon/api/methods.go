@@ -2100,6 +2100,13 @@ func (c *call) personsOwn(what string) error {
 	return nil
 }
 
+// saysYes is an answer that is more than a plain no this once: a yes, a form's
+// answer, a standing answer (reject_always included) or a change to policy. An
+// option this doesn't know is taken for a yes.
+func saysYes(p DecideParams) bool {
+	return !plainNo(event.ApprovalDecision{Decision: p.Decision, Response: p.Response}) || len(p.AmendPolicy) > 0
+}
+
 // maxResponseBytes is the most a person's answer to a form can take on the log.
 const maxResponseBytes = 64 << 10
 
@@ -2201,12 +2208,25 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 		return SeqResult{}, err
 	}
 	defer c.s.hub.done(l)
-	// A form's answer from a program a session started is a peer's words, not the
-	// person's: the session is marked first, and the answer then goes in only as a
-	// tainted session's would (a clean session's guard refuses it without a token).
-	if len(p.Response) > 0 {
-		if err := c.markInput(l, "form answer"); err != nil {
-			return SeqResult{}, err
+	// A yes is the person's alone: a program a session started (an agent's command,
+	// or something it left behind) may not give one, to its own session or any other,
+	// tainted or clean. The session is marked, as for its messages, and the yes is
+	// refused. A plain no only stops, so it stays anyone's here. Every client on
+	// this device's sockets is looked at, a named one and the sharing socket's too:
+	// a session's program may hold a client's credential. Only a relay's connection, which has no process
+	// here, is left to the limits above. The token and approval.confirm refuse such
+	// a program already.
+	if c.c.remote == nil && saysYes(p) {
+		why, err := c.sessionReach()
+		if err != nil {
+			return SeqResult{}, fail(rpcServerError, CodeNotPermitted, "%s, so omni can't tell whether this yes is the person's", err)
+		}
+		if why != "" {
+			taint := event.Taint{Reason: "a yes to an approval from a program a session started", Source: fmt.Sprintf("process %d: %s", c.c.reachPid(), why), By: event.TaintPeer, Via: event.TaintViaMessage}
+			if err := l.w.SetTaint(c.ctx, taint); err != nil {
+				return SeqResult{}, err
+			}
+			return SeqResult{}, fail(rpcServerError, CodeNotPermitted, "%s", personOnlyReason)
 		}
 	}
 	item := event.Item{ID: itemIDFor(key), Body: event.ApprovalDecision{
