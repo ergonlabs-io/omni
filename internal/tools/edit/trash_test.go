@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/ergonlabs-io/omni/internal/trash"
 )
 
 // The bench's Trash is in the test's own folder, never the person's.
@@ -64,6 +66,29 @@ func TestAFailedEditTakesItsDeleteBackOutOfTheTrash(t *testing.T) {
 	b.wantContent("del", "d\n")
 	if got := trashed(t, b); len(got) != 0 {
 		t.Fatalf("left in the Trash: %v", got)
+	}
+}
+
+// An edit that fails part way and can't take its deleted file back out of the Trash
+// still says it trashed it, so that putting the turn back takes that copy.
+func TestAFailedEditSaysWhatItLeftInTheTrash(t *testing.T) {
+	b := newBench(t)
+	b.file("del", "d\n")
+	b.file("z", "z\n")
+	b.tool.ops.rename = func(dir *os.Root, from, to string) error {
+		if to == "z" {
+			return errors.New("no")
+		}
+		return dir.Rename(from, to)
+	}
+	b.tool.ops.untrash = func(*os.Root, *trash.Item, string) error { return errors.New("no") }
+	wantCode(t, b.patch("*** Begin Patch\n*** Delete File: del\n*** Update File: z\n-z\n+Z\n*** End Patch"), CodeWriteFailed)
+	b.wantContent("del", "d\n")
+	if got := trashed(t, b); got["del"] != "d\n" {
+		t.Fatalf("the Trash holds %v", got)
+	}
+	if len(b.last.Trashed) != 1 || b.last.Trashed[0].Abs != b.path("del") {
+		t.Errorf("the result says it trashed %+v", b.last.Trashed)
 	}
 }
 

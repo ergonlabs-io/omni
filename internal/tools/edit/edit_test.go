@@ -51,6 +51,7 @@ type bench struct {
 	calls  int
 	known  *tools.Secrets
 	bin    *trash.Trash // a Trash in the test's own folder
+	last   tools.Result // the last call's result
 }
 
 func newBench(t *testing.T) *bench {
@@ -139,6 +140,7 @@ func (b *bench) run(input any) outcome {
 	if err != nil {
 		b.t.Fatalf("Run: %v", err)
 	}
+	b.last = res
 	var out outcome
 	if err := json.Unmarshal(res.Output, &out); err != nil {
 		b.t.Fatalf("decode %s: %v", res.Output, err)

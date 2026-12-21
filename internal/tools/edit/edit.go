@@ -318,7 +318,12 @@ func (t *Tool) run(ctx context.Context, call tools.Call, env tools.Env) (tools.R
 				t.ledger.forget(c.from)
 			}
 		}
-		return rejected(f), nil
+		// A deleted file that couldn't be taken back out of the Trash is there still
+		// (its content was put back from what was read): said, so that putting the
+		// turn back takes the Trash's copy and the person hears where it is.
+		r := rejected(f)
+		r.Trashed = trashedBy(plan.changes)
+		return r, nil
 	}
 
 	var posts []postImage
@@ -358,12 +363,19 @@ func (t *Tool) run(ctx context.Context, call tools.Call, env tools.Env) (tools.R
 			trashed, plural(trashed, "file", "files"), plural(trashed, "it", "them")))
 	}
 	r, err := result(out)
-	for _, c := range plan.changes {
+	r.Trashed = trashedBy(plan.changes)
+	return r, err
+}
+
+// trashedBy is what the changes left in the Trash.
+func trashedBy(changes []*change) []trash.Moved {
+	var moved []trash.Moved
+	for _, c := range changes {
 		if c.trashed != nil {
-			r.Trashed = append(r.Trashed, trash.Moved{Abs: c.abs, Item: *c.trashed})
+			moved = append(moved, trash.Moved{Abs: c.abs, Item: *c.trashed})
 		}
 	}
-	return r, err
+	return moved
 }
 
 // plan is a verified call: either the changes to write, or done when the call
