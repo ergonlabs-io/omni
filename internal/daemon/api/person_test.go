@@ -526,3 +526,55 @@ func TestAMessageFromAClientTheDaemonCantPlaceIsRefused(t *testing.T) {
 		t.Fatal("tainted")
 	}
 }
+
+// What a program a session started types into a task, or answers on a form, is a
+// peer's, as its messages are: the session is marked before it goes in, and the
+// mark never lets it through. The person's own, from the app, mark nothing.
+func TestASessionsProgramsTaskInputAndFormAnswersTaint(t *testing.T) {
+	f := newFakeProcs()
+	h := unstartedHarness(t, newFakeNative())
+	h.tune = func(s *Server) { s.procs, s.peerOf, s.self, s.now = f, f.connected, theDaemon, f.now }
+	h.start()
+	f.put(peer.Process{PID: desktopApp, PPID: 1, PGID: desktopApp, TPGID: -1}, desktopApp)
+	f.put(peer.Process{PID: agentsTool, PPID: theDaemon, PGID: agentsTool, TPGID: -1}, agentsTool)
+	person := h.clientAs(f, desktopApp, "desktop")
+	agent := h.clientAs(f, agentsTool, "sh")
+
+	// Task input: the session's task table is there, though the task has no
+	// process, so the write itself fails after the mark.
+	s := h.session(person, "stdin")
+	h.seed(s.ID, event.Task{TaskID: "t1", TaskKind: "bash", State: event.TaskRunning})
+	h.srv.mu.Lock()
+	h.srv.tasks[s.ID] = &tools.Processes{}
+	h.srv.mu.Unlock()
+	refused(t, person, "task.writeStdin", WriteStdinParams{TaskID: "t1", ClientMsgID: "p", Data: "x"}, CodeNotFound)
+	if isTainted(t, h, s.ID) {
+		t.Fatal("the person's own task input tainted the session")
+	}
+	refused(t, agent, "task.writeStdin", WriteStdinParams{TaskID: "t1", ClientMsgID: "a", Data: "x"}, CodeNotFound)
+	if !isTainted(t, h, s.ID) {
+		t.Fatal("a session's program's task input didn't taint the session")
+	}
+
+	// A form's answer: the session is marked, and then the answer, from a client
+	// without the person's token, is refused as one to a tainted session is.
+	form := h.session(person, "form")
+	h.seed(form.ID, event.ApprovalRequest{
+		ApprovalID: "ask_1", Title: "t", Options: []event.ApprovalOption{event.AllowOnce, event.RejectOnce},
+		Subject: event.Subject{Type: "ask", Source: "mcp:docs", ResponseSchema: json.RawMessage(`{"type":"object"}`)},
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	if err := agent.Call(ctx, "approval.decide", DecideParams{SessionID: form.ID, ApprovalID: "ask_1", ClientMsgID: "a",
+		Decision: event.AllowOnce, Response: json.RawMessage(`{"name":"Ada"}`)}, nil); err == nil {
+		t.Fatal("a session's program answered a form")
+	}
+	if !isTainted(t, h, form.ID) {
+		t.Fatal("a session's program's form answer didn't taint the session")
+	}
+	for _, e := range logged(t, h, form.ID) {
+		if _, ok := e.Item.Body.(event.ApprovalDecision); ok {
+			t.Fatalf("an answer went in: %+v", e.Item.Body)
+		}
+	}
+}

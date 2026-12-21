@@ -677,21 +677,36 @@ func (c *call) sharedInput(l *live, id event.ItemID, in Input) (event.Item, erro
 // session may have started it, a native one's commands all being the daemon's, so the
 // message taints whether or not that session was tainted. When the daemon can't tell,
 // the message is refused rather than taken as the person's or marked for good.
-func (c *call) inputTaint() (*event.Taint, error) {
+func (c *call) inputTaint() (*event.Taint, error) { return c.inputTaintOf("message") }
+
+// inputTaintOf is inputTaint for what a client sends a session (a message, a task's
+// input, a form's answer), named for the mark and the refusal. It only ever adds a
+// mark: what it says is the person's goes in as it would have anyway.
+func (c *call) inputTaintOf(what string) (*event.Taint, error) {
 	if c.c.taints() {
-		return &event.Taint{Reason: "message from shared client", Source: c.c.identity, By: event.TaintPeer, Via: event.TaintViaMessage}, nil
+		return &event.Taint{Reason: what + " from shared client", Source: c.c.identity, By: event.TaintPeer, Via: event.TaintViaMessage}, nil
 	}
 	if c.c.scoped() {
 		return nil, nil // a paired device marked as the person's own
 	}
 	why, err := c.sessionReach()
 	if err != nil {
-		return nil, fail(rpcServerError, CodeNotPermitted, "%s, so omni can't tell whether this message is the person's; send it again", err)
+		return nil, fail(rpcServerError, CodeNotPermitted, "%s, so omni can't tell whether this %s is the person's; send it again", err, what)
 	}
 	if why == "" {
 		return nil, nil
 	}
-	return &event.Taint{Reason: "a message from a program a session started", Source: fmt.Sprintf("process %d: %s", c.c.peer.pid, why), By: event.TaintPeer, Via: event.TaintViaMessage}, nil
+	return &event.Taint{Reason: "a " + what + " from a program a session started", Source: fmt.Sprintf("process %d: %s", c.c.peer.pid, why), By: event.TaintPeer, Via: event.TaintViaMessage}, nil
+}
+
+// markInput puts on the session at l the mark what this client sends it carries,
+// before it goes in (inputTaintOf). It can refuse, never let anything through.
+func (c *call) markInput(l *live, what string) error {
+	taint, err := c.inputTaintOf(what)
+	if err != nil || taint == nil {
+		return err
+	}
+	return l.w.SetTaint(c.ctx, *taint)
 }
 
 // The hello grant list is a ceiling across the client's current project/session

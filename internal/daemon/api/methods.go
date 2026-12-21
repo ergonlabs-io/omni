@@ -2201,6 +2201,14 @@ func (c *call) approvalDecide(p DecideParams) (SeqResult, error) {
 		return SeqResult{}, err
 	}
 	defer c.s.hub.done(l)
+	// A form's answer from a program a session started is a peer's words, not the
+	// person's: the session is marked first, and the answer then goes in only as a
+	// tainted session's would (a clean session's guard refuses it without a token).
+	if len(p.Response) > 0 {
+		if err := c.markInput(l, "form answer"); err != nil {
+			return SeqResult{}, err
+		}
+	}
 	item := event.Item{ID: itemIDFor(key), Body: event.ApprovalDecision{
 		ApprovalID: p.ApprovalID,
 		Decision:   p.Decision,
@@ -2314,8 +2322,22 @@ func (c *call) taskWriteStdin(p WriteStdinParams) (Empty, error) {
 	if err != nil {
 		return Empty{}, err
 	}
+	_, owner, err := c.findTask(p.TaskID)
+	if err != nil {
+		return Empty{}, err
+	}
 	table, err := c.processOf(p.TaskID)
 	if err != nil {
+		return Empty{}, err
+	}
+	// What a program a session started types into a task reaches the run through
+	// the task's output, as a peer's words: the task's session is marked first.
+	l, err := c.s.hub.use(c.ctx, owner)
+	if err != nil {
+		return Empty{}, err
+	}
+	defer c.s.hub.done(l)
+	if err := c.markInput(l, "task input"); err != nil {
 		return Empty{}, err
 	}
 	return Empty{}, taskError(p.TaskID, table.Write(p.TaskID, key, p.Data))
