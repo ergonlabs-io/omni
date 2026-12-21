@@ -635,8 +635,8 @@ func TestASignOutClosesTheSitesBlankTab(t *testing.T) {
 	}
 	defer v.Close()
 	var blank []int
-	// sleep: deadline-bounded poll; a tab Chrome opens has no event to wait on
 	var seen any
+	// sleep: deadline-bounded poll; a tab Chrome opens has no event to wait on
 	for deadline := time.Now().Add(15 * time.Second); len(blank) < 2 && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		tabs, err := paneDo(t, v, map[string]any{"op": "tabs"})
 		if err != nil {
