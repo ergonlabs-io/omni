@@ -305,10 +305,7 @@ func commandDeletes(name string, args []string, at *shellPlace, d *Deletion, dep
 			}
 		}
 	case "cp":
-		// cp /dev/null file empties the file.
-		if ops := operands(args); len(ops) == 2 && ops[0] == "/dev/null" {
-			at.target(ops[1], d)
-		}
+		cpDeletes(args, at, d)
 	case "rm", "unlink", "shred", "srm":
 		for _, a := range operands(args) {
 			at.target(a, d)
@@ -415,6 +412,77 @@ func operands(args []string) []string {
 	return out
 }
 
+// cpDeletes reads a cp that copies /dev/null, which empties what it lands on: the
+// file named (cp /dev/null file), or null in the folder the copies go to (cp
+// /dev/null a b dir/, cp -t dir /dev/null). A copy of anything else is an edit.
+func cpDeletes(args []string, at *shellPlace, d *Deletion) {
+	into := ""
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			rest = append(rest, args[i:]...)
+			break
+		}
+		// -t takes the folder, after it or as the next word, in a group of short
+		// flags too (-rt dir), unless -S (which takes a suffix) comes first in the
+		// group and the t is its suffix. GNU cp takes any start of
+		// --target-directory, as long as --t.
+		short := len(a) > 1 && a[0] == '-' && a[1] != '-'
+		t := strings.IndexByte(a, 't')
+		if s := strings.IndexByte(a, 'S'); short && s > 0 && (t < 0 || s < t) {
+			t = -1
+		}
+		long, value, hasValue := strings.Cut(a, "=")
+		isTarget := len(long) >= 3 && strings.HasPrefix("--target-directory", long)
+		switch {
+		case isTarget && !hasValue || short && t == len(a)-1:
+			if i+1 < len(args) {
+				into = args[i+1]
+				i++
+			}
+			continue
+		case isTarget:
+			into = value
+			continue
+		case short && t > 0:
+			into = a[t+1:]
+			continue
+		}
+		rest = append(rest, a)
+	}
+	ops := operands(rest)
+	from := ops
+	if into == "" {
+		if len(ops) < 2 {
+			return
+		}
+		from = ops[:len(ops)-1]
+		if len(ops) == 2 {
+			if ops[0] == "/dev/null" {
+				at.target(ops[1], d)
+			}
+			return
+		}
+		into = ops[len(ops)-1]
+	}
+	if slices.Contains(from, "/dev/null") {
+		at.target(strings.TrimSuffix(into, "/")+"/null", d)
+	}
+}
+
+// flagsOf is the flags before the first word that isn't one, or a "--".
+func flagsOf(args []string) []string {
+	var out []string
+	for _, a := range args {
+		if a == "--" || !strings.HasPrefix(a, "-") || a == "-" {
+			break
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
 // cd follows a cd, pushd or popd (which), from every place it may run in: to a
 // folder the text names, to the session's temporary folder, or somewhere that
 // can't be told. Each place it ran from is kept as well, for a cd that fails.
@@ -458,6 +526,11 @@ func (at *shellPlace) cd(which string, args []string) {
 // cd is where a cd, pushd or popd from p goes.
 func (p place) cd(which string, args []string) place {
 	ops := operands(args)
+	// pushd -n and popd -n change the folder stack only: the shell stays where it is.
+	// Only before the folder: bash 3.2 (macOS's) reads "pushd dir -n" as a move.
+	if (which == "pushd" || which == "popd") && slices.Contains(flagsOf(args), "-n") {
+		return p
+	}
 	switch {
 	case which == "popd":
 		// The folder it goes back to is the stack's, which the text may not say.
