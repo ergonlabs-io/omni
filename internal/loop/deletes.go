@@ -15,6 +15,7 @@ import (
 	folders "github.com/ergonlabs-io/omni/internal/project"
 	"github.com/ergonlabs-io/omni/internal/tools"
 	"github.com/ergonlabs-io/omni/internal/tools/edit"
+	"github.com/ergonlabs-io/omni/internal/trash"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -237,7 +238,7 @@ func (s *Session) judgedDeletion(ctx context.Context, files []edit.TrashFile, en
 		if !s.mayBeInFolders(f.Path) && f.Disk != "" && !s.mayBeInFolders(f.Disk) {
 			continue
 		}
-		if mine(f.Path, func(dev, ino uint64) bool { return dev == f.Dev && ino == f.Ino }) {
+		if mine(f.Path, f.Self.Same) {
 			continue
 		}
 		name := shownAsJudged(f.Path, env.Workspace)
@@ -264,8 +265,8 @@ func (s *Session) madeThisTurn(ctx context.Context, turn event.TurnID) func(stri
 
 // madeThisTurnAs is madeThisTurn, asking is of the file it looks at as well (see
 // bornSince).
-func (s *Session) madeThisTurnAs(ctx context.Context, turn event.TurnID) func(string, func(dev, ino uint64) bool) bool {
-	no := func(string, func(dev, ino uint64) bool) bool { return false }
+func (s *Session) madeThisTurnAs(ctx context.Context, turn event.TurnID) func(string, func(trash.File) bool) bool {
+	no := func(string, func(trash.File) bool) bool { return false }
 	store := s.cfg.Checkpoints
 	s.mu.Lock()
 	var started time.Time
@@ -288,7 +289,7 @@ func (s *Session) madeThisTurnAs(ctx context.Context, turn event.TurnID) func(st
 	for _, rel := range added {
 		made[filepath.Join(root, filepath.FromSlash(rel))] = true
 	}
-	return func(p string, is func(dev, ino uint64) bool) bool {
+	return func(p string, is func(trash.File) bool) bool {
 		return made[realish(p)] && bornSince(p, started, is)
 	}
 }

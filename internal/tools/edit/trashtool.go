@@ -53,9 +53,11 @@ type TrashFile struct {
 	// Disk is Path with its folder spelled the way the disk spells it, read in the
 	// same look: on a disk that folds names, another spelling of a person's folder is
 	// still theirs, and the sandbox lets it be written. Empty if it couldn't be read.
-	Disk     string
-	Link     bool // the name is a link: the link goes, not what it leads to
-	Dev, Ino uint64
+	Disk string
+	Link bool // the name is a link: the link goes, not what it leads to
+	// Self is the file judged, by the same identity the Trash moves it by: device,
+	// inode and, on Linux, when it was made or its inode last changed.
+	Self trash.File
 }
 
 // Judged is every file the call will move, as it was judged: what the person is
@@ -68,7 +70,7 @@ func (t *TrashTool) Judged() (files []TrashFile, ok bool) {
 	}
 	for _, tg := range t.judged.targets {
 		for _, f := range tg.files {
-			files = append(files, TrashFile{Path: f.abs, Disk: f.disk, Link: f.link, Dev: f.self.Dev, Ino: f.self.Ino})
+			files = append(files, TrashFile{Path: f.abs, Disk: f.disk, Link: f.link, Self: f.self})
 		}
 	}
 	return files, true
