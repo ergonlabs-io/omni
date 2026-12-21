@@ -81,8 +81,9 @@ func (t *Trash) TakeBack(it Item, dir *os.File, name string, same func(*os.File)
 		}
 		fromfd, from = unix.AT_FDCWD, it.Path
 	} else {
+		// err is the named result, not a new one: the deferred check below must
+		// see how the call ended, or a failed put back would drop the record.
 		var info *os.File
-		var err error
 		files, info, err = t.open()
 		if err != nil {
 			return err
@@ -114,13 +115,11 @@ func (t *Trash) TakeBack(it Item, dir *os.File, name string, same func(*os.File)
 	if it.system {
 		err := restoreRename(unix.AT_FDCWD, it.Path, int(dir.Fd()), name)
 		if errors.Is(err, unix.EXDEV) {
-			if err := copyIn(unix.AT_FDCWD, it.Path, dir, name, &want); err != nil {
-				return err
-			}
-			if err := unix.Unlinkat(unix.AT_FDCWD, it.Path, 0); err != nil {
+			err := copyThenUnlink(unix.AT_FDCWD, it.Path, dir, name, &want)
+			if errors.Is(err, errLeftIn) {
 				return fmt.Errorf("%w: %w", ErrCopyLeft, err)
 			}
-			return nil
+			return err
 		}
 		if errors.Is(err, unix.EEXIST) {
 			return os.ErrExist
@@ -136,13 +135,11 @@ func (t *Trash) TakeBack(it Item, dir *os.File, name string, same func(*os.File)
 		return err
 	}
 	err = moveIn(files, from, dir, name, &want)
-	if err != nil && !errors.Is(err, ErrChanged) && !errors.Is(err, os.ErrExist) {
+	if errors.Is(err, errLeftIn) && !errors.Is(err, ErrChanged) {
 		// Across disks the copy is made before the Trash's file goes: if that last
-		// step failed, the copy is here and the file is still in the Trash.
-		var st unix.Stat_t
-		if unix.Fstatat(fromfd, from, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && unix.Fstatat(int(dir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil {
-			return fmt.Errorf("%w: %w", ErrCopyLeft, err)
-		}
+		// step failed, or the Trash's name no longer held the file copied, the copy
+		// is here and the file is still in the Trash.
+		return fmt.Errorf("%w: %w", ErrCopyLeft, err)
 	}
 	return err
 }

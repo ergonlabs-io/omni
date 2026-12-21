@@ -257,14 +257,14 @@ func TestCopyInKeepsBytesAndMode(t *testing.T) {
 	if err := os.Chmod(filepath.Join(dir, "x"), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	if err := copyIn(int(f.Fd()), "x", tf, "y", nil); err != nil {
+	if _, err := copyIn(int(f.Fd()), "x", tf, "y", nil); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(filepath.Join(to, "y"))
 	if err != nil || info.Mode().Perm() != 0o640 || read(t, filepath.Join(to, "y")) != "bytes" {
 		t.Errorf("copy: %v %v", info, err)
 	}
-	if err := copyIn(int(f.Fd()), "x", tf, "y", nil); !errors.Is(err, os.ErrExist) {
+	if _, err := copyIn(int(f.Fd()), "x", tf, "y", nil); !errors.Is(err, os.ErrExist) {
 		t.Errorf("copy over a file: %v", err)
 	}
 }

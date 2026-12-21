@@ -192,7 +192,12 @@ func (t *Trash) move(dir *os.File, name, original string, want *File) (Item, err
 			continue
 		}
 		if err != nil {
-			t.unreserve(info, it.info)
+			// A file left in the Trash (one that couldn't go back after a swap, or a
+			// copy whose original stayed) keeps its .trashinfo, so that a file
+			// manager still lists it and can put it back.
+			if !errors.Is(err, errLeftIn) {
+				t.unreserve(info, it.info)
+			}
 			return Item{}, t.err(name, err)
 		}
 		// What is in the Trash now, so that taking it back out takes this file only.
@@ -338,6 +343,20 @@ func infoText(original string, at time.Time) string {
 	return "[Trash Info]\nPath=" + u.EscapedPath() + "\nDeletionDate=" + at.Format("2006-01-02T15:04:05") + "\n"
 }
 
+// errLeftIn is a moveIn that failed but left a file at its destination: one that
+// couldn't go back after a swap was caught, or a copy across disks whose original
+// stayed. The error says where it is.
+var errLeftIn = errors.New("a file was left at the destination")
+
+// Test hooks: moveRename is the rename that moves a file in, backRename the one
+// that sends a swapped-in file back, and copied runs between a copy across disks
+// and the check before its original goes.
+var (
+	moveRename = renameExcl
+	backRename = renameExcl
+	copied     = func() {}
+)
+
 // moveIn moves from, in fromDir, to to in toDir, and never over something already
 // there: that is os.ErrExist. Across disks it copies and then removes.
 //
@@ -345,6 +364,9 @@ func infoText(original string, at time.Time) string {
 // (pin), what the rename took is looked at where it landed, and one that isn't the
 // file held goes back, by a rename that can't replace anything (if even that fails,
 // the error says where it is); a copy checks the file it opened.
+//
+// Across disks the original is removed by its name only if that name still holds
+// the very file copied (File.Same); otherwise both stay and the error says so.
 func moveIn(fromDir *os.File, from string, toDir *os.File, to string, want *File) error {
 	var held File
 	if want != nil {
@@ -358,14 +380,14 @@ func moveIn(fromDir *os.File, from string, toDir *os.File, to string, want *File
 		}
 		held = got
 	}
-	err := renameExcl(int(fromDir.Fd()), from, int(toDir.Fd()), to)
+	err := moveRename(int(fromDir.Fd()), from, int(toDir.Fd()), to)
 	if errors.Is(err, unix.EEXIST) {
 		return os.ErrExist
 	}
 	if err == nil && want != nil {
 		if got, _, err := Look(int(toDir.Fd()), to); err != nil || !held.pinnedAs(got) {
-			if err := renameExcl(int(toDir.Fd()), to, int(fromDir.Fd()), from); err != nil {
-				return fmt.Errorf("%w, and it couldn't go back (%v): it is at %s", ErrChanged, err, filepath.Join(toDir.Name(), to))
+			if err := backRename(int(toDir.Fd()), to, int(fromDir.Fd()), from); err != nil {
+				return fmt.Errorf("%w, and it couldn't go back (%v): it is at %s (%w)", ErrChanged, err, filepath.Join(toDir.Name(), to), errLeftIn)
 			}
 			return ErrChanged
 		}
@@ -374,10 +396,26 @@ func moveIn(fromDir *os.File, from string, toDir *os.File, to string, want *File
 	if !errors.Is(err, unix.EXDEV) {
 		return err
 	}
-	if err := copyIn(int(fromDir.Fd()), from, toDir, to, want); err != nil {
+	return copyThenUnlink(int(fromDir.Fd()), from, toDir, to, want)
+}
+
+// copyThenUnlink is a move across disks: it copies from, in fromfd, to to in toDir,
+// and then removes from, by its name, only if that is still the file copied. A
+// failure after the copy leaves both and wraps errLeftIn, naming where the copy is.
+func copyThenUnlink(fromfd int, from string, toDir *os.File, to string, want *File) error {
+	was, err := copyIn(fromfd, from, toDir, to, want)
+	if err != nil {
 		return err
 	}
-	return unix.Unlinkat(int(fromDir.Fd()), from, 0)
+	copied()
+	at := filepath.Join(toDir.Name(), to)
+	if now, _, err := look(fromfd, from, unix.AT_SYMLINK_NOFOLLOW); err != nil || !was.Same(now) {
+		return fmt.Errorf("%s changed while it was copied, so it was left there and the copy is at %s (%w)", from, at, errLeftIn)
+	}
+	if err := unix.Unlinkat(fromfd, from, 0); err != nil {
+		return fmt.Errorf("%w; the copy is at %s (%w)", err, at, errLeftIn)
+	}
+	return nil
 }
 
 // is says got is the file wanted; any file is, with nothing wanted.
@@ -385,46 +423,49 @@ func (w *File) is(got File) bool {
 	return w == nil || w.Same(got)
 }
 
-// copyIn copies a file or a link to a name that mustn't exist yet, durably.
-func copyIn(fromfd int, from string, toDir *os.File, to string, want *File) error {
+// copyIn copies a file or a link to a name that mustn't exist yet, durably. It
+// returns the file it copied, as it was looked at, so that a caller removing the
+// original can check the name still holds it.
+func copyIn(fromfd int, from string, toDir *os.File, to string, want *File) (File, error) {
 	got, kind, err := look(fromfd, from, unix.AT_SYMLINK_NOFOLLOW)
 	if err != nil {
-		return err
+		return File{}, err
 	}
 	if !want.is(got) {
-		return ErrChanged
+		return File{}, ErrChanged
 	}
 	if kind == unix.S_IFLNK {
 		buf := make([]byte, unix.PathMax)
 		n, err := unix.Readlinkat(fromfd, from, buf)
 		if err != nil {
-			return err
+			return File{}, err
 		}
 		err = unix.Symlinkat(string(buf[:n]), int(toDir.Fd()), to)
 		if errors.Is(err, unix.EEXIST) {
-			return os.ErrExist
+			return File{}, os.ErrExist
 		}
-		return err
+		return got, err
 	}
 	in, err := unix.Openat(fromfd, from, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return err
+		return File{}, err
 	}
 	src := os.NewFile(uintptr(in), from)
 	defer src.Close()
 	var st unix.Stat_t
 	if err := unix.Fstat(in, &st); err != nil {
-		return err
+		return File{}, err
 	}
-	if got, _, err := lookFd(in); err != nil || !want.is(got) {
-		return ErrChanged
+	opened, _, err := lookFd(in)
+	if err != nil || !want.is(opened) {
+		return File{}, ErrChanged
 	}
 	out, err := unix.Openat(int(toDir.Fd()), to, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, uint32(st.Mode&0o777))
 	if errors.Is(err, unix.EEXIST) {
-		return os.ErrExist
+		return File{}, os.ErrExist
 	}
 	if err != nil {
-		return err
+		return File{}, err
 	}
 	dst := os.NewFile(uintptr(out), to)
 	_, err = io.Copy(dst, src)
@@ -436,8 +477,9 @@ func copyIn(fromfd int, from string, toDir *os.File, to string, want *File) erro
 	}
 	if err != nil {
 		_ = unix.Unlinkat(int(toDir.Fd()), to, 0)
+		return File{}, err
 	}
-	return err
+	return opened, nil
 }
 
 // renameChecked is renameExcl on a disk whose rename can't refuse to replace (no

@@ -71,7 +71,7 @@ func TestCopyInKeepsALink(t *testing.T) {
 	if err := os.Symlink("/nowhere/at/all", filepath.Join(from, "l")); err != nil {
 		t.Fatal(err)
 	}
-	if err := copyIn(int(ff.Fd()), "l", tf, "l", nil); err != nil {
+	if _, err := copyIn(int(ff.Fd()), "l", tf, "l", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := os.Readlink(filepath.Join(tf.Name(), "l")); err != nil || got != "/nowhere/at/all" {

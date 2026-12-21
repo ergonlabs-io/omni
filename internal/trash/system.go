@@ -223,13 +223,13 @@ func (t *Trash) restoreSystem(it Item, dir *os.File, name string) error {
 		// The folder is on another disk than the Trash: it is copied back, and only
 		// then taken out of the Trash. Both work by the path, which needs no Full Disk
 		// Access, where the Trash's folder would.
-		if err := copyIn(unix.AT_FDCWD, it.Path, dir, name, nil); err != nil {
+		if err := copyThenUnlink(unix.AT_FDCWD, it.Path, dir, name, &it.file); err != nil {
 			if errors.Is(err, os.ErrExist) {
 				return t.err(name, os.ErrExist)
 			}
 			return fmt.Errorf("couldn't take %s out of the Trash, at %s: %w", name, it.Path, err)
 		}
-		return unix.Unlinkat(unix.AT_FDCWD, it.Path, 0)
+		return nil
 	}
 	return err
 }
