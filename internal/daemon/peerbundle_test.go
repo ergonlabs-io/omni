@@ -90,6 +90,12 @@ func TestAnEnvelopeToAKeyTheRecipientLacksGetsANack(t *testing.T) {
 	real := pinnedBundle(t, a, "sam-laptop")
 
 	// A bundle sam-laptop signed for a key it no longer has, as after a lost disk.
+	// It must start a whole second after the real one (start times are kept to the
+	// second), or sam-laptop's own push of the real bundle, arriving late on a slow
+	// runner, isn't refused as older and takes the pin back.
+	waitUntil(t, "a second past the real bundle", 5*time.Second, func() bool {
+		return time.Now().UTC().Truncate(time.Second).After(real.NotBefore)
+	})
 	lost, err := identity.GenerateEnvelopeKey(time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -102,9 +108,7 @@ func TestAnEnvelopeToAKeyTheRecipientLacksGetsANack(t *testing.T) {
 		t.Fatalf("set the lost bundle: %v %v", ok, err)
 	}
 	noteTo(t, la, "sam-laptop", "to-a-lost-key")
-	// At least one: a dropped envelope that comes again (a resend, or the relay
-	// delivering it again before the drop is acknowledged) is counted again, so on
-	// a loaded runner the count went from 0 to 2 between polls and never read 1.
+	// At least one: a dropped envelope that comes again is counted again.
 	waitUntil(t, "the envelope dropped", 30*time.Second, func() bool { return dropped(lb, "unknown_key") >= 1 })
 	waitUntil(t, "the NACK taken", 30*time.Second, func() bool { return pinnedBundle(t, a, "sam-laptop").KeyID == real.KeyID })
 	noteTo(t, la, "sam-laptop", "after-the-nack")
