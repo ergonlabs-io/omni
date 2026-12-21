@@ -371,19 +371,31 @@ func (c *call) sessionKillWriter(p KillWriterParams) (KillWriterResult, error) {
 // Clearing up is the sweep's own probe: it takes the lease and marks the session
 // ended, as a killed writer couldn't, before the socket goes. Taking the socket away
 // first would leave the sweep nothing to find, and the session idle for good.
+//
+// The process can be gone a moment before the kernel lets go of its lease, and a
+// probe then finds the lease still held and nobody answering. So a probe that fails
+// once the process is gone is tried again until the wait is up, rather than leaving
+// the session stuck until the next sweep.
 func (c *call) gone(holder event.Holder, id event.SessionID, wait time.Duration) bool {
 	ctx, cancel := context.WithTimeout(c.ctx, wait)
 	defer cancel()
+	exited := false
 	for {
 		_, err := c.s.cfg.Sessions.Holder(ctx, id)
 		if errors.Is(err, sessionlog.ErrNoHolder) || !sessionlog.IsRunning(holder) {
-			c.s.hub.mark(id, c.s.hub.probe(c.ctx, id))
-			return true
+			exited = true
+			if c.s.hub.probe(c.ctx, id) {
+				c.s.hub.mark(id, true)
+				return true
+			}
 		}
 		select {
 		case <-time.After(killPoll):
 		case <-ctx.Done():
-			return false
+			if exited {
+				c.s.hub.mark(id, false)
+			}
+			return exited
 		}
 	}
 }
