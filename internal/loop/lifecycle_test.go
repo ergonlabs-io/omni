@@ -222,7 +222,9 @@ func TestAClosedDeadTurnNamesItself(t *testing.T) {
 
 func TestCrashMakesBackgroundTasksLost(t *testing.T) {
 	t.Parallel()
-	b := newBench(t, reply(text("carrying on")))
+	// The resumed turn carries on, and the note that the task was lost is mail, which
+	// is delivered at the next turn: so two turns, the second telling the model.
+	b := newBench(t, reply(text("carrying on")), reply(text("noted")))
 	s := b.session()
 	b.crash(s, call("c1", "bash", `{"command":"sleep 100000"}`))
 	if _, err := b.log.Append(context.Background(), b.lease.Epoch(), event.Item{
@@ -231,7 +233,10 @@ func TestCrashMakesBackgroundTasksLost(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	b.complete(1)
+	b.complete(2)
+	if reqs := b.backend.Requests(); len(reqs) != 2 || !strings.Contains(string(reqs[1]), "the task was lost") {
+		t.Fatalf("the model wasn't told the task was lost, in %d requests", len(reqs))
+	}
 	var state event.TaskState
 	for _, e := range b.entries() {
 		if task, ok := e.Item.Body.(event.Task); ok {
