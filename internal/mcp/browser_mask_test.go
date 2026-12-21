@@ -143,7 +143,9 @@ func TestScreenshotsAreRefusedWhereTypedTextShowsUp(t *testing.T) {
 // A page that changes its address without a new document doesn't make
 // reads fail, and one that loads a new document still does.
 func TestOnlyANewDocumentMakesAReadFail(t *testing.T) {
-	t.Parallel()
+	// Not parallel: eight reads of a page that keeps pushing state each have the
+	// driver's own 5s snapshot limit, which a loaded CI runner beside the other
+	// browser tests overran.
 	site := boundarySite(t)
 	l := newLive(t, site, filepath.Join(shortDir(t), "profile"), false)
 	l.text("browser_navigate", map[string]any{"url": site.url("/push")})

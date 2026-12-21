@@ -216,7 +216,9 @@ func TestALoudCommandCanStillBeCancelled(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err %v", err)
 	}
-	if wall := time.Since(start); wall > 5*time.Second {
+	// The bound catches a command that never stops (yes runs forever), not a slow
+	// one: a loaded CI runner took 5.6s to stop it.
+	if wall := time.Since(start); wall > 15*time.Second {
 		t.Errorf("took %s", wall)
 	}
 	if strings.Contains(string(res.Output), "hunter2") {

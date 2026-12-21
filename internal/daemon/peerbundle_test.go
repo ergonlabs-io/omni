@@ -102,8 +102,9 @@ func TestAnEnvelopeToAKeyTheRecipientLacksGetsANack(t *testing.T) {
 		t.Fatalf("set the lost bundle: %v %v", ok, err)
 	}
 	noteTo(t, la, "sam-laptop", "to-a-lost-key")
-	waitUntil(t, "the envelope dropped", 10*time.Second, func() bool { return dropped(lb, "unknown_key") == 1 })
-	waitUntil(t, "the NACK taken", 10*time.Second, func() bool { return pinnedBundle(t, a, "sam-laptop").KeyID == real.KeyID })
+	// Generous waits: a loaded CI runner took over 10s to deliver the first one.
+	waitUntil(t, "the envelope dropped", 30*time.Second, func() bool { return dropped(lb, "unknown_key") == 1 })
+	waitUntil(t, "the NACK taken", 30*time.Second, func() bool { return pinnedBundle(t, a, "sam-laptop").KeyID == real.KeyID })
 	noteTo(t, la, "sam-laptop", "after-the-nack")
-	waitUntil(t, "the note", 10*time.Second, func() bool { return slices.Contains(inboxBodies(t, lb), "after-the-nack") })
+	waitUntil(t, "the note", 30*time.Second, func() bool { return slices.Contains(inboxBodies(t, lb), "after-the-nack") })
 }
