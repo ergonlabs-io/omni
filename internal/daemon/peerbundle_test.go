@@ -102,8 +102,10 @@ func TestAnEnvelopeToAKeyTheRecipientLacksGetsANack(t *testing.T) {
 		t.Fatalf("set the lost bundle: %v %v", ok, err)
 	}
 	noteTo(t, la, "sam-laptop", "to-a-lost-key")
-	// Generous waits: a loaded CI runner took over 10s to deliver the first one.
-	waitUntil(t, "the envelope dropped", 30*time.Second, func() bool { return dropped(lb, "unknown_key") == 1 })
+	// At least one: a dropped envelope that comes again (a resend, or the relay
+	// delivering it again before the drop is acknowledged) is counted again, so on
+	// a loaded runner the count went from 0 to 2 between polls and never read 1.
+	waitUntil(t, "the envelope dropped", 30*time.Second, func() bool { return dropped(lb, "unknown_key") >= 1 })
 	waitUntil(t, "the NACK taken", 30*time.Second, func() bool { return pinnedBundle(t, a, "sam-laptop").KeyID == real.KeyID })
 	noteTo(t, la, "sam-laptop", "after-the-nack")
 	waitUntil(t, "the note", 30*time.Second, func() bool { return slices.Contains(inboxBodies(t, lb), "after-the-nack") })
