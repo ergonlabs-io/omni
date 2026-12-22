@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // BundleID is the desktop app's bundle identifier, as electron-builder signs it
@@ -54,11 +55,17 @@ type Process struct {
 	CDHash string // the hash of its signature's code directory, as hex
 	Team   string // the team its signature names, which the kernel doesn't check: Judge has it verified
 	Path   string // its executable
+	Start  time.Time
 	Args   []string
 	Env    []string
-	// StdioSockets are those of its standard input, output and error that are
-	// sockets. An app the system starts has none: they are /dev/null.
-	StdioSockets []int
+	// InheritableSockets are its open files that are sockets and would be kept
+	// across an exec: those without close-on-exec. A socket a process inherited when
+	// it was started is one of them, since exec closes every other, and the app
+	// sets close-on-exec on none it didn't open. The sockets the app opens itself
+	// have it set (Chromium's and Node's, as macOS shows them), and an app the
+	// system starts inherits none: its standard input, output and error are
+	// /dev/null.
+	InheritableSockets []int
 }
 
 // Want is what the app has to be.
@@ -112,8 +119,8 @@ func Judge(p Process, want Want, verify Verifier) error {
 		return notTheApp("its code directory hash can't be read")
 	case p.Team != want.Team:
 		return notTheApp("its signature names another team")
-	case len(p.StdioSockets) > 0:
-		return notTheApp("its standard input, output or error is a socket, which the system never gives an app it starts")
+	case len(p.InheritableSockets) > 0:
+		return notTheApp("it holds a socket it may have been started with (file %d), which the system never gives an app it starts", p.InheritableSockets[0])
 	}
 	if err := plainLaunch(p.Args, p.Env, want); err != nil {
 		return err

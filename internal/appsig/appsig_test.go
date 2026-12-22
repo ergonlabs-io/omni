@@ -78,7 +78,8 @@ func TestAnythingElseIsNotTheApp(t *testing.T) {
 		"no home":                  func(p *Process, _ *Want) { p.Env = p.Env[1:] },
 		"home set twice":           func(p *Process, _ *Want) { p.Env = append(p.Env, "HOME=/Users/p") },
 		"another temporary folder": func(p *Process, _ *Want) { p.Env[1] = "TMPDIR=/tmp/fake/" },
-		"a socket for its stderr":  func(p *Process, _ *Want) { p.StdioSockets = []int{2} },
+		"a socket for its stderr":  func(p *Process, _ *Want) { p.InheritableSockets = []int{2} },
+		"an inherited socket":      func(p *Process, _ *Want) { p.InheritableSockets = []int{7} },
 		"a copy elsewhere":         func(p *Process, _ *Want) { p.Path = "/tmp/omni.app/Contents/MacOS/omni" },
 		"a helper inside": func(p *Process, _ *Want) {
 			p.Path = bundle + "/Contents/Frameworks/omni Helper.app/Contents/MacOS/omni Helper"

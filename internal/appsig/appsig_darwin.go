@@ -25,19 +25,26 @@ import (
 // Security framework; these are the system calls libSystem's own wrappers make
 // (getsockopt, csops_audittoken, proc_info), and the code signing tool does the rest.
 const (
-	sysGetsockopt    = 118
-	sysCsops         = 169 // csops(pid, op, buf, size)
-	sysCsopsAudit    = 170 // csops_audittoken(pid, op, buf, size, token): fails if the token is stale
-	sysProcInfo      = 336 // proc_info(call, pid, flavor, arg, buf, size)
-	localPeerToken   = 0x006
-	csOpsStatus      = 0
-	csOpsCDHash      = 5
-	csOpsTeamID      = 14
-	procInfoPID      = 2  // PROC_INFO_CALL_PIDINFO
-	procPIDListFDs   = 1  // PROC_PIDLISTFDS
-	procPIDPathInfo  = 11 // PROC_PIDPATHINFO
-	proxFDTypeSocket = 2
-	maxPath          = 4 * 1024
+	sysGetsockopt       = 118
+	sysCsops            = 169 // csops(pid, op, buf, size)
+	sysCsopsAudit       = 170 // csops_audittoken(pid, op, buf, size, token): fails if the token is stale
+	sysProcInfo         = 336 // proc_info(call, pid, flavor, arg, buf, size)
+	localPeerToken      = 0x006
+	csOpsStatus         = 0
+	csOpsCDHash         = 5
+	csOpsTeamID         = 14
+	procInfoPID         = 2  // PROC_INFO_CALL_PIDINFO
+	procPIDListFDs      = 1  // PROC_PIDLISTFDS
+	procPIDPathInfo     = 11 // PROC_PIDPATHINFO
+	proxFDTypeSocket    = 2
+	procInfoFD          = 3 // PROC_INFO_CALL_PIDFDINFO
+	procPIDFDSocketInfo = 3 // PROC_PIDFDSOCKETINFO
+	procFPCloseOnExec   = 2 // PROC_FP_CLEXEC, in proc_fileinfo's fi_status
+	// socketInfoSize is room for a struct socket_fdinfo (under 1 KiB), which the
+	// kernel needs whole; more is fine.
+	socketInfoSize = 2048
+	maxFDs         = 8 * 1024
+	maxPath        = 4 * 1024
 )
 
 const codesign = "/usr/bin/codesign"
@@ -81,6 +88,40 @@ func csopsAudit(tok Token, op int, buf []byte) error {
 	return nil
 }
 
+// inheritableSockets are pid's sockets without close-on-exec, which it may have been
+// started with (Process.InheritableSockets). One closed between the list and the look
+// is skipped; any other file it can't look at, or a list too long to read whole, fails.
+func inheritableSockets(pid int) ([]int, error) {
+	fds := make([]byte, maxFDs*8)
+	n, err := procInfo(pid, procPIDListFDs, fds)
+	if err != nil {
+		return nil, fmt.Errorf("its open files: %w", err)
+	}
+	if n >= len(fds) {
+		return nil, errors.New("it has too many open files to read")
+	}
+	var out []int
+	info := make([]byte, socketInfoSize)
+	for i := 0; i+8 <= n; i += 8 {
+		fd, kind := int32(binary.NativeEndian.Uint32(fds[i:])), binary.NativeEndian.Uint32(fds[i+4:])
+		if kind != proxFDTypeSocket {
+			continue
+		}
+		_, _, e := syscall.Syscall6(sysProcInfo, procInfoFD, uintptr(pid), procPIDFDSocketInfo, uintptr(fd), uintptr(unsafe.Pointer(&info[0])), uintptr(len(info)))
+		switch {
+		case e == syscall.EBADF || e == syscall.ENOTSOCK:
+			continue
+		case e != 0:
+			return nil, fmt.Errorf("its open file %d: %w", fd, e)
+		}
+		// proc_fileinfo comes first: fi_openflags, then fi_status.
+		if binary.NativeEndian.Uint32(info[4:8])&procFPCloseOnExec == 0 {
+			out = append(out, int(fd))
+		}
+	}
+	return out, nil
+}
+
 func procInfo(pid, flavor int, buf []byte) (int, error) {
 	n, _, e := syscall.Syscall6(sysProcInfo, procInfoPID, uintptr(pid), uintptr(flavor), 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
 	if e != 0 {
@@ -122,6 +163,11 @@ func Read(tok Token) (Process, error) {
 		}
 	}
 	pid := tok.PID()
+	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil {
+		return p, fmt.Errorf("when it started: %w", err)
+	}
+	p.Start = time.Unix(kp.Proc.P_starttime.Unix())
 	path := make([]byte, maxPath)
 	if _, err := procInfo(pid, procPIDPathInfo, path); err != nil {
 		return p, fmt.Errorf("its executable: %w", err)
@@ -134,16 +180,8 @@ func Read(tok Token) (Process, error) {
 	if p.Args, p.Env, err = procArgs(raw); err != nil {
 		return p, err
 	}
-	fds := make([]byte, 8*1024)
-	n, err := procInfo(pid, procPIDListFDs, fds)
-	if err != nil {
-		return p, fmt.Errorf("its open files: %w", err)
-	}
-	for i := 0; i+8 <= n; i += 8 {
-		fd, kind := int32(binary.NativeEndian.Uint32(fds[i:])), binary.NativeEndian.Uint32(fds[i+4:])
-		if fd >= 0 && fd <= 2 && kind == proxFDTypeSocket {
-			p.StdioSockets = append(p.StdioSockets, int(fd))
-		}
+	if p.InheritableSockets, err = inheritableSockets(pid); err != nil {
+		return p, err
 	}
 	if again, err := status(tok); err != nil || again != flags {
 		return p, errors.New("it changed while it was being read")
@@ -216,8 +254,18 @@ func selfToken() (Token, error) {
 // either is "" when there is none.
 func Self() (team, bundle string) { return selfTeam() }
 
-// passed holds the requirements a bundle has met, so the app is read once per
-// version, not once per press. A requirement names the cdhash and the version.
+// daemonStart is when this daemon started, as the kernel says, or as the package was
+// set up if it won't. The bundle it is in must not have changed since, either.
+var daemonStart = func() time.Time {
+	if kp, err := unix.SysctlKinfoProc("kern.proc.pid", os.Getpid()); err == nil {
+		return time.Unix(kp.Proc.P_starttime.Unix())
+	}
+	return time.Now()
+}()
+
+// passed holds the bundles that have met a requirement, each as it was then
+// (sealed's fingerprint), so the code signing tool runs once per version and install,
+// not once per press. A requirement names the cdhash and the version.
 var passed sync.Map
 
 // Check says whether the process tok names is the signed app want describes.
@@ -226,16 +274,29 @@ func Check(tok Token, want Want) error {
 	if err != nil {
 		return notTheApp("the kernel won't say: %v", err)
 	}
+	uid := os.Getuid()
 	return Judge(p, want, func(bundle, req string) (bool, error) {
-		key := bundle + "\x00" + req
+		before, changed, err := sealed(bundle, uid)
+		switch {
+		case err != nil:
+			return false, err
+		case !changed.Before(p.Start) || !changed.Before(daemonStart):
+			return false, errors.New("the app changed after it started")
+		}
+		key := bundle + "\x00" + req + "\x00" + before
 		if _, ok := passed.Load(key); ok {
 			return true, nil
 		}
 		ok, err := verify(bundle, req)
-		if ok && err == nil {
-			passed.Store(key, true)
+		if !ok || err != nil {
+			return ok, err
 		}
-		return ok, err
+		// What the tool read is what is there still.
+		if after, _, err := sealed(bundle, uid); err != nil || after != before {
+			return false, errors.New("the app changed while it was being checked")
+		}
+		passed.Store(key, true)
+		return true, nil
 	})
 }
 
