@@ -288,6 +288,12 @@ func (s *Server) serve(ws *websocket.Conn) {
 	if !s.register(c) {
 		return
 	}
+	if err := signedIn(ws, dev); err != nil {
+		s.log.Warn("sign-in not sent", "device", dev.String(), "remote", remote, "err", err)
+		c.close()
+		s.unregister(c)
+		return
+	}
 	s.allow.signedIn(dev, s.now())
 	s.log.Info("device connected", "device", dev.String(), "remote", remote, "source", src, "queued_bytes", s.store.QueueBytes(dev))
 	writerDone := make(chan struct{})
@@ -357,11 +363,17 @@ func (s *Server) authenticate(ws *websocket.Conn) (ID, error) {
 		s.log.Warn("device not allowed", "device", dev.String(), "err", err)
 		return refuse("device not allowed")
 	}
-	if err := websocket.Message.Send(ws, frame(msgAuthOK, dev[:])); err != nil {
-		return ID{}, err
-	}
-	_ = ws.SetDeadline(time.Time{})
 	return dev, nil
+}
+
+// signedIn tells a device it is in. It goes once the connection is the device's, so
+// a device that reconnects at once can't be told it is in on a connection the
+// relay then hangs up on for an older one that registered after it.
+func signedIn(ws *websocket.Conn, dev ID) error {
+	if err := websocket.Message.Send(ws, frame(msgAuthOK, dev[:])); err != nil {
+		return err
+	}
+	return ws.SetDeadline(time.Time{})
 }
 
 // register makes c the device's connection, hanging up on any it had: a device
