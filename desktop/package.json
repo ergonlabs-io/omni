@@ -1,7 +1,7 @@
 {
   "name": "omni-desktop",
   "productName": "omni",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Desktop app for omni",
   "author": "Ergonlabs, Inc.",
