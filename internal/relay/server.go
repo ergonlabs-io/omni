@@ -14,9 +14,11 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/websocket"
@@ -31,7 +33,11 @@ const (
 	// outboundFrames caps replies waiting to be written. A device that stops
 	// reading fills it and is hung up on.
 	outboundFrames = 256
-	writeTimeout   = 30 * time.Second
+	// outboundBytes caps the bytes of replies waiting to be written, past the
+	// one at the head of the line: what a device that asks and doesn't read can
+	// make the relay hold.
+	outboundBytes = 1 << 20
+	writeTimeout  = 30 * time.Second
 )
 
 // Authorizer decides who may sign in and send, for an operator's own rules. The
@@ -53,12 +59,18 @@ type Server struct {
 	store *Store
 	allow *allowLists
 	boxes *mailboxes
-	limit *limiter // sends and mailbox messages, per device
-	acks  *limiter // acks, per device
+	limit *limiter[ID]     // sends and mailbox messages, per device
+	acks  *limiter[ID]     // acks, per device
+	srcs  *limiter[string] // connections, sends and mailbox messages, per source
 	log   *slog.Logger
 	now   func() time.Time
 	auth  Authorizer
 	slots chan struct{}
+	// trusted are the proxies whose ClientIPHeader is believed: see sourceOf.
+	trusted []netip.Prefix
+
+	srcMu    sync.Mutex
+	srcConns map[string]int // open connections by source
 
 	mu     sync.Mutex
 	conns  map[ID]*conn
@@ -87,14 +99,23 @@ func New(cfg Config, opts ...Option) (*Server, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
+	cfg = cfg.fitted()
+	trusted, err := parseTrusted(cfg.TrustedProxies)
+	if err != nil {
+		return nil, err
+	}
 	store, err := OpenStore(cfg.DataDir, StoreLimits{
-		Retention:        cfg.Retention.D(),
-		MaxQueueBytes:    cfg.MaxQueueBytes,
-		MaxStoreBytes:    cfg.MaxStoreBytes,
-		MaxQueueEntries:  cfg.MaxQueueEntries,
-		MaxSenderBytes:   cfg.MaxSenderBytes,
-		MaxSenderEntries: cfg.MaxSenderEntries,
-		DedupWindow:      cfg.DedupWindow.D(),
+		Retention:          cfg.Retention.D(),
+		MaxQueueBytes:      cfg.MaxQueueBytes,
+		MaxStoreBytes:      cfg.MaxStoreBytes,
+		MaxQueueEntries:    cfg.MaxQueueEntries,
+		MaxSenderBytes:     cfg.MaxSenderBytes,
+		MaxSenderEntries:   cfg.MaxSenderEntries,
+		MaxOutboundBytes:   cfg.MaxOutboundBytes,
+		MaxOutboundEntries: cfg.MaxOutboundEntries,
+		MaxSourceBytes:     cfg.MaxSourceBytes,
+		MaxSourceEntries:   cfg.MaxSourceEntries,
+		DedupWindow:        cfg.DedupWindow.D(),
 	})
 	if err != nil {
 		return nil, err
@@ -102,13 +123,17 @@ func New(cfg Config, opts ...Option) (*Server, error) {
 	s := &Server{
 		cfg: cfg, store: store,
 		boxes: newMailboxes(cfg),
-		limit: newLimiter(cfg.RatePerSecond, cfg.RateBurst),
-		acks:  newLimiter(cfg.AckRatePerSecond, cfg.AckBurst),
+		limit: newLimiter[ID](cfg.RatePerSecond, cfg.RateBurst),
+		acks:  newLimiter[ID](cfg.AckRatePerSecond, cfg.AckBurst),
+		srcs:  newLimiter[string](cfg.SourceRatePerSecond, cfg.SourceRateBurst),
 		log:   slog.Default(),
 		now:   time.Now,
 		auth:  allowAll{},
 		slots: make(chan struct{}, cfg.MaxConnections),
 		conns: map[ID]*conn{},
+
+		trusted:  trusted,
+		srcConns: map[string]int{},
 	}
 	for _, o := range opts {
 		o(s)
@@ -132,6 +157,20 @@ func (s *Server) Handler() http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+Path, func(w http.ResponseWriter, r *http.Request) {
+		// One address's share first, so that it can't take the global slots
+		// before it is refused.
+		src := s.sourceOf(r)
+		if !s.srcs.allow(src, s.now()) {
+			s.log.Warn("connection refused: source_rate_per_second", "remote", r.RemoteAddr, "source", src)
+			http.Error(w, "relay busy", http.StatusServiceUnavailable)
+			return
+		}
+		if !s.takeSource(src) {
+			s.log.Warn("connection refused: at max_connections_per_source", "remote", r.RemoteAddr, "source", src)
+			http.Error(w, "relay busy", http.StatusServiceUnavailable)
+			return
+		}
+		defer s.releaseSource(src)
 		select {
 		case s.slots <- struct{}{}:
 		default:
@@ -147,6 +186,29 @@ func (s *Server) Handler() http.Handler {
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	return mux
+}
+
+func (s *Server) sourceOf(r *http.Request) string {
+	return sourceOf(r, s.cfg.ClientIPHeader, s.trusted, s.cfg.IPv6SourcePrefix)
+}
+
+// takeSource counts a connection against src, if src has room.
+func (s *Server) takeSource(src string) bool {
+	s.srcMu.Lock()
+	defer s.srcMu.Unlock()
+	if s.srcConns[src] >= s.cfg.MaxConnectionsPerSource {
+		return false
+	}
+	s.srcConns[src]++
+	return true
+}
+
+func (s *Server) releaseSource(src string) {
+	s.srcMu.Lock()
+	defer s.srcMu.Unlock()
+	if s.srcConns[src]--; s.srcConns[src] <= 0 {
+		delete(s.srcConns, src)
+	}
 }
 
 // ListenAndServe listens as the config says, sweeps on its interval, and runs
@@ -166,6 +228,8 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		ReadHeaderTimeout: s.cfg.AuthTimeout.D(),
 		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
 	}
+	// Counted from accept, before TLS: see capListener.
+	ln = s.capListener(ln)
 	if s.cfg.TLSCert != "" {
 		cert, err := tls.LoadX509KeyPair(s.cfg.TLSCert, s.cfg.TLSKey)
 		if err != nil {
@@ -246,6 +310,7 @@ func (s *Server) Sweep() {
 	}
 	s.limit.sweep(now)
 	s.acks.sweep(now)
+	s.srcs.sweep(now)
 }
 
 // Connected reports whether dev is signed in now.
@@ -270,7 +335,7 @@ func (s *Server) serve(ws *websocket.Conn) {
 	// sign-in.
 	ws.MaxPayloadBytes = authLen
 	remote := ws.Request().RemoteAddr
-	src := sourceOf(ws.Request(), s.cfg.ClientIPHeader)
+	src := s.sourceOf(ws.Request())
 
 	dev, err := s.authenticate(ws)
 	if err != nil {
@@ -421,6 +486,14 @@ type conn struct {
 
 	mu       sync.Mutex
 	inflight map[ID]bool // delivered on this connection, not yet acked
+
+	outBytes atomic.Int64 // bytes in out, not yet written
+}
+
+// allow takes a token from the device's bucket and then its source's, so that a
+// device over its own rate doesn't use up its neighbours'.
+func (c *conn) allow(now time.Time) bool {
+	return c.s.limit.allow(c.dev, now) && c.s.srcs.allow(c.src, now)
 }
 
 func (c *conn) close() {
@@ -433,10 +506,19 @@ func (c *conn) close() {
 // reply queues a frame for the writer. A device too slow to take its replies is
 // hung up on rather than allowed to hold them.
 func (c *conn) reply(f []byte) {
+	n := int64(len(f))
+	if held := c.outBytes.Add(n); held > n && held > outboundBytes {
+		c.outBytes.Add(-n)
+		c.s.log.Warn("device not reading: hanging up", "device", c.dev.String())
+		c.close()
+		return
+	}
 	select {
 	case c.out <- f:
 	case <-c.done:
+		c.outBytes.Add(-n)
 	default:
+		c.outBytes.Add(-n)
 		c.s.log.Warn("device not reading: hanging up", "device", c.dev.String())
 		c.close()
 	}
@@ -464,7 +546,9 @@ func (c *conn) writeLoop() {
 			if f == nil {
 				return
 			}
-			if err := c.write(f); err != nil {
+			err := c.write(f)
+			c.outBytes.Add(-int64(len(f)))
+			if err != nil {
 				c.close()
 				return
 			}
@@ -573,7 +657,7 @@ func (c *conn) readLoop() {
 // policy it had, and asks again later.
 func (c *conn) handleOrgGet() {
 	path := c.s.cfg.OrgPolicy
-	if path == "" || !c.s.limit.allow(c.dev, c.s.now()) {
+	if path == "" || !c.allow(c.s.now()) {
 		c.reply(frame(msgOrgPolicy))
 		return
 	}
@@ -619,7 +703,7 @@ func (c *conn) handleSend(env []byte) {
 		return
 	}
 	now := s.now()
-	if !s.limit.allow(c.dev, now) {
+	if !c.allow(now) {
 		reject(CodeRateLimited, "slow down")
 		return
 	}
@@ -631,8 +715,18 @@ func (c *conn) handleSend(env []byte) {
 		reject(CodeNotListed, err.Error())
 		return
 	}
-	dup, err := s.store.Put(c.dev, h, env, now)
+	dup, err := s.store.Put(c.dev, c.src, h, env, now)
 	switch {
+	case errors.Is(err, errOutboundQuota):
+		s.log.Warn("outbound quota reached", "from", c.dev.String(), "max_outbound_bytes", s.cfg.MaxOutboundBytes,
+			"max_outbound_entries", s.cfg.MaxOutboundEntries)
+		reject(CodeSenderQuota, "this device has as much waiting at the relay as one sender may")
+		return
+	case errors.Is(err, errSourceQuota):
+		s.log.Warn("source quota reached", "from", c.dev.String(), "source", c.src,
+			"max_source_bytes", s.cfg.MaxSourceBytes, "max_source_entries", s.cfg.MaxSourceEntries)
+		reject(CodeRateLimited, "this network address has as much waiting at the relay as one may")
+		return
 	case errors.Is(err, errSenderQuota):
 		bytes, n := s.store.SenderUsage(h.To, c.dev)
 		s.log.Warn("sender quota reached", "from", c.dev.String(), "to", h.To.String(),
@@ -715,7 +809,7 @@ func (c *conn) handleMailboxPut(id ID, data []byte) {
 		return
 	}
 	now := s.now()
-	if !s.limit.allow(c.dev, now) {
+	if !c.allow(now) {
 		c.reply(rejectFrame(id, CodeRateLimited, "slow down"))
 		return
 	}
@@ -737,7 +831,7 @@ func (c *conn) handleMailboxPut(id ID, data []byte) {
 func (c *conn) handleMailboxGet(id ID, after uint32) {
 	s := c.s
 	now := s.now()
-	if !s.limit.allow(c.dev, now) {
+	if !c.allow(now) {
 		c.reply(rejectFrame(id, CodeRateLimited, "slow down"))
 		return
 	}
@@ -759,7 +853,7 @@ func (c *conn) handleAllowList(raw []byte) {
 		c.reply(frame(msgAllowNo, []byte{byte(code)}, []byte(err.Error())))
 	}
 	now := s.now()
-	if !s.limit.allow(c.dev, now) {
+	if !c.allow(now) {
 		refuse(CodeRateLimited, errors.New("slow down"))
 		return
 	}
@@ -768,7 +862,7 @@ func (c *conn) handleAllowList(raw []byte) {
 		refuse(CodeMalformed, err)
 		return
 	}
-	switch err := s.allow.publish(c.dev, raw, l, now); {
+	switch err := s.allow.publish(c.dev, c.src, raw, l, now); {
 	case errors.Is(err, errAllowNotOwner), errors.Is(err, errAllowNotHere):
 		refuse(CodeDenied, err)
 		return
@@ -777,6 +871,9 @@ func (c *conn) handleAllowList(raw []byte) {
 		return
 	case errors.Is(err, errTooManyLists):
 		refuse(CodeUnavailable, err)
+		return
+	case errors.Is(err, errListsBySource):
+		refuse(CodeRateLimited, err)
 		return
 	case err != nil:
 		s.log.Error("keep an allow-list", "device", c.dev.String(), "err", err)
@@ -788,30 +885,51 @@ func (c *conn) handleAllowList(raw []byte) {
 }
 
 // sourceOf is the network address a connection is counted against: its IPv4
-// address, or its IPv6 /64, which one host is usually given whole. From a
-// loopback address, with header set, it is the last address in that header, as a
-// proxy on this machine put it there.
-func sourceOf(r *http.Request, header string) string {
+// address, or the leading v6bits of its IPv6 address (see IPv6SourcePrefix).
+// From a peer in trusted, with header set, it is the client that header names, as
+// the proxy put it there: read right to left, the first address that isn't itself
+// a trusted proxy. What a client wrote further left is never reached while a proxy
+// appends, and a header from anyone not trusted is ignored, so no client picks its
+// own source. A value that doesn't parse ends the walk at the proxy before it.
+func sourceOf(r *http.Request, header string, trusted []netip.Prefix, v6bits int) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
-	ip := net.ParseIP(host)
-	if header != "" && ip != nil && ip.IsLoopback() {
-		if vals := r.Header.Values(header); len(vals) > 0 {
-			parts := strings.Split(vals[len(vals)-1], ",")
-			if fwd := net.ParseIP(strings.TrimSpace(parts[len(parts)-1])); fwd != nil {
-				ip = fwd
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return host
+	}
+	ip = ip.WithZone("").Unmap()
+	if header != "" && isTrusted(ip, trusted) {
+		var hops []string
+		for _, v := range r.Header.Values(header) {
+			hops = append(hops, strings.Split(v, ",")...)
+		}
+		for i := len(hops) - 1; i >= 0; i-- {
+			hop, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+			if err != nil {
+				break
+			}
+			ip = hop.WithZone("").Unmap()
+			if !isTrusted(ip, trusted) {
+				break
 			}
 		}
 	}
-	switch {
-	case ip == nil:
-		return host
-	case ip.To4() != nil:
-		return ip.To4().String()
+	if ip.Is4() {
+		return ip.String()
 	}
-	return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
+	return netip.PrefixFrom(ip, v6bits).Masked().String()
+}
+
+func isTrusted(ip netip.Addr, trusted []netip.Prefix) bool {
+	for _, p := range trusted {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // AllowList is the senders dev's allow-list names here, and whether it has one.

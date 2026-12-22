@@ -118,6 +118,44 @@ func TestParseQuotaFlags(t *testing.T) {
 	}
 }
 
+func TestParseSourceFlags(t *testing.T) {
+	cfg, _, err := parse(nil, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(cfg.TrustedProxies, ",") != "127.0.0.0/8,::1/128" || cfg.IPv6SourcePrefix != 48 ||
+		cfg.MaxConnectionsPerSource != 64 || cfg.MaxSourceBytes != 64<<20 || cfg.MaxAllowListsPerSource != 64 {
+		t.Errorf("defaults wrong: %+v", cfg)
+	}
+	cfg, _, err = parse([]string{
+		"-trusted-proxies", "10.42.0.0/16, 10.43.0.7", "-ipv6-source-prefix", "56",
+		"-max-connections-per-source", "5", "-max-outbound-bytes", "33554432", "-max-outbound-entries", "4096",
+		"-max-source-bytes", "67108864", "-max-source-entries", "8192", "-max-allow-lists-per-source", "6",
+		"-max-mailboxes-per-device", "2", "-source-rate-per-second", "50", "-source-rate-burst", "200",
+	}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(cfg.TrustedProxies, ",") != "10.42.0.0/16,10.43.0.7" || cfg.IPv6SourcePrefix != 56 ||
+		cfg.MaxConnectionsPerSource != 5 || cfg.MaxOutboundBytes != 32<<20 || cfg.MaxOutboundEntries != 4096 ||
+		cfg.MaxSourceBytes != 64<<20 || cfg.MaxSourceEntries != 8192 || cfg.MaxAllowListsPerSource != 6 ||
+		cfg.MaxMailboxesPerDevice != 2 || cfg.SourceRatePerSecond != 50 || cfg.SourceRateBurst != 200 {
+		t.Errorf("flags not applied: %+v", cfg)
+	}
+	// An empty list trusts no proxy.
+	if cfg, _, err = parse([]string{"-trusted-proxies", ""}, io.Discard); err != nil || len(cfg.TrustedProxies) != 0 {
+		t.Errorf("empty -trusted-proxies: %v, %v", cfg.TrustedProxies, err)
+	}
+	// A file's list replaces the default.
+	path := filepath.Join(t.TempDir(), "relay.toml")
+	if err := os.WriteFile(path, []byte("trusted_proxies = [\"192.0.2.0/24\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, _, err = parse([]string{"-config", path}, io.Discard); err != nil || strings.Join(cfg.TrustedProxies, ",") != "192.0.2.0/24" {
+		t.Errorf("trusted_proxies from a file: %v, %v", cfg.TrustedProxies, err)
+	}
+}
+
 func TestParseRefusesUnknownKeys(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "relay.toml")
 	if err := os.WriteFile(path, []byte("retension = \"1h\"\n"), 0o600); err != nil {

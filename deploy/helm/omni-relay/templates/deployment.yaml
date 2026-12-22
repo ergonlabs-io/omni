@@ -52,6 +52,17 @@ spec:
             - {{ printf "-retention=%s" .Values.relay.retention | quote }}
             - {{ printf "-max-store-bytes=%d" (int64 .Values.relay.maxStoreBytes) | quote }}
             - {{ printf "-max-connections=%d" (int .Values.relay.maxConnections) | quote }}
+            - {{ printf "-max-connections-per-source=%d" (int .Values.relay.maxConnectionsPerSource) | quote }}
+            {{- with .Values.relay.clientIPHeader }}
+            {{- if not $.Values.relay.trustedProxies }}
+            {{- fail "relay.clientIPHeader needs relay.trustedProxies: the addresses of the proxy that sets it" }}
+            {{- end }}
+            {{- if ne $.Values.service.type "ClusterIP" }}
+            {{- fail "relay.clientIPHeader needs service.type ClusterIP: through a NodePort or LoadBalancer, a client could reach the relay from a trusted address and name its own" }}
+            {{- end }}
+            - {{ printf "-client-ip-header=%s" . | quote }}
+            - {{ printf "-trusted-proxies=%s" (join "," $.Values.relay.trustedProxies) | quote }}
+            {{- end }}
             {{- with .Values.relay.extraArgs }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

@@ -25,9 +25,6 @@ var (
 	errTooManyBySource = errors.New("too many open mailboxes from this address")
 )
 
-// perDeviceMailboxes caps the mailboxes any one device has open.
-const perDeviceMailboxes = 8
-
 type mailboxMsg struct {
 	seq  uint32
 	from ID
@@ -67,6 +64,7 @@ type mailboxes struct {
 	maxMessages int
 	max         int
 	maxBySource int
+	maxByDevice int
 
 	mu       sync.Mutex
 	boxes    map[ID]*mailbox
@@ -77,8 +75,8 @@ type mailboxes struct {
 func newMailboxes(c Config) *mailboxes {
 	return &mailboxes{
 		ttl: c.MailboxTTL.D(), maxBytes: c.MailboxMaxBytes, maxMessages: c.MailboxMaxMessages, max: c.MaxMailboxes,
-		maxBySource: c.MaxMailboxesPerSource,
-		boxes:       map[ID]*mailbox{}, open: map[ID]int{}, bySource: map[string]int{},
+		maxBySource: c.MaxMailboxesPerSource, maxByDevice: c.MaxMailboxesPerDevice,
+		boxes: map[ID]*mailbox{}, open: map[ID]int{}, bySource: map[string]int{},
 	}
 }
 
@@ -86,7 +84,7 @@ func newMailboxes(c Config) *mailboxes {
 // with mu held.
 func (b *mailboxes) room(dev ID, src string) error {
 	switch {
-	case b.open[dev] >= perDeviceMailboxes:
+	case b.open[dev] >= b.maxByDevice:
 		return errTooManyBoxes
 	case b.bySource[src] >= b.maxBySource:
 		return errTooManyBySource
@@ -195,14 +193,14 @@ func (b *mailboxes) sweep(now time.Time) int {
 	return n
 }
 
-// limiter is a token bucket per sending device. Devices are keyed by id, so a
-// reconnect doesn't refill the bucket.
-type limiter struct {
+// limiter is a token bucket per sending device, or per network address. Devices
+// are keyed by id, so a reconnect doesn't refill the bucket.
+type limiter[K comparable] struct {
 	rate  float64
 	burst float64
 
 	mu      sync.Mutex
-	buckets map[ID]*bucket
+	buckets map[K]*bucket
 }
 
 type bucket struct {
@@ -210,11 +208,11 @@ type bucket struct {
 	last   time.Time
 }
 
-func newLimiter(rate float64, burst int) *limiter {
-	return &limiter{rate: rate, burst: float64(burst), buckets: map[ID]*bucket{}}
+func newLimiter[K comparable](rate float64, burst int) *limiter[K] {
+	return &limiter[K]{rate: rate, burst: float64(burst), buckets: map[K]*bucket{}}
 }
 
-func (l *limiter) allow(dev ID, now time.Time) bool {
+func (l *limiter[K]) allow(dev K, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	b := l.buckets[dev]
@@ -234,7 +232,7 @@ func (l *limiter) allow(dev ID, now time.Time) bool {
 }
 
 // sweep forgets buckets that have filled up again, which are the same as none.
-func (l *limiter) sweep(now time.Time) {
+func (l *limiter[K]) sweep(now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for dev, b := range l.buckets {

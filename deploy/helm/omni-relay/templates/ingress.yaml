@@ -1,4 +1,7 @@
 {{- if .Values.ingress.enabled }}
+{{- if not (or .Values.relay.clientIPHeader .Values.ingress.sharedSource) }}
+{{- fail "ingress.enabled: set relay.clientIPHeader and relay.trustedProxies so the relay sees each client's address, or ingress.sharedSource: true to have every client share one source's limits" }}
+{{- end }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

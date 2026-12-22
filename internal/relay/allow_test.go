@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -411,23 +412,72 @@ func TestSourceOf(t *testing.T) {
 		}
 		return r
 	}
+	loopback, err := parseTrusted(DefaultConfig().TrustedProxies)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingress, err := parseTrusted([]string{"10.42.0.0/16", "10.43.0.7"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const xff = "X-Forwarded-For"
 	for _, c := range []struct {
-		r      *http.Request
-		header string
-		want   string
+		r       *http.Request
+		header  string
+		trusted []netip.Prefix
+		v6bits  int
+		want    string
 	}{
-		{req("203.0.113.7:4000"), "", "203.0.113.7"},
-		{req("[2001:db8:1:2:3:4:5:6]:4000"), "", "2001:db8:1:2::/64"},
-		{req("[2001:db8:1:2:ffff::1]:4000"), "", "2001:db8:1:2::/64"},
-		// The header counts only from a proxy on this machine, and only its last address.
-		{req("127.0.0.1:4000", "10.0.0.1, 198.51.100.9"), "X-Forwarded-For", "198.51.100.9"},
-		{req("127.0.0.1:4000", "1.1.1.1", "198.51.100.9"), "X-Forwarded-For", "198.51.100.9"},
-		{req("203.0.113.7:4000", "198.51.100.9"), "X-Forwarded-For", "203.0.113.7"},
-		{req("127.0.0.1:4000", "198.51.100.9"), "", "127.0.0.1"},
-		{req("127.0.0.1:4000", "not an address"), "X-Forwarded-For", "127.0.0.1"},
+		{req("203.0.113.7:4000"), "", loopback, 64, "203.0.113.7"},
+		{req("[2001:db8:1:2:3:4:5:6]:4000"), "", loopback, 64, "2001:db8:1:2::/64"},
+		{req("[2001:db8:1:2:ffff::1]:4000"), "", loopback, 64, "2001:db8:1:2::/64"},
+		// By default a whole /48 is one source: one customer's is easy to come by.
+		{req("[2001:db8:1:2:3:4:5:6]:4000"), "", loopback, 48, "2001:db8:1::/48"},
+		{req("[2001:db8:1:ffff::1]:4000"), "", loopback, 48, "2001:db8:1::/48"},
+		{req("[::ffff:203.0.113.7]:4000"), "", loopback, 48, "203.0.113.7"},
+		// The header counts only from a trusted proxy, and only its last address.
+		{req("127.0.0.1:4000", "10.0.0.1, 198.51.100.9"), xff, loopback, 64, "198.51.100.9"},
+		{req("127.0.0.1:4000", "1.1.1.1", "198.51.100.9"), xff, loopback, 64, "198.51.100.9"},
+		{req("[::1]:4000", "198.51.100.9"), xff, loopback, 64, "198.51.100.9"},
+		{req("127.0.0.1:4000", "198.51.100.9"), "", loopback, 64, "127.0.0.1"},
+		{req("127.0.0.1:4000", "not an address"), xff, loopback, 64, "127.0.0.1"},
+		// Anyone who isn't a trusted proxy can't name its own source.
+		{req("203.0.113.7:4000", "198.51.100.9"), xff, loopback, 64, "203.0.113.7"},
+		{req("10.44.0.1:4000", "198.51.100.9"), xff, ingress, 64, "10.44.0.1"},
+		{req("127.0.0.1:4000", "198.51.100.9"), xff, ingress, 64, "127.0.0.1"},
+		{req("127.0.0.1:4000", "198.51.100.9"), xff, nil, 64, "127.0.0.1"},
+		// From the ingress, the first address from the right that isn't a proxy of
+		// its own; what the client wrote to the left of it is never reached.
+		{req("10.42.3.4:4000", "6.6.6.6, 198.51.100.9"), xff, ingress, 64, "198.51.100.9"},
+		{req("10.42.3.4:4000", "6.6.6.6, 198.51.100.9, 10.43.0.7"), xff, ingress, 64, "198.51.100.9"},
+		{req("10.42.3.4:4000", "6.6.6.6", "198.51.100.9, 10.42.9.9"), xff, ingress, 64, "198.51.100.9"},
+		{req("10.42.3.4:4000", "[2001:db8:5::1]:443"), xff, ingress, 64, "10.42.3.4"},
+		{req("10.42.3.4:4000", "6.6.6.6, junk, 10.42.9.9"), xff, ingress, 64, "10.42.9.9"},
+		{req("10.42.3.4:4000", "2001:db8:5:6::1"), xff, ingress, 48, "2001:db8:5::/48"},
+		{req("10.42.3.4:4000", "::ffff:198.51.100.9"), xff, ingress, 64, "198.51.100.9"},
+		{req("10.42.3.4:4000", "10.42.0.9"), xff, ingress, 64, "10.42.0.9"},
+		{req("10.42.3.4:4000"), xff, ingress, 64, "10.42.3.4"},
 	} {
-		if got := sourceOf(c.r, c.header); got != c.want {
-			t.Errorf("sourceOf(%s, %v) = %s, want %s", c.r.RemoteAddr, c.r.Header, got, c.want)
+		if got := sourceOf(c.r, c.header, c.trusted, c.v6bits); got != c.want {
+			t.Errorf("sourceOf(%s, %v, %v) = %s, want %s", c.r.RemoteAddr, c.r.Header, c.trusted, got, c.want)
+		}
+	}
+}
+
+func TestParseTrusted(t *testing.T) {
+	got, err := parseTrusted([]string{"10.0.0.0/8", " 192.0.2.1 ", "2001:db8::/32", "::ffff:10.1.0.0/112", "10.1.2.3/8"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"10.0.0.0/8", "192.0.2.1/32", "2001:db8::/32", "10.1.0.0/16", "10.0.0.0/8"}
+	for i, p := range got {
+		if p.String() != want[i] {
+			t.Errorf("parseTrusted[%d] = %s, want %s", i, p, want[i])
+		}
+	}
+	for _, bad := range []string{"", "10.0.0.0/33", "relay.example.com", "fe80::1%en0"} {
+		if _, err := parseTrusted([]string{bad}); err == nil {
+			t.Errorf("parseTrusted(%q) took it", bad)
 		}
 	}
 }

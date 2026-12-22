@@ -58,6 +58,7 @@ var (
 	errNotListed      = errors.New("the recipient doesn't accept envelopes from this device")
 	errNoList         = errors.New("the recipient has published no allow-list at this relay")
 	errTooManyLists   = errors.New("the relay holds as many allow-lists as it may")
+	errListsBySource  = errors.New("the relay holds as many allow-lists from this network address as it may")
 	errAllowNotOwner  = errors.New("an allow-list is published only by the device it belongs to")
 	errAllowNotHere   = errors.New("the allow-list names another relay")
 	errAllowTooLong   = errors.New("the allow-list names more senders than this relay takes")
@@ -154,6 +155,7 @@ type allowed struct {
 	senders []ID // ascending
 	issued  time.Time
 	seen    time.Time // when the device last signed in, or was seen signed in
+	src     string    // the network address it was last published from; empty once loaded from disk
 }
 
 func (a *allowed) has(id ID) bool {
@@ -167,10 +169,12 @@ type allowLists struct {
 	origin     string
 	max        int
 	maxSenders int
+	maxSource  int
 	keep       time.Duration
 
-	mu    sync.Mutex
-	lists map[ID]*allowed
+	mu       sync.Mutex
+	lists    map[ID]*allowed
+	bySource map[string]int // lists by the address they were last published from
 }
 
 func openAllowLists(dataDir string, cfg Config, log *slog.Logger) (*allowLists, error) {
@@ -180,7 +184,8 @@ func openAllowLists(dataDir string, cfg Config, log *slog.Logger) (*allowLists, 
 	}
 	a := &allowLists{
 		dir: dir, origin: cfg.Origin, max: cfg.MaxAllowLists, maxSenders: cfg.MaxAllowSenders,
-		keep: cfg.Retention.D(), lists: map[ID]*allowed{},
+		maxSource: cfg.MaxAllowListsPerSource,
+		keep:      cfg.Retention.D(), lists: map[ID]*allowed{}, bySource: map[string]int{},
 	}
 	files, err := os.ReadDir(dir)
 	if err != nil {
@@ -245,8 +250,11 @@ func readAllowFile(path string) (AllowList, fs.FileInfo, error) {
 
 func (a *allowLists) path(dev ID) string { return filepath.Join(a.dir, dev.String()+allowSuffix) }
 
-// publish takes a list from dev, signed in: raw as it came, l as parsed from it.
-func (a *allowLists) publish(dev ID, raw []byte, l AllowList, now time.Time) error {
+// publish takes a list from dev, signed in from src: raw as it came, l as parsed
+// from it. A list counts against the address it was last published from, so a
+// device that moves takes its list's place with it, and throwaway keys from one
+// address can hold no more than max_allow_lists_per_source of max_allow_lists.
+func (a *allowLists) publish(dev ID, src string, raw []byte, l AllowList, now time.Time) error {
 	switch {
 	case DeviceID(l.Owner) != dev:
 		return errAllowNotOwner
@@ -257,14 +265,35 @@ func (a *allowLists) publish(dev ID, raw []byte, l AllowList, now time.Time) err
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.lists[dev] == nil && len(a.lists) >= a.max {
+	old := a.lists[dev]
+	if old == nil && len(a.lists) >= a.max {
 		return errTooManyLists
+	}
+	// A new list, or one moving here from another address, needs room here. One
+	// loaded from disk has no address yet: its device may always change it, as that
+	// adds no list, and from then on it counts here.
+	if (old == nil || (old.src != "" && old.src != src)) && a.bySource[src] >= a.maxSource {
+		return errListsBySource
 	}
 	if err := writeFile(a.dir, a.path(dev), raw); err != nil {
 		return err
 	}
-	a.lists[dev] = &allowed{senders: l.Senders, issued: l.Issued, seen: now}
+	if old != nil {
+		a.uncount(old.src)
+	}
+	a.bySource[src]++
+	a.lists[dev] = &allowed{senders: l.Senders, issued: l.Issued, seen: now, src: src}
 	return nil
+}
+
+// uncount takes a list off src's count. Called with mu held.
+func (a *allowLists) uncount(src string) {
+	if src == "" {
+		return
+	}
+	if a.bySource[src]--; a.bySource[src] <= 0 {
+		delete(a.bySource, src)
+	}
 }
 
 // check says whether to takes envelopes from from: errNotListed if its list leaves
@@ -312,6 +341,7 @@ func (a *allowLists) sweep(now time.Time, connected func(ID) bool) int {
 		if err := os.Remove(a.path(dev)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
+		a.uncount(l.src)
 		delete(a.lists, dev)
 		n++
 	}

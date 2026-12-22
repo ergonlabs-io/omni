@@ -3,7 +3,7 @@ title: Self-hosted relay
 summary: Run omni-relay, the server your devices send each other sealed messages
   through; what it can and can't see, its settings and limits, and running it in a
   container.
-last_updated: 2026-12-07
+last_updated: 2026-12-21
 related:
   - ../configuration/configuration-file/
   - ../reference/cli/
@@ -23,9 +23,10 @@ to it, so no device has to open a port.
 
 :::note[What the relay can see]
 Every message is sealed to the device it's for before it leaves the sender. The relay
-can't open it. It sees which device a message is for, its size, when it expires, and
-the address each device connects from. It never sees what a message says. Its log
-holds ids and sizes only.
+can't open it. It sees which device sent a message and which device it's for, its
+size, when it expires, and the network address each device connects from. It never
+sees what a message says. [What the relay keeps and logs](#what-the-relay-keeps-and-logs)
+lists everything it writes down, and for how long.
 :::
 
 `omni-relay` is a separate program from `omni`. It holds no agent, terminal, proxy or
@@ -206,6 +207,86 @@ If the devices a list names, times these caps, fit in `max_queue_bytes` and
 `max_queue_entries`, no sender's backlog keeps another's out. The defaults are 8 MiB
 and 2,048 messages per sender, so a device that lists 8 senders is covered.
 
+## Limits per address and per device
+
+Anyone can make a device key, so a cap on each key alone would let one person with
+many keys fill the relay for everyone. The relay also counts what comes from each
+network address: an IPv4 address, or an IPv6 address's first 48 bits
+(`ipv6_source_prefix`), since one customer is usually given a whole /48 or /56.
+
+| Setting | Default | Caps |
+|---|---|---|
+| `max_connections_per_source` | 64 | open connections from one address, signed in or not, counted from when the connection is made |
+| `max_source_bytes` | 64 MiB | messages waiting that came from one address, plus 128 bytes per delivery record they left |
+| `max_source_entries` | 65,536 | messages waiting that came from one address |
+| `max_allow_lists_per_source` | 64 | allow-lists last published from one address |
+| `max_mailboxes_per_source` | 32 | pairing mailboxes open from one address |
+| `source_rate_per_second`, `source_rate_burst` | 200, 1,000 | connections, messages, mailbox messages and allow-lists from one address together |
+| `max_outbound_bytes`, `max_outbound_entries` | 64 MiB, 16,384 | what one device has waiting, for every device it sends to together |
+| `max_mailboxes_per_device` | 8 | pairing mailboxes one device has open |
+
+A device has one connection at a time: signing in again closes the old one. A
+device that moves to another network takes its allow-list's place with it.
+
+The relay keeps these shares consistent with the limits around them. A per-address
+limit is never more than the relay-wide one, so lowering the relay-wide limit lowers
+it too. The per-device and per-address byte and message limits are never less than
+`max_sender_bytes` and `max_sender_entries`, so raising those raises them. When an address is over its share, the relay refuses with
+`rate limited` (`relay busy` for a connection), and the device tries again later
+or uses another relay. A device over its own share sees `sender quota`.
+
+Everyone behind one address shares its limits. That includes a household, an office
+behind one NAT address, a VPN exit or a mobile carrier's shared address, so one
+person there could use up the others' share. For an organization's relay with many
+devices behind one address, raise the per-address limits.
+
+The address of what is waiting is kept in memory only, never on disk. After a
+restart, messages already waiting count against the relay-wide and per-device limits
+but not against any address's, until they're delivered or expire.
+
+## What the relay keeps and logs
+
+**On disk**, under the data directory, until the time given:
+
+- **Each waiting message:** the device it's for, its relay id, the device that sent
+  it, when it arrived and in what order, and the sealed message as it came,
+  including its routing header (recipient, expiry and a key id). Kept until the
+  device acknowledges it, or until it expires or is older than `retention`, seven
+  days by default.
+- **Each delivery record:** a delivered message's relay id, the device that sent it,
+  and when the record can go. Kept for `dedup_window`, an hour by default, or until
+  the message would have expired if that is sooner, and at most
+  `max_queue_entries` per device.
+- **Each allow-list:** the device's public key, when the device made it, the relay's
+  origin and the ids of the devices it names, as the device signed it. The file's
+  time is when the device last signed in. Kept until the device has not signed in
+  for `retention`.
+
+No network address is written to disk.
+
+**In memory only**, gone when the relay stops: who is connected now and from which
+address; how many connections, messages, allow-lists and mailboxes each address
+has; rate-limit state by device and by address; and each pairing mailbox (the ids
+of its two devices, their addresses and the sealed pairing messages) for
+`mailbox_ttl`, 10 minutes by default.
+
+**In its log**, which goes to standard error:
+
+- each connection's IP address and port, and its source address for the limits,
+  when a device connects or disconnects or a connection is refused, and when a TLS
+  handshake fails;
+- device ids: who connected, which device sent each message and which device it was
+  for, deliveries, acknowledgements and refusals, with relay ids and sizes;
+- a short hash of each pairing mailbox's id, never the id itself;
+- how many devices an allow-list names, never which.
+
+It never logs what a message says, a mailbox id or an allow-list's contents. The
+relay keeps no log file of its own. How long the log lasts is up to whatever
+collects standard error: journald, Docker or your Kubernetes logging. Set that
+collector's retention to what you need.
+
+## Pairing mailboxes
+
 Pairing a new device uses a short-lived mailbox on the relay. A mailbox has two
 sides and lasts 10 minutes. Mailboxes are held in memory only, so a relay restart
 cancels a pairing that's still going. Start the pairing again.
@@ -241,12 +322,23 @@ ack_burst = 500
 auth_timeout = "10s"          # time a new connection has to sign in
 idle_timeout = "2m"           # devices ping to stay connected
 max_connections = 10000
+max_connections_per_source = 64   # open connections from one network address
+max_outbound_bytes = 67108864     # what one device has waiting, every recipient together, 64 MiB
+max_outbound_entries = 16384
+max_source_bytes = 67108864       # what one network address has waiting, 64 MiB
+max_source_entries = 65536
+max_allow_lists_per_source = 64   # allow-lists published from one network address
+source_rate_per_second = 200      # what one network address may send per second, every device together
+source_rate_burst = 1000
 mailbox_ttl = "10m"
 mailbox_max_bytes = 65536
 mailbox_max_messages = 32
 max_mailboxes = 10000
-max_mailboxes_per_source = 32 # open mailboxes from one network address
-client_ip_header = ""         # header a local TLS proxy puts the client address in
+max_mailboxes_per_source = 32     # open mailboxes from one network address
+max_mailboxes_per_device = 8
+ipv6_source_prefix = 48           # leading bits of an IPv6 address that make one network address
+client_ip_header = ""             # header a proxy puts the client address in
+trusted_proxies = ["127.0.0.0/8", "::1/128"] # whose client_ip_header is believed
 org_policy = ""               # file with the organization's signed policy, handed to devices
 ```
 
@@ -264,13 +356,26 @@ one counts 128 bytes against `max_store_bytes`, which bounds them all together.
 `dedup_window` is how long the relay remembers a delivered message. It must be
 positive.
 
-`max_mailboxes_per_source` caps the pairing mailboxes open from one network address,
-however many keys it signs in with. An address is an IPv4 address, or an IPv6 /64.
-Past the cap, a new mailbox is refused. If a TLS proxy on the same machine terminates
-connections for the relay, set `client_ip_header` to the header it puts the client's
-address in, such as `X-Forwarded-For`. The relay reads it only on connections from a
-loopback address, and takes the last address in it. Left empty behind such a proxy,
-every client looks like 127.0.0.1 and they all share one cap.
+### Behind a proxy
+
+Behind a proxy that terminates TLS for the relay, every connection comes from the
+proxy, so every client would share one address's limits. Set `client_ip_header` to
+the header the proxy puts the client's address in, such as `X-Forwarded-For`, and
+`trusted_proxies` to the proxy's addresses or CIDR ranges. The default trusts a
+proxy on the same machine (loopback).
+
+The relay reads the header only on connections from `trusted_proxies`, and ignores it
+from anyone else, so a client can't pick its own address. It reads the header from
+the right, and takes the first address that isn't itself a trusted proxy. What a
+client wrote further left is never reached. A value that isn't an address stops the
+search at the proxy before it.
+
+- Make sure the proxy adds the client's address to the header, or replaces it. A
+  proxy that passes a client's own header on unchanged lets that client choose its
+  address.
+- Never set `client_ip_header` for a TCP or TLS-passthrough proxy. It can't add a
+  header, so the header would be the client's own.
+- Never list a range in `trusted_proxies` that clients can connect from directly.
 
 When a limit is hit, the relay refuses that one message and says why: too large,
 queue full, sender quota, not listed, rate limited or expired. An acknowledgement over the rate limit is

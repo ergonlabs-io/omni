@@ -1,7 +1,7 @@
 ---
 title: Relay on Kubernetes
 summary: Deploy omni-relay with Helm, persistent storage and a TLS certificate you manage.
-last_updated: 2026-12-07
+last_updated: 2026-12-21
 related:
   - ../configuration/self-hosted-relay/
   - ../configuration/configuration-file/
@@ -87,6 +87,14 @@ if it isn't 443. Leave paths out of the public URL: devices connect at `/v1/rela
 - **`persistence.storageClass`** selects a storage class. The default uses the
   cluster's default class; `""` requests no class. `persistence.existingClaim`
   reuses a claim instead of creating one.
+- **`relay.clientIPHeader`** and **`relay.trustedProxies`** tell the relay each
+  client's address behind an Ingress. See [TLS and Ingress](#tls-and-ingress).
+- **`service.externalTrafficPolicy`** set to `Local` keeps each client's address on
+  a `LoadBalancer` or `NodePort` Service. With the Kubernetes default, `Cluster`,
+  clients can look like cluster nodes and share their limits.
+- **`relay.maxConnectionsPerSource`** caps the connections from one network
+  address, 16 by default, so that a few addresses can't hold all 1,000. Raise it if
+  many of your devices share one address, as in an office.
 - **`relay.retention`**, **`relay.maxStoreBytes`** and **`relay.maxConnections`**
   bound stored messages and connections. Defaults are seven days, 4 GiB and 1,000
   connections. Leave space above the byte limit for file and allow-list overhead.
@@ -130,10 +138,35 @@ upstream certificate verification settings are controller-specific; configure
 trust for the relay's certificate if upstream verification is enabled. With
 passthrough, the relay presents its certificate directly to devices.
 
-The relay trusts a client-address header only from loopback. A separate ingress
-pod's forwarded header is ignored, so clients behind it can share the pairing
-mailbox quota for one source address. Account for that when setting
-`-max-mailboxes-per-source`, or use a network path that preserves source addresses.
+Behind an Ingress, every connection comes from the controller's pod. The relay limits
+what each network address may do (see
+[Limits per address and per device](../self-hosted-relay/#limits-per-address-and-per-device)),
+so it has to know each client's own address. Otherwise all your devices share one
+address's limits, and one person could use them up. With `ingress.enabled`, the
+chart won't render until you set one of these:
+
+```yaml
+relay:
+  clientIPHeader: X-Forwarded-For
+  # The ingress controller's pod addresses, and no others.
+  trustedProxies: ["10.42.3.0/24"]
+```
+
+The relay believes that header only from `trustedProxies`, and ignores it from
+anyone else. List only the controller's pod addresses, such as a range its pods
+are pinned to, never the whole pod CIDR: any other pod, and traffic that a
+`NodePort` or `LoadBalancer` Service translates, can come from there and would
+name its own address. So the chart takes `relay.clientIPHeader` only with
+`service.type: ClusterIP`. Check your controller's settings: it must add the
+client's address to `X-Forwarded-For` or replace the header, never pass a client's
+own header on unchanged.
+
+With TLS passthrough the controller can't add a header. Then either set
+`ingress.sharedSource: true`, accepting that every client shares one address's
+limits, and raise the `-max-*-per-source` limits in `relay.extraArgs` to suit; or skip
+the Ingress and use a `LoadBalancer` Service with `externalTrafficPolicy: Local`.
+Never set `relay.clientIPHeader` with passthrough: the header would be the client's
+own.
 
 ## Upgrade and keep the store
 

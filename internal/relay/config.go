@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/ergonlabs-io/omni/internal/peerproto"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -54,6 +55,9 @@ type Config struct {
 	// senders one list may name.
 	MaxAllowLists   int `toml:"max_allow_lists"`
 	MaxAllowSenders int `toml:"max_allow_senders"`
+	// MaxAllowListsPerSource caps the allow-lists last published from one network
+	// address, so that throwaway keys from one address can't fill max_allow_lists.
+	MaxAllowListsPerSource int `toml:"max_allow_lists_per_source"`
 	// MaxSenderBytes and MaxSenderEntries cap what one sender has waiting for one
 	// device, so that one sender can't take a device's whole queue. While the
 	// senders a device lists, times these, fit in MaxQueueBytes and
@@ -81,6 +85,22 @@ type Config struct {
 	IdleTimeout Duration `toml:"idle_timeout"`
 	// MaxConnections caps open connections, signed in or not.
 	MaxConnections int `toml:"max_connections"`
+	// MaxConnectionsPerSource caps the open connections from one network address
+	// (see MaxMailboxesPerSource), signed in or not. Keys cost nothing, so without
+	// it one address could hold every connection.
+	MaxConnectionsPerSource int `toml:"max_connections_per_source"`
+
+	// MaxOutboundBytes and MaxOutboundEntries cap what one sending device has
+	// waiting, for every recipient together.
+	MaxOutboundBytes   int64 `toml:"max_outbound_bytes"`
+	MaxOutboundEntries int   `toml:"max_outbound_entries"`
+	// MaxSourceBytes and MaxSourceEntries cap what was sent from one network
+	// address and still waits, however many keys sent it. Bytes count the delivery
+	// records those envelopes left too, TombstoneCost each. The source isn't
+	// written to disk, so after a restart what was already queued counts only
+	// against the other caps.
+	MaxSourceBytes   int64 `toml:"max_source_bytes"`
+	MaxSourceEntries int   `toml:"max_source_entries"`
 
 	// MailboxTTL is how long a pairing mailbox lasts from when it is opened.
 	MailboxTTL Duration `toml:"mailbox_ttl"`
@@ -90,14 +110,34 @@ type Config struct {
 	MailboxMaxMessages int `toml:"mailbox_max_messages"`
 	// MaxMailboxes caps open mailboxes on the relay.
 	MaxMailboxes int `toml:"max_mailboxes"`
+	// MaxMailboxesPerDevice caps the mailboxes one device has a side of.
+	MaxMailboxesPerDevice int `toml:"max_mailboxes_per_device"`
 	// MaxMailboxesPerSource caps the mailboxes open from one network address (an
-	// IPv4 address, or an IPv6 /64), however many keys it signs in with.
+	// IPv4 address, or an IPv6 prefix of IPv6SourcePrefix bits), however many keys
+	// it signs in with.
 	MaxMailboxesPerSource int `toml:"max_mailboxes_per_source"`
-	// ClientIPHeader names the header, like X-Forwarded-For, that a TLS-terminating
-	// proxy on this machine puts the client's address in. It is read only on
-	// connections from a loopback address, and its last address is taken. Empty,
-	// the connection's own address is the source.
+	// ClientIPHeader names the header, like X-Forwarded-For, that a proxy in front
+	// of the relay puts the client's address in. It is read only on connections
+	// from TrustedProxies. Read right to left, the first address that isn't a
+	// trusted proxy is the client's. Empty, the connection's own address is the
+	// source.
 	ClientIPHeader string `toml:"client_ip_header"`
+	// TrustedProxies are the addresses or CIDR ranges, like "10.42.0.0/16", whose
+	// connections may say in ClientIPHeader whom they carry. Anyone else's header
+	// is ignored, or any client could pick its own source. The default is
+	// loopback: a proxy on this machine.
+	TrustedProxies []string `toml:"trusted_proxies"`
+	// IPv6SourcePrefix is how many leading bits of an IPv6 address make one
+	// network address for the per-source caps. One customer is usually given a
+	// whole /48 or /56, and a /48 is easy to come by, so counting each /64 apart
+	// would hand one person thousands of sources.
+	IPv6SourcePrefix int `toml:"ipv6_source_prefix"`
+
+	// SourceRatePerSecond and SourceRateBurst limit what everyone at one network
+	// address does together: connections opened, envelopes, mailbox messages and
+	// allow-lists sent. The per-device rate alone is no limit, as keys are free.
+	SourceRatePerSecond float64 `toml:"source_rate_per_second"`
+	SourceRateBurst     int     `toml:"source_rate_burst"`
 
 	// SweepInterval is how often expired envelopes and mailboxes are dropped.
 	SweepInterval Duration `toml:"sweep_interval"`
@@ -153,11 +193,26 @@ func DefaultConfig() Config {
 		AuthTimeout:           Duration(10 * time.Second),
 		IdleTimeout:           Duration(2 * time.Minute),
 		MaxConnections:        10000,
-		MailboxTTL:            Duration(10 * time.Minute),
-		MailboxMaxBytes:       64 << 10,
-		MailboxMaxMessages:    32,
-		MaxMailboxes:          10000,
-		SweepInterval:         Duration(time.Minute),
+		// Per source, about a sixtieth of the global cap or less: it takes
+		// many addresses to fill one, and a household or small office behind one
+		// address still fits. An organization's relay with many devices behind one
+		// address raises them.
+		MaxConnectionsPerSource: 64,
+		MaxOutboundBytes:        64 << 20,
+		MaxOutboundEntries:      16384,
+		MaxSourceBytes:          64 << 20,
+		MaxSourceEntries:        65536,
+		MaxAllowListsPerSource:  64,
+		MaxMailboxesPerDevice:   8,
+		TrustedProxies:          []string{"127.0.0.0/8", "::1/128"},
+		IPv6SourcePrefix:        48,
+		SourceRatePerSecond:     200,
+		SourceRateBurst:         1000,
+		MailboxTTL:              Duration(10 * time.Minute),
+		MailboxMaxBytes:         64 << 10,
+		MailboxMaxMessages:      32,
+		MaxMailboxes:            10000,
+		SweepInterval:           Duration(time.Minute),
 	}
 }
 
@@ -251,11 +306,22 @@ func (c Config) Validate() error {
 	if len(strings.TrimRight(c.Origin, "/")) > MaxAllowOrigin {
 		bad("origin must be at most %d bytes", MaxAllowOrigin)
 	}
-	if c.MaxMailboxesPerSource < 1 {
-		bad("max_mailboxes_per_source must be positive")
+	if c.MaxMailboxesPerSource < 1 || c.MaxMailboxesPerDevice < 1 || c.MaxConnectionsPerSource < 1 ||
+		c.MaxAllowListsPerSource < 1 || c.MaxOutboundBytes < 1 || c.MaxOutboundEntries < 1 ||
+		c.MaxSourceBytes < 1 || c.MaxSourceEntries < 1 {
+		bad("the per-source and per-device caps must be positive")
+	}
+	if c.SourceRatePerSecond <= 0 || c.SourceRateBurst < 1 {
+		bad("source_rate_per_second and source_rate_burst must be positive")
 	}
 	if c.ClientIPHeader != "" && !validHeaderName(c.ClientIPHeader) {
 		bad("client_ip_header %q isn't a header name", c.ClientIPHeader)
+	}
+	if c.IPv6SourcePrefix < 32 || c.IPv6SourcePrefix > 64 {
+		bad("ipv6_source_prefix must be between 32 and 64")
+	}
+	if _, err := parseTrusted(c.TrustedProxies); err != nil {
+		bad("trusted_proxies: %v", err)
 	}
 	if c.AuthTimeout <= 0 || c.IdleTimeout <= 0 || c.MailboxTTL <= 0 || c.SweepInterval <= 0 {
 		bad("timeouts, mailbox_ttl and sweep_interval must be positive")
@@ -267,6 +333,46 @@ func (c Config) Validate() error {
 		bad("mailbox_max_bytes must be positive and at most max_envelope_bytes")
 	}
 	return errors.Join(errs...)
+}
+
+// fitted is c with each per-source and per-device cap brought within the caps
+// around it, so that an operator who lowers a global cap, or raises one sender's,
+// needn't lower or raise its shares too. A share over its whole would be no cap,
+// and one under a part it holds would refuse what that part allows.
+func (c Config) fitted() Config {
+	c.MaxConnectionsPerSource = min(c.MaxConnectionsPerSource, c.MaxConnections)
+	c.MaxAllowListsPerSource = min(c.MaxAllowListsPerSource, c.MaxAllowLists)
+	c.MaxMailboxesPerSource = min(c.MaxMailboxesPerSource, c.MaxMailboxes)
+	c.MaxMailboxesPerDevice = min(c.MaxMailboxesPerDevice, c.MaxMailboxesPerSource)
+	c.MaxOutboundBytes = min(max(c.MaxOutboundBytes, c.MaxSenderBytes), c.MaxStoreBytes)
+	c.MaxOutboundEntries = max(c.MaxOutboundEntries, c.MaxSenderEntries)
+	c.MaxSourceBytes = min(max(c.MaxSourceBytes, c.MaxOutboundBytes), c.MaxStoreBytes)
+	c.MaxSourceEntries = max(c.MaxSourceEntries, c.MaxOutboundEntries)
+	c.SourceRatePerSecond = max(c.SourceRatePerSecond, c.RatePerSecond)
+	c.SourceRateBurst = max(c.SourceRateBurst, c.RateBurst)
+	return c
+}
+
+// parseTrusted reads trusted_proxies: CIDR ranges, or single addresses.
+func parseTrusted(list []string) ([]netip.Prefix, error) {
+	out := make([]netip.Prefix, 0, len(list))
+	for _, s := range list {
+		s = strings.TrimSpace(s)
+		if p, err := netip.ParsePrefix(s); err == nil {
+			if a := p.Addr(); a.Is4In6() && p.Bits() >= 96 {
+				p = netip.PrefixFrom(a.Unmap(), p.Bits()-96)
+			}
+			out = append(out, p.Masked())
+			continue
+		}
+		a, err := netip.ParseAddr(s)
+		if err != nil || a.Zone() != "" {
+			return nil, fmt.Errorf("%q is neither an address nor a CIDR range", s)
+		}
+		a = a.Unmap()
+		out = append(out, netip.PrefixFrom(a, a.BitLen()))
+	}
+	return out, nil
 }
 
 func validHeaderName(s string) bool {

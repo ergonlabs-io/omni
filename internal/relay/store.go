@@ -46,7 +46,14 @@ import (
 //
 // What waits counts against its recipient's MaxQueueBytes and MaxQueueEntries,
 // and against MaxSenderBytes and MaxSenderEntries for its sender and recipient
-// together, so that no one sender takes the whole of a recipient's queue.
+// together, so that no one sender takes the whole of a recipient's queue. It
+// counts as well against MaxOutboundBytes and MaxOutboundEntries for its sender,
+// across every recipient, and against MaxSourceBytes and MaxSourceEntries for the
+// network address it was sent from, so that throwaway keys from one address
+// can't fill the store. A delivery record counts TombstoneCost against its
+// envelope's source until it goes, so acking one's own junk doesn't free the
+// source's share. The source lives in memory only, never on disk: what a restart
+// loads counts against every cap but its source's.
 // Directories are 0700 and files 0600.
 const (
 	queueDir   = "queue"
@@ -71,6 +78,12 @@ var (
 	// errSenderQuota: the sender has MaxSenderBytes or MaxSenderEntries waiting for
 	// this recipient.
 	errSenderQuota = errors.New("sender's quota at this recipient is full")
+	// errOutboundQuota: the sender has MaxOutboundBytes or MaxOutboundEntries
+	// waiting, for every recipient together.
+	errOutboundQuota = errors.New("sender's quota at this relay is full")
+	// errSourceQuota: what was sent from the sender's network address has
+	// MaxSourceBytes or MaxSourceEntries waiting.
+	errSourceQuota = errors.New("this network address's quota at this relay is full")
 )
 
 // StoreLimits bound the offline queue.
@@ -89,6 +102,15 @@ type StoreLimits struct {
 	// recipient. Zero is no cap but the recipient's.
 	MaxSenderBytes   int64
 	MaxSenderEntries int
+	// MaxOutboundBytes and MaxOutboundEntries cap what one sender has waiting for
+	// every recipient together. Zero is no cap.
+	MaxOutboundBytes   int64
+	MaxOutboundEntries int
+	// MaxSourceBytes and MaxSourceEntries cap what was sent from one network
+	// address and waits, plus TombstoneCost bytes for each delivery record it left.
+	// Zero is no cap.
+	MaxSourceBytes   int64
+	MaxSourceEntries int
 	// DedupWindow is how long a delivery record lasts after the ack. Zero keeps it
 	// until the envelope would have expired.
 	DedupWindow time.Duration
@@ -97,6 +119,7 @@ type StoreLimits struct {
 type item struct {
 	rid      ID
 	from     ID
+	src      string // the network address it was sent from; empty once loaded from disk
 	size     int
 	received time.Time
 	drop     time.Time
@@ -106,6 +129,7 @@ type item struct {
 
 type tombstone struct {
 	from ID
+	src  string // its envelope's source, if known
 	drop time.Time
 	gen  uint64 // which record for its relay id this is, in this process
 }
@@ -166,15 +190,15 @@ func (q *queue) live(r tombRef) bool {
 	return ok && t.gen == r.gen
 }
 
-// trimTombs drops the oldest records past max, and returns how many it dropped. It
-// also forgets the places of records that have gone, once they are most of the list.
-func (q *queue) trimTombs(max int) int {
-	n := 0
+// trimTombs drops the oldest records past max, and returns them. It also forgets
+// the places of records that have gone, once they are most of the list.
+func (q *queue) trimTombs(max int) []tombstone {
+	var gone []tombstone
 	i := 0
 	for len(q.tombs) > max && i < len(q.tombOrder) {
 		if r := q.tombOrder[i]; q.live(r) {
+			gone = append(gone, q.tombs[r.rid])
 			delete(q.tombs, r.rid)
-			n++
 		}
 		i++
 	}
@@ -188,7 +212,7 @@ func (q *queue) trimTombs(max int) int {
 		}
 		q.tombOrder = live
 	}
-	return n
+	return gone
 }
 
 // Store is the relay's offline queue on disk. It holds ciphertext only, and keeps
@@ -197,10 +221,12 @@ type Store struct {
 	dir    string
 	limits StoreLimits
 
-	mu     sync.Mutex
-	queues map[ID]*queue
-	total  int64 // charged, across all queues
-	seq    uint64
+	mu       sync.Mutex
+	queues   map[ID]*queue
+	total    int64 // charged, across all queues
+	seq      uint64
+	outbound map[ID]*usage     // waiting envelopes by sender, every recipient together
+	sources  map[string]*usage // by network address: waiting envelopes, and TombstoneCost per record in bytes
 }
 
 // OpenStore opens, or makes, the queue under dataDir.
@@ -212,7 +238,7 @@ func OpenStore(dataDir string, limits StoreLimits) (*Store, error) {
 	if err := privateDir(dir); err != nil {
 		return nil, err
 	}
-	s := &Store{dir: dir, limits: limits, queues: map[ID]*queue{}}
+	s := &Store{dir: dir, limits: limits, queues: map[ID]*queue{}, outbound: map[ID]*usage{}, sources: map[string]*usage{}}
 	if err := s.load(); err != nil {
 		return nil, err
 	}
@@ -297,7 +323,7 @@ func (s *Store) load() error {
 				os.Remove(path)
 				continue
 			}
-			q.addItem(it)
+			s.addItem(q, it)
 		}
 		// Envelopes go out in the order they came.
 		slices.SortFunc(q.order, func(a, b *item) int {
@@ -306,7 +332,7 @@ func (s *Store) load() error {
 			}
 			return bytes.Compare(a.rid[:], b.rid[:])
 		})
-		if n := q.trimTombs(s.limits.MaxQueueEntries); n > 0 {
+		if gone := q.trimTombs(s.limits.MaxQueueEntries); len(gone) > 0 {
 			if err := s.rewriteAcks(to, q); err != nil {
 				return err
 			}
@@ -402,6 +428,40 @@ func (s *Store) dropTime(h Header, received time.Time) time.Time {
 	return drop
 }
 
+// addItem puts an envelope in the index, and counts it against its sender and
+// source.
+func (s *Store) addItem(q *queue, it *item) {
+	q.addItem(it)
+	charge(s.outbound, it.from, int64(it.size), 1)
+	if it.src != "" {
+		charge(s.sources, it.src, int64(it.size), 1)
+	}
+}
+
+// charge adds to what key has counted in m, and forgets a key with nothing left.
+func charge[K comparable](m map[K]*usage, key K, bytes int64, entries int) {
+	u := m[key]
+	if u == nil {
+		u = &usage{}
+		m[key] = u
+	}
+	u.bytes += bytes
+	u.entries += entries
+	if u.bytes <= 0 && u.entries <= 0 {
+		delete(m, key)
+	}
+}
+
+// dropTombs uncounts delivery records that have gone.
+func (s *Store) dropTombs(gone []tombstone) {
+	s.total -= int64(len(gone)) * TombstoneCost
+	for _, t := range gone {
+		if t.src != "" {
+			charge(s.sources, t.src, -TombstoneCost, 0)
+		}
+	}
+}
+
 // removeItem takes an envelope out of the index. Its place in q.order is cleared
 // lazily, so this is O(1) and Pending stays O(what it returns).
 func (s *Store) removeItem(q *queue, it *item) {
@@ -414,6 +474,10 @@ func (s *Store) removeItem(q *queue, it *item) {
 		if u.entries--; u.entries <= 0 {
 			delete(q.senders, it.from)
 		}
+	}
+	charge(s.outbound, it.from, -int64(it.size), -1)
+	if it.src != "" {
+		charge(s.sources, it.src, -int64(it.size), -1)
 	}
 	q.dead++
 	if q.dead > 32 && q.dead > len(q.order)/2 {
@@ -435,10 +499,11 @@ func (s *Store) envPath(to, rid ID) string {
 }
 func (s *Store) ackPath(to ID) string { return filepath.Join(s.recipientDir(to), ackLogName) }
 
-// Put queues env from a sender. It reports dup when the envelope is one the
-// relay already has or has already delivered, which is not an error: the sender
-// is retrying. The caller has parsed h from env.
-func (s *Store) Put(from ID, h Header, env []byte, now time.Time) (dup bool, err error) {
+// Put queues env from a sender, connected from the network address src (empty
+// for none). It reports dup when the envelope is one the relay already has or
+// has already delivered, which is not an error: the sender is retrying. The
+// caller has parsed h from env.
+func (s *Store) Put(from ID, src string, h Header, env []byte, now time.Time) (dup bool, err error) {
 	drop := s.dropTime(h, now)
 	if !drop.After(now) {
 		return false, errExpired
@@ -476,6 +541,12 @@ func (s *Store) Put(from ID, h Header, env []byte, now time.Time) (dup bool, err
 		(s.limits.MaxSenderEntries > 0 && mine.entries+1 > s.limits.MaxSenderEntries) {
 		return false, errSenderQuota
 	}
+	if over(s.outbound[from], size, s.limits.MaxOutboundBytes, s.limits.MaxOutboundEntries) {
+		return false, errOutboundQuota
+	}
+	if src != "" && over(s.sources[src], size, s.limits.MaxSourceBytes, s.limits.MaxSourceEntries) {
+		return false, errSourceQuota
+	}
 	if waiting+size > s.limits.MaxQueueBytes || entries+1 > s.limits.MaxQueueEntries {
 		return false, errQueueFull
 	}
@@ -498,10 +569,20 @@ func (s *Store) Put(from ID, h Header, env []byte, now time.Time) (dup bool, err
 	}
 	s.seq++
 	q = s.queueFor(h.To)
-	it := &item{rid: h.RelayID, from: from, size: len(env), received: now, drop: drop, seq: s.seq}
-	q.addItem(it)
+	it := &item{rid: h.RelayID, from: from, src: src, size: len(env), received: now, drop: drop, seq: s.seq}
+	s.addItem(q, it)
 	s.total += size
 	return false, nil
+}
+
+// over says whether one more envelope of size takes u past maxBytes or
+// maxEntries. Zero is no cap.
+func over(u *usage, size, maxBytes int64, maxEntries int) bool {
+	var have usage
+	if u != nil {
+		have = *u
+	}
+	return (maxBytes > 0 && have.bytes+size > maxBytes) || (maxEntries > 0 && have.entries+1 > maxEntries)
 }
 
 // Pending returns up to limit relay ids waiting for to, oldest first, leaving out
@@ -573,13 +654,20 @@ func (s *Store) Ack(to, rid ID, now time.Time) (bool, error) {
 		return false, err
 	}
 	q.logRecs++
-	q.addTomb(rid, tombstone{from: it.from, drop: drop})
+	q.addTomb(rid, tombstone{from: it.from, src: it.src, drop: drop})
 	s.total += TombstoneCost
-	s.total -= int64(q.trimTombs(s.limits.MaxQueueEntries)) * TombstoneCost
-	if err := os.Remove(s.envPath(to, rid)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return false, err
+	if it.src != "" {
+		charge(s.sources, it.src, TombstoneCost, 0)
 	}
+	s.dropTombs(q.trimTombs(s.limits.MaxQueueEntries))
+	// The record is written, so the envelope is delivered whether or not its file
+	// goes now: it leaves the index either way, or a retried ack would make and
+	// count a second record. A file left behind is removed on the next load,
+	// which drops envelopes that have a record.
 	s.removeItem(q, it)
+	if err := os.Remove(s.envPath(to, rid)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return true, err
+	}
 	return true, nil
 }
 
@@ -628,16 +716,16 @@ func (s *Store) Sweep(now time.Time) ([]Dropped, error) {
 			dropped = append(dropped, Dropped{To: to, RelayID: rid, Size: it.size})
 			s.removeItem(q, it)
 		}
-		expired := 0
+		var expired []tombstone
 		for rid, t := range q.tombs {
 			if !t.drop.After(now) {
 				delete(q.tombs, rid)
-				expired++
+				expired = append(expired, t)
 			}
 		}
-		s.total -= int64(expired) * TombstoneCost
+		s.dropTombs(expired)
 		q.trimTombs(len(q.tombs)) // forgets the places of the records that went
-		if expired > 0 || q.logRecs > len(q.tombs) {
+		if len(expired) > 0 || q.logRecs > len(q.tombs) {
 			if err := s.rewriteAcks(to, q); err != nil {
 				errs = append(errs, err)
 			}
@@ -723,6 +811,27 @@ func (s *Store) Tombstones(to ID) int {
 		return len(q.tombs)
 	}
 	return 0
+}
+
+// OutboundUsage is what from has waiting, for every recipient: bytes and envelopes.
+func (s *Store) OutboundUsage(from ID) (int64, int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if u := s.outbound[from]; u != nil {
+		return u.bytes, u.entries
+	}
+	return 0, 0
+}
+
+// SourceUsage is what counts against src's max_source_bytes and
+// max_source_entries.
+func (s *Store) SourceUsage(src string) (int64, int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if u := s.sources[src]; u != nil {
+		return u.bytes, u.entries
+	}
+	return 0, 0
 }
 
 // TotalBytes is what counts against max_store_bytes.

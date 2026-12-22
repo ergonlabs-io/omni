@@ -19,7 +19,7 @@ func putAck(t *testing.T, s *Store, to *device, now time.Time) []byte {
 	t.Helper()
 	env, rid := seal(t, to, []byte("x"), now.Add(30*time.Minute))
 	h, _ := ParseHeader(env)
-	if _, err := s.Put(to.id, h, env, now); err != nil {
+	if _, err := s.Put(to.id, "", h, env, now); err != nil {
 		t.Fatalf("put: %v", err)
 	}
 	if ok, err := s.Ack(to.id, rid, now); !ok || err != nil {
@@ -64,20 +64,20 @@ func TestTombstonesAreCappedAndKeptInOneLog(t *testing.T) {
 	// The oldest record went: a retry of it is queued again, which the recipient's
 	// replay state drops. The newest is still known.
 	h0, _ := ParseHeader(acked[0])
-	if dup, err := s.Put(me.id, h0, acked[0], now); dup || err != nil {
+	if dup, err := s.Put(me.id, "", h0, acked[0], now); dup || err != nil {
 		t.Fatalf("retry of the dropped record: dup %v, %v", dup, err)
 	}
 	if ok, err := s.Ack(me.id, h0.RelayID, now); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
 	h5, _ := ParseHeader(acked[5])
-	if dup, err := s.Put(me.id, h5, acked[5], now); !dup || err != nil {
+	if dup, err := s.Put(me.id, "", h5, acked[5], now); !dup || err != nil {
 		t.Fatalf("retry of a kept record: dup %v, %v", dup, err)
 	}
 	// Other recipients aren't affected.
 	env2, _ := seal(t, other, []byte("x"), now.Add(30*time.Minute))
 	h2, _ := ParseHeader(env2)
-	if _, err := s.Put(me.id, h2, env2, now); err != nil {
+	if _, err := s.Put(me.id, "", h2, env2, now); err != nil {
 		t.Fatal(err)
 	}
 
@@ -109,7 +109,7 @@ func TestTombstonesAreCappedAndKeptInOneLog(t *testing.T) {
 	if info, _ := os.Stat(s.ackPath(me.id)); info.Size() != int64(len(ackMagic)+5*ackRecLen) {
 		t.Fatalf("log is %d bytes after reopening, want the 5 kept", info.Size())
 	}
-	if dup, err := s.Put(me.id, h0, acked[0], now); !dup || err != nil {
+	if dup, err := s.Put(me.id, "", h0, acked[0], now); !dup || err != nil {
 		t.Fatalf("retry after restart: dup %v, %v", dup, err)
 	}
 	if got := s.TotalBytes(); got != 5*TombstoneCost+int64(len(env2)) {
@@ -144,7 +144,7 @@ func TestTombstonesCountAgainstTheStore(t *testing.T) {
 	putAck(t, s, me, now) // fits: two records and one envelope
 	env, _ := seal(t, me, []byte("x"), now.Add(time.Hour))
 	h, _ := ParseHeader(env)
-	if _, err := s.Put(me.id, h, env, now); !errors.Is(err, errStoreFull) {
+	if _, err := s.Put(me.id, "", h, env, now); !errors.Is(err, errStoreFull) {
 		t.Fatalf("got %v, want the store full", err)
 	}
 }
@@ -193,7 +193,7 @@ func TestPendingKeepsOrderAcrossAcks(t *testing.T) {
 	for range 200 {
 		env, rid := seal(t, me, []byte("x"), now.Add(time.Hour))
 		h, _ := ParseHeader(env)
-		if _, err := s.Put(me.id, h, env, now); err != nil {
+		if _, err := s.Put(me.id, "", h, env, now); err != nil {
 			t.Fatal(err)
 		}
 		rids = append(rids, rid)

@@ -538,7 +538,7 @@ func TestStoreClearsHalfWrittenFiles(t *testing.T) {
 	bob := newDevice(t)
 	env, _ := seal(t, bob, []byte("x"), time.Now().Add(time.Hour))
 	h, _ := ParseHeader(env)
-	if _, err := s.Put(ID{1}, h, env, time.Now()); err != nil {
+	if _, err := s.Put(ID{1}, "", h, env, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	tmp := filepath.Join(s.recipientDir(bob.id), tmpPrefix+"123")

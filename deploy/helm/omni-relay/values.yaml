@@ -15,6 +15,10 @@ service:
   type: ClusterIP
   port: 443
   annotations: {}
+  # For a LoadBalancer or NodePort Service, "Local" keeps each client's own
+  # address, which the relay's per-source limits count by. "Cluster" (the
+  # Kubernetes default) makes clients look like cluster nodes.
+  externalTrafficPolicy: ""
 
 # The backend always speaks HTTPS. Configure your controller for HTTPS upstreams
 # or TLS passthrough; plain HTTP upstreams cannot reach the relay.
@@ -25,6 +29,11 @@ ingress:
   host: relay.example.com
   # Existing edge TLS Secret. Empty omits spec.tls (e.g. TLS passthrough).
   tlsSecretName: ""
+  # Behind an ingress every client comes from the controller's address. Set
+  # relay.clientIPHeader and relay.trustedProxies so the relay can tell them
+  # apart, or set this to accept that they share one source's limits (with TLS
+  # passthrough, which carries no header).
+  sharedSource: false
 
 persistence:
   # Empty creates a PVC retained on uninstall. Set to reuse an existing claim.
@@ -39,6 +48,17 @@ relay:
   retention: 168h
   maxStoreBytes: 4294967296
   maxConnections: 1000
+  # Per network address, so that a few addresses with throwaway keys can't hold
+  # them all: a sixtieth of maxConnections. Raise it for many devices behind one
+  # address, such as an office.
+  maxConnectionsPerSource: 16
+  # The header the ingress controller puts each client's address in, such as
+  # X-Forwarded-For. Read only on connections from trustedProxies.
+  clientIPHeader: ""
+  # Addresses or CIDR ranges of the ingress controller's pods only, never the
+  # whole pod CIDR: other pods, and traffic a NodePort or LoadBalancer Service
+  # translates, can come from there. Needs service.type ClusterIP.
+  trustedProxies: []
   # Additional nonsecret flags from omni-relay -help, such as rate limits.
   extraArgs: []
 

@@ -49,6 +49,14 @@ relay-image:
 relay-chart-check:
 	helm lint deploy/helm/omni-relay
 	helm template omni-relay deploy/helm/omni-relay >/dev/null
+	@# An ingress makes every client one source unless the relay is told whom it carries.
+	! helm template omni-relay deploy/helm/omni-relay --set ingress.enabled=true >/dev/null 2>&1
+	! helm template omni-relay deploy/helm/omni-relay --set relay.clientIPHeader=X-Forwarded-For >/dev/null 2>&1
+	! helm template omni-relay deploy/helm/omni-relay --set relay.clientIPHeader=X-Forwarded-For \
+		--set 'relay.trustedProxies={10.42.0.0/16}' --set service.type=LoadBalancer >/dev/null 2>&1
+	helm template omni-relay deploy/helm/omni-relay --set ingress.enabled=true \
+		--set relay.clientIPHeader=X-Forwarded-For --set 'relay.trustedProxies={10.42.0.0/16}' \
+		| grep -q -- '-trusted-proxies=10.42.0.0/16'
 
 test:
 	$(GOTEST) -timeout=$(TEST_TIMEOUT) ./...

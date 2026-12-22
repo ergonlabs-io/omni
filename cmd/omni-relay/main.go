@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -89,7 +90,18 @@ func parse(args []string, stderr io.Writer) (relay.Config, bool, error) {
 		maxSenderEnts  = fs.Int("max-sender-entries", def.MaxSenderEntries, "most envelopes one sender may have queued for one device")
 		dedupWindow    = fs.Duration("dedup-window", def.DedupWindow.D(), "how long a delivered envelope is remembered")
 		maxBoxesSrc    = fs.Int("max-mailboxes-per-source", def.MaxMailboxesPerSource, "most open pairing mailboxes from one network address")
-		clientIPHeader = fs.String("client-ip-header", def.ClientIPHeader, "header a local TLS proxy puts the client address in (loopback connections only)")
+		clientIPHeader = fs.String("client-ip-header", def.ClientIPHeader, "header a proxy puts the client address in (read only from -trusted-proxies)")
+		trustedProxies = fs.String("trusted-proxies", strings.Join(def.TrustedProxies, ","), "comma-separated addresses or CIDR ranges whose -client-ip-header is believed")
+		ipv6Prefix     = fs.Int("ipv6-source-prefix", def.IPv6SourcePrefix, "leading bits of an IPv6 address that count as one source")
+		maxConnsSrc    = fs.Int("max-connections-per-source", def.MaxConnectionsPerSource, "most open connections from one network address")
+		maxOutBytes    = fs.Int64("max-outbound-bytes", def.MaxOutboundBytes, "most bytes one sender may have queued, for every device together")
+		maxOutEntries  = fs.Int("max-outbound-entries", def.MaxOutboundEntries, "most envelopes one sender may have queued, for every device together")
+		maxSrcBytes    = fs.Int64("max-source-bytes", def.MaxSourceBytes, "most bytes queued from one network address")
+		maxSrcEntries  = fs.Int("max-source-entries", def.MaxSourceEntries, "most envelopes queued from one network address")
+		maxListsSrc    = fs.Int("max-allow-lists-per-source", def.MaxAllowListsPerSource, "most allow-lists published from one network address")
+		maxBoxesDev    = fs.Int("max-mailboxes-per-device", def.MaxMailboxesPerDevice, "most open pairing mailboxes for one device")
+		srcRate        = fs.Float64("source-rate-per-second", def.SourceRatePerSecond, "connections and messages one network address may send per second")
+		srcBurst       = fs.Int("source-rate-burst", def.SourceRateBurst, "connections and messages one network address may send in a burst")
 	)
 	if err := fs.Parse(args); err != nil {
 		return def, false, err
@@ -156,7 +168,41 @@ func parse(args []string, stderr io.Writer) (relay.Config, bool, error) {
 			cfg.MaxMailboxesPerSource = *maxBoxesSrc
 		case "client-ip-header":
 			cfg.ClientIPHeader = *clientIPHeader
+		case "trusted-proxies":
+			cfg.TrustedProxies = splitList(*trustedProxies)
+		case "ipv6-source-prefix":
+			cfg.IPv6SourcePrefix = *ipv6Prefix
+		case "max-connections-per-source":
+			cfg.MaxConnectionsPerSource = *maxConnsSrc
+		case "max-outbound-bytes":
+			cfg.MaxOutboundBytes = *maxOutBytes
+		case "max-outbound-entries":
+			cfg.MaxOutboundEntries = *maxOutEntries
+		case "max-source-bytes":
+			cfg.MaxSourceBytes = *maxSrcBytes
+		case "max-source-entries":
+			cfg.MaxSourceEntries = *maxSrcEntries
+		case "max-allow-lists-per-source":
+			cfg.MaxAllowListsPerSource = *maxListsSrc
+		case "max-mailboxes-per-device":
+			cfg.MaxMailboxesPerDevice = *maxBoxesDev
+		case "source-rate-per-second":
+			cfg.SourceRatePerSecond = *srcRate
+		case "source-rate-burst":
+			cfg.SourceRateBurst = *srcBurst
 		}
 	})
 	return cfg, false, nil
+}
+
+// splitList reads a comma-separated flag. Empty is an empty list: with it, no
+// proxy is trusted.
+func splitList(s string) []string {
+	var out []string
+	for _, v := range strings.Split(s, ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
