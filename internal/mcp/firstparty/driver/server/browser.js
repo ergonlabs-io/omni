@@ -55,6 +55,8 @@ const TYPED_MAX = 64;
 // TYPED_EVERY is how often what fields hold is looked at while the person has the
 // browser, so text typed and submitted in a window omni can't see is still caught.
 const TYPED_EVERY = 400;
+// LOOK_WAIT is how long one frame gets to say what its fields hold.
+const LOOK_WAIT = 2000;
 // The user name the daemon's egress proxy takes. Its password comes from the secret
 // (see package egress), so it never travels anywhere the secret doesn't.
 const EGRESS_USER = 'omni';
@@ -3080,37 +3082,53 @@ const frameIDs = new WeakMap();
 let nextFrame = 1;
 
 // lookAtFields notes what every field of every page holds, while the person holds
-// the browser. It reads values only, and keeps them in memory.
-async function lookAtFields() {
+// the browser. It reads values only, and keeps them in memory. A look already going
+// is the one a caller gets, so the hand-back can wait for it.
+function lookAtFields() {
   const f = state.fields;
-  if (!f || f.looking || !state.ctx) return;
-  f.looking = true;
-  try {
-    for (const p of state.ctx.pages()) {
-      if (p.isClosed()) continue;
-      for (const frame of p.frames()) {
-        if (!frameIDs.has(frame)) frameIDs.set(frame, nextFrame++);
-        const id = frameIDs.get(frame);
-        const values = await inFrame(frame, 'values', f.token).catch(() => null);
-        if (!Array.isArray(values)) continue;
-        for (const [n, v] of values) {
-          const key = `${id}:${n}`;
-          if (!f.was.has(key)) f.was.set(key, f.first ? v : '');
-          if (f.was.get(key) !== v) noteTyped(p, false, state.typist);
-          f.now.set(key, v);
-        }
+  if (!f || !state.ctx) return Promise.resolve();
+  if (!f.looking) f.looking = lookOnce(f).finally(() => { f.looking = null; });
+  return f.looking;
+}
+
+// orAfter is p, or instead once ms have passed without it settling.
+function orAfter(ms, p, instead) {
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(() => resolve(instead), ms); });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
+
+const STUCK = Symbol('stuck');
+
+async function lookOnce(f) {
+  for (const p of state.ctx.pages()) {
+    if (p.isClosed()) continue;
+    for (const frame of p.frames()) {
+      if (!frameIDs.has(frame)) frameIDs.set(frame, nextFrame++);
+      const id = frameIDs.get(frame);
+      const values = await orAfter(LOOK_WAIT, inFrame(frame, 'values', f.token).catch(() => null), STUCK);
+      if (values === STUCK) {
+        // A page that doesn't answer can't hold up the hand-back, or the person could
+        // never give the browser back. What it holds is unknown, so it counts as typed in.
+        noteTyped(p, false, state.typist);
+        continue;
+      }
+      if (!Array.isArray(values)) continue;
+      for (const [n, v] of values) {
+        const key = `${id}:${n}`;
+        if (!f.was.has(key)) f.was.set(key, f.first ? v : '');
+        if (f.was.get(key) !== v) noteTyped(p, false, state.typist);
+        f.now.set(key, v);
       }
     }
-    f.first = false;
-  } finally {
-    f.looking = false;
   }
+  f.first = false;
 }
 
 // holdOn starts noting the fields: what they hold now is the page's, not the person's.
 async function holdOn() {
   if (state.fields) return;
-  state.fields = { token: `__omni_${crypto.randomBytes(8).toString('hex')}`, was: new Map(), now: new Map(), first: true, looking: false };
+  state.fields = { token: `__omni_${crypto.randomBytes(8).toString('hex')}`, was: new Map(), now: new Map(), first: true, looking: null };
   state.keys = [];
   await lookAtFields();
   state.fieldsDue = setInterval(() => lookAtFields().catch(() => {}), TYPED_EVERY);
@@ -3122,6 +3140,9 @@ async function holdOff() {
   if (!f) return;
   clearInterval(state.fieldsDue);
   state.fieldsDue = null;
+  // A look the timer started may have passed a page before the person's last typing
+  // there, so it is waited for and then one more is taken, of every page as it is now.
+  if (f.looking) await f.looking.catch(() => {});
   await lookAtFields().catch(() => {});
   state.fields = null;
   // Whatever the fields showed, a page open during the hold may have had typing.
