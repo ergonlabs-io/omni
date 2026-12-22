@@ -50,8 +50,24 @@ const HIDDEN = '[hidden by omni]';
 const KEYCHAIN_DEFAULTS = ['--use-mock-keychain', '--password-store=basic'];
 // TYPED is what stands for something the person typed while they had the browser.
 const TYPED = '[typed by the person]';
-// TYPED_MAX bounds how many of the person's typed texts are kept to hide.
-const TYPED_MAX = 64;
+// What is kept of the person's typing to hide is bounded, since it lives in memory for
+// the browser's life and every read is searched for each text. Past either bound the
+// oldest text goes, and can then show again: a person would have to type in more
+// fields than a long day of signing in has before that happens.
+const TYPED_MAX = 256;
+const TYPED_CHARS = 4 << 20;
+// TYPED_MIN is the shortest text hidden. A text of one or two characters would blank
+// out every place those letters show up in every read, which leaves a page unreadable;
+// and the short secrets there are (a PIN, a code) are in fields the reads hide anyway,
+// whoever typed them (secretField).
+const TYPED_MIN = 3;
+// A look at the fields takes up to FIELDS_MAX filled fields of a frame and VALUE_MAX
+// of each one's value, LOOK_CHARS in all. They bound what one frame can make a look
+// carry. A field past them is still heard when the person types in it (holdOn); only
+// a value a page script set there goes unseen.
+const FIELDS_MAX = 1000;
+const VALUE_MAX = 1 << 20;
+const LOOK_CHARS = 4 << 20;
 // TYPED_EVERY is how often what fields hold is looked at while the person has the
 // browser, so text typed and submitted in a window omni can't see is still caught.
 const TYPED_EVERY = 400;
@@ -357,12 +373,14 @@ const state = {
   // or of text, not an address. It lives in this process only and is never written,
   // so it ends with the process: when the browser stops idle, or the daemon restarts.
   typed: [],
+  // typedMine is which of typed came from the person's own input, kept longest.
+  typedMine: new Set(),
   // fields is what each field held while the person had the browser: the value it had
-  // when they took over, and the latest, by frame and the field's number in it.
+  // when they took over, and the latest, by frame, document and the field's number in
+  // it; and what the person's own input events said the fields held (holdOn).
   fields: null,
   // keys is what the person typed through the pane, as it came, until hand-back.
   keys: [],
-  fieldsDue: null,
   // actor is who is acting now, for marking the tabs each one opens.
   actor: 'agent',
   // viewport is every page's size: VIEWPORT, or the pane's while one watches, so the
@@ -2670,21 +2688,31 @@ function inPage(el, req) {
       return null;
     }
     case 'values': {
-      // What each field holds now, by a number the field keeps for this takeover.
+      // What each field holds now, by a number the field keeps for this takeover. The
+      // numbers belong to this document, which doc names, so the driver keeps them
+      // apart from those of the document the frame had before (or has again, from the
+      // back-forward cache).
+      const [fieldsMax, valueMax, charsMax] = typed;
       const ids = win[token] || (win[token] = new WeakMap());
-      if (win[token + 'n'] === undefined) win[token + 'n'] = 0;
+      if (win[token + 'n'] === undefined) {
+        win[token + 'n'] = 0;
+        win[token + 'd'] = `${Date.now().toString(36)}.${Math.random().toString(36).slice(2)}`;
+      }
       const out = [];
+      let chars = 0;
       walk((e) => {
         const tag = e.tagName;
         const type = (e.getAttribute('type') || '').toLowerCase();
         const field = (tag === 'INPUT' && !['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'image', 'hidden', 'range', 'color'].includes(type)) || tag === 'TEXTAREA';
         const value = field ? String(e.value || '') : e.isContentEditable && !(e.parentElement && e.parentElement.isContentEditable) ? String(e.innerText || '') : '';
-        if (!value || out.length >= 200) return false;
+        if (!value || out.length >= fieldsMax || chars >= charsMax) return false;
         if (!ids.has(e)) ids.set(e, win[token + 'n']++);
-        out.push([ids.get(e), value.slice(0, 4096)]);
+        const v = value.slice(0, Math.min(valueMax, charsMax - chars));
+        chars += v.length;
+        out.push([ids.get(e), v]);
         return false;
       });
-      return out;
+      return { doc: win[token + 'd'], fields: out };
     }
     case 'facts': {
       const b = bounds();
@@ -3047,19 +3075,35 @@ function inFrame(frame, op, token, typed) {
 // model gets afterwards goes without them. A secret field's value goes anyway.
 //
 // The daemon sees what goes through the pane. What is typed in Chrome's own window
-// it doesn't, so the fields of every page are looked at while the person holds the
-// browser, and each field's last value counts if it changed.
+// it doesn't, so while the person holds the browser every trusted input event in a
+// field is heard as it happens (pageTyped), and the fields of every page are looked at
+// too, for what a page script set on their behalf; each field's last value counts if
+// it changed. The keys the pane sent count as well, which is what catches a field a
+// page took away before either saw it.
 
-// typedForms is every typed text, with the forms an address gives it.
+// typedForms is every typed text, with the forms an address gives it. It is kept until
+// the texts change, as every read and every log line goes through it.
+const formsCache = { gen: -1, forms: [] };
+let typedGen = 0;
+
 function typedForms() {
+  if (formsCache.gen === typedGen) return formsCache.forms;
   const out = new Set();
   for (const t of state.typed) {
-    for (const v of [t, t.trim(), encodeURIComponent(t.trim()), encodeURIComponent(t.trim()).replace(/%20/g, '+')]) {
-      if (v.length >= 3) out.add(v);
+    const forms = [t, t.trim()];
+    try {
+      forms.push(encodeURIComponent(t.trim()), encodeURIComponent(t.trim()).replace(/%20/g, '+'));
+    } catch {
+      // A text cut inside a character has no address form; the text itself still goes.
+    }
+    for (const v of forms) {
+      if (v.length >= TYPED_MIN) out.add(v);
     }
   }
   // Longest first, so a text inside another doesn't leave the rest showing.
-  return [...out].sort((a, b) => b.length - a.length);
+  formsCache.forms = [...out].sort((a, b) => b.length - a.length);
+  formsCache.gen = typedGen;
+  return formsCache.forms;
 }
 
 // hideTyped takes the person's typed texts out of text the model or a log may get.
@@ -3070,12 +3114,28 @@ function hideTyped(text, instead) {
   return out;
 }
 
-function addTyped(t) {
+// addTyped keeps a text to hide. mine says it came from the person's own input (their
+// input events or the pane's keys) and not from a field a page script could have set:
+// past the bounds, the page's go first, so a page that fills many fields of its own
+// can't push out what the person typed on another site.
+function addTyped(t, mine) {
   const v = String(t || '');
-  if (v.trim().length < 3) return;
+  if (v.trim().length < TYPED_MIN) return;
   state.typed = state.typed.filter((x) => x !== v);
   state.typed.push(v);
-  while (state.typed.length > TYPED_MAX) state.typed.shift();
+  if (mine) state.typedMine.add(v);
+  let chars = 0;
+  for (const x of state.typed) chars += x.length;
+  while (state.typed.length > TYPED_MAX || (chars > TYPED_CHARS && state.typed.length > 1)) {
+    // The oldest of the page's goes, even when it is the one just added; with none of
+    // the page's left, the oldest of all.
+    let i = state.typed.findIndex((x) => !state.typedMine.has(x));
+    if (i < 0) i = 0;
+    const [gone] = state.typed.splice(i, 1);
+    chars -= gone.length;
+    if (!state.typed.includes(gone)) state.typedMine.delete(gone);
+  }
+  typedGen++;
 }
 
 const frameIDs = new WeakMap();
@@ -3084,8 +3144,7 @@ let nextFrame = 1;
 // lookAtFields notes what every field of every page holds, while the person holds
 // the browser. It reads values only, and keeps them in memory. A look already going
 // is the one a caller gets, so the hand-back can wait for it.
-function lookAtFields() {
-  const f = state.fields;
+function lookAtFields(f) {
   if (!f || !state.ctx) return Promise.resolve();
   if (!f.looking) f.looking = lookOnce(f).finally(() => { f.looking = null; });
   return f.looking;
@@ -3100,65 +3159,272 @@ function orAfter(ms, p, instead) {
 
 const STUCK = Symbol('stuck');
 
+// What a hold keeps of the fields it looked at is bounded, as a page can make a new
+// document, or say it is one, as often as it likes. Each frame has a budget of its own,
+// across its documents, so one page can't use up what another's sign-in needs; and
+// the hold has one in all, for memory. Past either, a field's new value isn't kept and
+// its page counts as typed in; what was kept before stays.
+const FRAME_KEYS = 4096;
+const FRAME_CHARS = 8 << 20;
+const NOW_KEYS = 65536;
+const NOW_CHARS = 64 << 20;
+
 async function lookOnce(f) {
-  for (const p of state.ctx.pages()) {
-    if (p.isClosed()) continue;
-    for (const frame of p.frames()) {
-      if (!frameIDs.has(frame)) frameIDs.set(frame, nextFrame++);
-      const id = frameIDs.get(frame);
-      const values = await orAfter(LOOK_WAIT, inFrame(frame, 'values', f.token).catch(() => null), STUCK);
-      if (values === STUCK) {
-        // A page that doesn't answer can't hold up the hand-back, or the person could
-        // never give the browser back. What it holds is unknown, so it counts as typed in.
-        noteTyped(p, false, state.typist);
-        continue;
-      }
-      if (!Array.isArray(values)) continue;
-      for (const [n, v] of values) {
-        const key = `${id}:${n}`;
-        if (!f.was.has(key)) f.was.set(key, f.first ? v : '');
-        if (f.was.get(key) !== v) noteTyped(p, false, state.typist);
-        f.now.set(key, v);
+  try {
+    for (const p of state.ctx.pages()) {
+      if (p.isClosed()) continue;
+      await orAfter(LOOK_WAIT, typedAttach(f, p, null), STUCK);
+      for (const frame of p.frames()) {
+        if (frame !== p.mainFrame()) await orAfter(LOOK_WAIT, typedAttach(f, p, frame), STUCK);
+        if (!frameIDs.has(frame)) frameIDs.set(frame, nextFrame++);
+        const id = frameIDs.get(frame);
+        const values = await orAfter(LOOK_WAIT, inFrame(frame, 'values', f.token, [FIELDS_MAX, VALUE_MAX, LOOK_CHARS]).catch(() => null), STUCK);
+        if (values === STUCK) {
+          // A page that doesn't answer can't hold up the hand-back, or the person could
+          // never give the browser back. What it holds is unknown, so it counts as typed in.
+          noteTyped(p, false, f.who);
+          continue;
+        }
+        if (!values || typeof values.doc !== 'string' || !Array.isArray(values.fields)) continue;
+        // A frame's field numbers start again in each document it shows, so the
+        // document is part of the key: a password field on the second page of a sign-in
+        // must not take the place of the name typed on the first.
+        const doc = values.doc.slice(0, 64);
+        const budget = f.budgets.get(id) || { keys: 0, chars: 0 };
+        f.budgets.set(id, budget);
+        for (const [n, v] of values.fields) {
+          if (typeof v !== 'string') continue;
+          const key = `${id}:${doc}:${n}`;
+          const before = f.now.get(key);
+          const fresh = before === undefined;
+          const was = fresh ? (f.first ? v : '') : f.was.get(key);
+          const keys = fresh ? 1 : 0;
+          const chars = v.length - (fresh ? 0 : before.length) + (fresh ? was.length : 0);
+          if (budget.keys + keys > FRAME_KEYS || budget.chars + chars > FRAME_CHARS || f.nowKeys + keys > NOW_KEYS || f.nowChars + chars > NOW_CHARS) {
+            noteTyped(p, false, f.who);
+            continue;
+          }
+          budget.keys += keys;
+          budget.chars += chars;
+          f.nowKeys += keys;
+          f.nowChars += chars;
+          if (fresh) f.was.set(key, was);
+          if (was !== v) noteTyped(p, false, f.who);
+          f.now.set(key, v);
+        }
       }
     }
+  } finally {
+    // A look that stopped partway leaves the rest unseen, not the page's: a field first
+    // seen in a later look is taken as filled during the hold.
+    f.first = false;
   }
-  f.first = false;
+}
+
+// What the person's own input events said, heard as they happen, so text typed and
+// sent before the next look, or after the last look passed its page, still counts.
+// A listener in an isolated world of each page and frame (as the recorder's are) hears
+// every trusted input event and sends the field's value; the binding exists only in
+// that world, so no page script can call it. A page can still make trusted input
+// events of its own (execCommand), so what is kept is bounded: per document, so many
+// fields and so much text; per session (a page, or a frame of its own), so many
+// documents; and in all, for memory. A page that goes past its own bounds uses up
+// only its own: past them it counts as typed in, which is all an unseen field would
+// have done. A frame of the page's own process shares the page's session, so it can
+// use up that page's documents: such a frame is the same site as the page.
+const HEARD_DOC_FIELDS = 64;
+const HEARD_DOC_CHARS = 4 << 20;
+const HEARD_DOCS = 256;
+const HEARD_CHARS = 64 << 20;
+
+// pageTyped runs in the isolated world of every document while the person holds the
+// browser. For each trusted input event in a field it sends the document's id, the
+// field's number and its value, a line each, so the driver reads them without parsing.
+function pageTyped(binding, valueMax) {
+  const doc = document;
+  const call = window[binding];
+  // Once per document: a document gets the script both at once and as it starts.
+  if (typeof call !== 'function' || doc[binding]) return;
+  doc[binding] = true;
+  const id = `${Date.now().toString(36)}.${Math.random().toString(36).slice(2)}`;
+  const ids = new WeakMap();
+  let n = 0;
+  const notText = new Set(['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'image', 'hidden', 'range', 'color']);
+  const valueOf = (e) => {
+    if (!e || e.nodeType !== 1) return null;
+    if (e.tagName === 'INPUT') return notText.has(String(e.type || '').toLowerCase()) ? null : [e, String(e.value || '')];
+    if (e.tagName === 'TEXTAREA') return [e, String(e.value || '')];
+    if (!e.isContentEditable) return null;
+    let host = e;
+    while (host.parentElement && host.parentElement.isContentEditable) host = host.parentElement;
+    return [host, String(host.innerText || '')];
+  };
+  const heard = (ev) => {
+    if (!ev.isTrusted) return;
+    const path = typeof ev.composedPath === 'function' ? ev.composedPath() : [];
+    const got = valueOf(path[0] || ev.target);
+    if (!got) return;
+    const [e, v] = got;
+    if (!ids.has(e)) ids.set(e, n++);
+    try {
+      call(`${id}\n${ids.get(e)}\n${v.slice(0, valueMax)}`);
+    } catch {
+      // The hold is over, and the driver no longer listens.
+    }
+  };
+  doc.addEventListener('input', heard, true);
+  doc.addEventListener('change', heard, true);
+}
+
+// typedAttach puts the listener into a page, or into a frame that has its own session
+// (a cross-process frame; a same-process one is in its page's), once per hold. A frame
+// that had none is tried again once it is somewhere else, as a frame that goes to
+// another site gets a process of its own. Each gets a session of its own, so detaching
+// it at hand-back takes the script and the binding with it.
+async function typedAttach(f, pg, frame) {
+  const at = frame || pg;
+  if (f.closing || f.attached.has(at)) return;
+  const url = frame ? frame.url() : '';
+  if (f.tried.get(at) === url) return;
+  f.tried.set(at, url);
+  let cdp;
+  try {
+    cdp = await pg.context().newCDPSession(frame || pg);
+  } catch {
+    return;
+  }
+  f.attached.add(at);
+  if (f.closing) {
+    await orAfter(LOOK_WAIT, cdp.detach().catch(() => {}), STUCK);
+    return;
+  }
+  const w = { cdp, on: null, docs: new Map() };
+  w.on = (ev) => typedHeard(f, pg, w, ev);
+  f.watch.push(w);
+  try {
+    cdp.on('Runtime.bindingCalled', w.on);
+    await cdp.send('Runtime.enable');
+    await cdp.send('Runtime.addBinding', { name: f.binding, executionContextName: f.world });
+    await cdp.send('Page.enable');
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: f.source, worldName: f.world, runImmediately: true });
+  } catch {
+    // A page closing as it is reached has nothing more to hear.
+  }
+}
+
+function typedHeard(f, pg, w, ev) {
+  if (!ev || ev.name !== f.binding || !f.open) return;
+  noteTyped(pg, false, f.who);
+  const payload = String(ev.payload || '');
+  const a = payload.indexOf('\n');
+  const b = a < 0 ? -1 : payload.indexOf('\n', a + 1);
+  if (a < 1 || a > 64 || b < 0) return;
+  const id = payload.slice(0, a);
+  const n = Number(payload.slice(a + 1, b));
+  if (!Number.isInteger(n) || n < 0) return;
+  const v = payload.slice(b + 1, b + 1 + VALUE_MAX);
+  let d = w.docs.get(id);
+  if (!d) {
+    if (w.docs.size >= HEARD_DOCS) return;
+    d = { fields: new Map(), chars: 0 };
+    w.docs.set(id, d);
+  }
+  const before = d.fields.get(n);
+  if (before === undefined && d.fields.size >= HEARD_DOC_FIELDS) return;
+  const chars = v.length - (before === undefined ? 0 : before.length);
+  if (d.chars + chars > HEARD_DOC_CHARS || f.heardChars + chars > HEARD_CHARS) return;
+  d.chars += chars;
+  f.heardChars += chars;
+  d.fields.set(n, v);
+}
+
+// typedDetach stops hearing a session. The binding is taken away first: its answer
+// comes after every call the page made before it, so nothing the person typed up to
+// then is lost. A session that doesn't answer gets LOOK_WAIT; its page counts as typed
+// in anyway at hand-back.
+async function typedDetach(f, w) {
+  await orAfter(LOOK_WAIT, w.cdp.send('Runtime.removeBinding', { name: f.binding }).catch(() => {}), STUCK);
+  w.cdp.off('Runtime.bindingCalled', w.on);
+  await orAfter(LOOK_WAIT, w.cdp.detach().catch(() => {}), STUCK);
 }
 
 // holdOn starts noting the fields: what they hold now is the page's, not the person's.
 async function holdOn() {
   if (state.fields) return;
-  state.fields = { token: `__omni_${crypto.randomBytes(8).toString('hex')}`, was: new Map(), now: new Map(), first: true, looking: null };
+  const hex = crypto.randomBytes(8).toString('hex');
+  const f = {
+    token: `__omni_${hex}`,
+    binding: `__omni_typed_${hex}`,
+    world: `omni_typed_${hex}`,
+    source: '',
+    was: new Map(),
+    now: new Map(),
+    nowKeys: 0,
+    nowChars: 0,
+    budgets: new Map(),
+    heardChars: 0,
+    first: true,
+    looking: null,
+    open: true,
+    closing: false,
+    who: state.typist,
+    watch: [],
+    tried: new WeakMap(),
+    attached: new WeakSet(),
+    due: null,
+    onPage: null,
+  };
+  f.source = `(${pageTyped.toString()})(${JSON.stringify(f.binding)}, ${VALUE_MAX});`;
+  state.fields = f;
   state.keys = [];
-  await lookAtFields();
-  state.fieldsDue = setInterval(() => lookAtFields().catch(() => {}), TYPED_EVERY);
+  // A tab opened during the hold is heard from its start, not from the next look.
+  if (state.ctx) {
+    f.onPage = (p) => { typedAttach(f, p, null).catch(() => {}); };
+    state.ctx.on('page', f.onPage);
+  }
+  // A first look that fails leaves the next one to take the fields as they are then;
+  // the hold goes on either way.
+  await lookAtFields(f).catch(() => {});
+  if (!f.closing && state.fields === f) f.due = setInterval(() => lookAtFields(f).catch(() => {}), TYPED_EVERY);
 }
 
-// holdOff keeps what the person typed, from the fields and from the pane's keys.
+// holdOff keeps what the person typed: from the fields, from their input events and
+// from the pane's keys.
 async function holdOff() {
   const f = state.fields;
   if (!f) return;
-  clearInterval(state.fieldsDue);
-  state.fieldsDue = null;
+  // Taken at once, so a hold that starts while this one ends gets a clean start.
+  state.fields = null;
+  clearInterval(f.due);
+  f.due = null;
+  if (f.onPage && state.ctx) state.ctx.off('page', f.onPage);
+  const keys = state.keys;
+  state.keys = [];
   // A look the timer started may have passed a page before the person's last typing
   // there, so it is waited for and then one more is taken, of every page as it is now.
   if (f.looking) await f.looking.catch(() => {});
-  await lookAtFields().catch(() => {});
-  state.fields = null;
+  await lookAtFields(f).catch(() => {});
+  // Then each page's listener is heard out, which covers typing after that last look.
+  // Nothing attaches from here on: a session still being made detaches itself.
+  f.closing = true;
+  await Promise.all(f.watch.map((w) => typedDetach(f, w)));
+  f.open = false;
   // Whatever the fields showed, a page open during the hold may have had typing.
-  if (state.ctx) for (const p of state.ctx.pages()) if (!p.isClosed()) noteTyped(p, false, state.typist);
-  for (const [key, v] of f.now) if (v !== f.was.get(key)) addTyped(v);
+  if (state.ctx) for (const p of state.ctx.pages()) if (!p.isClosed()) noteTyped(p, false, f.who);
+  // What a page could have set itself goes in first, so that past the bounds it is
+  // what goes first too: the person's own input events and keys are added last.
+  for (const [key, v] of f.now) if (v !== f.was.get(key)) addTyped(v, false);
+  for (const w of f.watch) for (const d of w.docs.values()) for (const v of d.fields.values()) addTyped(v, true);
   let run = '';
-  for (const k of state.keys) {
+  for (const k of keys) {
     if (k === '\n') {
-      addTyped(run);
+      addTyped(run, true);
       run = '';
     } else if (k === '\b') run = run.slice(0, -1);
     else run += k;
   }
-  addTyped(run);
-  state.keys = [];
-  state.typist = null;
+  addTyped(run, true);
+  if (!state.fields) state.typist = null;
 }
 
 // heard keeps the text of the person's own key events, to hide after hand-back.

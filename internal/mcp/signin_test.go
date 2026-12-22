@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 )
 
 // signInSite is a practice site with a sign-in form, on loopback. It is never a real
@@ -90,6 +92,33 @@ func (s *signInSite) serve(w http.ResponseWriter, r *http.Request) {
 		// the page fills the field a moment after it loads, as their typing would.
 		io.WriteString(w, page("Profile", `<main><h1>Profile</h1><label>Display name <input id="n" type="text" autocomplete="off"></label>
 <script>setTimeout(() => { document.getElementById('n').value = 'window-typed-5521'; fetch('/ping/typed'); }, 600);</script></main>`))
+	case "/idfirst":
+		// A sign-in that asks for the name on one page and the password on the next, both
+		// filled where omni can't see, as in Chrome's own window. Each page sends itself on
+		// a little after it is filled, so the driver's looks see each value once.
+		io.WriteString(w, page("Sign in", `<main><h1>Who are you?</h1><form id="f" action="/idnext" method="post">
+<label>Username <input name="username" type="text" autocomplete="off"></label></form>
+<script>setTimeout(() => { document.querySelector('input').value = 'window-user-6610'; fetch('/ping/user');
+setTimeout(() => document.getElementById('f').submit(), 1500); }, 600);</script></main>`))
+	case "/idnext":
+		body, _ := io.ReadAll(r.Body)
+		vals, _ := parseForm(string(body))
+		io.WriteString(w, page("Password", `<main><h1>Your password</h1><form id="f" action="/login" method="post">
+<input type="hidden" name="username" value="`+vals["username"]+`">
+<label>Secret <input name="password" type="text" autocomplete="off"></label></form>
+<script>setTimeout(() => { document.querySelector('input[name=password]').value = 'window-pass-2207'; fetch('/ping/pass');
+setTimeout(() => document.getElementById('f').submit(), 1500); }, 600);</script></main>`))
+	case "/many":
+		// More filled fields than a look once took, and then one long value past the
+		// length a look once kept, filled where omni can't see.
+		var b strings.Builder
+		for i := range 210 {
+			fmt.Fprintf(&b, `<input aria-label="cell %d" value="x">`, i)
+		}
+		io.WriteString(w, page("Many", `<main><h1>Many</h1>`+b.String()+`<textarea id="t" aria-label="notes"></textarea>
+<script>setTimeout(() => { document.getElementById('t').value = '`+longTyped+`'; fetch('/ping/long'); }, 600);</script></main>`))
+	case "/echo":
+		io.WriteString(w, page("Echo", `<main><h1>Echo</h1><p>`+longTyped+`</p></main>`))
 	case "/seed":
 		http.SetCookie(w, &http.Cookie{Name: "pref", Value: "dark", Path: "/", MaxAge: 3600})
 		io.WriteString(w, page("Seeded", `<main><h1>Seeded</h1></main>`))
@@ -283,6 +312,135 @@ func TestAPersonSignsInAndTheAgentNeverSeesWhatTheyTyped(t *testing.T) {
 	}
 	if out := again.text("browser_screenshot", map[string]any{}); !strings.Contains(out, "No screenshot was taken") || !strings.Contains(out, "typed") {
 		t.Fatalf("a picture of a site typed on, after the browser restarted: %.300s", out)
+	}
+}
+
+// longTyped is a text past the length a look at the fields once kept, with a start and
+// an end a read can be searched for.
+var longTyped = "long-head-7731" + strings.Repeat("abcdefghij", 600) + "long-tail-7731"
+
+// holding takes the browser over in the pane for the person, and gives back the
+// viewer to act with and a hand-back.
+func holding(t *testing.T, l *live) (*firstparty.Viewer, func()) {
+	t.Helper()
+	v, err := l.launcher.View(browserName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { v.Close() })
+	if tabs, err := paneDo(t, v, map[string]any{"op": "hold", "on": true}); err != nil || !tabs.Held {
+		t.Fatalf("hold: %+v %v", tabs, err)
+	}
+	return v, func() {
+		t.Helper()
+		if tabs, err := paneDo(t, v, map[string]any{"op": "hold", "on": false}); err != nil || tabs.Held {
+			t.Fatalf("hand back: %+v %v", tabs, err)
+		}
+	}
+}
+
+// landsOn waits for the browser's one tab to be at path.
+func landsOn(t *testing.T, v *firstparty.Viewer, path string) {
+	t.Helper()
+	waitFor(t, "the browser lands on "+path, func() bool {
+		tabs, err := paneDo(t, v, map[string]any{"op": "tabs"})
+		return err == nil && len(tabs.Tabs) == 1 && strings.HasSuffix(tabs.Tabs[0].URL, path)
+	})
+}
+
+// A person signs in where the name is asked on one page and the password on the
+// next, typing both where omni can't see. The second page's field doesn't take the
+// place of the first's, so the name is hidden from the agent's read of the page that
+// greets them.
+func TestATwoPageSignInKeepsTheNameTypedOnTheFirstPage(t *testing.T) {
+	t.Parallel()
+	site := newSignInSite(t)
+	l := newLive(t, newMockSite(t), filepath.Join(shortDir(t), "profile"), false)
+	if out := l.text("browser_navigate", map[string]any{"url": site.url("/home")}); !strings.Contains(out, "Now at") {
+		t.Fatalf("navigate: %s", out)
+	}
+	v, handBack := holding(t, l)
+	if _, err := paneDo(t, v, map[string]any{"op": "navigate", "url": site.url("/idfirst")}); err != nil {
+		t.Fatal(err)
+	}
+	site.await(t, "user")
+	site.await(t, "pass")
+	landsOn(t, v, "/home")
+	if f := site.forms(); len(f) != 1 || !strings.Contains(f[0], "username=window-user-6610") {
+		t.Fatalf("the sign-in the site was sent: %q", f)
+	}
+	handBack()
+
+	home := l.text("browser_read", map[string]any{"full": true})
+	if !strings.Contains(home, "Signed in as") || strings.Contains(home, "window-user-6610") {
+		t.Fatalf("the agent's read of the signed-in page:\n%s", home)
+	}
+}
+
+// A person moves the caret back while typing their name, so the keys they pressed
+// spell something else, and sends the form at once, before the driver's next look at
+// the fields. What the field held is still what is hidden.
+func TestANameTypedWithTheCaretMovedAndSentAtOnceIsHidden(t *testing.T) {
+	t.Parallel()
+	site := newSignInSite(t)
+	l := newLive(t, newMockSite(t), filepath.Join(shortDir(t), "profile"), false)
+	if out := l.text("browser_navigate", map[string]any{"url": site.url("/login")}); !strings.Contains(out, "Now at") {
+		t.Fatalf("navigate: %s", out)
+	}
+	read := l.text("browser_read", map[string]any{})
+	if out := l.text("browser_click", map[string]any{"ref": ref(t, read, "textbox", "Username")}); !strings.Contains(out, "Now at") {
+		t.Fatalf("click: %s", out)
+	}
+	v, handBack := holding(t, l)
+	const user = "alice-arrow-3318"
+	key := func(k string) []map[string]any {
+		return []map[string]any{{"type": "keydown", "key": k}, {"type": "keyup", "key": k}}
+	}
+	events := []map[string]any{{"type": "text", "text": "alice-arrow-338"}}
+	events = append(events, key("ArrowLeft")...)
+	events = append(events, map[string]any{"type": "text", "text": "1"})
+	events = append(events, key("Tab")...)
+	events = append(events, map[string]any{"type": "text", "text": "pw-arrow-5120"})
+	events = append(events, key("Enter")...)
+	if _, err := paneDo(t, v, map[string]any{"op": "input", "events": events}); err != nil {
+		t.Fatalf("input: %v", err)
+	}
+	waitFor(t, "the sign-in reaches the practice site", func() bool {
+		f := site.forms()
+		return len(f) == 1 && strings.Contains(f[0], "username="+user)
+	})
+	landsOn(t, v, "/home")
+	handBack()
+
+	home := l.text("browser_read", map[string]any{"full": true})
+	if !strings.Contains(home, "Signed in as") || strings.Contains(home, user) {
+		t.Fatalf("the agent's read of the signed-in page:\n%s", home)
+	}
+}
+
+// A page with many filled fields, and a long text filled into one of them where omni
+// can't see: all of the text is hidden where it shows up again.
+func TestALongTextTypedAmongManyFieldsIsHiddenWhole(t *testing.T) {
+	t.Parallel()
+	site := newSignInSite(t)
+	l := newLive(t, newMockSite(t), filepath.Join(shortDir(t), "profile"), false)
+	if out := l.text("browser_navigate", map[string]any{"url": site.url("/home")}); !strings.Contains(out, "Now at") {
+		t.Fatalf("navigate: %s", out)
+	}
+	v, handBack := holding(t, l)
+	if _, err := paneDo(t, v, map[string]any{"op": "navigate", "url": site.url("/many")}); err != nil {
+		t.Fatal(err)
+	}
+	site.await(t, "long")
+	// The hand-back takes a look of its own, which sees the filled text.
+	handBack()
+
+	if out := l.text("browser_navigate", map[string]any{"url": site.url("/echo")}); !strings.Contains(out, "Now at") {
+		t.Fatalf("navigate: %s", out)
+	}
+	echo := l.text("browser_read", map[string]any{"full": true})
+	if !strings.Contains(echo, "Echo") || strings.Contains(echo, "long-head-7731") || strings.Contains(echo, "long-tail-7731") || strings.Contains(echo, "abcdefghij") {
+		t.Fatalf("the agent's read of a page showing the long text:\n%.2000s", echo)
 	}
 }
 
