@@ -112,8 +112,8 @@ the question is withdrawn and the message isn't sent.
 
 ## Messages between devices
 
-*Experimental: pairing, peers and the relay aren't part of this release, and their
-commands need `OMNI_EXPERIMENTAL=1`. This section and the ones about links and peers
+*Experimental: pairing, peers and the relay may change or be removed, and omni's
+commands for them need `OMNI_EXPERIMENTAL=1`. This section and the ones about links and peers
 under it are for them.*
 
 An address `device/project/session`, where the device is the name you gave a

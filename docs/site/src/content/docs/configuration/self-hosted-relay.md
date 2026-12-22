@@ -3,7 +3,7 @@ title: Self-hosted relay
 summary: Run omni-relay, the server your devices send each other sealed messages
   through; what it can and can't see, its settings and limits, and running it in a
   container.
-last_updated: 2026-12-21
+last_updated: 2026-12-22
 related:
   - ../configuration/configuration-file/
   - ../reference/cli/
@@ -12,8 +12,8 @@ related:
 # Self-hosted relay
 
 :::caution[Experimental]
-This isn't part of the 1.0 release. It may change or be removed, and its commands run
-only with `OMNI_EXPERIMENTAL=1` set.
+The relay ships with 1.0 as an experiment, and may change or be removed. Pairing
+devices is experimental too: its commands run only with `OMNI_EXPERIMENTAL=1` set.
 :::
 
 Your devices can send each other messages even when neither can reach the other,
@@ -37,15 +37,36 @@ tool code, and it never runs commands.
 You need a host name, a TLS certificate for it, and a directory for messages waiting
 to be picked up.
 
+From 1.0 on, each release has the relay for macOS and Linux, amd64 and arm64. `install.sh`
+doesn't install it. Set the version and the platform (`linux_amd64`, `linux_arm64`,
+`darwin_amd64` or `darwin_arm64`), then download it, check it and unpack it:
+
 ```sh
-make relay   # builds bin/omni-relay
-bin/omni-relay \
+version=1.0.0 platform=linux_amd64
+archive=omni-relay_${version}_$platform.tar.gz
+base=https://github.com/ergonlabs-io/omni/releases/download/v$version
+curl -fLO "$base/$archive" -O "$base/checksums.txt"
+grep " $archive\$" checksums.txt | shasum -a 256 -c -   # or sha256sum -c -
+tar -xzf "$archive" omni-relay
+```
+
+The checksum catches a damaged download. The release carries no signature. The macOS
+binary is unsigned too: if you downloaded the archive with a browser, run
+`xattr -d com.apple.quarantine omni-relay` first.
+
+Then run it:
+
+```sh
+./omni-relay \
   -origin wss://relay.example.com \
   -listen :8443 \
   -tls-cert /etc/omni-relay/fullchain.pem \
   -tls-key /etc/omni-relay/privkey.pem \
   -data-dir /var/lib/omni-relay
 ```
+
+To build it from source instead, run `make relay` in a checkout, which leaves
+`bin/omni-relay`.
 
 - **`-origin`** is the URL devices use to reach the relay, exactly as they'll dial
   it. Each device signs it when it connects, so a sign-in made for one relay is no
@@ -392,19 +413,19 @@ For Kubernetes, see [Relay on Kubernetes](../relay-kubernetes/) for the Helm cha
 ## In a container
 
 `cmd/omni-relay/Dockerfile` builds a static binary into a distroless image. It
-runs as a non-root user (65532) and has no shell. Build it from the repository root:
+runs as a non-root user (65532) and has no shell. From 1.0 on, each release publishes it
+for amd64 and arm64 as `ghcr.io/ergonlabs-io/omni-relay`, tagged with the release's
+version without the `v`. There is no `latest` tag. The image
+isn't signed. The release's notes give its digest: use `<version>@sha256:<digest>` as the
+tag to run exactly that image.
 
-```sh
-make relay-image
-```
-
-Then run it with the certificate mounted read-only and a volume for the data:
+Run it with the certificate mounted read-only and a volume for the data:
 
 ```sh
 docker run -d --name omni-relay -p 8443:8443 \
   -v omni-relay-data:/var/lib/omni-relay \
   -v /etc/omni-relay:/etc/omni-relay:ro \
-  omni-relay:latest \
+  ghcr.io/ergonlabs-io/omni-relay:1.0.0 \
   -origin wss://relay.example.com \
   -tls-cert /etc/omni-relay/fullchain.pem -tls-key /etc/omni-relay/privkey.pem
 ```
@@ -412,3 +433,6 @@ docker run -d --name omni-relay -p 8443:8443 \
 The image already sets `-listen :8443` and `-data-dir /var/lib/omni-relay`. A volume
 you mount at `/var/lib/omni-relay` must belong to user 65532 with mode `0700`. A
 named volume like the one above starts that way.
+
+To build the image from source, run `make relay-image` from the repository root. It's
+tagged `omni-relay:<version>`.

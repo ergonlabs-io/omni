@@ -2,6 +2,7 @@
 # Installs a release from a directory of its files, as a user would with install.sh,
 # on this machine's platform: omni installs and sets up, its daemon starts, and it
 # installs this platform's bundles from their archives and refuses a changed one.
+# The relay archive's checksum and version are checked without starting a server.
 # Everything it makes is in a temporary directory, with a HOME of its own, and the
 # daemon it starts is stopped.
 #
@@ -35,6 +36,22 @@ unset GITHUB_TOKEN GH_TOKEN XDG_CONFIG_HOME XDG_RUNTIME_DIR SUDO_USER
 mkdir "$work/home"
 export HOME="$work/home" OMNI_HOME="$work/o"
 
+relay=omni-relay_${version}_${os}_${arch}.tar.gz
+awk -v f="$relay" '$2 == f || $2 == "*" f' "$dir/checksums.txt" >"$work/relay-checksum"
+[ -s "$work/relay-checksum" ] || fail "checksums.txt has no entry for $relay"
+if command -v sha256sum >/dev/null 2>&1; then
+	(cd "$dir" && sha256sum -c "$work/relay-checksum") || fail "$relay checksum mismatch"
+else
+	(cd "$dir" && shasum -a 256 -c "$work/relay-checksum") || fail "$relay checksum mismatch"
+fi
+mkdir "$work/relay"
+tar -xzf "$dir/$relay" -C "$work/relay"
+relay_version=$("$work/relay/omni-relay" -version 2>&1) || fail "omni-relay -version failed"
+case "$relay_version" in
+	"omni-relay $version ("*) ;;
+	*) fail "omni-relay -version doesn't report $version: $relay_version" ;;
+esac
+
 OMNI_DOWNLOAD_BASE="file://$dir" sh "$root/install.sh" --version "v$version" --dir "$work/bin" >"$work/install.log" 2>&1 ||
 	{ cat "$work/install.log" >&2; fail "install.sh failed"; }
 cat "$work/install.log"
@@ -62,4 +79,4 @@ fi
 grep -q "isn't the one this build of omni pins" "$work/err" || { cat "$work/err" >&2; fail "the changed archive was refused for another reason"; }
 OMNI_HOME="$work/t" "$omni" daemon stop --force >/dev/null 2>&1 || true
 
-echo "smoke: omni $version installs and runs on $p"
+echo "smoke: omni $version installs and runs, and omni-relay reports $version on $p"

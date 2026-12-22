@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -39,6 +40,11 @@ case "$*" in
 		echo "the daemon is running: omni 9.9.9, pid 1, for $HOME/.omni"
 		;;
 esac
+`
+
+const fakeRelay = `#!/bin/sh
+[ "$*" = -version ] || exit 1
+echo "omni-relay 9.9.9 (test, today)" >&2
 `
 
 type entry struct{ name, body string }
@@ -87,7 +93,7 @@ func writeChecksums(t *testing.T, dir string) {
 	}
 }
 
-// fakeRelease is a directory holding a release's omni archives, with the fake binary.
+// fakeRelease holds both binaries' release archives, with fake executables.
 func fakeRelease(t *testing.T) string {
 	t.Helper()
 	licence, err := os.ReadFile("LICENSE")
@@ -96,10 +102,12 @@ func fakeRelease(t *testing.T) string {
 	}
 	dir := t.TempDir()
 	for _, p := range []string{"darwin_amd64", "darwin_arm64", "linux_amd64", "linux_arm64"} {
-		writeArchive(t, filepath.Join(dir, "omni_"+fakeVersion+"_"+p+".tar.gz"),
-			entry{"omni", fakeOmni},
-			entry{"LICENSE", string(licence)},
-			entry{"THIRD_PARTY_NOTICES.md", "# Notices\n\n## Go modules\n"})
+		for bin, body := range map[string]string{"omni": fakeOmni, "omni-relay": fakeRelay} {
+			writeArchive(t, filepath.Join(dir, bin+"_"+fakeVersion+"_"+p+".tar.gz"),
+				entry{bin, body},
+				entry{"LICENSE", string(licence)},
+				entry{"THIRD_PARTY_NOTICES.md", "# Notices\n\n## Go modules\n"})
+		}
 	}
 	writeChecksums(t, dir)
 	return dir
@@ -370,55 +378,121 @@ func verify(release string) (string, error) {
 	return string(out), err
 }
 
+// make dist puts each binary in its own archive with its own notices. A stand-in
+// for go writes what it was asked to build, so nothing is compiled.
+func TestDistArchives(t *testing.T) {
+	stubs, dist := t.TempDir(), filepath.Join(t.TempDir(), "release")
+	stub := `#!/bin/sh
+action=$1
+for arg; do pkg=$arg; done
+base= flags=
+while [ $# -gt 0 ]; do
+	case "$1" in
+		-o | -out) out=$2; shift ;;
+		-base) base=$2; shift ;;
+		-ldflags) flags=$2; shift ;;
+	esac
+	shift
+done
+case "$action" in
+	run) printf '## Go modules\n%s base=%s\n' "$pkg" "$base" >"$out" ;;
+	build) echo "$pkg $GOOS/$GOARCH cgo=$CGO_ENABLED $flags" >"$out" ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(stubs, "go"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("make", "dist", "DIST="+dist, "VERSION=v"+fakeVersion, "COMMIT=test", "DATE=today")
+	cmd.Env = append(os.Environ(), "PATH="+stubs+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("make dist: %v\n%s", err, out)
+	}
+	if out, err := verify(dist); err != nil {
+		t.Fatalf("make dist's archives: %v\n%s", err, out)
+	}
+	ldflags := "-s -w -X main.version=" + fakeVersion + " -X main.commit=test -X main.date=today"
+	// Only omni's notices start from the repository's hand-kept file.
+	for bin, base := range map[string]string{"omni": "THIRD_PARTY_NOTICES.md", "omni-relay": ""} {
+		for _, p := range []string{"darwin_amd64", "darwin_arm64", "linux_amd64", "linux_arm64"} {
+			archive := filepath.Join(dist, bin+"_"+fakeVersion+"_"+p+".tar.gz")
+			for name, want := range map[string]string{
+				bin:                      "./cmd/" + bin + " " + strings.Replace(p, "_", "/", 1) + " cgo=0 " + ldflags + "\n",
+				"THIRD_PARTY_NOTICES.md": "## Go modules\n./cmd/" + bin + " base=" + base + "\n",
+			} {
+				out, err := exec.Command("tar", "-xzOf", archive, name).Output()
+				if err != nil || string(out) != want {
+					t.Errorf("%s in %s: %v, got %q, want %q", name, filepath.Base(archive), err, out, want)
+				}
+			}
+		}
+	}
+}
+
 func TestReleaseVerify(t *testing.T) {
 	if out, err := verify(fakeRelease(t)); err != nil {
 		t.Fatalf("a good release: %v\n%s", err, out)
 	}
-	archive := "omni_" + fakeVersion + "_linux_arm64.tar.gz"
 	licence, err := os.ReadFile("LICENSE")
 	if err != nil {
 		t.Fatal(err)
 	}
-	binary := entry{"omni", fakeOmni}
-	notices := entry{"THIRD_PARTY_NOTICES.md", "## Go modules\n"}
-	for name, c := range map[string]struct {
-		change func(t *testing.T, dir string)
-		want   string
-	}{
-		"no LICENSE": {func(t *testing.T, dir string) {
-			writeArchive(t, filepath.Join(dir, archive), binary, notices)
-			writeChecksums(t, dir)
-		}, "holds"},
-		"no notices": {func(t *testing.T, dir string) {
-			writeArchive(t, filepath.Join(dir, archive), binary, entry{"LICENSE", string(licence)})
-			writeChecksums(t, dir)
-		}, "holds"},
-		"another licence": {func(t *testing.T, dir string) {
-			writeArchive(t, filepath.Join(dir, archive), binary, entry{"LICENSE", "someone else's"}, notices)
-			writeChecksums(t, dir)
-		}, "isn't this repository's"},
-		"a changed archive": {func(t *testing.T, dir string) {
-			writeArchive(t, filepath.Join(dir, archive), entry{"omni", "other"}, entry{"LICENSE", string(licence)}, notices)
-		}, "checksum doesn't match"},
-		"an unlisted archive": {func(t *testing.T, dir string) {
-			writeArchive(t, filepath.Join(dir, "extra.tar.gz"), binary)
-		}, "doesn't list exactly"},
-		"another version's archive": {func(t *testing.T, dir string) {
-			writeArchive(t, filepath.Join(dir, "omni_1.0.0_linux_arm64.tar.gz"), binary)
-			writeChecksums(t, dir)
-		}, "isn't part of"},
-		"a missing platform": {func(t *testing.T, dir string) {
-			if err := os.Remove(filepath.Join(dir, archive)); err != nil {
-				t.Fatal(err)
-			}
-			writeChecksums(t, dir)
-		}, "install.sh asks for"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			dir := fakeRelease(t)
-			c.change(t, dir)
-			if out, err := verify(dir); err == nil || !strings.Contains(out, c.want) {
-				t.Errorf("want a refusal with %q, got %v:\n%s", c.want, err, out)
+	for _, bin := range []string{"omni", "omni-relay"} {
+		t.Run(bin, func(t *testing.T) {
+			archive := bin + "_" + fakeVersion + "_linux_arm64.tar.gz"
+			binary := entry{bin, "binary"}
+			notices := entry{"THIRD_PARTY_NOTICES.md", "## Go modules\n"}
+			for name, c := range map[string]struct {
+				change func(t *testing.T, dir string)
+				want   string
+			}{
+				"no LICENSE": {func(t *testing.T, dir string) {
+					writeArchive(t, filepath.Join(dir, archive), binary, notices)
+					writeChecksums(t, dir)
+				}, "holds"},
+				"no notices": {func(t *testing.T, dir string) {
+					writeArchive(t, filepath.Join(dir, archive), binary, entry{"LICENSE", string(licence)})
+					writeChecksums(t, dir)
+				}, "holds"},
+				"another licence": {func(t *testing.T, dir string) {
+					writeArchive(t, filepath.Join(dir, archive), binary, entry{"LICENSE", "someone else's"}, notices)
+					writeChecksums(t, dir)
+				}, "isn't this repository's"},
+				"a changed archive": {func(t *testing.T, dir string) {
+					writeArchive(t, filepath.Join(dir, archive), entry{bin, "other"}, entry{"LICENSE", string(licence)}, notices)
+				}, "checksum doesn't match"},
+				"an unlisted archive": {func(t *testing.T, dir string) {
+					writeArchive(t, filepath.Join(dir, "extra.tar.gz"), binary)
+				}, "doesn't list exactly"},
+				"another version's archive": {func(t *testing.T, dir string) {
+					writeArchive(t, filepath.Join(dir, bin+"_1.0.0_linux_arm64.tar.gz"), binary)
+					writeChecksums(t, dir)
+				}, "isn't part of"},
+				"a missing platform": {func(t *testing.T, dir string) {
+					if err := os.Remove(filepath.Join(dir, archive)); err != nil {
+						t.Fatal(err)
+					}
+					writeChecksums(t, dir)
+				}, "no " + archive},
+				"wrong binary": {func(t *testing.T, dir string) {
+					writeArchive(t, filepath.Join(dir, archive), entry{"wrong", "binary"}, entry{"LICENSE", string(licence)}, notices)
+					writeChecksums(t, dir)
+				}, "holds"},
+				"extra binary": {func(t *testing.T, dir string) {
+					writeArchive(t, filepath.Join(dir, archive), binary, entry{"wrong", "binary"}, entry{"LICENSE", string(licence)}, notices)
+					writeChecksums(t, dir)
+				}, "holds"},
+				"no module notices": {func(t *testing.T, dir string) {
+					writeArchive(t, filepath.Join(dir, archive), binary, entry{"LICENSE", string(licence)}, entry{"THIRD_PARTY_NOTICES.md", "base only"})
+					writeChecksums(t, dir)
+				}, "lacks the modules' licences"},
+			} {
+				t.Run(name, func(t *testing.T) {
+					dir := fakeRelease(t)
+					c.change(t, dir)
+					if out, err := verify(dir); err == nil || !strings.Contains(out, c.want) {
+						t.Errorf("want a refusal with %q, got %v:\n%s", c.want, err, out)
+					}
+				})
 			}
 		})
 	}
@@ -533,5 +607,87 @@ func TestTheReleaseWorkflowIsStrict(t *testing.T) {
 	}
 	if !strings.Contains(workflow, "run: scripts/release/on-main.sh HEAD") {
 		t.Error("the release doesn't check that its tag is on main")
+	}
+}
+
+// The relay's image is refused before the draft unless it is for both platforms and
+// reports the release's version, and a version already pushed is never replaced. The
+// stand-ins for skopeo and docker answer from the environment and note each push.
+func TestRelayImage(t *testing.T) {
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq isn't installed")
+	}
+	both := `{"manifests":[{"platform":{"os":"linux","architecture":"arm64"}},{"platform":{"os":"linux","architecture":"amd64"}}]}`
+	one := `{"manifests":[{"platform":{"os":"linux","architecture":"amd64"}}]}`
+	const version, tag = "omni-relay " + fakeVersion + " (test, today)", "registry.test/omni-relay:" + fakeVersion
+	for name, c := range map[string]struct {
+		mode, archive, pushed, version string
+		want                           string // the refusal, or "" for none
+		pushes                         bool
+		broken                         bool // the registry answers neither way
+		stuck                          bool // the relay stops instead of listening
+	}{
+		"a good image":            {mode: "check", archive: both, version: version},
+		"one platform":            {mode: "check", archive: one, version: version, want: "not linux/amd64 and linux/arm64"},
+		"another version":         {mode: "check", archive: both, version: "omni-relay 1.0.0 (test, today)", want: "doesn't report"},
+		"a relay that stops":      {mode: "check", archive: both, version: version, stuck: true, want: "didn't start in the image: omni-relay: /var"},
+		"a first push":            {mode: "push", archive: both, pushes: true},
+		"the same push again":     {mode: "push", archive: both, pushed: both, pushes: true},
+		"a registry in trouble":   {mode: "push", archive: both, broken: true, want: "can't tell whether"},
+		"a push over another one": {mode: "push", archive: both, pushed: one, want: "already a different image"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			for tool, body := range map[string]string{
+				"skopeo": `#!/bin/sh
+for ref; do :; done
+case "$1 $ref" in
+	"inspect oci-archive:"*) printf %s "$ARCHIVE" ;;
+	"inspect docker://"*)
+		[ "$BROKEN" != true ] || { echo "received unexpected HTTP status: 503" >&2; exit 1; }
+		[ -n "$PUSHED" ] || { echo "manifest unknown" >&2; exit 1; }
+		printf %s "$PUSHED" ;;
+	"copy docker://"*)
+		echo "$ref" >"$PUSHES"
+		printf %s "$DIGEST" >"$5" ;;
+esac
+`,
+				"docker": `#!/bin/sh
+case "$1 $*" in
+	"run "*-version) echo "$RELAY_VERSION" >&2 ;;
+	"logs "*) echo "$RELAY_LOG" >&2 ;;
+esac
+`,
+				// The wait for the relay to start is counted in tries, so it needn't take any time.
+				"sleep": "#!/bin/sh\n",
+			} {
+				if err := os.WriteFile(filepath.Join(dir, tool), []byte(body), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			archive, pushes := filepath.Join(dir, "image.tar"), filepath.Join(dir, "pushes")
+			if err := os.WriteFile(archive, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			last := fakeVersion
+			if c.mode == "push" {
+				last = tag
+			}
+			log := "relay listening"
+			if c.stuck {
+				log = "omni-relay: /var/lib/omni-relay is 0755"
+			}
+			cmd := exec.Command("scripts/release/relay-image.sh", c.mode, archive, last)
+			cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"ARCHIVE="+c.archive, "PUSHED="+c.pushed, "BROKEN="+strconv.FormatBool(c.broken), "RELAY_LOG="+log,
+				fmt.Sprintf("DIGEST=sha256:%x", sha256.Sum256([]byte(c.archive))), "RELAY_VERSION="+c.version, "PUSHES="+pushes)
+			out, err := cmd.CombinedOutput()
+			if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(string(out), c.want)) {
+				t.Errorf("want refusal %q, got %v:\n%s", c.want, err, out)
+			}
+			if _, err := os.Stat(pushes); (err == nil) != c.pushes {
+				t.Errorf("pushed: %v, want %v", err == nil, c.pushes)
+			}
+		})
 	}
 }

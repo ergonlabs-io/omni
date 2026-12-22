@@ -719,8 +719,8 @@ neither can be longer than its cap, and `retention_days = 0` gets the cap.
 
 ## Relays
 
-Relays, and pairing with other devices, are **experimental** and not part of the 1.0
-release. The pairing commands need `OMNI_EXPERIMENTAL=1`.
+Relays, and pairing with other devices, are **experimental** and may change or
+be removed. The pairing commands need `OMNI_EXPERIMENTAL=1`.
 
 `[relay]` lists the relays the daemon keeps a connection to, so your other devices
 can reach this one through them. There are none by default, and with none the

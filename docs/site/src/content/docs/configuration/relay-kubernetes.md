@@ -1,7 +1,7 @@
 ---
 title: Relay on Kubernetes
 summary: Deploy omni-relay with Helm, persistent storage and a TLS certificate you manage.
-last_updated: 2026-12-21
+last_updated: 2026-12-22
 related:
   - ../configuration/self-hosted-relay/
   - ../configuration/configuration-file/
@@ -10,8 +10,8 @@ related:
 # Relay on Kubernetes
 
 :::caution[Experimental]
-This isn't part of the 1.0 release. It may change or be removed, and its commands run
-only with `OMNI_EXPERIMENTAL=1` set.
+The relay ships with 1.0 as an experiment, and may change or be removed. Pairing
+devices is experimental too: its commands run only with `OMNI_EXPERIMENTAL=1` set.
 :::
 
 The chart in `deploy/helm/omni-relay` runs one relay with persistent storage. See
@@ -26,14 +26,21 @@ provision a writable volume, or an existing claim in the relay's namespace. Its
 volume must support Unix ownership and permissions, and `fsGroup`, or already
 allow user 65532 to create directories at its root.
 
-From a checkout of omni, build the image and push it to a registry your cluster
-can reach. Replace the registry and tag in these examples with yours:
+Check out omni at the release you want to run: the chart comes from the checkout, and
+from 1.0 on the image is published as `ghcr.io/ergonlabs-io/omni-relay`, tagged with
+the release's version without the `v`. Create the namespace:
+
+```sh
+kubectl create namespace omni-relay
+```
+
+To run an image you built instead, push it to a registry your cluster can reach, and
+use that registry and tag in the values below:
 
 ```sh
 make relay-image VERSION=relay-1
 docker tag omni-relay:relay-1 registry.example.com/omni-relay:relay-1
 docker push registry.example.com/omni-relay:relay-1
-kubectl create namespace omni-relay
 ```
 
 Have your certificate manager create a TLS Secret named `relay-tls` in that
@@ -48,8 +55,8 @@ Save this as `relay-values.yaml`:
 
 ```yaml
 image:
-  repository: registry.example.com/omni-relay
-  tag: relay-1
+  repository: ghcr.io/ergonlabs-io/omni-relay
+  tag: 1.0.0
 origin: wss://relay.example.com
 tls:
   existingSecret: relay-tls
@@ -78,7 +85,7 @@ if it isn't 443. Leave paths out of the public URL: devices connect at `/v1/rela
 
 ## Values that matter
 
-- **`image.repository`, `image.tag`** name the image you built. Use a fixed tag for
+- **`image.repository`, `image.tag`** name the image to run. Use a fixed tag for
   each upgrade. `imagePullSecrets` takes a list such as `[{name: registry-auth}]`
   naming existing registry Secrets in the namespace.
 - **`origin`** is the public `wss://` URL your devices sign when they connect. Keep

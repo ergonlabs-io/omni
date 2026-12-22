@@ -168,8 +168,10 @@ make docs-dev       # the documentation site at localhost:4321
 ```
 
 Working across machines (device pairing and the `omni-relay` server), `omni eval` and the
-benchmark tools are in the source but not in this release. They run only with
-`OMNI_EXPERIMENTAL=1`.
+benchmark tools are experimental. omni's commands for them run only with
+`OMNI_EXPERIMENTAL=1`. `omni-relay` is a separate download in each release, and `install.sh`
+doesn't install it: see
+[Self-hosted relay](docs/site/src/content/docs/configuration/self-hosted-relay.md).
 
 ## License
 

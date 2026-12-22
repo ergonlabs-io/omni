@@ -223,7 +223,7 @@ repo's `.omni.conf` can't turn it on, off, or point it elsewhere, and `-c` and
 
 ## `[relay]`
 
-**Experimental**, like pairing with other devices: not part of the 1.0 release. The
+**Experimental**, like pairing with other devices: it may change or be removed. The
 relays the daemon connects to. See
 [Relays](../../configuration/configuration-file/#relays). Global only. The daemon
 reads it when it starts.

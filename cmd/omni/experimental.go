@@ -6,8 +6,8 @@ import (
 
 // Experimental commands are in the source but are not part of this release: they
 // are left out of --help, may change or be removed, and run only when the person
-// asks for them with experimentalEnv. They cover other devices (pairing, peers and
-// the relay), recorded browser skills, evals and the routes made from them, and the
+// asks for them with experimentalEnv. They cover other devices (pairing and
+// peers; the omni-relay server is a program of its own and ships), recorded browser skills, evals and the routes made from them, and the
 // local OCR model.
 const experimentalEnv = "OMNI_EXPERIMENTAL"
 

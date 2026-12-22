@@ -1,4 +1,5 @@
-# Build with make relay-image and push to your own registry before installing.
+# Releases publish ghcr.io/ergonlabs-io/omni-relay, tagged with their version. Or
+# build with make relay-image and push to your own registry.
 image:
   repository: omni-relay
   tag: latest

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Checks a release's files before they go anywhere: the four omni archives install.sh
-# asks for, each holding the binary, omni's own licence and the third-party notices
+# Checks a release's files before they go anywhere: four archives each for omni
+# and omni-relay, each holding the binary, omni's own licence and third-party notices
 # and nothing else, and a checksums.txt that lists exactly the archives there and
 # agrees with them. The pinned bundles are `make check-bundles`' to check.
 #
@@ -16,28 +16,30 @@ fail() { echo "verify: $*" >&2; bad=1; }
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/omni-verify.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 
-for p in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64; do
-	name=omni_${version}_$p.tar.gz
-	[ -f "$dir/$name" ] || { fail "no $name, which install.sh asks for"; continue; }
-	entries=$(tar -tzf "$dir/$name" | LC_ALL=C sort | tr '\n' ' ')
-	[ "$entries" = "LICENSE THIRD_PARTY_NOTICES.md omni " ] || {
-		fail "$name holds '$entries', not omni, LICENSE and THIRD_PARTY_NOTICES.md"
-		continue
-	}
-	tar -xzOf "$dir/$name" LICENSE | cmp -s - "$root/LICENSE" ||
-		fail "$name: its LICENSE isn't this repository's"
-	tar -xzOf "$dir/$name" THIRD_PARTY_NOTICES.md >"$tmp/notices"
-	grep -q '^## Go modules' "$tmp/notices" ||
-		fail "$name: its THIRD_PARTY_NOTICES.md lacks the modules' licences (make notices)"
-done
+for bin in omni omni-relay; do
+	for p in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64; do
+		name=${bin}_${version}_$p.tar.gz
+		[ -f "$dir/$name" ] || { fail "no $name, which a release carries"; continue; }
+		entries=$(tar -tzf "$dir/$name" | LC_ALL=C sort | tr '\n' ' ')
+		[ "$entries" = "LICENSE THIRD_PARTY_NOTICES.md $bin " ] || {
+			fail "$name holds '$entries', not $bin, LICENSE and THIRD_PARTY_NOTICES.md"
+			continue
+		}
+		tar -xzOf "$dir/$name" LICENSE | cmp -s - "$root/LICENSE" ||
+			fail "$name: its LICENSE isn't this repository's"
+		tar -xzOf "$dir/$name" THIRD_PARTY_NOTICES.md >"$tmp/notices"
+		grep -q '^## Go modules' "$tmp/notices" ||
+			fail "$name: its THIRD_PARTY_NOTICES.md lacks the modules' licences (make notices)"
+	done
 
-for f in "$dir"/omni_*.tar.gz; do
-	[ -e "$f" ] || continue
-	case ${f##*/} in
-		omni_"${version}"_darwin_amd64.tar.gz | omni_"${version}"_darwin_arm64.tar.gz) ;;
-		omni_"${version}"_linux_amd64.tar.gz | omni_"${version}"_linux_arm64.tar.gz) ;;
-		*) fail "${f##*/} isn't part of $version and would be published with it" ;;
-	esac
+	for f in "$dir"/"${bin}"_*.tar.gz; do
+		[ -e "$f" ] || continue
+		case ${f##*/} in
+			"${bin}_${version}"_darwin_amd64.tar.gz | "${bin}_${version}"_darwin_arm64.tar.gz) ;;
+			"${bin}_${version}"_linux_amd64.tar.gz | "${bin}_${version}"_linux_arm64.tar.gz) ;;
+			*) fail "${f##*/} isn't part of $version and would be published with it" ;;
+		esac
+	done
 done
 
 if [ -f "$dir/checksums.txt" ]; then
@@ -54,4 +56,4 @@ else
 fi
 
 [ "$bad" = 0 ] || exit 1
-echo "verify: the four omni $version archives and checksums.txt are right"
+echo "verify: the four omni and four omni-relay $version archives and checksums.txt are right"

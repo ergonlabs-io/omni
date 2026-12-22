@@ -2,7 +2,9 @@
 #
 # The order is: pass everything CI runs (Linux and macOS), build, install the built
 # files on both, make a draft release, install from the draft's own files, and only
-# then publish it. A failure before the last step leaves nothing public.
+# then publish it. A failure before the last step leaves nothing public. The relay's
+# container image is built and checked before the draft, and pushed only once the
+# release is out.
 #
 # `make dist` is the single source of truth for artifact naming, and install.sh
 # downloads exactly the names it produces; scripts/release/verify.sh checks that
@@ -62,7 +64,8 @@ jobs:
         env:
           TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
         run: |
-          if ! printf '%s\n' "$TAG" | grep -qxE 'v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?'; then
+          # The whole value, not one line of it: each becomes a line of the outputs.
+          if ! [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
             echo "::error::version '$TAG' is not vMAJOR.MINOR.PATCH[-suffix]"; exit 1
           fi
           # A prerelease must not become releases/latest -- that is the URL
@@ -125,6 +128,45 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The omni-relay container image, built and run but not pushed: the draft waits for
+  # it, and publish-relay-image pushes this same archive.
+  relay-image:
+    needs: [version, gate]
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.check.outputs.digest }}
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+      BARE: ${{ needs.version.outputs.bare }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      # Docker's own builder can't write an image for two platforms. This one starts
+      # empty, so nothing cached by an earlier run goes into a release.
+      - name: Make a builder
+        run: |
+          docker buildx create --name release --driver docker-container \
+            --driver-opt image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+
+      - name: Build the image
+        run: make relay-image-archive BUILDER=release VERSION="$TAG" DATE="$(git log -1 --format=%cd --date=format:%Y-%m-%d)"
+
+      - name: Check it
+        id: check
+        run: |
+          digest=$(scripts/release/relay-image.sh check dist/omni-relay-image.tar "$BARE")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: omni-relay-image-${{ needs.version.outputs.bare }}
+          path: dist/omni-relay-image.tar
+          if-no-files-found: error
+          # Longer than the archives', so that a push that failed can still be rerun.
+          retention-days: 30
+
   # The files as built, installed on both systems. This is as far as a verify-only
   # run goes.
   install-built:
@@ -149,7 +191,7 @@ jobs:
 
   draft:
     if: github.event_name == 'push'
-    needs: [version, build, install-built]
+    needs: [version, build, relay-image, install-built]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -157,6 +199,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.version.outputs.tag }}
+      BARE: ${{ needs.version.outputs.bare }}
+      RELAY_DIGEST: ${{ needs.relay-image.outputs.digest }}
       PRERELEASE: ${{ needs.version.outputs.prerelease }}
       PREVIOUS: ${{ needs.version.outputs.previous }}
     steps:
@@ -188,6 +232,16 @@ jobs:
           quarantine attribute, so a \`curl | sh\` install runs; a tarball
           downloaded through a browser will need \`xattr -d
           com.apple.quarantine\`.
+
+          \`omni-relay_*\` is the experimental relay for self-hosting.
+          \`install.sh\` does not install it: download it, check it
+          against \`checksums.txt\` and extract it. The macOS quarantine
+          advice above applies to it too. It is also a container image, not
+          signed either, which this pins by its digest:
+
+          \`\`\`
+          ghcr.io/$GITHUB_REPOSITORY_OWNER/omni-relay:$BARE@$RELAY_DIGEST
+          \`\`\`
 
           \`document-engine-*\` and \`browser-driver-*\` are the pinned
           bundles omni opens Office files and drives a browser with, and
@@ -262,6 +316,44 @@ jobs:
           latest=--latest
           [ "$PRERELEASE" != true ] || latest=--latest=false
           gh release edit "$TAG" --draft=false "$latest"
+
+  # Pushes the image relay-image checked, after the release is out so that nothing is
+  # public before it. The release stands if this fails: rerun the failed job while the
+  # artifact is kept, and never push an image built again by hand under its version.
+  publish-relay-image:
+    if: github.event_name == 'push'
+    needs: [version, relay-image, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/omni-relay:${{ needs.version.outputs.bare }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: omni-relay-image-${{ needs.version.outputs.bare }}
+          path: dist
+
+      - name: Push the image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          trap 'skopeo logout ghcr.io' EXIT
+          printf '%s' "$GH_TOKEN" | skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          unset GH_TOKEN
+          scripts/release/relay-image.sh push dist/omni-relay-image.tar "$IMAGE" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # GitHub makes a new package private, and only an owner can change that.
+      - name: Check anyone can pull it
+        run: |
+          skopeo inspect --no-creds --raw "docker://$IMAGE" >/dev/null ||
+            echo "::warning::$IMAGE is pushed but can't be pulled without signing in. Make the omni-relay package public in the organization's package settings."
 
   # The public URL, the way a user installs. The release is out by now, so a
   # failure here means fixing or withdrawing it by hand.

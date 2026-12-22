@@ -34,7 +34,7 @@ an expired policy) runs nothing: launches stop, and native sessions don't start.
 
 ## Delivered through the relay
 
-The relay and paired devices are **experimental** and not part of the 1.0 release. A
+The relay and paired devices are **experimental** and may change or be removed. A
 policy installed by MDM or an administrator doesn't need them.
 
 Set `org_policy` in the [relay's settings](../self-hosted-relay/#settings) to a file

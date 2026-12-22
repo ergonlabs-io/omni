@@ -20,7 +20,7 @@ LDFLAGS := -s -w \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(DATE)
 
-.PHONY: all bench-fixtures bench-scale bench-scale-linux browser-driver build check check-built-bundles check-bundles check-test-sleeps clean client-check desktop-check dist dist-bundles docs-build docs-dev document-engine fmt fmt-check gate install node-check notices relay relay-chart-check relay-image release-smoke release-verify sample-dialog smoke test test-cover test-linux test-linux-gate test-linux-pkgs test-linux-quick test-live test-mcp-real test-race test-realagent test-changed test-sandbox test-sandbox-linux test-search vet
+.PHONY: all bench-fixtures bench-scale bench-scale-linux browser-driver build check check-built-bundles check-bundles check-test-sleeps clean client-check desktop-check dist dist-bundles docs-build docs-dev document-engine fmt fmt-check gate install node-check notices relay relay-chart-check relay-image relay-image-archive release-smoke release-verify sample-dialog smoke test test-cover test-linux test-linux-gate test-linux-pkgs test-linux-quick test-live test-mcp-real test-race test-realagent test-changed test-sandbox test-sandbox-linux test-search vet
 
 # The default ten minutes per package isn't enough on a machine that's busy, and a
 # gate lost to it costs a full rerun. It's a flag rather than GOFLAGS because the
@@ -44,6 +44,18 @@ relay-image:
 	docker build -f cmd/omni-relay/Dockerfile \
 		--build-arg VERSION=$(DIST_VERSION) --build-arg COMMIT=$(COMMIT) --build-arg DATE=$(DATE) \
 		-t omni-relay:$(DIST_VERSION) .
+
+# The image a release publishes, for both Linux platforms in one OCI archive, so that
+# what is checked is what is pushed. BUILDER names the buildx builder: Docker's own can
+# write this only with its containerd image store on. No attestations are added, as the
+# release's other files carry none.
+RELAY_IMAGE ?= $(DIST)/omni-relay-image.tar
+relay-image-archive:
+	@mkdir -p "$(dir $(RELAY_IMAGE))"
+	docker buildx build $(if $(BUILDER),--builder $(BUILDER)) -f cmd/omni-relay/Dockerfile \
+		--platform linux/amd64,linux/arm64 --provenance=false --sbom=false \
+		--build-arg VERSION=$(DIST_VERSION) --build-arg COMMIT=$(COMMIT) --build-arg DATE=$(DATE) \
+		--output "type=oci,dest=$(RELAY_IMAGE)" .
 
 # Offline validation; no cluster or chart dependencies needed.
 relay-chart-check:
@@ -302,26 +314,31 @@ install: build
 # must change together: omni_<version>_<os>_<arch>.tar.gz containing `omni`,
 # LICENSE (omni's own) and THIRD_PARTY_NOTICES.md (the notices of what is compiled
 # into the binary), which must both travel with it, plus a checksums.txt the
-# installer verifies against.
+# installer verifies against. omni-relay ships separately with its own notices.
 PLATFORMS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64
 
 # Where a release's files are put. DIST=dir builds somewhere else and removes
 # nothing there; release-verify refuses archives another version left behind.
-# What goes into an archive is put together in $(DIST)/stage, which isn't published.
+# What goes into an archive is put together in $(DIST)/stage (the relay's in
+# stage/relay), which isn't published.
 DIST ?= dist
 
 # The notices a release archive carries: THIRD_PARTY_NOTICES.md, then Go's licence
 # and those of every module compiled into omni on any release platform. It fails
 # when a module has no licence text. Offline once the module cache is filled.
+# The relay gets only Go and its compiled modules, without omni's base file.
 notices:
-	@mkdir -p "$(DIST)/stage"
+	@mkdir -p "$(DIST)/stage/relay"
 	go run ./scripts/notices -platforms "$(PLATFORMS)" -base THIRD_PARTY_NOTICES.md \
 		-out "$(DIST)/stage/THIRD_PARTY_NOTICES.md" $(PKG)
+	go run ./scripts/notices -platforms "$(PLATFORMS)" \
+		-out "$(DIST)/stage/relay/THIRD_PARTY_NOTICES.md" ./cmd/omni-relay
 
 dist:
 	@[ "$(DIST)" != dist ] || rm -rf dist
 	@$(MAKE) --no-print-directory notices
 	@cp LICENSE "$(DIST)/stage/LICENSE"
+	@cp LICENSE "$(DIST)/stage/relay/LICENSE"
 	@for p in $(PLATFORMS); do \
 		os=$${p%/*}; arch=$${p#*/}; \
 		echo "  $$os/$$arch"; \
@@ -329,6 +346,10 @@ dist:
 			go build -trimpath -ldflags "$(LDFLAGS)" -o "$(DIST)/stage/$(BIN)" $(PKG) || exit 1; \
 		COPYFILE_DISABLE=1 tar -czf "$(DIST)/$(BIN)_$(DIST_VERSION)_$${os}_$${arch}.tar.gz" \
 			-C "$(DIST)/stage" $(BIN) LICENSE THIRD_PARTY_NOTICES.md || exit 1; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch \
+			go build -trimpath -ldflags "$(LDFLAGS)" -o "$(DIST)/stage/relay/omni-relay" ./cmd/omni-relay || exit 1; \
+		COPYFILE_DISABLE=1 tar -czf "$(DIST)/omni-relay_$(DIST_VERSION)_$${os}_$${arch}.tar.gz" \
+			-C "$(DIST)/stage/relay" omni-relay LICENSE THIRD_PARTY_NOTICES.md || exit 1; \
 	done
 	@scripts/release/checksums.sh "$(DIST)"
 	@echo "dist ok -> $(DIST)/ (version $(DIST_VERSION))"
