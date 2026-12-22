@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/policy"
@@ -418,11 +419,19 @@ func TestANoticeClosesWithoutAskingOnlyByItsFewNames(t *testing.T) {
 	// Nor one whose read showed few, where the page as the click lands shows many.
 	l.gate.answer = event.AllowOnce
 	l.text("browser_navigate", map[string]any{"url": site.url("/closes-hidden")})
-	read = l.text("browser_read", map[string]any{})
-	if strings.Count(read, `"Close"`) != 1 {
-		t.Fatalf("the read showed the hidden buttons:\n%s", read)
+	// On a loaded machine a ref can take longer to find than the click waits, and the
+	// click says to read again. That is no answer here, so it reads again and retries.
+	var out string
+	for range 3 {
+		read = l.text("browser_read", map[string]any{})
+		if strings.Count(read, `"Close"`) != 1 {
+			t.Fatalf("the read showed the hidden buttons:\n%s", read)
+		}
+		if out = l.text("browser_click", map[string]any{"ref": ref(t, read, "Close")}); !strings.Contains(out, "isn't on the page any more") {
+			break
+		}
 	}
-	if out := l.text("browser_click", map[string]any{"ref": ref(t, read, "Close")}); !strings.Contains(out, "wasn't taken") {
+	if !strings.Contains(out, "wasn't taken") {
 		t.Errorf("a Close among three the page shows went unasked: %s", out)
 	}
 }
@@ -588,8 +597,10 @@ func TestAFrameThatHidesItsSiteRidesNoGrant(t *testing.T) {
 	l.servers.opts.Said = func() []string { return []string{"Find the hours on " + strings.TrimPrefix(site.main.URL, "http://")} }
 	l.grantSite("/hidden")
 	l.text("browser_navigate", map[string]any{"url": site.url("/moved-frames")})
+	// The frames move and one is written into after it loads, which on a loaded
+	// machine takes longer than a fixed number of reads.
 	var read string
-	for i := 0; i < 50; i++ {
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {
 		read = l.text("browser_read", map[string]any{})
 		if strings.Contains(read, "Blob button") && strings.Contains(read, "Data button") && strings.Contains(read, "Blank button") && strings.Contains(read, "Own page button") {
 			break
