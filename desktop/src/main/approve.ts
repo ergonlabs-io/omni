@@ -12,8 +12,10 @@ import { OmniClient, RpcError, type Transport } from '@ergonlabs/omni-client'
 //     (frames.ts, which passes only the calls the window makes), as a second line.
 //   - This process reads the approval from the daemon, on a connection of its own, and
 //     asks the daemon to confirm it (approval.confirm), naming the request by the digest
-//     the daemon gave for it, and saying the person pressed in the window, with a
-//     challenge the daemon gave this connection just before.
+//     the daemon gave for it. When the press was on that approval's button, as this
+//     process fixed it when the system delivered the press (daemon.ts), it says the
+//     person pressed, with a challenge the daemon gave this connection just before for
+//     that approval and that answer alone.
 //   - For a browser step, the daemon takes that press as the person's yes, but only from
 //     omni's own signed app: it checks the code signature of the process at the other
 //     end of the socket (Developer ID, omni's team, this bundle, launched plainly, no
@@ -58,15 +60,20 @@ export function checked(input: unknown): ApproveInput | string {
 // which gives up after two minutes.
 const CONFIRM_WAIT = 150_000
 
-export async function approve(deps: ApproveDeps, input: unknown): Promise<ApproveAnswer> {
+// pressed says the press was on this approval's button with this answer, as daemon.ts
+// bound it. Without it the daemon asks the person in its dialog, whatever it trusts.
+export async function approve(deps: ApproveDeps, input: unknown, pressed = false): Promise<ApproveAnswer> {
   const p = checked(input)
   if (typeof p === 'string') return { ok: false, problem: p }
   let client: OmniClient | undefined
   try {
     client = await OmniClient.connect(await deps.connect(), { client: { name: 'omni-desktop-approve', version: deps.version } })
-    // The challenge ties this connection's yes to this process as it is now. A daemon
-    // that doesn't know it asks the person, as before.
-    const challenge = await client.call('approval.challenge', {}).then(
+    // The challenge ties this connection's yes to this process as it is now, and to the
+    // one approval and answer pressed. A daemon that doesn't know it asks the person,
+    // as before.
+    const challenge = !pressed
+      ? undefined
+      : await client.call('approval.challenge', { sessionId: p.sessionId, approvalId: p.approvalId, decision: p.decision as never }).then(
       (r) => r.challenge,
       (error: unknown) => {
         if (error instanceof RpcError && (error.rpcCode === -32601 || error.code === 'method_not_found')) return undefined

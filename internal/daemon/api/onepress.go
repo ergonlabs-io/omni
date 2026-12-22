@@ -21,15 +21,20 @@ import (
 // delivered to its window, one press for one yes (desktop/src/main/daemon.ts).
 //
 // The kernel says who is at the other end of a socket by the process that last used
-// it, and exec keeps a PID, so who connected proves nothing. A press is taken only on
-// a connection that asked for a challenge first, and only when the process at the
-// other end is the same one, by audit token (which exec changes), when the challenge
-// was given and when the yes came, and is the signed app then. A program can't write
-// the yes and then become the app (the token would differ), and the app never writes
-// on a socket it didn't open: a socket as its standard input, output or error, the
-// one way it could, disqualifies it (appsig). The app's window has to be connected
-// here too, on a connection of the same process, so what the person was shown came
-// from this daemon, not from something standing in its place on the socket's path.
+// it, read by that process's PID as it is now: a process that used the socket and
+// then exec'd is named as what it became, though the new program never touched the
+// socket. So who connected proves nothing, and neither does who wrote. A press is
+// taken only on a connection that asked for a challenge first, and only when the
+// process at the other end is the same one, by audit token (which exec changes), when
+// the challenge was given and when the yes came, and is the signed app then. A
+// program that asks for the challenge and then becomes the app is named the app at
+// the challenge, but has to read the challenge and write the yes with it, which makes
+// it the last user again, so the token differs. What is left is the app writing that
+// yes itself on a socket it was started with, which it never does: it holds no
+// socket it may have been started with, as the kernel shows it (no close-on-exec), or
+// it gets the prompt (appsig). The app's window has to be connected here too, on a
+// connection of the same process, so what the person was shown came from this
+// daemon, not from something standing in its place on the socket's path.
 //
 // Anything that fails here is not an error: the daemon asks in its prompt, as before.
 
@@ -48,20 +53,37 @@ var browserTiers = map[event.ActionTier]bool{
 	event.TierBrowse: true, event.TierAccounts: true, event.TierAsMe: true, event.TierPractice: true,
 }
 
-// challenge is one connection's, for its next approval.confirm.
+// challenge is one connection's, for its next approval.confirm, and for the one
+// approval the person pressed Allow on.
 type challenge struct {
-	value string
-	token appsig.Token
-	read  bool // the token was read
+	value    string
+	session  event.SessionID
+	approval event.ApprovalID
+	decision event.ApprovalOption
+	token    appsig.Token
+	read     bool // the token was read
 }
 
-// approvalChallenge gives this connection a challenge for its next approval.confirm,
-// and notes who is at the other end as it does.
-func (c *call) approvalChallenge(Empty) (ChallengeResult, error) {
+// approvalChallenge gives this connection a challenge for its next approval.confirm
+// of the approval p names, and notes who is at the other end as it does.
+//
+// The app's main process names the approval its window had the pointer or the focus
+// on when the system delivered the press, and that button's answer, fixed then
+// (desktop/src/main/daemon.ts), so a press can be that one yes and no other: not for
+// an approval sent to the window after it, not another session's, not a wider answer
+// (allow always for allow once), and not a second one.
+func (c *call) approvalChallenge(p ChallengeParams) (ChallengeResult, error) {
 	if err := c.mayAsk(); err != nil {
 		return ChallengeResult{}, err
 	}
-	ch := challenge{value: rand.Text()}
+	if p.ApprovalID == "" || p.Decision == "" {
+		return ChallengeResult{}, invalidParams("approvalId and decision are required: the approval and the button the person pressed")
+	}
+	w, err := c.waitingRequest(p.SessionID, p.ApprovalID)
+	if err != nil {
+		return ChallengeResult{}, err
+	}
+	ch := challenge{value: rand.Text(), session: w.meta.ID, approval: p.ApprovalID, decision: p.Decision}
 	if c.c.peer.nc != nil {
 		if tok, err := c.s.peerToken(c.c.peer.nc); err == nil {
 			ch.token, ch.read = tok, true
@@ -94,6 +116,8 @@ func (c *call) pressedInApp(p ConfirmParams, w waitingRequest, ch challenge) err
 		return errors.New("this request needs omni's own prompt")
 	case ch.value == "" || p.Challenge != ch.value:
 		return errors.New("no challenge, or another one")
+	case ch.session != w.meta.ID || ch.approval != w.req.ApprovalID || ch.decision != p.Decision:
+		return errors.New("the press was for another approval, or another answer")
 	case !ch.read || c.c.peer.nc == nil || c.s.signedApp == nil:
 		return errors.New("the daemon can't tell which process this client is")
 	}

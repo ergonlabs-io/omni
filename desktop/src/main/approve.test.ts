@@ -52,29 +52,39 @@ describe('approve', () => {
     // Whatever else the page sends is never what the person is asked about.
     const answer = await approve({ connect: d.connect, version: '1' }, { ...input, title: 'something harmless', requestDigest: 'b'.repeat(64) })
     expect(answer).toEqual({ ok: true })
-    expect(d.methods()).toEqual(['daemon.hello', 'approval.challenge', 'approval.list', 'approval.confirm'])
-    expect(d.said[3]!.params).toEqual({ sessionId: 'ses_1', approvalId: 'apr_1', decision: 'allow_once', clientMsgId: 'msg_1', requestDigest: DIGEST })
+    expect(d.methods()).toEqual(['daemon.hello', 'approval.list', 'approval.confirm'])
+    expect(d.said[2]!.params).toEqual({ sessionId: 'ses_1', approvalId: 'apr_1', decision: 'allow_once', clientMsgId: 'msg_1', requestDigest: DIGEST })
     expect(d.closed()).toBe(true)
   })
 
   it('carries an answer to a question for the daemon to show', async () => {
     const d = fakeDaemon([request({ subject: { type: 'ask' } as never })])
     await approve({ connect: d.connect, version: '1' }, { ...input, response: { pick: 'b' } })
-    expect(d.said[3]!.params).toMatchObject({ response: { pick: 'b' } })
+    expect(d.said[2]!.params).toMatchObject({ response: { pick: 'b' } })
   })
 
   // The daemon takes the signed app's press alone as the yes for a browser step, on the
   // challenge it gave this connection; for anything else it asks the person as before.
-  it('says the person pressed, with the challenge the daemon gave', async () => {
+  it('says the person pressed, with the challenge the daemon gave for that approval and answer', async () => {
     const d = fakeDaemon([request()], {}, 'chal_1')
-    expect(await approve({ connect: d.connect, version: '1' }, { ...input, pressed: false, challenge: 'from the page' })).toEqual({ ok: true })
+    expect(await approve({ connect: d.connect, version: '1' }, { ...input, pressed: false, challenge: 'from the page' }, true)).toEqual({ ok: true })
     expect(d.methods()).toEqual(['daemon.hello', 'approval.challenge', 'approval.list', 'approval.confirm'])
+    expect(d.said[1]!.params).toEqual({ sessionId: 'ses_1', approvalId: 'apr_1', decision: 'allow_once' })
     expect(d.said[3]!.params).toEqual({ ...input, requestDigest: DIGEST, pressed: true, challenge: 'chal_1' })
+  })
+
+  // A press the main process didn't bind to this approval's button says nothing of a
+  // press, whatever the page sends: the daemon asks in its dialog.
+  it('says no press when the press wasn’t on this approval’s button', async () => {
+    const d = fakeDaemon([request()], {}, 'chal_1')
+    expect(await approve({ connect: d.connect, version: '1' }, { ...input, pressed: true, challenge: 'from the page' })).toEqual({ ok: true })
+    expect(d.methods()).toEqual(['daemon.hello', 'approval.list', 'approval.confirm'])
+    expect(d.said[2]!.params).toEqual({ ...input, requestDigest: DIGEST })
   })
 
   it('asks nothing when the daemon won’t give a challenge', async () => {
     const d = fakeDaemon([request()], { 'approval.challenge': 'this connection carries the app window’s own calls' })
-    expect((await approve({ connect: d.connect, version: '1' }, input)).ok).toBe(false)
+    expect((await approve({ connect: d.connect, version: '1' }, input, true)).ok).toBe(false)
     expect(d.methods()).not.toContain('approval.confirm')
   })
 

@@ -57,6 +57,7 @@ CancelParams?: CancelParams
 CancelResult?: CancelResult
 Capture?: Capture
 CellValue?: CellValue
+ChallengeParams?: ChallengeParams
 ChallengeResult?: ChallengeResult
 Change?: Change
 ChannelMember?: ChannelMember
@@ -857,6 +858,11 @@ sessionId: string
 }
 export interface CancelResult {
 cancelled: (string[] | null)
+}
+export interface ChallengeParams {
+approvalId: string
+decision: string
+sessionId?: (string | null)
 }
 export interface ChallengeResult {
 challenge: string
@@ -2876,7 +2882,7 @@ export interface Methods {
   'agent.link': { params: AgentLinkParams; result: AgentStatus }
   'agent.status': { params: Empty; result: AgentStatusResult }
   'approval.authenticate': { params: Empty; result: AuthenticateResult }
-  'approval.challenge': { params: Empty; result: ChallengeResult }
+  'approval.challenge': { params: ChallengeParams; result: ChallengeResult }
   'approval.confirm': { params: ConfirmParams; result: SeqResult }
   'approval.decide': { params: DecideParams; result: SeqResult }
   'approval.list': { params: ListApprovalsParams; result: ListApprovalsResult }

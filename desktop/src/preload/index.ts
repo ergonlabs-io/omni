@@ -60,7 +60,13 @@ contextBridge.exposeInMainWorld('omni', {
   // be the daemon's, so elsewhere it isn't offered and the card shows the command.
   approvals: process.argv.includes('--omni-from-source') || process.platform !== 'darwin'
     ? undefined
-    : { decide: (input: unknown): Promise<unknown> => ipcRenderer.invoke('approvals:decide', input) },
+    : {
+        decide: (input: unknown): Promise<unknown> => ipcRenderer.invoke('approvals:decide', input),
+        // Where the pointer is: on an approval's Allow button, or on none. The main
+        // process binds the next click to it, so a click is the yes to the button
+        // pressed. It answers nothing.
+        point: (approvalId: string | null, decision?: string): void => ipcRenderer.send('approvals:point', approvalId, decision),
+      },
   // A PDF's password goes to the main process, which sends it to document.password.
   // Nothing comes back with it.
   documents: {

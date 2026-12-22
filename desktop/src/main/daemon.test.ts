@@ -16,6 +16,7 @@ const world = vi.hoisted(() => ({
   log: '/nowhere/daemon.log',
   installs: 0,
   approved: 0,
+  pressed: [] as boolean[],
   setup: undefined as undefined | { on: boolean; chrome?: string },
 }))
 
@@ -23,8 +24,9 @@ const world = vi.hoisted(() => ({
 // counts how many times it would have been asked.
 vi.mock('./approve', async (original) => ({
   ...(await original<typeof import('./approve')>()),
-  approve: async () => {
+  approve: async (_deps: unknown, _input: unknown, pressed = false) => {
     world.approved++
+    world.pressed.push(pressed)
     return { ok: true }
   },
 }))
@@ -96,6 +98,7 @@ beforeEach(async () => {
   world.log = '/nowhere/daemon.log'
   world.installs = 0
   world.approved = 0
+  world.pressed.length = 0
   world.setup = undefined
   page = new Page()
   const { serveDaemon } = await import('./daemon')
@@ -362,6 +365,90 @@ describe('approvals:decide', () => {
     expect(await decide({ sender: page }, { ...input, approvalId: 'apr_2' })).toEqual({ ok: true })
     expect(await decide({ sender: new Page() }, input)).toEqual({ ok: false, problem: 'refused' })
     expect(world.approved).toBe(2)
+    // Pointing at nothing, neither press was on a button: the daemon asks in its dialog.
+    expect(world.pressed).toEqual([false, false])
+  })
+
+  // With one press as the whole yes, the press is the yes to the button it was on: the
+  // one the page said the pointer was over before the click, fixed as the system
+  // delivered it, and there, with its approval, for a moment first.
+  it('binds a click to the Allow button it was on, and to nothing else', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const later = (ms = 1000) => vi.setSystemTime(Date.now() + ms)
+      await connect()
+      const decide = world.handles.get('approvals:decide')!
+      const point = world.ons.get('approvals:point')!
+      showApproval('apr_1')
+      showApproval('apr_2')
+      const click = () => page.emit('input-event', {}, { type: 'mouseDown' })
+      const pressedFor = async (over: object) => {
+        world.pressed.length = 0
+        await decide({ sender: page }, { ...input, ...over })
+        return world.pressed[0]
+      }
+
+      point({ sender: page }, 'apr_1', 'allow_once')
+      later()
+      click()
+      expect(await pressedFor({})).toBe(true)
+
+      // Another approval, or a wider answer, than the button pressed.
+      click()
+      expect(await pressedFor({ approvalId: 'apr_2' })).toBe(false)
+      click()
+      expect(await pressedFor({ decision: 'allow_always' })).toBe(false)
+
+      // Pointing after the click moves nothing.
+      point({ sender: page }, null)
+      later()
+      click()
+      point({ sender: page }, 'apr_1', 'allow_once')
+      expect(await pressedFor({})).toBe(false)
+
+      // A button that came under the pointer just now, as a card scrolled in.
+      point({ sender: page }, 'apr_2', 'allow_once')
+      later(100)
+      click()
+      expect(await pressedFor({ approvalId: 'apr_2' })).toBe(false)
+      // Nor one whose approval was sent just now.
+      later()
+      showApproval('apr_3')
+      point({ sender: page }, 'apr_3', 'allow_once')
+      vi.setSystemTime(Date.now() + 100)
+      click()
+      expect(await pressedFor({ approvalId: 'apr_3' })).toBe(false)
+
+      // A key is on nothing: it gets the dialog.
+      point({ sender: page }, 'apr_1', 'allow_once')
+      later()
+      page.emit('input-event', {}, { type: 'rawKeyDown', key: 'Enter' })
+      expect(await pressedFor({})).toBe(false)
+
+      // Only an approval the page was sent, only an Allow, and only from the app's page.
+      point({ sender: page }, 'apr_9', 'allow_once')
+      later()
+      click()
+      expect(await pressedFor({ approvalId: 'apr_9' })).toBeUndefined()
+      point({ sender: page }, 'apr_1', 'reject_once')
+      later()
+      click()
+      expect(await pressedFor({ decision: 'reject_once' })).toBe(false)
+      point({ sender: page }, null)
+      point({ sender: new Page() }, 'apr_1', 'allow_once')
+      later()
+      click()
+      expect(await pressedFor({})).toBe(false)
+
+      // A new page points at nothing.
+      point({ sender: page }, 'apr_1', 'allow_once')
+      later()
+      page.emit('did-start-navigation')
+      click()
+      expect(await pressedFor({})).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

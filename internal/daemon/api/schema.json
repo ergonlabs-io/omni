@@ -2116,6 +2116,37 @@
       ],
       "type": "object"
     },
+    "ChallengeParams": {
+      "properties": {
+        "approvalId": {
+          "type": "string"
+        },
+        "decision": {
+          "examples": [
+            "allow_once",
+            "allow_always",
+            "reject_once",
+            "reject_always"
+          ],
+          "type": "string"
+        },
+        "sessionId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "approvalId",
+        "decision"
+      ],
+      "type": "object"
+    },
     "ChallengeResult": {
       "properties": {
         "challenge": {
@@ -16295,7 +16326,7 @@
     },
     "approval.challenge": {
       "params": {
-        "$ref": "#/$defs/Empty"
+        "$ref": "#/$defs/ChallengeParams"
       },
       "result": {
         "$ref": "#/$defs/ChallengeResult"

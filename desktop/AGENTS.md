@@ -79,7 +79,12 @@ npm run web          # the UI alone in a browser on fixtures, at http://127.0.0.
   omni's Developer ID, launched plainly, with no debugger and none of the
   entitlements in `scripts/lib/entitlements.mjs`, and holding a window
   connection. The main process counts a press only for an approval the window
-  was sent before it. Keep the fuses in `electron-builder.config.cjs` that stop
+  was sent before it, and binds it, as the system delivers it, to the Allow
+  button the page said the pointer was over (a click) or had the focus (a key):
+  the press is the yes to that approval and that answer only, named in the
+  challenge, and any other press gets the dialog. The daemon also needs the
+  installed bundle, and every folder above it, to be ones the person can't
+  change, and paces these yeses as it paces its dialog. Keep the fuses in `electron-builder.config.cjs` that stop
   another program running code as the app (RunAsNode, NODE_OPTIONS, the
   inspector switches) off, and add none of those entitlements: either would let
   a program stand in for the press. The page never asks for a challenge

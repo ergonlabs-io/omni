@@ -1356,8 +1356,18 @@ type (
 		// app's press may answer (onePress). From anything else it changes nothing:
 		// the daemon asks the person in its prompt.
 		Pressed bool `json:"pressed,omitempty"`
-		// Challenge is what approval.challenge gave on this connection.
+		// Challenge is what approval.challenge gave on this connection, for this
+		// approval.
 		Challenge string `json:"challenge,omitempty"`
+	}
+	// ChallengeParams names the one approval a challenge is for, and the answer: the
+	// button the person pressed. approval.confirm takes the press, with the
+	// challenge, only for that approval and that answer.
+	ChallengeParams struct {
+		ApprovalID event.ApprovalID `json:"approvalId"`
+		SessionID  event.SessionID  `json:"sessionId,omitempty"`
+		// Decision is the option on the button pressed.
+		Decision event.ApprovalOption `json:"decision"`
 	}
 	// ChallengeResult is one challenge for one approval.confirm on this connection.
 	ChallengeResult struct {

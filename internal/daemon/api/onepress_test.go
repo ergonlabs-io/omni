@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/net/websocket"
 
@@ -124,13 +125,18 @@ func window(t *testing.T, h *harness, f *fakeProcs, ft *fakeTokens, tok appsig.T
 // pressed is approval.confirm as the app sends it after a press.
 func pressed(t *testing.T, c *Client, p PendingApproval, msg string) ConfirmParams {
 	t.Helper()
-	ch := rpc[ChallengeResult](t, c, "approval.challenge", Empty{}).Challenge
+	ch := rpc[ChallengeResult](t, c, "approval.challenge", challengeOf(p, event.AllowOnce)).Challenge
 	if ch == "" {
 		t.Fatal("no challenge")
 	}
 	params := confirmOf(p, msg)
 	params.Pressed, params.Challenge = true, ch
 	return params
+}
+
+// challengeOf is approval.challenge's params for a press on p's button for decision.
+func challengeOf(p PendingApproval, decision event.ApprovalOption) ChallengeParams {
+	return ChallengeParams{SessionID: p.SessionID, ApprovalID: p.Request.ApprovalID, Decision: decision}
 }
 
 func decidedConfirmed(t *testing.T, h *harness, id event.SessionID, approval event.ApprovalID) bool {
@@ -327,7 +333,7 @@ func TestAPageCantPressOnItsOwnConnection(t *testing.T) {
 	h, f, p, ft := onePressHarness(t)
 	_, pending := waitingFor(t, h, browserStep("apr_1"))
 	page := window(t, h, f, ft, appToken)
-	if e := exchange(t, page, `{"jsonrpc":"2.0","id":2,"method":"approval.challenge","params":{}}`).Error; e == nil || e.Data.Code != CodeNotPermitted {
+	if e := exchange(t, page, `{"jsonrpc":"2.0","id":2,"method":"approval.challenge","params":{"approvalId":"apr_1","decision":"allow_once"}}`).Error; e == nil || e.Data.Code != CodeNotPermitted {
 		t.Fatalf("a renounced connection got a challenge: %+v", e)
 	}
 	params := confirmOf(pending, "page")
@@ -353,8 +359,82 @@ func TestASessionsProcessCantPress(t *testing.T) {
 	ft.signed[otherToken] = true
 	ft.connectAs(f, agentsChild, otherToken)
 	c := h.client("agent")
-	refused(t, c, "approval.challenge", Empty{}, CodeNotPermitted)
+	refused(t, c, "approval.challenge", ChallengeParams{ApprovalID: "apr_1", Decision: event.AllowOnce}, CodeNotPermitted)
 	if len(p.questions()) != 0 {
+		t.Fatalf("asked %q", p.questions())
+	}
+}
+
+// A press is the yes to the one approval, and the one answer, the app named when it
+// asked for the challenge: the button the person pressed. Anything else gets the prompt.
+func TestThePressIsForTheApprovalAndAnswerItWasOn(t *testing.T) {
+	h, f, p, ft := onePressHarness(t)
+	w, first := waitingFor(t, h, browserStep("apr_1"))
+	step := browserStep("apr_2")
+	step.Options = append(step.Options, event.AllowAlways)
+	w.append(t, step)
+	second := listedOf(t, h.client("lister"), w.id, "apr_2")
+	window(t, h, f, ft, appToken)
+	ft.connectAs(f, theApp, appToken)
+	app := h.client("omni-desktop-approve")
+
+	// Pressed on the first, sent for the second.
+	ch := rpc[ChallengeResult](t, app, "approval.challenge", challengeOf(first, event.AllowOnce)).Challenge
+	params := confirmOf(second, "m1")
+	params.Pressed, params.Challenge = true, ch
+	refused(t, app, "approval.confirm", params, CodeNotPermitted)
+	if len(p.questions()) != 1 {
+		t.Fatalf("a press for another approval didn't get the prompt: %q", p.questions())
+	}
+	f.advance(maxConfirmQuiet)
+
+	// Pressed on Allow once, sent as Allow always.
+	ch = rpc[ChallengeResult](t, app, "approval.challenge", challengeOf(second, event.AllowOnce)).Challenge
+	params = confirmOf(second, "m2")
+	params.Decision, params.Pressed, params.Challenge = event.AllowAlways, true, ch
+	refused(t, app, "approval.confirm", params, CodeNotPermitted)
+	if len(p.questions()) != 2 {
+		t.Fatalf("a wider answer than the button didn't get the prompt: %q", p.questions())
+	}
+
+	// A challenge needs the approval waiting, and says which button.
+	refused(t, app, "approval.challenge", ChallengeParams{ApprovalID: "apr_9", Decision: event.AllowOnce}, CodeNotFound)
+	refused(t, app, "approval.challenge", ChallengeParams{ApprovalID: "apr_1"}, CodeInvalidParams)
+}
+
+// The press is paced as the prompt is: not two inside the gap, and none while omni
+// isn't asking after a no.
+func TestThePressIsPacedAsThePromptIs(t *testing.T) {
+	h, f, p, ft := onePressHarness(t)
+	w1, first := waitingFor(t, h, browserStep("apr_1"))
+	w1.append(t, browserStep("apr_2"))
+	second := listedOf(t, h.client("lister"), w1.id, "apr_2")
+	window(t, h, f, ft, appToken)
+	ft.connectAs(f, theApp, appToken)
+	app := h.client("omni-desktop-approve")
+
+	rpc[SeqResult](t, app, "approval.confirm", pressed(t, app, first, "m1"))
+	if e := refused(t, app, "approval.confirm", pressed(t, app, second, "m2"), CodeSessionBusy); e.Data.RetryAfterMs <= 0 {
+		t.Fatalf("no wait said: %+v", e)
+	}
+	f.advance(promptGap + time.Second) // advance sets how far ahead the clock is
+	rpc[SeqResult](t, app, "approval.confirm", pressed(t, app, second, "m3"))
+
+	// A no in the prompt for a command in the session, then a press there.
+	cmd := curl("apr_3")
+	w1.append(t, cmd)
+	third := listedOf(t, h.client("lister"), w1.id, "apr_3")
+	f.advance(2 * (promptGap + time.Second))
+	p.says(false)
+	refused(t, app, "approval.confirm", confirmOf(third, "m4"), CodeNotPermitted)
+	step := browserStep("apr_4")
+	w1.append(t, step)
+	fourth := listedOf(t, h.client("lister"), w1.id, "apr_4")
+	f.advance(3 * (promptGap + time.Second))
+	if e := refused(t, app, "approval.confirm", pressed(t, app, fourth, "m5"), CodeNotPermitted); e.Data.ReasonCode != asksPaused {
+		t.Fatalf("a press after a no wasn't paused: %+v", e)
+	}
+	if len(p.questions()) != 1 {
 		t.Fatalf("asked %q", p.questions())
 	}
 }

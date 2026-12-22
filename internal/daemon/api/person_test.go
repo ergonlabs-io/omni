@@ -752,7 +752,7 @@ func TestSharingClientsAreScopedBeforeReach(t *testing.T) {
 	sh.shareProject(s.ProjectID, entry(r.Name, "control"))
 	f.connectAs(desktopApp)
 	c := sh.shared(r)
-	refused(t, c, "approval.challenge", Empty{}, CodeNotPermitted)
+	refused(t, c, "approval.challenge", ChallengeParams{ApprovalID: "apr_1", Decision: event.AllowOnce}, CodeNotPermitted)
 	refused(t, c, "approval.confirm", ConfirmParams{SessionID: s.ID, ApprovalID: "a1", ClientMsgID: "confirm", Decision: event.AllowOnce}, CodeNotPermitted)
 	refused(t, c, "approval.decide", DecideParams{SessionID: s.ID, ApprovalID: "a1", ClientMsgID: "words", Decision: event.RejectOnce, Message: "not that"}, CodeNotPermitted)
 	refused(t, c, "approval.decide", DecideParams{SessionID: s.ID, ApprovalID: "a1", ClientMsgID: "stop", Decision: event.RejectOnce, Stop: true}, CodeNotPermitted)

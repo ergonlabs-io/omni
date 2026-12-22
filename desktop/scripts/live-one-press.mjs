@@ -94,6 +94,9 @@ try {
       app.evalJs(`(() => { const b = [...document.querySelectorAll('button')].find((x) => x.innerText.trim().startsWith('Allow') && !x.disabled); if (!b) return undefined; b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`),
     20_000)
     await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x, y: box.y })
+    // The press is bound to the button the page said the pointer is over, and only once
+    // it has been there a moment (daemon.ts DWELL), as a person's hand would be.
+    await new Promise((r) => setTimeout(r, 1000))
     await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: box.x, y: box.y, button: 'left', clickCount: 1 })
     await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: box.x, y: box.y, button: 'left', clickCount: 1 })
   }

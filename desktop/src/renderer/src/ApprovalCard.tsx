@@ -18,6 +18,7 @@ import { askedFor, callArgs, editParts, fullReach, type Part, networkReach, site
 import { AskCard } from './AskCard'
 import { sourceName } from './askForm'
 import { appApproves, AtATerminal, openOptions } from './AtATerminal'
+import { allowPointing, useUnpointOnGo } from './pointing'
 import { allowGate, ends, expectsAddress, expectsTyped, followWholeAddress, type ReadCapture, valueLabel, type WholeAddresses, type WholeState, withheldTyped } from './consequence'
 import { Icon } from './Icon'
 import { CommandLines, Marked, MarkedLines } from './Marked'
@@ -48,6 +49,7 @@ export function ApprovalCard({ request, decision, tainted, taintWhy, refusal, on
   const whole = useWholeAddress(request.subject.consequence, request.subject.action, !decision && request.subject.type !== 'ask', readCapture, given)
   const [telling, setTelling] = useState(false)
   const pausedFor = usePausedFor()
+  useUnpointOnGo(request.approvalId, !!decision)
   if (decision?.isAutomatic) {
     return (
       <div className="line">
@@ -229,7 +231,13 @@ export function ApprovalCard({ request, decision, tainted, taintWhy, refusal, on
             const allows = o.startsWith('allow')
             if (allows && gate === 'closed') return null
             return (
-              <button key={o} className="btn" disabled={allows && (gate === 'wait' || held)} onClick={() => onDecide(request.approvalId, o)}>
+              <button
+                key={o}
+                className="btn"
+                disabled={allows && (gate === 'wait' || held)}
+                onClick={() => onDecide(request.approvalId, o)}
+                {...(allows ? allowPointing(request.approvalId, o) : {})}
+              >
                 {o === 'allow_once' && grantsSite(subject.consequence) ? 'Allow for this task' : optionLabel(o)}
                 {allows && gate === 'blind' && (expectsAddress(subject.consequence) ? ' without seeing the whole address' : ' without seeing what it types')}
               </button>

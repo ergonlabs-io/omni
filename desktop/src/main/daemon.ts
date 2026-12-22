@@ -23,7 +23,7 @@ let nextId = 1
 // a script in the page can make events of its own, but not these. A yes only a person
 // may give is asked for only just after one, so a page can't put up omni's dialog at
 // will (approvals:decide).
-const touched = new WeakMap<WebContents, { at: number; order: number; activates: boolean }>()
+const touched = new WeakMap<WebContents, { at: number; order: number; activates: boolean; on?: Pointed }>()
 const GESTURE_MS = 3000
 // order counts what this process saw, presses and approvals alike, so which came
 // first is known even within one millisecond.
@@ -53,8 +53,63 @@ export function watchPresses(web: WebContents): void {
   if (pressWatched.has(web)) return
   pressWatched.add(web)
   web.on('input-event', (_e, input) => {
-    if (GESTURES.has(input.type) && !repeated(input)) touched.set(web, { at: Date.now(), order: ++order, activates: activates(input) })
+    if (!GESTURES.has(input.type) || repeated(input)) return
+    // A click is on what the pointer was over: fixed now, as the system delivers the
+    // press, so nothing the page says after it moves it. A key is on nothing: Return or
+    // the space bar typed anywhere would be on whatever the page last said had the focus,
+    // so a key press gets omni's dialog as well.
+    const on = input.type === 'mouseDown' ? pointed.get(web) : undefined
+    touched.set(web, { at: Date.now(), order: ++order, activates: activates(input), on })
   })
+  // A new page starts pointing at nothing.
+  web.on('did-start-navigation', () => pointed.delete(web))
+}
+
+// Pointed is an approval's Allow button the page says the pointer is over, with its
+// answer, and the order and time at which it said so.
+//
+// For a browser step the signed app's press is the person's whole yes (approve.ts), so
+// it has to be the yes to the button the person pressed and nothing else. Which button
+// that was only the page knows, so it says, as the pointer moves, and a
+// press is bound to what it said before the press, here, when the system delivers it.
+// A click elsewhere in the window, on the message box or another card, is bound to
+// nothing, and a page that says something else after the press moves nothing. What
+// this can't do is stop a page that a site took over from pointing at an approval it
+// was sent, while the person clicks something else: a page draws what it likes. So it
+// counts only for an approval the page was sent (noteShown), and a press is one yes.
+//
+// Both have to have held for a moment before the press (DWELL): a card that scrolls or
+// is put in under a pointer at rest just as the person clicks is pointed at honestly,
+// but it isn't what they meant to press, so that press gets the dialog.
+type Pointed = { approvalId: string; decision: string; order: number; ms: number }
+const pointed = new WeakMap<WebContents, Pointed>()
+const DWELL = 600
+
+const OPTION = /^allow_[a-z_]{1,40}$/
+
+// point notes where the page says the pointer is: on an approval's Allow button, or
+// (with no approval) on none.
+export const point = (web: WebContents, approvalId: unknown, decision: unknown) => {
+  const ok = typeof approvalId === 'string' && typeof decision === 'string' && OPTION.test(decision) && shown.get(web)?.has(approvalId)
+  if (ok) pointed.set(web, { approvalId, decision, order: ++order, ms: Date.now() })
+  else pointed.delete(web)
+}
+
+// boundTo says whether a press was on this approval's button, with this answer, pointed
+// at before the press, and that button and its approval there for DWELL before it.
+const boundTo = (web: WebContents, press: { order: number; at: number; on?: Pointed }, input: unknown) => {
+  const on = press.on
+  if (!on || !input || typeof input !== 'object') return false
+  const { approvalId, decision } = input as { approvalId?: unknown; decision?: unknown }
+  const sent = shown.get(web)?.get(on.approvalId)
+  return (
+    on.approvalId === approvalId &&
+    on.decision === decision &&
+    on.order < press.order &&
+    press.at - on.ms >= DWELL &&
+    sent !== undefined &&
+    press.at - sent.ms >= DWELL
+  )
 }
 
 // spent is the order of the press each page last used up. One press is one thing the
@@ -80,13 +135,16 @@ export const usePress = (web: WebContents, within = GESTURE_MS, now = Date.now()
 // is one: a letter typed into the message box is no yes, or a page could take each
 // keystroke for one. Which button was pressed is the page's to say, so it isn't
 // checked here beyond pressedFor.
-export const spendTouch = (web: WebContents, now = Date.now()): number | undefined => {
+export const spendTouch = (web: WebContents, now = Date.now()): number | undefined => spendPress(web, now)?.order
+
+// spendPress is spendTouch, with what the press was bound to.
+const spendPress = (web: WebContents, now = Date.now()) => {
   if (!recentlyTouched(web, now)) return undefined
   const press = touched.get(web)
   touched.delete(web)
   if (!press || !press.activates || spent.get(web) === press.order) return undefined
   spent.set(web, press.order)
-  return press.order
+  return press
 }
 
 // shown is the order in which each approval first reached a page, read from the daemon's own frames
@@ -94,7 +152,7 @@ export const spendTouch = (web: WebContents, now = Date.now()): number | undefin
 // person's whole yes (approve.ts), with no dialog of omni's after it, so a press counts
 // only for an approval the page had already been sent when the person pressed: one
 // that turns up after the click can't take it.
-const shown = new WeakMap<WebContents, Map<string, number>>()
+const shown = new WeakMap<WebContents, Map<string, { order: number; ms: number }>>()
 const SHOWN_MAX = 2000
 const APPROVAL_ID = /"approvalId":"([A-Za-z0-9_.:-]{1,200})"/g
 
@@ -106,7 +164,7 @@ export const noteShown = (web: WebContents, frame: string) => {
     if (ids.has(id!)) continue
     // The oldest go first: an approval waits minutes, not thousands of steps.
     if (ids.size >= SHOWN_MAX) ids.delete(ids.keys().next().value!)
-    ids.set(id!, ++order)
+    ids.set(id!, { order: ++order, ms: Date.now() })
   }
 }
 
@@ -114,7 +172,7 @@ export const noteShown = (web: WebContents, frame: string) => {
 // approval.
 export const pressedFor = (web: WebContents, approvalId: unknown, at: number) => {
   const seen = typeof approvalId === 'string' ? shown.get(web)?.get(approvalId) : undefined
-  return seen !== undefined && at > seen
+  return seen !== undefined && at > seen.order
 }
 
 // askIn puts up a dialog of this process's own over the page's window, Cancel first.
@@ -303,10 +361,18 @@ export function serveDaemon(trusted: () => WebContents | undefined): void {
   // of its own (approve.ts).
   ipcMain.handle('approvals:decide', (e, input: unknown) => {
     if (!fromApp(e.sender)) return { ok: false, problem: 'refused' }
-    const at = spendTouch(e.sender)
+    const press = spendPress(e.sender)
     const approvalId = input && typeof input === 'object' ? (input as { approvalId?: unknown }).approvalId : undefined
-    if (at === undefined || !pressedFor(e.sender, approvalId, at)) return { ok: false, problem: 'Press Allow to say yes.' }
-    return approve({ connect: () => connectSocket(daemonSocket()), version: app.getVersion() }, input)
+    if (press === undefined || !pressedFor(e.sender, approvalId, press.order)) return { ok: false, problem: 'Press Allow to say yes.' }
+    // The press is said to the daemon only when it was a click on this approval's button,
+    // with this answer, as pointed before the press; otherwise the daemon asks in its dialog.
+    return approve({ connect: () => connectSocket(daemonSocket()), version: app.getVersion() }, input, boundTo(e.sender, press, input))
+  })
+
+  // approvals:point is the page saying where the pointer is, for the next click to be
+  // bound to (point). It answers nothing.
+  ipcMain.on('approvals:point', (e, approvalId: unknown, decision: unknown) => {
+    if (fromApp(e.sender)) point(e.sender, approvalId, decision)
   })
 
   // documents:unlock is the one way a PDF's password leaves the renderer, the same way.

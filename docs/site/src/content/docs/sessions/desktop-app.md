@@ -107,7 +107,11 @@ the daemon looks at which program is at the other end of its connection, and acc
 the yes only if that program is the omni app beside it, signed with omni's Developer
 ID, launched with nothing added, with no debugger attached and nothing that lets another
 program run code inside it. The app counts a press only when it comes from a real click
-or key in its window, after the step was shown there, and only once, for that step. A
+or key on that step's Allow button in its window, after the step was shown there, and
+only once, for that step and that answer. The app has to be installed where you can't
+change it, such as by an installer that leaves it owned by the system, in a folder you
+can't change either. Otherwise a program you run could change the app and put it back,
+so omni asks in its dialog too. A
 page the browser shows can't press for you, and neither can a program a session runs.
 Anything omni can't confirm is its signed app, such as a copy of the app built from
 source or one not signed with a Developer ID, gets the system dialog as well.

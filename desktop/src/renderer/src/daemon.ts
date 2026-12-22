@@ -46,7 +46,7 @@ declare global {
       takeOpenSession(): Promise<string | undefined>
       prefs?: { get(): Promise<Prefs | undefined>; set(next: Prefs): Promise<Prefs | undefined> }
       documents?: { unlock(input: UnlockInput): Promise<UnlockAnswer> }
-      approvals?: { decide(input: ApproveInput): Promise<ApproveAnswer> }
+      approvals?: { decide(input: ApproveInput): Promise<ApproveAnswer>; point?(approvalId: string | null, decision?: string): void }
       keys?: { add(input: KeyAddInput): Promise<KeyAddAnswer> }
       gateways?: { setKey(input: { name: string; key: string }): Promise<{ ok: true } | { ok: false; problem: string; code?: string }> }
       diskImage?: { where(): Promise<string>; move(): Promise<string | undefined> }

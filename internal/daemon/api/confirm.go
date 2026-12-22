@@ -424,8 +424,23 @@ func (c *call) approvalConfirm(p ConfirmParams) (SeqResult, error) {
 	// The signed app's own press is the yes for the requests onePress names: the card
 	// it was pressed on showed this same request, and the daemon checked it whole
 	// just now, as it would for its prompt. Anything else asks (onepress.go).
+	//
+	// It is paced as the prompt is: one at a time, a gap after each, and none while
+	// omni isn't asking after a no. A yes needs no prompt here, but a run of them
+	// as fast as a program could send them is not a person pressing.
 	if c.pressedInApp(p, w, ch) == nil {
-		return c.confirmed(key, p, w)
+		end, err := c.s.confirms.begin(w.meta.ID, c.s.now())
+		if err != nil {
+			return SeqResult{}, err
+		}
+		res, err := c.confirmed(key, p, w)
+		if err != nil {
+			// Nothing was allowed, and nothing the person said no to.
+			end(answeredElsewhere, c.s.now())
+			return SeqResult{}, err
+		}
+		end(saidYes, c.s.now())
+		return res, nil
 	}
 	end, err := c.s.confirms.begin(w.meta.ID, c.s.now())
 	if err != nil {
