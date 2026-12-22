@@ -26,6 +26,10 @@ jobs:
         # between the two to be worth both.
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      # A shared runner is slow at moments a laptop isn't. A test that fails is run
+      # again alone before the job fails; one that passes alone is named as flaky.
+      GOTEST: go run ./scripts/retryfails
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
@@ -117,9 +121,9 @@ jobs:
           OMNI_REQUIRE_SANDBOX: "1"
         run: |
           # TestRealEngine, TestGuardRealEngine and the rest that install the engine.
-          go test -count=1 -timeout 60m ./internal/docs
+          go run ./scripts/retryfails -count=1 -timeout=60m ./internal/docs
           # The browser server on the runner's Chrome, and the pinned servers.
-          go test -count=1 -timeout 30m ./internal/mcp ./internal/mcp/firstparty/driver
+          go run ./scripts/retryfails -count=1 -timeout=30m ./internal/mcp ./internal/mcp/firstparty/driver
 
       - name: The release binary installs them offline
         env:

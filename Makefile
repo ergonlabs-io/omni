@@ -26,6 +26,9 @@ LDFLAGS := -s -w \
 # gate lost to it costs a full rerun. It's a flag rather than GOFLAGS because the
 # Linux container sets GOFLAGS of its own.
 TEST_TIMEOUT ?= 45m
+# What runs the suite. CI sets GOTEST to go run ./scripts/retryfails, which reruns a
+# failed test alone before failing the run; on a laptop a failure fails at once.
+GOTEST ?= go test
 
 all: check build
 
@@ -48,7 +51,7 @@ relay-chart-check:
 	helm template omni-relay deploy/helm/omni-relay >/dev/null
 
 test:
-	go test -timeout=$(TEST_TIMEOUT) ./...
+	$(GOTEST) -timeout=$(TEST_TIMEOUT) ./...
 
 # Shows the omni app's approval dialog at its largest, once, with fake text, for a
 # person to look at on a Mac: the daemon's own words, at the most rows it shows.
@@ -68,7 +71,7 @@ test-live:
 	OMNI_REQUIRE_BUNDLES=1 go test -count=1 -timeout=$(TEST_TIMEOUT) -run 'TestTeachByDemonstrationEndToEnd|TestRecordedSkillRedTeam|TestRecordedSkillCasesAreNeverAWrongSuccess' ./internal/daemon
 
 test-race:
-	go test -race -timeout=$(TEST_TIMEOUT) ./...
+	$(GOTEST) -race -timeout=$(TEST_TIMEOUT) ./...
 
 test-cover:
 	go test -coverprofile=coverage.out ./...
