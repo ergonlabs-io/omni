@@ -48,7 +48,10 @@ func replaceKeepingNumber(t *testing.T, path string, content string) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	for i := range 100 {
+	// Nothing makes a filesystem hand a number back, and with other tests making files
+	// on it at the same time another can take it first. Without it there is nothing to
+	// test, so that is a skip, not a failure.
+	for i := range 1000 {
 		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -63,7 +66,7 @@ func replaceKeepingNumber(t *testing.T, path string, content string) {
 			t.Fatal(err)
 		}
 	}
-	t.Fatal("no file made got the removed file's inode number back")
+	t.Skip("no file made got the removed file's inode number back")
 }
 
 // bothFactors runs a test as on a filesystem that keeps when a file was made, and
