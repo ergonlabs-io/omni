@@ -1229,6 +1229,9 @@ func (j *editJob) reply() (string, error) {
 			if a.Name != "" {
 				names[i] += " " + quote(a.Name, 40)
 			}
+			if a.Text != "" {
+				names[i] += " " + quote(a.Text, 60)
+			}
 		}
 		fmt.Fprintf(&b, "New: %s.\n", strings.Join(names, ", "))
 	}

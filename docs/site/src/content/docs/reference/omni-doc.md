@@ -56,7 +56,7 @@ are lower case, and `Op` or `FIND` is refused.
 | `op` | Keys | For |
 | --- | --- | --- |
 | `replace` | `at`, `find`, `with`, `tracked`, `author` | Word paragraphs, or deck shapes (`s3.sp5`, or `s3` for whichever shape holds the text) |
-| `insert` | `after`, `text`, `style`, `like`, `tracked`, `author` | Word: a paragraph after the one `after` names, one for each line of `text`. It looks like its neighbours: beside a bulleted or numbered list it is an item of that list, and a bullet typed at its start is dropped. `like` names a paragraph whose look it takes instead; `style` is one of the document's paragraph styles, by its name as Word shows it. With `tracked`, the paragraph is a tracked insertion, signed by `author`: rejecting it removes it whole |
+| `insert` | `after`, `text`, `style`, `like`, `tracked`, `author` | Word: a paragraph after the one `after` names, one for each line of `text`. It looks like its neighbours: beside a bulleted or numbered list it is an item of that list, and a bullet typed at its start is dropped. Where the document's bullets are typed characters rather than a Word list, it starts with the same ones. Text can hold tabs. `like` names a paragraph whose look it takes instead; `style` is one of the document's paragraph styles, by its name as Word shows it. With `tracked`, the paragraph is a tracked insertion, signed by `author`: rejecting it removes it whole |
 | `delete` | `at` | Word: removes the paragraph `at` names |
 | `comment` | `at`, `find`, `text`, `author` | Word: a comment on those words |
 | `set` | `at`, `value`, `values`, `formula`, `formulas` | Workbook cells, such as `Sheet1!B2`, or a range |
@@ -101,7 +101,7 @@ nothing to say may be left out.
 | --- | --- |
 | `new` | `saved`, `hash` |
 | `read` | `hash`, `offset`, `next`, `total`, `labelled`, `items`, `text`; for a PDF also `pageCount`, `firstPage`, `lastPage`, `nextPages`, `pageFacts` |
-| `edit` | `saved`, `hash`, `applied`: one `op` and `changes` for each edit, with `op` as the edit named it; `added`: the anchors of paragraphs and placeholders the edits made, each `at` and, for a placeholder, its `name` |
+| `edit` | `saved`, `hash`, `applied`: one `op` and `changes` for each edit, with `op` as the edit named it; `added`: the anchors of paragraphs and placeholders the edits made, each `at` and, for a placeholder, its `name`, or for a paragraph, how its `text` starts as it was saved |
 | `render` | `hash`, `pageCount`, `dir`, `pages` |
 | `diff <before> <after>` | `changes`, `total`, `omitted`, `added`, `removed`, `patch` |
 | `diff --turn` | `changes`: one for each file, with `path`, `change`, `from` (for a move or a copy), `oldHash`, `newHash`, `patch`, `added`, `removed`, `omitted`, `binary` |

@@ -110,6 +110,7 @@ diff --turn	changes[].path
 diff --turn	changes[].removed
 edit	added[].at
 edit	added[].name
+edit	added[].text
 edit	applied[].changes
 edit	applied[].op
 edit	hash

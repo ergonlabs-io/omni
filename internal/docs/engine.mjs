@@ -1021,7 +1021,7 @@ async function anchoredDocx(doc, e) {
     // look of the paragraph it is like once the document is saved.
     const paras = (e.text ?? '').split(/\r?\n/).map((line) => {
       lookJobs.push({ like: e.likeText != null && e.likeIndex ? { text: e.likeText, index: e.likeIndex } : null, style: e.style || '' });
-      let text = lookMark(lookJobs.length - 1) + line;
+      let text = lookMark(lookJobs.length - 1) + line.replace(/\t/g, TAB);
       if (e.tracked) {
         trackedInserts.push({ author: e.author || 'omni', date: isoNow() });
         text = insMark(trackedInserts.length - 1) + text;
@@ -1301,9 +1301,21 @@ async function markInsertions(bytes) {
 //   - and for text typed as a bullet ("• ", "- "), the nearest list item when
 //     that paragraph isn't one. The typed bullet is dropped once the paragraph
 //     is a list item: the list draws its own.
+// A list can also be typed: TextEdit, and people, write a bullet as characters
+// ("\t•\t") with no list behind it. Beside one of those, or like one, the new
+// paragraph starts with the same characters; told only "Saved", a model that
+// lost them spent a turn finding out why. Typed numbers are left alone, as
+// copying one would repeat it.
 const lookJobs = [];
-const lookMark = (k) => `\uE000L${k}\uE001`;
-const BULLET = /^(?:[•◦▪‣●○■□➢►]\s*|[-*–]\s+)/;
+// The mark carries a number drawn for this run, so text a document already holds
+// can't pass for one: its paragraph would be restyled, and read back as new.
+const lookKey = `\uE000L${globalThis.crypto.randomUUID()}.`;
+const lookMark = (k) => `${lookKey}${k}\uE001`;
+const LOOK = new RegExp(`${lookKey.replace('.', '\\.')}(\\d+)\uE001`);
+// TAB stands for a tab until the document is saved: the package refuses one in a
+// new paragraph's text, though not in a replacement's.
+const TAB = '\uE000T\uE001';
+const BULLET = /^[ \t]*(?:[•◦▪‣●○■□➢►]\s*|[-*–]\s+)/;
 
 // spanEnd is where the element that starts at i, of the given tag, ends,
 // counting elements of the same tag nested inside it.
@@ -1352,11 +1364,49 @@ const tidy = (x) => x
   .replace(/<w:(pPrChange|rPrChange)[\s>][\s\S]*?<\/w:\1>/g, '')
   .replace(/<w:(ins|del|moveFrom|moveTo)(\s[^>]*)?\/>/g, '');
 
+// shownRuns is a paragraph's text as the view shows it, tabs and all, in
+// stretches of one run format each.
+const shownRuns = (x) => {
+  const r = pPrOf(x);
+  const body = (r ? x.slice(r.end) : x).replace(/<w:(del|moveFrom)[\s>][\s\S]*?<\/w:\1>/g, '');
+  const out = [];
+  for (const [run] of body.matchAll(/<w:r(?=[\s>])[\s\S]*?<\/w:r>/g)) {
+    const text = unesc([...run.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<w:tab\/>/g)].map((m) => m[1] ?? '\t').join(''));
+    if (!text) continue;
+    const rPr = tidy(/^<w:r(?:\s[^>]*)?>(<w:rPr>[\s\S]*?<\/w:rPr>|<w:rPr\/>)?/.exec(run)[1] ?? '');
+    if (out.length && out.at(-1).rPr === rPr) out.at(-1).text += text;
+    else out.push({ text, rPr });
+  }
+  return out;
+};
+const shownText = (x) => shownRuns(x).map((r) => r.text).join('');
+
+// dressed is text in the run formats of the runs it is like. A line that changes
+// format once, at a mark such as " (" or ": ", is a pattern a person sees ("Shop
+// manager, Green Door (2021 to now)", the title bold and the dates plain), so
+// text with that mark once changes there too. Any other takes the first format.
+const MARK_MAX = 32;
+function dressed(text, runs) {
+  if (runs.length === 2) {
+    const [a, b] = runs;
+    // Only the end is looked at: a mark is short, and a search for the end of a
+    // long line of punctuation starts again at each character of it.
+    const tail = /[^\p{L}\p{N}]*$/u.exec(a.text.slice(-MARK_MAX))[0];
+    const mark = tail + /^[^\p{L}\p{N}]*/u.exec(b.text)[0];
+    const at = text.indexOf(mark);
+    if (tail.length < MARK_MAX && mark.trim() && at > 0 && text.indexOf(mark, at + 1) < 0) {
+      const cut = at + tail.length;
+      return [{ text: text.slice(0, cut), rPr: a.rPr }, { text: text.slice(cut), rPr: b.rPr }].filter((r) => r.text);
+    }
+  }
+  return [{ text, rPr: runs[0]?.rPr ?? '' }];
+}
+
 async function lookLikeNeighbours(bytes) {
   // The tests' stand-in for the package saves JSON, which has no parts: only
   // the marks come out, so its text is what was asked for.
   if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
-    const text = new TextDecoder().decode(bytes).replace(/\uE000L\d+\uE001|\\u[eE]000L\d+\\u[eE]001/g, '');
+    const text = new TextDecoder().decode(bytes).replaceAll(TAB, '\\t').replace(/(?:\uE000|\\u[eE]000)L[-\da-f]+\.\d+(?:\uE001|\\u[eE]001)/g, '');
     return new TextEncoder().encode(text);
   }
   const z = await zipOf(bytes);
@@ -1384,9 +1434,11 @@ async function lookLikeNeighbours(bytes) {
     return headingStyles.get(styleOf(x)) ?? null;
   };
   const isList = (x) => { const r = pPrOf(x); return !!r && (x.slice(r.start, r.end).includes('<w:numPr>') || styleLists.has(styleOf(x))); };
+  // typed is the bullet a paragraph starts with as characters, when no list draws it.
+  const typed = (x) => (isList(x) ? '' : BULLET.exec(shownText(x))?.[0] ?? '');
   const marked = new Map();
   for (const p of paras) {
-    const m = /\uE000L(\d+)\uE001/.exec(xml(p));
+    const m = LOOK.exec(xml(p));
     if (m && p.leaf) marked.set(p, +m[1]);
   }
   const old = paras.filter((p) => p.leaf && !marked.has(p));
@@ -1406,7 +1458,7 @@ async function lookLikeNeighbours(bytes) {
   for (const [p, k] of [...marked].sort((a, b) => a[0].start - b[0].start)) {
     const job = lookJobs[k];
     const x = xml(p);
-    const text = textOfPara(x).replace(/\uE000[^\uE001]*\uE001/g, '');
+    const text = textOfPara(x).replaceAll(TAB, '\t').replace(/\uE000[^\uE001]*\uE001/g, '');
     let donor = null;
     if (job.like) {
       // The paragraph named, found by its text, the one nearest its place in the view.
@@ -1414,6 +1466,8 @@ async function lookLikeNeighbours(bytes) {
       const hits = old.filter((q) => letters(textOfPara(xml(q))) === want);
       const index = (q) => paras.filter((r) => !marked.has(r) && r.start < q.start).length + 1;
       donor = hits.sort((a, b) => Math.abs(index(a) - job.like.index) - Math.abs(index(b) - job.like.index))[0] ?? null;
+      // Saved without the look it was asked for, it would be reported as done.
+      if (!donor) fail('LIKE_GONE');
     } else if (job.style) {
       donor = nearest(p, (y) => styleOf(y) === job.style && isList(y)) ?? nearest(p, (y) => styleOf(y) === job.style);
       // No paragraph has the style yet: the style alone, in its own font.
@@ -1439,7 +1493,7 @@ async function lookLikeNeighbours(bytes) {
       }
     }
     const bullet = BULLET.test(text);
-    if (bullet && !job.like && !job.style && !(donor && isList(xml(donor)))) donor = nearest(p, isList) ?? donor;
+    if (bullet && !job.like && !job.style && !(donor && (isList(xml(donor)) || typed(xml(donor))))) donor = nearest(p, (y) => isList(y) || typed(y)) ?? donor;
     // Typed bullets in one insert are one list: they all look like the first,
     // not like whichever paragraphs follow in the section.
     if (bullet && !job.like && !job.style) {
@@ -1448,31 +1502,54 @@ async function lookLikeNeighbours(bytes) {
       bulletLook.set(p, donor);
     }
     // The donor's XML now: rewriting a paragraph before it moves its span.
-    edits.push({ p, d: donor ? xml(donor) : null, strip: bullet && !!donor && isList(xml(donor)) });
+    const d = donor ? xml(donor) : null;
+    // A style is asked for its look alone, not for the bullet typed in whichever
+    // paragraph has it.
+    const lead = d && !job.style ? typed(d) : '';
+    // An item's own bullet, or the tab before it, isn't written twice.
+    edits.push({ p, d, lead, item: !!d && (isList(d) || !!lead) });
   }
   // Rewritten from the last, so the spans before each stay where they are.
-  for (const { p, d, strip } of edits.sort((a, b) => b.p.start - a.p.start)) {
+  for (const { p, d, lead, item } of edits.sort((a, b) => b.p.start - a.p.start)) {
     let x = xml(p);
     if (d) {
       const dp = pPrOf(d);
       const pPr = dp ? tidy(d.slice(dp.start, dp.end)) : '';
       const own = pPrOf(x);
       x = own ? x.slice(0, own.start) + pPr + x.slice(own.end) : x.replace(/^<w:p(?:\s[^>]*)?>/, (open) => open + pPr);
-      const run = [...d.matchAll(/<w:r(?=[\s>])[\s\S]*?<\/w:r>/g)].map((m) => m[0]).find((r) => /<w:t[\s>]/.test(r));
-      const rPr = run ? tidy(/^<w:r(?:\s[^>]*)?>(<w:rPr>[\s\S]*?<\/w:rPr>|<w:rPr\/>)?/.exec(run)[1] ?? '') : '';
-      x = x.replace(/(<w:r(?:\s[^>]*)?>)(<w:rPr>[\s\S]*?<\/w:rPr>|<w:rPr\/>)?/g, (_, open) => open + rPr);
     }
     // The tracked mark, when there is one, comes first and stays for markInsertions.
-    x = x.replace(/((?:\uE000\d+\uE001)?)\uE000L\d+\uE001([^<]*)/, (_, ins, rest) => ins + (strip ? rest.replace(BULLET, '') : rest));
+    x = x.replace(/<w:r(?:\s[^>]*)?>(<w:rPr>(?:(?!<\/w:rPr>)[\s\S])*<\/w:rPr>|<w:rPr\/>)?<w:t(?:\s[^>]*)?>((?:\uE000\d+\uE001)?)\uE000L[-\da-f]+\.\d+\uE001([^<]*)<\/w:t><\/w:r>/, (_, own, ins, rest) => {
+      let t = unesc(rest).replaceAll(TAB, '\t');
+      if (item) t = t.replace(BULLET, '').replace(/^\t+/, '');
+      let out = [{ text: t, rPr: own ?? '' }];
+      if (d) {
+        const runs = shownRuns(d);
+        // The bullet keeps its own format, and the words after it theirs.
+        const bulletRPr = runs[0]?.rPr ?? '';
+        for (let n = lead.length; n > 0 && runs.length;) {
+          const cut = Math.min(n, runs[0].text.length);
+          runs[0].text = runs[0].text.slice(cut);
+          n -= cut;
+          if (!runs[0].text) runs.shift();
+        }
+        out = dressed(t, runs.length ? runs : [{ text: '', rPr: bulletRPr }]);
+        if (lead) out.unshift({ text: lead, rPr: bulletRPr });
+      }
+      return out.map((r, i) => `<w:r>${r.rPr}<w:t xml:space="preserve">${i ? '' : ins}${esc(r.text).replaceAll('\t', '</w:t><w:tab/><w:t xml:space="preserve">')}</w:t></w:r>`).join('').replaceAll('<w:t xml:space="preserve"></w:t>', '');
+    });
     s = s.slice(0, p.start) + x + s.slice(p.end);
   }
-  if (/\uE000L/.test(s)) fail('ENGINE_FAILED');
+  if (s.includes(lookKey)) fail('ENGINE_FAILED');
   // The new paragraphs' anchors, as the view numbers them: every paragraph in
   // the order it starts. Alternate content holds paragraphs the view counts
   // once, so a document with any isn't numbered here.
   if (!s.includes('<mc:AlternateContent')) {
     const n = [...marked.keys()].map((p) => paras.indexOf(p) + 1).sort((a, b) => a - b);
-    for (const i of n) added.push({ at: `p${i}` });
+    // Each with how it starts, as saved: a new paragraph can be more or less than
+    // the words given (a bullet added, or left for the list to draw).
+    const now = paragraphsOf(s);
+    for (const i of n) added.push({ at: `p${i}`, text: [...shownText(s.slice(now[i - 1].start, now[i - 1].end)).replace(/\uE000[^\uE001]*\uE001/g, '')].slice(0, 80).join('') });
   }
   z.file(name, s, { createFolders: false });
   return zipBytes(z);

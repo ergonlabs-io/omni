@@ -19,20 +19,26 @@ EDITS
     {"op":"insert","after":"p12","text":"one line\nanother line"}
         each line a paragraph after p12. It looks like its neighbours: beside
         a bulleted list it is an item of that list. "like":"p3" gives it p3's
-        look; "style":"Heading 2" a style of the document's. Don't type "•"
-        or "-": a list draws its own bullets
+        look and its bullet; "style":"Heading 2" a style of the document's.
+        Give the words alone: omni adds the bullet, whether Word draws it or
+        it is typed, as where read shows "•" in the text
     {"op":"delete","at":"p12"}               removes the paragraph
     {"op":"comment","at":"p12","find":"words","text":"..."}
 
 RECIPES
     a new bullet:     insert after the last item of the list
+    a new job:        its title and its bullets in one call, both after the line
+                      above. "like" is a title and a bullet already there:
+        --edit '{"op":"insert","after":"p3","text":"Role, Place (2026 to now)","like":"p4"}'
+        --edit '{"op":"insert","after":"p3","text":"First duty\nSecond duty","like":"p5"}'
     a new section:    insert "Heading" with "like" an existing heading, then
                       its paragraphs with "like" a body paragraph
     reword a line:    replace with the whole sentence as "find"
 
-The answer gives the new hash and the new paragraphs' anchors: make the next
-edit with them, without reading again. Don't make backup copies: omni keeps a
-checkpoint of every turn.
+Anchors are the view's places before any edit of the call. The answer gives the
+new hash and the new paragraphs' anchors: make the next edit with them, without
+reading again. Paragraphs below an insert or a delete have moved on or back.
+Don't make backup copies: omni keeps a checkpoint of every turn.
 
 CAN'T BE DONE
     headers, footers, footnotes, text boxes, images, tables' shape, page

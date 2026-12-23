@@ -395,10 +395,12 @@ type Page struct {
 	Marks []Mark `json:"marks,omitempty"`
 }
 
-// AddedPlace is a place an edit made: its anchor, and a shape's name.
+// AddedPlace is a place an edit made: its anchor, a shape's name, and how a
+// paragraph's text starts as it was saved.
 type AddedPlace struct {
 	At   string `json:"at"`
 	Name string `json:"name,omitempty"`
+	Text string `json:"text,omitempty"`
 }
 
 type Applied struct {
@@ -511,7 +513,7 @@ func engineSentence(op Op, code string) *Error {
 		// or edit against part of one.
 		e.Kind = Limit
 		e.Sentence = "The document engine can't hand over all of that text, so omni won't read or change it from a part of it."
-	case strings.HasPrefix(code, "INVALID_") || code == "OVERLAPPING_STEPS" || code == "NO_CHANGE" || code == "TEXT_MISMATCH":
+	case strings.HasPrefix(code, "INVALID_") || code == "OVERLAPPING_STEPS" || code == "NO_CHANGE" || code == "TEXT_MISMATCH" || code == "LIKE_GONE":
 		e.Sentence = "The change isn't valid for this document, so nothing was changed."
 	default:
 		e.Kind = Failed

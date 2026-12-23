@@ -393,6 +393,7 @@ func addedPlaces(in []AddedPlace) []AddedPlace {
 			break
 		}
 		if wordAnchor.MatchString(a.At) || shapeAnchor.MatchString(a.At) {
+			a.Text = clip(a.Text, 80)
 			out = append(out, a)
 		}
 	}

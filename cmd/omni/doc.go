@@ -86,8 +86,8 @@ EDITS
         add "tracked":true to make it a tracked change, and "author" to sign it
     {"op":"insert","after":"p12","text":"...","style":"Heading 2"} Word: a paragraph after p12,
         one per line of text, looking like its neighbours: an item of the list beside it,
-        or p12's style. "like":"p8" gives it p8's look instead of a style; "tracked":true
-        and "author" make it a tracked insertion
+        its bullet included, or p12's style. "like":"p8" gives it p8's look instead of a
+        style; "tracked":true and "author" make it a tracked insertion
     {"op":"delete","at":"p12"}                                   Word: remove a paragraph
     {"op":"comment","at":"p12","find":"words","text":"..."}     Word: a comment on those words
         add "author" to sign it
