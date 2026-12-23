@@ -1,3 +1,4 @@
+import type { OmniClient } from '@ergonlabs/omni-client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DaemonStatus } from '../../main/refresh'
 import { type ConnectionState, mismatchState } from './Connection'
@@ -111,6 +112,43 @@ describe('keepConnected and a mismatch', () => {
     const c = keepConnected(bridge, () => {})
     c.act({ id: 'mismatch', title: '', body: '', act: 'update' })
     expect(bridge.checkUpdates).toHaveBeenCalledOnce()
+    c.stop()
+  })
+})
+
+describe('keepConnected and a connection the daemon could not place', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('connects again after that refusal, and hands the refusal on', async () => {
+    vi.useFakeTimers()
+    let frame: (id: number, frame: string) => void
+    let connections = 0
+    let submits = 0
+    const bridge: DaemonBridge = {
+      check: async () => ({ state: 'answering' }),
+      connect: async () => ++connections,
+      send: (to, sent) => {
+        const m = JSON.parse(sent) as { id: number; method: string }
+        if (m.method === 'session.submit') submits++
+        const reply =
+          m.method === 'daemon.hello'
+            ? { result: { protocol: 1, daemon: { version: '0.4.0', device: 'mac' }, capabilities: [], grants: ['*'] } }
+            : { error: { code: -32000, message: 'Send it again.', data: { code: 'not_permitted', reasonCode: 'caller_unknown' } } }
+        queueMicrotask(() => frame(to, JSON.stringify({ jsonrpc: '2.0', id: m.id, ...reply })))
+      },
+      close: () => {},
+      onFrame: (l) => (frame = l),
+      onClosed: () => {},
+    }
+    const clients: OmniClient[] = []
+    const c = keepConnected(bridge, (client) => client && clients.push(client))
+    await vi.advanceTimersByTimeAsync(10)
+    const refused = clients[0]!.call('session.submit', { sessionId: 's', clientMsgId: 'm', input: { content: [] } }).catch((e: unknown) => e)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(await refused).toMatchObject({ message: 'Send it again.' })
+    expect(connections).toBe(2)
+    expect(clients).toHaveLength(2)
+    expect(submits).toBe(1)
     c.stop()
   })
 })

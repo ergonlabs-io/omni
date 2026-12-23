@@ -682,6 +682,10 @@ func (c *call) inputTaint() (*event.Taint, error) { return c.inputTaintOf("messa
 // inputTaintOf is inputTaint for what a client sends a session (a message, a task's
 // input, a form's answer), named for the mark and the refusal. It only ever adds a
 // mark: what it says is the person's goes in as it would have anyway.
+//
+// A refusal because the daemon can't tell has reasonCode caller_unknown. Who
+// connected is read once, as the connection arrives, so sending again on the same
+// connection can fail the same way, and a client has to connect again.
 func (c *call) inputTaintOf(what string) (*event.Taint, error) {
 	if c.c.taints() {
 		return &event.Taint{Reason: what + " from shared client", Source: c.c.identity, By: event.TaintPeer, Via: event.TaintViaMessage}, nil
@@ -691,13 +695,19 @@ func (c *call) inputTaintOf(what string) (*event.Taint, error) {
 	}
 	why, err := c.sessionReach()
 	if err != nil {
-		return nil, fail(rpcServerError, CodeNotPermitted, "%s, so omni can't tell whether this %s is the person's; send it again", err, what)
+		c.s.logf("api: %s from process %d refused: %v", what, c.c.reachPid(), err)
+		e := fail(rpcServerError, CodeNotPermitted, "omni couldn't check which program this %s came from, so it didn't go in. Send it again.", what)
+		e.Data.ReasonCode = callerUnknown
+		return nil, e
 	}
 	if why == "" {
 		return nil, nil
 	}
 	return &event.Taint{Reason: "a " + what + " from a program a session started", Source: fmt.Sprintf("process %d: %s", c.c.reachPid(), why), By: event.TaintPeer, Via: event.TaintViaMessage}, nil
 }
+
+// callerUnknown is the reasonCode of that refusal.
+const callerUnknown = "caller_unknown"
 
 // markInput puts on the session at l the mark what this client sends it carries,
 // before it goes in (inputTaintOf). It can refuse, never let anything through.

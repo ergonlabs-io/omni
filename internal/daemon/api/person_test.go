@@ -523,7 +523,10 @@ func TestAMessageFromAClientTheDaemonCantPlaceIsRefused(t *testing.T) {
 	person := h.clientAs(f, desktopApp, "desktop")
 	s := h.session(person, "s")
 	f.breakTable(errors.New("the table is being rewritten"))
-	refused(t, person, "session.submit", SubmitParams{SessionID: s.ID, ClientMsgID: "gone", Input: Input{Content: textParts("gone")}}, CodeNotPermitted)
+	e := refused(t, person, "session.submit", SubmitParams{SessionID: s.ID, ClientMsgID: "gone", Input: Input{Content: textParts("gone")}}, CodeNotPermitted)
+	if e.Data.ReasonCode != callerUnknown || strings.Contains(e.Message, "daemon") {
+		t.Fatalf("refused as %q: %s", e.Data.ReasonCode, e.Message)
+	}
 	if isTainted(t, h, s.ID) {
 		t.Fatal("tainted")
 	}

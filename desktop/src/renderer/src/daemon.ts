@@ -90,6 +90,19 @@ const troubleFor = (check: Exclude<Check, { state: 'answering' }>): ConnectionSt
 
 export type Connected = { stop(): void; retry(): void; act(trouble: ConnectionState): void }
 
+// The daemon reads who connected once, as the connection arrives. When it couldn't
+// tell, it refuses what's sent on that connection (reasonCode caller_unknown), so the
+// connection is closed here and a new one is made. The refusal still reaches whoever
+// called, whose words say to send it again: nothing is sent twice on its own.
+function reconnectIfUnknown(client: OmniClient) {
+  const call = client.call.bind(client)
+  client.call = ((...args: Parameters<OmniClient['call']>) =>
+    call(...args).catch((error: unknown) => {
+      if (error instanceof RpcError && error.data?.reasonCode === 'caller_unknown') client.close()
+      throw error
+    })) as OmniClient['call']
+}
+
 // keepConnected holds one client open, trying again until stopped. The startup check
 // comes first each time, and only a retry can start a daemon again after a failure. A
 // protocol mismatch says which side is older and how to fix it, and is tried again, so
@@ -142,6 +155,7 @@ export function keepConnected(
       client.close()
       return
     }
+    reconnectIfUnknown(client)
     everUp = true
     note = undefined
     shown = undefined
