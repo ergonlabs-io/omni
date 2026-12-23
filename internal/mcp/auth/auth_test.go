@@ -1416,6 +1416,49 @@ func TestLockedKeychainSaysSo(t *testing.T) {
 	}
 }
 
+// TestSignOutWithALockedKeychainSaysItIsStillThere: "nothing is bound" would send a
+// person away with the sign-in still stored.
+func TestSignOutWithALockedKeychainSaysItIsStillThere(t *testing.T) {
+	const server = "https://mcp.example.com/mcp"
+	m, k := manager(t)
+	if err := m.SetToken(server, "a-static-token"); err != nil {
+		t.Fatal(err)
+	}
+	stillThere := func(t *testing.T, m *auth.Manager) {
+		t.Helper()
+		k.Broken = true
+		_, err := m.SignOut(t.Context(), server)
+		k.Broken = false
+		if err == nil || !strings.Contains(err.Error(), "keychain") || !strings.Contains(err.Error(), "still there") {
+			t.Fatalf("said: %v", err)
+		}
+		again := auth.New(auth.Options{Keychain: k})
+		defer again.Close()
+		if !again.Ready(server) {
+			t.Fatal("it isn't there")
+		}
+	}
+	t.Run("before it was ever read", func(t *testing.T) {
+		now := time.Now()
+		fresh := auth.New(auth.Options{Keychain: k, Now: func() time.Time { return now }})
+		defer fresh.Close()
+		stillThere(t, fresh)
+		now = now.Add(2 * time.Minute)
+		if _, err := fresh.SignOut(t.Context(), server); err != nil {
+			t.Fatalf("once it's unlocked: %v", err)
+		}
+		if err := m.SetToken(server, "a-static-token"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("locked since", func(t *testing.T) {
+		stillThere(t, m)
+		if !m.Ready(server) {
+			t.Fatal("this daemon forgot it")
+		}
+	})
+}
+
 func TestKeychainIsLeftAloneUntilNeeded(t *testing.T) {
 	k := authtest.NewKeychain()
 	k.Broken = true

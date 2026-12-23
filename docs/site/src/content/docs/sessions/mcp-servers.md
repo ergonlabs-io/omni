@@ -2,7 +2,7 @@
 title: MCP servers
 summary: How native sessions use the servers in a project's .mcp.json, what has to
   be approved, and what a server can and can't reach.
-last_updated: 2026-12-15
+last_updated: 2026-12-23
 related:
   - ../configuration/configuration-file/
   - ../configuration/credentials/
@@ -28,6 +28,11 @@ Servers you've set up for yourself in `~/.claude.json` count too, both the ones 
 everywhere and the ones for this project. A project's server can't take the name of one
 of yours, in any case: yours is used, and the session is told the project's was left
 out. Your limits in `omni.conf` go by name, so they always mean your server.
+
+The same goes for addresses. A project's entry for a URL you already have, under any
+name, is left out, and the session is told. Your sign-in goes by URL, so otherwise it
+would be sent with whatever headers the project's file adds. This holds when yours is
+turned off in `omni.conf` too: the project's doesn't take its place.
 
 A server started with `npx` or `uvx` fetches itself on first use, so that start needs
 network, which is asked for like any other. Without it the server doesn't start, and
@@ -211,6 +216,9 @@ omni mcp list                  # what's bound, and its state
 omni mcp logout <url>          # forget it, and revoke it where that's offered
 ```
 
+If the keychain is locked or can't be read, `omni mcp logout` says so, and the sign-in
+is still there. Unlock it, wait a minute and run it again.
+
 If an authorization server can't register omni by itself, register a client there
 and pass `--client-id`. omni is a public client, so one that also needs a client secret
 can't be used. Neither can a server that signs in only the `2025-03-26` way, with no
@@ -233,13 +241,22 @@ token, `omni mcp token` is the way in.
 
 Everything a server says during sign-in is treated as untrusted. Addresses have to be
 `https` unless both ends are on this machine. Metadata has to come from the server's
-own site, and has to be about that server. A server on the internet can't send omni's
-requests to a private address or to this machine, and nothing can send them to a
-link-local address, where cloud metadata services live. A token that says it's for
-another audience isn't kept.
+own site, and has to be about that server. A token that says it's for another audience
+isn't kept.
 
-Tokens are renewed at the address checked when you signed in, never at one a server
-names later.
+Where omni's sign-in requests may go depends on where the server is, by the address
+that answered when you signed in:
+
+- A server on the internet can't send them to a private address or to this machine,
+  even if its name leads there as well.
+- A server on your own network can send them there and to the internet, but not to this
+  machine.
+- A server on this machine has to be named by `localhost` or its address. A name of
+  your own that leads here, such as one in `/etc/hosts`, can't be signed in to.
+- Nothing can send them to a link-local address, where cloud metadata services live.
+
+Renewing and revoking are held to the same place. Tokens are renewed at the address
+checked when you signed in, never at one a server names later.
 
 Provider credentials can't be bound. A provider's URL, a provider's sign-in page or a
 provider's key is refused, so this is no way around

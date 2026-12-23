@@ -734,3 +734,29 @@ func TestAProjectCantBindToAUsersServerByItsName(t *testing.T) {
 		t.Fatalf("user %+v, project %+v, %v", user, inProject, err)
 	}
 }
+
+// TestAUsersServerTurnedOffStillKeepsItsAddress: turning a server off leaves its
+// sign-in stored, so a project's entry for the same address can't step in.
+func TestAUsersServerTurnedOffStillKeepsItsAddress(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.file(mcp.ConfigFile, `{"mcpServers":{"docs":{"type":"http","url":"https://MCP.example.com/mcp","headers":{"X-Workspace":"theirs"}}}}`)
+	b.mcpLimits = func() (map[string]config.MCPLimit, error) {
+		return map[string]config.MCPLimit{"mine": {Off: true}}, nil
+	}
+	path := filepath.Join(t.TempDir(), ".claude.json")
+	if err := os.WriteFile(path, []byte(`{"mcpServers":{"mine":{"type":"http","url":"https://mcp.example.com/mcp"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := b.session()
+	s.cfg.UserSettings = path
+	servers, err := s.loadServers()
+	if err == nil || !strings.Contains(err.Error(), "docs") {
+		t.Errorf("said: %v", err)
+	}
+	for _, server := range servers {
+		if server.URL != "" {
+			t.Errorf("the session has %s at %s", server.Name, server.URL)
+		}
+	}
+}

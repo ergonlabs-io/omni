@@ -125,13 +125,8 @@ func (m *Manager) Begin(ctx context.Context, r BeginRequest) (SignInPrompt, erro
 	if err != nil {
 		return SignInPrompt{}, err
 	}
-	u, err := url.Parse(server)
-	if err != nil {
-		return SignInPrompt{}, err
-	}
 	m.ensure()
-	f := newFetcher(reachOf(ctx, u.Hostname()))
-	d, err := discover(ctx, f, server)
+	d, f, err := discover(ctx, m.network, server)
 	if err != nil {
 		return SignInPrompt{}, err
 	}

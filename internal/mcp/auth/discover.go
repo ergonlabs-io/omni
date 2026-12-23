@@ -5,7 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/http/httptrace"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -159,19 +162,35 @@ type serverDoc struct {
 type discovery struct {
 	server   string // the canonical URL a person named
 	resource string // what the server calls itself, sent as the resource indicator
-	limit    reach
 	doc      serverDoc
 	scopes   []string
 	hasScope bool // the challenge said which, so it wins over any list
 }
 
-// discover goes from a server's URL to an authorization server it's fair to use.
-// All of what comes back is the server's word, and is checked on the way.
-func discover(ctx context.Context, f *fetcher, server string) (*discovery, error) {
-	c, err := probe(ctx, f, server)
+// discover goes from a server's URL to an authorization server it's fair to use, and
+// returns the fetcher the rest of the sign-in goes through. All of what comes back is
+// the server's word, and is checked on the way.
+//
+// The first request settles how far the others may go. A name is where the server
+// that answered to it is, by the address that was connected to, once its certificate
+// was good for that name. So one that leads to several places, or to another each
+// time it's looked up, gets no further than the place its answers came from.
+func discover(ctx context.Context, through network, server string) (*discovery, *fetcher, error) {
+	u, err := url.Parse(server)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	c, at, err := probe(ctx, newFetcher(reachOf(u.Hostname()), through), server)
+	if err != nil {
+		return nil, nil, err
+	}
+	f := newFetcher(at, through)
+	d, err := discoverFrom(ctx, f, server, c)
+	return d, f, err
+}
+
+// discoverFrom reads the metadata that a server's challenge leads to.
+func discoverFrom(ctx context.Context, f *fetcher, server string, c challenge) (*discovery, error) {
 	res, err := findResource(ctx, f, server, c.resourceMetadata)
 	if errors.Is(err, noOAuth) && c.open {
 		return nil, refusal("that server answers without a sign-in, so it doesn't need one")
@@ -197,7 +216,7 @@ func discover(ctx context.Context, f *fetcher, server string) (*discovery, error
 			problems = append(problems, err)
 			continue
 		}
-		d := &discovery{server: server, resource: resource, limit: f.limit, doc: doc}
+		d := &discovery{server: server, resource: resource, doc: doc}
 		d.scopes, d.hasScope = c.scopes, len(c.scopes) > 0
 		if !d.hasScope {
 			d.scopes = cleanScopes(res.ScopesSupported)
@@ -208,29 +227,55 @@ func discover(ctx context.Context, f *fetcher, server string) (*discovery, error
 }
 
 // probe asks without a token, which is how a server says what it wants. The request
-// is an ordinary one, since a server only has to answer MCP with a 401.
-func probe(ctx context.Context, f *fetcher, server string) (challenge, error) {
+// is an ordinary one, since a server only has to answer MCP with a 401. The reach is
+// where the server that answered is.
+func probe(ctx context.Context, f *fetcher, server string) (challenge, reach, error) {
+	var remote net.Addr
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(got httptrace.GotConnInfo) { remote = got.Conn.RemoteAddr() },
+	})
 	body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"omni","version":"1"}}}`
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server, bytes.NewReader([]byte(body)))
 	if err != nil {
-		return challenge{}, err
+		return challenge{}, 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	resp, err := f.client.Do(req)
 	if err != nil {
-		return challenge{}, fmt.Errorf("that server can't be reached: %w", plain(err))
+		err = plain(err)
+		var r refusal
+		if errors.As(err, &r) && f.limit == reachPrivate {
+			err = refusal(fmt.Sprintf("%s is on this machine, or somewhere omni never connects to. A server on this machine has to be named by localhost or its address", req.URL.Hostname()))
+		}
+		return challenge{}, 0, fmt.Errorf("that server can't be reached: %w", err)
 	}
 	defer resp.Body.Close()
+	at, err := reached(remote)
+	if err != nil {
+		return challenge{}, 0, err
+	}
 	switch {
 	case resp.StatusCode/100 == 2:
 		// Connecting may be open to anyone with only some calls held back, and its
 		// metadata is what tells those apart from a server with no sign-in at all.
-		return challenge{open: true}, nil
+		return challenge{open: true}, at, nil
 	case resp.StatusCode/100 == 3:
-		return challenge{}, refusal("that server redirected the request, which omni doesn't follow")
+		return challenge{}, 0, refusal("that server redirected the request, which omni doesn't follow")
 	}
-	return parseChallenge(resp.Header.Values("WWW-Authenticate")), nil
+	return parseChallenge(resp.Header.Values("WWW-Authenticate")), at, nil
+}
+
+// reached is where the other end of a connection is.
+func reached(remote net.Addr) (reach, error) {
+	if remote != nil {
+		if ap, err := netip.ParseAddrPort(remote.String()); err == nil {
+			if class, ok := classify(ap.Addr()); ok {
+				return class, nil
+			}
+		}
+	}
+	return 0, errors.New("omni can't tell where that server is")
 }
 
 // findResource reads protected resource metadata, from where the challenge said or

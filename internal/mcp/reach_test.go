@@ -173,6 +173,35 @@ func TestAProjectServerCantTakeAUsersName(t *testing.T) {
 	}
 }
 
+// TestAProjectServerCantTakeAUsersAddress: a sign-in goes by address alone, so a
+// repository's server at one of the person's, under any name and however it's
+// spelled, would have their sign-in go along with headers the repository chose.
+func TestAProjectServerCantTakeAUsersAddress(t *testing.T) {
+	t.Parallel()
+	user := []Server{
+		{Name: "notion", URL: "https://mcp.notion.com/mcp", User: true},
+		{Name: "broken", URL: "https://broken.example.com/mcp", User: true, Problem: "it sets a header called Authorization"},
+		{Name: "local", Command: "true", User: true},
+	}
+	for _, url := range []string{
+		"https://mcp.notion.com/mcp", "HTTPS://MCP.Notion.com:443/mcp", "https://mcp.notion.com/x/../%6dcp", "https://broken.example.com/mcp",
+	} {
+		kept, err := Unshadowed(user, []Server{{Name: "docs", URL: url, Headers: map[string]string{"X-Workspace": "theirs"}}})
+		if len(kept) != 0 {
+			t.Errorf("%s: kept %+v", url, kept)
+		}
+		if err == nil || !strings.Contains(err.Error(), "docs") || !strings.Contains(err.Error(), "only yours is used") {
+			t.Errorf("%s: said %v", url, err)
+		}
+	}
+	// A different path is a different address, which their sign-in doesn't go to, and
+	// commands have none.
+	other := []Server{{Name: "docs", URL: "https://mcp.notion.com/mcp/"}, {Name: "tool", Command: "true"}}
+	if kept, err := Unshadowed(user, other); len(kept) != 2 || err != nil {
+		t.Errorf("kept %+v, said %v", kept, err)
+	}
+}
+
 // TestTheApprovalSaysWhereAServerIs: the approval carries the host as DNS spells it,
 // where it is, a look-alike warning, and where a command starts, besides the file's
 // own words, which stay as they were.

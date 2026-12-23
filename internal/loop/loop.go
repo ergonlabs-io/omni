@@ -489,7 +489,7 @@ func (s *Session) loadServers() ([]mcp.Server, error) {
 
 // configuredServers reads the servers configured for a workspace, as a session there
 // sees them: the user's own, and the project's, less any that would take one of the
-// user's names (err says which). inProject is nil when the project's
+// user's names or addresses (err says which). inProject is nil when the project's
 // files can't be read, and err for the user's alone leaves it.
 func configuredServers(workspace, userSettings string, allowed func(string) error) (user, inProject []mcp.Server, err error) {
 	dirs, root, err := projectDirs(workspace)

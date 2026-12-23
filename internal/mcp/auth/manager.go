@@ -126,8 +126,9 @@ const DefaultClientMetadataURL = "https://ergonlabs.io/docs/omni/mcp-client.json
 
 // Manager holds every binding on this machine, for the daemon.
 type Manager struct {
-	opts  Options
-	vault vault
+	opts    Options
+	vault   vault
+	network network
 
 	loadMu sync.Mutex // one keychain read at a time
 	saveMu sync.Mutex // one keychain write at a time, newest last
@@ -384,6 +385,12 @@ func (m *Manager) SignOut(ctx context.Context, url string) (SignOutResult, error
 	}
 	m.ensure()
 	m.mu.Lock()
+	if !m.loaded {
+		m.mu.Unlock()
+		// Whether there's one for this server is what can't be known, and a person who
+		// heard that there's nothing would leave it.
+		return SignOutResult{}, refusal("the keychain can't be read, so nothing was signed out, and any sign-in for that server is still there. Unlock the keychain and try again in a minute")
+	}
 	b := m.data.Bindings[server]
 	delete(m.data.Bindings, server)
 	m.mu.Unlock()
@@ -394,13 +401,13 @@ func (m *Manager) SignOut(ctx context.Context, url string) (SignOutResult, error
 		m.mu.Lock()
 		m.data.Bindings[server] = b
 		m.mu.Unlock()
-		return SignOutResult{}, err
+		return SignOutResult{}, fmt.Errorf("the keychain can't be changed, so the sign-in is still there: %w", err)
 	}
 	if b.RevocationEndpoint == "" {
 		return SignOutResult{}, nil
 	}
 	out := SignOutResult{Offered: true, Revoked: true}
-	f := newFetcher(b.Reach)
+	f := newFetcher(b.reach(), m.network)
 	for _, t := range []struct {
 		value Secret
 		hint  string
@@ -534,7 +541,7 @@ func (m *Manager) renew(ctx context.Context, b binding) (Secret, error) {
 	if b.refresh.Empty() {
 		return Secret{}, m.hold(b, reasonExpired)
 	}
-	f := newFetcher(b.Reach)
+	f := newFetcher(b.reach(), m.network)
 	form := url.Values{
 		"grant_type":    {"refresh_token"},
 		"refresh_token": {b.refresh.Reveal()},

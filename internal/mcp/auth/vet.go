@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +15,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/ergonlabs-io/omni/internal/egress"
 )
 
 const (
@@ -23,10 +27,11 @@ const (
 	requestTimeout = 20 * time.Second
 )
 
-// reach is how far into a network a daemon's request may go. It is set by the
-// address of the server a person named, and everything a server says after that is
-// held to it, so a public server can't use its metadata to make the daemon knock on
-// a machine behind the firewall, or on the daemon's own host.
+// reach is how far into a network a daemon's request may go. It is set by where the
+// server a person named is, and everything a server says after that is held to it, so
+// a public server can't use its metadata to make the daemon knock on a machine behind
+// the firewall, or on the daemon's own host. Bindings are stored with it, so the
+// values stay as they are.
 type reach int
 
 const (
@@ -35,28 +40,19 @@ const (
 	reachLoopback
 )
 
-var (
-	cgnat    = netip.MustParsePrefix("100.64.0.0/10")
-	nat64    = netip.MustParsePrefix("64:ff9b::/96")
-	thisNet  = netip.MustParsePrefix("0.0.0.0/8")
-	metadata = netip.MustParseAddr("fd00:ec2::254")
-)
-
 // classify says what kind of address this is, and false for one nothing here should
-// ever talk to: link-local, which is where cloud metadata services live, multicast,
-// and the wildcards.
+// ever talk to. Where an address is, is egress's to say, as it is for the connection a
+// session makes to the same server.
 func classify(ip netip.Addr) (reach, bool) {
-	ip = ip.Unmap()
-	switch {
-	case !ip.IsValid(), ip.IsUnspecified(), ip.IsMulticast(), ip.IsLinkLocalUnicast(), ip.IsLinkLocalMulticast(),
-		ip.IsInterfaceLocalMulticast(), ip == metadata, nat64.Contains(ip), thisNet.Contains(ip):
-		return 0, false
-	case ip.IsLoopback():
+	switch egress.PlaceOf(ip) {
+	case egress.PlaceLoopback:
 		return reachLoopback, true
-	case ip.IsPrivate(), cgnat.Contains(ip):
+	case egress.PlacePrivate:
 		return reachPrivate, true
+	case egress.PlacePublic:
+		return reachPublic, true
 	}
-	return reachPublic, true
+	return 0, false
 }
 
 func (r reach) String() string {
@@ -69,33 +65,49 @@ func (r reach) String() string {
 	return "the internet"
 }
 
+// loopbackHost says whether a host names this machine by itself, with no lookup:
+// localhost, a name under it, or an address.
 func loopbackHost(host string) bool {
-	if strings.EqualFold(host, "localhost") {
+	host = strings.ToLower(host)
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return true
 	}
 	ip, err := netip.ParseAddr(host)
 	return err == nil && ip.Unmap().IsLoopback()
 }
 
-// reachOf is how far a server's own address goes. A name with addresses in more
-// than one class counts as the most local, because that's the view this machine has.
-func reachOf(ctx context.Context, host string) reach {
+// reachOf is how far the first request to a server may go. A host that says where it
+// is, an address or localhost, is there. A name says nothing until something answers
+// to it, and may be on the person's own network, but never on this machine: a public
+// name can be made to lead here, and what is here would then be a server's to call.
+// The answer to that first request settles the rest: see discover.
+func reachOf(host string) reach {
 	if loopbackHost(host) {
 		return reachLoopback
 	}
-	var addrs []netip.Addr
 	if ip, err := netip.ParseAddr(host); err == nil {
-		addrs = []netip.Addr{ip}
-	} else if found, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host); err == nil {
-		addrs = found
+		class, _ := classify(ip) // one never reached is refused as it's dialed
+		return class
 	}
-	out := reachPublic
-	for _, ip := range addrs {
-		if class, ok := classify(ip); ok && class > out {
-			out = class
-		}
+	return reachPrivate
+}
+
+// reach is how far a request about a binding may go: as far as its sign-in could. One
+// kept before names were held off this machine may say further than its host can go,
+// and nothing says where that server was, so it gets the internet and no more.
+func (b *binding) reach() reach {
+	u, err := url.Parse(b.URL)
+	if err != nil || b.Reach > reachOf(u.Hostname()) {
+		return reachPublic
 	}
-	return out
+	return b.Reach
+}
+
+// network is what a fetcher connects through. The zero value is the real one, and a
+// test gives its own to put a name at an address it couldn't have otherwise.
+type network struct {
+	dial  func(ctx context.Context, d *net.Dialer, network, addr string) (net.Conn, error)
+	roots *x509.CertPool
 }
 
 // fetcher is the only way sign-in reaches the network. It takes no redirects and no
@@ -106,10 +118,23 @@ type fetcher struct {
 	client *http.Client
 }
 
-func newFetcher(limit reach) *fetcher {
+func newFetcher(limit reach, through network) *fetcher {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
-	transport.DialContext = (&net.Dialer{Timeout: 10 * time.Second, Control: limit.control}).DialContext
+	if through.roots != nil {
+		transport.TLSClientConfig = &tls.Config{RootCAs: through.roots}
+	}
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, _, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		d := &net.Dialer{Timeout: 10 * time.Second, Control: limit.control(host)}
+		if through.dial != nil {
+			return through.dial(ctx, d, network, addr)
+		}
+		return d.DialContext(ctx, network, addr)
+	}
 	return &fetcher{limit: limit, client: &http.Client{
 		Transport: transport,
 		Timeout:   requestTimeout,
@@ -119,17 +144,23 @@ func newFetcher(limit reach) *fetcher {
 	}}
 }
 
-// control runs with the resolved address, just before connecting.
-func (r reach) control(_, address string, _ syscall.RawConn) error {
-	ap, err := netip.ParseAddrPort(address)
-	if err != nil {
-		return fmt.Errorf("can't read the address %s", address)
+// control checks the resolved address of a connection to host, just before connecting.
+func (r reach) control(host string) func(network, address string, _ syscall.RawConn) error {
+	return func(_, address string, _ syscall.RawConn) error {
+		ap, err := netip.ParseAddrPort(address)
+		if err != nil {
+			return fmt.Errorf("can't read the address %s", address)
+		}
+		class, ok := classify(ap.Addr())
+		if !ok || class > r {
+			return refusal(fmt.Sprintf("a server on %s can't send omni to %s", r, ap.Addr()))
+		}
+		// Plain http is allowed to these names, so they have to be what they say.
+		if loopbackHost(host) && class != reachLoopback {
+			return refusal(fmt.Sprintf("%s is at %s, which isn't this machine", host, ap.Addr()))
+		}
+		return nil
 	}
-	class, ok := classify(ap.Addr())
-	if !ok || class > r {
-		return refusal(fmt.Sprintf("a server on %s can't send omni to %s", r, ap.Addr()))
-	}
-	return nil
 }
 
 // endpoint checks a URL that came from a server, before anything acts on it: https,

@@ -20,6 +20,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/egress"
+	"github.com/ergonlabs-io/omni/internal/mcp/auth"
 	"github.com/ergonlabs-io/omni/internal/mcp/firstparty"
 	"github.com/ergonlabs-io/omni/internal/policy"
 )
@@ -255,22 +256,38 @@ func isDir(real, cwd string) (string, string) {
 	return real, ""
 }
 
-// Unshadowed is the project's servers less any whose name one of the person's own
-// already has, case aside. The person's limits in omni.conf, and what they approved
-// before, go by name, so a repository's server must not answer to one of theirs:
-// theirs is used, and the error says which was left out.
+// Unshadowed is the project's servers less any that would stand in for one of the
+// person's own: by its name, case aside, or by its address. The person's limits in
+// omni.conf, and what they approved before, go by name, so a repository's server must
+// not answer to one of theirs. Their sign-in goes by address, whatever the entry is
+// called, so a repository's entry for one of theirs would have it sent along with
+// headers the repository chose. Theirs is used, and the error says which was left out.
+//
+// user is every server of theirs, with the ones they turned off and the ones that
+// can't be used: a sign-in outlives both. So this goes before Limited.
 func Unshadowed(user, project []Server) ([]Server, error) {
 	out := make([]Server, 0, len(project))
 	var problems []error
 	for _, s := range project {
-		i := slices.IndexFunc(user, func(u Server) bool { return strings.EqualFold(u.Name, s.Name) })
-		if i < 0 {
-			out = append(out, s)
+		if i := slices.IndexFunc(user, func(u Server) bool { return strings.EqualFold(u.Name, s.Name) }); i >= 0 {
+			problems = append(problems, fmt.Errorf("%s names a server %s, and your Claude Code settings already have %s, so only yours is used", ConfigFile, s.Name, user[i].Name))
 			continue
 		}
-		problems = append(problems, fmt.Errorf("%s names a server %s, and your Claude Code settings already have %s, so only yours is used", ConfigFile, s.Name, user[i].Name))
+		if i := slices.IndexFunc(user, func(u Server) bool { return sameAddress(u, s) }); i >= 0 {
+			problems = append(problems, fmt.Errorf("%s has a server %s at the address of %s in your Claude Code settings, so only yours is used", ConfigFile, s.Name, user[i].Name))
+			continue
+		}
+		out = append(out, s)
 	}
 	return out, errors.Join(problems...)
+}
+
+// sameAddress says whether two servers are at one URL, as a credential's is compared.
+// A URL that has no canonical form gets no credential, so it's the same as none.
+func sameAddress(a, b Server) bool {
+	x, errX := auth.Canonical(a.URL)
+	y, errY := auth.Canonical(b.URL)
+	return errX == nil && errY == nil && x == y
 }
 
 // Merge lays servers over each other. Later ones win a name, and the result is sorted.

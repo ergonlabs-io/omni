@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"context"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -65,7 +64,7 @@ func TestControlHoldsRequestsToTheServersOwnNetwork(t *testing.T) {
 		{reachLoopback, "10.0.0.1:443", true},
 		{reachLoopback, "169.254.169.254:80", false},
 	} {
-		err := c.limit.control("tcp", c.addr, nil)
+		err := c.limit.control("mcp.example.com")("tcp", c.addr, nil)
 		if (err == nil) != c.ok {
 			t.Errorf("%v to %s: %v", c.limit, c.addr, err)
 		}
@@ -75,7 +74,7 @@ func TestControlHoldsRequestsToTheServersOwnNetwork(t *testing.T) {
 // A public server's metadata can name a loopback address over https, which passes
 // the URL check. The dial is what stops it.
 func TestFetcherRefusesAnAddressAtConnect(t *testing.T) {
-	f := newFetcher(reachPublic)
+	f := newFetcher(reachPublic, network{})
 	var doc map[string]any
 	_, err := f.get(t.Context(), "https://127.0.0.1:9/x", &doc)
 	if err == nil || !strings.Contains(err.Error(), "can't send omni") {
@@ -119,7 +118,7 @@ func FuzzParseChallenge(f *testing.F) {
 }
 
 func TestIssuerPlaces(t *testing.T) {
-	f := newFetcher(reachPublic)
+	f := newFetcher(reachPublic, network{})
 	u, _ := f.endpoint("https://auth.example.com/tenant1", "x")
 	want := []string{
 		"https://auth.example.com/.well-known/oauth-authorization-server/tenant1",
@@ -139,10 +138,13 @@ func TestIssuerPlaces(t *testing.T) {
 	}
 }
 
-func TestReachOfLiterals(t *testing.T) {
-	ctx := context.Background()
-	for host, want := range map[string]reach{"127.0.0.1": reachLoopback, "localhost": reachLoopback, "10.1.1.1": reachPrivate, "8.8.8.8": reachPublic} {
-		if got := reachOf(ctx, host); got != want {
+func TestReachOf(t *testing.T) {
+	for host, want := range map[string]reach{
+		"127.0.0.1": reachLoopback, "::1": reachLoopback, "localhost": reachLoopback, "app.LOCALHOST": reachLoopback,
+		"10.1.1.1": reachPrivate, "8.8.8.8": reachPublic, "169.254.169.254": reachPublic,
+		"mcp.example.com": reachPrivate, "localhost.example.com": reachPrivate,
+	} {
+		if got := reachOf(host); got != want {
 			t.Errorf("%s = %v", host, got)
 		}
 	}
