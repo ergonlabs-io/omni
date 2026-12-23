@@ -95,10 +95,10 @@ export function Settings({ api, theme, onTheme, onClose, start = 'general', prev
               </button>
             ))}
         </nav>
+        <button className="icon-btn set-close" aria-label="Close settings" title="Close  Esc" onClick={onClose}>
+          <Icon name="x" size={15} />
+        </button>
         <div className="set-body">
-          <button className="icon-btn set-close" aria-label="Close settings" title="Close  Esc" onClick={onClose}>
-            <Icon name="x" size={15} />
-          </button>
           {section === 'general' && <General theme={theme} onTheme={onTheme} />}
           {section === 'toybox' && <ToyboxSection />}
           {section === 'notifications' && <Notifications />}

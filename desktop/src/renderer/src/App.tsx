@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { type Scenario, scenarios } from '../../fixtures'
 import { firstRuns, projects, roster } from '../../fixtures/app'
-import { agentFixtures, fixtureModels, fixtureSetup } from '../../fixtures/settings'
+import { agentFixtures, fixtureModels, fixtureSessionModels, fixtureSetup } from '../../fixtures/settings'
 import { Connection, connectionStates } from './Connection'
 import { browserFixtures, fixtureBrowser } from '../../fixtures/browser'
 import { documentFixtures, fixtureDocument } from '../../fixtures/document'
@@ -148,10 +148,12 @@ function Session({ scenario: fixture, panes }: { scenario: Scenario; panes: Pane
   const { scenario, log, actions } = useScenarioLog(fixture)
   const browser = useMemo(() => fixtureBrowser(browserShown ?? browserFixtures.find((b) => b.id === 'browsing')!), [])
   const document = useMemo(() => fixtureDocument(documentShown ?? documentFixtures[0]!), [])
+  // #menu=few or #menu=many gives the session models to switch to, so its menu can open.
+  const models = useMemo(() => fixtureSessionModels(preview.get('menu'), fixture.session), [fixture])
   const { showBrowser, showDocument } = panes
   useEffect(() => {
     if (browserShown) showBrowser(true)
     else if (documentShown) showDocument(true)
   }, [showBrowser, showDocument])
-  return <SessionFrame model={scenario} log={log} actions={{ ...actions, browser, document }} inspector={panes.rail} offline={scenario.offline || browserShown?.offline || documentShown?.offline} openFile={scenario.openFile} panes={panes} status={scenario.status} />
+  return <SessionFrame model={scenario} log={log} actions={{ ...actions, browser, document, models }} inspector={panes.rail} offline={scenario.offline || browserShown?.offline || documentShown?.offline} openFile={scenario.openFile} panes={panes} status={scenario.status} />
 }

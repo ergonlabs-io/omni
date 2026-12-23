@@ -1,6 +1,6 @@
 // What the daemon reports for the settings screen, one fixture per state a card can be
 // in. Clicks change this copy, so the fixture app behaves like the real one.
-import type { AgentStatus, BoundServer, BudgetCaps, Gateway, KeyListResult, ProviderKey, GatewayListResult, GatewayRefreshResult, GatewayTestResult, ModelAgent, ModelListResult, ModelProvider, SettingsResult, StatusResult } from '@ergonlabs/omni-client'
+import type { AgentStatus, BoundServer, BudgetCaps, Gateway, KeyListResult, ProviderKey, GatewayListResult, GatewayRefreshResult, GatewayTestResult, ModelAgent, ModelInfo, ModelListResult, ModelProvider, Session, SessionModelsResult, SettingsResult, StatusResult } from '@ergonlabs/omni-client'
 import type { SetupApi } from '../renderer/src/Settings'
 import { projects } from './app'
 import { fakeProjectConfig } from './projectConfig'
@@ -47,6 +47,26 @@ export function fixtureModels(agents: AgentStatus[], list: ModelListResult = mod
   return {
     models: async (): Promise<ModelListResult> => ({ ...list, agents: agentsListed(agents) }),
   }
+}
+
+// A session's own model menu: a few models on one service, or as many as OpenRouter lists,
+// with the long names it gives them.
+export function fixtureSessionModels(kind: string | null, session: Session) {
+  if (kind !== 'few' && kind !== 'many') return undefined
+  const named = (provider: string, names: string[]): ModelInfo[] => names.map((model) => ({ model, backend: provider, provider, default: false, listed: true, state: 'ready' }))
+  const long = ['anthropic/claude-opus-5.6', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free-with-a-name-that-goes-on', ...Array.from({ length: 40 }, (_, i) => `maker-${i + 1}/model-${i + 1}`)]
+  const current = kind === 'many' ? long[1]! : 'local-model'
+  const menu: SessionModelsResult = {
+    current,
+    switchable: true,
+    backend: 'local',
+    models: kind === 'many' ? [...named('openrouter', long), ...named('local', ['local-model'])] : named('local', ['local-model', 'local-coder']),
+    providers: [
+      { name: 'openrouter', kind: 'backend', label: 'OpenRouter', state: 'ready', list: 'listed' },
+      { name: 'local', kind: 'backend', label: 'local', state: 'ready', list: 'listed' },
+    ],
+  }
+  return { list: async () => menu, set: async (model: string): Promise<Session> => ({ ...session, model }) }
 }
 
 export const agentsListed = (agents: AgentStatus[]): ModelAgent[] =>

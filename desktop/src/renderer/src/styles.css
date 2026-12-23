@@ -529,8 +529,13 @@ button.tool-row:hover .t { text-decoration: none; }
 .stuck-turn { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); padding: var(--s1) var(--s2); color: var(--text-2); font: var(--type-ui); }
 .box-choice { display: flex; flex: none; gap: var(--s1); }
 .box.resume { align-items: center; justify-content: space-between; gap: var(--s3); padding: var(--s3) var(--s3) var(--s3) var(--s4); color: var(--text-2); font: var(--type-ui); }
-.facts { display: flex; justify-content: flex-end; gap: var(--s3); min-height: 24px; align-items: center; padding: 0 var(--s2); font: var(--type-xs); color: var(--text-3); white-space: nowrap; overflow: hidden; }
-.facts span { overflow: hidden; text-overflow: ellipsis; }
+.facts { display: flex; justify-content: flex-end; gap: var(--s3); min-height: 24px; align-items: center; padding: 0 var(--s2); font: var(--type-xs); color: var(--text-3); white-space: nowrap; }
+.facts span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Each fact shortens itself, because a row that hid what overflows would cut off the model's
+   menu. The row is at the bottom of the window, so the menu opens upwards from its right end. */
+.facts .menu { top: auto; bottom: calc(100% + 6px); left: auto; right: 0; width: max-content; max-width: min(420px, calc(100vw - 48px)); font: var(--type-ui); }
+.facts .menu-heading { white-space: normal; }
+.facts .menu-check { flex: none; overflow: visible; }
 .turn-cost { font: var(--type-xs); color: var(--text-3); }
 .home-cost { margin: 0 0 var(--s4); font: var(--type-xs); color: var(--text-3); }
 .setup { margin-bottom: var(--s3); padding: var(--s3) var(--s4) var(--s4); border-radius: var(--r-lg); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); color: var(--text-2); display: grid; gap: var(--s2); animation: fade var(--medium) var(--ease); }
@@ -681,7 +686,7 @@ button.rail-head:hover .rail-title { color: var(--text); }
 
 /* settings: a list on the left, one section on the right */
 .settings-scrim { padding-top: 8vh; }
-.settings { display: flex; width: 100%; max-width: 860px; height: min(640px, 84vh); background: var(--canvas); border-radius: var(--r-lg); box-shadow: var(--shadow-3); overflow: hidden; animation: rise var(--medium) var(--ease); }
+.settings { position: relative; display: flex; width: 100%; max-width: 860px; height: min(640px, 84vh); background: var(--canvas); border-radius: var(--r-lg); box-shadow: var(--shadow-3); overflow: hidden; animation: rise var(--medium) var(--ease); }
 .settings:focus, .sheet:focus, .palette:focus { outline: none; }
 .set-nav { flex: none; display: flex; flex-direction: column; gap: 2px; width: 212px; padding: var(--s4) var(--s2); background: var(--sidebar); }
 .set-nav h2 { padding: 0 var(--s2) var(--s3); color: var(--text); font: var(--type-lead); }
@@ -695,7 +700,7 @@ button.rail-head:hover .rail-title { color: var(--text); }
 .set-tab .icon { flex: none; color: var(--text-3); }
 .set-tab.on .icon { color: var(--text-2); }
 .set-body { position: relative; flex: 1; min-width: 0; padding: var(--s6) var(--s8) var(--s8); overflow: auto; }
-.set-close { position: absolute; top: var(--s3); right: var(--s3); }
+.set-close { position: absolute; z-index: 1; top: var(--s3); right: var(--s3); } /* beside the page that scrolls, not in it, so it stays */
 .set-head { margin-bottom: var(--s3); padding-right: var(--s8); }
 .set-head h3 { color: var(--text); font: var(--type-title); }
 .set-head p { margin-top: var(--s1); color: var(--text-3); font: var(--type-ui); }
