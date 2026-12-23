@@ -58,6 +58,15 @@ type storedMeta struct {
 
 var _ Store = (*fileStore)(nil)
 
+// probes keeps Holder's look at a lease apart from this process taking it. The
+// only way to ask whether a lease is held is to take its lock, and a flock conflicts
+// with another descriptor of the same process too, so without this a Hold that
+// landed in that moment was told the session was in use, by nobody. Holders take
+// turns for the same reason: one would read the other's lock as a writer. It is
+// held only to open and lock, which never waits, and it does nothing about a probe
+// by another process.
+var probes sync.RWMutex
+
 // NewStore returns a Store keeping one directory per session under root.
 func NewStore(root string) Store {
 	return &fileStore{root: root, opts: defaultOptions()}
@@ -229,7 +238,9 @@ func (s *fileStore) Hold(ctx context.Context, id event.SessionID) (Hold, error) 
 	if _, err := ownSession(dir); err != nil {
 		return nil, err
 	}
+	probes.RLock()
 	fd, err := lockLease(dir)
+	probes.RUnlock()
 	if err != nil {
 		return nil, err
 	}
@@ -237,8 +248,9 @@ func (s *fileStore) Hold(ctx context.Context, id event.SessionID) (Hold, error) 
 }
 
 // Holder returns the process holding the session's lease. To find out it takes
-// the lock for a moment, so an Acquire at that moment gets ErrLeaseHeld. That is
-// why it is for the rare decision and not for a listing.
+// the lock for a moment, so another process's Acquire at that moment gets
+// ErrLeaseHeld; one in this process waits instead (see probes). That is why it is
+// for the rare decision and not for a listing.
 func (s *fileStore) Holder(ctx context.Context, id event.SessionID) (event.Holder, error) {
 	if err := ctx.Err(); err != nil {
 		return event.Holder{}, err
@@ -250,9 +262,16 @@ func (s *fileStore) Holder(ctx context.Context, id event.SessionID) (event.Holde
 	if _, err := ownSession(dir); err != nil {
 		return event.Holder{}, err
 	}
+	probes.Lock()
 	fd, err := lockLease(dir)
 	if err == nil {
+		if s.opts.probing != nil {
+			s.opts.probing()
+		}
 		syscall.Close(fd)
+	}
+	probes.Unlock()
+	if err == nil {
 		return event.Holder{}, fmt.Errorf("%w: %s", ErrNoHolder, id)
 	}
 	if !errors.Is(err, ErrLeaseHeld) {

@@ -2,6 +2,7 @@ package sessionlog
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/ergonlabs-io/omni/internal/event"
 )
@@ -836,5 +838,56 @@ func TestIsRunningWontVouchForAReusedPID(t *testing.T) {
 		if IsRunning(h) {
 			t.Errorf("%+v reads as running", h)
 		}
+	}
+}
+
+// Holder finds out whether a lease is held by taking it. A Hold made in this process
+// during that moment used to be told another writer had the session, which is what a
+// retried session.create could get while another request checked who was asking.
+func TestHoldDuringAHolderProbeIsNotRefused(t *testing.T) {
+	ctx := context.Background()
+	s := &fileStore{root: t.TempDir(), opts: defaultOptions()}
+	log, lease, err := s.Create(ctx, event.SessionMeta{ID: leaseID, Kind: "native"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(log.Close(), lease.Release()); err != nil {
+		t.Fatal(err)
+	}
+
+	probing, finish := make(chan struct{}), make(chan struct{})
+	s.opts.probing = func() {
+		close(probing)
+		<-finish
+	}
+	probed := make(chan error, 1)
+	go func() {
+		_, err := s.Holder(ctx, leaseID)
+		probed <- err
+	}()
+	<-probing
+
+	held := make(chan error, 1)
+	go func() {
+		hold, err := s.Hold(ctx, leaseID)
+		if err == nil {
+			err = hold.Release()
+		}
+		held <- err
+	}()
+	// A Hold that doesn't wait for the probe answers at once, so this is only how
+	// long it is given to answer wrongly.
+	select {
+	case err := <-held:
+		close(finish)
+		t.Fatalf("Hold answered during the probe: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(finish)
+	if err := <-held; err != nil {
+		t.Errorf("Hold after the probe: %v", err)
+	}
+	if err := <-probed; !errors.Is(err, ErrNoHolder) {
+		t.Errorf("Holder: %v", err)
 	}
 }

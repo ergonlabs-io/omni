@@ -26,6 +26,7 @@ type options struct {
 	sync         func(*os.File) error
 	now          func() time.Time
 	warn         func(format string, args ...any)
+	probing      func() // for a test: runs while Holder has a free lease locked
 }
 
 func defaultOptions() options {
