@@ -14,6 +14,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/event"
 	"github.com/ergonlabs-io/omni/internal/peer"
+	"github.com/ergonlabs-io/omni/internal/personprompt"
 	"github.com/ergonlabs-io/omni/internal/tools"
 	"golang.org/x/net/websocket"
 )
@@ -465,6 +466,20 @@ func TestAPromptThatFailedCountsAsANo(t *testing.T) {
 	p.err = nil
 	p.mu.Unlock()
 	if e := refused(t, app, "approval.confirm", confirmOf(a, "next"), CodeNotPermitted); !strings.Contains(e.Message, "this session") {
+		t.Fatalf("got %v", e)
+	}
+}
+
+// A dialog nobody answered allows nothing, and says so apart from a Don't Allow.
+func TestAnUnansweredPromptSaysSo(t *testing.T) {
+	h, f, p := confirmHarness(t)
+	app := h.clientAs(f, theApp, "app")
+	a := taintedWaiting(t, h, app, "a", curl("apr_a"))
+	p.mu.Lock()
+	p.err = personprompt.ErrUnanswered
+	p.mu.Unlock()
+	e := refused(t, app, "approval.confirm", confirmOf(a, "waited"), CodeNotPermitted)
+	if e.Message != "omni's confirmation wasn't answered, so nothing was allowed" || e.Data.ReasonCode != asksPaused {
 		t.Fatalf("got %v", e)
 	}
 }

@@ -872,6 +872,19 @@ export const scenarios: Scenario[] = [
     ]),
   },
   {
+    id: 'fail-local',
+    title: 'A failed turn: the service on this computer isn’t running',
+    note: 'A model service on this computer, so the internet isn’t the thing to check.',
+    project: 'shop-api',
+    failed: true,
+    session: session({ id: 'fail-local', name: 'cleanup', lastSeq: 4 }),
+    entries: log([
+      you('u1', 'Remove the old payment flag.'),
+      note('n1', 'turn_started'),
+      failedCall('n2', 'turn_failed', 'The service on this computer isn’t running. Start it, then try again.', { why: 'unreachable', provider: 'this computer', host: 'this computer', family: 'anthropic', gateway: 'local', detail: 'anthropic: network: Post "http://127.0.0.1:1234/v1/messages": dial tcp 127.0.0.1:1234: connect: connection refused' }, 'error'),
+    ]),
+  },
+  {
     id: 'fail-moved',
     title: 'A failed turn: the service’s address changed',
     note: 'Nothing was sent. Try again runs the same question at the new address, without adding it twice.',
@@ -1206,6 +1219,16 @@ export const scenarios: Scenario[] = [
     entries: log([you('u1', 'Give the holiday photos better names.'), note('n1', 'turn_started'), { id: 'tn', kind: 'taint', reason: 'Read an email', source: 'mail' }, renameAsk]),
     pending: [renameAsk],
     pausedUntil: Date.now() + 25_000,
+  },
+  {
+    id: 'approval-unanswered',
+    title: 'omni’s dialog wasn’t answered',
+    note: 'The dialog gave up waiting, or was never seen. The card says so instead of only coming back.',
+    project: 'photos',
+    session: session({ id: 'approval-unanswered', name: 'holiday-photos', state: 'requires_action', tainted: true }),
+    entries: log([you('u1', 'Give the holiday photos better names.'), note('n1', 'turn_started'), { id: 'tn', kind: 'taint', reason: 'Read an email', source: 'mail' }, renameAsk]),
+    pending: [renameAsk],
+    problem: "omni's confirmation wasn't answered, so nothing was allowed",
   },
   {
     id: 'approval-history',

@@ -6,7 +6,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -112,3 +114,21 @@ type timeoutError struct{}
 func (timeoutError) Error() string   { return "i/o timeout" }
 func (timeoutError) Timeout() bool   { return true }
 func (timeoutError) Temporary() bool { return true }
+
+// The internet isn't the thing to check when the service runs on this computer.
+func TestPlainSaysAServiceOnThisComputerIsNotRunning(t *testing.T) {
+	down := &Error{Kind: KindNetwork, Host: "127.0.0.1", Err: &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}}
+	for name, c := range map[string]struct {
+		err  *Error
+		want string
+	}{
+		"refused":          {down, "The service on this computer isn't running. Start it, then try again."},
+		"read from a log":  {&Error{Kind: KindNetwork, Host: "localhost", Message: "dial tcp [::1]:9: connect: connection refused"}, "The service on this computer isn't running. Start it, then try again."},
+		"dropped half way": {&Error{Kind: KindNetwork, Host: "127.0.0.1", Message: "connection reset by peer"}, "Can't reach the service on this computer. Check that it's running."},
+	} {
+		p, ok := c.err.Plain("m", 0)
+		if !ok || p.Text != c.want || p.Why != WhyUnreachable {
+			t.Errorf("%s: %q %q", name, p.Why, p.Text)
+		}
+	}
+}

@@ -97,6 +97,13 @@ describe('approve', () => {
     expect(answer).not.toHaveProperty('cancelled')
   })
 
+  it('says a dialog nobody answered, which is not a Don’t Allow', async () => {
+    const d = fakeDaemon([request()], { 'approval.confirm': 'omni’s confirmation wasn’t answered, so nothing was allowed' })
+    const answer = await approve({ connect: d.connect, version: '1' }, input)
+    expect(answer).toMatchObject({ ok: false, problem: expect.stringContaining('wasn’t answered') })
+    expect(answer).not.toHaveProperty('cancelled')
+  })
+
   it('asks nothing for an approval that is no longer waiting, or an answer it doesn’t take', async () => {
     for (const [waiting, decision] of [
       [[], 'allow_once'],

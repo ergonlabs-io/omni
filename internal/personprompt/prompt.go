@@ -37,6 +37,10 @@ var ErrHidden = errors.New("this has a character in it that wouldn't show in omn
 // counts as no.
 var ErrTooFast = errors.New("Allow was chosen within two seconds of omni asking for the dialog, so it counted as no: read the request, then ask again")
 
+// ErrUnanswered is a prompt that gave up waiting: the person may not have seen it. It
+// allows nothing, as a no does, and says so apart from one.
+var ErrUnanswered = errors.New("omni's confirmation wasn't answered, so nothing was allowed")
+
 // MinRead is how long after omni asks the system for the dialog an Allow has to come
 // to count. It is timed from the request to show it, not from when it is drawn, which
 // omni can't see; drawing takes a fraction of it.

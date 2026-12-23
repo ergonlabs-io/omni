@@ -473,6 +473,10 @@ func (c *call) approvalConfirm(p ConfirmParams) (SeqResult, error) {
 	if errors.Is(err, personprompt.ErrTooFast) {
 		return SeqResult{}, paused(wait, "%s", err)
 	}
+	// No answer is a no to the pacing, and isn't the person saying no.
+	if errors.Is(err, personprompt.ErrUnanswered) {
+		return SeqResult{}, paused(wait, "%s", err)
+	}
 	if err != nil {
 		return SeqResult{}, paused(wait, "omni couldn't ask you: %v", err)
 	}

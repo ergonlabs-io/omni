@@ -25,7 +25,7 @@ func TestTheDialogScriptCompilesAndDefaultsToNo(t *testing.T) {
 		// Allow is a click only: no key presses it, and it never holds the focus.
 		"yes.keyEquivalent = $('');", "yes.refusesFirstResponder = true;", "alert.window.initialFirstResponder = no;",
 		"!alert.window.initialFirstResponder.isEqual(no)",
-		"var shown = Date.now();", "return r === allow ? 'allow ' + (Date.now() - shown) : 'no';",
+		"var shown = Date.now();", "return r === allow ? 'allow ' + (Date.now() - shown) : r === -1001 ? 'unanswered' : 'no';",
 		// Escape, with any keys held, ends it as Don't Allow, and giving up aborts it.
 		"if (Number(e.keyCode) === 53 || (Number(e.keyCode) === 47 && keys === command)) {", "stopModalWithCode(dontAllow)",
 		"performSelectorWithObjectAfterDelayInModes('abortModal'",
@@ -94,6 +94,7 @@ func TestAskTakesOnlyAnAllowThatCameInTime(t *testing.T) {
 		{"allow, time not a number", "echo allow soon", false, errSaid},
 		{"allow, time negative", "echo allow -5000", false, errSaid},
 		{"no", "echo no", false, nil},
+		{"gave up waiting", "echo unanswered", false, ErrUnanswered},
 		{"something else", "echo allowed", false, errSaid},
 		{"nothing", "true", false, errSaid},
 		{"a failure", "echo allow 5000; exit 1", false, errSaid},
@@ -101,7 +102,7 @@ func TestAskTakesOnlyAnAllowThatCameInTime(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			stubbed(t, tt.body)
 			yes, err := Ask(context.Background(), "approval needed: run it")
-			if yes != tt.yes || (tt.err == nil) != (err == nil) || (tt.err == ErrTooFast) != (err == ErrTooFast) {
+			if yes != tt.yes || (tt.err == nil) != (err == nil) || (tt.err == ErrTooFast) != (err == ErrTooFast) || (tt.err == ErrUnanswered) != (err == ErrUnanswered) {
 				t.Fatalf("Ask = %v, %v", yes, err)
 			}
 		})

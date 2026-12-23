@@ -5,6 +5,7 @@ package personprompt
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -137,14 +138,15 @@ const script = `function run(argv) {
 	$.NSApplication.sharedApplication.activateIgnoringOtherApps(true);
 	app.activate();
 	try {
-		// Giving up ends the alert as aborted, which isn't Allow.
+		// Giving up ends the alert as aborted (-1001, NSModalResponseAbort), which isn't
+		// Allow, and is said apart from a Don't Allow.
 		$.NSApplication.sharedApplication.performSelectorWithObjectAfterDelayInModes('abortModal', $(), %[1]d,
 			$([$('NSModalPanelRunLoopMode'), $('kCFRunLoopDefaultMode')]));
 		var shown = Date.now();
 		// The answer comes back as a string, as every integer does here, so it is made
 		// a number before it is compared: as it is, it would never equal Allow.
 		var r = Number(alert.runModal);
-		return r === allow ? 'allow ' + (Date.now() - shown) : 'no';
+		return r === allow ? 'allow ' + (Date.now() - shown) : r === -1001 ? 'unanswered' : 'no';
 	} catch (e) {
 		return 'no';
 	}
@@ -184,12 +186,17 @@ func Ask(ctx context.Context, text string) (bool, error) {
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return false, ErrUnanswered
+		}
 		return false, fmt.Errorf("the system prompt didn't run: %w", err)
 	}
 	said := strings.TrimSpace(out.String())
 	switch said {
 	case "no":
 		return false, nil
+	case "unanswered":
+		return false, ErrUnanswered
 	case "toolong":
 		return false, ErrTooLong
 	}

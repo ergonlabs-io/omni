@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -54,6 +55,13 @@ var brands = map[string]struct{ name, credit string }{
 	"openai.com":    {"OpenAI", "https://platform.openai.com/settings/organization/billing"},
 }
 
+const thisComputer = "this computer"
+
+// refused says nothing was listening. A failure read back from a log has only the words.
+func refused(e *Error) bool {
+	return errors.Is(e.Err, syscall.ECONNREFUSED) || strings.Contains(e.Message, "connection refused")
+}
+
 // HostName is where a call went, without the "api." a provider puts in front of its
 // own name. A gateway at 127.0.0.1 is "this computer".
 func HostName(host string) string {
@@ -61,7 +69,7 @@ func HostName(host string) string {
 		return ""
 	}
 	if isLoopback(host) {
-		return "this computer"
+		return thisComputer
 	}
 	if strings.Count(host, ".") > 1 {
 		host = strings.TrimPrefix(host, "api.")
@@ -118,6 +126,14 @@ func (e *Error) Plain(model string, retry time.Duration) (p Plain, ok bool) {
 			p.Why = WhyDNS
 		}
 		p.Text = fmt.Sprintf("Can't reach %s. Check your internet connection.%s", host, again)
+		// A service on this computer isn't reached over the internet, so the
+		// connection isn't what to look at.
+		if host == thisComputer {
+			p.Text = "Can't reach the service on this computer. Check that it's running." + again
+			if refused(e) {
+				p.Text = "The service on this computer isn't running. Start it, then try again." + again
+			}
+		}
 	case e.Kind == KindInvalidRequest && saysNoModel(e):
 		p.Why, p.Fix = WhyNoSuchModel, FixPickModel
 		if model != "" {

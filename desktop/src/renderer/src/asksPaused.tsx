@@ -25,5 +25,5 @@ export function usePausedFor(): number {
 // pauseWords says why Allow is off, and for how long.
 export function pauseWords(seconds: number): string {
   const wait = seconds >= 120 ? `${Math.ceil(seconds / 60)} minutes` : seconds === 1 ? '1 second' : `${seconds} seconds`
-  return `After a no, omni waits before it asks you again, so Allow won’t count for ${wait}. It turns back on then; reject still works now.`
+  return `omni waits before it asks you again, so Allow won’t count for ${wait}. It turns back on then; reject still works now.`
 }
