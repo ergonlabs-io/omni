@@ -3,11 +3,14 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -761,6 +764,41 @@ func TestASignOutLeavesNoTabOnTheSiteAndNeverReadsAnUnreadableFolderAsEmpty(t *t
 	}
 	if out := signOut(); out.StorageLeft != 0 {
 		t.Errorf("a folder that could be read, and is empty: %+v", out)
+	}
+
+	// The quota database names each storage bucket's site. One caught half written
+	// leaves a bucket that may be this site's, and the next sign-out reads it again.
+	// Chrome keeps the database it opened, so that one is moved aside, not written.
+	storage := filepath.Join(site, "WebStorage")
+	bucket := filepath.Join(storage, "999999")
+	if err := os.MkdirAll(filepath.Join(bucket, "IndexedDB", "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	quota := filepath.Join(storage, "QuotaManager")
+	if err := os.Rename(quota, quota+".aside"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		os.RemoveAll(bucket)
+		os.Rename(quota+".aside", quota)
+	})
+	if err := os.WriteFile(quota, []byte("SQLite format 3\x00 torn"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := signOut(); out.StorageLeft == 0 {
+		t.Errorf("a bucket a torn quota database doesn't name was taken as another site's: %+v", out)
+	}
+	if err := os.Remove(quota); err != nil {
+		t.Fatal(err)
+	}
+	node, _ := scriptNode(t)
+	write := `const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(process.argv[1]);
+db.exec("CREATE TABLE buckets (id INTEGER PRIMARY KEY, storage_key TEXT); INSERT INTO buckets VALUES (999999, 'https://other.example/')"); db.close();`
+	if out, err := exec.Command(node, "-e", write, quota).CombinedOutput(); err != nil {
+		t.Fatalf("writing the quota database: %v: %s", err, out)
+	}
+	if out := signOut(); out.StorageLeft != 0 {
+		t.Errorf("signing out again, with the database whole: %+v", out)
 	}
 }
 
