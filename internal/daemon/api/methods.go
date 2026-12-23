@@ -1091,11 +1091,39 @@ func (c *call) sessionResume(p ResumeParams) (SessionResult, error) {
 			return SessionResult{}, err
 		}
 	}
+	if p.Retry {
+		if err := c.retry(l, key); err != nil {
+			return SessionResult{}, err
+		}
+	}
 	if c.s.canCarryOn(l) {
 		c.s.drive(l)
 	}
 	s, err := c.sessionByID(p.SessionID)
 	return SessionResult{s}, err
+}
+
+// retry asks for a failed turn again. A session's own commands don't get to: the turn
+// costs money, and whether to spend it again is the person's to say. A turn that left
+// work waiting, a run that couldn't start, needs no mark: resume carries on with it.
+func (c *call) retry(l *live, key string) error {
+	if !c.c.scoped() {
+		if err := c.outsideSessions(); err != nil {
+			return fail(rpcServerError, CodeNotPermitted, "%s, so it can't run a turn again", err)
+		}
+	}
+	entries, err := c.s.cfg.Sessions.Peek(c.ctx, l.id, 0)
+	if err != nil {
+		return err
+	}
+	if loop.CanRetry(entries) {
+		_, err = l.w.once(c.ctx, noticeItem(itemIDFor(key), loop.NoticeTurnRetried, "trying again"), guardOpen)
+		return err
+	}
+	if !c.s.canCarryOn(l) {
+		return fail(rpcServerError, CodeNotPermitted, "there is nothing to try again")
+	}
+	return nil
 }
 
 // sessionFork copies the log to a new session whose ID comes from the key. It

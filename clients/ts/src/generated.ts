@@ -2291,6 +2291,7 @@ toolCallId?: (string | null)
 }
 export interface ResumeParams {
 clientMsgId: string
+retry?: (boolean | null)
 sessionId: string
 }
 export interface RevertParams {

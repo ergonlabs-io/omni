@@ -88,5 +88,5 @@ export function useScenarioLog(scenario: Scenario): { scenario: Scenario; log: L
   const session = answered ? { ...scenario.session, state: 'running' } : scenario.session
   const idle = () => Promise.resolve()
   const passwords = useMemo(() => fixturePasswords(noticeAsks(scenario.entries.map((e) => e.item))), [scenario])
-  return { scenario: { ...scenario, session }, log, actions: { decide, send: idle, stop: idle, resume: idle, forceStop: idle, forceStopTurn: () => Promise.resolve({ interrupted: [scenario.session.id], browser: 'not_running' as const }), attach, mcp, keyFix, passwords } }
+  return { scenario: { ...scenario, session }, log, actions: { decide, send: idle, stop: idle, resume: idle, retry: idle, forceStop: idle, forceStopTurn: () => Promise.resolve({ interrupted: [scenario.session.id], browser: 'not_running' as const }), attach, mcp, keyFix, passwords } }
 }

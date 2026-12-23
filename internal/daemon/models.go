@@ -403,9 +403,9 @@ func (m Models) Sending(meta event.SessionMeta) docs.Sending {
 // where the session is sending, if it has moved. Choosing another gateway isn't one of
 // these: a session stays where it is until it next starts, as gatewayNotes says.
 func (m Models) Gone(name, base string) error {
-	const after = "so nothing was sent to it. Send a message to carry on with what omni is set to use now."
+	const after = "so nothing was sent to it. Try again to carry on with what omni is set to use now."
 	if _, err := config.LoadGateways(m.Home); err != nil {
-		return fmt.Errorf("omni can't read its gateways, so nothing was sent to %s: %w", name, err)
+		return fmt.Errorf("omni can't read its list of services, so nothing was sent to %s: %w", name, err)
 	}
 	// Whether a gateway has gone is about now, so it never answers from a snapshot.
 	eff, err := m.live().load()
@@ -415,13 +415,23 @@ func (m Models) Gone(name, base string) error {
 	b, ok := eff.Backends.V[name]
 	switch {
 	case !ok || !b.Gateway:
-		return fmt.Errorf("The gateway %s was removed, %s", name, after)
+		return fmt.Errorf("The service %s was removed, %s", name, after)
 	case eff.NativeBackend.V == "":
 		return fmt.Errorf("omni is no longer using %s, %s", name, after)
 	case base != "" && b.BaseURL != base:
-		return fmt.Errorf("The gateway %s moved to another address, %s", name, after)
+		// The new address is said, so that carrying on is a person agreeing to it. The
+		// key saved for the old one was dropped when it moved.
+		return fmt.Errorf("The address of %s was changed to %s, so nothing was sent. If you changed it, try again to use the new one.", name, hostAndPort(b.BaseURL))
 	}
 	return nil
+}
+
+// hostAndPort is where a saved address points, short enough to read in a sentence.
+func hostAndPort(raw string) string {
+	if u, err := url.Parse(raw); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return raw
 }
 
 // onGateway is a session's API while it's on a gateway. A run holds its API for as long

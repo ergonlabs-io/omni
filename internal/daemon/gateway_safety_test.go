@@ -560,9 +560,58 @@ func TestAGatewayThatMovedStopsAnOpenSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	tell(t, client, id, "are you there")
-	waitForNotices(t, store, id, 1)
+	got := waitForNotices(t, store, id, 1)
 	if n := len(backend.Requests()); n != 1 {
 		t.Fatalf("%d requests", n)
+	}
+	if !strings.Contains(got[0], "127.0.0.1:1,") || strings.Contains(got[0], "gateway") {
+		t.Fatalf("the notice says where it moved to, in plain words: %q", got[0])
+	}
+}
+
+// Trying a refused turn again goes to the new address, having been told, and adds no
+// second copy of the question.
+func TestATurnRefusedForAMovedGatewayCanBeTriedAgain(t *testing.T) {
+	s, client, store, backend := goneDaemon(t, time.Hour, anthropicReply("hi", ""))
+	id := openOnGateway(t, client)
+	moved := replaybackend.Script(anthropicReply("on the new address", ""))
+	upstream := httptest.NewServer(moved)
+	t.Cleanup(upstream.Close)
+	if _, err := s.SaveGateway(api.GatewaySaveParams{Name: "acme", URL: upstream.URL, APIStyle: "anthropic", Credential: api.CredentialNone, Replace: true, Models: []string{"gw-small"}}); err != nil {
+		t.Fatal(err)
+	}
+	tell(t, client, id, "are you there")
+	waitForNotices(t, store, id, 1)
+	waitForState(t, client, id, func(s api.Session) bool { return s.State == api.StateIdle })
+	if n := len(moved.Requests()); n != 0 {
+		t.Fatalf("%d requests went to the new address unasked", n)
+	}
+
+	nativeCall[api.SessionResult](t, client, "session.resume", api.ResumeParams{SessionID: id, ClientMsgID: "again", Retry: true})
+	if !pollUntil(nativeTimeout, 2*time.Millisecond, func() bool { return len(moved.Requests()) == 1 }) {
+		t.Fatal("the turn was never tried again")
+	}
+	waitForState(t, client, id, func(s api.Session) bool { return s.State == api.StateIdle })
+	if n := len(backend.Requests()); n != 1 {
+		t.Fatalf("%d requests to the old address", n)
+	}
+	entries, err := store.Peek(context.Background(), id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	for _, e := range entries {
+		if m, ok := e.Item.Body.(event.UserMessage); ok && m.Source != event.SourceSystem && len(m.Content) > 0 && m.Content[0].Text == "are you there" {
+			asked++
+		}
+	}
+	if asked != 1 {
+		t.Fatalf("the question is on the log %d times", asked)
+	}
+	// Once answered there is nothing to try again.
+	err = client.Call(context.Background(), "session.resume", api.ResumeParams{SessionID: id, ClientMsgID: "more", Retry: true}, nil)
+	if err == nil || !strings.Contains(err.Error(), "nothing to try again") {
+		t.Fatal(err)
 	}
 }
 

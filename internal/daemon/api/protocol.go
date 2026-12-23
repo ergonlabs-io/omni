@@ -974,6 +974,9 @@ type (
 	ResumeParams struct {
 		SessionID   event.SessionID `json:"sessionId"`
 		ClientMsgID string          `json:"clientMsgId"`
+		// Retry runs the last turn again, if it failed and nothing has been said
+		// since, with no new message. Only a person's own client may ask.
+		Retry bool `json:"retry,omitempty"`
 	}
 	// ForkParams copies a session's log, up to fromSeq if given, to a new session.
 	// Access the source has lost since fromSeq is granted away at the end of the copy.

@@ -10581,6 +10581,16 @@
         "clientMsgId": {
           "type": "string"
         },
+        "retry": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "sessionId": {
           "type": "string"
         }

@@ -68,6 +68,9 @@ func (w *Work) Add(e event.Entry) {
 			}
 		case NoticeTurnCompleted, NoticeTurnFailed:
 			w.interrupted = false
+		case NoticeTurnRetried:
+			// The person asked for the failed turn again: its question is waiting once more.
+			w.unseen, w.interrupt = true, false
 		case NoticeEventHeld:
 			w.held, w.waking = e.Seq, 0
 		case NoticeForked:

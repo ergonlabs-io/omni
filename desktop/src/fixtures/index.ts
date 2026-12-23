@@ -872,6 +872,20 @@ export const scenarios: Scenario[] = [
     ]),
   },
   {
+    id: 'fail-moved',
+    title: 'A failed turn: the service’s address changed',
+    note: 'Nothing was sent. Try again runs the same question at the new address, without adding it twice.',
+    project: 'shop-api',
+    failed: true,
+    session: session({ id: 'fail-moved', name: 'cleanup', lastSeq: 5 }),
+    entries: log([
+      you('u1', 'How many files are in this folder?'),
+      note('n1', 'turn_started'),
+      note('n2', 'gateway_gone', 'The address of openrouter was changed to models.example.com, so nothing was sent. If you changed it, try again to use the new one.', 'error'),
+      note('n3', 'turn_failed', 'this message wasn’t sent', 'error'),
+    ]),
+  },
+  {
     id: 'fail-key',
     title: 'A failed turn: key refused',
     note: 'Replace key opens the gateway’s key field.',

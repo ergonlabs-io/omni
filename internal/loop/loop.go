@@ -78,6 +78,7 @@ const (
 	NoticeCannotRun       = "session_cannot_run"       // a run couldn't start, and its input waits
 	NoticeSandbox         = "sandbox_unavailable"      // as NoticeCannotRun: there's no sandbox to run in
 	NoticeGatewayGone     = "gateway_gone"             // as NoticeCannotRun: its gateway was removed, and nothing went there
+	NoticeTurnRetried     = "turn_retried"             // a person asked for the failed turn again, with no new message
 	NoticeRealCredentials = "real_credentials_allowed" // config let this run use a real provider's credentials
 	NoticeSandboxExternal = "sandbox_external"         // sandbox.external: omni doesn't sandbox this run's commands
 	NoticeTreeLimit       = "tree_limit"               // the tree's limits stopped this session
@@ -1145,7 +1146,7 @@ func (s *Session) observe(e event.Entry) {
 		switch b.Code {
 		case NoticeAskUnanswered:
 			s.announce()
-		case NoticeCompactionRequested:
+		case NoticeCompactionRequested, NoticeTurnRetried:
 			s.nudge()
 		case NoticeInterrupt:
 			s.interrupt(e)
@@ -1296,6 +1297,31 @@ func unseenInput(entries []event.Entry) bool {
 		w.Add(e)
 	}
 	return w.UnseenInput()
+}
+
+// CanRetry reports whether the last turn failed with its question still the latest
+// thing the model was sent, so that running it again needs no new message. Anything
+// after the failure, a message from the person or another turn, settles it.
+func CanRetry(entries []event.Entry) bool {
+	var w Work
+	failed := false
+	for _, e := range entries {
+		w.Add(e)
+		switch b := e.Item.Body.(type) {
+		case event.UserMessage:
+			if b.Source != event.SourceSystem {
+				failed = false
+			}
+		case event.Notice:
+			switch b.Code {
+			case NoticeTurnFailed:
+				failed = true
+			case NoticeTurnStarted, NoticeTurnCompleted, NoticeTurnInterrupted, NoticeTurnRetried, NoticeForked:
+				failed = false
+			}
+		}
+	}
+	return failed && !w.recovery.over && w.input.EndsInInput()
 }
 
 // interruptWaiting reports whether the log holds an interrupt for a turn that came

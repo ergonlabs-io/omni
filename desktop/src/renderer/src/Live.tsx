@@ -499,6 +499,7 @@ function LiveSession({ client, item, spent, active, inspector, panes, status, mc
     },
     stop: () => guard((c) => c.call('session.interrupt', { sessionId: id }))(),
     resume: () => guard((c) => c.call('session.resume', { sessionId: id, clientMsgId: newMsgId() }))(),
+    retry: () => guard((c) => c.call('session.resume', { sessionId: id, clientMsgId: newMsgId(), retry: true }))(),
     forceStopTurn: async () => {
       setRefused(undefined)
       return toOutcome(await connected().call('session.stop', { sessionId: id, clientMsgId: newMsgId() }))

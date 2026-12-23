@@ -58,6 +58,7 @@ const SHOTS = [
   ['earlier-loading', 'session=earlier-loading'],
   ['earlier-failed', 'session=earlier-failed'],
   ['failed', 'session=failed'],
+  ['failed-moved', 'session=fail-moved'],
   ['photos-unseen', 'session=photos-unseen'],
   ['photos-unseen-open', 'session=photos-unseen', `[...document.querySelectorAll('.tool-row')].find((b) => b.textContent.includes('didn’t work')).click()`],
   ['no-model', 'session=no-model'],

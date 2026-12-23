@@ -169,6 +169,7 @@ const QUIET_NOTICES = new Set([
   'session_interrupt',
   'session_cancelled',
   'session_resumed',
+  'turn_retried', // the turn that follows shows what came of it
   'compaction_requested',
   'model_retry', // the live strip shows it
   'real_credentials_allowed', // the person set it in omni.conf; the log keeps the record

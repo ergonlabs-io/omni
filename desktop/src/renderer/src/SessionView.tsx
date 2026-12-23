@@ -25,6 +25,7 @@ import { DiffView } from './DiffView'
 import { type DocumentApi, documentsIn } from './document'
 import { DocumentPane } from './DocumentPane'
 import { copyText } from './clipboard'
+import { runAgain } from './runAgain'
 import { found, type Target } from './found'
 import { FAILED, Icon, type IconName, StateMark } from './Icon'
 import { lastModel } from './lastModel'
@@ -55,6 +56,7 @@ export type Actions = {
   attach?: AttachApi
   stop: () => Promise<void>
   resume: () => Promise<void>
+  retry: () => Promise<void> // runs a failed turn again, with no new message
   forceStop: (pid: number) => Promise<void>
   // The daemon's own stop (as `omni stop`): ends the turn without asking the model.
   forceStopTurn: () => Promise<StopOutcome>
@@ -185,18 +187,12 @@ export function SessionView({ model, log, streaming, actions, files, diffPath, o
   const takesFiles = session.state !== 'ended' && session.state !== 'unknown' && !session.stuckWriter && !offline
   const isFiles = (e: React.DragEvent) => takesFiles && e.dataTransfer.types.includes('Files')
   const tellWhy = typeHere
-  // One press sends the message again. Where it can't be sent just now, or there is
-  // nothing to send, the words go back in the box instead.
   const tryAgain = () => {
-    if (lastSent && takesFiles) {
-      void send(lastSent, newMsgId(), []).catch(() => {
-        setRefill(lastSent)
-        typeHere()
-      })
-      return
+    const put = () => {
+      setRefill(lastSent ?? '')
+      typeHere()
     }
-    setRefill(lastSent ?? '')
-    typeHere()
+    runAgain({ native: session.kind === 'native', open: takesFiles, last: lastSent, retry: actions.retry, resend: (text) => send(text, newMsgId(), []), follow, put })
   }
 
   // What rows act through changes every draw, and this list mustn't.
