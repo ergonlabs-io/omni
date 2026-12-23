@@ -217,3 +217,129 @@ func TestOnlyAPlainPreviewedEditLeavesItsCommandOut(t *testing.T) {
 		}
 	}
 }
+
+// museumRows12 is a web job's table of four rows of twelve cells: a column for each day,
+// long notes and a source. One row over what a dialog holds, it was once refused, split
+// into scratch files, joined, and refused again.
+var museumRows12 = [][]string{
+	{"Museum", "Location", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "Closed days", "Notes", "Source (official website)"},
+	{"National Gallery", "Trafalgar Square, London WC2N 5DN", "10:00\u201318:00", "10:00\u201318:00", "10:00\u201318:00", "10:00\u201318:00", "10:00\u201321:00", "10:00\u201318:00", "10:00\u201318:00", "24, 25 and 26 December; 1 January", "Open daily. Friday lates until 21:00. Christmas 2026: extended hours 10:00\u201319:00 on 27\u201330 December and 2\u20133 January; closes at 18:00 on Thursday 31 December.", "https://www.nationalgallery.org.uk/visiting/plan-your-visit"},
+	{"V&A (V&A South Kensington)", "Cromwell Road, London SW7 2RL", "10:00\u201317:45", "10:00\u201317:45", "10:00\u201317:45", "10:00\u201317:45", "10:00\u201322:00", "10:00\u201317:45", "10:00\u201317:45", "24, 25 and 26 December", "Some galleries close after 17:45 on Fridays. Galleries start clearing 30 minutes before closing. Early closing at 17:45 on Friday 1 January 2027.", "https://www.vam.ac.uk/south-kensington/visit"},
+	{"Science Museum", "Exhibition Road, London SW7 2DD", "10:00\u201318:00", "10:00\u201318:00", "10:00\u201318:00", "10:00\u201318:00", "10:00\u201318:00", "10:00\u201318:00", "10:00\u201318:00", "24, 25 and 26 December", "Last entry 17:15. Galleries start to close 30 minutes before the museum closes.", "https://www.sciencemuseum.org.uk/visit"},
+}
+
+// The whole table fits one ask, with every cell named and every value there.
+func TestAWeekOfHoursFitsInOneAsk(t *testing.T) {
+	r := museumAskOf(t, true, museumRows12, 1)
+	if !Fits(r, true) {
+		t.Fatalf("the table doesn't fit:\n%s", dialog(t, r, true))
+	}
+	got := dialog(t, r, true)
+	for _, want := range []string{
+		"48 cells filled in",
+		"C to F each «10:00\u201318:00», G «10:00\u201321:00», H to I each «10:00\u201318:00», J «24, 25 and 26 December; 1 January»",
+		"C to I each «10:00\u201318:00»",
+		"L «https://www.sciencemuseum.org.uk/visit»",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the dialog doesn't say %q:\n%s", want, got)
+		}
+	}
+	if parts, tooLong := Split(r, true); len(parts) != 1 || tooLong != "" {
+		t.Errorf("a table that fits is split: %q %q", parts, tooLong)
+	}
+}
+
+// Cells are said together only when they are side by side in one row, all filled in
+// from empty, with one value of one kind; and a value that spells out a run of cells is
+// still inside its marks.
+func TestOnlyTheSameValueSideBySideIsSaidOnce(t *testing.T) {
+	text := func(v string) *event.CellValue { return &event.CellValue{Kind: event.CellText, Value: v} }
+	num := func(v string) *event.CellValue { return &event.CellValue{Kind: event.CellNumber, Value: v} }
+	cell := func(sheet, name string, before, after *event.CellValue) event.DocumentCell {
+		return event.DocumentCell{Sheet: sheet, Cell: name, Before: before, After: after}
+	}
+	d := event.DocumentPreview{Path: "t.xlsx", Cells: []event.DocumentCell{
+		cell("S", "A1", nil, text("5")), cell("S", "B1", nil, num("5")), cell("S", "C1", nil, num("5")), // kinds differ
+		cell("S", "E1", nil, num("5")), // not beside C
+		cell("S", "Z2", nil, text("x")), cell("S", "AA2", nil, text("x")), cell("S", "AB2", nil, text("X")),
+		cell("S", "A3", text("old"), text("n")), cell("S", "B3", text("old"), text("n")), cell("S", "C3", nil, text("n")), // changed
+		cell("S", "A4", text("n"), nil), cell("S", "B4", text("n"), nil), // emptied
+		cell("S", "A5", nil, text("a\u200b")), cell("S", "B5", nil, text("a")), // look the same
+		cell("S", "C5", nil, text("\u0430")), cell("S", "D5", nil, text("\u0430")),
+		cell("S", "A6", nil, text("y», B to Z each «y")), cell("S", "B6", nil, text("y")),
+		cell("T", "C6", nil, text("y")), // another sheet
+	}}
+	d.Changes = len(d.Cells)
+	var b strings.Builder
+	if !DocumentDialog(&b, d) {
+		t.Fatal("not whole")
+	}
+	want := "document: edits «t.xlsx», 15 cells filled in, 2 cells changed, 2 cells emptied\n" +
+		"in the sheet «S»:\n" +
+		"row 1: A «5», B to C each the number «5», E the number «5»\n" +
+		"row 2: Z to AA each «x», AB «X»\n" +
+		"row 3: A «old» → «n», B «old» → «n», C «n»\n" +
+		"row 4: A «n» → empty, B «n» → empty\n" +
+		`row 5: A «a\u200b», B «a», C to D each «\u0430»` + "\n" +
+		`row 6: A «y\u00bb, B to Z each \u00aby», B «y»` + "\n" +
+		"in the sheet «T»:\n" +
+		"row 6: C «y»\n"
+	if got := Visible(b.String()); got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+// A table too long for the dialog comes back as parts that fit, each by the dialog's own
+// measure, covering every cell once and in order. A cell too long by itself has no split.
+func TestATableTooLongIsSplitIntoPartsThatFit(t *testing.T) {
+	big := append([][]string{}, museumRows12...)
+	for i := range 5 {
+		row := append([]string{}, museumRows12[1+i%3]...)
+		row[0] = fmt.Sprintf("Museum %d", i)
+		big = append(big, row)
+	}
+	r := museumAskOf(t, true, big, 1)
+	if Fits(r, true) {
+		t.Fatal("nine wide rows fit")
+	}
+	parts, tooLong := Split(r, true)
+	if tooLong != "" || len(parts) < 2 || len(parts) > 4 {
+		t.Fatalf("%q %q", parts, tooLong)
+	}
+	next := 1
+	for _, p := range parts {
+		var a, b int
+		if _, err := fmt.Sscanf(p, `rows %d to %d of the sheet "Sheet1"`, &a, &b); err != nil {
+			if _, err := fmt.Sscanf(p, `row %d of the sheet "Sheet1"`, &a); err != nil {
+				t.Fatalf("%q: %v", p, err)
+			}
+			b = a
+		}
+		if a != next || !Fits(museumAskOf(t, true, big[a-1:b], a), true) {
+			t.Errorf("%q: starts at %d, not %d, or doesn't fit", p, a, next)
+		}
+		next = b + 1
+	}
+	if next != len(big)+1 {
+		t.Errorf("the parts stop before row %d: %q", next, parts)
+	}
+
+	// One row too long for a dialog is split by its cells.
+	wide := []string{}
+	for i := range 8 {
+		wide = append(wide, fmt.Sprintf("%d ", i)+strings.Repeat("words of a long note ", 20))
+	}
+	parts, tooLong = Split(museumAskOf(t, true, [][]string{wide}, 3), true)
+	if tooLong != "" || len(parts) < 2 || !strings.HasPrefix(parts[0], "A3 to ") || !strings.HasSuffix(parts[len(parts)-1], ` to H3 of the sheet "Sheet1"`) {
+		t.Errorf("%q %q", parts, tooLong)
+	}
+
+	parts, tooLong = Split(museumAskOf(t, true, [][]string{{"a", strings.Repeat("words of a long note ", 400)}}, 1), true)
+	if parts != nil || tooLong != `B1 of the sheet "Sheet1"` {
+		t.Errorf("%q %q", parts, tooLong)
+	}
+	if parts, tooLong := Split(museumAskOf(t, false, big, 1), true); parts != nil || tooLong != "" {
+		t.Errorf("a command with no change was split: %q %q", parts, tooLong)
+	}
+}

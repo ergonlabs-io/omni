@@ -524,7 +524,8 @@ func Command(w io.Writer, indent, command string, skip func(key, value string) b
 
 // DocumentDialog shows a document edit in the daemon's dialog. A change that is all
 // cells' values (DocumentPreview.Cells) is shown as a table: a line for each row of a
-// sheet, each cell by its column and its value, marked (Mark), so a whole table fits
+// sheet, each cell by its column and its value, marked (Mark), and cells side by side
+// filled in with one value as a run of columns (cellRows), so a whole table fits
 // where the patch, a block for every cell, wouldn't. Every value is there, whole, and
 // so is every cell: nothing is cut to fit, and a change that wouldn't fit isn't asked.
 // Any other change is the patch, as Document shows it. whole says all of it was shown.
@@ -567,47 +568,90 @@ func DocumentDialog(w io.Writer, d event.DocumentPreview) (whole bool) {
 			sheet = r.sheet
 			fmt.Fprintf(w, "in the sheet %s:\n", Mark(sheet))
 		}
-		fmt.Fprintf(w, "row %s: %s\n", r.row, strings.Join(r.cells, ", "))
+		said := make([]string, len(r.cells))
+		for i, c := range r.cells {
+			said[i] = c.String()
+		}
+		fmt.Fprintf(w, "row %s: %s\n", r.row, strings.Join(said, ", "))
 	}
 	return true
 }
 
 type cellRow struct {
 	sheet, row string
-	cells      []string
+	cells      []cellRun
+	// first and past are where the row's cells are in the change's.
+	first, past int
+}
+
+// cellRun is a cell as a row of the table says it, or a run of cells beside each other
+// that are all filled in with the same value, which is then said once.
+type cellRun struct {
+	from, to string
+	words    string
+	// filled is the value the run's cells are filled in with; nil for a cell that
+	// had one before, or is emptied, which is always said by itself.
+	filled *event.CellValue
+}
+
+func (c cellRun) String() string {
+	if c.from == c.to {
+		return c.from + " " + c.words
+	}
+	return c.from + " to " + c.to + " each " + c.words
 }
 
 // cellRows groups cells, in the order given, by sheet and row, each cell said as
 // its column and its value; false for a cell whose name isn't a plain column and row.
+// A week of the same opening hours is one run, "C to F each «10:00»": every cell is
+// still named, and its value is there whole.
 func cellRows(cells []event.DocumentCell) ([]cellRow, bool) {
 	if len(cells) == 0 {
 		return nil, false
 	}
 	var rows []cellRow
-	for _, c := range cells {
+	for i, c := range cells {
 		col, row, ok := splitCell(c.Cell)
 		if !ok {
 			return nil, false
 		}
-		said := col + " " + cellWords(c.After, true)
+		said := cellRun{from: col, to: col}
 		switch {
 		case c.Before == nil:
+			said.words, said.filled = cellWords(c.After, true), c.After
 		case c.After == nil:
-			said = col + " " + cellWords(c.Before, true) + " → empty"
+			said.words = cellWords(c.Before, true) + " → empty"
 		default:
 			// A dash, quote or ellipsis swapped for its ASCII look-alike, or back, would
 			// look unchanged with them drawn as themselves, so both sides are then shown
 			// as Mark shows them.
 			prose := !proseSwap(c.Before.Value, c.After.Value)
-			said = col + " " + cellWords(c.Before, prose) + " → " + cellWords(c.After, prose)
+			said.words = cellWords(c.Before, prose) + " → " + cellWords(c.After, prose)
 		}
-		if n := len(rows); n > 0 && rows[n-1].sheet == c.Sheet && rows[n-1].row == row {
-			rows[n-1].cells = append(rows[n-1].cells, said)
-			continue
+		if n := len(rows); n == 0 || rows[n-1].sheet != c.Sheet || rows[n-1].row != row {
+			rows = append(rows, cellRow{sheet: c.Sheet, row: row, first: i})
 		}
-		rows = append(rows, cellRow{sheet: c.Sheet, row: row, cells: []string{said}})
+		r := &rows[len(rows)-1]
+		r.past = i + 1
+		if n := len(r.cells); n > 0 {
+			last := &r.cells[n-1]
+			if last.filled != nil && said.filled != nil && *last.filled == *said.filled && colNumber(col) == colNumber(last.to)+1 {
+				last.to = col
+				continue
+			}
+		}
+		r.cells = append(r.cells, said)
 	}
 	return rows, true
+}
+
+// colNumber is a column's number, A being 1.
+func colNumber(col string) int {
+	n := 0
+	for _, c := range col {
+		n = n*26 + int(c-'A') + 1
+	}
+	return n
 }
 
 // splitCell is a cell's name, such as AB12, as its column and its row.
