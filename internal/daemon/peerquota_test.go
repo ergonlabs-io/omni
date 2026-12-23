@@ -963,12 +963,14 @@ func TestPairingASecondDeviceFreesTheRelayOfTheFirstsOverflow(t *testing.T) {
 	s.SetClock(func() time.Time { return time.Now().Add(time.Hour) })
 	peer.sendTo(t, s, peer.dial(t, r.origin), me, "ahead", 5)
 	link := startLink(t, me, []string{r.origin}, func(o *PeerLinkOptions) { o.recheck = 50 * time.Millisecond })
-	waitUntil(t, "three left at the relay", 10*time.Second, func() bool {
+	// Over a TLS relay under the race detector on a busy machine, five envelopes
+	// can take most of ten seconds, so these bounds only catch a hang.
+	waitUntil(t, "three left at the relay", time.Minute, func() bool {
 		_, in := link.Status()
 		return in.Waiting == 2 && len(waiting(r, me)) == 3 && in.Held[heldClock] > 2
 	})
 	me.pin(t, late)
-	waitUntil(t, "them dropped", 10*time.Second, func() bool {
+	waitUntil(t, "them dropped", time.Minute, func() bool {
 		return len(waiting(r, me)) == 0 && droppedFor(link, dropOverQuota) == 3
 	})
 }

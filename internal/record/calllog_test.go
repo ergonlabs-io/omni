@@ -229,17 +229,28 @@ func TestStuckLogDoesNotBlockTheHotPath(t *testing.T) {
 	stuck := &fakeLog{gate: make(chan struct{})}
 	r.calls = newCallLog(stuck, fakeLease{}, r.requests.Sync, newResponseFiles(r.Dir()).Sync)
 
-	finished := make(chan struct{})
+	finished := make(chan *Exchange, 1)
 	go func() {
-		defer close(finished)
+		var last *Exchange
 		for range callQueue * 4 {
-			r.Begin("POST", "/v1/messages", http.Header{}, []byte(`{"model":"m"}`))
+			last = r.Begin("POST", "/v1/messages", http.Header{}, []byte(`{"model":"m"}`))
 		}
+		finished <- last
 	}()
+	var last *Exchange
+	// A Begin that waits on the log never returns, so these bounds only have to
+	// tell that apart from a loaded machine.
 	select {
-	case <-finished:
-	case <-time.After(10 * time.Second):
+	case last = <-finished:
+	case <-time.After(time.Minute):
 		t.Fatal("Begin blocked on a stuck log")
+	}
+	// Close stops waiting for the store after callTimeout, so a slow disk would
+	// cost index lines. Wait for the last request to be stored before closing.
+	select {
+	case <-last.ready:
+	case <-time.After(time.Minute):
+		t.Fatal("the stuck log held up the request store")
 	}
 	close(stuck.gate)
 	if err := r.Close(); err != nil {

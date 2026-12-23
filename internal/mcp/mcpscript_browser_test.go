@@ -389,28 +389,34 @@ func jsInt(n int) string       { b, _ := json.Marshal(n); return string(b) }
 
 func TestATimeoutStopsTheScript(t *testing.T) {
 	t.Parallel()
-	// The script's clock starts before its runner does, so the budget has to cover a
-	// loaded machine starting Node and taking a first step. 700ms did not: the clock ran
-	// out before "started" was logged. What is proved is that the loop is stopped at
-	// the deadline whatever its length, and promptly after it.
-	const limit = 3 * time.Second
 	s := newMCPScripting(t, testRunner(t))
 	for name, code := range map[string]string{
 		"before any await": `console.log('started'); while (true) {}`,
 		"after an await":   `await _browser.navigate('` + firstpartytest.SiteOrigin + `/'); console.log('started'); while (true) {}`,
 		"waiting forever":  `console.log('started'); await new Promise(() => {});`,
 	} {
-		began := time.Now()
-		out, res := s.script(code, int(limit.Milliseconds()))
-		took := time.Since(began)
-		if !res.IsError || !strings.Contains(out, "started") {
-			t.Errorf("%s: %s", name, out)
-		}
-		if !strings.Contains(out, "timed out") && !strings.Contains(out, "ran past") {
-			t.Errorf("%s: no word of the timeout: %s", name, out)
-		}
-		if took > limit+5*time.Second {
-			t.Errorf("%s: took %s", name, took)
+		// The script's clock starts before its runner does, so on a loaded machine
+		// the deadline can pass before Node takes its first step. That run shows
+		// nothing about stopping a script, so it is given longer and run again.
+		for limit := 3 * time.Second; ; limit *= 3 {
+			began := time.Now()
+			out, res := s.script(code, int(limit.Milliseconds()))
+			took := time.Since(began)
+			if res.IsError && !strings.Contains(out, "started") && limit < 27*time.Second {
+				continue
+			}
+			if !res.IsError || !strings.Contains(out, "started") {
+				t.Errorf("%s: %s", name, out)
+			}
+			if !strings.Contains(out, "timed out") && !strings.Contains(out, "ran past "+limit.String()) {
+				t.Errorf("%s: no word of the timeout: %s", name, out)
+			}
+			// A busy machine is slow to start a runner, and to kill and reap one.
+			// A loop nothing stopped would never come back at all.
+			if took > limit+15*time.Second {
+				t.Errorf("%s: took %s", name, took)
+			}
+			break
 		}
 	}
 }
