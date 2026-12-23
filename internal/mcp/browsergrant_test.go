@@ -419,18 +419,11 @@ func TestANoticeClosesWithoutAskingOnlyByItsFewNames(t *testing.T) {
 	// Nor one whose read showed few, where the page as the click lands shows many.
 	l.gate.answer = event.AllowOnce
 	l.text("browser_navigate", map[string]any{"url": site.url("/closes-hidden")})
-	// On a loaded machine a ref can take longer to find than the click waits, and the
-	// click says to read again. That is no answer here, so it reads again and retries.
-	var out string
-	for range 3 {
-		read = l.text("browser_read", map[string]any{})
-		if strings.Count(read, `"Close"`) != 1 {
-			t.Fatalf("the read showed the hidden buttons:\n%s", read)
-		}
-		if out = l.text("browser_click", map[string]any{"ref": ref(t, read, "Close")}); !strings.Contains(out, "isn't on the page any more") {
-			break
-		}
+	read = l.text("browser_read", map[string]any{})
+	if strings.Count(read, `"Close"`) != 1 {
+		t.Fatalf("the read showed the hidden buttons:\n%s", read)
 	}
+	out := l.text("browser_click", map[string]any{"ref": ref(t, read, "Close")})
 	if !strings.Contains(out, "wasn't taken") {
 		t.Errorf("a Close among three the page shows went unasked: %s", out)
 	}

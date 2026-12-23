@@ -4015,7 +4015,11 @@ async function facts(p, ref) {
   const loc = p.locator(`aria-ref=${ref}`);
   let handle;
   try {
-    handle = await loc.elementHandle({ timeout: 500 });
+    // A busy machine can take over half a second to find an element that is still
+    // there, so this waits as long as a click does. A ref only ever matches the one
+    // element the last read gave it to, while that is still on the page, so waiting
+    // can't reach another.
+    handle = await loc.elementHandle({ timeout: ACTION_TIMEOUT });
   } catch {
     handle = null;
   }
