@@ -476,7 +476,7 @@ func TestAnEditTooBigToShowGoesBackWithWhatToSplit(t *testing.T) {
 		docs       *fileDocs
 		plan, want string
 	}{
-		"a table":       {&fileDocs{cells: cells}, "price 9.50", "Split it by rows"},
+		"a table":       {&fileDocs{cells: cells}, "price 9.50", "edits instead, one after another: rows 1 to "},
 		"a moving edit": {&fileDocs{}, long, "set its cells after the last one instead of inserting it"},
 	} {
 		t.Run(name, func(t *testing.T) {

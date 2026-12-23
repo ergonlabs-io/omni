@@ -90,8 +90,8 @@ CAN'T BE DONE
 EDITS
     {"op":"set","at":"Sheet1!B2","value":42}
         also "values":[[1,2],[3,4]] for a range, "formula":"=B2*2",
-        "formulas":[["=A2*2"],["=A3*2"]]. A new column's header takes the
-        header row's look
+        "formulas":[["=A2*2"],["=A3*2"]]. Rows as wide as the range, null for
+        an empty cell. A new column's header takes the header row's look
     {"op":"format","at":"Sheet1!B2:B9","number":"#,##0.00"}   also "0.0%", "yyyy-mm-dd"
     {"op":"add-chart","at":"Sheet1!A1:C7","type":"column","title":"Sales"}
         the first column the labels, the first row the series' names; "type"
@@ -104,10 +104,12 @@ EDITS
 
 RECIPES
     a new workbook:  new, then one edit with every --edit: add-sheet, its
-                     cells and their formats all go in the same call. The
-                     person may be asked about each call, so make few
-    a table:         one set over the whole range, the header row and every
-                     row in its values, in one call; never a call per row
+                     cells and their formats. The person may be asked about
+                     each call, so make few
+    a table:         one set over the whole range, header row and all, never a
+                     call per row. A person who is asked must see it all in a
+                     dialog: 40 short cells or 3 wide rows. Set more in blocks
+                     of whole rows, formats after, with no scratch files
     a total column:  set the header cell and the column's formulas in one call
     a chart:         add-chart over the labels and the values, headers included. For columns
                      not side by side, or in two units, set a small block of

@@ -202,7 +202,7 @@ func TestDocHelpForAKindOfFile(t *testing.T) {
 		if page == "" {
 			t.Fatalf("no help for %s", kind)
 		}
-		if len(page) > 2600 {
+		if len(page) > 2720 {
 			t.Errorf("the %s help is %d bytes", kind, len(page))
 		}
 		for _, op := range ops {

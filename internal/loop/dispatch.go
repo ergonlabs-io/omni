@@ -876,24 +876,62 @@ func permit(ctx context.Context, env tools.Env, verdict policy.Verdict, id event
 	return nil
 }
 
-// errTooLongToAsk is what the agent is told of a step its person couldn't be shown.
-var errTooLongToAsk = errors.New("this step is too long for the person to check in omni's approval dialog, so they were not asked and it did not run. " +
-	"Split it into smaller steps, each a short command that does one thing, and try again")
+// tooLongToAsk starts what the agent is told of a step its person couldn't be shown.
+const tooLongToAsk = "this step is too long for the person to check in omni's approval dialog, so they were not asked and it did not run. "
 
-// errTooLongToShowEdit is the same for a document edit: what was too long is its
-// change, so splitting the command line wouldn't help, while splitting the rows would.
-var errTooLongToShowEdit = errors.New("this edit changes more than the person can check at once in omni's approval dialog, so they were not asked and nothing was changed. " +
-	"Split it by rows into as few edits as fit, each one set over a block of whole rows, and try again")
+// errTooLongToAsk is that for a command.
+var errTooLongToAsk = errors.New(tooLongToAsk + "Split it into smaller steps, each a short command that does one thing, and try again")
 
-// errTooLongToShowChange is the same for an edit that isn't only cells' values, such
-// as an inserted column, which moves every cell after it: what is too long is all it
-// moves, so the agent is steered to an edit that moves nothing.
-var errTooLongToShowChange = errors.New("this edit changes more than the person can check at once in omni's approval dialog, so they were not asked and nothing was changed. " +
-	"Make the change without moving what is there: to add a column or a row, set its cells after the last one instead of inserting it, and try again")
+// errTooLongToAskFile is that for an edit of a text file. Told only to split, a model
+// wrote a table to six scratch files and then joined them: seven questions, and the
+// joined table was still too long to ask about.
+var errTooLongToAskFile = errors.New(tooLongToAsk + "Write a shorter first part straight into the finished file and add the rest to it with later edits. " +
+	"Never write pieces to join afterwards: the person is asked about every one of them, and about joining them. " +
+	"If this was a file of edits for omni doc, don't write one: give omni doc edit a few rows at a time in the command itself, as --edit '<json>'")
+
+// errTooLongToAskDoc is that for an omni doc edit whose change omni couldn't work out
+// before asking, so what was too long is the command itself.
+var errTooLongToAskDoc = errors.New(tooLongToAsk + "omni couldn't show this omni doc edit as the change it makes, only as a command, which takes far more room. " +
+	"Run it as one plain omni doc edit and nothing else, with the edit in the command itself as --edit '<json>' and only a few rows in it. Don't write the edits to files first: the person is asked about each of those too")
+
+// changesTooMuch starts what the agent is told of a document edit the person couldn't be
+// shown: what was too long is its change, so splitting the command line wouldn't help.
+const changesTooMuch = "this edit changes more than the person can check at once in omni's approval dialog, so they were not asked and nothing was changed. "
+
+// errTooLongToShowChange is that for an edit that isn't only cells' values, such as an
+// inserted column, which moves every cell after it: what is too long is all it moves,
+// so the agent is steered to an edit that moves nothing.
+var errTooLongToShowChange = errors.New(changesTooMuch +
+	"Make the change without moving what is there: to add a column or a row, set its cells after the last one instead of inserting it. " +
+	"If it sets cells and does something else too, such as a format or a new sheet, set the cells in an edit of their own, which takes the least room, and try again")
+
+// maxPartsNamed is how many parts of a split table the agent is told of: the rest go
+// the same way.
+const maxPartsNamed = 4
+
+// tooLongTable is what the agent is told of a table of cells the person couldn't be
+// shown whole: the parts of it that fit, worked out as the question itself would be, so
+// the next try isn't a guess that is refused too.
+func tooLongTable(req event.ApprovalRequest, tainted bool) error {
+	parts, tooLong := approvalview.Split(req, tainted)
+	switch {
+	case tooLong != "":
+		return errors.New(changesTooMuch + "Splitting it won't help: " + tooLong + " is too long to show even by itself. Shorten what goes in that cell, or tell the person it couldn't be saved")
+	case len(parts) == 0:
+		return errTooLongToShowChange
+	}
+	named, more := parts, ""
+	if len(named) > maxPartsNamed {
+		named, more = named[:maxPartsNamed], ", and so on with the rest"
+	}
+	return fmt.Errorf(changesTooMuch+"Make it %d edits instead, one after another: %s%s. "+
+		"Each is one set straight into the workbook, given in the command itself as --edit '<json>', with the hash the edit before it gave. "+
+		"Don't write the rows to scratch files first: the person is asked about each of those too", len(parts), strings.Join(named, "; then "), more)
+}
 
 // fitsAsk refuses a question that only the person can answer, in omni's own dialog,
 // when the dialog couldn't show all of it: the person would be shown a step they
-// can't allow, with nothing to do but say no. The agent is told to split it instead,
+// can't allow, with nothing to do but say no. The agent is told how to split it instead,
 // and the person is told it happened. It only ever asks less of a yes: what isn't
 // asked doesn't run.
 func fitsAsk(env tools.Env, req event.ApprovalRequest) error {
@@ -910,10 +948,13 @@ func fitsAsk(env tools.Env, req event.ApprovalRequest) error {
 		return err
 	}
 	if d := req.Subject.Document; d != nil {
-		if len(d.Cells) == 0 {
-			return errTooLongToShowChange
-		}
-		return errTooLongToShowEdit
+		return tooLongTable(req, tainted)
+	}
+	switch {
+	case req.Subject.Tool == "edit":
+		return errTooLongToAskFile
+	case strings.Contains(req.Subject.Command, "omni doc edit"):
+		return errTooLongToAskDoc
 	}
 	return errTooLongToAsk
 }

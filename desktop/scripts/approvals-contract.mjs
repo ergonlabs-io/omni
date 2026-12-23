@@ -30,12 +30,20 @@ const root = scratchRoot('omni-approvals-')
 const model = await fakeModel()
 let daemon
 let code = 0
+// A packaged omni finds the document engine's archives in omni-bundles/ beside its bin/.
+const dist = process.env.OMNI_DOCUMENT_ENGINE_DIR ?? join(omni, 'dist/document-engine')
+const engine = !process.env.OMNI_BIN && existsSync(dist) ? readdirSync(dist).filter((f) => f.endsWith('.tar.gz')) : undefined
 try {
   let bin = process.env.OMNI_BIN
   if (!bin) {
     if (!existsSync(join(omni, 'cmd/omni'))) throw new Error(`no omni daemon source at ${omni}. Set OMNI_BIN to a daemon built with -tags omni_contract.`)
-    bin = join(root, 'omni')
+    mkdirSync(join(root, 'bin'))
+    bin = join(root, 'bin/omni')
     execFileSync('go', ['build', '-tags', 'omni_contract', '-o', bin, './cmd/omni'], { cwd: omni, stdio: 'inherit', env: { ...process.env, CGO_ENABLED: '0', GOPROXY: 'off' } })
+  }
+  if (engine?.length) {
+    mkdirSync(join(root, 'omni-bundles'))
+    for (const f of engine) copyFileSync(join(dist, f), join(root, 'omni-bundles', f))
   }
   const home = join(root, 'home')
   mkdirSync(home, { recursive: true, mode: 0o700 })
@@ -168,6 +176,60 @@ try {
   const before = asked().length
   const again = await refusal(() => c.call('approval.confirm', confirmOf(waiting, 'ap-again')))
   assert(again.code === 'already_decided' && asked().length === before, `a second yes for it asks nothing and answers nothing (${again.code})`)
+
+  // A small table from the web, on the real document engine: an ask for the empty
+  // workbook and one for the whole table, as four rows of twelve cells once took fourteen.
+  // It needs the engine's archives (make document-engine), which CI's app checks don't have.
+  if (!engine?.length) console.log('skip a table from the web: no document engine is built (make document-engine)')
+  else {
+    const folder = join(root, 'museums')
+    mkdirSync(folder)
+    const { session: table } = await c.call('session.create', { clientMsgId: 'ap-table', path: folder, name: 'museums' })
+    const state = async () => (await c.call('session.get', { sessionId: table.id })).session.state
+    await until('the session to settle', async () => (await state()) === 'idle' && model.script.length === 0, 60_000)
+    const note = await uploadArtifact(c, new File(['Hours.\n'], 'note.txt', { type: 'text/plain' }), { sessionId: table.id })
+    const week = (h, friday = h) => [h, h, h, h, friday, h, h]
+    const rows = [
+      ['Museum', 'Location', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday', 'Closed days', 'Notes', 'Source (official website)'],
+      ['National Gallery', 'Trafalgar Square, London WC2N 5DN', ...week('10:00–18:00', '10:00–21:00'), '24, 25 and 26 December; 1 January', 'Open daily. Friday lates until 21:00. Christmas 2026: extended hours 10:00–19:00 on 27–30 December and 2–3 January; closes at 18:00 on Thursday 31 December.', 'https://www.nationalgallery.org.uk/visiting/plan-your-visit'],
+      ['V&A (V&A South Kensington)', 'Cromwell Road, London SW7 2RL', ...week('10:00–17:45', '10:00–22:00'), '24, 25 and 26 December', 'Some galleries close after 17:45 on Fridays. Galleries start clearing 30 minutes before closing. Early closing at 17:45 on Friday 1 January 2027.', 'https://www.vam.ac.uk/south-kensington/visit'],
+      ['Science Museum', "The museum's entrance, Exhibition Road", ...week('10:00–18:00'), '24, 25 and 26 December', 'Last entry 17:15. Galleries start to close 30 minutes before the museum closes.', 'https://www.sciencemuseum.org.uk/visit'],
+    ]
+    const hashIn = (body) => body.match(/sha256:[0-9a-f]{64}/g).at(-1)
+    const set = (at, values) => (body) => `omni doc edit Museums.xlsx --hash ${hashIn(body)} --edit '${JSON.stringify({ op: 'set', at, values }).replaceAll("'", '\\u0027')}'`
+    const before = asked().length
+    const from = model.requests.length
+    personSays('allow')
+    model.script.push(
+      { run: 'omni doc new Museums.xlsx' },
+      { run: set('Sheet1!A1:L6', [...rows, [], ['Checked on 23 December 2026']]) },
+      { run: set('Sheet1!A1:L4', rows) },
+      { say: 'Saved.' },
+    )
+    await c.call('session.submit', { sessionId: table.id, clientMsgId: 'ap-table-go', input: { content: [{ type: 'text', text: 'Go.' }, artifactPart(note.id)] } })
+    let n = 0
+    const allowed = (what) => until(what, async () => {
+      const waiting = (await c.call('approval.list', { sessionId: table.id })).approvals?.[0]
+      if (waiting) {
+        // omni leaves a few seconds between two dialogs, and refuses a yes before them.
+        await new Promise((r) => setTimeout(r, 3_100))
+        const yes = await approve({ connect, version: '0' }, { sessionId: table.id, approvalId: waiting.request.approvalId, decision: 'allow_once', clientMsgId: `ap-table-${++n}` })
+        assert(yes.ok === true, `the person’s yes goes in (${JSON.stringify(yes)})`)
+      }
+      return model.script.length === 0 && (await state()) === 'idle'
+    }, 120_000)
+    await allowed('the table to be saved')
+    assert(asked().length - before === 2, `a table of four rows and twelve columns takes two asks, the workbook's and its own (${asked().length - before})`)
+    assert(model.requests.slice(from).some((r) => /row 5 of the 6 given/.test(r) && /Nobody was asked/.test(r)), 'rows that don’t fit their range go back to the agent, and nobody is asked')
+    const said = lastAsked()
+    for (const words of ['48 cells filled in', 'C to F each «10:00–18:00», G «10:00–21:00»', "B «The museum's entrance, Exhibition Road»", "The command itself isn't run"]) assert(said.includes(words), `and its dialog says ${words}`)
+    assert(rows.flat().every((v) => said.includes(`«${v}»`)), 'and shows every value whole')
+    model.script.push({ run: 'omni doc read Museums.xlsx' }, { say: 'Read.' })
+    await c.call('session.submit', { sessionId: table.id, clientMsgId: 'ap-table-read', input: { content: [{ type: 'text', text: 'Read it.' }] } })
+    await allowed('the workbook to be read') // this home's policy asks about every command
+    const read = (await c.call('session.read', { sessionId: table.id, from: 1 })).entries.map((e) => e.item).filter((i) => i?.kind === 'tool_call' && i.status === 'completed').at(-1)?.rawOutput?.output ?? ''
+    assert(rows.flat().every((v) => read.includes(v)), 'and what was saved is what it showed')
+  }
   c.close()
   console.log(`\nthe fake model took ${model.requests.length} request(s), and nothing else was reachable`)
 } catch (error) {
