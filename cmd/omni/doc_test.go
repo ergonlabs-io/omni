@@ -9,6 +9,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/docs"
 	"github.com/ergonlabs-io/omni/internal/docs/docwire"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 func TestDocHelpFollowsTheCLIShape(t *testing.T) {
@@ -222,6 +223,10 @@ func TestDocHelpForAKindOfFile(t *testing.T) {
 	for _, page := range docKindHelp {
 		if !strings.Contains(page, "CAN'T BE DONE") || !strings.Contains(page, "don't install anything") {
 			t.Errorf("a help page doesn't say what can't be done: %s", page)
+		}
+		// Reading the help is not being refused (tools.DocHunt).
+		if strings.Contains(strings.Join(strings.Fields(page), " "), tools.DocRefusedMarker) {
+			t.Errorf("a help page reads as a refusal: %s", page)
 		}
 	}
 	for args, want := range map[string]string{"help word": "word", "help pptx": "deck", "help Excel": "workbook", "help .pdf": "pdf", "help": ""} {

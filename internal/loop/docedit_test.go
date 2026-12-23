@@ -24,7 +24,9 @@ import (
 // exactly that, only over the file as it was then.
 type fileDocs struct {
 	// cells, when set, are what each preview says the edit sets.
-	cells     []event.DocumentCell
+	cells []event.DocumentCell
+	// refuse, when set, is what each preview comes back with instead.
+	refuse    error
 	mu        sync.Mutex
 	previewed []docwire.CLIRequest
 	served    int
@@ -46,6 +48,9 @@ func (d *fileDocs) PreviewEdit(_ context.Context, req docwire.CLIRequest, _ tool
 	d.mu.Lock()
 	d.previewed = append(d.previewed, req)
 	d.mu.Unlock()
+	if d.refuse != nil {
+		return nil, d.refuse
+	}
 	path := filepath.Join(req.Cwd, req.Files[0])
 	before, err := os.ReadFile(path)
 	if err != nil {
@@ -398,6 +403,59 @@ func TestAnEditThatCantBeMadeIsntAsked(t *testing.T) {
 	}
 	if got := b.plan(); got != "price 9.50" {
 		t.Fatalf("plan.txt is %q", got)
+	}
+}
+
+// cannotApply is a refusal of an edit no document could take, as docs.Error is one.
+type cannotApply string
+
+func (e cannotApply) Error() string   { return string(e) }
+func (cannotApply) CannotApply() bool { return true }
+
+// What omni doc says it can't do, no other tool is looked for, also when it says so
+// while working out the change to ask about: that call ends before it runs.
+func TestARefusedPreviewStopsTheHuntForAnotherTool(t *testing.T) {
+	t.Parallel()
+	docs := &fileDocs{refuse: cannotApply("CAN'T BE DONE: a PDF's text. " + tools.DocRefusedMarker)}
+	var (
+		mu    sync.Mutex
+		first string
+		n     int
+	)
+	b := benchOn(t, replaybackend.Respond(func([]byte) replaybackend.Exchange {
+		mu.Lock()
+		defer mu.Unlock()
+		switch n++; n {
+		case 1:
+			return reply(call("c1", "bash", first))
+		case 2:
+			return reply(bashCall("c2", `python3 -c 'import sys' ; echo ok > ran`))
+		}
+		return reply(text("done"))
+	}))
+	mu.Lock()
+	first = askedInput(t, "cd "+b.workspace+" && omni doc edit plan.txt --hash sha256:aaa --edit '"+priceEdit+"'")
+	mu.Unlock()
+	b.gate = true
+	b.taint()
+	b.file("plan.txt", "price 9.50")
+	s := b.session()
+	s.cfg.Documents = docs
+	stop := b.start(s)
+	b.say("go")
+	b.waitTurns(1)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	entries := b.entries()
+	if previewed, _, _, _ := docs.counts(); previewed != 1 {
+		t.Fatalf("previewed %d times", previewed)
+	}
+	if len(requestsOn(entries)) != 0 || b.exists("ran") {
+		t.Fatalf("the hunt went on:\n%s", dump(entries))
+	}
+	if got := finalCall(t, entries, "c2"); got.Status != event.ToolFailed {
+		t.Fatalf("%+v %s", got, got.RawOutput)
 	}
 }
 

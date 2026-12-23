@@ -6,8 +6,11 @@ import (
 )
 
 // DocRefusedMarker is in every reply of omni doc that says a thing can't be done: it
-// is the end of that reply's stop sentence, which the loop looks for in a call's output.
-const DocRefusedMarker = "no other tool on this Mac will be used"
+// is the start of that reply's stop sentence (docs.StopSentence), which the loop looks
+// for in a call's output. It is the whole of its first sentence because omni doc's help
+// pages end in nearly the same words about what can't be done: a model that has only
+// read the help hasn't been refused anything, and was told that it had.
+const DocRefusedMarker = "omni can't do this, and no other tool on this Mac will be used for it."
 
 // DocHuntRefused is what an agent is told when, after omni doc said it can't do a
 // thing, it goes looking for another way to do it.

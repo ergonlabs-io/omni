@@ -6,6 +6,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/docs"
 	"github.com/ergonlabs-io/omni/internal/docs/docwire"
+	"github.com/ergonlabs-io/omni/internal/tools"
 )
 
 // A refused edit says what would do instead: the kind's own edits, the one a
@@ -45,6 +46,10 @@ func TestARefusedEditSaysWhatWouldDo(t *testing.T) {
 		}
 	}
 
+	// The loop knows a refusal by these words, whichever call it answers.
+	if !strings.Contains(docs.StopSentence, tools.DocRefusedMarker) {
+		t.Errorf("a refusal isn't known by %q", tools.DocRefusedMarker)
+	}
 	// A PDF's text is never changed, and the refusal ends the search for a way.
 	put(t, r.project, "form.pdf", []byte("%PDF-1.7\n"))
 	rep := call(t, svc, s, docwire.CLIRequest{Verb: "edit", Files: []string{"form.pdf"}, Hash: "sha256:00", Edits: raws(`{"op":"replace","find":"x","replace":"y"}`)})

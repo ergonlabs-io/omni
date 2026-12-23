@@ -61,11 +61,17 @@ func (c *callSink) Emit(item event.Item) error {
 	_, err := c.s.add(c.turn, item.ID, item.Body)
 	if err == nil && isCall {
 		c.last = call
-		if bytes.Contains(call.RawOutput, []byte(tools.DocRefusedMarker)) {
-			c.s.docRefused.Store(string(c.turn))
-		}
+		c.s.noteDocRefusal(c.turn, call)
 	}
 	return err
+}
+
+// noteDocRefusal remembers the turn in which omni doc said it can't do something,
+// so that the turn doesn't go looking for another tool to do it.
+func (s *Session) noteDocRefusal(turn event.TurnID, call event.ToolCall) {
+	if bytes.Contains(call.RawOutput, []byte(tools.DocRefusedMarker)) {
+		s.docRefused.Store(string(turn))
+	}
 }
 
 // outlivesCall says whether a report still counts from a call whose outcome is settled.
@@ -928,6 +934,9 @@ func (p *pending) finish(status event.ToolStatus, message string) {
 	}
 	// A failure here has stopped the session, and resuming it finds this call.
 	_, _ = p.sink.s.add(p.sink.turn, tools.CallItemID(p.call.ID), item)
+	// An edit refused while it was being worked out, before anyone is asked, ends
+	// here and never reports for itself.
+	p.sink.s.noteDocRefusal(p.sink.turn, item)
 }
 
 // settleAll closes calls an interrupt got to first. started says they were

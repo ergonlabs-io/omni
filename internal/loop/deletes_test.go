@@ -371,6 +371,21 @@ func TestAfterOmniDocRefusesAHuntForAnotherProgramIsRefused(t *testing.T) {
 	}
 }
 
+// Reading a help page's list of what can't be done isn't being refused: a script the
+// model then runs isn't answered with a refusal that never happened.
+func TestReadingOmniDocsHelpIsNotARefusal(t *testing.T) {
+	t.Parallel()
+	b := newBench(t,
+		reply(bashCall("c1", `echo "CAN'T BE DONE: headers. omni can't do these, and no other tool on this Mac will be used for them: don't install anything."`)),
+		reply(bashCall("c2", `python3 -c 'import sys' ; echo ok > ran`)),
+		reply(text("done")))
+	b.say("add up my list")
+	b.complete(1)
+	if !b.exists("ran") {
+		t.Fatalf("the command was refused: %s", finalCall(t, b.entries(), "c2").RawOutput)
+	}
+}
+
 // The trash ask is built from what the trash tool judged, not from another look at
 // the disk: a file moved out of the folder before the ask, or a folder swapped for a
 // link, is still named, as the move would still find it if it came back.
