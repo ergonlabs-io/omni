@@ -24,7 +24,7 @@ This file is the agent-instruction file for the repository. Agents that look for
 | Path | Holds |
 |---|---|
 | `cmd/omni` | The CLI and `omni serve` |
-| `cmd/omni-relay` | The self-hostable relay (hidden at 1.0) |
+| `cmd/omni-relay` | The self-hostable relay (ships experimental at 1.0) |
 | `cmd/omni-bench` | The benchmark harness |
 | `internal/` | Everything else, one concern per package |
 | `clients/ts` | The TypeScript client the desktop app uses |
