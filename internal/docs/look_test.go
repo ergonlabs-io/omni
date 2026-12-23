@@ -1,6 +1,7 @@
 package docs_test
 
 import (
+	"bytes"
 	"regexp"
 	"strings"
 	"testing"
@@ -142,6 +143,33 @@ func TestAnInsertTakesTheLookOfTheParagraphItIsLike(t *testing.T) {
 	e = editDoc(t, "cv.docx", cvDocx().zip(t), `{"op":"insert","after":"p6","text":"Pruning","style":"list bullet"}`)
 	if p := paraXML(t, e.partsAft["word/document.xml"], "Pruning"); !strings.Contains(p, `ListBullet`) {
 		t.Fatalf("the new item isn't in List Bullet: %s", p)
+	}
+}
+
+// A paragraph's text is escaped in the file ("Fern &amp; Way"), and like finds
+// it by the text a person reads there.
+func TestAnInsertIsLikeAParagraphWhoseTextIsEscaped(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the document engine")
+	}
+	for _, title := range []string{
+		"Fern &amp; Way",
+		"Beds &lt; 2 m",
+		"Caf&#233; &#x26; bar",
+		// The words "&lt;" themselves, escaped once: decoded once, not twice.
+		"The &amp;lt; sign",
+	} {
+		t.Run(title, func(t *testing.T) {
+			cv := cvDocx()
+			for i := range cv {
+				cv[i].data = bytes.Replace(cv[i].data, []byte("Garden designer, Fernway"), []byte(title), 1)
+			}
+			e := editDoc(t, "cv.docx", cv.zip(t), `{"op":"insert","after":"p5","text":"Garden designer, Willowmere","like":"p1"}`)
+			p := paraXML(t, e.partsAft["word/document.xml"], "Garden designer, Willowmere")
+			if !strings.Contains(p, `<w:pStyle w:val="Heading2"/>`) || !strings.Contains(p, `<w:color w:val="1F4E79"/>`) {
+				t.Fatalf("the new title isn't like p1: %s", p)
+			}
+		})
 	}
 }
 

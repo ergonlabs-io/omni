@@ -1335,7 +1335,16 @@ const pPrOf = (x) => {
   if (!x.startsWith('<w:pPr', at)) return null;
   return { start: at, end: spanEnd(x, at, 'w:pPr') };
 };
-const textOfPara = (x) => [...x.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join('');
+// unesc is XML text as a person reads it, each reference decoded once.
+const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+const unesc = (s) => s.replace(/&(?:#x([0-9a-fA-F]+)|#(\d+)|(amp|lt|gt|quot|apos));/g, (whole, hex, dec, name) => {
+  if (name) return NAMED[name];
+  const n = hex ? parseInt(hex, 16) : parseInt(dec, 10);
+  return n <= 0x10ffff ? String.fromCodePoint(n) : whole;
+});
+// textOfPara is a paragraph's text, decoded: "like" is matched against the text
+// the worker read, where "&amp;" is "&".
+const textOfPara = (x) => unesc([...x.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join(''));
 // tidy drops what a copied property shouldn't carry: section breaks, and
 // tracked changes and their history, which belong to the paragraph they were on.
 const tidy = (x) => x
