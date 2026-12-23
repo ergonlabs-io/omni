@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -327,10 +328,10 @@ func callArgs(command string) ([]callArg, error) {
 		if err := dec.Decode(&raw); err != nil {
 			return nil, nil
 		}
-		if seen[strings.ToLower(key)] {
+		if seen[foldKey(key)] {
 			return nil, ErrUnclearCall
 		}
-		seen[strings.ToLower(key)] = true
+		seen[foldKey(key)] = true
 		var b bytes.Buffer
 		if json.Compact(&b, raw) != nil {
 			return nil, nil
@@ -355,6 +356,21 @@ func callArgs(command string) ([]callArg, error) {
 		return strings.Compare(a.key, b.key)
 	})
 	return args, nil
+}
+
+// foldKey is a key as encoding/json matches it to a field: two keys with the same one
+// name the same argument, and the last wins. Lower case isn't enough, as the long s
+// (U+017F) and the Kelvin sign fold to s and k there.
+func foldKey(key string) string {
+	return strings.Map(func(r rune) rune {
+		for {
+			next := unicode.SimpleFold(r)
+			if next <= r {
+				return next
+			}
+			r = next
+		}
+	}, key)
 }
 
 // asciiJSON is exact JSON with every character past ASCII, or a control, as a \u
@@ -520,6 +536,64 @@ func Command(w io.Writer, indent, command string, skip func(key, value string) b
 		fmt.Fprintf(w, "%s%s: %s\n", indent, label, v)
 	}
 	return nil
+}
+
+// FileEdit shows a call of the edit tool that replaces text in one file, or makes one,
+// in plain words: the file, what is taken out and what is put in, each a line at a time
+// as Command shows a command, a last line break included. Every value is marked (Mark):
+// a file can be code, where a curly quote or a dash drawn as itself misleads. It says
+// false, and shows nothing, for a call of any other shape or with a value of another
+// type, which Command then shows as it is.
+func FileEdit(w io.Writer, call string) (bool, error) {
+	args, err := callArgs(call)
+	if err != nil {
+		return false, err
+	}
+	text, all := map[string]string{}, false
+	for _, a := range args {
+		switch a.key {
+		case "path", "old_str", "new_str":
+			s, ok := a.str()
+			if !ok {
+				return false, nil
+			}
+			text[a.key] = s
+		case "replace_all":
+			if a.raw != "true" && a.raw != "false" {
+				return false, nil
+			}
+			all = a.raw == "true"
+		default:
+			return false, nil
+		}
+	}
+	if len(text) != 3 {
+		return false, nil
+	}
+	lines := func(label, s string) {
+		if s == "" {
+			fmt.Fprintf(w, "%s nothing\n", label)
+			return
+		}
+		fmt.Fprintln(w, label)
+		for _, line := range strings.Split(s, "\n") {
+			fmt.Fprintf(w, "| %s\n", Mark(line))
+		}
+	}
+	if text["old_str"] == "" {
+		// With nothing to replace, the tool makes the file, and refuses one that is there.
+		fmt.Fprintf(w, "makes the new file: %s\n", Mark(text["path"]))
+		lines("puts in:", text["new_str"])
+		return true, nil
+	}
+	fmt.Fprintf(w, "the file: %s\n", Mark(text["path"]))
+	if all {
+		lines("takes out, everywhere it is in the file:", text["old_str"])
+	} else {
+		lines("takes out:", text["old_str"])
+	}
+	lines("puts in:", text["new_str"])
+	return true, nil
 }
 
 // DocumentDialog shows a document edit in the daemon's dialog. A change that is all

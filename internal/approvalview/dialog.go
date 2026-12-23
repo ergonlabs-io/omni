@@ -220,8 +220,20 @@ func Body(w io.Writer, r event.ApprovalRequest, short bool) error {
 			label = "Exactly what it sends:"
 		}
 		fmt.Fprintln(w, label)
-		if err := Command(w, "", s.Command, shownElsewhere(r, short)); err != nil {
-			return err
+		// A short dialog keeps a file edit's text on as few rows as it can, line breaks
+		// escaped, so that one with many short lines can still be shown whole. Another
+		// program's edit tool may take the same arguments to mean something else.
+		plain := false
+		if s.Tool == "edit" && s.Source == "" && !s.Wrapped && !short {
+			var err error
+			if plain, err = FileEdit(w, s.Command); err != nil {
+				return err
+			}
+		}
+		if !plain {
+			if err := Command(w, "", s.Command, shownElsewhere(r, short)); err != nil {
+				return err
+			}
 		}
 	}
 	for _, h := range s.Hosts {
