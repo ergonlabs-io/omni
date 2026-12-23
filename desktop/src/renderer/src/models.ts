@@ -5,12 +5,15 @@ import type { ModelAgent, ModelInfo, ModelListResult, ModelProvider } from '@erg
 
 export type ModelGroup = { name: string; label: string; models: ModelInfo[] }
 
-// groups puts models under their provider, in the daemon's order. keep narrows them,
+const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+
+// groups puts models under their provider, in the daemon's order, and sorts each
+// provider's by name, as a provider lists them in none a person can follow. keep narrows them,
 // as a new session can only take a model on what new sessions already run on.
 export function groups(list: ModelListResult | undefined, keep?: (m: ModelInfo) => boolean): ModelGroup[] {
   if (!list) return []
   const providers = list.providers ?? []
-  const models = (list.models ?? []).filter((m) => !keep || keep(m))
+  const models = (list.models ?? []).filter((m) => !keep || keep(m)).sort((a, b) => byName.compare(a.model, b.model))
   const out: ModelGroup[] = []
   for (const p of providers) {
     const mine = models.filter((m) => m.provider === p.name)

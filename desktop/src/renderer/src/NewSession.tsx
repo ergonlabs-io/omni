@@ -6,6 +6,13 @@ import { useDialog } from './useDialog'
 
 // agent is "claude" or "codex" for that agent, which picks its own model, so a request
 // never has both.
+// shortFolder is a folder by its last two names, which say which it is without the
+// whole path before it. The whole path is on hover.
+export function shortFolder(path: string): string {
+  const names = path.split('/').filter(Boolean)
+  return names.length > 2 ? `…/${names.slice(-2).join('/')}` : path
+}
+
 export type NewSessionRequest = { clientMsgId: string; projectId?: string; path?: string; model?: string; agent?: string; prompt?: string }
 
 export type NewSessionApi = {
@@ -156,6 +163,7 @@ export function NewSession({ api, onClose, start, preview, onConnect }: Props) {
             Folder
             <span className="select">
               <select
+                title={projectId ? undefined : path}
                 value={projectId ?? ''}
                 onChange={(e) => {
                   if (e.target.value === CHOOSE) {
@@ -168,7 +176,7 @@ export function NewSession({ api, onClose, start, preview, onConnect }: Props) {
                   setResolved(undefined)
                 }}
               >
-                {!projectId && <option value="">{path ?? 'Pick a folder'}</option>}
+                {!projectId && <option value="">{path ? shortFolder(path) : 'Pick a folder'}</option>}
                 {api.projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}

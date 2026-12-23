@@ -3,7 +3,7 @@ import { withSight } from './models'
 import type { Gateway, GatewayListResult, GatewayRefreshResult, GatewaySaveParams, GatewayTestResult, ModelPrice } from '@ergonlabs/omni-client'
 import { Icon } from './Icon'
 import { message, typeset } from './McpSignIn'
-import { Bad, Segments } from './ui'
+import { Bad, Segments, useOnReturn } from './ui'
 
 // Everything here that decides anything is the daemon's: whether a URL will do, why a
 // test failed, where prompts go and what the hold means all come back as words, shown
@@ -89,6 +89,7 @@ export function Gateways({ api, embedded, onList, replaceKeyOf }: { api: Gateway
     [api, onList],
   )
   useEffect(() => void reload(), [reload])
+  useOnReturn(reload)
 
   const test = async (name: string, model?: string) => {
     setTesting({ name })

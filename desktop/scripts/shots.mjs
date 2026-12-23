@@ -62,6 +62,7 @@ const SHOTS = [
   ['failed-moved', 'session=fail-moved'],
   ['approval-unanswered', 'session=approval-unanswered'],
   ['approval-paused', 'session=approval-paused'],
+  ['new-session-folder', 'session=everyday&sheet=new&path=/Users/sam/Library/Mobile%20Documents/Documents/Taxes%202026'],
   ['photos-unseen', 'session=photos-unseen'],
   ['photos-unseen-open', 'session=photos-unseen', `[...document.querySelectorAll('.tool-row')].find((b) => b.textContent.includes('didn’t work')).click()`],
   ['no-model', 'session=no-model'],

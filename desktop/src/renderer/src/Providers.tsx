@@ -5,7 +5,7 @@ import type { GatewayListResult } from '@ergonlabs/omni-client'
 import { Icon } from './Icon'
 import { message, typeset } from './McpSignIn'
 import { type AddForm, covers, disableIn, dollars, enableIn, everyProject, type KeysApi, onlyIn, type ProviderRow, providerRows, scopeWords, submitKey } from './keys'
-import { Bad, Segments } from './ui'
+import { Bad, Segments, useOnReturn } from './ui'
 
 // One place that answers what sessions can call, and with whose key: a row per provider
 // omni can use, then the gateways. Everything that decides anything is the daemon's.
@@ -46,8 +46,11 @@ export function Providers({ keys, gateways, models, project: here, focus, onStar
       ),
     [keys],
   )
+  const reloadCatalog = useCallback(() => void models?.().then(setCatalog, () => {}), [models])
   useEffect(() => void reload(), [reload])
-  useEffect(() => void models?.().then(setCatalog, () => {}), [models])
+  useEffect(reloadCatalog, [reloadCatalog])
+  useOnReturn(reload)
+  useOnReturn(reloadCatalog)
   useEffect(() => void keys.projects().then(setProjects, () => {}), [keys])
 
   const rows = providerRows(list, catalog)

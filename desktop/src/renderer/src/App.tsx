@@ -131,7 +131,7 @@ function Fixtures({ footer, onGallery, theme, onTheme }: { footer: React.ReactNo
           api={{ projects, pickFolder: async () => undefined, resolve: async () => null, create: async () => {}, ...(first ? { projects: [] } : {}), status: first ? firstRuns[state as string] : undefined, ...fixtureModels(agentFixtures[preview.get('agents') ?? ''] ?? []) }}
           onConnect={openModels}
           onClose={close}
-          start={preview.get('agent') ? { agent: preview.get('agent') as string } : draft === undefined ? undefined : { prompt: draft }}
+          start={preview.get('agent') ? { agent: preview.get('agent') as string } : preview.get('path') ? { path: preview.get('path') as string } : draft === undefined ? undefined : { prompt: draft }}
           preview={!!preview.get('sheet')}
         />
       )}

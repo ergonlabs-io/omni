@@ -43,6 +43,16 @@ export function Bad({ children }: { children: ReactNode }) {
   )
 }
 
+// useOnReturn runs reload when the window comes back, which is when someone has just been
+// to their terminal: what they changed there, such as a service they added, shows
+// without opening the page again.
+export function useOnReturn(reload: () => void) {
+  useEffect(() => {
+    window.addEventListener('focus', reload)
+    return () => window.removeEventListener('focus', reload)
+  }, [reload])
+}
+
 // useLoaded runs a read now and whenever reload is called, and keeps the last answer
 // through a failure.
 export function useLoaded<T>(read: (() => Promise<T>) | undefined): { value?: T; problem?: string; reload: () => void; busy: boolean; set: (v: T) => void } {
@@ -65,20 +75,13 @@ export function useLoaded<T>(read: (() => Promise<T>) | undefined): { value?: T;
     )
   }, [read])
   useEffect(reload, [reload])
+  useOnReturn(reload)
   return { value, problem, reload, busy, set: setValue }
 }
 
-// useAgents rechecks when the window comes back, which is when someone has just been to
-// their terminal.
 export function useAgents(api: SetupApi | undefined) {
   const read = useCallback(() => (api ? api.agents() : Promise.resolve([])), [api])
-  const loaded = useLoaded(api ? read : undefined)
-  const { reload } = loaded
-  useEffect(() => {
-    window.addEventListener('focus', reload)
-    return () => window.removeEventListener('focus', reload)
-  }, [reload])
-  return loaded
+  return useLoaded(api ? read : undefined)
 }
 
 export function AgentCards({ api, agents, onChange, checking }: { api: SetupApi; agents: AgentStatus[] | undefined; onChange: () => void; checking: boolean }) {

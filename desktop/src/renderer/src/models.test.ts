@@ -47,3 +47,13 @@ describe('model picker', () => {
     expect(agentState({ ...claude, state: 'mystery' })).toMatch(/Didn’t say/)
   })
 })
+
+describe('a provider’s models', () => {
+  it('are sorted by name, numbers as numbers', () => {
+    const list = {
+      providers: [{ name: 'or', label: 'openrouter', list: 'listed' }],
+      models: ['z/last', 'qwen/qwen-10', 'qwen/qwen-9', 'deepseek/v4'].map((model) => ({ model, provider: 'or' })),
+    } as unknown as Parameters<typeof groups>[0]
+    expect(groups(list)[0]?.models.map((m) => m.model)).toEqual(['deepseek/v4', 'qwen/qwen-9', 'qwen/qwen-10', 'z/last'])
+  })
+})
