@@ -1,6 +1,7 @@
 package docs_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -73,6 +74,26 @@ func TestEveryEditIsSomeKindsEdit(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("%s is no kind's edit", op)
+		}
+	}
+}
+
+// A set the engine could only refuse is refused as it is read, so a preview ends the
+// call with what to fix instead of asking the person about a command that can't work. A
+// model left blank rows as [], and its table was then asked about as raw JSON.
+func TestASetThatCantFitItsRangeIsRefusedAsItIsRead(t *testing.T) {
+	r := newRig(t)
+	svc, s := newService(t, r, false)
+	put(t, r.project, "sales.xlsx", salesBook().zip(t))
+	for name, c := range map[string]struct{ edit, want string }{
+		"a blank row":    {`{"op":"set","at":"Sheet1!A1:B3","values":[["a","b"],[],["c","d"]]}`, "row 2 of the 3 given for Sheet1!A1:B3 has 0 cells, and each row needs 2: give null"},
+		"a short row":    {`{"op":"set","at":"Sheet1!A1:B2","formulas":[["=A3","=B3"],["=A4"]]}`, "row 2 of the 2 given for Sheet1!A1:B2 has 1 cells"},
+		"too many cells": {`{"op":"set","at":"Sheet1!A1:A1025","values":[` + strings.Repeat("[1],", 1024) + `[1]]}`, "set takes at most 1024 at a time"},
+	} {
+		_, err := svc.PreviewEdit(t.Context(), docwire.CLIRequest{Verb: "edit", Cwd: s.project, Files: []string{"sales.xlsx"}, Hash: "sha256:" + strings.Repeat("0", 64), Edits: raws(c.edit)}, s.env())
+		var e *docs.Error
+		if !errors.As(err, &e) || !e.CannotApply() || !strings.Contains(e.Sentence, c.want) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

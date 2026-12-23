@@ -896,6 +896,23 @@ func toEdits(format Format, raw []json.RawMessage) ([]Edit, bool, error) {
 			if got != rows || width != cols {
 				return nil, false, bad("%s is %d by %d cells, and the edit gives %d by %d", c.At, rows, cols, got, width)
 			}
+			// The engine takes neither of these, and says so only once it has the
+			// document: the edit then has no preview, and the person would be asked
+			// about a command that can only fail.
+			for i := range rows {
+				n := 0
+				if e.Formulas != nil {
+					n = len(e.Formulas[i])
+				} else {
+					n = len(e.Values[i])
+				}
+				if n != cols {
+					return nil, false, bad("row %d of the %d given for %s has %d cells, and each row needs %d: give null for a cell to leave empty, or leave a blank row out of the range", i+1, rows, c.At, n, cols)
+				}
+			}
+			if rows*cols > maxSetCells {
+				return nil, false, bad("%s is %d cells, and set takes at most %d at a time: set it in blocks of whole rows", c.At, rows*cols, maxSetCells)
+			}
 		case "format":
 			if moved(out) {
 				return nil, false, bad("%s", afterLines)
@@ -1081,6 +1098,9 @@ func sheetName(n string) error {
 
 // maxFormatCells is the most cells one format edit takes: the engine's own limit.
 const maxFormatCells = 100000
+
+// maxSetCells is the most cells one set edit takes: the engine's own limit.
+const maxSetCells = 1024
 
 // numberPattern checks a number format's pattern as far as a workbook would be
 // damaged by it: Excel takes at most 255 characters, and a quoted literal or a
