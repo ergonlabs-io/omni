@@ -1,11 +1,18 @@
 package docs_test
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/ergonlabs-io/omni/internal/docs/docwire"
+	"github.com/ergonlabs-io/omni/internal/event"
+	"github.com/ergonlabs-io/omni/internal/tools"
+	"github.com/ergonlabs-io/omni/internal/tools/sandbox"
 )
 
 // typedCV is a CV as TextEdit saves one: no styles and no lists. A bullet is a tab,
@@ -178,6 +185,26 @@ func TestARealListDrawsItsOwnBulletWhateverIsTyped(t *testing.T) {
 	}
 }
 
+// A paragraph that is no longer there to be like is a refusal: saved in another look,
+// the edit would be reported as done.
+func TestAnInsertLikeAParagraphTheCallRemovedIsRefused(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the document engine")
+	}
+	r := newRig(t)
+	svc, s := newService(t, r, true)
+	path := put(t, r.project, "cv.docx", typedCV().zip(t))
+	v := view(t, svc, s, path)
+	rep := call(t, svc, s, docwire.CLIRequest{Verb: "edit", Files: []string{"cv.docx"}, Hash: v.Hash,
+		Edits: rawEdits(`{"op":"delete","at":"p3"}`, `{"op":"insert","after":"p2","text":"Plan events","like":"p3"}`)})
+	if rep.Exit != docwire.ExitFailed || !strings.Contains(rep.Error, `The paragraph "like" names can't be copied from`) {
+		t.Fatalf("exit %d, %q", rep.Exit, rep.Error)
+	}
+	if now := view(t, svc, s, path); now.Hash != v.Hash {
+		t.Fatal("the document changed")
+	}
+}
+
 // The person is shown the line that is saved, bullet and all, not the words as the
 // model wrote them.
 func TestAPreviewShowsTheBulletThatIsSaved(t *testing.T) {
@@ -199,6 +226,56 @@ func TestAPreviewShowsTheBulletThatIsSaved(t *testing.T) {
 	after := view(t, p.svc, p.s, path)
 	if got := texts(after)["p3"]; got != "\t•\tPlan events" || after.Hash != d.After {
 		t.Fatalf("saved %q at %s, and the preview showed %s", got, after.Hash, d.After)
+	}
+}
+
+// An edit whose words no document could take is refused with what to write
+// instead, and before anyone is asked about it: PreviewBashEdit ends the call.
+func TestAnEditNoDocumentCouldTakeIsRefusedBeforeAnyoneIsAsked(t *testing.T) {
+	r := newRig(t)
+	svc, s := newService(t, r, false)
+	sb, err := sandbox.New(sandbox.Options{
+		Policy: func() (sandbox.Policy, error) {
+			folders := []event.Folder{{Path: r.project, Access: event.AccessRW}}
+			return sandbox.Policy{Folders: folders, Project: folders}, nil
+		},
+		Home: r.home, OmniHome: r.omniHome,
+	})
+	if err != nil {
+		t.Skipf("sandbox unavailable: %v", err)
+	}
+	defer sb.Close()
+	hash := view(t, svc, s, put(t, r.project, "cv.docx", typedCV().zip(t))).Hash
+	deck := view(t, svc, s, put(t, r.project, "deck.pptx", richPptx().zip(t))).Hash
+	env := s.env()
+	env.Workspace, env.Sandbox, env.Documents = r.project, sb, svc
+	for _, c := range []struct{ file, edit, want string }{
+		{"cv.docx", `{"op":"replace","at":"p3","find":"four","with":"four"}`, `"with" is the same text as "find"`},
+		{"cv.docx", `{"op":"replace","at":"p3","find":"four","with":"four\nand five"}`, "Add paragraphs with insert"},
+		{"cv.docx", `{"op":"replace","at":"p3","find":"four","with":"a\u0007b"}`, `"with" holds a control character`},
+		{"cv.docx", `{"op":"insert","after":"p3","text":"a\u000bb"}`, `"text" holds a control character`},
+		{"cv.docx", `{"op":"insert","after":"p3","text":"a\rb"}`, `Write a line break as \n`},
+		{"cv.docx", `{"op":"insert","after":"p3","text":"` + strings.Repeat(`x\n`, 100) + `"}`, "at most 100 paragraphs, and this has 101"},
+		{"cv.docx", `{"op":"insert","after":"p3","text":"` + strings.Repeat("x", 16001) + `"}`, "over 16000 characters"},
+		{"cv.docx", `{"op":"comment","at":"p3","find":"four","text":"a\tb"}`, "a comment's text can't hold a tab"},
+		{"cv.docx", `{"op":"comment","at":"p3","find":"four","text":"a","author":"` + strings.Repeat("x", 201) + `"}`, `"author" is over 200 characters`},
+		{"deck.pptx", `{"op":"replace","at":"s1","find":"a","with":"a\nb"}`, "with set-text"},
+	} {
+		h := hash
+		if c.file == "deck.pptx" {
+			h = deck
+		}
+		in, _ := json.Marshal(map[string]any{"command": fmt.Sprintf("omni doc edit %s --hash %s --edit '%s'", c.file, h, c.edit)})
+		pv, err := tools.PreviewBashEdit(context.Background(), tools.Call{ID: "c1", Name: "bash", Input: in}, env)
+		var refused *tools.EditRefused
+		if pv != nil || !errors.As(err, &refused) || !strings.Contains(refused.Reason, c.want) || !strings.Contains(refused.Reason, "edit 1: ") {
+			t.Errorf("%.80s: preview %v, error %v", c.edit, pv != nil, err)
+		}
+		// The command itself, in a session that needn't ask, says the same.
+		rep := call(t, svc, s, docwire.CLIRequest{Verb: "edit", Files: []string{c.file}, Hash: h, Edits: rawEdits(c.edit)})
+		if rep.Exit != docwire.ExitUsage || !strings.Contains(rep.Error, c.want) {
+			t.Errorf("%.80s: exit %d, %q", c.edit, rep.Exit, rep.Error)
+		}
 	}
 }
 

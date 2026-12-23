@@ -513,7 +513,19 @@ func engineSentence(op Op, code string) *Error {
 		// or edit against part of one.
 		e.Kind = Limit
 		e.Sentence = "The document engine can't hand over all of that text, so omni won't read or change it from a part of it."
-	case strings.HasPrefix(code, "INVALID_") || code == "OVERLAPPING_STEPS" || code == "NO_CHANGE" || code == "TEXT_MISMATCH" || code == "LIKE_GONE":
+	case code == "LIKE_GONE":
+		e.Sentence = "The paragraph \"like\" names can't be copied from: an earlier edit in this call changed or removed it, or it holds a text box. Nothing was changed. Name another paragraph that looks the same, or make the edits in separate calls."
+	case code == "NO_CHANGE":
+		e.Sentence = "The document already reads as that edit would leave it, so nothing was changed. Go on to the next edit."
+	case code == "TEXT_MISMATCH":
+		e.Sentence = "The text at that place isn't what the edit expected, so nothing was changed. Read the document again and copy the text from the view."
+	case code == "OVERLAPPING_STEPS":
+		e.Sentence = "Two edits in this call change the same text, so nothing was changed. Make them one edit, or make them in separate calls."
+	case code == "INVALID_ARGUMENT" || code == "INVALID_EDIT":
+		// What is wrong with an edit's own words is caught before the engine
+		// (lineProblem), so this is something omni doesn't know about it.
+		e.Sentence = "The document engine wouldn't take one of the edits as it is written, so nothing was changed. Trying small variations won't help: check its keys against omni doc help for this kind of file, or make the edits one at a time to find which it is."
+	case strings.HasPrefix(code, "INVALID_"):
 		e.Sentence = "The change isn't valid for this document, so nothing was changed."
 	default:
 		e.Kind = Failed

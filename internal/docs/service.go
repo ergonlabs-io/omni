@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/ergonlabs-io/omni/internal/docs/docwire"
@@ -668,6 +669,73 @@ func opSynonym(f Format, op string) string {
 	return want
 }
 
+// The engine's bounds on a paragraph's text, in UTF-16 units, on the paragraphs of
+// one insert, and on an author's name.
+const (
+	maxLineText    = 16000
+	maxInsertLines = 100
+	maxAuthor      = 200
+)
+
+// lineProblem says what in an edit's words no Word document could take, whatever it
+// holds, and what to write instead; and a replace that changes nothing, in a Word
+// document or a deck. It quotes nothing.
+func lineProblem(format Format, c *cliEdit) error {
+	if c.Op == "replace" && c.With != nil && c.Find != "" && (format == Word || format == PowerPoint) {
+		if *c.With == c.Find {
+			return errors.New(`"with" is the same text as "find", so there is nothing to change`)
+		}
+		if strings.ContainsAny(*c.With, "\r\n") {
+			if format == PowerPoint {
+				return errors.New(`a replace stays in one paragraph, so "with" can't hold a line break. Give the shape's whole text with set-text, a line a paragraph`)
+			}
+			return errors.New(`a replace stays in one paragraph, so "with" can't hold a line break. Add paragraphs with insert, one for each line of its "text"`)
+		}
+	}
+	if format != Word {
+		return nil
+	}
+	name, text := "text", c.Text
+	switch c.Op {
+	case "replace":
+		name, text = "with", c.With
+	case "insert", "comment":
+	default:
+		return nil
+	}
+	if text == nil {
+		return nil
+	}
+	if strings.ContainsFunc(*text, func(r rune) bool {
+		return unicode.IsControl(r) && r != '\n' && r != '\t' && r != '\r' && r < 0x7f || r == '\uFFFC' || r == '\uFFFE' || r == '\uFFFF'
+	}) {
+		return fmt.Errorf("%q holds a control character, which a Word document can't keep. Leave it out", name)
+	}
+	lines := strings.Split(strings.ReplaceAll(*text, "\r\n", "\n"), "\n")
+	if strings.Contains(strings.Join(lines, ""), "\r") {
+		return fmt.Errorf(`%q holds a carriage return (\r). Write a line break as \n`, name)
+	}
+	switch c.Op {
+	case "comment":
+		if strings.Contains(*text, "\t") {
+			return errors.New("a comment's text can't hold a tab. Use a space")
+		}
+	case "insert":
+		if len(lines) > maxInsertLines {
+			return fmt.Errorf("an insert adds at most %d paragraphs, and this has %d. Split it into several inserts after the same paragraph, in order", maxInsertLines, len(lines))
+		}
+	}
+	for _, l := range lines {
+		if len(utf16.Encode([]rune(l))) > maxLineText {
+			return fmt.Errorf("a line of %q is over %d characters, the most omni writes in one paragraph. Split it", name, maxLineText)
+		}
+	}
+	if len(utf16.Encode([]rune(c.Author))) > maxAuthor {
+		return fmt.Errorf(`"author" is over %d characters`, maxAuthor)
+	}
+	return nil
+}
+
 // toEdits turns what the command gave into the worker's edits.
 func toEdits(format Format, raw []json.RawMessage) ([]Edit, bool, error) {
 	if len(raw) == 0 {
@@ -727,6 +795,11 @@ func toEdits(format Format, raw []json.RawMessage) ([]Edit, bool, error) {
 			if t != nil && strings.ContainsAny(*t, "\uE000\uE001") {
 				return nil, false, bad("edit %d's text holds U+E000 or U+E001, which omni doc keeps for itself", i+1)
 			}
+		}
+		// What no document could take is refused here, before a person is asked
+		// about it, with what to write instead: the engine's own answer is a code.
+		if err := lineProblem(format, &c); err != nil {
+			return nil, false, bad("%v", err)
 		}
 		switch c.Op {
 		case "replace":
