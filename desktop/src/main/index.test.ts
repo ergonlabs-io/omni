@@ -25,6 +25,7 @@ const world = vi.hoisted(() => {
     pressed: true,
     focused: true,
     ready: Promise.resolve(),
+    menu: undefined as unknown,
   }
   return w
 })
@@ -59,6 +60,7 @@ vi.mock('electron', () => {
         isDestroyed: () => false,
         isFocused: () => world.focused,
         show: () => {},
+        focus: () => {},
         close: () => {},
       })
     }
@@ -79,6 +81,10 @@ vi.mock('electron', () => {
       moveToApplicationsFolder: () => false,
     },
     BrowserWindow,
+    Menu: {
+      buildFromTemplate: (t: unknown) => t,
+      setApplicationMenu: (m: unknown) => void (world.menu = m),
+    },
     ClipboardItem: class {
       constructor(public items: unknown) {}
     },
@@ -271,6 +277,18 @@ describe('main process: IPC answers only the window’s own page', () => {
 
   it('every handler it registers is one this test knows', async () => {
     await start()
-    expect([...world.handles.keys()].sort()).toEqual(['clipboard:write-image', 'clipboard:write-text', 'disk-image:move', 'disk-image:where', 'open-document', 'open-external'])
+    expect([...world.handles.keys()].sort()).toEqual(['clipboard:write-image', 'clipboard:write-text', 'disk-image:move', 'disk-image:where', 'open-document', 'open-external', 'take-open-settings'])
+  })
+
+  it('Settings… in the menu tells the window, and a window made for it asks', async () => {
+    await start()
+    const app = (world.menu as { submenu: { label?: string; click?: () => void }[] }[])[0]!
+    const take = world.handles.get('take-open-settings')!
+    const sender = world.windows[0]!.web
+    expect(take({ sender })).toBe(false)
+    app.submenu.find((i) => i.label === 'Settings…')!.click!()
+    expect(take({ sender: {} })).toBe(false)
+    expect(take({ sender })).toBe(true)
+    expect(take({ sender })).toBe(false)
   })
 })

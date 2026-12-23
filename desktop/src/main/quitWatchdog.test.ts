@@ -26,6 +26,23 @@ describe('quitWatchdog', () => {
     expect(calls).toEqual([NOTE_GRACE_MS, QUIT_GRACE_MS])
   })
 
+  it('a quit that was called off counts down no more, and the next one does', () => {
+    let cancelled = 0
+    const calls: number[] = []
+    const w = quitWatchdog(() => {}, { set: (_fn, ms) => (calls.push(ms), () => void cancelled++) }, () => 0)
+    w.arm(NOTE_GRACE_MS)
+    w.disarm()
+    expect([cancelled, w.armed]).toEqual([1, false])
+    expect(w.arm(NOTE_GRACE_MS)).toBe(true)
+    expect(calls).toEqual([NOTE_GRACE_MS, NOTE_GRACE_MS])
+  })
+
+  it('stops the backstop it started', () => {
+    let killed = 0
+    backstop(() => ({ unref() {}, kill: () => killed++ }), 1, '/x', 5)()
+    expect(killed).toBe(1)
+  })
+
   it('the backstop passes its numbers as arguments and ends only the same program', () => {
     const seen: string[][] = []
     backstop((_c, args) => (seen.push(args), { unref() {} }), 123, '/Applications/omni.app/Contents/MacOS/omni', 35.2)

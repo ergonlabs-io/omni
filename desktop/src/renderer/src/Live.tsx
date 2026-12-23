@@ -250,6 +250,13 @@ export function Live({ footer, onGallery, theme, onTheme }: { footer: ReactNode;
     [open, panes.toggleRail, panes.toggleSidebar],
   )
   useAppKeys(keys)
+  // The app menu's Settings…, clicked with this window open or to open it.
+  useEffect(() => {
+    window.omni?.onOpenSettings?.(keys.settings)
+    void window.omni?.takeOpenSettings?.().then((wanted) => {
+      if (wanted) keys.settings()
+    })
+  }, [keys])
   const closeSheet = useCallback(() => {
     setSheet(undefined)
     setDraft(undefined)

@@ -43,6 +43,8 @@ declare global {
       cliPath?(): Promise<string | undefined>
       setOpenSession(id: string | undefined): void
       onOpenSession(listener: (id: string) => void): void
+      onOpenSettings?(listener: () => void): void
+      takeOpenSettings?(): Promise<boolean>
       takeOpenSession(): Promise<string | undefined>
       prefs?: { get(): Promise<Prefs | undefined>; set(next: Prefs): Promise<Prefs | undefined> }
       documents?: { unlock(input: UnlockInput): Promise<UnlockAnswer> }

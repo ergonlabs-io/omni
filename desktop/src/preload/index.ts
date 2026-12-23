@@ -41,6 +41,12 @@ contextBridge.exposeInMainWorld('omni', {
     ipcRenderer.on('open-session', (_e, id: string) => listener(id))
   },
   takeOpenSession: (): Promise<string | undefined> => ipcRenderer.invoke('take-open-session'),
+  // The app menu's Settings…, here or as this window opens.
+  onOpenSettings: (listener: () => void) => {
+    ipcRenderer.removeAllListeners('open-settings')
+    ipcRenderer.on('open-settings', () => listener())
+  },
+  takeOpenSettings: (): Promise<boolean> => ipcRenderer.invoke('take-open-settings'),
   prefs: {
     get: (): Promise<unknown> => ipcRenderer.invoke('prefs-get'),
     set: (next: unknown): Promise<unknown> => ipcRenderer.invoke('prefs-set', next),

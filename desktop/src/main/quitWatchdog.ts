@@ -9,11 +9,20 @@ export const QUIT_GRACE_MS = 5000
 export const NOTE_GRACE_MS = 30_000
 
 type Timers = {
-  set(fn: () => void, ms: number): unknown
+  // set returns what takes the countdown back.
+  set(fn: () => void, ms: number): (() => void) | void
 }
 
-export function quitWatchdog(leave: () => void, timers: Timers = { set: (fn, ms) => setTimeout(fn, ms) }, now: () => number = Date.now) {
+const plain: Timers = {
+  set: (fn, ms) => {
+    const t = setTimeout(fn, ms)
+    return () => clearTimeout(t)
+  },
+}
+
+export function quitWatchdog(leave: () => void, timers: Timers = plain, now: () => number = Date.now) {
   let deadline = Infinity
+  let undo: (() => void)[] = []
   return {
     // arm counts down to leaving. A later call only counts if it ends sooner than what is
     // already running, so a quit that goes ahead after its note shortens the wait and
@@ -22,8 +31,15 @@ export function quitWatchdog(leave: () => void, timers: Timers = { set: (fn, ms)
       const at = now() + ms
       if (at >= deadline) return false
       deadline = at
-      timers.set(leave, ms)
+      const cancel = timers.set(leave, ms)
+      if (cancel) undo.push(cancel)
       return true
+    },
+    // disarm is for a quit the person called off.
+    disarm() {
+      for (const cancel of undo) cancel()
+      undo = []
+      deadline = Infinity
     },
     get armed() {
       return deadline !== Infinity
@@ -45,12 +61,16 @@ while kill -0 "$1" 2>/dev/null; do
   sleep 1
 done`
 
-export type Spawn = (command: string, args: string[], options: { detached: true; stdio: 'ignore' }) => { unref(): void }
+export type Spawn = (command: string, args: string[], options: { detached: true; stdio: 'ignore' }) => { unref(): void; kill?(): unknown }
 
-export function backstop(spawn: Spawn, pid: number, exe: string, seconds: number): void {
+// backstop returns what stops it, for a quit that was called off.
+export function backstop(spawn: Spawn, pid: number, exe: string, seconds: number): () => void {
   try {
-    spawn('/bin/sh', ['-c', BACKSTOP, 'sh', String(pid), exe, String(Math.max(1, Math.ceil(seconds)))], { detached: true, stdio: 'ignore' }).unref()
+    const child = spawn('/bin/sh', ['-c', BACKSTOP, 'sh', String(pid), exe, String(Math.max(1, Math.ceil(seconds)))], { detached: true, stdio: 'ignore' })
+    child.unref()
+    return () => void child.kill?.()
   } catch {
     // The in-process timer is still there.
+    return () => {}
   }
 }

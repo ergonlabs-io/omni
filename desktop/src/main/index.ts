@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process'
 import { basename, join } from 'node:path'
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeTheme, protocol, session, shell, type WebContents } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeTheme, protocol, session, shell, type WebContents, Menu } from 'electron'
 import { PAGE_URL, PRIVILEGES, rendererRoot, SCHEME, serveAsset } from './appProtocol'
 import { CLOSE_NOTE, explain, markNoteSeen, noteSeen } from './closeNote'
+import { menuTemplate } from './menu'
 import { type QuitNote, explainQuit, quitNoteSilenced, silenceQuitNote } from './quitNote'
 import { serveDaemon, sessionWorkspace, usePress, watchPresses } from './daemon'
 import { IMAGE_HOW } from './diskImage'
@@ -43,8 +44,12 @@ let quitExplained = false
 // helper stalls it (a quit was seen to hang on a blank window). A note waiting for a person has a longer limit.
 const watchdog = quitWatchdog(() => app.exit(0), {
   set: (leave, ms) => {
-    setTimeout(leave, ms)
-    backstop(spawn, process.pid, process.execPath, ms / 1000 + 5)
+    const timer = setTimeout(leave, ms)
+    const stop = backstop(spawn, process.pid, process.execPath, ms / 1000 + 5)
+    return () => {
+      clearTimeout(timer)
+      stop()
+    }
   },
 })
 app.on('before-quit', (e) => {
@@ -76,8 +81,9 @@ app.on('before-quit', (e) => {
     type: 'info' as const,
     message: note.message,
     detail: note.detail,
-    buttons: [note.quit],
+    buttons: [note.quit, note.cancel],
     defaultId: 0,
+    cancelId: 1,
     checkboxLabel: 'checkbox' in note ? note.checkbox : undefined,
   })
   void explainQuit({
@@ -85,8 +91,17 @@ app.on('before-quit', (e) => {
     waiting: () => waiting,
     silenced: () => quitNoteSilenced(state),
     silence: () => silenceQuitNote(state),
-    show: async (note) => (parent ? await dialog.showMessageBox(parent, options(note)) : await dialog.showMessageBox(options(note))).checkboxChecked,
-  }).finally(() => app.quit())
+    show: async (note) => {
+      const said = parent ? await dialog.showMessageBox(parent, options(note)) : await dialog.showMessageBox(options(note))
+      return { quit: said.response === 0, ticked: said.checkboxChecked }
+    },
+  }).then((go) => {
+    if (go) return app.quit()
+    // The person stayed: nothing is left counting down, and the next quit asks again.
+    watchdog.disarm()
+    quitting = false
+    quitExplained = false
+  })
 })
 
 function createWindow(): BrowserWindow {
@@ -228,6 +243,26 @@ void app.whenReady().then(() => {
     }
     return openDocument({ ...fileDeps, workspace: sessionWorkspace, open: (p) => shell.openPath(p), confirmMacros }, sessionId, path)
   })
+
+  // A window made just now hasn't listened yet, so it is told by asking.
+  let settingsWanted = false
+  ipcMain.handle('take-open-settings', (e) => {
+    if (e.sender !== mainWindow?.webContents) return false
+    const wanted = settingsWanted
+    settingsWanted = false
+    return wanted
+  })
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate(
+      menuTemplate(app.name, () => {
+        settingsWanted = true
+        const win = mainWindow ?? createWindow()
+        win.show()
+        win.focus()
+        win.webContents.send('open-settings')
+      }),
+    ),
+  )
 
   createWindow()
   void startUpdates()
