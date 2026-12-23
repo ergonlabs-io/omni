@@ -42,6 +42,9 @@ func TestMain(m *testing.M) {
 		fmt.Println("helper: ok")
 		os.Exit(0)
 	}
+	// The test process stands in for the daemon, so it does what omni serve does
+	// first: a runner's open pipes must not reach the commands it starts.
+	KeepInheritedDescriptors()
 	// Most tests here grant a whole home, to show the floor holds even then. The
 	// sandbox refuses such a grant before the floor is reached, and
 	// TestAHomeToWriteStopsTheCommand puts that back.

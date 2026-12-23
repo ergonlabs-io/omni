@@ -15,6 +15,7 @@ import (
 
 	"github.com/ergonlabs-io/omni/internal/config"
 	"github.com/ergonlabs-io/omni/internal/daemon"
+	"github.com/ergonlabs-io/omni/internal/tools/sandbox"
 )
 
 // daemonOptions is empty in production. Tests may supply relay roots.
@@ -35,6 +36,9 @@ seen. ` + "`omni daemon`" + ` restarts, stops and uninstalls it.
 `
 
 func runServe(inv *Invocation) int {
+	// A command a session runs must hold nothing of the daemon's, and a descriptor
+	// whoever started the daemon left open would otherwise reach it.
+	sandbox.KeepInheritedDescriptors()
 	install := false
 	for _, arg := range inv.SubcommandArgs {
 		switch arg {
