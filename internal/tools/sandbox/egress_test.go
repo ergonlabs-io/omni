@@ -341,6 +341,9 @@ func TestEgressRegistriesOpenOthersAsk(t *testing.T) {
 	if got := b.sb.Waiting(); !slices.Equal(got, []string{"example.com:443"}) {
 		t.Fatalf("waiting for a person: %v", got)
 	}
+	if got := b.sb.RefusedSince(0); len(got) != 0 {
+		t.Errorf("a host a person will be asked about needs no reason of its own: %v", got)
+	}
 	// The proxy counts the refusal itself, for a command's result to carry.
 	if got := b.sb.Refusals(); got != 1 {
 		t.Errorf("refusals counted: %d, want 1", got)
@@ -371,6 +374,23 @@ func TestEgressRegistriesOpenOthersAsk(t *testing.T) {
 	out, code = b.helper(t, tools.EscalateNone, "connect", "example.com:80")
 	if wantRefused(t, out, code, "a host a person said no to"); !strings.Contains(out, "said no") {
 		t.Errorf("not told a person said no: %s", out)
+	}
+}
+
+// A port the rules don't allow is said to be that, not a no to network access.
+func TestEgressSaysAPortWasRefusedByARule(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.sb.Answer("example.com:8080", true)
+	before := b.sb.Refusals()
+	out, code := b.helper(t, tools.EscalateNetwork, "connect", "example.com:8080")
+	wantRefused(t, out, code, "a port that isn't 80 or 443")
+	got := strings.Join(b.sb.RefusedSince(before), "; ")
+	if !strings.Contains(got, "example.com:8080: commands reach ports 80 and 443 only") || !strings.Contains(got, "not a person's no") {
+		t.Errorf("said %q", got)
+	}
+	if after := b.sb.RefusedSince(b.sb.Refusals()); len(after) != 0 {
+		t.Errorf("said again for a later call: %v", after)
 	}
 }
 

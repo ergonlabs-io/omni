@@ -92,7 +92,7 @@ func (s *Sandbox) startEgress(e *Egress) error {
 		// the proxy and not from what it printed: see Refusals.
 		Observe: func(d egress.Decision) {
 			if !d.Allowed() {
-				s.refusals.Add(1)
+				s.noteRefusal(d)
 			}
 		},
 		Resolve: e.Resolve,
@@ -185,6 +185,50 @@ var _ tools.EgressRefusals = (*Sandbox)(nil)
 // Refusals implements tools.EgressRefusals: the connections the proxy has refused,
 // for any reason, since the sandbox started.
 func (s *Sandbox) Refusals() int { return int(s.refusals.Load()) }
+
+var _ tools.EgressReasons = (*Sandbox)(nil)
+
+// refusal is one the proxy made, numbered as Refusals counts them.
+type refusal struct {
+	n     int
+	words string
+}
+
+// keptRefusals is how many reasons are kept: more than one result would say.
+const keptRefusals = 16
+
+func (s *Sandbox) noteRefusal(d egress.Decision) {
+	s.whyMu.Lock()
+	defer s.whyMu.Unlock()
+	n := int(s.refusals.Add(1))
+	// A host waiting for a person is told by what follows the question instead.
+	if d.Reason == egress.ReasonAsk {
+		return
+	}
+	words := egress.Explain(d)
+	switch d.Reason {
+	case egress.ReasonPort, egress.ReasonPrivateName, egress.ReasonPrivateRange, egress.ReasonDenied:
+		// Or the agent takes it for a no to network access, and asks for that.
+		words += ". This is a rule of omni's, not a person's no, and approving network access doesn't change it"
+	}
+	if len(s.why) == keptRefusals {
+		s.why = s.why[1:]
+	}
+	s.why = append(s.why, refusal{n, words})
+}
+
+// RefusedSince implements tools.EgressReasons.
+func (s *Sandbox) RefusedSince(n int) []string {
+	s.whyMu.Lock()
+	defer s.whyMu.Unlock()
+	var out []string
+	for _, r := range s.why {
+		if r.n > n && !slices.Contains(out, r.words) {
+			out = append(out, r.words)
+		}
+	}
+	return out
+}
 
 // Waiting implements tools.Egress.
 func (s *Sandbox) Waiting() []string {

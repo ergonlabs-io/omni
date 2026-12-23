@@ -110,6 +110,30 @@ type EgressRefusals interface {
 	Refusals() int
 }
 
+// EgressReasons is a sandbox that can also say why its proxy refused, in words for
+// the agent: a command often prints nothing of it, and the agent then guesses that
+// someone said no.
+type EgressReasons interface {
+	// RefusedSince is why the refusals counted after the first n were refused, each
+	// said once, leaving out those a question follows.
+	RefusedSince(n int) []string
+}
+
+// refusedSince is EgressReasons' answer, if the sandbox has one.
+func refusedSince(env Env, n int) string {
+	r, ok := env.Sandbox.(EgressReasons)
+	if !ok {
+		return ""
+	}
+	why := r.RefusedSince(n)
+	if len(why) > maxRefusedReasons {
+		why = why[len(why)-maxRefusedReasons:]
+	}
+	return strings.Join(why, "; ")
+}
+
+const maxRefusedReasons = 3
+
 // egressRefusals is how many connections the session's proxy has refused so far.
 func egressRefusals(env Env) int {
 	if r, ok := env.Sandbox.(EgressRefusals); ok {

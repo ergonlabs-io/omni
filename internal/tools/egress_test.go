@@ -189,3 +189,26 @@ func (b bumpingSandbox) Confine(cmd Command) (Command, error) {
 	*b.n++
 	return cmd, nil
 }
+
+// reasoningSandbox refuses as bumpingSandbox does, and says why.
+type reasoningSandbox struct{ bumpingSandbox }
+
+func (r reasoningSandbox) RefusedSince(int) []string {
+	return []string{"omni's egress proxy refused example.com:8080: commands reach ports 80 and 443 only"}
+}
+
+// Why a connection was refused reaches the model in the result's note, whatever the
+// command printed.
+func TestABashResultSaysWhyTheProxyRefused(t *testing.T) {
+	var n int
+	env, _ := newEnv(t)
+	env.Sandbox = reasoningSandbox{bumpingSandbox{countingSandbox{n: &n}}}
+	_, res := runBash(t, newBash(t), env, bashInput{Command: "true"})
+	var got map[string]any
+	if err := json.Unmarshal(res.Output, &got); err != nil {
+		t.Fatal(err)
+	}
+	if note, _ := got["note"].(string); !strings.Contains(note, "ports 80 and 443 only") {
+		t.Fatalf("note: %s", res.Output)
+	}
+}

@@ -212,6 +212,9 @@ func thenAskEgress(ctx context.Context, call Call, command string, env Env, befo
 			if res, err = withField(res, NetworkRefusedField, true); err != nil {
 				return res, err
 			}
+			if res, err = withNote(res, refusedSince(env, before)); err != nil {
+				return res, err
+			}
 		}
 		return withNote(res, note)
 	}

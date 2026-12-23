@@ -250,6 +250,8 @@ type Sandbox struct {
 	releasePort func()       // takes the proxy's port off omni's own
 	bridge      string       // this program, which bridges into a Linux namespace
 	refusals    atomic.Int64 // connections the proxy refused
+	whyMu       sync.Mutex
+	why         []refusal // the latest of them that no question follows: see RefusedSince
 }
 
 var _ tools.Sandbox = (*Sandbox)(nil)
