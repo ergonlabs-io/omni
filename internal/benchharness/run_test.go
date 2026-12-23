@@ -21,7 +21,12 @@ const fixtureTest = `#!/bin/bash
 if grep -q fixed "$ROOT/app/code.txt"; then echo 1 > "$ROOT/logs/verifier/reward.txt"; else echo 0 > "$ROOT/logs/verifier/reward.txt"; fi
 `
 
-// useFreeRelay gives the fake relay a port of its own.
+// heldRelay is the listener on relayAddr that useFreeRelay keeps open.
+var heldRelay *net.TCPListener
+
+// useFreeRelay gives the fake relay a port of its own, and holds it for the whole
+// test. A port picked and let go again can be taken by anything before the relay
+// listens on it, which fails the run with "address already in use".
 func useFreeRelay(t *testing.T) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -29,9 +34,37 @@ func useFreeRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := relayAddr
-	relayAddr = ln.Addr().String()
-	ln.Close()
-	t.Cleanup(func() { relayAddr = old })
+	relayAddr, heldRelay = ln.Addr().String(), ln.(*net.TCPListener)
+	t.Cleanup(func() {
+		relayAddr, heldRelay = old, nil
+		ln.Close()
+	})
+}
+
+// listenRelay is what the fake relay accepts on: its own descriptor for the held
+// listener, so that stopping one relay leaves the port held for the next.
+func listenRelay() (net.Listener, error) {
+	f, err := heldRelay.File()
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return net.FileListener(f)
+}
+
+func TestTheFakeRelaysPortIsHeld(t *testing.T) {
+	useFreeRelay(t)
+	for range 2 {
+		relay, err := listenRelay()
+		if err != nil {
+			t.Fatal(err)
+		}
+		relay.Close()
+		if other, err := net.Listen("tcp", relayAddr); err == nil {
+			other.Close()
+			t.Fatal("something else could take the relay's port")
+		}
+	}
 }
 
 // fixture makes a task directory and a base image with a broken file in it.

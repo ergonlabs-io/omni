@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -81,7 +80,7 @@ func (f *fakeEngine) Exec(ctx context.Context, id string, e ExecSpec) (int, erro
 	root := f.root(id)
 	switch {
 	case e.Argv[0] == benchBin:
-		ln, err := net.Listen("tcp", relayAddr)
+		ln, err := listenRelay()
 		if err != nil {
 			return 0, err
 		}
