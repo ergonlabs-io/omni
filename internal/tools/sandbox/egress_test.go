@@ -52,6 +52,9 @@ var fakeDNS = map[string][]netip.Addr{
 	"example.com":          {netip.MustParseAddr("5.6.7.11")},
 	"private.example.org":  {netip.MustParseAddr("10.1.2.3")},
 	"metadata.example.org": {netip.MustParseAddr("169.254.169.254")},
+	// Names for this machine, as a real resolver gives them.
+	"localhost":   {netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("::1")},
+	"x.localhost": {netip.MustParseAddr("127.0.0.1")},
 }
 
 func newFakeNet(t *testing.T) *fakeNet {

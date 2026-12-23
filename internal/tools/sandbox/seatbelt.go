@@ -260,6 +260,12 @@ func renderSeatbelt(p *plan) (string, []string) {
 	b.oneRule("ANCHOR", "(deny file-write-unlink", ")", p.anchors, "(literal %s)")
 	b.oneRule("UNMADE", "(deny file-write*", ")", p.unmade, "(literal %s)")
 	b.each("HIDE", `(deny file-read* file-write* file-map-executable process-exec (literal %s) (subpath %s))`, inReach(p.hidden, roots))
+	// HIDE is file operations only, and a connect to a Unix socket is a network
+	// one: what keeps a command off the daemon's sockets is that no profile allows
+	// a Unix connect but the resolver's. Said here as well, after every allow, so a
+	// profile that one day opens Unix sockets still doesn't open the daemon's, which
+	// would let a command that has left its parents behind answer an approval.
+	b.oneRule("DAEMON", "(deny network-outbound", ")", p.omniHomes, "(remote unix-socket (subpath %s))")
 	// After the floor, because these are holes in it, and reading is all they give
 	// back: the writes and the running that HIDE refuses stay refused.
 	b.oneRule("ATTACHED", "(allow file-read*", ")", p.attached, "(subpath %s)")

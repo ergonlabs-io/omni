@@ -66,6 +66,7 @@ type plan struct {
 	bridge     string
 	gitWrite   bool // git's config is open in the repositories found: see gitConfigNames
 	hidden     []string
+	omniHomes  []string // where a daemon's sockets are: this one's home and the person's default
 	locked     []string
 	lockNames  []lockedName // locked paths and what kind each is
 	unlocked   []string
@@ -104,14 +105,15 @@ func (s *Sandbox) plan(esc tools.Escalation) (*plan, error) {
 		return nil, fmt.Errorf("sandbox: %w", err)
 	}
 	p := &plan{
-		system:   s.backend.systemRoots(),
-		read:     slices.Clone(s.readRoots),
-		scratch:  s.scratch,
-		network:  policy.Network,
-		gitWrite: policy.GitWrite,
-		hidden:   slices.Clone(s.hidden),
-		buses:    s.buses,
-		home:     s.home,
+		system:    s.backend.systemRoots(),
+		read:      slices.Clone(s.readRoots),
+		scratch:   s.scratch,
+		network:   policy.Network,
+		gitWrite:  policy.GitWrite,
+		hidden:    slices.Clone(s.hidden),
+		omniHomes: appendBoth(appendBoth(nil, s.omniHome), filepath.Join(s.home, ".omni")),
+		buses:     s.buses,
+		home:      s.home,
 	}
 	// Every command, not once a session: a secret rotated in since, as a mounted
 	// Kubernetes secret is, is hidden from the next command.

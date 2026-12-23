@@ -139,6 +139,9 @@ func helper(op, arg string) error {
 		from, to, _ := strings.Cut(arg, "\n")
 		return os.Rename(from, to)
 	}
+	if err, ok := reachHelper(op, arg); ok {
+		return err
+	}
 	return egressHelper(op, arg)
 }
 
